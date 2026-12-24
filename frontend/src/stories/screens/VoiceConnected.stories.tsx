@@ -46,4 +46,4 @@ export const VoiceConnected: LadleStoryComponent = () => (
     </FakeRoomProvider>
   </SandboxShell>
 );
-VoiceConnected.msw = makeHandlers(bigCommunityScenario, { newDesign: false });
+VoiceConnected.msw = makeHandlers(bigCommunityScenario);

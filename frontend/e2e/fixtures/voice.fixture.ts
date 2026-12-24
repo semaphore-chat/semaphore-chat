@@ -21,7 +21,7 @@ import {
   type Page,
 } from '@playwright/test';
 import path from 'node:path';
-import { TEST_USER, TEST_USER_2, loginViaApi, setAuthToken, API_BASE, dismissNativeAppOffer, setNewDesign, turnOffNewDesign } from './auth.fixture';
+import { TEST_USER, TEST_USER_2, loginViaApi, setAuthToken, API_BASE, dismissNativeAppOffer } from './auth.fixture';
 
 export const ADMIN_USER = {
   username: 'admin',
@@ -191,8 +191,6 @@ export async function launchParticipant(
    */
   opts: {
     userAgent?: string;
-    /** Switch the account back to the classic design (Electron, and people who switched back). */
-    classic?: boolean;
   } = {},
 ): Promise<Participant> {
   // Fake media so getUserMedia returns a deterministic audio source. getUserMedia
@@ -217,10 +215,6 @@ export async function launchParticipant(
 
   // API login → set cookie + localStorage (matches the proven auth.fixture path).
   const { accessToken } = await loginViaApi(context.request, creds);
-  // The design is the account's setting. The new design is the default; it is set anyway, so that a classic
-  // spec that ran before (and failed to put it back) cannot send these specs to the old one.
-  if (opts.classic) await turnOffNewDesign(context, accessToken);
-  else await setNewDesign(context, accessToken, true);
   await page.goto('/');
   await setAuthToken(page, accessToken);
   await page.reload();
@@ -270,21 +264,6 @@ export async function joinVoiceChannel(
     .getByRole('link', { name: /^Test Community/ })
     .click();
   await roomCard(page, channelName).click();
-
-  await recordCall(p);
-}
-
-/** The same join in the classic design (the classic smoke and the shell-switch spec). */
-export async function joinVoiceChannelClassic(
-  p: Participant,
-  channelName = 'voice-chat',
-): Promise<void> {
-  const { page } = p;
-  await page.goto('/');
-
-  // Enter the community, then the voice channel (auto-joins voice).
-  await page.getByRole('button', { name: 'Test Community' }).first().click();
-  await page.getByRole('button', { name: channelName }).first().click();
 
   await recordCall(p);
 }

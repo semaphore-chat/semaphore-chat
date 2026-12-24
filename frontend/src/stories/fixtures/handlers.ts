@@ -81,8 +81,6 @@ function toThreadReply(message: Message): MessageDto {
 export interface MakeHandlersOptions {
   /** Extra handlers to try first — see `handlerHelpers.ts` (`withErrors`, `withSlowEndpoint`). */
   extraHandlers?: HttpHandler[];
-  /** The account's "new design" setting. Stories about the classic screens ask for `false`. */
-  newDesign?: boolean;
 }
 
 /**
@@ -544,7 +542,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         intensity: 'balanced',
         baseColor: '#3b82f6',
         matchSystem: false,
-        newDesign: options.newDesign ?? true,
+        newDesign: true,
         loadRemoteContent: scenario.loadRemoteContent ?? true,
         createdAt: '2025-01-01T00:00:00Z',
         updatedAt: '2025-01-01T00:00:00Z',

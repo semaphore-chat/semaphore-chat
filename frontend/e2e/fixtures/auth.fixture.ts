@@ -15,47 +15,6 @@ export async function dismissNativeAppOffer(context: BrowserContext): Promise<vo
   await context.addInitScript(() => localStorage.setItem('native-app-nudge-dismissed', Date.now().toString()));
 }
 
-/**
- * The classic shell (the old design) for every tab of `context`, by the tab's design preview: nothing is changed on
- * the account, so it is safe for the shared seeded users while other specs run as them in parallel. A `?design=`
- * link in the spec still wins. A whole spec file asks for it with `test.use({ classicShell: true })`.
- */
-export async function pinClassicShell(context: BrowserContext): Promise<void> {
-  await context.addInitScript(() => {
-    try {
-      if (!sessionStorage.getItem('semaphore-design-preview')) sessionStorage.setItem('semaphore-design-preview', 'classic');
-    } catch {
-      // about:blank has no storage.
-    }
-  });
-}
-
-/** The account's new-design switch, through the API. */
-export async function setNewDesign(context: BrowserContext, token: string, newDesign: boolean): Promise<void> {
-  const res = await context.request.patch(`${API_BASE}/appearance-settings`, {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { newDesign },
-  });
-  if (!res.ok()) throw new Error(`PATCH appearance-settings: ${res.status()} ${await res.text()}`);
-}
-
-/**
- * The classic shell as a user who turned the new design off has it: the account setting, and this browser's copy of
- * it. It changes the account, so only for a user that no other spec shares (a fresh one, or the voice stack's).
- */
-export async function turnOffNewDesign(context: BrowserContext, token: string): Promise<void> {
-  await setNewDesign(context, token, false);
-  await context.addInitScript(() => {
-    try {
-      if (!localStorage.getItem('semaphore-theme')) {
-        localStorage.setItem('semaphore-theme', JSON.stringify({ newDesign: false, newDesignVersion: 2 }));
-      }
-    } catch {
-      // about:blank has no storage.
-    }
-  });
-}
-
 // Test user credentials - should match what's seeded in test database
 export const TEST_USER = {
   username: 'testuser',
@@ -176,11 +135,6 @@ interface AuthFixtures {
   secondUserPage: Page;
 }
 
-interface AuthOptions {
-  /** Every context of the file shows the classic shell (see pinClassicShell). The new design is the default. */
-  classicShell: boolean;
-}
-
 /**
  * Extended test with authentication fixtures
  *
@@ -194,18 +148,16 @@ interface AuthOptions {
  * });
  * ```
  */
-export const test = base.extend<AuthFixtures, AuthOptions & { browser: Browser }>({
-  classicShell: [false, { option: true, scope: 'worker' }],
+export const test = base.extend<AuthFixtures, { browser: Browser }>({
   // Contexts a spec opens itself (`browser.newContext()`, `openSession`) are set up too.
   browser: [
-    async ({ browser, classicShell }, use) => {
+    async ({ browser }, use) => {
       const wrapped = new Proxy(browser, {
         get(target, prop) {
           if (prop === 'newContext') {
             return async (...args: Parameters<Browser['newContext']>) => {
               const context = await target.newContext(...args);
               await dismissNativeAppOffer(context);
-              if (classicShell) await pinClassicShell(context);
               return context;
             };
           }
@@ -217,9 +169,8 @@ export const test = base.extend<AuthFixtures, AuthOptions & { browser: Browser }
     },
     { scope: 'worker' },
   ],
-  context: async ({ context, classicShell }, use) => {
+  context: async ({ context }, use) => {
     await dismissNativeAppOffer(context);
-    if (classicShell) await pinClassicShell(context);
     await use(context);
   },
   // Authenticated page fixture - reuses storageState auth or falls back to API login

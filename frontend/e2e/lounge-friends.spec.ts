@@ -1,5 +1,5 @@
 /**
- * The Lounge Friends page (C4 I3) on the real route `/friends`, with the new design on.
+ * The Lounge Friends page (C4 I3) on the real route `/friends`.
  *
  * Each test builds its own world (`loungeWorld`): the seeded owner, a fresh member N, and a fresh F added to C1 so
  * N's people search finds F. N works the page; F answers through the API, and N's page follows the socket events.
@@ -53,8 +53,7 @@ const receivedFrom = async (request: APIRequestContext, token: string) =>
   (await api<{ received: Array<{ id: string; userAId: string }> }>(request, '/friends/requests', token)).received;
 
 async function openFriends(page: Page, path = '/friends'): Promise<void> {
-  const join = path.includes('?') ? '&' : '?';
-  await page.goto(`/#${path}${join}design=lounge`);
+  await page.goto(`/#${path}`);
   await expect(lounge(page)).toBeAttached(EVENTUAL);
 }
 
@@ -68,7 +67,7 @@ test.describe('The Lounge Friends page', () => {
     const world = await friendsWorld(request);
     const { context, page } = await openSession(browser, world.member, WIDE);
     try {
-      await page.goto('/#/direct-messages?design=lounge');
+      await page.goto('/#/direct-messages');
       await expect(inbox(page)).toBeVisible(EVENTUAL);
       const entry = inbox(page).getByRole('link', { name: /^Friends/ });
       await expect(entry).toHaveAttribute('href', '#/friends');

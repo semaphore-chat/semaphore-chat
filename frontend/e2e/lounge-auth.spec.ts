@@ -1,5 +1,5 @@
 /**
- * The Lounge's auth screens, behind the design preview: `/#/login?design=lounge` marks the
+ * The Lounge's auth screens, behind the design preview: `/#/login` marks the
  * screen, a wrong password explains itself (and a 360 px phone scrolls neither way), a good one
  * signs in with the preview kept for the signed-in shell, and a server with registration closed
  * offers no Register action. Registration with an admin-made invite creates the account and signs
@@ -34,12 +34,12 @@ async function signedOutPage(browser: Browser, viewport = { width: 1280, height:
 const signIn = (page: Page) => page.getByRole('button', { name: 'Sign in' });
 
 test.describe('The Lounge sign-in screen', () => {
-  test('shows for the preview, explains a wrong password, and fits a 360 px phone', async ({
+  test('shows signed out, explains a wrong password, and fits a 360 px phone', async ({
     browser,
   }, testInfo) => {
     const { context, page } = await signedOutPage(browser, { width: 360, height: 800 });
     try {
-      await page.goto('/#/login?design=lounge');
+      await page.goto('/#/login');
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
       await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
       await shot(page, testInfo, '1-lounge-sign-in-360');
@@ -61,10 +61,10 @@ test.describe('The Lounge sign-in screen', () => {
     }
   });
 
-  test('a good sign-in lands signed in, with the preview kept', async ({ browser }, testInfo) => {
+  test('a good sign-in lands signed in', async ({ browser }, testInfo) => {
     const { context, page } = await signedOutPage(browser);
     try {
-      await page.goto('/#/login?design=lounge');
+      await page.goto('/#/login');
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
 
       await page.locator('input[name="username"]').fill(TEST_USER.username);
@@ -74,8 +74,7 @@ test.describe('The Lounge sign-in screen', () => {
       await expect(page).toHaveURL(/#\/direct-messages$/);
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toHaveCount(0);
       await expect.poll(() => isAuthenticated(page)).toBe(true);
-      expect(await page.evaluate(() => sessionStorage.getItem('semaphore-design-preview'))).toBe('lounge');
-      await shot(page, testInfo, '3-signed-in-with-the-preview');
+      await shot(page, testInfo, '3-signed-in');
     } finally {
       await context.close();
     }
@@ -84,7 +83,7 @@ test.describe('The Lounge sign-in screen', () => {
   test('a deep link is kept through signing in', async ({ browser }) => {
     const { context, page } = await signedOutPage(browser);
     try {
-      await page.goto('/#/settings?design=lounge');
+      await page.goto('/#/settings');
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
 
       await page.locator('input[name="username"]').fill(TEST_USER.username);
@@ -114,7 +113,7 @@ test.describe('The Lounge sign-in screen', () => {
           },
         }),
       );
-      await page.goto('/#/login?design=lounge');
+      await page.goto('/#/login');
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
       await expect(page.getByText('Closed Instance')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Forgot your password?' })).toBeVisible();
@@ -144,7 +143,7 @@ test.describe('The Lounge registration screen', () => {
     const { context, page } = await signedOutPage(browser);
     const username = `lng${Date.now().toString(36)}`;
     try {
-      await page.goto('/#/register?design=lounge');
+      await page.goto('/#/register');
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
       await expect(page.getByRole('heading', { name: 'Create an account' })).toBeVisible();
       await shot(page, testInfo, '1-lounge-register');
@@ -182,7 +181,7 @@ test.describe('The Lounge registration screen', () => {
           },
         }),
       );
-      await page.goto('/#/register?design=lounge');
+      await page.goto('/#/register');
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
       await expect(page.getByRole('heading', { name: 'Registration is closed' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Already have an account? Sign in' })).toBeVisible();
@@ -204,7 +203,7 @@ test.describe('The Lounge reset-password screen', () => {
       if (request.url().includes('/api/auth/reset-password')) resetRequests.push(request.url());
     });
     try {
-      await page.goto('/#/reset-password?token=not-a-token&design=lounge');
+      await page.goto('/#/reset-password?token=not-a-token');
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
       await expect(page.getByText('This reset link is invalid.')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Request a new link' })).toBeVisible();
@@ -235,7 +234,7 @@ test.describe('The Lounge invite screen', () => {
     const { context, page } = await signedOutPage(browser);
     const username = `jng${Date.now().toString(36)}`;
     try {
-      await page.goto(`/#/join/${code}?design=lounge`);
+      await page.goto(`/#/join/${code}`);
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
       await expect(page.getByText(`You've been invited by @${TEST_USER.username}`)).toBeVisible();
       await expect(page.locator('input[name="code"]')).toHaveCount(0);
@@ -278,7 +277,7 @@ test.describe('The Lounge invite screen', () => {
     });
     const page = await context.newPage();
     try {
-      await page.goto(`/#/join/${code}?design=lounge`);
+      await page.goto(`/#/join/${code}`);
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
       const accept = page.getByRole('button', { name: 'Accept invite' });
       await expect(accept).toBeVisible();
@@ -299,7 +298,7 @@ test.describe('The Lounge invite screen', () => {
   test('an invalid code shows the invalid state and a way home', async ({ browser }, testInfo) => {
     const { context, page } = await signedOutPage(browser);
     try {
-      await page.goto('/#/join/not-a-real-code?design=lounge');
+      await page.goto('/#/join/not-a-real-code');
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toBeAttached();
       await expect(page.getByText('This invite link is invalid or has expired.')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Go to Semaphore' })).toBeVisible();

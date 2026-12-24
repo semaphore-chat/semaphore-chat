@@ -1,7 +1,7 @@
 /**
  * The Lounge chat at tablet (820 px, compact) and desktop (1440 px, wide) on the real routes
  * `/community/:communityId` and `/community/:communityId/channel/:channelId` (registered at every width in #848 C3,
- * PR 3b), with the new design on for the tab (`?design=lounge`):
+ * PR 3b):
  *
  *   - the community home opens the last channel, else the first text channel;
  *   - a thread opens in the right island at 1440 and in the filling right Sheet at 820;
@@ -44,7 +44,7 @@ const panel = (page: Page, name: string, wide: boolean) =>
 /** The whole-hash URL of a path, with no query left over. */
 const hashUrl = (path: string) => new RegExp(`#${escapeRe(path)}$`);
 
-/** Opens a path with the new design on for this tab and waits for the new shell. A page load. */
+/** Opens a path and waits for the new shell. A page load. */
 async function openLounge(page: Page, path: string): Promise<void> {
   await page.goto(`/#${path}?design=lounge`);
   await expect(lounge(page)).toBeAttached(EVENTUAL);

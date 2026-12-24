@@ -84,8 +84,7 @@ async function setLoadRemoteContent(request: Parameters<typeof sendTestMessage>[
 
 async function openChannel(page: Page, world: LoungeWorld) {
   const path = chatPath('real', world.c1.id, world.c1.lobbyId);
-  // The tab's preview: the app otherwise waits for the appearance settings, which one test holds back.
-  await page.goto(`/#${path}?design=lounge`);
+  await page.goto(`/#${path}`);
   await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
   await expect(page.getByText('deployed by the bot')).toBeVisible(EVENTUAL);
   await expect(page.getByText('The ridge loop, in late autumn')).toBeVisible(EVENTUAL);

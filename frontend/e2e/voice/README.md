@@ -6,9 +6,6 @@ driving 2–3 real browsers from one Playwright run and asserting "can A hear B"
 (inbound bytes + audio energy increasing/flat). No human listener and no second
 machine are required.
 
-The specs drive the **new design** (the default). Only `shell-switch.spec.ts` also
-uses the classic design, for a call that survives the switch between the two.
-
 **Status (verified 2026-05-31, serialized run): 16 passed, 1 skipped, 0 failed.**
 Skipped is a single `test.fixme` for the "no bytes to a non-watcher" guarantee
 (see that spec's header — in this build video reaches every participant, so the
@@ -175,8 +172,7 @@ The harness is built so a new feature gets a spec in a few lines. The pattern:
 | Helper | What it does |
 |--------|--------------|
 | `launchParticipant(creds, wav)` | one browser + fake-audio source, API-logged-in |
-| `joinVoiceChannel(p, channel?)` | press the room's card (new design); waits for `connected`; records `identity` + `channelId` |
-| `joinVoiceChannelClassic(p, channel?)` | the same in the classic design; launch with `{ classic: true }` |
+| `joinVoiceChannel(p, channel?)` | press the room's card ; waits for `connected`; records `identity` + `channelId` |
 | `joinDmCall(p, dmGroupId)` | press Start/Join call in the DM's header; waits for `connected` |
 | `callControls(page)` | the stage's controls (mute, deafen, camera, share, soundboard, Leave) |
 | `waitForAudioFlow(from, remote)` | assert audio IS flowing (inbound bytes grow + energy > 0) |

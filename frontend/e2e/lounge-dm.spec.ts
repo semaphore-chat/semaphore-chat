@@ -75,7 +75,7 @@ test.describe('The Lounge conversation', () => {
     const owner = await openSession(browser, TEST_USER, WIDE);
     try {
       // N opens the owner's conversation from the inbox.
-      await member.page.goto('/#/direct-messages?design=lounge');
+      await member.page.goto('/#/direct-messages');
       await expect(member.page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
       const inbox = member.page.getByRole('navigation', { name: 'Inbox', exact: true });
       const ownerRow = inbox.getByRole('link', { name: new RegExp(`^${escapeRe(world.ownerName)}`) });
@@ -88,7 +88,7 @@ test.describe('The Lounge conversation', () => {
       await expect(ownerRow).toHaveAttribute('aria-current', /.*/);
 
       // The owner opens the same conversation: N's new message arrives live.
-      await owner.page.goto(`/#/direct-messages/${world.ownerDmId}?design=lounge`);
+      await owner.page.goto(`/#/direct-messages/${world.ownerDmId}`);
       await expect(owner.page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
       await expect(owner.page.getByRole('heading', { name: world.member.username, level: 1 })).toBeVisible(EVENTUAL);
       const field = member.page.getByRole('textbox', { name: 'Message' });

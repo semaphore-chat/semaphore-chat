@@ -53,8 +53,7 @@ export function defineScreen(scenario: Scenario, path: string, options: DefineSc
   const Screen: LadleStoryComponent = () => (
     <SandboxShell path={path} voiceState={options.voiceState} overlay={options.overlay} />
   );
-  // Screen stories are about the classic screens; a Lounge story asks with `?design=lounge`.
-  Screen.msw = makeHandlers(scenario, { newDesign: false, ...options });
+  Screen.msw = makeHandlers(scenario, options);
   Screen.path = path;
   return Screen;
 }

@@ -1,6 +1,6 @@
 /**
  * A community's settings in the new shell (#848 C4, U3a part 1) on the real routes, with the tab's new-design preview
- * (`?design=lounge`): the owner opens them from the community menu, renames the community, creates and deletes an
+ * (``): the owner opens them from the community menu, renames the community, creates and deletes an
  * invite, opens every section in the new shell, and deletes a community by typing its name; a plain
  * member has no menu and no access; a community is created from the dock's sheet.
  *
@@ -42,7 +42,7 @@ async function openOn(
   viewport = WIDE,
 ) {
   const session = await openSession(browser, user, viewport);
-  await session.page.goto(`/#${path}?design=lounge`);
+  await session.page.goto(`/#${path}`);
   await expect(session.page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
   return session;
 }
@@ -293,7 +293,7 @@ test.describe('The Lounge community settings', () => {
       await expect(page.getByRole('menuitem', { name: 'Community settings' })).toHaveCount(0);
       await expect(page.getByRole('menuitem', { name: 'Invite people' })).toHaveCount(0);
       await page.keyboard.press('Escape');
-      await page.goto(`/#/community/${world.c1.id}/settings?design=lounge`);
+      await page.goto(`/#/community/${world.c1.id}/settings`);
       await expect(page.getByText("You don't have access to this community's settings.")).toBeVisible(EVENTUAL);
       await expect(nav(page).getByRole('button', { name: 'Delete community' })).toHaveCount(0);
     } finally {
@@ -349,7 +349,7 @@ test.describe('The Lounge community settings', () => {
       await expect(page.getByRole('menuitem', { name: 'Leave community' })).toBeVisible();
       await expect(page.getByRole('menuitem', { name: 'Community settings' })).toHaveCount(0);
       await page.keyboard.press('Escape');
-      await page.goto(`/#/community/${world.c1.id}/settings?design=lounge`);
+      await page.goto(`/#/community/${world.c1.id}/settings`);
       await expect(page.getByText("You don't have access to this community's settings.")).toBeVisible(EVENTUAL);
       await expect(nav(page).getByRole('button', { name: 'Delete community' })).toHaveCount(0);
     } finally {
@@ -414,7 +414,7 @@ test.describe('The Lounge community settings: channels (U3a part 2)', () => {
       await expect(leftIsland(page).getByRole('link', { name: /^game-night\b/ })).toBeVisible(EVENTUAL);
       expect((await channelsOf(request, world.owner.token, world.c1.id)).some((channel) => channel.name === 'game-night')).toBe(true);
 
-      await page.goto(`/#/community/${world.c1.id}/settings/channels?design=lounge`);
+      await page.goto(`/#/community/${world.c1.id}/settings/channels`);
       await expect(page.getByRole('heading', { name: 'Channels', level: 2 })).toBeVisible(EVENTUAL);
       await page.getByRole('button', { name: 'Delete #game-night' }).click();
       const confirm = page.getByRole('dialog', { name: 'Delete #game-night?' });
@@ -639,7 +639,7 @@ test.describe('The Lounge community settings: channels (U3a part 2)', () => {
       await expect(page.getByRole('button', { name: 'Move #lobby up' })).toBeVisible();
       await expect(page.getByRole('button', { name: /^Delete / })).toHaveCount(0);
       // The list's gear and "+" follow the same gates.
-      await page.goto(`/#/community/${world.c1.id}?design=lounge`);
+      await page.goto(`/#/community/${world.c1.id}`);
       await expect(leftIsland(page).getByRole('button', { name: 'Create channel', exact: true })).toBeVisible(EVENTUAL);
       await expect(leftIsland(page).getByRole('button', { name: 'Edit #lobby' })).toBeAttached();
     } finally {

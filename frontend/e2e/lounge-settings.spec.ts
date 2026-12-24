@@ -1,8 +1,8 @@
 /**
- * The new shell's user settings (#848 C4, U1a) on the real routes `/settings` and `/settings/:section`, with the
- * account's new design on: a saved notification change survives a reload, a colour picked here is what the old
- * shell shows (its nearest named accent) once the design is off again, signing out of the other devices ends them,
- * and Voice & video's input mode and sensitivity survive a reload without opening a device on their own.
+ * The new shell's user settings (#848 C4, U1a) on the real routes `/settings` and `/settings/:section`: a saved
+ * notification change survives a reload, a colour picked here is saved as the account's base colour, signing out of
+ * the other devices ends them, and Voice & video's input mode and sensitivity survive a reload without opening a
+ * device on their own.
  *
  * Each test signs in a fresh user, so the shared `testuser`'s settings never change.
  *
