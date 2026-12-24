@@ -1,7 +1,7 @@
 /**
  * Instance admin > Dashboard (#848 C4): the "Needs attention" notice (the server's own signals: disk, users over
  * quota, an unreachable storage endpoint and LiveKit), then rounded totals that link to their pages, then storage and
- * server details. The classic dashboard's layout, in the kit.
+ * server details.
  */
 import { useNavigate } from 'react-router-dom';
 import type { JSX } from 'react';

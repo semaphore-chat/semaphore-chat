@@ -6,7 +6,7 @@
  * Mentions (Discord's inbox has no notifications page: its Mentions tab is that page). A tab change replaces the
  * entry, so Back leaves the inbox instead of walking its tabs.
  *
- * Data: `useDmConversations` and `useInboxMentions` (the old shell's queries and keys), the counts from
+ * Data: `useDmConversations` and `useInboxMentions`, the counts from
  * `useUnreadSummary().inbox` (the one definition of the inbox count). A conversation opens its own route (I2b) and
  * its row is current while it is beside the list; a mention opens the channel's chat at the message and is marked
  * read. Above the tabs, the Friends entry (I3) opens the Friends page (`/friends`): how many friends are online and

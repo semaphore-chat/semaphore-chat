@@ -67,9 +67,8 @@ const ActiveCallEffects: React.FC = () => {
 /**
  * The call's behaviour, whatever is on screen. Renders nothing.
  *
- * These hooks used to live in VoiceBottomBarContent, so they stopped whenever
- * the bar unmounted (a layout change at a breakpoint, or a screen without the
- * bar). `VoiceSessionLayer` mounts this once, above every layout:
+  * These hooks do not belong to any bar or screen: they must not stop when
+  * one unmounts. `VoiceSessionLayer` mounts this once, above the shell:
  *
  * - from the moment a Room exists (`setRoom()` runs before the mic is set up
  *   and before `isConnected`): what the user hears, i.e. deafen and per-user

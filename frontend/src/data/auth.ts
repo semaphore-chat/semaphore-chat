@@ -1,9 +1,9 @@
 /**
- * Authentication data shared by the classic pages and the Lounge's auth screens.
+ * Authentication data for the sign-in screens.
  *
- * Everything here is headless (no UI): the classic pages and the Lounge's screens import the same
- * definitions, so the two designs cannot drift apart on what a sign-out reason says or what signing
- * in does. `useSignIn` performs the exact steps the classic LoginPage does on success.
+ * Everything here is headless (no UI): the screens take from here what a sign-out reason says and what
+ * signing in does.
+ *
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -145,7 +145,7 @@ export interface SignIn {
   error: AuthErrorKind | null;
 }
 
-/** Signing in, with the session set up exactly as the classic LoginPage does it. */
+/** Signing in, with the session set up. */
 export function useSignIn(): SignIn {
   const { mutateAsync, isPending, error } = useMutation(authControllerLoginMutation());
 
@@ -190,7 +190,7 @@ export function usePublicSettings(): PublicSettingsResponseDto | undefined {
 /**
  * Whether there is a session to use. A token may exist from an earlier page (in memory), or a
  * refresh cookie may bring one back after opening a link directly: ask once, quietly. Used by the
- * classic join page and the Lounge's invite screen alike.
+ * invite screen.
  */
 export function useHasSession(): boolean {
   const [signedIn, setSignedIn] = useState(() => !!getAccessToken());
@@ -221,7 +221,7 @@ export interface RegisterInput {
 
 /**
  * The server's message for a refusal, for a card: NestJS sends a string, or an
- * array of rule messages (joined here as the classic pages do).
+ * array of rule messages (joined here).
  */
 function serverMessage(error: unknown): string | null {
   if (!error) return null;
@@ -233,7 +233,7 @@ function serverMessage(error: unknown): string | null {
 
 /**
  * The server's message for a failed registration, for the card: NestJS sends a
- * string, or an array of rule messages (joined here as the classic page does).
+ * string, or an array of rule messages (joined here).
  */
 export function registrationErrorMessage(error: unknown): string | null {
   if (!error) return null;
@@ -247,7 +247,7 @@ export interface Register {
   error: string | null;
 }
 
-/** Registering, then signing in exactly as the classic RegisterPage does on success. */
+/** Registering, then signing in. */
 export function useRegister(): Register {
   const {
     mutateAsync: registerAccount,
@@ -322,7 +322,7 @@ export interface InviteState {
   reason: string | null;
 }
 
-/** The public lookup the classic join page makes, headless. */
+/** The public lookup of an invite, headless. */
 export function useInvite(code: string | undefined): InviteState {
   const { data, isPending, error } = useQuery({
     ...inviteControllerGetPublicInviteOptions({ path: { code: code ?? '' } }),
@@ -343,7 +343,7 @@ export function useInvite(code: string | undefined): InviteState {
 export interface AcceptInvite {
   /**
    * Accepts the code; the communities joined, or null when the server refused
-   * it. The caller navigates, as the classic page does.
+   * it. The caller navigates.
    */
   accept(code: string): Promise<AcceptInviteResponseDto | null>;
   pending: boolean;

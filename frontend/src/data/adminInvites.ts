@@ -1,6 +1,6 @@
 /**
  * Instance admin > Invites (#848 C4): the instance's invite links, their state and filters, and creating and deleting
- * them through the endpoints the classic page uses (`GET/POST/DELETE /invite`). Viewing needs `READ_INSTANCE_INVITE`;
+ * them through `GET/POST/DELETE /invite`. Viewing needs `READ_INSTANCE_INVITE`;
  * the server decides create (`CREATE_INSTANCE_INVITE`, or `CREATE_INVITE` in every community named) and delete
  * (`DELETE_INSTANCE_INVITE`).
  *

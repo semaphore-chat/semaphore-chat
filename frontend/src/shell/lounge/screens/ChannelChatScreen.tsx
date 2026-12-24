@@ -1,5 +1,5 @@
 /**
- * A channel's route at `/community/:communityId/channel/:channelId`, the new shell's at every width (PR 10c-2b, C3).
+ * A channel's route at `/community/:communityId/channel/:channelId`, at every width (PR 10c-2b, C3).
  * One path serves both kinds: the screen picks by the channel's type (V1d). A text channel is the chat (`chat`, the
  * chat fixture's descriptor without `links`: Back, a channel mention, the dock and the "All communities" sheet lead to
  * the app's routes). A voice channel is its room (`stage`), the same template as the stage fixture, with the community's

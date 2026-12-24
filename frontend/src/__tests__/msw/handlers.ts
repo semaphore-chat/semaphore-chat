@@ -123,7 +123,7 @@ const userHandlers = [
     });
   }),
 
-  // The appearance settings every screen reads (theme, new design, loading pictures from other sites).
+  // The appearance settings every screen reads (theme, loading pictures from other sites).
   http.get(`${BASE_URL}/api/appearance-settings`, () => {
     return HttpResponse.json({
       id: 'appearance-msw',

@@ -4,14 +4,13 @@
  * something to show (a remote share or camera published, or your own share). The slot's kit `CallStack`
  * bounds its height (it scrolls inside itself) and swaps it for one summary line while the keyboard is up.
  *
- * - A tile you do not watch is a row with its label and Watch (the classic "Click to watch"): nothing is
- *   received until you choose it, as in the classic app. Beyond `OFFERED_ROWS` of them a summary row counts
+ * - A tile you do not watch is a row with its label and Watch: nothing is
+ *   received until you choose it. Beyond `OFFERED_ROWS` of them a summary row counts
  *   them all and offers the call view, which lists every one.
  * - A watched tile is a kit MediaTile with the video; shares come first, then cameras. On a phone (the slot spans
  *   the screen) they sit two to a row; in the 288 px left column at compact and wide, one under the other.
- * - "Stop watching" stops watching everything you watch in the call (the classic stage tile's stop-watching
- *   function), so no stream stays subscribed with nothing on screen. This differs from the classic overlay's
- *   close button, which only hides the tiles.
+ * - "Stop watching" stops watching everything you watch in the call,
+ *   so no stream stays subscribed with nothing on screen.
  * - Your own share: a row with Stop sharing (no picker needed to stop).
  *
  * Starting a share, the camera and everything else of the call view are reached through the bar's room name (Open

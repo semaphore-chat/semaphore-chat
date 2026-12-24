@@ -1,4 +1,4 @@
-import type { CSSProperties, JSX, ReactNode } from 'react';
+import { createContext, useContext, type CSSProperties, type JSX, type ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { ToastRegion } from '../display/ToastRegion';
@@ -16,6 +16,14 @@ export interface AppFrameProps {
    */
   banner?: ReactNode;
 }
+
+const FrameBannerContext = createContext<ReactNode>(undefined);
+
+/**
+ * The banner of every AppFrame below, for screens that render their own frame through a template (the sign-in
+ * screens' SingleColumn): the app-wide notices are then put in one place. A frame's own `banner` wins.
+ */
+export const FrameBannerProvider = FrameBannerContext.Provider;
 
 const inset = (side: 'top' | 'right' | 'bottom' | 'left') =>
   `calc(${tokens.layout.gutter}px + env(safe-area-inset-${side}))`;
@@ -69,11 +77,13 @@ const Banner = styled('div')({
  */
 export function AppFrame({ children, banner }: AppFrameProps): JSX.Element {
   const keyboard = useKeyboardInset();
+  const shared = useContext(FrameBannerContext);
+  const row = banner ?? shared;
   const style = { [KEYBOARD]: `${keyboard}px` } as CSSProperties;
   return (
     <Frame style={style} data-keyboard={keyboard > 0 ? '' : undefined} data-kit-toast-frame="">
       <SurfaceContext value="ground">
-        {isPresent(banner) && <Banner data-slot="banner">{banner}</Banner>}
+        {isPresent(row) && <Banner data-slot="banner">{row}</Banner>}
         {children}
       </SurfaceContext>
       <ToastRegion />

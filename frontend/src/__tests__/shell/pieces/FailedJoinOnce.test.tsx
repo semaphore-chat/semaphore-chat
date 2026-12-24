@@ -4,7 +4,7 @@
  * slot's voice notice, with Retry) and no toast. The island and the call slot are rendered inside the kit's
  * AppFrame (which owns the toast region), over the real join (`useJoinVoiceRoom`), the real stage
  * (`screens/room/VoiceRoom`) and the real notice (`useVoiceNotice`); the voice connection is a fake whose join
- * records the failure in the voice state, as the classic join path does.
+ * records the failure in the voice state, as the join path does.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
@@ -130,7 +130,7 @@ afterEach(() => {
 describe('a failed join in the Lounge', () => {
   it("lands on the room's stage pre-join with exactly one notice (the call slot) and no toast", async () => {
     const view = renderWithKit(<Lounge />);
-    // The classic join records the failure in the voice state, then rejects.
+    // The join records the failure in the voice state, then rejects.
     joinVoiceChannel.mockImplementation(async () => {
       m.state = {
         ...m.state,

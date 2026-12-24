@@ -1,9 +1,7 @@
 /**
- * "A desktop app just signed in to your account": the notice while the new design's shell is
- * shown, where it is a banner that stays until dismissed. Headless.
+ * "A desktop app just signed in to your account": a banner that stays until dismissed. Headless.
  *
- * useDesktopSignInNotice (AppShell, above both shells) hears the server event once and decides:
- * the old shell gets its snackbar as before; the new shell gets this notice.
+ * useDesktopSignInNotice (AppShell) hears the server event once and raises it.
  */
 import { useSyncExternalStore } from 'react';
 

@@ -1,8 +1,7 @@
 /**
- * The current user's communities as both shells read them: the server's list
- * for this user (`communityControllerFindAllMine`, the key the classic rail and
- * drawer read and the community socket handlers invalidate), the permission to
- * create one (the check the classic rail uses), the instance heading, and which
+ * The current user's communities: the server's list
+ * for this user (`communityControllerFindAllMine`, the key the community socket handlers invalidate), the permission to
+ * create one, the instance heading, and which
  * community the user's call is in.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
@@ -40,7 +39,7 @@ export interface MyCommunities {
 
 /**
  * Pure: the server's list without the null entries it can return (a community
- * deleted while the server built the response), as the classic rail skips them.
+ * deleted while the server built the response).
  */
 export function toCommunitySummaries(raw: readonly (CommunityResponseDto | null)[] | undefined): CommunitySummary[] {
   const out: CommunitySummary[] = [];
@@ -68,7 +67,7 @@ export function useMyCommunities(): MyCommunities {
   return { communities, status, refetch: retry, query: query as unknown as UseQueryResult<CommunityResponseDto[]> };
 }
 
-/** Whether the user may create a community: the instance's `CREATE_COMMUNITY`, as the classic rail checks it. */
+/** Whether the user may create a community: the instance's `CREATE_COMMUNITY`. */
 export function useCanCreateCommunity(): boolean {
   return useCanPerformAction('INSTANCE', undefined, RBAC_ACTIONS.CREATE_COMMUNITY);
 }

@@ -5,12 +5,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { renderHook } from '@testing-library/react';
 
-const mockRevealVideoTiles = vi.fn();
 let mockAudioFailed = false;
 vi.mock('../../hooks/useVoiceConnection', () => ({
   useVoiceConnection: vi.fn(() => ({
     state: { isConnected: true, screenShareAudioFailed: mockAudioFailed },
-    actions: { revealVideoTiles: mockRevealVideoTiles },
   })),
 }));
 
@@ -57,26 +55,6 @@ describe('useScreenShareSession', () => {
     rerender();
 
     expect(mockClearScreenShareConfig).toHaveBeenCalled();
-  });
-
-  it('reveals the video panel (show + un-collapse) when own screen share starts', () => {
-    const { rerender } = renderHook(() => useScreenShareSession());
-    expect(mockRevealVideoTiles).not.toHaveBeenCalled();
-
-    mockIsScreenShareEnabled = true;
-    rerender();
-
-    expect(mockRevealVideoTiles).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not reveal the video panel when sharing stops', () => {
-    mockIsScreenShareEnabled = true;
-    const { rerender } = renderHook(() => useScreenShareSession());
-
-    mockIsScreenShareEnabled = false;
-    rerender();
-
-    expect(mockRevealVideoTiles).not.toHaveBeenCalled();
   });
 
   it('says once, with the error sound, that the share has no audio', () => {

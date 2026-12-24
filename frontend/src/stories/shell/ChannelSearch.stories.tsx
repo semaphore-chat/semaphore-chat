@@ -1,6 +1,6 @@
 /**
  * Message search in a channel (`/community/:communityId/channel/:channelId/search`): the real Lounge route through the
- * app's shell, on the sandbox's 40-message #general. `?design=lounge` turns the new design on for the story.
+ * app's shell, on the sandbox's 40-message #general.
  *
  * Every state, dark and light: results with the match marked, the whole community's results, no results, loading and
  * a failed search. The story is captured at phone (the full-screen search), tablet and desktop (the centre island

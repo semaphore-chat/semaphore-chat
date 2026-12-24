@@ -1,4 +1,4 @@
-/** The new design's trim: its states, and that the range keeps a second between its ends. */
+/** The shell's trim: its states, and that the range keeps a second between its ends. */
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';

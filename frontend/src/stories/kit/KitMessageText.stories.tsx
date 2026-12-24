@@ -129,7 +129,7 @@ const Body = () => (
 /**
  * Every segment type, formatted links, a lookalike host (punycode), a bidi override and spaces (kept encoded), an
  * address with a user name (text, not a link), a mention with an outside address (not a link), a long link,
- * right-to-left text, an override before a link and a mention (both draw left to right) and emoji-only messages (text size, as classic).
+ * right-to-left text, an override before a link and a mention (both draw left to right) and emoji-only messages (text size).
  */
 export const Segments = () => (
   <OnPalette palette={PALETTES[0]}>

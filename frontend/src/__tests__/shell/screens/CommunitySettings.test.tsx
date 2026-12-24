@@ -1,5 +1,5 @@
 /**
- * A community's settings in the new shell (#848 C4, U3a): the nav by permission, Overview (draft, unsaved bar,
+ * A community's settings in the shell (#848 C4, U3a): the nav by permission, Overview (draft, unsaved bar,
  * validation, pictures, save failures), Invites (list, create, copy, delete) and Delete community, with the real
  * SettingsFrame (its shell pieces are stand-ins, as in UserSettings.test) and the server through MSW.
  */

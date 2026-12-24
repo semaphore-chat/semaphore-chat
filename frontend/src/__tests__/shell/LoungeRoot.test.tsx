@@ -1,5 +1,5 @@
 /**
- * The new design's shell (shell/lounge/LoungeRoot.tsx) and its marker screen:
+ * The shell's shell (shell/lounge/LoungeRoot.tsx) and its marker screen:
  * the kit gets the user's appearance, the marker shows who and where, and a
  * crashing screen stays inside the shell's own boundary.
  */
@@ -46,7 +46,7 @@ function renderLounge(choice: LoungeChoice, voiceState?: Partial<VoiceState>) {
   return renderWithProviders(
     <ErrorBoundary fallback={<div data-testid="outside-boundary" />}>
       <VoiceProvider initialState={voiceState}>
-        {/* Above the new shell in the app (LayoutProviders): the banner row reads the ringing call. */}
+        {/* Above the shell in the app (LayoutProviders): the banner row reads the ringing call. */}
         <RoomContext.Provider value={{ room: null, setRoom: () => undefined, getRoom: () => null }}>
           <IncomingCallProvider>
             <Routes>

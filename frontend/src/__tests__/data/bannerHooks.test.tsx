@@ -1,6 +1,6 @@
 /**
  * The banner hooks in src/data (connection, incomingCall, appUpdate, signInNotice): headless state the
- * old shell's chrome and the new shell's banner row both read.
+ * banner row reads.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
@@ -82,7 +82,6 @@ describe('useIncomingCallPrompt', () => {
       dmGroupId: 'dm-1',
       callerName: 'pri',
       groupName: 'Hangout',
-      callerAvatarFileId: 'f-1',
     });
     let outcome: string | undefined;
     await act(async () => {
@@ -120,6 +119,14 @@ describe('useIncomingCallPrompt', () => {
     expect(call.dismissCall).toHaveBeenCalledTimes(1);
     expect(call.playSound).toHaveBeenCalledWith('callEnded');
     expect(call.decline).toHaveBeenCalledWith({ path: { dmGroupId: 'dm-1' }, throwOnError: true });
+  });
+
+  it('decline stops ringing even when the server refuses it', async () => {
+    call.incoming = { dmGroupId: 'dm-1', dmGroupName: 'Hangout', callerName: 'pri', callerAvatar: null, startedAt: 1 };
+    call.decline.mockRejectedValueOnce(new Error('refused'));
+    const { result } = renderHook(() => useIncomingCallPrompt());
+    await act(async () => result.current!.decline());
+    expect(call.dismissCall).toHaveBeenCalledTimes(1);
   });
 });
 

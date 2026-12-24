@@ -1,5 +1,5 @@
 /**
- * One message of the new shell's chat: the separators above it and a kit `MessageRow` with its words, quote,
+ * One message of the chat: the separators above it and a kit `MessageRow` with its words, quote,
  * files, reactions and replies count. `renderRow` unpacks the list core's context into the scalar props here, so
  * the `memo` skips every row whose message and place did not change (a focus move re-renders two rows).
  *

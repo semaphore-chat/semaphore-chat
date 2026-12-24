@@ -30,7 +30,7 @@ export interface AdminUserFilters {
   role: AdminUserRoleFilter;
 }
 
-/** The instance's accounts, filtered. The classic page's limit: the first hundred. */
+/** The instance's accounts, filtered. The first hundred. */
 export function useAdminUsers(
   filters: AdminUserFilters,
   enabled = true,

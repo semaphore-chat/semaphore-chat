@@ -1,6 +1,6 @@
 /**
- * Community settings > Overview (C4 U3a): the community's picture, banner, name and description, as the classic
- * page's Settings tab. Changes are a draft held by the unsaved-changes bar (Reset, Save changes), as Discord's server
+ * Community settings > Overview (C4 U3a): the community's picture, banner, name and description.
+ * Changes are a draft held by the unsaved-changes bar (Reset, Save changes), as Discord's server
  * overview; new pictures upload on Save, then one PATCH carries what changed.
  */
 import { useCallback, useState, type JSX } from 'react';

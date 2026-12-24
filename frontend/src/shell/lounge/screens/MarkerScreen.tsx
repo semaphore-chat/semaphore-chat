@@ -1,6 +1,6 @@
 /**
  * The marker at `/__lounge`: a test fixture, not a template screen. It proves
- * the new shell is on screen (with the kit, the user's appearance and the shared
+ * the shell is on screen (with the kit, the user's appearance and the shared
  * call state) and gives the way back. Kept as the E2E target until the new
  * design becomes the default; nothing links to it. A `bare` descriptor: it
  * fills the frame with one island of its own.
@@ -30,7 +30,7 @@ function voiceLine(state: {
 function MarkerBody(_props: LoungeScreenProps): JSX.Element {
   const navigate = useNavigate();
   const { user } = useCurrentUser();
-  // The shared call state (VoiceProvider, above both shells): read only, no actions.
+  // The shared call state (VoiceProvider, above the shell): read only, no actions.
   const state = useVoice();
   const name = user ? user.displayName || user.username : null;
   return (

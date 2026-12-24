@@ -5,7 +5,7 @@
  * list; the reader's own row says so. A phone gets the same content in a Sheet (the template), and at wide it is the
  * right island.
  *
- * The group query is the old DM screen's (`useDmGroup`: the conversation's, with the list's entry standing in until
+ * The group query is `useDmGroup` (the conversation's, with the list's entry standing in until
  * it lands). A group that cannot be read (403/404) shows the failure, never a made-up list.
  */
 import { useCallback, useContext, useMemo, type JSX } from 'react';

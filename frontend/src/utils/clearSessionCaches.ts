@@ -20,16 +20,16 @@ export function clearSessionCaches(queryClient: QueryClient): void {
   // A refetch still waiting for its burst to end belongs to the account too.
   cancelNotificationsRefetch(queryClient);
   cancelListsRefetch(queryClient);
-  removeStoredProfiles();
+  removeRetiredStorage();
   // In-flight uploads and their pending tiles belong to the account too.
   abortAllAttachmentSends();
 }
 
-/** Profiles that earlier versions kept in localStorage (`user_<id>`). */
-function removeStoredProfiles(): void {
+/** What earlier versions kept in localStorage: profiles (`user_<id>`) and the community last opened. */
+function removeRetiredStorage(): void {
   try {
     Object.keys(localStorage)
-      .filter((key) => key.startsWith("user_"))
+      .filter((key) => key.startsWith("user_") || key === "semaphore:lastCommunityId")
       .forEach((key) => localStorage.removeItem(key));
   } catch {
     // Storage unavailable: nothing was saved

@@ -8,7 +8,8 @@
  *
  * Everything else here is the same tree AuthGate renders on success:
  * AvatarCacheProvider > NotificationProvider > VoiceProvider > RoomProvider >
- * SpeakingProvider > UserProfileProvider.
+ * SpeakingProvider > a UserProfileContext that opens nothing (the
+ * shell's own provider answers inside LoungeRoot).
  *
  * `voiceState` seeds VoiceProvider's reducer via the small `initialState`
  * seam added to `contexts/VoiceProvider.tsx` for exactly this purpose.
@@ -21,9 +22,11 @@ import { type VoiceState } from '../../contexts/VoiceContext';
 import { VoiceProvider } from '../../contexts/VoiceProvider';
 import { RoomProvider } from '../../contexts/RoomContext';
 import { SpeakingProvider } from '../../contexts/SpeakingContext';
-import { UserProfileProvider } from '../../contexts/UserProfileProvider';
+import { UserProfileContext } from '../../contexts/UserProfileContext';
 import { createFakeSocket } from './fakeSocket';
 import { configureMockAuth } from './auth';
+
+const NO_PROFILES = { openProfile: () => undefined, closeProfile: () => undefined };
 
 // One fake socket per browser tab is plenty — nothing on the other end ever
 // changes, so there's no reason to recreate it per story.
@@ -45,7 +48,7 @@ export const AuthenticatedShell: React.FC<AuthenticatedShellProps> = ({ children
           <VoiceProvider initialState={voiceState}>
             <RoomProvider>
               <SpeakingProvider>
-                <UserProfileProvider>{children}</UserProfileProvider>
+                <UserProfileContext.Provider value={NO_PROFILES}>{children}</UserProfileContext.Provider>
               </SpeakingProvider>
             </RoomProvider>
           </VoiceProvider>

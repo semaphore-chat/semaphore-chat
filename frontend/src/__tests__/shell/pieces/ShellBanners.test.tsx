@@ -1,7 +1,7 @@
 /**
- * The new shell's banner row: the view (kit Alerts, most urgent first, as many as fit), the cap rule,
+ * The shell's banner row: the view (kit Alerts, most urgent first, as many as fit), the cap rule,
  * the three connection states with their grace period, read-out-once across remounts, and the model
- * fed from the headless state both shells share (data/).
+ * fed from the headless state in data/.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook, screen, within } from '@testing-library/react';
@@ -12,12 +12,12 @@ import { renderWithKit } from '../../test-utils/renderWithKit';
 import { createFakeElectronAPI, emitOnSubscribe } from '../../test-utils/fakeElectronAPI';
 import { ShellBanners } from '../../../shell/lounge/pieces/ShellBanners';
 import {
-  CONNECTION_GRACE_MS,
   NO_BANNERS,
-  useShellBannersModel,
   visibleBanners,
   type ShellBannersModel,
 } from '../../../shell/lounge/pieces/shellBannersModel';
+import { CONNECTION_GRACE_MS } from '../../../data/connection';
+import { useShellBannersModel } from '../../../shell/lounge/pieces/useShellBannersModel';
 import { connectAppUpdates } from '../../../data/appUpdate';
 import { dismissDesktopSignInNotice, showDesktopSignInNotice } from '../../../data/signInNotice';
 import { forgetAllAnnouncements } from '../../../shell/bannerMemory';
@@ -42,7 +42,6 @@ const ring = vi.hoisted(() => ({
   prompt: null as null | {
     dmGroupId: string;
     callerName: string;
-    callerAvatarFileId: null;
     groupName: string;
     accept: () => Promise<'joined' | 'busy' | 'cancelled' | 'failed'>;
     decline: () => void;
@@ -401,7 +400,6 @@ describe('useShellBannersModel (from the shared state)', () => {
     ring.prompt = {
       dmGroupId: 'dm-hangout',
       callerName: 'Priya Diallo',
-      callerAvatarFileId: null,
       groupName: 'Hangout',
       accept,
       decline,
@@ -444,7 +442,6 @@ describe('useShellBannersModel (from the shared state)', () => {
     ring.prompt = {
       dmGroupId: 'dm-hangout',
       callerName: 'Priya Diallo',
-      callerAvatarFileId: null,
       groupName: 'Hangout',
       accept,
       decline: vi.fn(),
@@ -462,7 +459,6 @@ describe('useShellBannersModel (from the shared state)', () => {
     ring.prompt = {
       dmGroupId: 'dm-hangout',
       callerName: 'Priya Diallo',
-      callerAvatarFileId: null,
       groupName: 'Hangout',
       accept,
       decline: vi.fn(),

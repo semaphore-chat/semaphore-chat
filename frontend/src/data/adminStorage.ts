@@ -45,7 +45,7 @@ export function sortStorageUsers(users: readonly UserStorageStatsDto[], order: S
   return order === 'asc' ? copy.reverse() : copy;
 }
 
-/** The usage bar's tone: red over 90%, accent otherwise (the classic page's error threshold). */
+/** The usage bar's tone: red over 90%, accent otherwise. */
 export function storageTone(percent: number): 'danger' | 'accent' {
   return percent > 90 ? 'danger' : 'accent';
 }

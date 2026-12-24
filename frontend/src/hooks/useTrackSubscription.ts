@@ -176,15 +176,6 @@ export function useTrackSubscription(): TrackSubscriptionActions {
         subscribePublication(publication, `published-audio:${participant.identity}`);
       } else if (isOptInSource(publication.source)) {
         unsubscribePublication(publication, `published:${participant.identity}`);
-        // Surface new screen shares: open the video panel so the viewer sees
-        // the "Click to watch" tile (watching remains opt-in per subscription policy)
-        if (publication.source === TRACK_SOURCE.ScreenShare) {
-          logger.info('[TrackSubscription] Screen share published, opening video panel', participant.identity);
-          // Reveal fully (show + un-collapse) so a viewer with the pill
-          // collapsed doesn't miss a screen share that just started.
-          dispatch({ type: VoiceActionType.SetShowVideoTiles, payload: true });
-          dispatch({ type: VoiceActionType.SetPipCollapsed, payload: false });
-        }
       }
     };
 

@@ -85,7 +85,6 @@ import { handleNewMessage } from '../../../socket-hub/handlers/messageHandlers';
 import { handleVoiceUserJoined } from '../../../socket-hub/handlers/voiceHandlers';
 import { CommunityLeft } from '../../../shell/lounge/pieces/community/CommunityLeft';
 import { NO_SCREEN_CHROME, ScreenChromeContext, type ScreenChrome } from '../../../shell/lounge/screen';
-import { LAST_COMMUNITY_KEY } from '../../../utils/lastCommunity';
 import { forgetVoiceChannels, knownVoiceChannels } from '../../../shell/voiceChannelMemory';
 import { CommunityHeader } from '../../../shell/lounge/pieces/community/CommunityHeader';
 import { VoiceRoomCard } from '../../../shell/lounge/pieces/community/VoiceRoomCard';
@@ -369,11 +368,8 @@ describe('CommunityLeft (connected)', () => {
       expect(location).toBe('/community/c-1');
       // (The dialog is modal: the island behind it is hidden from the accessibility tree.)
       expect(screen.getByRole('heading', { name: 'Couch Co-op', level: 2, hidden: true })).toBeInTheDocument();
-      // The community was remembered for Home when it loaded; leaving forgets it.
-      expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBe('c-1');
       answer();
       await waitFor(() => expect(location).toBe('/'));
-      expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBeNull();
       expect(leave).toHaveBeenCalledTimes(1);
       expect(await screen.findByText('Left Couch Co-op')).toBeInTheDocument();
     });
@@ -403,7 +399,6 @@ describe('CommunityLeft (connected)', () => {
       await user.click(within(dialog).getByRole('button', { name: 'Leave community' }));
       expect(await within(dialog).findByText(OWNER)).toBeInTheDocument();
       expect(location).toBe('/community/c-1');
-      expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBe('c-1');
     });
   });
 
@@ -662,14 +657,6 @@ describe('CommunityLeft (the phone community home, PR 9b)', () => {
     expect(showRight).toHaveBeenCalledTimes(1);
   });
 
-  it('records the community for the classic Home tab', async () => {
-    localStorage.removeItem(LAST_COMMUNITY_KEY);
-    serve();
-    renderLeft();
-    await screen.findByRole('heading', { name: 'Couch Co-op', level: 2 });
-    expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBe('c-1');
-  });
-
   it("notes the voice rooms' channel ids as the channel screen's first-render hint, not the text channels", async () => {
     forgetVoiceChannels();
     serve();
@@ -677,14 +664,6 @@ describe('CommunityLeft (the phone community home, PR 9b)', () => {
     await screen.findByRole('heading', { name: 'Couch Co-op', level: 2 });
     await waitFor(() => expect(knownVoiceChannels().has('vc-squad')).toBe(true));
     expect(knownVoiceChannels().has('ch-general')).toBe(false);
-  });
-
-  it('does not record a community the user cannot open', async () => {
-    localStorage.removeItem(LAST_COMMUNITY_KEY);
-    serve({ community: () => HttpResponse.json({ statusCode: 403, message: 'Forbidden' }, { status: 403 }) });
-    renderLeft();
-    await screen.findByRole('heading', { name: "You're not a member of this community" });
-    expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBeNull();
   });
 
   it('a tapped channel row is busy while its screen loads; a hash change elsewhere clears it', async () => {

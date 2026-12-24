@@ -1,5 +1,5 @@
 /**
- * clearShellSessionState (review I5): one teardown for the new design's per-session state, called on
+ * clearShellSessionState (review I5): one teardown for the shell's per-session state, called on
  * every session-ending path. The paths are tested in AuthGate.test, useLogout.test and here (Settings'
  * server switch is covered by its own call; see the report).
  */
@@ -10,7 +10,6 @@ import { showDesktopSignInNotice, useDesktopSignInBanner } from '../../data/sign
 import { FIXTURES_KEY } from '../../shell/fixtureAccess';
 import { takeFirstAnnouncement } from '../../shell/bannerMemory';
 import { rememberActivatedRow, rememberedRow, rowMarker } from '../../shell/routeMemory';
-import { LAST_COMMUNITY_KEY, rememberLastCommunity, readLastCommunity } from '../../utils/lastCommunity';
 import { knownVoiceChannels, noteVoiceChannels } from '../../shell/voiceChannelMemory';
 import { forgetSettingsReturn, noteSettingsEntry, settingsReturnPath } from '../../shell/lounge/screens/settings/sections';
 import { forgetRouteMemory, notePathname } from '../../shell/routeMemory';
@@ -39,13 +38,6 @@ describe('clearShellSessionState', () => {
     expect(rememberedRow('/__lounge/community/c-1')).toBeNull();
     // A new marker: nothing keyed by the previous user's ids is kept.
     expect(rowMarker('dock:c-2')).not.toBe(marker);
-  });
-
-  it("forgets the previous user's last-opened community", () => {
-    rememberLastCommunity('c-1');
-    expect(readLastCommunity()).toBe('c-1');
-    clearShellSessionState();
-    expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBeNull();
   });
 
   it('forgets the voice channels the new shell has seen', () => {

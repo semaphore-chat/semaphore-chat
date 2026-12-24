@@ -1,7 +1,7 @@
 /**
  * A community's mention groups as its settings manage them (#848 C4, M2): the groups with their member counts, one
- * group's members, creating a group, renaming it, changing who it mentions and deleting it. The gates are the classic
- * tab's and the server's: `READ_ALIAS_GROUP` lists, `CREATE_ALIAS_GROUP` makes one, `UPDATE_ALIAS_GROUP` renames it,
+ * group's members, creating a group, renaming it, changing who it mentions and deleting it. The gates are
+ * the server's: `READ_ALIAS_GROUP` lists, `CREATE_ALIAS_GROUP` makes one, `UPDATE_ALIAS_GROUP` renames it,
  * `UPDATE_ALIAS_GROUP_MEMBER` changes its members, and `DELETE_ALIAS_GROUP` deletes it. The name is 1-50 letters, numbers, hyphens or underscores
  * (`CreateAliasGroupDto`, `UpdateAliasGroupDto`).
  *

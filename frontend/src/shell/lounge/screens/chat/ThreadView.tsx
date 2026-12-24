@@ -1,5 +1,5 @@
 /**
- * A thread in the new shell's chat (PR 10d-B): full screen over its channel (the kit ChatPane's `cover`; the channel
+ * A thread in the chat (PR 10d-B): full screen over its channel (the kit ChatPane's `cover`; the channel
  * stays mounted underneath with its scroll), opened from a row's "3 replies" or "Reply in thread". The parent
  * message first, then the replies oldest first on the shared list core (`startAt="start"`, as the old phone thread
  * opens at the top), the next page loading near the end, the reply composer (the channel's, in its thread mode:

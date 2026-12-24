@@ -2,8 +2,8 @@
  * The user's own card at the foot of the left island (design §3.3; compact and wide only, a phone has
  * none): avatar with presence, name, a line ("In Squad Up" in a call, else the status text), and in a
  * call the mic and deafen STATE as status (an icon and words, no buttons: the call controls live on the
- * call bar at every width). The state comes from the call bar model, the one model both shells read, so
- * push-to-talk, server mute and a missing SPEAK permission read as they do on the classic bar.
+ * call bar at every width). The state comes from the call bar model, so
+ * push-to-talk, server mute and a missing SPEAK permission read as they do on the bar.
  * The account menu at its end (a "more" button): Settings, Keyboard shortcuts (the shortcut sheet), Your profile
  * (your profile Sheet), and Sign out…, asked first (the frame's sign-out question, `../signOutConfirm`).
  */
@@ -198,7 +198,7 @@ export function UserCardConnected(): JSX.Element {
       line={line || null}
       call={model ? callFromModel(model) : null}
       onSettings={() => startTransition(() => navigate('/settings'))}
-      // Your own profile Sheet (#848 C4, U2), with Edit profile; the old shell's dialog only where there is no Lounge provider.
+      // Your own profile Sheet (#848 C4, U2), with Edit profile; the profile page only where there is no Lounge provider.
       onProfile={() => (user && openProfile ? openProfile(user.id) : startTransition(() => navigate('/profile')))}
       onSignOut={requestSignOut}
       onInstanceAdmin={isAdmin ? () => startTransition(() => navigate('/admin')) : undefined}

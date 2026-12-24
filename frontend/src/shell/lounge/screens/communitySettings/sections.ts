@@ -1,14 +1,13 @@
 /**
  * A community's settings' sections (`/community/:communityId/settings/:section`, C4 U3a), in the nav's order (Discord's:
- * the community, then its people, then moderation). Every section is converted: the new shell shows all of them, and the
- * classic page at `/community/:id/edit` is no longer the target of any of these rows.
+ * the community, then its people, then moderation). Every section is converted: the shell shows all of them.
  */
 import type { CommunitySectionId, CommunitySettingsAccess } from '../../../../data/communitySettings';
 
 export interface CommunitySection {
   readonly id: CommunitySectionId;
   readonly name: string;
-  /** The new shell shows it. Kept so a future section can be registered before it is built. */
+  /** The shell shows it. Kept so a future section can be registered before it is built. */
   readonly converted: boolean;
 }
 
@@ -31,7 +30,7 @@ export function visibleSections(access: Pick<CommunitySettingsAccess, 'sections'
 }
 
 /**
- * Pure: the section a path shows. The one it names when the user may open it and the new shell shows it; else the
+ * Pure: the section a path shows. The one it names when the user may open it and the shell shows it; else the
  * first such section; null when there is none.
  */
 export function convertedSectionFor(id: string | undefined, access: Pick<CommunitySettingsAccess, 'sections'>): CommunitySection | null {

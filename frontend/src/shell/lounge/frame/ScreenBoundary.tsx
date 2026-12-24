@@ -1,6 +1,6 @@
 /**
- * The new shell's error boundary around a screen (or a screen's centre). Kit-free and without the
- * old app's ErrorBoundary, which lives in components/ (outside the new shell's import boundary).
+ * The shell's error boundary around a screen (or a screen's centre). Kit-free and without the
+ * app's ErrorBoundary, which lives in components/ (outside the shell's import boundary).
  * It clears its error when `resetKey` changes (another path), so the frame around it stays mounted.
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react';

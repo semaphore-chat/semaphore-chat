@@ -3,7 +3,6 @@ import { renderHook, act } from '@testing-library/react';
 import { DisconnectReason, type Room } from 'livekit-client';
 import { useVoiceForegroundResync, REJOIN_BACKOFF_MS } from '../../hooks/useVoiceForegroundResync';
 import { VoiceActionType, VoiceEndReason, VoiceSessionType, type VoiceState } from '../../contexts/VoiceContext';
-import { VideoLayoutMode } from '../../types/videoLayout';
 import { ROOM_EVENT, CONNECTION_STATE } from '../../features/voice/livekitEvents';
 import { cancelVoiceReconnect } from '../../features/voice/reconnectControl';
 import { createElectronWrapper } from '../test-utils/wrappers';
@@ -59,8 +58,6 @@ function createVoiceState(overrides: Partial<VoiceState> = {}): VoiceState {
     currentDmGroupId: null,
     dmGroupName: null,
     isDeafened: false,
-    showVideoTiles: false,
-    pipCollapsed: false,
     screenShareAudioFailed: false,
     selectedAudioInputId: null,
     selectedAudioOutputId: null,
@@ -70,10 +67,6 @@ function createVoiceState(overrides: Partial<VoiceState> = {}): VoiceState {
     watchingCameras: new Set<string>(),
     watchingScreenShares: new Set<string>(),
     hiddenLocalTiles: new Set<string>(),
-    stageMounted: false,
-    layoutMode: VideoLayoutMode.Grid,
-    pinnedTileId: null,
-    spotlightTileId: null,
     reconnect: null,
     lastEnded: null,
     joinFailure: null,

@@ -6,7 +6,7 @@ import { tokens } from '../../theme/generated/tokens';
  */
 export const TYPING_LINE_HEIGHT = tokens.space['2xl'];
 
-/** The words, as the old shell writes them: one name, two names, or the first name and how many others. */
+/** The words: one name, two names, or the first name and how many others. */
 export function typingText(names: readonly string[]): string {
   if (names.length === 0) return '';
   if (names.length === 1) return `${names[0]} is typing…`;

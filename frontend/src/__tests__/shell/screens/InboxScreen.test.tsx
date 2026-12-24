@@ -1,6 +1,6 @@
 /**
  * The inbox screen (C4 I1a): its quiet centre, and the old `?group=` deep link replaced by the conversation's own
- * route (which the old shell shows until I2b).
+ * route.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';

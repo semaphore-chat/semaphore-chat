@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
-import { createFakeElectronAPI } from '../test-utils';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
 
 const mockNavigate = vi.fn();
 vi.mock('react-router-dom', async (importOriginal) => ({
@@ -15,7 +13,6 @@ const actions = {
   toggleDeafen: vi.fn(),
   leaveVoiceChannel: vi.fn(),
   cancelReconnect: vi.fn(),
-  revealVideoTiles: vi.fn(),
   toggleScreenShare: vi.fn().mockResolvedValue(undefined),
 };
 const m = vi.hoisted(() => ({
@@ -73,7 +70,7 @@ beforeEach(() => {
   m.speaking = new Map();
 });
 
-const model = (touch = false, options?: { shell: 'lounge' | 'classic' }) => renderHook(() => useCallBarModel(touch, options));
+const model = (touch = false) => renderHook(() => useCallBarModel(touch));
 
 describe('useCallBarModel: the call', () => {
   it('is null when not in a call', () => {
@@ -151,19 +148,12 @@ describe('useCallBarModel: the call', () => {
     expect(actions.toggleScreenShare).toHaveBeenCalledTimes(1);
   });
 
-  it('Open call view goes to the call route and shows the tiles in the classic shell', () => {
+  it('Open call view goes to the call route: the room on the stage', () => {
     model().result.current!.actions.openCallView();
     expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1', { state: { showCall: true } });
-    expect(actions.revealVideoTiles).toHaveBeenCalled();
   });
 
-  it('Open call view in the Lounge only navigates: the route is the room on the stage', () => {
-    model(false, { shell: 'lounge' }).result.current!.actions.openCallView();
-    expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1', { state: { showCall: true } });
-    expect(actions.revealVideoTiles).not.toHaveBeenCalled();
-  });
-
-  it('Open call view in the Lounge only navigates for a DM call too: the conversation shows its call inline', () => {
+  it('Open call view for a DM call goes to the conversation and asks it to show the call', () => {
     m.state = {
       ...IN_CHANNEL,
       contextType: VoiceSessionType.Dm,
@@ -171,30 +161,8 @@ describe('useCallBarModel: the call', () => {
       currentDmGroupId: 'dm-1',
       dmGroupName: 'Aiko',
     };
-    model(false, { shell: 'lounge' }).result.current!.actions.openCallView();
+    model().result.current!.actions.openCallView();
     expect(mockNavigate).toHaveBeenCalledWith('/direct-messages/dm-1', { state: { showCall: true } });
-    expect(actions.revealVideoTiles).not.toHaveBeenCalled();
-  });
-
-  it('Open call view for a DM call in the desktop app shows the tiles: its DM routes are the old shell\'s', () => {
-    setElectronAPIOverride(createFakeElectronAPI());
-    m.state = {
-      ...IN_CHANNEL,
-      contextType: VoiceSessionType.Dm,
-      currentChannelId: null,
-      currentDmGroupId: 'dm-1',
-      dmGroupName: 'Aiko',
-    };
-    model(false, { shell: 'lounge' }).result.current!.actions.openCallView();
-    expect(mockNavigate).toHaveBeenCalledWith('/direct-messages/dm-1', { state: { showCall: true } });
-    expect(actions.revealVideoTiles).toHaveBeenCalled();
-  });
-
-  it('Open call view for a channel in the desktop app leaves the tiles: a channel is the Lounge\'s stage there too', () => {
-    setElectronAPIOverride(createFakeElectronAPI());
-    model(false, { shell: 'lounge' }).result.current!.actions.openCallView();
-    expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1', { state: { showCall: true } });
-    expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
   it('Leave hangs up', () => {

@@ -1,7 +1,7 @@
 /**
  * Community settings > Soundboard (#848 C4, M2): the community's clips with their optional emoji, Play for a local
  * preview and Delete behind a confirm, and Add sound (name, emoji and the clip: MP3, WAV, OGG, WebM or AAC, 1MB at
- * most). The limits are checked before the upload, as the classic tab's dialog does.
+ * most). The limits are checked before the upload.
  */
 import { useRef, useState, type JSX } from 'react';
 import {

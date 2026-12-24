@@ -1,12 +1,10 @@
 /* eslint-disable react-refresh/only-export-components */
 import React, { createContext, useContext, useState, useCallback, useLayoutEffect, useRef } from "react";
-import { Snackbar, Alert, AlertColor } from "@mui/material";
 import { logger } from "../utils/logger";
-import { publishNotice, registerNoticeRequester } from "./noticeChannel";
-import { useShownShellKind } from "../shell/shownShellKind";
+import { publishNotice, registerNoticeRequester, type Notice, type NotificationSeverity } from "./noticeChannel";
 
 interface NotificationContextType {
-  showNotification: (message: string, severity?: AlertColor) => void;
+  showNotification: (message: string, severity?: NotificationSeverity) => void;
 }
 
 export const NotificationContext = createContext<NotificationContextType | undefined>(
@@ -40,73 +38,37 @@ interface NotificationProviderProps {
   children: React.ReactNode;
 }
 
+/**
+ * Owns the app's one transient notice (the latest wins) and publishes it (contexts/noticeChannel.ts).
+ * The shell presents it as a kit toast; a notice asked for while no shell is on screen waits for one.
+ */
 export const NotificationProvider: React.FC<NotificationProviderProps> = ({
   children,
 }) => {
-  const [open, setOpen] = useState(false);
-  const [message, setMessage] = useState("");
-  const [severity, setSeverity] = useState<AlertColor>("info");
-  // One notice at a time, the latest wins (contexts/noticeChannel.ts). While the new design's shell is
-  // shown it presents the notice as a kit toast and this snackbar renders nothing; the notice stays open
-  // here until a presenter has shown it for its time, so a flip either way hands it over, never drops it.
-  const lounge = useShownShellKind() === "lounge";
-  const [key, setKey] = useState(0);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const keyRef = useRef(0);
-  const [announced, setAnnounced] = useState<number | null>(null);
 
   useLayoutEffect(() => {
-    publishNotice(open ? { key, message, severity, announced: announced === key } : null, {
-      dismiss: (k) => {
-        if (k === keyRef.current) setOpen(false);
+    publishNotice(notice, {
+      dismiss: (key) => {
+        if (key === keyRef.current) setNotice(null);
       },
-      markAnnounced: (k) => setAnnounced(k),
     });
-  }, [open, key, message, severity, announced]);
+  }, [notice]);
   useLayoutEffect(() => () => publishNotice(null, null), []);
 
   const showNotification = useCallback(
-    (msg: string, sev: AlertColor = "info") => {
+    (message: string, severity: NotificationSeverity = "info") => {
       keyRef.current += 1;
-      setKey(keyRef.current);
-      setMessage(msg);
-      setSeverity(sev);
-      setOpen(true);
+      setNotice({ key: keyRef.current, message, severity });
     },
     []
   );
   useLayoutEffect(() => registerNoticeRequester(showNotification), [showNotification]);
 
-  const handleClose = (
-    _event?: React.SyntheticEvent | Event,
-    reason?: string
-  ) => {
-    if (reason === "clickaway") {
-      return;
-    }
-    setOpen(false);
-  };
-
   return (
     <NotificationContext.Provider value={{ showNotification }}>
       {children}
-      {!lounge && (
-        <Snackbar
-          open={open}
-          autoHideDuration={3000}
-          onClose={handleClose}
-          anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-        >
-          <Alert
-            onClose={handleClose}
-            severity={severity}
-            sx={{ width: "100%" }}
-            // Handed over from the new shell's toast, which read it out already: show it, do not speak it again.
-            {...(announced === key ? { role: "status", "aria-live": "off" as const } : {})}
-          >
-            {message}
-          </Alert>
-        </Snackbar>
-      )}
     </NotificationContext.Provider>
   );
 };

@@ -2,7 +2,7 @@
  * The "All communities" sheet the dock's All button opens (design §3.2): the instance heading, every
  * community the server lists for this user as a row with its state line, a filter field above 8
  * communities, "Create a community" when the user may, and on a phone Notifications (with its unread count:
- * the classic phone's bottom-nav tab), Settings, Your profile and Sign out at the foot (PA-10: a phone Lounge
+ * with its unread count), Settings, Your profile and Sign out at the foot (PA-10: a phone
  * screen has no user card and no navigation). Sign out… is asked first
  * (the frame's question); the sheet stays open under it, so Cancel returns to the row. One keyboard list over the rows
  * (`useListFocus`, vertical, typeahead). Loading, empty and error through `LoadState`.

@@ -1,6 +1,6 @@
 /**
  * The replay trim's preview: the buffer's snapshot (and its warm-up retries), the video element that plays it, the
- * playback controls and the selected range. Shared by the classic `TrimPreview` and the new design's trim; each draws
+ * playback controls and the selected range. The trim view draws
  * its own controls around it. The `<video>` element takes `videoRef`.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';

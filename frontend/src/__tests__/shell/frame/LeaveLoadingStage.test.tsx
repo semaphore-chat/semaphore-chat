@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import { useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { VoiceProvider } from '../../../contexts/VoiceProvider';
-import { BottomChromeProvider } from '../../../contexts/BottomChromeContext';
 import { IncomingCallProvider } from '../../../contexts/IncomingCallContext';
 import { RoomContext } from '../../../contexts/RoomContextDef';
 import { chooseShell } from '../../../shell/chooseShell';
@@ -152,28 +151,24 @@ function renderChannel(centre: ComponentType<LoungeScreenProps>, more: LoungeRou
   const routes = [route, ...more, ...LOUNGE_ROUTES];
   viewport(WIDTH.wide);
   const view = renderWithProviders(
-    <BottomChromeProvider>
+    <VoiceProvider>
+      <RoomContext.Provider value={{ room: null, setRoom: () => undefined, getRoom: () => null }}>
+        <IncomingCallProvider>
+          <Harness routes={routes} />
+        </IncomingCallProvider>
+      </RoomContext.Provider>
+    </VoiceProvider>,
+    { routerProps: { initialEntries: [URL] } },
+  );
+  const rerender = () =>
+    view.rerender(
       <VoiceProvider>
         <RoomContext.Provider value={{ room: null, setRoom: () => undefined, getRoom: () => null }}>
           <IncomingCallProvider>
             <Harness routes={routes} />
           </IncomingCallProvider>
         </RoomContext.Provider>
-      </VoiceProvider>
-    </BottomChromeProvider>,
-    { routerProps: { initialEntries: [URL] } },
-  );
-  const rerender = () =>
-    view.rerender(
-      <BottomChromeProvider>
-        <VoiceProvider>
-          <RoomContext.Provider value={{ room: null, setRoom: () => undefined, getRoom: () => null }}>
-            <IncomingCallProvider>
-              <Harness routes={routes} />
-            </IncomingCallProvider>
-          </RoomContext.Provider>
-        </VoiceProvider>
-      </BottomChromeProvider>,
+      </VoiceProvider>,
     );
   return { ...view, rerender };
 }

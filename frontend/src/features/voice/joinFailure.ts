@@ -88,7 +88,7 @@ function classifyLivekit(error: LivekitConnectionErrorLike): VoiceFailureKind | 
     case CONNECTION_ERROR_REASON.WebSocket:
       return VoiceFailureKind.ServerUnreachable;
     case CONNECTION_ERROR_REASON.Timeout:
-      // Signalling or the peer connection timed out: the classic blocked-UDP symptom.
+      // Signalling or the peer connection timed out: the usual blocked-UDP symptom.
       return VoiceFailureKind.MediaUnreachable;
     case CONNECTION_ERROR_REASON.InternalError:
       return /could not establish (pc|publisher|subscriber)/i.test(error.message)

@@ -1,19 +1,10 @@
 /**
- * What the new shell's banner row shows, from the headless state both shells share (data/), and which
- * of it fits (review I7). The view (ShellBanners) takes the model as closed props, so stories render
- * every state without a store.
+ * What the banner row shows, and which of it fits (review I7). Pure: the signed-in shell fills it
+ * (useShellBannersModel), the sign-in screens fill the browser part (auth/AuthBanners). The view
+ * (ShellBanners) takes the model as closed props, so stories render every state without a store.
  */
-import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { useToasts, type WidthRange } from '../../../kit';
-import { CONNECTION_GRACE_MS, useConnectionState } from '../../../data/connection';
-import { dmConversationPath } from '../../../data/inbox';
-import { useIncomingCallPrompt } from '../../../data/incomingCall';
-import { useAppUpdate } from '../../../data/appUpdate';
-import { useDesktopSignInBanner } from '../../../data/signInNotice';
-import { useBrowserOnline, useInstallOffer, useWebUpdate } from '../../../data/pwa';
-import { openInNewTab, useNativeAppNudge } from '../../../data/nativeAppNudge';
-import { useNativeMoveNotice, type NativeMoveNotice } from '../../../data/nativeMove';
+import type { WidthRange } from '../../../kit';
+import type { NativeMoveNotice } from '../../../data/nativeMove';
 
 /** Why the app cannot talk to the server: the browser has no network, the server cannot be reached, or the first connect is slow. */
 export type ConnectionProblem = 'offline' | 'unreachable' | 'connecting';
@@ -109,85 +100,4 @@ export function presentBanners(model: ShellBannersModel): BannerKind[] {
   if (model.nativeApp && present.length === 0) present.push('nativeApp');
   if (model.nativeMove && present.length === 0) present.push('nativeMove');
   return present;
-}
-
-export { CONNECTION_GRACE_MS };
-
-/** The connection problem, after the grace period for the server ones; the browser offline at once. */
-function useConnectionProblem(): ConnectionProblem | null {
-  const online = useBrowserOnline();
-  const state = useConnectionState();
-  const [lasting, setLasting] = useState<'connecting' | 'reconnecting' | null>(null);
-  useEffect(() => {
-    if (state === 'connected') {
-      setLasting(null);
-      return undefined;
-    }
-    const timer = setTimeout(() => setLasting(state), CONNECTION_GRACE_MS);
-    return () => clearTimeout(timer);
-  }, [state]);
-  if (!online) return 'offline';
-  if (state === 'connected' || lasting !== state) return null;
-  return state === 'reconnecting' ? 'unreachable' : 'connecting';
-}
-
-export function useShellBannersModel(): ShellBannersModel {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const toasts = useToasts();
-  const call = useIncomingCallPrompt();
-  const connection = useConnectionProblem();
-  const signIn = useDesktopSignInBanner();
-  const update = useAppUpdate();
-  const webUpdate = useWebUpdate();
-  const installOffer = useInstallOffer();
-  const nativeApp = useNativeAppNudge();
-  const nativeMove = useNativeMoveNotice();
-  return {
-    nativeMove,
-    incomingCall: call && {
-      callerName: call.callerName,
-      groupName: call.groupName,
-      // The conversation the call is in (where the call has a stage while it runs), then answer it.
-      onJoin: () => {
-        const path = dmConversationPath(call.dmGroupId);
-        if (location.pathname !== path) navigate(path);
-        void call.accept().then((outcome) => {
-          // The ring stays up when the join did not land, so the conversation's prompt can retry.
-          if (outcome !== 'joined') {
-            void toasts.show({ tone: 'danger', message: "Couldn't join the call. Try again." });
-          }
-        });
-      },
-      onDecline: call.decline,
-    },
-    connection,
-    signIn: signIn && { message: signIn.message, onDismiss: signIn.dismiss },
-    update:
-      update.state === 'ready'
-        ? { state: 'ready', version: update.version, onRestart: update.install }
-        : update.state === 'error'
-          ? { state: 'error', onDismiss: update.dismissError }
-          : update.state === 'downloading'
-            ? { state: 'downloading', progress: update.progress }
-            : null,
-    webUpdate: webUpdate && { onReload: webUpdate.reload, held: webUpdate.held },
-    install: installOffer && {
-      ios: installOffer.ios,
-      onInstall: () => {
-        if (!installOffer.installing) void installOffer.install();
-      },
-      onDismiss: installOffer.dismiss,
-    },
-    nativeApp: nativeApp && {
-      title: nativeApp.download.title,
-      text: nativeApp.download.text,
-      onDownload: () => openInNewTab(nativeApp.download.url),
-      otherPackages: nativeApp.download.otherPackages && {
-        label: nativeApp.download.otherPackages.label,
-        onOpen: () => openInNewTab(nativeApp.download.otherPackages!.url),
-      },
-      onDismiss: nativeApp.dismiss,
-    },
-  };
 }

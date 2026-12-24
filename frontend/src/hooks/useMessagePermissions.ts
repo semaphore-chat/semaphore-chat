@@ -11,8 +11,8 @@ interface UseMessagePermissionsParams {
   /** The current user's ID */
   currentUserId?: string;
   /**
-   * The message's community. Optional: without it the route's `:communityId` param is used (the old shell, where
-   * the chat is inside a `<Route>`). The new shell matches its routes itself, so `useParams()` is empty there and
+   * The message's community. Optional: without it the route's `:communityId` param is used (inside a
+   * `<Route>`). The shell matches its routes itself, so `useParams()` is empty there and
    * it passes the id.
    */
   communityId?: string;

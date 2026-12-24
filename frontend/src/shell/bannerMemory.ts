@@ -1,8 +1,8 @@
 /**
- * Which of the new shell's banners have been read out already, by a key per notice, so a banner that
- * mounts again after a shell flip shows quietly instead of being announced again (review Minor 3), and
+ * Which of the shell's banners have been read out already, by a key per notice, so a banner that
+ * mounts again shows quietly instead of being announced again (review Minor 3), and
  * the connection state last announced. Eager and tiny, so the session teardown can clear it without
- * importing the new shell's chunk.
+ * importing the shell's chunk.
  */
 const announced = new Set<string>();
 

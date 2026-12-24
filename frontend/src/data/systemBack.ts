@@ -24,8 +24,8 @@ function readCoarse(): boolean {
 /**
  * Where a navigation from inside a closing layer waits for that layer's history entry to be stepped back over
  * (the kit's `useSystemBack` returns it; the Lounge registers it). Without that, a replace would rewrite the layer's
- * entry and leave the screen's old entry under it. Kit-free on purpose: the classic shell shares the hooks that call
- * `navigateAfterLayers`, and with nothing registered the navigation runs at once.
+ * entry and leave the screen's old entry under it. Kit-free on purpose: with
+ * nothing registered the navigation runs at once.
  */
 let layerEntryRunner: ((run: () => void) => void) | null = null;
 

@@ -1,5 +1,5 @@
 /**
- * A message's actions on the new shell's chat (PR 10c-2a): a kit Sheet opened by a long press, a right-click, the
+ * A message's actions in the chat (PR 10c-2a): a kit Sheet opened by a long press, a right-click, the
  * context-menu key or Enter on the focused row. Six quick reactions on top, then the shared action model
  * (`data/chat/messageActionModel`, the old chat's menu and sheet): Reply, Edit, Pin or Unpin, Copy message content
  * and Delete, which asks first (the kit's destructive confirmation), See reactions when there are any (who
@@ -61,7 +61,7 @@ const ICON: Partial<Record<MessageActionId, IconName>> = {
   delete: 'Trash2',
 };
 
-/** The new shell's names for the shared actions (sentence case). */
+/** The names for the shared actions (sentence case). */
 const LABEL: Partial<Record<MessageActionId, string>> = {
   reply: 'Reply',
   'reply-in-thread': 'Reply in thread',

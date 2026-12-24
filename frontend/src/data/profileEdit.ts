@@ -1,6 +1,6 @@
 /**
- * Settings > Profile in the new shell (#848 C4, U2): your display name, status, "About me", avatar and banner as a
- * draft over the saved profile (`useCurrentUser`), with the old Edit Profile page's limits. Save uploads a new
+ * Settings > Profile (#848 C4, U2): your display name, status, "About me", avatar and banner as a
+ * draft over the saved profile (`useCurrentUser`), with their limits. Save uploads a new
  * picture first (`useFileUpload`), then sends only what changed in one `PATCH /users/profile`; a removed picture is
  * sent as `""`, which the server takes as "no picture". Reset (or a successful save) drops the draft.
  *

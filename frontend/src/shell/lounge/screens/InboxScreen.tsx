@@ -5,7 +5,7 @@
  * (Discord's Friends goes there, with I3). A conversation is its own screen (`DmConversationScreen`, I2b).
  *
  * The old deep link `/direct-messages?group=<id>[&highlight=…]` (a notification click, the OS notification, the
- * call bar's way back) is replaced by the conversation's own route, which both shells show (`legacyGroupRedirect`).
+ * call bar's way back) is replaced by the conversation's own route (`legacyGroupRedirect`).
  * The centre is mounted at every width (hidden on a phone), so the redirect runs at all of them.
  */
 import { useCallback, useEffect, useState, type JSX } from 'react';

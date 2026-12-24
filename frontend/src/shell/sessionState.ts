@@ -13,7 +13,6 @@ import { setNativeMoveDialogOpen } from '../data/nativeMoveDialog';
 import { closeFixtures } from './fixtureAccess';
 import { forgetAllAnnouncements } from './bannerMemory';
 import { forgetRouteMemory } from './routeMemory';
-import { forgetLastCommunity } from '../utils/lastCommunity';
 import { forgetVoiceChannels } from './voiceChannelMemory';
 import { forgetSettingsReturn } from './settingsReturn';
 
@@ -28,7 +27,7 @@ export interface ClearShellSessionStateOptions {
 /**
  * Forgets this tab's test fixtures, the desktop sign-in notice, the desktop app's open dialog about the native app, the connection history,
  * which banners were read out, and the shell's route memory (the rows the user last activated: their community and
- * channel ids), the community last opened, the voice channels it has seen and where user settings were opened from.
+ * channel ids), the voice channels it has seen and where user settings were opened from.
  */
 export function clearShellSessionState({ keepFixtures }: ClearShellSessionStateOptions = {}): void {
   if (!keepFixtures) closeFixtures();
@@ -37,7 +36,6 @@ export function clearShellSessionState({ keepFixtures }: ClearShellSessionStateO
   forgetConnectionHistory();
   forgetAllAnnouncements();
   forgetRouteMemory();
-  forgetLastCommunity();
   forgetVoiceChannels();
   forgetSettingsReturn();
 }

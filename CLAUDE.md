@@ -129,7 +129,7 @@ const MyComponent = () => {
 
 **What should be platform-agnostic:**
 - Voice/video connection logic (LiveKit works on both)
-- UI components (Material-UI works on both)
+- UI components (the kit works on both)
 - State management (TanStack Query works on both)
 - WebSocket communication (works on both)
 - REST API calls (works on both)
@@ -154,7 +154,7 @@ setElectronAPIOverride(api);          // null = web browser; src/__tests__/setup
 expect(api.getRefreshToken).toHaveBeenCalled();
 ```
 
-The provider only reaches `useElectronAPI()`; code that also calls `isElectron()` (layout, `useResponsive`) needs `setElectronAPIOverride()`. After `vi.resetModules()`, set the override on the freshly imported `electronBridge` module. Mocking `utils/platform` (`vi.mock('../../utils/platform', () => ({ isElectron: vi.fn(() => false) }))`) still works for pure detection. Ladle: `asElectron(Story, overrides)` (`src/stories/fixtures/electron.tsx`) renders a story as Electron with the fake.
+The provider only reaches `useElectronAPI()`; code that also calls `isElectron()` directly needs `setElectronAPIOverride()`. After `vi.resetModules()`, set the override on the freshly imported `electronBridge` module. Mocking `utils/platform` (`vi.mock('../../utils/platform', () => ({ isElectron: vi.fn(() => false) }))`) still works for pure detection. Ladle: `asElectron(Story, overrides)` (`src/stories/fixtures/electron.tsx`) renders a story as Electron with the fake.
 
 #### **5. Common Pitfalls**
 

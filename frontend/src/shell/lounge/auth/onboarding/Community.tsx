@@ -1,5 +1,5 @@
 /**
- * The wizard's first-community step: the classic CommunitySetupStep's switch,
+ * The wizard's first-community step: a switch,
  * name and the channels the server will create.
  */
 import { useState, type FormEvent, type JSX } from 'react';

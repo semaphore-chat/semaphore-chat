@@ -58,7 +58,7 @@ export function toCommunityInvite(dto: InviteResponseDto, now: number): Communit
   };
 }
 
-/** The link someone opens to join (the join screen's route, as the classic invite pages copy it). */
+/** The link someone opens to join (the join screen's route). */
 export function inviteUrl(code: string): string {
   return `${getInstanceUrl()}/#/join/${code}`;
 }

@@ -123,7 +123,7 @@ React contexts provide cross-cutting state:
 
 **Messaging**: `useMessages`, `useSendMessage`, `useMentionAutocomplete`, `useMessagePermissions`, `useMessageVisibility`, `useMessageFileUpload`
 
-**Voice**: `useVoiceConnection`, `useRoom`, `useScreenShareSession` (what a share does to the call: the audio-failed notice, opening the video panel on your own share; mounted once per call by `VoiceSessionEffects`), `useLocalMediaState`, `usePushToTalk`, `useSpeakingDetection`, `useVoicePresenceHeartbeat`, `useVoiceRecovery`, `useVoiceSettings`, `useParticipantTracks`, `useDeafenEffect`
+**Voice**: `useVoiceConnection`, `useRoom`, `useScreenShareSession` (what a share does to the call: the audio-failed notice; mounted once per call by `VoiceSessionEffects`), `useLocalMediaState`, `usePushToTalk`, `useSpeakingDetection`, `useVoicePresenceHeartbeat`, `useVoiceRecovery`, `useVoiceSettings`, `useParticipantTracks`, `useDeafenEffect`
 
 **Real-time**: `useSocket`, `useTypingUsers`, `useTypingEmitter`, `useNotifications`, `useNotificationSideEffects`, `useAutoMarkNotificationsRead`, `useReadReceipts`
 
@@ -131,7 +131,7 @@ React contexts provide cross-cutting state:
 
 **Media**: `useAuthenticatedFile`, `useAuthenticatedImage`, `useFileUpload`, `useReplayBuffer`
 
-**UI**: `useResponsive`, `useHapticFeedback`, `useDebounce`, `useThemeSync`
+**UI**: `useHapticFeedback`, `useDebounce`, `useThemeSync`
 
 **Profile**: `useCurrentUser`
 

@@ -1,7 +1,7 @@
 /**
  * Who reacted with one emoji, as the reader is told: the first `REACTION_PEOPLE_SHOWN` people by name (a display
- * name, else the username, else "User " and the id's last four characters, as the old tooltip), and how many more.
- * A name still loading is `null`. Both shells use it: the old chip's tooltip and the new shell's reactions sheet.
+ * name, else the username, else "User " and the id's last four characters), and how many more.
+ * A name still loading is `null`.
  */
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';

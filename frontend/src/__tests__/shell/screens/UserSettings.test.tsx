@@ -1,5 +1,5 @@
 /**
- * The new shell's user settings (#848 C4, U1a): the sections on the `settings` template, on the data hooks the old
+ * The shell's user settings (#848 C4, U1a): the sections on the `settings` template, on the data hooks the old
  * page shares, with the real SettingsFrame (its shell pieces are stand-ins, as in TemplateFrames.test).
  */
 import React from 'react';
@@ -159,7 +159,7 @@ function Settings({ section }: { section: boolean }): React.JSX.Element {
   );
 }
 
-/** What the old shell shows for the same account: its named accent (it renders the nearest one). */
+/** What the app theme shows for the same account: its named accent (it renders the nearest one). */
 function ClassicProbe(): React.JSX.Element {
   useThemeSync();
   const { settings, matchSystem } = useTheme();
@@ -285,7 +285,7 @@ describe('User settings: the nav', () => {
     const first = renderAt('/settings/appearance');
     await screen.findByRole('heading', { name: 'Appearance' });
     first.unmount();
-    // The old shell is not noted by the route memory: nothing came before this settings path.
+    // A page without the shell is not noted by the route memory: nothing came before this settings path.
     forgetRouteMemory();
     notePathname('/settings/appearance');
     const { user } = renderAt('/settings/appearance');

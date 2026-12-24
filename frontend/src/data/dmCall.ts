@@ -7,7 +7,7 @@
  * already in it, then nothing.
  *
  * Headless: no UI imports; the prompt is the same `useIncomingCallPrompt` the
- * old shell's banner renders.
+ * shell's banner renders.
  */
 import { useCallback, useMemo } from 'react';
 import { VoiceSessionType, type VoiceState } from '../contexts/VoiceContext';

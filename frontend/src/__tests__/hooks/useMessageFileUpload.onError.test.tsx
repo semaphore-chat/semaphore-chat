@@ -19,6 +19,7 @@ vi.mock('../../hooks/useOptimisticSendMessage', () => ({
 import { useMessageFileUpload } from '../../hooks/useMessageFileUpload';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import { NotificationProvider, useNotification } from '../../contexts/NotificationContext';
+import { NoticeProbe } from '../test-utils/NoticeProbe';
 import { FileCacheProvider } from '../../contexts/AvatarCacheContext';
 import { createTestQueryClient } from '../test-utils';
 import { SpanType } from '../../types/message.type';
@@ -29,7 +30,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={createTestQueryClient()}>
       <NotificationProvider>
-        <FileCacheProvider>{children}</FileCacheProvider>
+        <FileCacheProvider>{children}</FileCacheProvider> <NoticeProbe />
       </NotificationProvider>
     </QueryClientProvider>
   );
@@ -67,7 +68,7 @@ describe('useMessageFileUpload — injected error reporter', () => {
     expect(onError.mock.calls).toEqual([["Couldn't upload photo.png: Network error"], ['Failed to send message']]);
   });
 
-  it('with the classic wiring, the error shows as an error toast (as before the reporter was injected)', async () => {
+  it('a reporter wired to showNotification raises an error notice', async () => {
     const { result } = renderHook(
       () => {
         const { showNotification } = useNotification();
@@ -86,6 +87,6 @@ describe('useMessageFileUpload — injected error reporter', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent("Couldn't upload photo.png: Too large");
-    expect(alert.className).toMatch(/Error/);
+    expect(alert).toHaveAttribute('data-severity', 'error');
   });
 });

@@ -26,7 +26,7 @@ import "./utils/installPrompt";
 
 // Register service worker only in web browser (not Electron file:// context).
 // registerType is "prompt": instead of silently reloading, we surface an
-// "Update available" toast (UpdateToast) and apply the update on user consent.
+// "Update available" banner and apply the update on user consent.
 if (!isElectron()) {
   Promise.all([
     import("virtual:pwa-register"),

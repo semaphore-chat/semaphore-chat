@@ -3,7 +3,6 @@ import CssBaseline from "@mui/material/CssBaseline";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import AutoUpdater from "./components/Electron/AutoUpdater";
 import { ConnectionWizard } from "./components/Electron/ConnectionWizard";
-import { AppChrome } from "./components/PWA/AppChrome";
 import { hasServers } from "./utils/serverStorage";
 import { isElectron } from "./utils/platform";
 import { useDeepLinks } from "./hooks/useDeepLinks";
@@ -58,9 +57,6 @@ function App() {
             this boundary firing means a full reload is the safest recovery.
           */}
           <ErrorBoundary fallback={(error) => <AppErrorFallback error={error} />}>
-            {/* PWA install / update / offline chrome — each piece also has its
-                own silent boundary, so a crash there never blanks the app. */}
-            <AppChrome />
             <Suspense fallback={<AppLoadingFallback />}>
               <RouteErrorBoundary>
                 <AppRoutes />

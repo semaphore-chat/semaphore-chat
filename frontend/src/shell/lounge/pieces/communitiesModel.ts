@@ -30,7 +30,7 @@ export function notificationCountText(count: number): string | undefined {
   return count > 0 ? `${count.toLocaleString()} unread` : undefined;
 }
 
-/** The `data-lounge-row` id of a community's dock item (RouteFocus lands on it after Back from the old shell). */
+/** The `data-lounge-row` id of a community's dock item (RouteFocus lands on it after Back from outside the shell). */
 export function dockRowId(communityId: string): string {
   return `dock:${communityId}`;
 }

@@ -1,5 +1,5 @@
 /**
- * The settings section's microphone test (C4 U1b), ported from the old page's `useDeviceTest`: while `active`, it
+ * The settings section's microphone test (C4 U1b): while `active`, it
  * opens the microphone with `getUserMedia({ audio, video: false })`, reads its voice-band level
  * (`computeVoiceLevel`, the meter's 0–100 scale), and closes the AudioContext and stops the capture when `active`
  * turns false or the hook unmounts. It opens nothing until asked, and never touches a call's own microphone.

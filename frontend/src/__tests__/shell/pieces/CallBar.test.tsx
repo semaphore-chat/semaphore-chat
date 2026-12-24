@@ -1,7 +1,7 @@
 /**
  * The Lounge call bar view: for every model state, what each control shows, its accessible name, whether it
  * is enabled, and which model action it calls. The model is a fake (`stories/fixtures/callBarFixtures`); the
- * connected test (ShellCall.test.tsx) proves the actions are the classic bar's own functions.
+ * connected test (ShellCall.test.tsx) proves the actions are the voice layer's own functions.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';

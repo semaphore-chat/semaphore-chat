@@ -2,8 +2,8 @@
  * The headless half of "Sign in with browser" for the native apps (#442, #1170): the
  * confirm/hand-over/cancelled phase machine, the approve call that mints the one-use code, and the
  * redirect to the app: the desktop app's loopback listener, or the Android app's package (an `intent:`
- * URL). The classic page and the Lounge's screen render the same states with their own look; neither
- * owns any of this. The password, the code and the challenge stay here: nothing is logged or stored,
+ * URL). The screen renders these states; it
+ * owns none of this. The password, the code and the challenge stay here: nothing is logged or stored,
  * and the hand-over URL is never rendered into the page.
  *
  * The page's own `utils/desktopLogin` stays where it is: it validates the link's parameters and builds the

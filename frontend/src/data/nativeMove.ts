@@ -1,5 +1,5 @@
 /**
- * The desktop app's notice that the native app replaces it, shared by both shells. Headless.
+ * The desktop app's notice that the native app replaces it. Headless.
  *
  * The Electron main process says how this copy was installed (only where the native app can run) and whether
  * the native app has signed in (electron/native-move.ts); the server must let the native app sign in through the

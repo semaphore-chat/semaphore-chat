@@ -1,5 +1,5 @@
 /**
- * data/pwa.ts: the browser-app notices both shells show (network gone, a web update waiting, the
+ * data/pwa.ts: the browser-app notices (network gone, a web update waiting, the
  * install offer), headless.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';

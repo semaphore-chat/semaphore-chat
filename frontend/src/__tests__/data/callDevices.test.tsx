@@ -1,6 +1,6 @@
 /**
  * The call's devices (`data/callDevices`): the browser's list and the call's selection, and the promise that opening
- * the settings never asks for a camera — the classic `useDeviceSettings` does, on mount.
+ * the settings never asks for a camera — `useDeviceSettings` does, on mount.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -168,7 +168,7 @@ describe('useCallDevices', () => {
     const { result, rerender } = renderHook(() => useCallDevices());
     await waitFor(() => expect(result.current.selected.input).toBe('mic-1'));
 
-    // Saved outside the call (the classic page) while it ran.
+    // Saved outside the call while it ran.
     localStorage.setItem('semaphore_device_preferences', JSON.stringify({ audioInputDeviceId: 'mic-2' }));
     m.state = { ...m.state, isConnected: false };
     rerender();

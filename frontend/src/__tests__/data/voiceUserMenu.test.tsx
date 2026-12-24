@@ -1,6 +1,6 @@
 /**
  * The voice user menu's server half (`data/voiceUserMenu`): whether this is you,
- * the community MUTE_PARTICIPANT check classic uses, the person's own
+ * the community MUTE_PARTICIPANT check, the person's own
  * `canModerate` on top of it, the muted flag from the presence cache, the REST
  * mute call (and a failed one), and opening the profile.
  */

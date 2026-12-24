@@ -33,7 +33,7 @@ vi.mock('virtua', async () => {
   };
 });
 
-/** A plain-div row: no MUI, no classic components. */
+/** A plain-div row: no MUI, no app components. */
 function renderRow(message: Message, ctx: MessageRowContext) {
   return (
     <>

@@ -41,10 +41,6 @@ function headlessPatterns(components) {
     },
     { group: ['**/kit/*', '**/kit/**'], message: "Import the kit from its public index ('src/kit')." },
     {
-      group: ['**/hooks/useResponsive'],
-      message: "Classic breakpoints: use the kit's useWidthRange.",
-    },
-    {
       group: ['**/hooks/useScreenShare'],
       message: 'The classic useScreenShare hook is gone: stop a share with the call bar model.',
     },
@@ -59,7 +55,7 @@ function headlessPatterns(components) {
     },
     {
       group: ['**/contexts/NotificationContext'],
-      message: 'Its module renders an MUI Snackbar; the new shell reaches toasts through the notification sink.',
+      message: 'It owns the app notice: ask for one with showNotice (contexts/noticeChannel).',
     },
   ]
 }

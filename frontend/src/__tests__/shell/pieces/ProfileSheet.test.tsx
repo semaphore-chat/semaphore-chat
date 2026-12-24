@@ -1,5 +1,5 @@
 /**
- * The new shell's profile Sheet (#848 C4, U2): `LoungeProfileProvider` answers `UserProfileContext`, so every opener
+ * The shell's profile Sheet (#848 C4, U2): `LoungeProfileProvider` answers `UserProfileContext`, so every opener
  * in the Lounge (members rows, message authors, the voice tile menu, the account menu) opens the kit Sheet instead of
  * the old dialog.
  */
@@ -195,6 +195,17 @@ describe('LoungeProfileProvider and ProfileSheet', () => {
     await user.click(await within(sheet()).findByRole('button', { name: 'Message' }));
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/direct-messages/dm-7'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('says when the conversation cannot be opened, and keeps the Sheet', async () => {
+    server.use(http.post(`${API}/direct-messages`, () => HttpResponse.json({ message: 'nope' }, { status: 500 })));
+    const { user } = show('u-aiko');
+    await user.click(screen.getByRole('button', { name: 'open u-aiko' }));
+    await user.click(await within(sheet()).findByRole('button', { name: 'Message' }));
+    // Twice: the toast, and its announcement.
+    expect((await screen.findAllByText("Couldn't open the conversation. Try again.")).length).toBeGreaterThan(0);
+    expect(sheet()).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('/community/c-1/channel/ch-1');
   });
 
   it('Add friend sends a request, then offers to cancel it', async () => {

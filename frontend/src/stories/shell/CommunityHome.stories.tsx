@@ -2,8 +2,7 @@
  * The community home (`/community/:communityId`, shell/lounge/screens/CommunityHomeScreen): the first real Lounge
  * screen, the real registered descriptor in the real frame with the connected pieces on the mock-ups' data
  * (`fixtures/loungeCommunityHandlers.ts`). The app shows it at phone width only; at tablet and desktop the real path
- * is the old shell, so those widths here show what the descriptor would draw there (an empty centre), not the app.
- *
+ * (`fixtures/loungeCommunityHandlers.ts`).
  * States: the phone home, in a call, the members Sheet opened from the header's "N online", not a member, loading,
  * no channels and a long channel list.
  */

@@ -1,5 +1,5 @@
 /**
- * Create a community in the new shell (`/community/create`, #848 C4, U3a): the form, its validation, the server's
+ * Create a community in the shell (`/community/create`, #848 C4, U3a): the form, its validation, the server's
  * answer, and the screen without `CREATE_COMMUNITY`.
  */
 import React from 'react';

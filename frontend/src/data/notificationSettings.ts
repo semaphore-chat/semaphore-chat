@@ -1,6 +1,6 @@
 /**
- * The reader's notification settings as a form (Settings > Notifications), shared by both shells: the server's
- * values, a local draft, whether the draft differs, and Save / Reset. Lifted from the old `NotificationSettings`
+ * The reader's notification settings as a form (Settings > Notifications): the server's
+ * values, a local draft, whether the draft differs, and Save / Reset.
  * card; the query and its cache key are the generated ones, so the chat header's `useChannelNotifications` and this
  * form read one cache entry.
  *

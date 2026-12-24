@@ -1,8 +1,8 @@
 /**
- * First-run onboarding for the Lounge's screen; mirrors the classic wizard
- * (components/Onboarding): the status query, where the setup token comes from, the draft
+ * First-run onboarding: the status query, where the setup token comes from, the draft
  * the wizard fills in, the rules its fields enforce, and the one submit that creates the
- * instance (then signs the new admin in, exactly as the classic CompletionStep does).
+ * instance (then signs the new admin in).
+ *
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
@@ -19,7 +19,7 @@ import { getHttpStatus } from '../utils/httpError';
 import { logger } from '../utils/logger';
 import { countedLength } from './auth';
 
-/** The wizard's fields, as the classic OnboardingWizard holds them. */
+/** The wizard's fields. */
 export interface OnboardingDraft {
   adminUsername: string;
   adminPassword: string;
@@ -50,7 +50,7 @@ export function onboardingSetupToken(
   return status.setupToken ? status.setupToken : null;
 }
 
-/** The draft a fresh wizard starts from, with the classic defaults. */
+/** The draft a fresh wizard starts from, with the defaults. */
 export function createOnboardingDraft(
   setupToken: string,
   setupTokenRequired: boolean,
@@ -80,7 +80,7 @@ export interface OnboardingStatusState {
   refresh(): Promise<void>;
 }
 
-/** The instance's onboarding status, shared with the classic page through the query cache. */
+/** The instance's onboarding status, shared through the query cache. */
 export function useOnboardingStatus(): OnboardingStatusState {
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error, refetch } = useQuery(
@@ -142,7 +142,7 @@ export function validateCommunityName(value: string, createDefaultCommunity: boo
   return null;
 }
 
-/** What the server receives: the classic CompletionStep's body, with the token trimmed. */
+/** What the server receives: the setup body, with the token trimmed. */
 export function setupInstanceBody(draft: OnboardingDraft): SetupInstanceDto {
   return {
     adminUsername: draft.adminUsername,
@@ -159,14 +159,14 @@ export function setupInstanceBody(draft: OnboardingDraft): SetupInstanceDto {
 export interface SetupInstance {
   /** Creates the instance; true once the server accepted it. */
   submit(draft: OnboardingDraft): Promise<boolean>;
-  /** The setup request itself is in flight (the classic button's spinner). */
+  /** The setup request itself is in flight. */
   pending: boolean;
   /** The server's message for a refused setup, for the step's alert. */
   error: string | null;
 }
 
 /**
- * Creating the instance. The classic CompletionStep then signs its admin in
+ * Creating the instance. The wizard then signs its admin in
  * (`useSignIn` in data/auth) and shows the success step; this hook stays at the
  * one request the setup step owns.
  */
