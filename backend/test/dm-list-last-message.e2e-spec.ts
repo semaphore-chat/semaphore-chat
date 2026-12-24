@@ -126,7 +126,8 @@ describe('DM list last message (e2e)', () => {
     const loaded = await Promise.all(
       findMany.mock.results.map((result) => result.value as Promise<unknown[]>),
     );
-    expect(loaded.flat().length).toBeLessThanOrEqual(3);
+    // One for each conversation that has messages
+    expect(loaded.flat()).toHaveLength(3);
     findMany.mockRestore();
   });
 

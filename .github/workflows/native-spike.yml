@@ -10,8 +10,10 @@ on:
       - 'native/**'
       # Read by the desktop app's tests (include_str!).
       - 'shared/fixtures/**'
-      # Android has its own workflow (native-android.yml); nothing in this one reads native/android.
+      # Android has its own workflow (native-android.yml). This one reads one file there: the text
+      # generated from core's permission catalogue, held to it by a core test.
       - '!native/android/**'
+      - 'native/android/screens/src/main/java/app/semaphorechat/android/screens/PermissionText.kt'
       - 'scripts/native-baseline/**'
       - '.github/workflows/native-spike.yml'
   pull_request:
@@ -19,8 +21,10 @@ on:
       - 'native/**'
       # Read by the desktop app's tests (include_str!).
       - 'shared/fixtures/**'
-      # Android has its own workflow (native-android.yml); nothing in this one reads native/android.
+      # Android has its own workflow (native-android.yml). This one reads one file there: the text
+      # generated from core's permission catalogue, held to it by a core test.
       - '!native/android/**'
+      - 'native/android/screens/src/main/java/app/semaphorechat/android/screens/PermissionText.kt'
       - 'scripts/native-baseline/**'
       - '.github/workflows/native-spike.yml'
   workflow_dispatch:

@@ -291,6 +291,8 @@ describe('Roles', () => {
     const { user } = renderAt('/community/c-1/settings/roles');
     await user.click(await screen.findByRole('button', { name: 'Edit Event host' }));
     const sheet = await screen.findByRole('dialog', { name: 'Edit Event host' });
+    // The count is of what the editor lists
+    expect(within(sheet).getByText(`1 of ${Object.values(PERMISSION_GROUPS).flat().length} permissions`)).toBeInTheDocument();
     const name = within(sheet).getByRole('textbox', { name: /Role name/ });
     await user.clear(name);
     await user.type(name, 'Game night');
