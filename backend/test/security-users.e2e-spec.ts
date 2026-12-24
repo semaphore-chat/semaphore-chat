@@ -128,17 +128,15 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
    * before counting grants.
    */
   async function addToCommunityAndSettle(user: TestUser) {
+    // Private on the handler, so typed here to spy on it
+    const handler: object = app.get(RoomSubscriptionHandler);
     const resync = jest.spyOn(
-      app.get(RoomSubscriptionHandler) as unknown as {
-        resyncVoiceGrants: () => Promise<void>;
-      },
+      handler as { resyncVoiceGrants: () => Promise<void> },
       'resyncVoiceGrants',
     );
     await addToCommunity(user);
     expect(resync).toHaveBeenCalled();
-    await Promise.all(
-      resync.mock.results.map((r) => r.value as Promise<void>),
-    );
+    await Promise.all(resync.mock.results.map((r) => r.value as Promise<void>));
     resync.mockRestore();
   }
 

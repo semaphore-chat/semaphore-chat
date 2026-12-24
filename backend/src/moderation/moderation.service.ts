@@ -729,7 +729,9 @@ export class ModerationService {
       throw new ForbiddenException('You cannot lift your own timeout');
     }
     if (refusal === 'higher') {
-      throw new ForbiddenException('Cannot lift a timeout set by a higher role');
+      throw new ForbiddenException(
+        'Cannot lift a timeout set by a higher role',
+      );
     }
 
     await this.databaseService.communityTimeout.delete({
