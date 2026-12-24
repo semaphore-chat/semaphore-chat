@@ -30,8 +30,8 @@ const authFailureListeners: Set<AuthFailureListener> = new Set();
 /**
  * How a token refresh went:
  * - refreshed: a new access token
- * - rejected: the server refused the session (401/403, or no refresh token
- *   to send); only signing in again helps
+ * - rejected: the server refused the session (401/403), or a sign-out is
+ *   still owed to it; only signing in again helps
  * - unavailable: no answer about the session (network error, 5xx, 429...);
  *   trying again later may work
  */
