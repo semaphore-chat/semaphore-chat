@@ -145,7 +145,7 @@ helm install semaphore-chat oci://ghcr.io/semaphore-chat/semaphore-chat/charts/s
 
 The native apps read a signed manifest from the `native-preview-feed` release, which the release workflow moves once the new release is published. See `native/docs/packaging.md` in the repository.
 
-The old Electron app (last built for 0.16.0) looks for `latest.yml` in the latest release. Releases no longer carry it, so it never finds an update.
+The old Electron app (last built for 0.16.1) looks for `latest.yml` in the latest release. Releases no longer carry it, so it never finds an update.
 
 ## Version Management
 

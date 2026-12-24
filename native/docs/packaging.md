@@ -6,7 +6,7 @@ by `native/scripts/test-packages.sh`. The Windows installer is built by
 `native/scripts/test-package-windows.sh`. CI (`.github/workflows/native-package.yml`) runs all
 of them and uploads the artifacts; it never publishes a release or a repository.
 
-The Electron app is no longer built (0.16.0 was its last version; its source paths named in this
+The Electron app is no longer built (0.16.1 was its last version; its source paths named in this
 file are on the `electron-classic` branch). It remains the reference for names and desktop integration: `Semaphore Chat`, the
 `semaphore://` scheme, `Network;InstantMessaging;AudioVideo;` and the same user-facing
 description. The native client has its own stable application id,
@@ -188,7 +188,7 @@ dialog, nothing is sent anywhere). Remote reporting is not built: the Electron a
 ## Importing the Electron app's settings
 
 The app reads the Electron app's `userData/settings.json`: `closeToTray`, and a `native` block the
-Electron app (last built for 0.16.0) wrote at each start. The Electron folder is
+Electron app (last built for 0.16.1) wrote at each start. The Electron folder is
 `~/.config/Semaphore Chat` on Linux, `%APPDATA%\Semaphore Chat` on Windows and
 `~/Library/Application Support/Semaphore Chat` on macOS. The file is only read
 (`semaphore-app/src/electron_import.rs`); `shared/fixtures/electron-handover.json` is an example
@@ -857,7 +857,7 @@ doesn't move. A version the apps skipped is never built for them later.
    packages, its manifest renamed `native-latest.json` (+ `.sig`), five copies of packages under
    stable names (below), and one `SHA256SUMS` over every asset. It refuses a missing, extra or
    wrongly versioned file, two files of one name, and any `latest*.yml`: the old Electron app
-   (last built for 0.16.0) reads those from the Latest release. The body is
+   (last built for 0.16.1) reads those from the Latest release. The body is
    `.github/scripts/release-notes.sh`: the version's `CHANGELOG.md` section (or GitHub's
    generated notes), "Desktop and Android apps" (`scripts/release-notes.sh --section`), and the
    images and chart.

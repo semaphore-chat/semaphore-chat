@@ -52,7 +52,7 @@ STABLE_COPIES = {
 }
 # native file in its folder -> its name on the release
 NATIVE_RENAMES = {"latest.json": "native-latest.json", "latest.json.sig": "native-latest.json.sig"}
-# The old Electron app (last built for 0.16.0) reads its update manifests, latest*.yml, from the
+# The old Electron app (last built for 0.16.1) reads its update manifests, latest*.yml, from the
 # repository's Latest release. No release carries one, so its update check finds nothing to
 # download or install (electron-updater reports the missing file as an error). Never add one.
 ELECTRON_UPDATER_READS = "latest*.yml"
