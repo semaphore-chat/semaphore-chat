@@ -935,7 +935,10 @@ The release steps are the repository's (CLAUDE.md, "Cutting a release"); for nat
 2. Check the artifact: install a package, `semaphore-app --version`, read `notes.md`.
 3. **Publish** by pushing the tag, on the commit you dry-ran: `git tag -a vX.Y.Z -m "vX.Y.Z" &&
    git push origin vX.Y.Z`. A full release is tagged on `main`; a hotfix on its `hotfix/X.Y.Z`
-   branch, not on `main` (`git switch hotfix/X.Y.Z && git pull --ff-only` first).
+   branch, not on `main` (`git switch hotfix/X.Y.Z && git pull --ff-only` first). Before tagging a hotfix that ships
+   the server, run `gh workflow run docker-publish.yml --ref hotfix/X.Y.Z` **without** a version
+   and wait for it: it builds and scans the images, and pushes them under the branch name and
+   `sha-` tags only (never `latest`, `main` or a version).
    (Dispatch never publishes: a tag created by the workflow's token would not start
    `docker-publish.yml` and `helm-publish.yml`.)
 4. Verify: `gh release view vX.Y.Z` lists the native files, `native-latest.json`,

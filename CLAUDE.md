@@ -474,6 +474,8 @@ A hotfix (a `Parts:` release from a `hotfix/X.Y.Z` branch) is tagged on that bra
 
 ```bash
 git fetch origin --tags && git switch hotfix/X.Y.Z && git pull --ff-only
+# Ships the server: build and scan the images first. No version: only branch-name and sha- tags.
+gh workflow run docker-publish.yml --ref hotfix/X.Y.Z   # wait for it to pass
 git tag -a vX.Y.Z -m "vX.Y.Z"
 git push origin vX.Y.Z
 ```

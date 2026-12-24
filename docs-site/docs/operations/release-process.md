@@ -102,6 +102,8 @@ git switch -c hotfix/1.0.1 v1.0.0
 git cherry-pick <fix commit>
 # add the CHANGELOG section with its Parts line, commit, push the branch
 gh workflow run release.yml --ref hotfix/1.0.1 -f version=1.0.1   # dry run
+# ships the server: build and scan the images; without a version it pushes only branch and sha- tags
+gh workflow run docker-publish.yml --ref hotfix/1.0.1
 git tag -a v1.0.1 -m "v1.0.1" && git push origin v1.0.1
 ```
 
