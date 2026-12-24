@@ -13,7 +13,7 @@
 //! - **No ringing:** a DM's call is rejoined only while someone else is in it.
 
 use super::AppRoot;
-use crate::settings::{InputMode, SavedCall, SettingsStore};
+use crate::settings::{InputMode, SaveError, SavedCall, SettingsStore};
 use gpui_kit::{Context, Window};
 use semaphore_core::model::{
     LoadState, ViewKey, VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
@@ -39,6 +39,8 @@ pub(super) struct CallMemory {
     pending: Option<SavedCall>,
     /// The room a rejoin is joining, to mark its record once connected.
     rejoining: Option<String>,
+    /// How the last write of the record went, for the app to report.
+    written: Option<Result<(), SaveError>>,
 }
 
 fn fresh(call: &SavedCall, now_ms: u64) -> bool {
@@ -59,23 +61,6 @@ fn still_going(others: Result<bool, CoreError>) -> bool {
         log::warn!("reading the DM call to rejoin: {error}");
         false
     })
-}
-
-fn save(settings: &mut SettingsStore, scope: &str, call: Option<SavedCall>) {
-    if call.as_ref() == settings.get().saved_calls.get(scope) {
-        return;
-    }
-    let written = settings.update(|settings| match call {
-        Some(call) => {
-            settings.saved_calls.insert(scope.to_owned(), call);
-        }
-        None => {
-            settings.saved_calls.remove(scope);
-        }
-    });
-    if let Err(error) = written {
-        log::warn!("saving the call to rejoin: {error}");
-    }
 }
 
 impl CallMemory {
@@ -102,6 +87,20 @@ impl CallMemory {
             || saved.deafened != call.deafened
             || saved.rejoined_at_ms != call.rejoined_at_ms
             || Self::stale(saved, now_ms)
+    }
+
+    fn save(&mut self, settings: &mut SettingsStore, scope: &str, call: Option<SavedCall>) {
+        if call.as_ref() == settings.get().saved_calls.get(scope) {
+            return;
+        }
+        self.written = Some(settings.update(|settings| match call {
+            Some(call) => {
+                settings.saved_calls.insert(scope.to_owned(), call);
+            }
+            None => {
+                settings.saved_calls.remove(scope);
+            }
+        }));
     }
 
     /// The call changed. `scope`: the signed-in server and account. Returns whether a call is
@@ -158,11 +157,11 @@ impl CallMemory {
                     rejoined_at_ms,
                 };
                 if Self::should_write(saved, &call, now_ms) {
-                    save(settings, &scope, Some(call));
+                    self.save(settings, &scope, Some(call));
                 }
             }
             // Leaving one room for another: the old one isn't to be rejoined.
-            VoiceStatus::Connecting if same.is_none() => save(settings, &scope, None),
+            VoiceStatus::Connecting if same.is_none() => self.save(settings, &scope, None),
             // A mute made while the connection is down counts, but not as time in the call.
             VoiceStatus::Reconnecting => {
                 if let Some(saved) = same {
@@ -171,7 +170,7 @@ impl CallMemory {
                         deafened: voice.deafened,
                         ..saved.clone()
                     };
-                    save(settings, &scope, Some(call));
+                    self.save(settings, &scope, Some(call));
                 }
             }
             _ => {}
@@ -198,7 +197,7 @@ impl CallMemory {
     /// Hung up or removed.
     fn forget(&mut self, settings: &mut SettingsStore) {
         if let Some(scope) = self.scope.take() {
-            save(settings, &scope, None);
+            self.save(settings, &scope, None);
         }
     }
 
@@ -208,7 +207,7 @@ impl CallMemory {
             return;
         }
         let call = settings.get().saved_calls.get(scope).cloned();
-        save(settings, scope, None);
+        self.save(settings, scope, None);
         self.pending = call.filter(|call| fresh(call, now_ms) && stayed(call));
     }
 
@@ -256,7 +255,14 @@ impl AppRoot {
         let saved = self
             .call_memory
             .observe(&core.voice(), scope, now_ms(), &mut self.settings);
+        self.call_written(cx);
         self.keep_call_refreshed(saved, cx);
+    }
+
+    fn call_written(&mut self, cx: &mut Context<Self>) {
+        if let Some(result) = self.call_memory.written.take() {
+            self.settings_written(result, false, cx);
+        }
     }
 
     /// A timer that refreshes the saved call's time each minute while it runs; dropping it stops it.
@@ -271,7 +277,7 @@ impl AppRoot {
         let task = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(REFRESH_EVERY).await;
-                if this.update(cx, |root, _| root.refresh_call()).is_err() {
+                if this.update(cx, |root, cx| root.refresh_call(cx)).is_err() {
                     return;
                 }
             }
@@ -280,7 +286,7 @@ impl AppRoot {
     }
 
     /// Refreshes the saved time if the call is connected; reconnecting leaves it alone.
-    fn refresh_call(&mut self) {
+    fn refresh_call(&mut self, cx: &mut Context<Self>) {
         let Some(core) = self.core() else {
             return;
         };
@@ -291,10 +297,12 @@ impl AppRoot {
         let scope = self.last_channel_scope();
         self.call_memory
             .observe(&voice, scope, now_ms(), &mut self.settings);
+        self.call_written(cx);
     }
 
-    pub(super) fn forget_call(&mut self) {
+    pub(super) fn forget_call(&mut self, cx: &mut Context<Self>) {
         self.call_memory.signed_out(&mut self.settings);
+        self.call_written(cx);
         self.call_refresh = None;
     }
 
@@ -307,6 +315,7 @@ impl AppRoot {
             return;
         };
         self.call_memory.take(&scope, now_ms(), &mut self.settings);
+        self.call_written(cx);
         let next = self.call_memory.next(now_ms(), |call| {
             let Some(community_id) = &call.community_id else {
                 return true;

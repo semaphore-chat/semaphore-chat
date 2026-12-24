@@ -6,14 +6,26 @@
 //! saved a moment later (any other settings save in between takes it along).
 
 use super::AppRoot;
-use crate::settings::{SettingsStore, last_channel_scope};
+use crate::settings::{SaveError, SettingsStore, last_channel_scope};
 use gpui_kit::*;
 use semaphore_core::model::SessionState;
+use semaphore_ui::settings::SettingsNotice;
 use std::collections::HashMap;
 use std::time::Duration;
 
 /// How long after the last channel change the settings are written.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
+
+/// How writing the settings is going.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Saving {
+    #[default]
+    Fine,
+    /// A write failed: the delayed save tries once more before anyone is told.
+    Retrying,
+    /// The retry failed too, and the notice has said so.
+    Failing,
+}
 
 impl AppRoot {
     /// `"<server URL> <user id>"` for the signed-in account; none while signed out.
@@ -57,32 +69,81 @@ impl AppRoot {
         // The timer restarts with each change; dropping the old task cancels it.
         self.settings_save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
-            this.update(cx, |root, _| root.save_settings_now()).ok();
+            this.update(cx, |root, cx| root.save_settings_now(cx)).ok();
         }));
     }
 
-    /// Writes the settings kept in memory; a failure is logged.
-    pub(super) fn save_settings_now(&mut self) {
-        save_now(&mut self.settings_save, &self.settings);
+    /// The delayed save: writes the settings kept in memory.
+    fn save_settings_now(&mut self, cx: &mut Context<Self>) {
+        let result = save_now(&mut self.settings_save, &self.settings);
+        self.settings_written(result, true, cx);
     }
 
-    /// The process is ending: a debounced save still waiting would never run, so it runs now.
-    pub(super) fn flush_pending_settings(&mut self) {
-        flush_pending(&mut self.settings_save, &self.settings);
-    }
-}
-
-fn save_now(pending: &mut Option<Task<()>>, settings: &SettingsStore) {
-    *pending = None;
-    if let Err(error) = settings.save() {
+    /// Every write of the settings reports here. A failed one is retried by the delayed save
+    /// (`delayed`: this write was it), and said on screen only if the retry fails too. A store
+    /// that never writes was said at start, and is not retried.
+    pub(super) fn settings_written(
+        &mut self,
+        result: Result<(), SaveError>,
+        delayed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Err(error) = result else {
+            self.saving = Saving::Fine;
+            if self.settings_notice == Some(SettingsNotice::SaveFailed) {
+                self.show_settings_notice(None, cx);
+            }
+            return;
+        };
         log::warn!("saving the settings: {error}");
+        if self.settings.is_read_only() {
+            return;
+        }
+        match self.saving {
+            Saving::Fine => {
+                self.saving = Saving::Retrying;
+                self.save_settings_soon(cx);
+            }
+            Saving::Retrying if delayed => {
+                self.saving = Saving::Failing;
+                self.show_settings_notice(Some(SettingsNotice::SaveFailed), cx);
+            }
+            Saving::Retrying | Saving::Failing => {}
+        }
+    }
+
+    pub(super) fn show_settings_notice(
+        &mut self,
+        notice: Option<SettingsNotice>,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_notice = notice;
+        if let Some(shell) = &self.shell {
+            shell.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    }
+
+    /// The process is ending: a debounced save still waiting would never run, so it runs now,
+    /// and one that failed gets a last try.
+    pub(super) fn flush_pending_settings(&mut self) {
+        let failed = self.saving != Saving::Fine;
+        flush_pending(&mut self.settings_save, &self.settings, failed);
     }
 }
 
-/// Saves the settings if a debounced save is waiting; with none waiting, nothing is written.
-fn flush_pending(pending: &mut Option<Task<()>>, settings: &SettingsStore) {
-    if pending.is_some() {
-        save_now(pending, settings);
+fn save_now(pending: &mut Option<Task<()>>, settings: &SettingsStore) -> Result<(), SaveError> {
+    *pending = None;
+    settings.save()
+}
+
+/// Saves the settings if a debounced save is waiting or the last one `failed`; otherwise nothing
+/// is written.
+fn flush_pending(pending: &mut Option<Task<()>>, settings: &SettingsStore, failed: bool) {
+    if (pending.is_some() || failed)
+        && let Err(error) = save_now(pending, settings)
+    {
+        log::warn!("saving the settings: {error}");
     }
 }
 
@@ -107,7 +168,7 @@ mod tests {
                 std::future::pending::<()>().await;
             })
         }));
-        flush_pending(&mut pending, &store);
+        flush_pending(&mut pending, &store, false);
         assert!(pending.is_none());
         let written = SettingsStore::load(&dir);
         assert_eq!(
@@ -120,7 +181,7 @@ mod tests {
 
         // With no save waiting, shutdown writes nothing.
         std::fs::remove_file(&file).unwrap();
-        flush_pending(&mut None, &store);
+        flush_pending(&mut None, &store, false);
         assert!(!file.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

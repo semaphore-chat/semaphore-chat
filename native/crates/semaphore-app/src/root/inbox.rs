@@ -1314,14 +1314,14 @@ impl AppRoot {
             SettingsEvent::PreviewSound(sound) => self.play(sound),
             SettingsEvent::SetSoundVolume { volume, save } => {
                 if save {
-                    self.update_settings(|settings| settings.sounds.volume = volume.min(100));
+                    self.update_settings(cx, |settings| settings.sounds.volume = volume.min(100));
                 }
                 if let Some(sounds) = self.inbox.sounds() {
                     sounds.set_volume(volume);
                 }
             }
             SettingsEvent::SetCueSound { row, on } => {
-                self.update_settings(|settings| settings.sounds.set_cue(row, on));
+                self.update_settings(cx, |settings| settings.sounds.set_cue(row, on));
             }
             SettingsEvent::PreviewCue(row) => {
                 if let Some(sounds) = self.inbox.sounds() {
@@ -1576,6 +1576,8 @@ pub(super) mod tests {
             auth: None,
             shell: None,
             settings_save: None,
+            saving: Default::default(),
+            settings_notice: None,
             call_memory: Default::default(),
             call_refresh: None,
             pane: None,

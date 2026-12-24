@@ -219,7 +219,7 @@ impl AppRoot {
     }
 
     /// After a sign-in: the name typed for this server goes into the settings, with its address.
-    pub(super) fn remember_server_name(&mut self, url: &str) {
+    pub(super) fn remember_server_name(&mut self, url: &str, cx: &mut Context<Self>) {
         let Some(name) = self
             .server_change
             .named
@@ -232,7 +232,7 @@ impl AppRoot {
             url: url.to_owned(),
             name,
         };
-        self.update_settings(|settings| settings.server_name = Some(saved));
+        self.update_settings(cx, |settings| settings.server_name = Some(saved));
     }
 
     // ---- The dialog in Settings. ----
@@ -319,7 +319,7 @@ impl AppRoot {
             url: url.clone(),
             name,
         });
-        self.update_settings(|settings| settings.server_name = saved);
+        self.update_settings(cx, |settings| settings.server_name = saved);
         let shown = name
             .or_else(|| {
                 self.server_info

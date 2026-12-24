@@ -66,6 +66,8 @@ pub(crate) enum Effect {
     Send(String),
     /// The media engine ended the call, so the server should hear this client has left it.
     LeavePresence(String),
+    /// The server should hear whether I'm deafened (`commands::voice`, the one sender of it).
+    SendDeafen,
     /// The session ended under a live call: the engine leaves the room. No presence call, because
     /// the session that would make it is gone.
     /// Carries the number of the call that ended: a join since has the engine now.
@@ -246,6 +248,13 @@ pub(crate) struct State {
     pub media: Option<VoiceView>,
     /// The number of the last `join_voice`: reports carrying another are from some other call.
     pub call: u64,
+    /// The one sender of my deafen state is at work.
+    pub deafen_sending: bool,
+    /// A deafen change the server hasn't confirmed.
+    pub deafen_unsent: bool,
+    /// Raised with every [`Effect::SendDeafen`]: the sender stops only if it hasn't moved since it
+    /// built its request.
+    pub deafen_change: u64,
     /// The engine said this call ended before `join_voice` had finished, with why.
     pub call_ended_early: Option<Option<String>>,
     /// Numbers the camera and screen share commands, so one that finishes after a newer one
@@ -327,6 +336,9 @@ impl State {
             voice: VoiceView::default(),
             media: None,
             call: 0,
+            deafen_sending: false,
+            deafen_unsent: false,
+            deafen_change: 0,
             call_ended_early: None,
             camera_ask: 0,
             camera_new_failure: None,
@@ -366,6 +378,7 @@ impl State {
             self.connection = connection;
             if connection == ConnectionState::Connected {
                 self.retry_failed_marks();
+                self.resend_deafen();
             }
             self.outbox
                 .push(CoreEvent::ConnectionChanged { state: connection });
@@ -995,6 +1008,7 @@ impl Core {
             }
             Effect::Send(nonce) => self.run_send(nonce).await,
             Effect::LeavePresence(channel_id) => self.leave_presence(channel_id).await,
+            Effect::SendDeafen => self.send_deafen().await,
             Effect::Upload(nonce) => self.run_uploads(nonce).await,
             Effect::ReleaseSlot { message_id, .. } => self.release_slot(message_id).await,
             Effect::DropEmptyMessage { message_id, .. } => {

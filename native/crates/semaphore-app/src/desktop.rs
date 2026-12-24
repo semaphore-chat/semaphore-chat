@@ -156,7 +156,7 @@ pub fn remember_window(app: &Entity<AppRoot>, window: &mut Window, cx: &mut App)
                 if pending.get() != generation {
                     return; // A later change will save.
                 }
-                this.update_in(cx, |root, window, _| root.save_window_state(window))
+                this.update_in(cx, |root, window, cx| root.save_window_state(window, cx))
                     .ok();
             })
             .detach();
@@ -263,8 +263,8 @@ pub fn close_or_hide(
     cx: &mut App,
 ) -> bool {
     let setting = app
-        .update(cx, |root, _| {
-            root.save_window_state(window);
+        .update(cx, |root, cx| {
+            root.save_window_state(window, cx);
             root.settings().close_to_tray
         })
         .unwrap_or(false);
@@ -414,13 +414,13 @@ fn handle(event: DesktopEvent, cx: &mut App) {
 
 impl AppRoot {
     /// Writes the window's state to the settings, if it changed.
-    pub fn save_window_state(&mut self, window: &Window) {
+    pub fn save_window_state(&mut self, window: &Window, cx: &mut Context<Self>) {
         let state = remembered_over(
             self.settings().window.as_ref(),
             window.desktop_window_bounds(),
         );
         if self.settings().window.as_ref() != Some(&state) {
-            self.update_settings(|settings| settings.window = Some(state));
+            self.update_settings(cx, |settings| settings.window = Some(state));
         }
     }
 }

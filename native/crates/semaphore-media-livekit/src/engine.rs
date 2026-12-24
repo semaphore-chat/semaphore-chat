@@ -70,7 +70,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, TryLockError, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -631,6 +631,14 @@ struct Inner {
     /// A stream died; the device watcher reopens it.
     input_lost: Arc<AtomicBool>,
     output_lost: Arc<AtomicBool>,
+    /// Held while lost streams are reopened, so only one run opens devices at a time. Only ever
+    /// tried, never waited for.
+    reopening: Mutex<()>,
+    /// A pick or setting changed: whoever holds `reopening` runs once more.
+    reopen_asked: AtomicBool,
+    /// Why each stream isn't open, while it isn't.
+    input_error: Mutex<Option<String>>,
+    output_error: Mutex<Option<String>>,
     audio_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     video_pumps: Mutex<HashMap<String, VideoPump>>,
     video_sink: RwLock<Option<Arc<dyn VideoSink>>>,
@@ -954,6 +962,10 @@ impl LiveKitEngine {
                 output_stream: Mutex::new(None),
                 input_lost: Arc::new(AtomicBool::new(false)),
                 output_lost: Arc::new(AtomicBool::new(false)),
+                reopening: Mutex::new(()),
+                reopen_asked: AtomicBool::new(false),
+                input_error: Mutex::default(),
+                output_error: Mutex::default(),
                 audio_tasks: Mutex::default(),
                 video_pumps: Mutex::default(),
                 video_sink: RwLock::new(None),
@@ -1250,7 +1262,7 @@ impl LiveKitEngine {
             self.inner.mixer.set_apm(Some(apm));
             // The mic's callback holds the module it was opened with.
             self.inner.input_lost.store(true, Ordering::Relaxed);
-            self.inner.reopen_lost_streams();
+            self.inner.reopen_now();
         }
     }
 
@@ -1581,7 +1593,7 @@ impl LiveKitEngine {
             wanted.input_gone = false;
         }
         self.inner.input_lost.store(true, Ordering::Relaxed);
-        self.inner.reopen_lost_streams();
+        self.inner.reopen_now();
     }
 
     pub fn select_output(&self, device: Option<String>) {
@@ -1595,7 +1607,7 @@ impl LiveKitEngine {
             wanted.output_gone = false;
         }
         self.inner.output_lost.store(true, Ordering::Relaxed);
-        self.inner.reopen_lost_streams();
+        self.inner.reopen_now();
     }
 
     /// The video tiles on screen right now. Everything else is paused at the SFU.
@@ -2415,13 +2427,15 @@ impl Inner {
         self.set_status(call, VoiceStatus::Connected, None);
 
         let (leave, leave_rx) = watch::channel(false);
+        // Held from before the supervisor starts: a call it ends at once finds the session here.
+        let mut session = lock(&self.session);
         let task = tokio::spawn(
             self.clone()
                 .supervise(room, events, url, token, call, leave_rx),
         );
         let device_task = tokio::spawn(self.clone().watch_devices());
         let ring_task = tokio::spawn(self.clone().watch_ring());
-        *lock(&self.session) = Some(Session {
+        *session = Some(Session {
             leave,
             task,
             device_task,
@@ -2522,14 +2536,11 @@ impl Inner {
                 snapshot.voice.status != VoiceStatus::Disconnected,
             )
         };
-        let session = lock(&self.session).take();
+        let session = self.take_session();
         if let Some(session) = session {
             log::debug!("voice room disconnect call={call} reason=left");
             let _ = session.leave.send(true);
-            session.device_task.abort();
-            session.ring_task.abort();
             let _ = session.task.await;
-            session.mic_pump.abort();
         }
         let room = self.current_room();
         self.set_room(None);
@@ -2548,6 +2559,16 @@ impl Inner {
             self.publish_snapshot();
         }
         closing
+    }
+
+    /// Takes the session, with the tasks that would outlive the call stopped. Its supervisor is
+    /// the caller's: to wait for (leaving), or it is the caller (the call ended by itself).
+    fn take_session(&self) -> Option<Session> {
+        let session = lock(&self.session).take()?;
+        session.device_task.abort();
+        session.ring_task.abort();
+        session.mic_pump.abort();
+        Some(session)
     }
 
     /// Stops everything of a call's that captures or plays, however it ended.
@@ -2784,6 +2805,9 @@ impl Inner {
         self.end_media();
         self.set_status(call, VoiceStatus::Disconnected, Some(reason));
         self.release_after(call);
+        // Last: a leave that got here first waits for this task, so nothing above can land on
+        // the call after this one.
+        drop(self.take_session());
     }
 
     /// Joins the room again with backoff, until it works, the user leaves, or it's hopeless.
@@ -3737,6 +3761,11 @@ impl Inner {
         self.local_speaking.store(false, Ordering::Relaxed);
         *lock(&self.output_stream) = None;
         *lock(&self.mic_source) = None;
+        // Nothing of this call's is left to try again, or to say.
+        self.input_lost.store(false, Ordering::Relaxed);
+        self.output_lost.store(false, Ordering::Relaxed);
+        *lock(&self.input_error) = None;
+        *lock(&self.output_error) = None;
         drop(call);
         self.mixer.set_apm(None);
         *lock(&self.apm) = None;
@@ -3747,7 +3776,11 @@ impl Inner {
             let wanted = lock(&self.wanted);
             wanted.input_device.clone().filter(|_| !wanted.input_gone)
         };
-        log::debug!("audio device pick kind=input default={}", device.is_none());
+        // A retry of a stream that is already failing says nothing new.
+        let retry = lock(&self.input_error).is_some();
+        if !retry {
+            log::debug!("audio device pick kind=input default={}", device.is_none());
+        }
         let open = |device: Option<&str>| {
             let mic_tx = mic_tx.clone();
             let gate = self.mic_gate.clone();
@@ -3798,8 +3831,16 @@ impl Inner {
         let mut result = open(device.as_deref());
         if device.is_some() && result.is_err() {
             // The chosen device is listed but won't open (busy, no config): the default.
-            lock(&self.wanted).input_gone = true;
-            log::warn!("chosen mic failed to open, using the default");
+            {
+                // Unless another was picked while this one was opening: that one isn't gone.
+                let mut wanted = lock(&self.wanted);
+                if wanted.input_device == device {
+                    wanted.input_gone = true;
+                }
+            }
+            if !retry {
+                log::warn!("chosen mic failed to open, using the default");
+            }
             result = open(None);
         }
         self.record_stream(result, &self.input_stream, "microphone", &mic_tx);
@@ -3810,7 +3851,11 @@ impl Inner {
             let wanted = lock(&self.wanted);
             wanted.output_device.clone().filter(|_| !wanted.output_gone)
         };
-        log::debug!("audio device pick kind=output default={}", device.is_none());
+        // A retry of a stream that is already failing says nothing new.
+        let retry = lock(&self.output_error).is_some();
+        if !retry {
+            log::debug!("audio device pick kind=output default={}", device.is_none());
+        }
         let open = |device: Option<&str>| {
             let mixer = self.mixer.clone();
             let render_latency = self.render_latency.clone();
@@ -3831,14 +3876,23 @@ impl Inner {
         let mut result = open(device.as_deref());
         if device.is_some() && result.is_err() {
             // The chosen device is listed but won't open (busy, no config): the default.
-            lock(&self.wanted).output_gone = true;
-            log::warn!("chosen speakers failed to open, using the default");
+            {
+                // Unless another was picked while this one was opening: that one isn't gone.
+                let mut wanted = lock(&self.wanted);
+                if wanted.output_device == device {
+                    wanted.output_gone = true;
+                }
+            }
+            if !retry {
+                log::warn!("chosen speakers failed to open, using the default");
+            }
             result = open(None);
         }
         self.record_stream(result, &self.output_stream, "speakers", call);
     }
 
-    /// A call with no sound card still shows video and chat, so this reports rather than fails.
+    /// A call with no sound card still shows video and chat, so this reports rather than fails. A
+    /// stream that didn't open is marked lost again: the next device poll tries it.
     fn record_stream(
         &self,
         result: Result<AudioStream, String>,
@@ -3846,7 +3900,12 @@ impl Inner {
         what: &str,
         call: &mpsc::Sender<Vec<i16>>,
     ) {
-        let audio_error = {
+        let (failure, lost) = if std::ptr::eq(slot, &self.input_stream) {
+            (&self.input_error, &self.input_lost)
+        } else {
+            (&self.output_error, &self.output_lost)
+        };
+        {
             let current = lock(&self.mic_tx);
             // The call ended while the device was opening: neither its stream (dropping it closes
             // it) nor its failure is this call's.
@@ -3856,31 +3915,70 @@ impl Inner {
             match result {
                 Ok(stream) => {
                     *lock(slot) = Some(stream);
-                    None
+                    *lock(failure) = None;
                 }
                 Err(error) => {
-                    log::warn!("couldn't open {what}: {error}");
+                    let error = format!("{what}: {error}");
+                    let mut failure = lock(failure);
+                    if failure.as_ref() != Some(&error) {
+                        log::warn!("couldn't open {error}");
+                        *failure = Some(error);
+                    }
                     *lock(slot) = None;
-                    Some(format!("{what}: {error}"))
+                    lost.store(true, Ordering::Relaxed);
                 }
             }
-        };
-        self.update_snapshot(|snapshot| snapshot.audio_error = audio_error);
+        }
+        // One field for both: the mic's first, and either's stays while the other opens.
+        self.update_snapshot(|snapshot| {
+            let input = lock(&self.input_error).clone();
+            snapshot.audio_error = input.or_else(|| lock(&self.output_error).clone());
+        });
     }
 
+    /// Reopens what the user just changed. Doesn't wait for a run already opening devices: that
+    /// run goes round again, so the newest pick is the one that stays.
+    fn reopen_now(&self) {
+        self.reopen_asked.store(true, Ordering::SeqCst);
+        self.reopen_lost_streams();
+    }
+
+    /// One run at a time. A retry that finds one at work leaves its streams marked lost for the
+    /// next poll.
     fn reopen_lost_streams(&self) {
-        let call = lock(&self.mic_tx).clone();
+        loop {
+            {
+                let _one = match self.reopening.try_lock() {
+                    Ok(guard) => guard,
+                    Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                    Err(TryLockError::WouldBlock) => return,
+                };
+                self.reopen_asked.store(false, Ordering::SeqCst);
+                self.open_lost_streams();
+            }
+            // Asked while this ran, or just as it let go.
+            if !self.reopen_asked.load(Ordering::SeqCst) {
+                return;
+            }
+        }
+    }
+
+    fn open_lost_streams(&self) {
+        // The call is read for each half: it can have changed while the mic was opening. A flag
+        // is used up with no call too: the next one opens both streams itself.
         if self.input_lost.swap(false, Ordering::Relaxed) {
             *lock(&self.input_stream) = None;
-            if let Some(tx) = call.clone() {
+            let call = lock(&self.mic_tx).clone();
+            if let Some(tx) = call {
                 self.open_input(tx);
             }
         }
-        if self.output_lost.swap(false, Ordering::Relaxed)
-            && let Some(tx) = call
-        {
-            *lock(&self.output_stream) = None;
-            self.open_output(&tx);
+        if self.output_lost.swap(false, Ordering::Relaxed) {
+            let call = lock(&self.mic_tx).clone();
+            if let Some(tx) = call {
+                *lock(&self.output_stream) = None;
+                self.open_output(&tx);
+            }
         }
     }
 
@@ -5885,7 +5983,7 @@ mod tests {
             inner.record_stream(Err("busy".into()), slot, what, &current);
             assert!(lock(slot).is_none(), "{what}");
             assert!(engine.snapshot().audio_error.is_some(), "{what}");
-            inner.update_snapshot(|snapshot| snapshot.audio_error = None);
+            *lock(&inner.input_error) = None;
         }
     }
 
@@ -6039,6 +6137,89 @@ mod tests {
             task: tokio::spawn(async {}),
             mic_pump: tokio::spawn(async {}),
         });
+    }
+
+    /// A kick, a deleted room or a rejoin given up ends the call with no one calling
+    /// `disconnect`: the session's own tasks stop with it.
+    #[tokio::test]
+    async fn a_call_that_ends_by_itself_stops_its_session_tasks() {
+        let (engine, _reports) = engine();
+        engine.inner.update_snapshot(|snapshot| {
+            snapshot.call = 1;
+            snapshot.voice.status = VoiceStatus::Connected;
+        });
+        let (leave, _) = watch::channel(false);
+        let device_task = tokio::spawn(engine.inner.clone().watch_devices());
+        let ring_task = tokio::spawn(engine.inner.clone().watch_ring());
+        let mic_pump = tokio::spawn(std::future::pending::<()>());
+        let tasks = [
+            ("device watcher", device_task.abort_handle()),
+            ("ring", ring_task.abort_handle()),
+            ("mic pump", mic_pump.abort_handle()),
+        ];
+        *lock(&engine.inner.session) = Some(Session {
+            leave,
+            task: tokio::spawn(async {}),
+            device_task,
+            ring_task,
+            mic_pump,
+        });
+
+        engine.inner.end_call(1, "removed from the call".into());
+
+        assert!(lock(&engine.inner.session).is_none());
+        for (what, task) in tasks {
+            let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+                while !task.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(stopped.is_ok(), "the {what} task is still running");
+        }
+    }
+
+    /// A sound server still coming back lists a device it can't open yet: each poll tries again,
+    /// saying so meanwhile, and the other stream opening doesn't take the message away.
+    #[test]
+    fn a_stream_that_fails_to_reopen_is_tried_again_at_the_next_poll() {
+        let io = crate::audio::virtual_io::VirtualIo::new();
+        let engine = LiveKitEngine::new(EngineOptions {
+            audio_io: Arc::new(io.clone()),
+            ..EngineOptions::default()
+        });
+        let mut watch = DeviceWatch::default();
+        let mut poll = || {
+            let devices = AudioIo::devices(&io).unwrap();
+            engine.inner.apply_devices(&mut watch, devices);
+        };
+        let (mic_tx, _mic_rx) = tokio::sync::mpsc::channel(1);
+        // Busy as the call starts.
+        io.set_open_fails("mic-0", true);
+        engine.inner.start_audio(mic_tx);
+        let error = || engine.snapshot().audio_error;
+        assert!(!engine.inner.input_stream_open());
+        assert!(error().is_some_and(|error| error.starts_with("microphone:")));
+        poll();
+        assert!(error().is_some(), "still busy, still said");
+        io.set_open_fails("mic-0", false);
+        poll();
+        assert!(engine.inner.input_stream_open(), "tried again");
+        assert_eq!(error(), None);
+
+        // And the speakers, lost mid-call.
+        io.set_open_fails("spk-0", true);
+        engine.inner.output_lost.store(true, Ordering::Relaxed);
+        poll();
+        assert!(error().is_some_and(|error| error.starts_with("speakers:")));
+        // A mic reopened meanwhile leaves the speakers' message.
+        engine.inner.input_lost.store(true, Ordering::Relaxed);
+        poll();
+        assert!(error().is_some_and(|error| error.starts_with("speakers:")));
+        io.set_open_fails("spk-0", false);
+        poll();
+        assert_eq!(error(), None);
+        assert_eq!(io.opened_outputs().len(), 2);
     }
 
     /// Nothing answers there, so call 2's own connect fails; how the reports on the way there are
@@ -6719,5 +6900,73 @@ mod tests {
             );
             std::thread::yield_now();
         }
+    }
+
+    /// A call on a slow sound card whose mic retry is stuck opening; `meanwhile` runs then.
+    fn during_a_mic_retry(engine: &LiveKitEngine, slow: &SlowIo, meanwhile: impl FnOnce()) {
+        use std::sync::mpsc;
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        *lock(&slow.hold) = Some((entered_tx, release_rx));
+        engine.inner.input_lost.store(true, Ordering::Relaxed);
+        std::thread::scope(|scope| {
+            scope.spawn(|| engine.inner.reopen_lost_streams());
+            entered.recv().unwrap();
+            meanwhile();
+            release.send(()).unwrap();
+        });
+    }
+
+    fn slow_engine() -> (LiveKitEngine, Arc<SlowIo>) {
+        let slow = Arc::new(SlowIo {
+            io: crate::audio::virtual_io::VirtualIo::new(),
+            hold: Mutex::default(),
+        });
+        slow.io.plug_in("mic-1", true);
+        slow.io.plug_in("mic-2", true);
+        let engine = LiveKitEngine::new(EngineOptions {
+            audio_io: slow.clone(),
+            ..EngineOptions::default()
+        });
+        (engine, slow)
+    }
+
+    /// The last stream opened is the one the call keeps.
+    #[test]
+    fn a_mic_picked_while_a_retry_is_opening_is_the_one_that_stays() {
+        for old_fails in [false, true] {
+            let (engine, slow) = slow_engine();
+            let (mic_tx, _mic_rx) = tokio::sync::mpsc::channel(1);
+            engine.inner.start_audio(mic_tx);
+            engine.select_input(Some("mic-2".into()));
+            during_a_mic_retry(&engine, &slow, || {
+                // Doesn't wait for the open in progress.
+                engine.select_input(Some("mic-1".into()));
+                slow.io.set_open_fails("mic-2", old_fails);
+            });
+            assert_eq!(
+                slow.io.opened_inputs().last(),
+                Some(&Some("mic-1".to_owned())),
+                "old_fails={old_fails}"
+            );
+            assert!(!lock(&engine.inner.wanted).input_gone);
+            assert!(engine.inner.input_stream_open());
+        }
+    }
+
+    /// A retry of a call that ended must not use up the next call's lost speakers.
+    #[test]
+    fn a_retry_outliving_its_call_leaves_the_next_calls_speakers_to_be_opened() {
+        let (engine, slow) = slow_engine();
+        let (mic_tx, _mic_rx) = tokio::sync::mpsc::channel(1);
+        engine.inner.start_audio(mic_tx);
+        let (next_tx, _next_rx) = tokio::sync::mpsc::channel(1);
+        during_a_mic_retry(&engine, &slow, || {
+            engine.inner.stop_audio();
+            slow.io.set_open_fails("spk-0", true);
+            engine.inner.start_audio(next_tx);
+            slow.io.set_open_fails("spk-0", false);
+        });
+        assert!(lock(&engine.inner.output_stream).is_some());
     }
 }

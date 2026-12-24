@@ -1005,7 +1005,7 @@ impl AppRoot {
             }
             ParticipantMenuEvent::SetVolume { identity, percent } => {
                 let (user, saved) = (identity.clone(), (*percent).min(200) as u8);
-                self.update_settings(|settings| {
+                self.update_settings(cx, |settings| {
                     if saved == 100 {
                         settings.user_volumes.remove(&user);
                     } else {
@@ -1019,7 +1019,7 @@ impl AppRoot {
             }
             ParticipantMenuEvent::MuteSoundboard { user_id, muted } => {
                 let (user, muted) = (user_id.clone(), *muted);
-                self.update_settings(|settings| {
+                self.update_settings(cx, |settings| {
                     if muted {
                         settings.soundboard_muted.insert(user);
                     } else {
@@ -1032,7 +1032,7 @@ impl AppRoot {
             ParticipantMenuEvent::SetScreenShareVolume { identity, percent } => {
                 core.set_screen_share_volume(identity.clone(), *percent);
                 let (identity, percent) = (identity.clone(), (*percent).min(200) as u8);
-                self.update_settings(|settings| {
+                self.update_settings(cx, |settings| {
                     if percent == 100 {
                         settings.screen_share_volumes.remove(&identity);
                     } else {
@@ -1443,13 +1443,18 @@ impl AppRoot {
     }
 
     /// A screen share's volume from its tile's speaker, kept like the participant menu's slider.
-    pub(super) fn set_screen_share_volume(&mut self, identity: String, percent: u32) {
+    pub(super) fn set_screen_share_volume(
+        &mut self,
+        identity: String,
+        percent: u32,
+        cx: &mut Context<Self>,
+    ) {
         let Some(core) = self.core() else {
             return;
         };
         core.set_screen_share_volume(identity.clone(), percent);
         let percent = percent.min(200) as u8;
-        self.update_settings(|settings| {
+        self.update_settings(cx, |settings| {
             if percent == 100 {
                 settings.screen_share_volumes.remove(&identity);
             } else {
@@ -1780,7 +1785,9 @@ impl AppRoot {
                 {
                     saving
                         .update(cx, |root, cx| {
-                            root.update_settings(|settings| settings.dm_stage_ratio = Some(ratio));
+                            root.update_settings(cx, |settings| {
+                                settings.dm_stage_ratio = Some(ratio)
+                            });
                             cx.notify();
                         })
                         .ok();

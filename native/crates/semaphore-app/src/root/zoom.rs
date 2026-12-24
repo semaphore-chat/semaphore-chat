@@ -29,7 +29,7 @@ impl AppRoot {
         if percent == self.settings().zoom_percent {
             return;
         }
-        self.update_settings(|settings| settings.zoom_percent = percent);
+        self.update_settings(cx, |settings| settings.zoom_percent = percent);
         let tab = self.appearance_tab(cx);
         // Deferred: this may run inside the window's own update, and a window's bounds observers
         // update this root.
@@ -121,7 +121,7 @@ mod tests {
 
         // The window is saved as the desktop has it, to open again the same size.
         cx.update_window(window, |_, window, cx| {
-            root.update(cx, |root, _| root.save_window_state(window))
+            root.update(cx, |root, cx| root.save_window_state(window, cx))
         })
         .unwrap();
         let saved = SettingsStore::load(&dir).get().window.clone().unwrap();

@@ -754,7 +754,9 @@ impl AppRoot {
             VoiceSettingsEvent::Changed(state) => {
                 let state = state.clone();
                 let camera_before = self.settings.get().voice.camera_device.clone();
-                self.update_settings(|settings| apply_voice_state(&mut settings.voice, &state));
+                self.update_settings(cx, |settings| {
+                    apply_voice_state(&mut settings.voice, &state)
+                });
                 if let Some(core) = self.core() {
                     core.set_soundboard_volume(u32::from(
                         self.settings.get().voice.soundboard_volume,
@@ -1037,7 +1039,7 @@ impl AppRoot {
         }
         let name = choice.name();
         if self.settings.get().theme.as_deref() != Some(name.as_str()) {
-            self.update_settings(|settings| settings.theme = Some(name));
+            self.update_settings(cx, |settings| settings.theme = Some(name));
         }
     }
 
@@ -1283,7 +1285,7 @@ impl AppRoot {
     /// The Close to Tray setting, from the settings screen, the tray's check box or the menu: save
     /// it, keep the tray's box and the app menu's in step, and redraw the settings screen.
     pub(crate) fn set_close_to_tray(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.update_settings(|settings| settings.close_to_tray = on);
+        self.update_settings(cx, |settings| settings.close_to_tray = on);
         if let Some(tray) = cx
             .try_global::<crate::desktop::DesktopShell>()
             .and_then(|shell| shell.tray())
@@ -1298,7 +1300,7 @@ impl AppRoot {
     /// "Open semaphore:// links with this app": saved, then carried out on the OS off the UI
     /// thread — registered when on, taken away when off and it was this app's.
     pub(crate) fn set_open_links(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.update_settings(|settings| settings.open_links = Some(on));
+        self.update_settings(cx, |settings| settings.open_links = Some(on));
         let (Some(registrar), Some(services)) = (self.config.links.clone(), &self.services) else {
             self.refresh_desktop_tab(cx);
             return;
@@ -1711,7 +1713,7 @@ impl AppRoot {
                 );
             }
             InviteEvent::Dismiss => {
-                self.update_settings(|settings| settings.home_invite_dismissed = true);
+                self.update_settings(cx, |settings| settings.home_invite_dismissed = true);
                 self.refresh_home(cx);
             }
         }

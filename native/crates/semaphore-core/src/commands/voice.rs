@@ -77,12 +77,25 @@ fn class_name(class: JoinFailureClass) -> &'static str {
     }
 }
 
+/// How often the server is asked to take a deafen change before it waits for a reconnect or the
+/// next change. The waits between double from one second.
+const DEAFEN_ATTEMPTS: u32 = 4;
+
 /// A failure's message, safe for the log: secrets removed and capped as Electron caps its 500.
 fn log_message(message: &str) -> String {
     crate::redact::redact(message).chars().take(500).collect()
 }
 
 impl State {
+    /// After a join or a reconnect: the server may have dropped what it was told, or never have
+    /// got it.
+    pub(crate) fn resend_deafen(&mut self) {
+        if self.voice.room.is_some() && (self.voice.deafened || self.deafen_unsent) {
+            self.deafen_change += 1;
+            self.push_effect(Effect::SendDeafen);
+        }
+    }
+
     /// The call ended and the user didn't ask: the engine lost it, or core learned it can't come
     /// back. What Retry needs is kept in `ended`, and the server hears we left the channel.
     pub(crate) fn voice_lost(&mut self, error: Option<String>) {
@@ -648,6 +661,8 @@ impl Core {
             match ended {
                 None => {
                     state.voice.status = VoiceStatus::Connected;
+                    // Joined deafened, or deafened while joining: the server hears once in.
+                    state.resend_deafen();
                     state.view_changed(ViewKey::Voice);
                     state.w4_log(now, "connected");
                     log::info!(
@@ -770,9 +785,11 @@ impl Core {
         Ok(())
     }
 
+    /// Deafens or undeafens. Here and in the engine at once; the server hears from the one
+    /// sender ([`Core::send_deafen`]), which retries, so this never fails for the request's sake.
     pub async fn set_deafened(&self, deafened: bool) -> Result<(), CoreError> {
         let order = self.mic_order();
-        let room = self.write(|state, _| {
+        self.write(|state, _| {
             // Only undeafening, as the web: deafening is silent.
             if state.voice.deafened && !deafened && in_call(state.voice.status) {
                 state.push_event(CoreEvent::Sound {
@@ -784,7 +801,11 @@ impl Core {
                 media.deafened = deafened;
             }
             state.view_changed(ViewKey::Voice);
-            state.voice.room.clone()
+            if state.voice.room.is_some() {
+                state.deafen_unsent = true;
+                state.deafen_change += 1;
+                state.push_effect(Effect::SendDeafen);
+            }
         });
         log::debug!("voice deafen deafened={deafened}");
         if (deafened || !self.read(State::joining_over_another_call))
@@ -793,25 +814,91 @@ impl Core {
             media.set_deafened(deafened);
         }
         drop(order);
-        if let (Some(room), Some(services)) = (room, self.services()) {
+        Ok(())
+    }
+
+    /// Tells the server whether I'm deafened: one request at a time, always the state as it is when
+    /// the request is made, until the server has the latest or the call is over (which signing out
+    /// ends too). A second sender finds one at work and leaves it to that one.
+    pub(crate) async fn send_deafen(&self) {
+        if self.write(|state, _| std::mem::replace(&mut state.deafen_sending, true)) {
+            return;
+        }
+        let mut failures = 0;
+        let mut last = None;
+        while let Some(services) = self.services() {
+            let next = self.write(|state, _| {
+                let next = state
+                    .voice
+                    .room
+                    .clone()
+                    .map(|room| (room, state.voice.deafened, state.deafen_change));
+                if next.is_none() {
+                    state.deafen_sending = false;
+                    state.deafen_unsent = false;
+                }
+                next
+            });
+            let Some((room, deafened, change)) = next else {
+                return;
+            };
+            // Something new to send: its own count of attempts.
+            if last != Some(change) {
+                last = Some(change);
+                failures = 0;
+            }
             let body = wire::UpdateDeafenStateDto {
                 is_deafened: deafened,
             };
-            let updated = match room {
+            let sent = match &room {
                 VoiceRoom::Channel { channel_id, .. } => services
                     .backend
-                    .voice_presence_controller_update_deafen_state(channel_id, body)
+                    .voice_presence_controller_update_deafen_state(channel_id.clone(), body)
                     .await
                     .map(|_| ()),
                 VoiceRoom::Dm { dm_group_id } => services
                     .backend
-                    .dm_voice_presence_controller_update_dm_deafen_state(dm_group_id, body)
+                    .dm_voice_presence_controller_update_dm_deafen_state(dm_group_id.clone(), body)
                     .await
                     .map(|_| ()),
             };
-            updated.map_err(|error| self.backend_failed(error))?;
+            match sent {
+                Ok(()) => {
+                    let done = self.write(|state, _| {
+                        let done = state.deafen_change == change;
+                        if done {
+                            state.deafen_sending = false;
+                            state.deafen_unsent = false;
+                        }
+                        done
+                    });
+                    if done {
+                        return;
+                    }
+                }
+                Err(error) => {
+                    log::warn!("telling the server about deafen failed: {error}");
+                    let _ = self.backend_failed(error);
+                    failures += 1;
+                    if failures >= DEAFEN_ATTEMPTS {
+                        // Given up, unless something new came while this one was out.
+                        let given_up = self.write(|state, _| {
+                            let same = state.deafen_change == change;
+                            if same {
+                                state.deafen_sending = false;
+                            }
+                            same
+                        });
+                        if given_up {
+                            return;
+                        }
+                        continue;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(1 << (failures - 1))).await;
+                }
+            }
         }
-        Ok(())
+        self.write(|state, _| state.deafen_sending = false);
     }
 
     /// Sends the camera, or stops it. Only during a call. `local.camera` shows `Starting` at once,
@@ -1155,7 +1242,12 @@ impl Core {
                             _ => {}
                         }
                     }
+                    let back = state.voice.status == VoiceStatus::Reconnecting
+                        && media.status == VoiceStatus::Connected;
                     state.voice.status = media.status;
+                    if back {
+                        state.resend_deafen();
+                    }
                 }
                 _ => {}
             }
