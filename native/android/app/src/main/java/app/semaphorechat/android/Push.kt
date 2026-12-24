@@ -839,6 +839,7 @@ class SemaphorePushService : PushService() {
      */
     private fun ring(ring: PushedCallRing) {
         RingTokens.put(ring.dmGroupId, ring.declineToken)
+        CancelledRings.ringPushed(ring.dmGroupId)
         val core = SemaphoreHost.current()?.host?.core()
         if (core != null && core.session() is SessionState.SignedIn) {
             core.pushIncomingCall(ring)
@@ -868,6 +869,7 @@ class SemaphorePushService : PushService() {
         if (applies && (start == null || shown == null || shown <= start)) {
             IncomingCallNotification.withdraw(this, cancel.dmGroupId)
             RingTokens.put(cancel.dmGroupId, null)
+            CancelledRings.add(cancel.dmGroupId, start)
         }
         val inThatCall = core?.inCall(cancel.dmGroupId) == true
         if (cancel.reason == CallCancelReason.ENDED && !inThatCall) {

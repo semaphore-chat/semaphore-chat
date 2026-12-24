@@ -306,6 +306,12 @@ impl SemaphoreCore {
             .await
     }
 
+    /// Whether someone other than this user is in the DM's call now, asked of the server.
+    pub async fn dm_call_has_others(&self, dm_group_id: String) -> Result<bool, CoreError> {
+        self.run(move |core| async move { core.dm_call_has_others(dm_group_id).await })
+            .await
+    }
+
     pub async fn join_dm_call_with(
         &self,
         dm_group_id: String,

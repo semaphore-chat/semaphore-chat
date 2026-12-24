@@ -10,12 +10,14 @@ package app.semaphorechat.android
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.app.BroadcastOptions
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import android.util.Base64
 import android.util.Log
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -60,9 +62,11 @@ import org.unifiedpush.android.connector.UnifiedPush
  * 1. a socket ring in the foreground shows in the DM's prompt, and Decline reaches the server;
  * 2. the DM header's call button joins the DM's call in LiveKit and opens the call screen;
  * 3. in the background a ring push is the call notification (call style, full-screen ring, the
- *    ringing channel), and its Answer joins the call;
+ *    ringing channel), and its Answer joins the call; from a locked phone too, with the screen off
+ *    again before the server says the call is still on;
  * 4. with no core running (the process the push would start), the ring is posted from the
- *    payload alone and its Decline reaches the server with the push's decline token;
+ *    payload alone and its Decline reaches the server with the push's decline token; an Answer
+ *    tapped there after the caller hung up opens the DM, says so and joins nothing;
  * 5. a cancel push for a call that ended leaves "Missed call";
  * 6. with the full-screen intent permission denied (Android 14's rule), the ring still posts; the
  *    log says whether it kept the call style (`SemaphoreDmCall`).
@@ -90,6 +94,7 @@ class DeviceDmCallTest {
     @After
     fun leaveNothingBehind() {
         setRespond(false)
+        wakeAndUnlock()
         shell("appops set ${context.packageName} USE_FULL_SCREEN_INTENT allow")
         context.getSharedPreferences("unifiedpush.connector", Context.MODE_PRIVATE).edit().clear().commit()
         PrefsPushStore(context).clear()
@@ -239,6 +244,67 @@ class DeviceDmCallTest {
         control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$me"}""")
     }
 
+    /**
+     * 3b. Locked, screen off: Answer on the full-screen ring, and the screen goes off again while the
+     * server is still being asked whether the call is on. The call service, up from the press, keeps
+     * core connected, and the call is joined under it.
+     */
+    private fun answersFromALockedPhoneOverASlowNetwork(server: String, token: String, dm: String, me: String, priya: String) {
+        val power = context.getSystemService(PowerManager::class.java)
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        until("in the background again") { !SemaphoreHost.inForeground }
+        until("the last call's service gone") { !CallService.running }
+        // The emulator may come with no lock screen at all.
+        val lockScreenOff = shell("locksettings get-disabled").trim() == "true"
+        if (lockScreenOff) shell("locksettings set-disabled false")
+        Log.i(TAG, "lock screen disabled on this device: $lockScreenOff")
+        try {
+            until("the screen off") { (!power.isInteractive).also { off -> if (!off) shell("input keyevent KEYCODE_SLEEP") } }
+            until("the phone locked") { keyguard.isKeyguardLocked }
+            answerWithTheScreenOffAgain(server, token, dm, priya, keyguard)
+        } finally {
+            control(server, "delay_route", """{"operationId":"$PRESENCE_READ","ms":0}""")
+            wakeAndUnlock()
+            if (lockScreenOff) shell("locksettings set-disabled true")
+        }
+        until("unlocked") { power.isInteractive && !keyguard.isKeyguardLocked }
+        leaveCall(server, dm, me)
+        control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
+    }
+
+    private fun wakeAndUnlock() {
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
+    }
+
+    private fun answerWithTheScreenOffAgain(server: String, token: String, dm: String, priya: String, keyguard: KeyguardManager) {
+        control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
+        pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
+        val answer = hasText(IncomingCallText.ANSWER) and hasClickAction()
+        DeviceUi.waitUntilAtLeastOneExists(compose, answer, timeoutMs)
+        assertTrue("the ring is over the lock screen", keyguard.isKeyguardLocked)
+        control(server, "delay_route", """{"operationId":"$PRESENCE_READ","ms":$SLOW_MS}""")
+        compose.onNode(answer).whenStill(compose).performClick()
+        untilShown("connecting, with the call service up") {
+            CallService.running && session().voice.call.value?.status == CallStatus.Connecting
+        }
+        shell("input keyevent KEYCODE_SLEEP")
+        until("off screen") { !SemaphoreHost.inForeground }
+        assertTrue("the server has not answered yet", session().voice.currentRoom() == null)
+        assertTrue("the service runs", CallService.running)
+        assertFalse("and is all that keeps core connected", ConnectionService.running)
+        until("joined with the screen off") {
+            session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
+        }
+        assertFalse("still off screen", SemaphoreHost.inForeground)
+        assertTrue("under its service", CallService.running)
+        assertFalse("which has the microphone", CallService.micDowngraded.value)
+        val service = shell("dumpsys activity services ${context.packageName}/.CallService")
+        Log.i(TAG, "answered from the lock screen: ${service.lines().filter { "isForeground" in it }.joinToString(" | ") { it.trim() }}")
+        assertTrue("in the foreground", "isForeground=true" in service)
+    }
+
     @Test
     fun ringsAnswersDeclinesAndMissesADmCall() {
         val server = argument("server")
@@ -311,6 +377,8 @@ class DeviceDmCallTest {
             leaveCall(server, dm, me)
             control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
 
+            answersFromALockedPhoneOverASlowNetwork(server, token, dm, me, priya)
+
             // 4. No core running: the ring from the payload alone; Decline with the push's token.
             runCatching { scenario.close() }
             instrumentation.runOnMainSync {
@@ -324,6 +392,27 @@ class DeviceDmCallTest {
             }
             runBlocking { SemaphoreHost.shutdownForTest() }
             assertTrue(SemaphoreHost.current() == null)
+
+            // A late Answer: the caller hangs up with no cancel reaching this phone.
+            control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
+            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
+            until("the ring to answer late") { posted(IncomingCallNotification.tag(dm)) != null }
+            val late = action(checkNotNull(posted(IncomingCallNotification.tag(dm))), Notification.EXTRA_ANSWER_INTENT, "Answer")
+            control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
+            tap(late)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(CALL_OVER), timeoutMs)
+            assertTrue("no call", session().voice.call.value == null && session().voice.currentRoom() == null)
+            assertEquals("the DM is open", Route.Dm(dm), session().model.navigator.top)
+            instrumentation.runOnMainSync {
+                val registry = ActivityLifecycleMonitorRegistry.getInstance()
+                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED)
+                    .flatMap { registry.getActivitiesInStage(it) }
+                    .forEach { it.finish() }
+            }
+            until("every activity gone again") {
+                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED).sumOf(::activitiesIn) == 0
+            }
+            runBlocking { SemaphoreHost.shutdownForTest() }
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
             val cold = pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
             until("the cold call notification") { posted(IncomingCallNotification.tag(dm)) != null }
@@ -362,5 +451,11 @@ class DeviceDmCallTest {
 
     companion object {
         private const val TAG = "SemaphoreDmCall"
+
+        /** `GET /dm-groups/{id}/voice-presence`, which an answer asks before it joins. */
+        private const val PRESENCE_READ = "DmVoicePresenceController_getDmPresence"
+
+        /** Long enough to lock the phone meanwhile, short of the answer's own limit ([ANSWER_CHECK_MS]). */
+        private const val SLOW_MS = 5_000
     }
 }

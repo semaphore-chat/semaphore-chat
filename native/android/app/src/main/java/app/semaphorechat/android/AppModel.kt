@@ -103,6 +103,9 @@ internal class NewNetworks(private var alreadyThere: Any?) {
     }
 }
 
+/** What an Answer to a call that has ended says. */
+const val CALL_OVER = "The call has ended."
+
 /** A burst of "network available" callbacks gives one retry, this long after the last. */
 const val NETWORK_RETRY_DEBOUNCE_MS = 750L
 
@@ -243,7 +246,7 @@ class AppModel(
 
     private val linkNoticeState = MutableStateFlow<String?>(null)
 
-    /** Why a link opened nothing ([LINK_NO_ACCESS]): shown once, then [linkNoticeShown]. */
+    /** Why a link opened nothing ([LINK_NO_ACCESS]) or an Answer joined nothing ([CALL_OVER]): shown once, then [linkNoticeShown]. */
     val linkNotice: StateFlow<String?> = linkNoticeState
 
     fun linkNoticeShown() {
@@ -323,6 +326,7 @@ class AppModel(
             // A joined (or retried) call opens its screen; a call that ends on its own closes it,
             // and the bar's notice says why on the screen underneath.
             voice.onJoined = ::openVoiceRoom
+            voice.onCallOver = { linkNoticeState.value = CALL_OVER }
             scope.launch {
                 voice.call.collect { call ->
                     if (call == null) navigator.popIf { it is Route.Voice || it is Route.DmCall }
@@ -862,16 +866,53 @@ class AppModel(
     }
 
     private fun goCall(tap: CallTap) {
-        // A ring this core never heard (the app started for it) rings here too; one it has is kept.
-        if (!tap.answer) runCatching { core.pushIncomingCall(tap.ring.toPushed()) }
-        openDm(tap.ring.dmGroupId)
-        if (tap.answer) {
-            // First, so Telecom's call is answered before its ring is gone (else it ends as missed).
-            answerRing(tap.ring.dmGroupId, tap.ring.name, false)
-            // Core holds the ring until the join runs: stop its ringtone now, without declining.
-            runCatching { core.stopRingFor(tap.ring.dmGroupId) }
-            runCatching { AppLog.d(TAG, "call answered dm=${tap.ring.dmGroupId}") }
+        val ring = tap.ring
+        // Held too long (no network, say): the DM opens, and no call is joined out of the blue.
+        if (tap.stale(System.currentTimeMillis())) {
+            openDm(ring.dmGroupId)
+            return
         }
+        // A cancel push said this call was over, before or after the tap.
+        val cancelled = tap.answer &&
+            CancelledRings.cancelled(ring, heldRing(ring.dmGroupId)?.startedAtMs?.toLong(), System.currentTimeMillis())
+        // A ring this core never heard (the app started for it) rings here too; one it has is kept,
+        // and one it stopped (cancelled, declined elsewhere) stays stopped.
+        if (!cancelled) runCatching { core.pushIncomingCall(ring.toPushed()) }
+        openDm(ring.dmGroupId)
+        if (!tap.answer) return
+        if (cancelled) callOver(ring.dmGroupId) else answerRingingCall(ring, ring.name, false)
+    }
+
+    private fun heldRing(dmGroupId: String) =
+        runCatching { core.incomingCall() }.getOrNull()?.takeIf { it.dmGroupId == dmGroupId }
+
+    /**
+     * Answer for a ring, from a notification, the full-screen ring or the app's own prompt. One that
+     * core stopped is over. One that ran out may have been answered in time (the app took a while to
+     * start), so it goes on: the join asks the server whether the call is still on.
+     */
+    fun answerRingingCall(ring: Ring, name: String, video: Boolean) {
+        val dmGroupId = ring.dmGroupId
+        // A second Answer for the call being joined.
+        if (voice?.holdsDm(dmGroupId) == true || answerState.value?.dmGroupId == dmGroupId) return
+        // Core first, the clock after: a ring that runs out in between is not one core stopped.
+        if (heldRing(dmGroupId) == null && ringRemainingMs(ring.expiresAtMs, System.currentTimeMillis()) > 0) {
+            callOver(dmGroupId)
+            return
+        }
+        // First, so Telecom's call is answered before its ring is gone (else it ends as missed).
+        answerRing(dmGroupId, name, video)
+        // Core holds the ring until the join runs: stop its ringtone now, without declining.
+        runCatching { core.stopRingFor(dmGroupId) }
+        runCatching { AppLog.d(TAG, "call answered dm=$dmGroupId") }
+    }
+
+    /** An answered ring that is over: nothing is joined. A missed-call notice stays. */
+    private fun callOver(dmGroupId: String) {
+        // Or a ring held from the push would ring once signed in.
+        if (LastPushedRing.held?.dmGroupId == dmGroupId) LastPushedRing.take()
+        runCatching { AppLog.i("SemaphoreRing", "answer for a call that is over") }
+        linkNoticeState.value = CALL_OVER
     }
 
     /** Telecom's controller, when it holds the incoming calls (a session's lifetime); null: no Telecom. */
@@ -1556,7 +1597,13 @@ private fun savedConnectState(url: String, notice: String? = null): ConnectState
 }
 
 /** A ring's notification tapped: the ring, and whether it was Answer. */
-data class CallTap(val ring: Ring, val answer: Boolean)
+data class CallTap(val ring: Ring, val answer: Boolean) {
+    /** When it was tapped: it may wait for the session (the app starting, or no network). */
+    internal var tappedAtMs: Long = System.currentTimeMillis()
+
+    /** An Answer nobody expects to join any more: it waited longer than a call rings. */
+    fun stale(nowMs: Long): Boolean = answer && nowMs - tappedAtMs > RING_MS
+}
 
 /** An Answer the screen carries out: the DM whose call to join, and its name for the call screen. */
 data class AnswerRequest(
