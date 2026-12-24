@@ -1,0 +1,101 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.chat.MediaItem
+import app.semaphorechat.android.kit.chat.displayName
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * The saves running now, by file. They are the session's, so leaving a chat doesn't stop one;
+ * signing out does ([cancelAll]), and [MediaSaver] then deletes what it had written. [say] shows
+ * how one ended.
+ */
+class MediaSaves(private val scope: CoroutineScope, private val say: (String) -> Unit) {
+    private val lock = Any()
+    private val jobs = HashMap<String, Job>()
+    private val running = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The ids of the files being saved. */
+    val saving: StateFlow<Set<String>> = running.asStateFlow()
+
+    /** Runs [write] for [item], unless that file is being saved already (false). */
+    fun start(item: MediaItem, write: suspend (why: (String) -> Unit) -> Boolean): Boolean = synchronized(lock) {
+        if (item.fileId in jobs) return false
+        val job = scope.launch(UiDispatcher, CoroutineStart.LAZY) {
+            var why: String? = null
+            val saved = write { why = it }
+            say(if (saved) "Saved" else why ?: "Couldn't save ${displayName(item.name)}")
+        }
+        jobs[item.fileId] = job
+        running.value = jobs.keys.toSet()
+        job.invokeOnCompletion {
+            synchronized(lock) {
+                jobs.remove(item.fileId, job)
+                running.value = jobs.keys.toSet()
+            }
+        }
+        job.start()
+        true
+    }
+
+    fun cancelAll() {
+        synchronized(lock) { jobs.values.toList() }.forEach { it.cancel() }
+    }
+}
+
+/** A chat's two ways to save: [media] from the viewer, [file] from a tile or a message's actions. */
+class SaveActions(val media: (MediaItem) -> Unit, val file: (MediaItem) -> Unit)
+
+/**
+ * [media] goes to the gallery (Android 10 and up); [file], and a picture on older Android, to the
+ * document the system's save dialog makes. [viewer] keeps the item across the dialog.
+ */
+@Composable
+fun rememberSaveActions(saves: MediaSaves, saver: MediaSaver, viewer: MediaViewerState): SaveActions {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(SaveDocument()) { uri: Uri? ->
+        val item = viewer.pendingSave
+        viewer.pendingSave = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        val started = item != null && saves.start(item) { why -> saver.saveTo(uri, item.fileId, item.sizeBytes, why) }
+        // Nothing will be written into it: no empty file left.
+        if (!started) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+    }
+    return remember(saves, saver, viewer, picker) {
+        val file: (MediaItem) -> Unit = { item ->
+            if (item.fileId !in saves.saving.value) {
+                viewer.pendingSave = item
+                picker.launch(item.name to item.mimeType)
+            }
+        }
+        val media: (MediaItem) -> Unit = { item ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                saves.start(item) { why ->
+                    saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video, item.sizeBytes, why)
+                }
+            } else {
+                file(item)
+            }
+        }
+        SaveActions(media, file)
+    }
+}

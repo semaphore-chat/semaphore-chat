@@ -3,6 +3,17 @@
 package app.semaphorechat.android.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import app.semaphorechat.android.kit.KitText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -97,6 +108,82 @@ class ChatScreenMessageFactsTest {
         // One file (the picture is saved from the viewer): the row needs no name.
         rule.onNodeWithText(MessageActionText.SAVE_FILE).performScrollTo().performClick()
         assertEquals(listOf("f-2", "f-2"), saved)
+    }
+
+    @Test
+    fun onlyTheRowTheJumpWentToIsTinted() {
+        val rows = listOf(message().copy(pieces = listOf(ChatPiece("first"))), ChatMessage(2, "m2", "u-bo", "Bo", now, listOf(ChatPiece("second"))))
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    ChatScreen(
+                        ChatHeaderModel("general"),
+                        ChatModel(face = ChatFace.Ready, messages = rows, atStart = true, highlightedId = "m2"),
+                        ChatFormat.fixed(now),
+                        ChatActions(),
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag(ChatKitText.HIGHLIGHT_TAG, useUnmergedTree = true).assert(hasAnyDescendant(hasText("second")))
+    }
+
+    @Test
+    fun aThreadsQuoteOfItsParentTintsTheParent() {
+        val parent = message().copy(pieces = listOf(ChatPiece("the parent")))
+        val reply = ChatMessage(2, "m2", "u-bo", "Bo", now, listOf(ChatPiece("a reply")), replyTo = QuoteItem("Ann", "the parent", messageId = "m1"))
+        val tinted = mutableListOf<String>()
+        val opened = mutableListOf<String>()
+        var highlighted by mutableStateOf<String?>(null)
+        val actions = ChatActions(onOpenQuote = { opened += it }, onTint = { tinted += it; highlighted = it })
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    ThreadScreen(
+                        thread = ThreadHeaderModel(replyCount = 1),
+                        channelName = "general",
+                        backLabel = "Back",
+                        parent = parent,
+                        chat = ChatModel(face = ChatFace.Ready, messages = listOf(reply), atStart = true, highlightedId = highlighted),
+                        format = ChatFormat.fixed(now),
+                        actions = actions,
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag(ChatKitText.QUOTE_TAG).performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("m1"), tinted)
+        assertEquals(emptyList<String>(), opened)
+        rule.onNodeWithTag(ChatKitText.HIGHLIGHT_TAG, useUnmergedTree = true).assert(hasAnyDescendant(hasText("the parent")))
+    }
+
+    @Test
+    fun aFileBeingSavedSaysSoAndTakesNoSecondTap() {
+        val tapped = mutableListOf<String>()
+        val notes = AttachmentModel("f-2", "notes.pdf", "application/pdf", 2000, AttachmentLook.File)
+        val other = AttachmentModel("f-3", "other.pdf", "application/pdf", 2000, AttachmentLook.File)
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    CompositionLocalProvider(LocalSavingFiles provides setOf("f-2")) {
+                        ChatScreen(
+                            ChatHeaderModel("general"),
+                            ChatModel(face = ChatFace.Ready, messages = listOf(message().copy(attachments = listOf(notes, other))), atStart = true),
+                            ChatFormat.fixed(now),
+                            ChatActions(
+                                onSaveAttachment = { tapped += "save ${it.fileId}" },
+                                onOpenAttachment = { tapped += "open ${it.fileId}" },
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        rule.onNodeWithContentDescription("Save notes.pdf").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, KitText.BUSY))
+        rule.onNodeWithContentDescription("Save notes.pdf").performTouchInput { click() }
+        rule.onNodeWithContentDescription("Save other.pdf").performClick()
+        assertEquals(listOf("save f-3"), tapped)
     }
 
     @Test

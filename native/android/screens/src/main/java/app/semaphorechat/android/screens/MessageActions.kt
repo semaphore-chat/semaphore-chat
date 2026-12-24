@@ -116,6 +116,8 @@ object MessageActionText {
     const val REPLY = "Reply"
     const val REPLY_IN_THREAD = "Reply in thread"
     const val EDIT = "Edit message"
+    /** A quote or a link whose message didn't load. */
+    const val COULDNT_JUMP = "Couldn't load that message. Try again."
     const val COULDNT_EDIT = "Couldn't edit the message. Try again."
     const val EDIT_GONE = "The message you were editing is no longer here."
     const val COPY = "Copy message content"

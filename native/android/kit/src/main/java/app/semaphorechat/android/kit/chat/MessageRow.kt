@@ -95,6 +95,8 @@ object ChatKitText {
     const val OPEN_QUOTE = "Show the original message"
     /** The quote, when it is tappable, for tests. */
     const val QUOTE_TAG = "message-quote"
+    /** The row a jump went to, for tests. */
+    const val HIGHLIGHT_TAG = "message-highlighted"
     fun replies(count: Int) = if (count == 1) "1 reply" else "$count replies"
 }
 
@@ -168,6 +170,7 @@ fun MessageRow(
         modifier = modifier
             .fillMaxWidth()
             .background(background, RoundedCornerShape(Tokens.Radius.Md))
+            .then(if (highlighted) Modifier.testTag(ChatKitText.HIGHLIGHT_TAG) else Modifier)
             .then(
                 if (onLongPress != null) {
                     // A long press opens the message's actions; TalkBack gets the same as a custom

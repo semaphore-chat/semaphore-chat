@@ -554,7 +554,7 @@ class ConversationStore(
             publish()
             ++openSeq
         }
-        run(seq) {
+        run(seq, jump = target != null) {
             val at = target
             if (at != null) core.openConversationAt(conversation, at) else core.openConversationUnread(conversation)
         }
@@ -562,9 +562,10 @@ class ConversationStore(
 
     /**
      * Runs an open or a jump. Success changes nothing here: [landed] does. A failure may still come
-     * with rows (the ones shown, or the newest page after a failed jump): then the chat stays.
+     * with rows (the ones shown, or the newest page after a failed jump): then the chat stays, and
+     * a failed [jump] says so on the problem line.
      */
-    private fun run(seq: Int, command: suspend () -> Unit) {
+    private fun run(seq: Int, jump: Boolean, command: suspend () -> Unit) {
         synchronized(lock) { opening++ }
         scope.launch {
             val failure = try {
@@ -594,6 +595,7 @@ class ConversationStore(
                     if (seq != openSeq) return@synchronized
                     wanted = null
                     face = if (rows.isEmpty()) ChatFace.Failed(failure) else ChatFace.Ready
+                    if (jump && rows.isNotEmpty()) actionProblem = MessageActionText.COULDNT_JUMP
                     publish()
                 }
             }
@@ -626,6 +628,8 @@ class ConversationStore(
     fun focus(messageId: String) {
         val fetch = synchronized(lock) {
             wanted = messageId
+            // The last jump's failure says nothing about this one.
+            if (actionProblem == MessageActionText.COULDNT_JUMP) actionProblem = null
             // Rows a late open left in a chat that was left aren't held: core has it closed.
             val held = !left && rows.any { it.id == messageId }
             publish()
@@ -639,6 +643,12 @@ class ConversationStore(
         // Tinted from when it is on screen, however long it took to load.
         wanted?.let(::highlight)
         wanted = null
+        publish()
+    }
+
+    /** Tints a message that is on screen but not among the rows: a thread's parent. */
+    fun tint(messageId: String) = synchronized(lock) {
+        highlight(messageId)
         publish()
     }
 
@@ -663,7 +673,7 @@ class ConversationStore(
             publish()
             ++openSeq
         }
-        run(seq) { core.openConversationAt(conversation, messageId) }
+        run(seq, jump = true) { core.openConversationAt(conversation, messageId) }
     }
 
     /**

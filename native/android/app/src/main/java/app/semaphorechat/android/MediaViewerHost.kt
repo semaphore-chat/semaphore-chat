@@ -53,7 +53,8 @@ fun MediaViewerHost(
     engines: VideoEngines,
     onShare: (MediaItem) -> Unit,
     onSave: (MediaItem) -> Unit,
-    saving: Boolean = false,
+    /** The files being saved: Save spins on theirs. */
+    saving: Set<String> = emptySet(),
     audio: PlaybackAudio,
     /** Videos' speeds; null: no speed button. */
     speeds: PlaybackSpeeds? = null,
@@ -68,7 +69,7 @@ fun MediaViewerHost(
         onClose = onClose,
         onShare = { items.getOrNull(index)?.let(onShare) },
         onSave = { items.getOrNull(index)?.let(onSave) },
-        saving = saving,
+        saving = items.getOrNull(index)?.fileId in saving,
         video = { item, active, chrome ->
             PlayerPage(item, active, chrome, engines, audio, speeds?.label?.invoke(speed).orEmpty(), speed) {
                 speeds?.let { speed = it.next(speed) }

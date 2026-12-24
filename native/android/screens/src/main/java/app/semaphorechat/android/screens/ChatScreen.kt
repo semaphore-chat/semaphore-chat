@@ -313,6 +313,8 @@ class ChatActions(
     val onOpenQuote: (String) -> Unit = {},
     /** The list scrolled to the message [ChatModel.focusKey] named: it may be cleared. */
     val onFocusShown: () -> Unit = {},
+    /** A thread scrolled to its parent, which is not among its rows: tint it. */
+    val onTint: (String) -> Unit = {},
     /** The composer's GIF tab is shown (`true`) or not: only while it is are GIFs read. */
     val onGifShown: (Boolean) -> Unit = {},
     /** The GIF search's text changed. */

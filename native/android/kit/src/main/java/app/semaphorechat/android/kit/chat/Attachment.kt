@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -172,12 +174,22 @@ fun FileTile(
     modifier: Modifier = Modifier,
     /** A button that saves the file; null: none. */
     onSave: (() -> Unit)? = null,
+    /** The file is being saved: the button spins and takes no second tap. */
+    saving: Boolean = false,
 ) {
     TileFrame(modifier.clickable(role = Role.Button, onClickLabel = AttachmentText.open(name), onClick = onOpen)) {
         Icon(icon, size = IconSize.Md, colour = Kit.palette.textSecondary)
         NameAndSize(name, size, Modifier.weight(1f))
-        onSave?.let { IconButton(Icons.Download, label = AttachmentText.save(name), onClick = it, size = ButtonSize.Sm) }
+        onSave?.let { SaveButton(name, saving, it) }
     }
+}
+
+/** A tile's Save, spinning while its file is being saved. */
+@Composable
+internal fun SaveButton(name: String, saving: Boolean, onSave: () -> Unit) {
+    // A busy button takes no click: the tap must not fall through to the tile, which opens the file.
+    val swallow = if (saving) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
+    IconButton(Icons.Download, label = AttachmentText.save(name), onClick = onSave, modifier = swallow, size = ButtonSize.Sm, loading = saving)
 }
 
 /**

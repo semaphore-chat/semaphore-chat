@@ -267,7 +267,14 @@ private fun ThreadList(
     val scope = rememberCoroutineScope()
     // The thread's parent is above its replies, not among them: a quote of it scrolls up to it.
     val openQuote: (String) -> Unit = { id ->
-        if (id == parent?.id) scope.launch { listState.animateScrollToItem(0) } else actions.onOpenQuote(id)
+        if (id == parent?.id) {
+            scope.launch {
+                listState.animateScrollToItem(0)
+                actions.onTint(id)
+            }
+        } else {
+            actions.onOpenQuote(id)
+        }
     }
     val highlighted = { message: ChatMessage -> message.id != null && message.id == chat.highlightedId }
     LaunchedEffect(chat.focusKey, entries) {

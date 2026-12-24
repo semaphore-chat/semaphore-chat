@@ -44,7 +44,6 @@ import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Icon
-import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.Slider
@@ -121,6 +120,8 @@ fun AudioTile(
     onSpeed: (() -> Unit)? = null,
     /** A button that saves the file; null: none. */
     onSave: (() -> Unit)? = null,
+    /** The file is being saved: the button spins and takes no second tap. */
+    saving: Boolean = false,
 ) {
     val loading = state.phase == AudioPhase.Loading
     val playing = state.phase == AudioPhase.Playing
@@ -223,7 +224,7 @@ fun AudioTile(
                 modifier = Modifier.semantics { contentDescription = AudioText.speed(state.speedLabel) },
             )
         }
-        onSave?.let { IconButton(Icons.Download, label = AttachmentText.save(name), onClick = it, size = ButtonSize.Sm) }
+        onSave?.let { SaveButton(name, saving, it) }
     }
 }
 
