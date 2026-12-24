@@ -1150,6 +1150,7 @@ async fn views_without_events_read_again_on_a_new_connection() {
     rig.settle().await;
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(rig.backend.w4.count("webhooks"), 2);
     assert_eq!(rig.backend.w4.count("community_invites"), 2);

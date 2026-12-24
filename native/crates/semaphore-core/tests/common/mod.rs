@@ -152,6 +152,11 @@ pub fn connected() -> RealtimeEvent {
     RealtimeEvent::Connected { sid: "s".into() }
 }
 
+/// The server answering `subscribeAll`: what a (re)connect re-reads, it re-reads now.
+pub fn subscribed() -> RealtimeEvent {
+    RealtimeEvent::Subscribed
+}
+
 pub fn dropped() -> RealtimeEvent {
     RealtimeEvent::Disconnected {
         reason: "transport close".into(),
@@ -1746,6 +1751,7 @@ impl Rig {
             .unwrap();
         self.core.run_until_idle().await;
         self.core.ingest(connected());
+        self.core.ingest(subscribed());
         self.events.take();
         self
     }

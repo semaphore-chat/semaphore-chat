@@ -844,6 +844,7 @@ async fn a_new_connection_reads_the_list_again() {
     rig.settle().await;
     assert_eq!(rig.backend.w4.count("w6b_users"), 1);
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(
         rig.backend.w4.count("w6b_users"),

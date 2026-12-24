@@ -204,6 +204,7 @@ async fn arriving_before_the_settings(settings_answer: Value) -> (Rig, Vec<CoreE
         .unwrap();
     rig.core.set_focused(false);
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.ingest(notify());
     assert!(alerts(&rig.events.take()).is_empty(), "not before them");
     rig.core.run_until_idle().await;
@@ -261,7 +262,8 @@ async fn a_reconnect_alerts_nothing_and_takes_down_what_ended_meanwhile() {
     take(&rig, notify()).await;
     rig.backend.w2.answer("requests", requests(&[]));
     rig.core.ingest(dropped());
-    let events = take(&rig, connected()).await;
+    rig.core.ingest(connected());
+    let events = take(&rig, subscribed()).await;
     assert!(alerts(&events).is_empty());
     assert_eq!(withdrawn(&events), [TAG]);
     assert_eq!(rig.core.badge_count(), 0);
@@ -272,7 +274,8 @@ async fn a_reconnect_keeps_the_alert_of_a_request_still_waiting() {
     let rig = rig().await;
     take(&rig, notify()).await;
     rig.core.ingest(dropped());
-    let events = take(&rig, connected()).await;
+    rig.core.ingest(connected());
+    let events = take(&rig, subscribed()).await;
     assert!(alerts(&events).is_empty());
     assert!(withdrawn(&events).is_empty());
 }

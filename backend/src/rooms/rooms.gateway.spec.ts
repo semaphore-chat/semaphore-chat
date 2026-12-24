@@ -426,6 +426,30 @@ describe('RoomsGateway', () => {
 
       expect(roomsService.joinAllUserRooms).toHaveBeenCalledWith(client);
     });
+
+    it('answers only once the rooms are joined', async () => {
+      let joined!: () => void;
+      roomsService.joinAllUserRooms.mockReturnValue(
+        new Promise<void>((resolve) => (joined = resolve)),
+      );
+      const answer = jest.fn();
+
+      const pending = gateway.subscribeAll(createMockSocket()).then(answer);
+      await Promise.resolve();
+      expect(answer).not.toHaveBeenCalled();
+
+      joined();
+      await pending;
+      expect(answer).toHaveBeenCalledWith({ ok: true });
+    });
+
+    it('answers ok: false when joining fails', async () => {
+      roomsService.joinAllUserRooms.mockRejectedValue(new Error('no database'));
+
+      await expect(gateway.subscribeAll(createMockSocket())).resolves.toEqual({
+        ok: false,
+      });
+    });
   });
 
   describe('reauthenticate', () => {

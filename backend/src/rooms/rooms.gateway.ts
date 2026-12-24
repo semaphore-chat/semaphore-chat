@@ -17,7 +17,11 @@ import { DEFAULT_IPV6_SUBNET_PREFIX, normalizeIp } from '@nestjs/throttler';
 import { RbacGuard } from '@/auth/rbac.guard';
 import { WsAuthService } from '@/auth/ws-auth.service';
 import { WebsocketService } from '@/websocket/websocket.service';
-import { ClientEvents, ReauthenticateResult } from '@semaphore-chat/shared';
+import {
+  ClientEvents,
+  ReauthenticateResult,
+  SubscribeAllResult,
+} from '@semaphore-chat/shared';
 import { WsLoggingExceptionFilter } from '@/websocket/ws-exception.filter';
 import { WsJwtAuthGuard } from '@/auth/ws-jwt-auth.guard';
 import { WsThrottleGuard } from '@/auth/ws-throttle.guard';
@@ -168,14 +172,26 @@ export class RoomsGateway
     this.logger.debug(`Client disconnected: ${client.id}`);
   }
 
+  /**
+   * Answered only once every room is joined: a client reads what it may have
+   * missed from then on, so that nothing falls between the read and the joins.
+   */
   @SubscribeMessage(ClientEvents.SUBSCRIBE_ALL)
   @CheckedElsewhere(
     'joins only rooms worked out from own memberships; no room name from the client',
   )
-  async subscribeAll(@ConnectedSocket() client: Socket) {
+  async subscribeAll(
+    @ConnectedSocket() client: Socket,
+  ): Promise<SubscribeAllResult> {
     const user = getSocketUser(client);
     this.logger.debug(`User ${user.id} subscribing to all rooms`);
-    return this.roomsService.joinAllUserRooms(client as AuthenticatedSocket);
+    try {
+      await this.roomsService.joinAllUserRooms(client as AuthenticatedSocket);
+      return { ok: true };
+    } catch (error) {
+      this.logger.error(`Subscribing user ${user.id} to rooms failed`, error);
+      return { ok: false };
+    }
   }
 
   /**

@@ -70,7 +70,32 @@ const PAGE_PACE: Duration = Duration::from_millis(150);
 /// A reset whose reads around the first unread have failed this often reads the newest instead.
 const TRIES_AROUND_UNREAD: u32 = 3;
 
+/// What a new or changed message shows up in, besides the message windows: the web's
+/// `handleFirstConnect`.
+const FIRST_CONNECT_INVALIDATES: &[&str] = &[
+    keys::UNREAD,
+    keys::DM_PEER_READS,
+    keys::NOTIFICATION_COUNT,
+    keys::NOTIFICATIONS,
+    keys::DMS,
+];
+
 impl State {
+    /// The first connection is in its rooms. Nothing waited for it to load, so what was asked
+    /// before may miss a message: the windows, and the counts messages move, are read again.
+    /// A load still on its way is left to finish, and read again after.
+    pub(crate) fn catch_up_first_connection(&mut self) {
+        let conversations: Vec<Conversation> = self.windows.keys().cloned().collect();
+        let mut marked: Vec<QueryKey> = conversations.iter().map(window_key).collect();
+        for conversation in conversations {
+            self.mark_window_stale(&conversation);
+        }
+        for op in FIRST_CONNECT_INVALIDATES {
+            marked.extend(self.invalidate(&keys::op(op)));
+        }
+        self.note_invalidated(marked);
+    }
+
     /// A connection came back after a gap. Returns what it marked.
     pub fn start_resync(&mut self) -> Vec<QueryKey> {
         let mut marked = Vec::new();
@@ -266,7 +291,8 @@ impl State {
         window.marked = None;
         window.mark_stale();
         window.gaps += 1;
-        if !on_screen {
+        // Read once the server has joined the rooms (`RealtimeEvent::Subscribed`), not before.
+        if !on_screen || self.subscribing.is_some() {
             return;
         }
         if window.is_detached_from_live_edge() {
@@ -280,7 +306,7 @@ impl State {
     /// it. It asks what is true now rather than remembering failures, so no path can lose one.
     /// Returns how long until the next is due.
     pub(crate) fn retry_due_windows(&mut self, now: u64) -> Option<u64> {
-        if self.connection != ConnectionState::Connected {
+        if self.connection != ConnectionState::Connected || self.subscribing.is_some() {
             return None;
         }
         let mut next: Option<u64> = None;

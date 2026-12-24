@@ -337,6 +337,8 @@ async fn handle_event(
             handle_send(inner, tx, user, protocol, ack, &name, payload).await;
         }
         "markAsRead" => mark_as_read(inner, tx, user, ack, payload),
+        // Every socket of the fake hears everything from the start, so there is nothing to join.
+        "subscribeAll" => ack_value(inner, tx, ack, serde_json::json!({ "ok": true })),
         // The backend records the connection (and its idle flag) and answers 'ACK'. The event
         // is in `requests()` with its payload; nothing else of the fake depends on it.
         "presenceOnline" => ack_value(inner, tx, ack, Value::from("ACK")),

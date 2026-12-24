@@ -645,6 +645,7 @@ async fn a_new_connection_reads_the_settings_again() {
     assert_eq!(rig.backend.w4.count("w6a_settings"), 1);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(rig.backend.w4.count("w6a_settings"), 2);
 }

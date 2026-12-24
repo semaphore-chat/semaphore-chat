@@ -1108,6 +1108,7 @@ async fn a_new_connection_after_a_gap_rereads_members_and_presence() {
     let before = rig.backend.member_page_requests.load(Ordering::SeqCst);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
     // The list is told to read again, and reading it fetches.
     assert!(view_changed(
@@ -1143,6 +1144,7 @@ async fn rail_counts_add_up_dms_and_follow_notifications() {
     // Sign-in read unread before this test scripted it, so ask again through a resync.
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
     assert!(view_changed(&events, ViewKey::Rail));
     // The rail reads again, as told, and that fetches.
@@ -1554,6 +1556,7 @@ async fn inbox_mentions_count_text_channels_once_and_no_dms() {
     rig.settle().await;
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     rig.core.inbox_mentions();
     rig.settle().await;

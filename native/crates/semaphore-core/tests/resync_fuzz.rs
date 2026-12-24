@@ -534,6 +534,7 @@ impl Run {
                 self.gap(rig);
                 rig.core.ingest(dropped());
                 rig.core.ingest(connected());
+                rig.core.ingest(subscribed());
             }
         }
         self.log.push(format!("stored {n} echo={echo:?}"));
@@ -801,6 +802,7 @@ impl Run {
                 }
                 self.server.publish(rig);
                 rig.core.ingest(connected());
+                rig.core.ingest(subscribed());
                 self.log.push(what);
             }
             5 | 6 => {

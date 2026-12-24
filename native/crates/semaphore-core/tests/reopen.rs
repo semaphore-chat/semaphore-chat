@@ -171,6 +171,7 @@ fn failing_page(rig: &Rig, status: u16, code: &str) {
 async fn reconnect(rig: &mut Rig) -> Vec<CoreEvent> {
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await
 }
 
@@ -621,6 +622,7 @@ async fn a_resync_that_ends_during_a_load_changes_nothing() {
     rig.backend.set_messages(history("m", 210));
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let driving = tokio::spawn({
         let core = rig.core.clone();
         async move { core.run_until_idle().await }
@@ -633,6 +635,7 @@ async fn a_resync_that_ends_during_a_load_changes_nothing() {
     let asked = pages(&rig);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     drain().await;
     release_page.send(()).unwrap();
     driving.await.unwrap();
@@ -1022,6 +1025,7 @@ async fn a_reconnect_does_not_cancel_a_jump_on_its_way() {
     let jumping = jump(&rig, "m-100");
     until(|| rig.backend.around_gate.lock().unwrap().is_none()).await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let core = rig.core.clone();
     let driving = tokio::spawn(async move { core.run_until_idle().await });
     drain().await;
@@ -1052,6 +1056,7 @@ async fn a_gap_during_a_load_leaves_no_message_missing() {
         rig.core.ingest(dropped());
         rig.backend.set_messages(history("m", 203));
         rig.core.ingest(connected());
+        rig.core.ingest(subscribed());
         let core = rig.core.clone();
         let driving = tokio::spawn(async move { core.run_until_idle().await });
         drain().await;
@@ -1073,12 +1078,14 @@ async fn a_resync_from_before_a_later_gap_changes_nothing() {
     let release = hold_page(&rig);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let core = rig.core.clone();
     let first = tokio::spawn(async move { core.run_until_idle().await });
     until(|| rig.backend.gate.lock().unwrap().is_none()).await;
     rig.backend.set_messages(history("m", 12));
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let core = rig.core.clone();
     let second = tokio::spawn(async move { core.run_until_idle().await });
     drain().await;

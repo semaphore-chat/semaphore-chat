@@ -1096,6 +1096,7 @@ async fn files_of_a_send_whose_ack_was_lost_upload_once_after_the_catch_up() {
     rig.core.ingest(dropped());
     rig.backend.set_messages(rows);
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     wait_until(|| rig.backend.attaches.lock().unwrap().len() == 1).await;
     ack.send(Ok(vec![json!({ "ok": true, "messageId": "real" })]))
         .unwrap();

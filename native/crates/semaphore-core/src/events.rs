@@ -1345,20 +1345,38 @@ impl State {
                 if self.connection != ConnectionState::Suspended {
                     self.set_connection(ConnectionState::Connected);
                 }
-                // Role, overwrite and timeout events sent while the socket was down never
-                // reached core: read each held community's channel capabilities again, as the
-                // web's handlers would have, so the composer and the timeout notice are current.
-                self.refresh_channel_capabilities();
-                // The first connection follows nothing, so there's no gap to close.
-                if std::mem::replace(&mut self.had_connection, true) {
-                    self.start_resync();
+                // What was sent while the socket was down is missing, and more can be until the
+                // server has joined the rooms: windows are marked now, before this connection's
+                // events land in them, and read on `Subscribed`. The first connection marks them
+                // too, for what was asked before it.
+                let reconnect = std::mem::replace(&mut self.had_connection, true);
+                self.subscribing = Some(reconnect);
+                let conversations: Vec<Conversation> = self.windows.keys().cloned().collect();
+                for conversation in conversations {
+                    self.mark_window_stale(&conversation);
                 }
                 // Whatever failed may have failed for want of this connection.
                 self.retry_failed_queries();
                 self.release_parked_sends();
             }
+            RealtimeEvent::Subscribed => match self.subscribing.take() {
+                // Role, overwrite and timeout events sent while the socket was down never
+                // reached core: read each held community's channel capabilities again, as the
+                // web's handlers would have, so the composer and the timeout notice are current.
+                Some(reconnect) => {
+                    self.refresh_channel_capabilities();
+                    if reconnect {
+                        self.start_resync();
+                    } else {
+                        self.catch_up_first_connection();
+                    }
+                }
+                // Its connection is gone.
+                None => {}
+            },
             RealtimeEvent::Disconnected { reason } => {
                 log::debug!("socket disconnected: {reason}");
+                self.subscribing = None;
                 // Events missed from here on would make the waiting ones wrong.
                 self.w2.pending_presence.clear();
                 self.actions.forget_pin_echoes();

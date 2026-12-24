@@ -272,6 +272,9 @@ pub(crate) struct State {
     pub network: NetworkState,
     /// A connection has been up, so the next one follows a gap: the web's `hasConnectedRef`.
     pub had_connection: bool,
+    /// Connected, and the server hasn't yet said the socket is in its rooms: whether this is a
+    /// reconnect. Nothing is caught up until then.
+    pub subscribing: Option<bool>,
     pub token_expires_at_ms: Option<u64>,
     pub effects: VecDeque<Effect>,
     pub driver: Option<Waker>,
@@ -348,6 +351,7 @@ impl State {
             connection: ConnectionState::Disconnected,
             network: NetworkState::Available,
             had_connection: false,
+            subscribing: None,
             token_expires_at_ms: None,
             effects: VecDeque::new(),
             driver: None,

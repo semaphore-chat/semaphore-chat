@@ -225,6 +225,7 @@ async fn a_new_connection_reads_the_gif_lists_again() {
         .answer("w7a_featured", page_json(&[gif_json("f2", "Newer")], None));
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.run_until_idle().await;
     // The list reads again when it is next asked for, and shows what the server has now.
     rig.core.gifs(String::new());

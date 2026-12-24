@@ -124,6 +124,7 @@ fn forward(core: Core, mut events: UnboundedReceiver<SocketEvent>, open: Arc<Ato
                 SocketEvent::ConnectError { message } => RealtimeEvent::ConnectError { message },
                 SocketEvent::Event { name, payload } => RealtimeEvent::Event { name, payload },
                 SocketEvent::Resumed => RealtimeEvent::Resumed,
+                SocketEvent::Subscribed => RealtimeEvent::Subscribed,
                 SocketEvent::Reauthenticated { result } => {
                     RealtimeEvent::Reauthenticated { result }
                 }

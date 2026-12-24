@@ -79,6 +79,7 @@ async fn a_new_connection_after_resume_is_a_gap_and_resyncs() {
     rig.core.resume();
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
     // The channel list reads again, as told, and that fetches the counts.
     rig.core.channels("comm".into());
@@ -132,6 +133,7 @@ async fn resume_leaves_a_token_with_time_left_alone() {
 async fn resume_without_suspend_does_nothing() {
     let rig = Rig::new();
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     assert_eq!(rig.core.resume(), ResyncPlan::default());
     assert_eq!(rig.core.connection(), ConnectionState::Connected);
 }
@@ -179,6 +181,7 @@ async fn network_back_while_suspended_lets_resume_reconnect() {
 async fn a_network_change_replaces_a_live_socket() {
     let rig = Rig::new();
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.network_changed(NetworkState::Available);
     assert_eq!(rig.realtime.calls(), vec!["restart_transport"]);
 }
@@ -187,6 +190,7 @@ async fn a_network_change_replaces_a_live_socket() {
 async fn a_socket_drop_during_suspend_changes_nothing() {
     let rig = Rig::new();
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.suspend();
     rig.core.ingest(dropped());
     assert_eq!(rig.core.connection(), ConnectionState::Suspended);
@@ -1604,7 +1608,12 @@ async fn a_send_waits_for_the_socket_then_goes() {
     assert_eq!(rig.rows.last().unwrap().send_state, SendState::Pending);
 
     rig.realtime.ack_ok("real");
+    // It goes on the connect, ahead of the catch-up, which therefore finds it.
+    let mut rows = vec![message("real", ME, "hi")];
+    rows.extend(history("m", 1));
+    rig.backend.set_messages(rows);
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(rig.realtime.sent_nonces(), vec![nonce]);
     assert_eq!(rig.row("real").send_state, SendState::Sent);
@@ -1856,6 +1865,7 @@ async fn a_gap_merges_missed_rows_keeping_every_surviving_seq() {
     rig.backend.set_messages(rows);
 
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
     assert!(
         ops_of(&events)
@@ -1883,11 +1893,16 @@ async fn missed_rows_go_before_a_row_still_being_sent() {
     send(&mut rig, "mine").await;
     rig.settle().await;
 
-    let mut rows = vec![message("missed", "someone", "x")];
+    // The row goes on the connect, so the catch-up reads it too.
+    let mut rows = vec![
+        message("real", ME, "mine"),
+        message("missed", "someone", "x"),
+    ];
     rows.extend(history("m", 2));
     rig.backend.set_messages(rows);
     rig.realtime.ack_ok("real");
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
 
     assert_eq!(rig.ids(), ["m-0", "m-1", "missed", "real"]);
@@ -1906,6 +1921,7 @@ async fn a_gap_too_big_to_bridge_resets_the_window() {
     // Nothing the window has is on the server any more, within reach.
     rig.backend.set_messages(history("new", 30));
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
     assert!(
         ops_of(&events)
@@ -1934,6 +1950,7 @@ async fn a_held_window_waits_out_a_reset_until_the_selection_lets_go() {
     rig.core.ingest(dropped());
     rig.backend.set_messages(history("new", 30));
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
 
     assert!(
@@ -1969,6 +1986,7 @@ async fn reconnecting_while_detached_resets_as_the_web_does() {
     load_pages(&mut rig, 40).await;
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
     assert!(
         ops_of(&events)
@@ -1997,6 +2015,7 @@ async fn a_conversation_off_screen_resyncs_when_it_is_opened() {
 
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.run_until_idle().await;
     assert_eq!(
         page_requests(&rig),
@@ -2142,6 +2161,7 @@ fn a_sink_can_call_back_in_and_events_stay_in_order() {
     let core = Core::new(rig.clock.clone(), sink.clone());
     *sink.core.lock().unwrap() = Some(core.clone());
     core.ingest(connected());
+    core.ingest(subscribed());
     let seen = sink.seen.lock().unwrap().clone();
     assert_eq!(
         seen,
@@ -2289,6 +2309,7 @@ async fn held_resync() -> (
     *rig.backend.gate.lock().unwrap() = Some(gate);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let core = rig.core.clone();
     let running = tokio::spawn(async move { core.run_until_idle().await });
     while page_requests(&rig) == requests {
@@ -2335,6 +2356,7 @@ fn gap(rig: &Rig, len: usize) {
     rig.core.ingest(dropped());
     rig.backend.set_messages(history("m", len));
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
 }
 
 /// Runs what is queued while some other read is still held.
@@ -2467,6 +2489,7 @@ async fn an_older_page_read_before_a_gap_is_read_again() {
     held.retain(|message| message.id != "m-20");
     rig.backend.set_messages(held);
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     run_beside(&mut rig).await;
     release.send(()).unwrap();
     older.await.unwrap().unwrap();
@@ -2619,6 +2642,7 @@ async fn a_failed_catch_up_of_a_thread_is_tried_again() {
     rig.core.ingest(dropped());
     set(4);
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.run_until_idle().await;
     apply_to(&mut rows, &rig.events.take(), &parent_thread());
     assert_eq!(rows.len(), 2, "the read failed");
@@ -2711,6 +2735,7 @@ async fn a_send_whose_ack_was_lost_is_settled_by_the_catch_up() {
     rows.insert(1, saved(&nonce));
     rig.backend.set_messages(rows);
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_settled_once(&rig, &nonce, ("m-2", Some("m-3")));
 }
@@ -2789,6 +2814,7 @@ async fn a_send_whose_ack_was_lost_is_settled_by_a_thread_read() {
         vec![message("r-0", "someone", "reply"), saved(&nonce)],
     );
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.run_until_idle().await;
     apply_to(&mut rows, &rig.events.take(), &parent_thread());
     let ids: Vec<Option<&str>> = rows.iter().map(|row| row.id.as_deref()).collect();
@@ -2830,6 +2856,7 @@ async fn someone_elses_message_with_my_nonce_settles_nothing() {
     rows.insert(0, theirs);
     rig.backend.set_messages(rows);
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(rig.ids(), ["m-0", "m-1", "m-2", "sent", "<pending>"]);
     assert!(rig.core.send_state(&nonce).is_some());
@@ -3194,6 +3221,7 @@ async fn the_oldest_row_deleted_in_a_gap_moves_nobody() {
     rows.retain(|row| row.id != "m-375");
     rig.backend.set_messages(rows);
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
     assert!(
         !ops_of(&events)
@@ -3230,6 +3258,7 @@ async fn a_thread_that_answered_404_is_read_again_when_opened() {
     rig.core.ingest(dropped());
     set(3);
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.run_until_idle().await;
     tick(&rig, 600_000);
     rig.core.run_until_idle().await;
@@ -3281,6 +3310,7 @@ async fn a_message_older_than_a_newer_page_is_not_replayed_below_it() {
     server(&rig, 101);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     release_newest.send(()).unwrap();
     newest.await.unwrap().unwrap();
     release.send(()).unwrap();

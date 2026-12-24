@@ -1043,6 +1043,7 @@ async fn signing_out_forgets_the_stopped_call() {
         .unwrap();
     rig.settle().await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.ingest(started_at(DM, "bob", start));
     rig.settle().await;
     assert!(
@@ -3338,6 +3339,7 @@ async fn a_late_empty_presence_from_the_previous_ring_does_not_end_the_next_one(
     // A new connection reads what is cached again, the DM's presence among it.
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.sync();
     let core = rig.core.clone();
     let running = tokio::spawn(async move { core.run_until_idle().await });
@@ -4287,6 +4289,7 @@ async fn a_failed_deafen_request_is_sent_again() {
 async fn a_deafen_request_that_keeps_failing_is_given_up_and_sent_again_after_a_reconnect() {
     let mut rig = in_dm_call(&["bob"]).await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     rig.backend.w4.fail_always("dm_deafen", server_error());
     let _ = rig.core.set_deafened(true).await;
@@ -4296,6 +4299,7 @@ async fn a_deafen_request_that_keeps_failing_is_given_up_and_sent_again_after_a_
     rig.backend.w4.always_errors.lock().unwrap().clear();
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(deafen_told(&rig).len(), 5);
     assert_eq!(deafen_told(&rig).last(), Some(&true));
@@ -4307,8 +4311,10 @@ async fn a_deafen_request_that_keeps_failing_is_given_up_and_sent_again_after_a_
 async fn a_reconnect_tells_the_server_the_deafen_state_again_when_there_is_one_to_tell() {
     let mut rig = in_dm_call(&["bob"]).await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(deafen_told(&rig), [] as [bool; 0]);
 
@@ -4316,6 +4322,7 @@ async fn a_reconnect_tells_the_server_the_deafen_state_again_when_there_is_one_t
     rig.settle().await;
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(deafen_told(&rig), [true, true], "the socket's reconnect");
 

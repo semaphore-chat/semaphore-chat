@@ -2117,6 +2117,7 @@ async fn an_answer_after_sign_out_leaves_the_next_session_alone() {
         .unwrap();
     rig.core.run_until_idle().await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.open_conversation(channel()).await.unwrap();
     rig.sync();
     assert!(rig.row(&id).reactions.is_empty());
@@ -2238,6 +2239,7 @@ async fn a_failed_pin_keeps_what_a_reconnect_read() {
     rig.backend.set_messages(vec![pinned_by(&id, ME)]);
     serve(&rig, pinned_by(&id, ME));
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert!(rig.row(&id).pinned, "precondition");
     rig.backend.fail_next("pin", refusal(0, "NETWORK"));

@@ -102,6 +102,12 @@ export type TokenExpiringPayload = TokenExpiringPayloadDto;
 
 export type ReauthenticateResult = ReauthenticateResultDto;
 
+/** The answer to `subscribeAll`, sent once the socket is in its rooms. */
+export interface SubscribeAllResult {
+  /** False if joining failed part way. */
+  ok: boolean;
+}
+
 // =============================================================================
 // Acknowledgment & Error Payloads
 // =============================================================================

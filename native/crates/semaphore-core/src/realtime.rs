@@ -11,6 +11,9 @@ pub enum RealtimeEvent {
         sid: String,
     },
     /// `reason` uses socket.io-client's words, such as `transport close`.
+    /// The server joined the socket's rooms (it answered `subscribeAll`), or didn't answer in
+    /// time: what was read before this may be missing events, and is read again now.
+    Subscribed,
     Disconnected {
         reason: String,
     },
