@@ -101,11 +101,6 @@ impl DesktopCapturerOptions {
     }
 }
 
-/// Semaphore patch.
-pub(crate) fn has_restore_token(id: u64) -> bool {
-    sys_dc::ffi::has_restore_token(id)
-}
-
 pub(crate) struct DesktopCapturer {
     sys_handle: UniquePtr<sys_dc::ffi::DesktopCapturer>,
     #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "glib-main-loop"))]

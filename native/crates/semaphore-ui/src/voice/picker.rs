@@ -701,15 +701,17 @@ pub fn share_dialog(
                 .on_change(move |index, window, cx| on_again(index == 0, window, cx))
             });
             // A repeat can still end in the system's dialog: a closed window, say.
-            let next = (model.portal_again != Some(true)).then(|| {
-                text(Variant::Body2, "You'll choose a window or screen next.").text_color(muted)
-            });
+            let next = if model.portal_again == Some(true) {
+                "If it's no longer available, you'll be asked to choose."
+            } else {
+                "You'll choose a window or screen next."
+            };
             div()
                 .flex()
                 .flex_col()
                 .gap(px(SPACE_MD))
                 .children(what)
-                .children(next)
+                .child(text(Variant::Body2, next).text_color(muted))
                 .into_any_element()
         }
         ShareMode::Listed(picker) => div()

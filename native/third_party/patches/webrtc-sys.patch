@@ -255,8 +255,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/camera_capturer.h b/includ
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capturer.h
---- a/include/livekit/desktop_capturer.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/include/livekit/desktop_capturer.h	2026-12-23 20:16:24.551244446 -0800
+--- a/include/livekit/desktop_capturer.h	2026-12-08 16:07:27.645680824 -0800
++++ b/include/livekit/desktop_capturer.h	2026-12-08 16:07:35.517975746 -0800
 @@ -43,6 +43,9 @@
    bool select_source(uint64_t id) const { return capturer->SelectSource(id); }
    void start(rust::Box<DesktopCapturerCallbackWrapper> callback);
@@ -267,17 +267,6 @@ diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/inclu
  
   private:
    std::unique_ptr<webrtc::DesktopCapturer> capturer;
-@@ -68,5 +71,9 @@
-   std::unique_ptr<webrtc::DesktopFrame> frame;
- };
- 
-+// Whether libwebrtc holds a portal restore token for this source id, without
-+// handing the token out (semaphore patch).
-+bool has_restore_token(uint64_t id);
-+
- std::unique_ptr<DesktopCapturer> new_desktop_capturer(DesktopCapturerOptions options);
- }  // namespace livekit_ffi
-\ No newline at end of file
 diff -ruN --unidirectional-new-file a/include/livekit/diagnostics.h b/include/livekit/diagnostics.h
 --- a/include/livekit/diagnostics.h	1969-12-31 16:00:00.000000000 -0800
 +++ b/include/livekit/diagnostics.h	2026-12-08 16:07:35.518005730 -0800
@@ -886,35 +875,9 @@ diff -ruN --unidirectional-new-file a/src/camera_capturer.rs b/src/camera_captur
 +
 +impl_thread_safety!(ffi::CameraCapturer, Send + Sync);
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.cpp b/src/desktop_capturer.cpp
---- a/src/desktop_capturer.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/desktop_capturer.cpp	2026-12-23 20:16:24.551363594 -0800
-@@ -17,11 +17,25 @@
- #include "livekit/desktop_capturer.h"
- 
- #include "modules/desktop_capture/desktop_capture_options.h"
-+#ifdef WEBRTC_USE_PIPEWIRE
-+#include "modules/desktop_capture/linux/wayland/restore_token_manager.h"
-+#endif
- 
- using SourceList = webrtc::DesktopCapturer::SourceList;
- 
- namespace livekit_ffi {
- 
-+bool has_restore_token(uint64_t id) {
-+#ifdef WEBRTC_USE_PIPEWIRE
-+  // GetToken copies; it does not take the token away.
-+  return !webrtc::RestoreTokenManager::GetInstance()
-+              .GetToken(static_cast<webrtc::DesktopCapturer::SourceId>(id))
-+              .empty();
-+#else
-+  return false;
-+#endif
-+}
-+
- std::unique_ptr<DesktopCapturer> new_desktop_capturer(
-     DesktopCapturerOptions options) {
-   webrtc::DesktopCaptureOptions webrtc_options =
-@@ -33,10 +47,10 @@
+--- a/src/desktop_capturer.cpp	2026-12-08 16:07:27.646379392 -0800
++++ b/src/desktop_capturer.cpp	2026-12-08 16:07:35.521940937 -0800
+@@ -33,10 +33,10 @@
  #ifdef _WIN64
    switch (options.source_type) {
      case SourceType::Screen:
@@ -927,7 +890,7 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.cpp b/src/desktop_cap
        // https://github.com/webrtc-sdk/webrtc/blob/m137_release/modules/desktop_capture/desktop_capture_options.h#L133-L142
        webrtc_options.set_enumerate_current_process_windows(false);
        break;
-@@ -47,6 +61,10 @@
+@@ -47,6 +47,10 @@
  #endif /* _WIN64 */
  #ifdef WEBRTC_USE_PIPEWIRE
    webrtc_options.set_allow_pipewire(true);
@@ -939,8 +902,8 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.cpp b/src/desktop_cap
  
    // prefer_cursor_embedded indicate that the capturer should try to include the
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capturer.rs
---- a/src/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/desktop_capturer.rs	2026-12-23 20:16:24.551390901 -0800
+--- a/src/desktop_capturer.rs	2026-12-08 16:07:27.646439282 -0800
++++ b/src/desktop_capturer.rs	2026-12-08 16:07:35.521979880 -0800
 @@ -38,6 +38,13 @@
          source_type: SourceType,
          include_cursor: bool,
@@ -955,15 +918,7 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capt
      }
  
      enum CaptureResult {
-@@ -52,10 +59,17 @@
-         type DesktopCapturer;
-         type DesktopFrame;
- 
-+        /// Whether libwebrtc holds a portal restore token for this source id; false off
-+        /// PipeWire (semaphore patch).
-+        fn has_restore_token(id: u64) -> bool;
-+
-         fn new_desktop_capturer(options: DesktopCapturerOptions) -> UniquePtr<DesktopCapturer>;
+@@ -56,6 +63,9 @@
          fn capture_frame(self: &DesktopCapturer);
          fn get_source_list(self: &DesktopCapturer) -> Vec<Source>;
          fn select_source(self: &DesktopCapturer, id: u64) -> bool;

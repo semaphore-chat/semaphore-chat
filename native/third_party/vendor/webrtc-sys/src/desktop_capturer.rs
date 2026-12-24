@@ -59,10 +59,6 @@ pub mod ffi {
         type DesktopCapturer;
         type DesktopFrame;
 
-        /// Whether libwebrtc holds a portal restore token for this source id; false off
-        /// PipeWire (semaphore patch).
-        fn has_restore_token(id: u64) -> bool;
-
         fn new_desktop_capturer(options: DesktopCapturerOptions) -> UniquePtr<DesktopCapturer>;
         fn capture_frame(self: &DesktopCapturer);
         fn get_source_list(self: &DesktopCapturer) -> Vec<Source>;

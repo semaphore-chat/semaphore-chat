@@ -156,6 +156,17 @@ impl DesktopCapturer {
         self.handle.set_max_frame_rate(max_frame_rate);
     }
 
+    /// Selects the source with this id, as [`start_capture`](Self::start_capture) does with the
+    /// one it is given.
+    ///
+    /// With the xdg portal, `start_capture` reads the selected id's restore token before it
+    /// returns, and the token the portal answers with is filed under the id selected by then
+    /// (with none, the capturer's own). libwebrtc never replaces a filed token, so a capturer
+    /// that restores a choice selects its own id once it has started. (Semaphore patch.)
+    pub fn select_source_id(&self, id: u64) -> bool {
+        self.handle.select_source(id)
+    }
+
     /// Retrieves a list of available capture sources.
     ///
     /// Returns a list of screens or windows that can be captured, depending
@@ -168,14 +179,6 @@ impl DesktopCapturer {
         let source_list = self.handle.get_source_list();
         source_list.into_iter().map(|source| CaptureSource { sys_handle: source }).collect()
     }
-}
-
-/// Whether the xdg portal gave a restore token for the source with this id, so that passing that
-/// source to [`DesktopCapturer::start_capture`] again can restore the choice without the portal's
-/// dialog. libwebrtc keeps the token in memory; it is not handed out. PipeWire only, else false.
-/// (Semaphore patch.)
-pub fn has_restore_token(source_id: u64) -> bool {
-    imp_dc::has_restore_token(source_id)
 }
 
 pub struct DesktopFrame {

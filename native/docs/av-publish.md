@@ -53,7 +53,10 @@ The coordinator decided these on 2026-11-10. The product defaults are the owner'
     audio live in voice settings.
   - The standalone "Share audio" button goes once screen share lands.
   - Shared audio is everything except our own call, for screens and windows alike.
-  - "Same as last time" in the share dialog (#1034): after a portal share, the next one can restore it without the picker. libwebrtc keeps the restore token, in memory only; the app remembers which source to select and forgets it on sign-out, when a restore ends before its first frame, and at exit. Not offered below ScreenCast portal version 4 or where the picker gave no token (on Hyprland, its "allow restore token" box).
+  - "Same as last time" in the share dialog (#1034): after a portal share, the next one can restore it without the picker, until the app exits or the user signs out. It always means the last thing picked.
+    - libwebrtc keeps the restore token, in memory only; the app remembers which source id to select. The portal ties the token to the app's session bus connection, so the app holds that open from the first portal share (`video/portal_bus.rs`), and reads from the portal's answer whether something was picked and whether a token came with it.
+    - Asking for the choice uses it up. It is offered again once that share has shown a frame and the portal gave a new token. A new choice that never showed a frame drops the old one; a closed picker keeps it.
+    - Not offered below ScreenCast portal version 4 or where the picker gave no token (on Hyprland, its "allow restore token" box). An offered choice can still be refused (the window closed, the portal restarted): the system then asks, and the dialog says so.
   - Software VP8. 4k and native stay offered.
   - Your own share shows in the stage.
 
@@ -61,7 +64,7 @@ The coordinator decided these on 2026-11-10. The product defaults are the owner'
 
 | Unit | State |
 |---|---|
-| A. Shim: vendored `webrtc-sys` and `libwebrtc` ([third_party/PATCHES.md](../third_party/PATCHES.md)), `glib-main-loop`, the PipeWire stub fix shared from `semaphore_media_livekit::pipewire_stubs` | Done. `scripts/capture-probe.sh`: an Xvfb screen listed and captured (10 BGRA frames at a 15 fps cap), a PipeWire camera (`rigs/fake-camera`) listed and captured (30 I420 frames at 30 fps). The Rust side type-checks for Windows (`scripts/check-webrtc-windows.sh`) |
+| A. Shim: vendored `webrtc-sys` and `libwebrtc` ([third_party/PATCHES.md](../third_party/PATCHES.md)), `glib-main-loop`, the PipeWire stub fix shared from `semaphore_media_livekit::pipewire_stubs` | Done. `scripts/capture-probe.sh`: an Xvfb screen listed and captured (10 BGRA frames at a 15 fps cap), a PipeWire camera (`rigs/fake-camera`) listed and captured (30 I420 frames at 30 fps), and a portal choice restored on a private session bus (`tests/portal_restore.rs`). The Rust side type-checks for Windows (`scripts/check-webrtc-windows.sh`) |
 | B. Publish options | Done: 19 tests |
 | C. Engine publish path | Done: `LiveKitEngine::set_camera`, `start_screen_share`, `stop_screen_share` (the `MediaEngine` methods), `select_camera`, `cameras`. Frames go source → `video/local.rs` (BGRA or I420 to I420, scaled to `fit_capture`) → `NativeVideoSource`, with a 640 px, 15 fps preview to the `VideoSink` under our publication's sid. Self's `camera` and `screen_share` come from our publications; `local.may_*` from the room's permissions. The screen's system audio starts after the screen is published, and its failing leaves the screen on. A rejoin republishes both from the same captures. Sources: `video/platform.rs` (libwebrtc) or `testing::FakeVideoSources`. 8 real-SFU tests (`proof/test-video.sh`) |
 | D. T12 rig: a viewer asserting layers, fps, frame counter and bitrates | Next |

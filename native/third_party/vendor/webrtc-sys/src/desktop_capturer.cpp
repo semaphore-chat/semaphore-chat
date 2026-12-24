@@ -17,24 +17,10 @@
 #include "livekit/desktop_capturer.h"
 
 #include "modules/desktop_capture/desktop_capture_options.h"
-#ifdef WEBRTC_USE_PIPEWIRE
-#include "modules/desktop_capture/linux/wayland/restore_token_manager.h"
-#endif
 
 using SourceList = webrtc::DesktopCapturer::SourceList;
 
 namespace livekit_ffi {
-
-bool has_restore_token(uint64_t id) {
-#ifdef WEBRTC_USE_PIPEWIRE
-  // GetToken copies; it does not take the token away.
-  return !webrtc::RestoreTokenManager::GetInstance()
-              .GetToken(static_cast<webrtc::DesktopCapturer::SourceId>(id))
-              .empty();
-#else
-  return false;
-#endif
-}
 
 std::unique_ptr<DesktopCapturer> new_desktop_capturer(
     DesktopCapturerOptions options) {

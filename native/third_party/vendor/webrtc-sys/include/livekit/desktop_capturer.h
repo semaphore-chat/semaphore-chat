@@ -71,9 +71,5 @@ class DesktopFrame {
   std::unique_ptr<webrtc::DesktopFrame> frame;
 };
 
-// Whether libwebrtc holds a portal restore token for this source id, without
-// handing the token out (semaphore patch).
-bool has_restore_token(uint64_t id);
-
 std::unique_ptr<DesktopCapturer> new_desktop_capturer(DesktopCapturerOptions options);
 }  // namespace livekit_ffi
