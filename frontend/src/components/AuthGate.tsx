@@ -18,7 +18,6 @@ import { userControllerGetProfile } from "../api-client/sdk.gen";
 import { SocketProvider } from "../utils/SocketProvider";
 import { AvatarCacheProvider } from "../contexts/AvatarCacheContext";
 import { NotificationProvider } from "../contexts/NotificationContext";
-import { SecureStorageWarning } from "./Electron/SecureStorageWarning";
 import { takeStashedDeepLinkRoute } from "../utils/deepLinkStash";
 import { mapDeepLinkRouteToPath } from "../utils/deepLinkRoute";
 import { VoiceProvider } from "../contexts/VoiceProvider";
@@ -304,7 +303,6 @@ export function AuthGate() {
     <SocketProvider>
       <AvatarCacheProvider>
         <NotificationProvider>
-          <SecureStorageWarning />
           <VoiceProvider>
             <RoomProvider>
               <SpeakingProvider>

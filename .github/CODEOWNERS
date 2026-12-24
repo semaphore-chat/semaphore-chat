@@ -4,7 +4,7 @@
 # Backend
 /backend/ @semaphore-chat/maintainers
 
-# Frontend and Electron
+# Frontend
 /frontend/ @semaphore-chat/maintainers
 
 # Infrastructure

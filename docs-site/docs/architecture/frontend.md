@@ -95,7 +95,6 @@ Components are organized by feature under `components/`:
 | `Thread/` | Thread panel and reply list |
 | `Voice/` | Voice/video UI, controls, participant tiles |
 | `admin/` | Instance admin panel |
-| `Electron/` | Desktop app specific components |
 | `PWA/` | Progressive Web App install prompts |
 
 ---

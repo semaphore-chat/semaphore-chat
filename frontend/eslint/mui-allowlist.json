@@ -5,7 +5,6 @@
     "src/components/AuthGate.tsx",
     "src/components/Common/AuthenticatedImage.tsx",
     "src/components/Common/UserAvatar.tsx",
-    "src/components/Electron/ConnectionWizard.tsx",
     "src/components/ErrorBoundary.tsx",
     "src/components/Message/UserStatusIndicator.tsx",
     "src/components/RouteErrorBoundary.tsx",

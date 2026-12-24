@@ -356,24 +356,8 @@ update events, no desktop sources, secure storage available). Pass overrides
 to show Electron-only UI: `emitOnSubscribe(value)` fires an event as soon as
 the component subscribes. Limit these stories to `tablet` and `desktop`.
 
-```tsx
-// frontend/src/stories/components/AutoUpdater.stories.tsx (excerpt)
-import { AutoUpdater } from '../../components/Electron/AutoUpdater';
-import { emitOnSubscribe } from '../../__tests__/test-utils/fakeElectronAPI';
-import { defineComponent } from '../fixtures/componentStory';
-import { asElectron } from '../fixtures/electron';
-import { bigCommunityScenario } from '../fixtures/scenarios';
-
-const update = { version: '1.4.0', releaseDate: '2026-09-21T12:00:00Z' };
-const updater = () => defineComponent(bigCommunityScenario, () => <AutoUpdater />, { maxWidth: false });
-
-/** Downloaded: "Restart Now" installs it. */
-export const UpdateReady = asElectron(updater(), {
-  onUpdateAvailable: emitOnSubscribe(update),
-  onUpdateDownloaded: emitOnSubscribe(update),
-});
-UpdateReady.meta = { viewports: ['tablet', 'desktop'] };
-```
+For examples, see the `asElectron` stories in
+`frontend/src/stories/shell/UserSettings.stories.tsx`.
 
 ## Determinism rules
 

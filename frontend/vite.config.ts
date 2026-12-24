@@ -182,7 +182,7 @@ export default defineConfig({
       },
     },
   },
-  // Use relative paths for Electron file:// protocol compatibility
+  // Relative asset paths
   base: "./",
   server: {
     proxy: {
