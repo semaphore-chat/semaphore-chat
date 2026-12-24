@@ -93,7 +93,7 @@ describe('chooseShell', () => {
     const auth = authPaths().map((path) => path.replace(/:(\w+)/g, 'x-$1'));
     expect(auth).toContain('/login');
     const unclaimed = paths.filter((pathname) => !auth.includes(pathname) && routeOf(pathname) === NOT_FOUND_PATH);
-    expect(unclaimed).toEqual([]);
+    expect(unclaimed).toEqual(['/some/unknown/page']); // the catch-all's own sample
   });
 
   it('every other signed-in route of routes.tsx has a screen of its own pattern', () => {
