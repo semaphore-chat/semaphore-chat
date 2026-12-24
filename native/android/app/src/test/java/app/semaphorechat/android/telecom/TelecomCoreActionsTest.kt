@@ -13,6 +13,7 @@ import app.semaphorechat.android.NativeSharingTestRunner
 import app.semaphorechat.android.Ring
 import app.semaphorechat.android.VoiceCore
 import app.semaphorechat.android.VoiceStore
+import app.semaphorechat.android.screens.CallModeration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.emptyFlow
@@ -32,8 +33,10 @@ import uniffi.semaphore.ReplayState
 import uniffi.semaphore.ShareVideoCodec
 import uniffi.semaphore.VoicePreJoinView
 import uniffi.semaphore.VideoDemand
+import uniffi.semaphore.VoiceDiagnosticsView
 import uniffi.semaphore.VoiceStatus
 import uniffi.semaphore.VoiceView
+import uniffi.semaphore.WatchedStream
 
 /** [TelecomCoreActions]: hold and resume return without waiting for the deafen request. */
 @RunWith(NativeSharingTestRunner::class)
