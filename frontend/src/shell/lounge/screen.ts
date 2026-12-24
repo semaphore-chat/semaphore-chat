@@ -75,6 +75,8 @@ export interface SettingsScreen {
   readonly navLabel?: string;
   /** The section. It can pin a bar to the bottom of its island (unsaved changes) with `useSettingsFooter`. */
   readonly Content: ComponentType<LoungeScreenProps>;
+  /** `full`: the section is a wide table, so no column cap (SettingsLayout's `width`). */
+  readonly contentWidth?: 'full';
   /** Where a phone's content pane goes Back to: the list of sections. */
   readonly phoneBackTo: (params: LoungeParams) => string;
   readonly useTitle: UseScreenTitle;

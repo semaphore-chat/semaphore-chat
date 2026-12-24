@@ -222,6 +222,12 @@ pub const LAYOUT_DIALOG_SM: f32 = 400.0;
 /// `layout.dialogMd`, px.
 pub const LAYOUT_DIALOG_MD: f32 = 560.0;
 
+/// `layout.settingsColumn`, px.
+pub const LAYOUT_SETTINGS_COLUMN: f32 = 820.0;
+
+/// `layout.touchTarget`, px.
+pub const LAYOUT_TOUCH_TARGET: f32 = 44.0;
+
 /// `icon.xs`, px.
 pub const ICON_XS: f32 = 14.0;
 

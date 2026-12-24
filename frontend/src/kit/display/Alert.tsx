@@ -42,15 +42,20 @@ const LOOK: Record<AlertSeverity, { icon: IconName; tone: IconTone }> = {
   danger: { icon: 'CircleAlert', tone: 'danger' },
 };
 
-const Root = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface; $oneLine: boolean }>(({ theme, $on, $oneLine }) => {
+const Root = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface; $oneLine: boolean; $danger: boolean }>(({ theme, $on, $oneLine, $danger }) => {
   const { palette } = kitTheme(theme);
+  const pad = $oneLine ? [tokens.space.sm, tokens.space.md] : [tokens.space.lg, tokens.space.lg];
+  // An error carries the invalid field's mark, a `danger` border, so it reads as one at a glance. The padding
+  // gives the border its room, so the words sit where the other tones' do.
+  const border = $danger ? tokens.border.selected : 0;
   return {
     boxSizing: 'border-box',
     display: 'flex',
     alignItems: $oneLine ? 'center' : 'flex-start',
     gap: `${tokens.space.md}px`,
     width: '100%',
-    padding: $oneLine ? `${tokens.space.sm}px ${tokens.space.md}px` : `${tokens.space.lg}px`,
+    ...($danger && { border: `${border}px solid ${palette.danger}` }),
+    padding: pad.map((side) => `${side - border}px`).join(' '),
     borderRadius: `${tokens.radius.card}px`,
     background: standOutFill(palette, $on),
     color: palette.text,
@@ -99,10 +104,26 @@ const OneLineTitle = styled('span')({
   fontWeight: tokens.text.bodyStrong.weight,
 });
 
+/**
+ * An alert's actions reach the touch minimum (a small Button alone stops at `control.md`): up and down by the
+ * outset, sideways only for a button narrower than the minimum.
+ */
+const touchActions = {
+  '@media (pointer: coarse)': {
+    '& button::after': {
+      top: `${-(tokens.layout.touchTarget - tokens.control.sm) / 2}px`,
+      bottom: `${-(tokens.layout.touchTarget - tokens.control.sm) / 2}px`,
+      left: `min(0px, calc((100% - ${tokens.layout.touchTarget}px) / 2))`,
+      right: `min(0px, calc((100% - ${tokens.layout.touchTarget}px) / 2))`,
+    },
+  },
+} as const;
+
 const OneLineActions = styled('span')({
   display: 'inline-flex',
   flexShrink: 0,
   gap: `${tokens.space.xs}px`,
+  ...touchActions,
 });
 
 const ActionRow = styled('div')({
@@ -112,7 +133,13 @@ const ActionRow = styled('div')({
   gap: `${tokens.space.xs}px ${tokens.space.sm}px`,
   // The text button has its own side padding: pull it back so its label lines up with the text above.
   margin: `${tokens.space.sm}px 0 0 ${-BUTTON_PADDING.sm}px`,
+  '@media (pointer: coarse)': {
+    ...touchActions['@media (pointer: coarse)'],
+    // Wrapped onto two rows, the actions keep their touch areas apart.
+    rowGap: `${tokens.space.md}px`,
+  },
 });
+
 
 /** What a small icon button has around its icon: (control - icon) / 2 on each side. */
 const CLOSE_INSET = (tokens.control.sm - tokens.icon.sm) / 2;
@@ -135,7 +162,7 @@ export function Alert({ severity, title, children, action, secondaryAction, onCl
   const actions = [action, secondaryAction].filter((a): a is { label: string; onClick: () => void } => a !== undefined);
   if (oneLine) {
     return (
-      <Root $on={on} $oneLine role={liveRole(severity === 'warning' || severity === 'danger', announce)} data-kit-alert-one-line="">
+      <Root $on={on} $oneLine $danger={severity === 'danger'} role={liveRole(severity === 'warning' || severity === 'danger', announce)} data-kit-alert-one-line="">
         <IconSlot>
           <Icon name={look.icon} size="lg" tone={look.tone} />
         </IconSlot>
@@ -159,7 +186,7 @@ export function Alert({ severity, title, children, action, secondaryAction, onCl
     );
   }
   return (
-    <Root $on={on} $oneLine={false} role={liveRole(severity === 'warning' || severity === 'danger', announce)}>
+    <Root $on={on} $oneLine={false} $danger={severity === 'danger'} role={liveRole(severity === 'warning' || severity === 'danger', announce)}>
       <IconSlot>
         <Icon name={look.icon} size="lg" tone={look.tone} />
       </IconSlot>

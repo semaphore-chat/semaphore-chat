@@ -240,6 +240,7 @@ export function Button({
         {...(tip !== undefined && hint.triggers)}
         disableRipple
         $variant={variant}
+        data-kit-button={size}
         $size={size}
         $fullWidth={fullWidth}
         $on={on}

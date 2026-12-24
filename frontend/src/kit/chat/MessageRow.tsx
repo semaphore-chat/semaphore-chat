@@ -25,6 +25,7 @@ import { visuallyHidden } from '../theme/a11y';
 import { reducedMotion } from '../overlays/surface';
 import { Avatar } from '../display/Avatar';
 import { Icon } from '../display/Icon';
+import { Pill } from '../display/Pill';
 import { Button } from '../controls/Button';
 import { RowTabScopeContext } from './rowTabScope';
 import { RowTintedContext } from './rowTint';
@@ -52,6 +53,8 @@ export interface MessageRowFocus {
 export interface MessageRowProps {
   /** Who wrote it. Shown on the first row of a group; read on every row. */
   author: string;
+  /** A small neutral pill after the name ("APP"), so a post by an integration is not taken for a person's. */
+  tag?: string;
   /** The author's role name colour (`useRoleColour`); the name takes `text` on a mentioned or highlighted row. */
   authorColour?: string;
   avatarSrc?: string;
@@ -233,6 +236,8 @@ const Header = styled('div')({
   minWidth: 0,
 });
 
+const TagSlot = styled('span')({ display: 'inline-flex', flexShrink: 0 });
+
 const nameStyle = (theme: Parameters<typeof kitTheme>[0]) => {
   const { palette } = kitTheme(theme);
   const type = tokens.text.name;
@@ -345,6 +350,7 @@ const Hidden = styled('span')({ ...visuallyHidden });
  */
 export function MessageRow({
   author,
+  tag,
   authorColour,
   avatarSrc,
   avatarColour,
@@ -379,6 +385,7 @@ export function MessageRow({
   const tinted = mentioned || highlighted;
   const nameColour = authorColour && !tinted ? { color: authorColour } : undefined;
   const timeId = `${uid}-time`;
+  const tagId = `${uid}-tag`;
   // The running long press: its timer, where it started and the row it marks as pressed.
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number; row: HTMLElement } | null>(null);
   // A long press fired: the context menu (Android) and the click (iOS) that follow it are its, not new presses.
@@ -559,7 +566,7 @@ export function MessageRow({
       ref={ref}
       id={id}
       role="article"
-      aria-labelledby={`${authorId} ${timeId}`}
+      aria-labelledby={tag === undefined ? `${authorId} ${timeId}` : `${authorId} ${tagId} ${timeId}`}
       aria-busy={pending || undefined}
       tabIndex={focus === undefined ? undefined : focus.tabStop ? 0 : -1}
       // The list core's roving focus moves focus to the element carrying this attribute.
@@ -597,7 +604,7 @@ export function MessageRow({
       <Column $pending={pending}>
         {continued ? (
           <Hidden>
-            <span id={authorId}>{author}</span> {timeElement}
+            <span id={authorId}>{author}</span> {tag !== undefined && <span id={tagId}>{tag}</span>} {timeElement}
           </Hidden>
         ) : (
           <Header>
@@ -609,6 +616,11 @@ export function MessageRow({
               <Name id={authorId} dir="auto" style={nameColour}>
                 {author}
               </Name>
+            )}
+            {tag !== undefined && (
+              <TagSlot id={tagId}>
+                <Pill size="sm">{tag}</Pill>
+              </TagSlot>
             )}
             <Meta>{timeElement}</Meta>
             {marks}

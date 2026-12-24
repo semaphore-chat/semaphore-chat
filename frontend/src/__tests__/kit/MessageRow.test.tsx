@@ -394,3 +394,24 @@ describe('MessageRow', () => {
     expectNoAxeViolations(await runAxe(container));
   });
 });
+
+describe('MessageRow tag (#1356)', () => {
+  it('draws the tag between the name and the time, and names the row with it', () => {
+    renderWithKit(<MessageRow author="Deploy bot" tag="APP" time="14:05" body="Done" />);
+    const row = screen.getByRole('article', { name: 'Deploy bot APP 14:05' });
+    const text = row.textContent ?? '';
+    expect(text.indexOf('Deploy bot')).toBeLessThan(text.indexOf('APP'));
+    expect(text.indexOf('APP')).toBeLessThan(text.indexOf('14:05'));
+  });
+
+  it('a follow-on row draws no header but its name still says the tag', () => {
+    renderWithKit(<MessageRow author="Deploy bot" tag="APP" time="14:05" continued body="Again" />);
+    expect(screen.getByRole('article', { name: 'Deploy bot APP 14:05' })).toBeInTheDocument();
+  });
+
+  it('has no tag unless given one', () => {
+    renderWithKit(<MessageRow author="aiko" time="14:05" body="Hi" />);
+    expect(screen.getByRole('article', { name: 'aiko 14:05' })).toBeInTheDocument();
+    expect(screen.queryByText('APP')).toBeNull();
+  });
+});

@@ -92,6 +92,9 @@ function InstanceAdminContent({ section }: { section: InstanceAdminSectionId }):
   }
 }
 
+/** The pages made of a wide table: they take the island's whole width. */
+const TABLE_PAGES: ReadonlySet<InstanceAdminSectionId> = new Set<InstanceAdminSectionId>(['users', 'communities', 'invites', 'storage']);
+
 /** A descriptor for one page: its nav, its content and its title (a phone names the page beside Back). */
 function makeInstanceAdminScreen(section: InstanceAdminSectionId, phonePane: 'nav' | 'content'): SettingsScreen {
   function Nav(): JSX.Element {
@@ -108,6 +111,7 @@ function makeInstanceAdminScreen(section: InstanceAdminSectionId, phonePane: 'na
     template: 'settings',
     place: 'none',
     phonePane,
+    contentWidth: TABLE_PAGES.has(section) ? 'full' : undefined,
     Nav,
     navLabel: 'Instance admin sections',
     Content,

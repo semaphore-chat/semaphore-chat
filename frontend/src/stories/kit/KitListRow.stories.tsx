@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Avatar, Badge, Icon, IconButton, Island, ListRow, Menu, Pill, Text, useRoleColour, type RowActionsRequest } from '../../kit';
+import { Avatar, Badge, Button, Icon, IconButton, Island, ListRow, Menu, Pill, Table, Text, useRoleColour, type RowActionsRequest } from '../../kit';
 import { KitStage, Row } from '../fixtures/kitStory';
 
 const noop = () => undefined;
@@ -307,5 +307,113 @@ export const RoleColours = () => (
 export const RoleColoursLight = () => (
   <KitStage mode="light">
     <RoleColourRows />
+  </KitStage>
+);
+
+/** `wrap`: a long device name reads in full at a phone width, instead of being cut. */
+export const Wrapping = () => (
+  <KitStage mode="dark">
+    <div style={{ width: 358, maxWidth: '100%' }}><Island padding="md">
+      <ListRow
+        wrap
+        primary="Mozilla Firefox 147.0 (Nightly) on Arch Linux x86_64 with Wayland and a very long user agent"
+        secondary="Active 2 minutes ago · 2001:db8:85a3:0000:0000:8a2e:0370:7334"
+        trailing={<IconButton icon="LogOut" label="Sign out" />}
+      />
+      <ListRow wrap primary={LONG} secondary="Active 3 days ago" trailing={<Pill size="sm" tone="accent">This device</Pill>} />
+      <ListRow primary={LONG} secondary="Without wrap, the same words are cut" />
+    </Island></div>
+  </KitStage>
+);
+
+/**
+ * Rows stacked with nothing between them, each with controls: on a touch screen no row's touch area may reach over the
+ * edge of a control in the row above or below. A `md` row with a control grows to the touch minimum; a `sm` one keeps
+ * its height. The third row mixes sizes.
+ */
+export const StackedActions = () => (
+  <KitStage mode="dark">
+    <div style={{ width: 358, maxWidth: '100%' }}><Island padding="md">
+      {(['general', 'memes', 'clips'] as const).map((name) => (
+        <ListRow
+          key={name}
+          size="sm"
+          primary={name}
+          leading={hash}
+          onClick={() => undefined}
+          trailing={<IconButton size="sm" icon="Settings" label={`Edit ${name}`} />}
+        />
+      ))}
+      {(['Mondays', 'Fridays'] as const).map((name) => (
+        <ListRow
+          key={name}
+          primary={name}
+          leading={hash}
+          trailing={
+            <>
+              <IconButton icon="Play" label={`Play ${name}`} />
+              <IconButton size="sm" icon="Pencil" label={`Rename ${name}`} />
+              <IconButton size="sm" icon="Trash2" label={`Delete ${name}`} />
+            </>
+          }
+        />
+      ))}
+      {(['Invite', 'Request'] as const).map((name) => (
+        <ListRow key={name} size="sm" primary={name} trailing={<Button size="sm">{`Accept ${name}`}</Button>} />
+      ))}
+    </Island></div>
+  </KitStage>
+);
+
+/** Small buttons side by side, in a row and in a table cell: on a touch screen their hit areas do not overlap. */
+export const SmallActions = () => (
+  <KitStage mode="dark">
+    <div style={{ width: 358, maxWidth: '100%' }}><Island padding="md">
+      <ListRow
+        primary="general"
+        leading={hash}
+        trailing={
+          <>
+            <IconButton size="sm" icon="ChevronUp" label="Move up" />
+            <IconButton size="sm" icon="ChevronDown" label="Move down" />
+            <IconButton size="sm" icon="Pencil" label="Edit" />
+            <IconButton size="sm" icon="Trash2" label="Delete" />
+          </>
+        }
+      />
+      <Table
+        label="Invites"
+        columns={[
+          { id: 'code', header: 'Code' },
+          { id: 'actions', header: 'Actions', align: 'end' },
+        ]}
+        rows={[
+          {
+            id: 'a',
+            cells: {
+              code: 'a1b2c3',
+              actions: (
+                <>
+                  <IconButton size="sm" icon="Copy" label="Copy invite link" />
+                  <IconButton size="sm" icon="Trash2" label="Delete invite" />
+                </>
+              ),
+            },
+          },
+          {
+            id: 'b',
+            cells: {
+              code: 'd4e5f6',
+              actions: (
+                <>
+                  <IconButton icon="Copy" label="Copy second invite link" />
+                  <IconButton icon="Trash2" label="Delete second invite" />
+                </>
+              ),
+            },
+          },
+        ]}
+      />
+    </Island></div>
   </KitStage>
 );

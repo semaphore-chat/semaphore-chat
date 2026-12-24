@@ -745,6 +745,48 @@ describe('ChannelChat desktop input (PR 10e: wide, with a mouse)', () => {
     await waitFor(() => expect(row).toHaveFocus());
   });
 
+  it('a right-click then Enter replies; it never reacts', async () => {
+    const { user } = setup([theirs()]);
+    const row = rowOf('their words');
+    fireEvent.pointerDown(row, { pointerType: 'mouse', button: 2 });
+    fireEvent.contextMenu(row, { clientX: 40, clientY: 60 });
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Reply' })).toHaveFocus());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(composerField()).toHaveFocus());
+    expect(screen.getByRole('button', { name: /cancel reply/i })).toBeInTheDocument();
+    expect(actions.react).not.toHaveBeenCalled();
+  });
+
+  it('a held Enter from a focused row opens the Menu and sends nothing', async () => {
+    const { user } = setup([theirs()]);
+    const row = rowOf('their words');
+    act(() => row.focus());
+    await user.keyboard('{Enter>4/}');
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
+    expect(actions.react).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /cancel reply/i })).toBeNull();
+  });
+
+  it('the Menu has the quick reactions on top: mine is on, and choosing one reacts and closes', async () => {
+    setup([createMessage({ id: 'm-q', authorId: 'u-aiko', spans: [{ type: SpanType.PLAINTEXT, text: 'quick words' }], reactions: [{ emoji: '👍', userIds: ['me'] }] })]);
+    await openMenuWithEnter('quick words');
+    const row = screen.getByRole('group', { name: 'Quick reactions' });
+    expect(within(row).getAllByRole('menuitemcheckbox')).toHaveLength(6);
+    expect(within(row).getByRole('menuitemcheckbox', { name: 'Remove your thumbs up reaction' })).toBeChecked();
+    expect(within(row).getByRole('menuitemcheckbox', { name: 'React with heart' })).not.toBeChecked();
+    fireEvent.click(within(row).getByRole('menuitemcheckbox', { name: 'React with heart' }));
+    expect(actions.react).toHaveBeenCalledExactlyOnceWith('❤️');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+
+  it('without the right to react the Menu has no quick reactions', async () => {
+    perms.canReact = false;
+    setup([theirs()]);
+    await openMenuWithEnter('their words');
+    expect(screen.queryByRole('group', { name: 'Quick reactions' })).toBeNull();
+  });
+
   it('someone else’s message: no Edit or Delete; a moderator may pin and delete it', async () => {
     setup([theirs()]);
     await openMenuWithEnter('their words');

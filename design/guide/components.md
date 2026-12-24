@@ -136,8 +136,8 @@ setting on or off. Use Switch.
 |`type`|`button`, `submit`|`button`|Use `submit` for the button that sends a form.|
 
 A small button (`sm`) keeps its look but, on a touch screen (a coarse
-pointer), its hit area reaches the touch minimum (`control.md`), as a small
-IconButton's does. Web kit only so far.
+pointer), its hit area reaches `control.md`. An Alert's actions reach the touch
+minimum, `layout.touchTarget`. Web kit only so far.
 
 ### Which variant
 
@@ -202,6 +202,19 @@ A button that shows only an icon.
 such as a toolbar or a row of actions.
 
 **Do not use it when** the action needs words to be understood. Use Button.
+
+On a touch screen (a coarse pointer) the web's `sm` and `md` buttons keep their
+look and take a press over `layout.touchTarget` (44) each way. Two of them side
+by side need room for both areas: twice the reach, 12 between two `sm` and 4
+between two `md`, 8 between one of each. ListRow's and Table's slots leave it;
+a screen that lines buttons up itself uses a `Stack` gap that does.
+
+Rows are stacked with little or nothing between them, so in a ListRow's
+`trailing` and `hoverTrailing` slots the area goes up and down only as far as
+the row does: the edge of a button you can see is always its own. A `md` row
+with a control in `trailing` is `layout.touchTarget` high on a touch screen; a
+`sm` row (a channel) keeps its height, and a small button in it takes presses
+over 32 up and down.
 
 It always needs a `label`. The label is not drawn. It names the button for
 screen readers, so write it to read well as a tooltip too: sentence case, what a
@@ -557,6 +570,9 @@ picked).
 |`helper`|text|none|A line of help under the hex field.|
 |`disabled`|true, false|false|Nothing can change it.|
 |`labelHidden`|true, false|false|Hides the label from the eye (a heading above already says it). It still names the group.|
+
+On a touch screen (a coarse pointer) each swatch takes a press over
+`layout.touchTarget`; it is drawn no bigger.
 
 The swatches are native radios, so the arrows move between them and only the
 chosen one is a Tab stop. The chosen swatch has a ring of the text colour with a
@@ -1133,7 +1149,7 @@ that field.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`severity`|`info`, `success`, `warning`, `danger`|none (required)|What kind of message. It sets the icon and its colour.|
+|`severity`|`info`, `success`, `warning`, `danger`|none (required)|What kind of message. It sets the icon and its colour. `danger` also has a `border.selected` border in `danger`, the invalid field's mark, so an error reads at a glance (web kit only so far).|
 |`title`|text|none|A bold first line.|
 |`children`|text or content|none (required)|The message.|
 |`action`|a `label` and an `onClick`|none|One action, shown as a text button under the message.|
@@ -1304,6 +1320,7 @@ used.
 |`primaryColour`|a colour from `useRoleColour`|none|A person's role colour on `primary`. Not drawn on a selected, muted or disabled row. Web kit only so far. Stories: `kit-list-row--role-colours`, `--role-colours-light`.|
 |`primarySuffix`|text|none|The rest of the main line in the row's own ink (" · 14:05" after a coloured name). Web kit only so far.|
 |`secondary`|text|none|A second, smaller line. It is cut to one line too.|
+|`wrap`|true, false|false|Both lines wrap instead of being cut, and the row grows. For words that must be read in full on a narrow screen (a device's name in Sessions). Web kit only so far.|
 |`leading`|an Avatar or an Icon|none|What sits before the text. See below.|
 |`trailing`|a Badge, a Pill or an IconButton|none|What sits at the end of the row. See below.|
 |`size`|`sm`, `md`, `lg`|`md`|`sm` is a compact one line high and fully rounded. `md` is one line high and fully rounded. `lg` has room for two lines and rounded corners like a card.|
@@ -1676,7 +1693,7 @@ To edit a message in place, the `body` is a Composer with `inline` and
 |`failedReason`|text|none|Why it failed, shown in place of "Not sent".|
 |`retrying`|true, false|false|A retry is on its way: Retry is busy and ignores presses.|
 |`edited`, `pinned`|true, false|false|"(edited)" and the pin mark after the time.|
-|`tag`|text|none|A small neutral pill after the name ("APP"), so a post by an integration is not taken for a person's. Native only for now.|
+|`tag`|text|none|A small neutral pill after the name ("APP"), so a post by an integration is not taken for a person's. It is part of the row's name. A follow-on row draws no header, so no pill.|
 |`quote`, `body`, `attachments`, `reactions`, `footer`|kit pieces|none|The slots, in that order. Reactions wrap. `body` is a MessageText, or an inline Composer to edit.|
 |`actions`|IconButtons|none|The hover and focus toolbar (compact and wide; never on a device that cannot hover).|
 |`onOpenActions`|function of `{ via, x, y }` (`touch`, `pointer`) or `{ via }` (`keyboard`)|none|Long press, right-click or the context-menu key, and where.|
@@ -2375,11 +2392,18 @@ row may be `selected` ("Remove your thumbs up reaction"): it is drawn with the
 accent border and tint and announced as on, and choosing it does what its
 `onSelect` says. The row is one stop in the Up and Down order, Left and Right
 move inside it (and wrap at its ends, skipping an item that is disabled), and
-Enter chooses and closes. The menu opens with focus on the first item that is
-not disabled, which is the row's first item when the row comes first. A row
+Enter chooses and closes. **A menu never opens with focus in a row**: on the
+web focus starts on the first ordinary item that is not disabled (Reply in the
+message menu), so a row on top is one Up away, and Home goes to it. A row's
+items act at once, and the Enter that follows a right-click, or a held Enter
+that opened the menu, must not post a reaction. With no ordinary item to start
+on, focus goes to the menu itself and the arrows lead into it. A held Enter or
+Space chooses nothing anywhere in the menu. The native kit still opens on the
+row and follows later. A row
 never wraps: when it is wider than the menu would be, the menu grows. A row with
-no items draws nothing and is not a stop. Native only for now; the web gets the
-same entry in a follow-up.
+no items draws nothing and is not a stop. On a touch screen the web's squares
+are `layout.touchTarget`. The message menu (a pointer's; a phone's Sheet has
+its own) puts the quick reactions in a row on top.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -2396,7 +2420,10 @@ An item has an `id`, a `label` and an `onSelect` function, and optionally an
 to true.
 
 Stories: `kit-menu--open`, `kit-menu--placements`, `kit-menu--open-light`,
-`kit-menu--open-tinted`. Native, for the row: `kit-menu-reaction-row`,
+`kit-menu--open-tinted`, `kit-menu--reaction-row`, `kit-menu--reaction-row-light`,
+`kit-menu--reaction-row-unavailable`, `kit-menu--reaction-row-empty`,
+`kit-menu--reaction-row-others-unavailable`. Native, for
+the row: `kit-menu-reaction-row`,
 `kit-menu-reaction-row-light`, `kit-menu-reaction-row-narrow`,
 `kit-menu-reaction-row-unavailable`, `kit-menu-reaction-row-empty`,
 `kit-menu-reaction-row-selected-focused`,
