@@ -284,9 +284,6 @@ async fn update_appearance(
     if let Some(match_system) = dto.match_system {
         row.match_system = match_system;
     }
-    if let Some(new_design) = dto.new_design {
-        row.new_design = new_design;
-    }
     // A server before v0.11.0 strips the unknown field (`whitelist: true`) and stores nothing.
     if let Some(load_remote_content) = dto.load_remote_content.filter(|_| !legacy) {
         row.load_remote_content = Some(load_remote_content);

@@ -154,7 +154,6 @@ class SettingsStoreTest {
             intensity = ThemeIntensity.MINIMAL,
             base = base,
             matchSystem = match,
-            newDesign = false,
             baseColourSettings = colours,
             loadRemoteContent = true,
             remoteContentSetting = true,
