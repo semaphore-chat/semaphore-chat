@@ -21,6 +21,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.telecom.CoreTelecomPlatform
+import app.semaphorechat.android.telecom.TelecomPlatform
 import app.semaphorechat.android.telecom.TelecomRuntime
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -159,6 +161,20 @@ abstract class DeviceTelecom {
         }
     }
 
+    /**
+     * [until] our call is ACTIVE in Telecom. A failure says it when Telecom has the call no more,
+     * which no waiting will change: it drops one whose answer took more than 5 seconds (#1634).
+     */
+    protected fun untilActive(what: String = "our call ACTIVE in dumpsys telecom", dm: String, also: () -> Boolean = { true }) {
+        try {
+            until(what) { ourCallState(dm) == "ACTIVE" && also() }
+        } catch (timedOut: AssertionError) {
+            val state = ourCallState(dm) ?: "gone: Telecom has destroyed or disconnected it (it does so 5 s after an unanswered request)"
+            val events = telecomCalls().takeLast(5).joinToString("\n") { it.trim().take(200) }
+            throw AssertionError("${timedOut.message}\nour call in Telecom: $state\n$events", timedOut)
+        }
+    }
+
     protected fun evidence(label: String) {
         val log = shell("logcat -d -s SemaphoreTelecom:* SemaphoreRing:* SemaphoreCall:* SemaphoreVoice:* Telecom:W")
             .lines().filter { it.isNotBlank() }.takeLast(40)
@@ -175,9 +191,13 @@ abstract class DeviceTelecom {
     /**
      * Resets the previous test's process state and signs in with Telecom [on] or off, with the
      * fake distributor registered so a push ring can be delivered. The caller closes the returned
-     * scenario through [endSession].
+     * scenario through [endSession]. [platform] is the Telecom the app uses.
      */
-    protected fun prepareSession(server: String, telecomOn: Boolean): ActivityScenario<MainActivity> {
+    protected fun prepareSession(
+        server: String,
+        telecomOn: Boolean,
+        platform: (Context) -> TelecomPlatform = { CoreTelecomPlatform(it, TelecomRuntime.scope) },
+    ): ActivityScenario<MainActivity> {
         runBlocking { SemaphoreHost.shutdownForTest() }
         ConnectionService.stop(context)
         until("the previous service stopped") { !ConnectionService.running }
@@ -192,7 +212,7 @@ abstract class DeviceTelecom {
         shell("appops set ${context.packageName} USE_FULL_SCREEN_INTENT allow")
         setRespond(true)
         UnifiedPush.saveDistributor(context, fakePackage)
-        instrumentation.runOnMainSync { TelecomRuntime.switchForTest(context, on = telecomOn) }
+        instrumentation.runOnMainSync { TelecomRuntime.switchForTest(context, on = telecomOn, make = platform) }
         // Whatever the switch says: off, the app is registered too, and must still keep out of Telecom.
         assertTrue("registered with telecom", TelecomRuntime.registered)
 

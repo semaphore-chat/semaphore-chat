@@ -15,6 +15,7 @@ import androidx.core.telecom.CallAttributesCompat
 import androidx.core.telecom.CallControlResult
 import androidx.core.telecom.CallControlScope
 import androidx.core.telecom.CallEndpointCompat
+import androidx.core.telecom.CallException
 import androidx.core.telecom.CallsManager
 import app.semaphorechat.android.AppLog
 import app.semaphorechat.android.voice.AudioOutput
@@ -167,6 +168,17 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
         override suspend fun setActive(): Boolean = ok { control.setActive() }.also { if (it) pickedUp.value = true }
 
         override suspend fun setInactive(): Boolean = ok { control.setInactive() }
+
+        /** An active call refuses this, or takes it as no change; only a call Telecom lost is "not tracked". */
+        override suspend fun stillHeld(): Boolean = try {
+            val result = control.setActive()
+            !(result is CallControlResult.Error && result.errorCode == CallException.ERROR_CALL_IS_NOT_BEING_TRACKED)
+        } catch (failed: CancellationException) {
+            throw failed
+        } catch (failed: Exception) {
+            AppLog.w(TAG, "telecom would not say whether it has a call: ${failed.javaClass.simpleName}")
+            true
+        }
 
         override suspend fun disconnect(cause: EndCause) {
             disconnectCall(code(cause), { control.tryDisconnect(it) }, abandon)

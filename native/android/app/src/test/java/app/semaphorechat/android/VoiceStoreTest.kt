@@ -2725,7 +2725,7 @@ class VoiceStoreTest {
         val voice = voice(core, platform)
         val mine = Ring("dm-priya", "Priya", "u-priya", "Priya", false, 0, 30_000, null)
         val actions = object : AnswerActions {
-            override fun openScreen(ring: Ring): Boolean = true
+            override suspend fun openScreen(ring: Ring): Boolean = true
             override fun closeScreen(ring: Ring) = Unit
             override suspend fun join(ring: Ring, video: Boolean): AnsweredJoin =
                 voice.joinAnsweredDm(ring.dmGroupId, ring.name, video, micAllowed = true)

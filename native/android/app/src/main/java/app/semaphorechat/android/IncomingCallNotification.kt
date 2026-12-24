@@ -22,6 +22,7 @@ import androidx.core.app.Person
 import androidx.core.text.BidiFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.semaphore.Conversation
@@ -398,8 +399,12 @@ object RingDecline {
     /** Inside a broadcast's time (10 s in the foreground): the request has 8. */
     private const val DECLINE_TIMEOUT_MS = 8_000L
 
-    suspend fun decline(context: Context, dm: String, token: String?) {
-        IncomingCallNotification.withdraw(context, dm)
+    /**
+     * The notification goes beside the decline: Telecom's controller declines on its own line,
+     * which must not wait for the notification service ([Answering.answer]).
+     */
+    suspend fun decline(context: Context, dm: String, token: String?): Unit = coroutineScope {
+        launch(Dispatchers.IO) { IncomingCallNotification.withdraw(context, dm) }
         val session = SemaphoreHost.current()
         val core = session?.host?.core()
         val server = PrefsPushStore(context).owner?.server

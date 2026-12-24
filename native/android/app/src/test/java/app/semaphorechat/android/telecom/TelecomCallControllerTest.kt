@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -53,8 +54,12 @@ class TelecomCallControllerTest {
             deafened = false
         }
 
+        /** The server hears of a decline only then. */
+        var declineGate: CompletableDeferred<Unit>? = null
+
         override suspend fun decline(dm: String, token: String?) {
             log += "decline:$dm:token=$token"
+            declineGate?.await()
         }
 
         override suspend fun leave(dm: String) {
@@ -1351,6 +1356,75 @@ class TelecomCallControllerTest {
         assertTrue("resumed", "resume" in h.core.log)
         assertTrue("the user's own mute survives", h.core.muted)
         assertFalse("not left held", h.core.deafened)
+    }
+
+    /** A headset answer that joined, with the room up. */
+    private suspend fun TestScope.answeredBySystem(h: Harness, dropped: Boolean): FakeTelecomHandle {
+        input(h, TelecomInputs(ring = ring()))
+        val handle = h.platform.handle("dm-1")!!
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        runCurrent()
+        handle.dropped = dropped
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 1))
+        h.controller.answerEnded(ring(), null)
+        runCurrent()
+        return handle
+    }
+
+    /** Android 14 drops a call whose answer came back too late, and says nothing (#1634). */
+    @Test
+    fun anAnsweredCallTelecomDroppedGoesOnWithoutIt() = runTest {
+        val h = harness()
+        val handle = answeredBySystem(h, dropped = true)
+
+        assertTrue("LiveKit has the sound", h.controller.audio.isEmpty())
+        assertTrue("no phoneCall type for it", h.controller.tracked.value.isEmpty())
+        assertTrue("the call goes on", h.log.none { it.startsWith("leave") })
+        assertTrue("the ring's service is let go", h.core.keeping.isEmpty())
+        assertEquals("what we held of it is freed", listOf(EndCause.ERROR), handle.disconnects)
+
+        // Nothing more is added or told while the call goes on, nor at the hang-up.
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 2))
+        input(h, TelecomInputs(room = null))
+        assertEquals(1, h.platform.adds("dm-1"))
+        assertEquals(listOf(EndCause.ERROR), handle.disconnects)
+
+        // The next ring is Telecom's again.
+        input(h, TelecomInputs(ring = ring(startedAtMs = 60_000)))
+        assertEquals(2, h.platform.adds("dm-1"))
+    }
+
+    @Test
+    fun anAnsweredCallTelecomStillHasStaysWithIt() = runTest {
+        val h = harness()
+        val handle = answeredBySystem(h, dropped = false)
+        assertEquals(1, handle.stillHeldCount)
+        assertEquals(setOf("dm-1"), h.controller.tracked.value)
+        assertEquals(1, h.controller.audio.size)
+        assertTrue(handle.disconnects.isEmpty())
+    }
+
+    @Test
+    fun anAnswerJoinedOnHoldIsNotAskedToBeActive() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        assertTrue(h.platform.fireSetInactive("dm-1") == true)
+        h.core.joined(h.controller.joinsHeld(ring()))
+        h.controller.answerEnded(ring(), null)
+        runCurrent()
+        assertNotNull("still held", h.controller.onHold.value)
+        assertEquals("asking would resume it", 0, h.platform.handle("dm-1")!!.stillHeldCount)
+    }
+
+    /** Telecom waits for this return as it does for an answer's. */
+    @Test
+    fun aTelecomDeclineReturnsWhileTheServerIsStillBeingTold() = runTest {
+        val h = harness()
+        h.core.declineGate = CompletableDeferred()
+        input(h, TelecomInputs(ring = ring(token = "tok-1")))
+        withTimeout(1_000) { h.platform.fireDisconnect("dm-1", EndCause.REJECTED) }
+        assertTrue("decline:dm-1:token=tok-1" in h.log)
     }
 
     @Test
