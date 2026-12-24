@@ -30,7 +30,7 @@ impl ErrorView {
     /// What to show: the words, or core's own where there are none to show.
     pub fn line(&self) -> &str {
         if self.message.trim().is_empty() {
-            crate::wording::SERVER_ERROR
+            crate::wording::connection_problem(&self.code).unwrap_or(crate::wording::SERVER_ERROR)
         } else {
             &self.message
         }

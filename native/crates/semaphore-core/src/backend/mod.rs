@@ -133,6 +133,20 @@ pub struct BackendError {
 }
 
 impl BackendError {
+    /// The server's words, where they may be shown (`platform::server_words`).
+    pub(crate) fn words(&self) -> &str {
+        crate::platform::server_words(&self.code.as_str(), self.status, &self.message)
+    }
+
+    /// Core's own words in place of the answer's, shown whatever the answer was. A server code
+    /// that is shown as it is stays, for a UI that reads it (`CONFLICT`).
+    pub(crate) fn say(&mut self, words: String) {
+        self.message = words;
+        if self.words().is_empty() {
+            self.code = ErrorCode::Unknown("FAILED".into());
+        }
+    }
+
     pub fn view(&self) -> ErrorView {
         ErrorView {
             code: self.code.as_str().into_owned(),

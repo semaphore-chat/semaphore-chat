@@ -6,6 +6,18 @@ pub const USED_UP: &str = "Used up";
 /// For a failure whose own words may not be shown, where the screen has no line of its own.
 pub const SERVER_ERROR: &str = "The server answered with an error. Try again in a moment.";
 
+/// The line for a failed call that never reached the server, by its client code.
+pub fn connection_problem(code: &str) -> Option<&'static str> {
+    use crate::auth_forms::{SignInProblem, sign_in_problem_text};
+    use crate::backend::client_codes::{CLIENT_TLS, CLIENT_UNREACHABLE};
+    let problem = match code {
+        CLIENT_UNREACHABLE => SignInProblem::Unreachable,
+        CLIENT_TLS => SignInProblem::Tls,
+        _ => return None,
+    };
+    Some(sign_in_problem_text(problem))
+}
+
 /// `n.toLocaleString()` in English: thousands separated by commas.
 pub fn grouped(n: u64) -> String {
     let digits = n.to_string();

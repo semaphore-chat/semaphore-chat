@@ -1167,7 +1167,7 @@ impl Core {
             } else {
                 VoiceEndReason::AccessLost
             };
-            state.voice_lost_because(Some(reason), Some(error.message.clone()));
+            state.voice_lost_because(Some(reason), Some(error.words().to_owned()));
             state.push_effect(Effect::EndCall(state.call));
         });
     }

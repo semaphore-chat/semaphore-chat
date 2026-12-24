@@ -683,19 +683,15 @@ impl Core {
             Err(error) if route_missing(&error) => {
                 return self.mark_channels_read(channels, epoch).await;
             }
-            Err(error) => {
-                // A body that isn't the API's (a proxy's page) is not the server's own words.
-                let own_words = error.code.as_str() != "UNKNOWN";
-                Err(match self.backend_refused(error) {
-                    refused @ CoreError::Refused { .. } if own_words => refused,
-                    other => {
-                        log::warn!("marking a community read failed: {other}");
-                        CoreError::Failed {
-                            message: COMMUNITY_READ_FAILED.into(),
-                        }
+            Err(error) => Err(match self.backend_refused(error) {
+                refused @ CoreError::Refused { .. } => refused,
+                other => {
+                    log::warn!("marking a community read failed: {other}");
+                    CoreError::Failed {
+                        message: COMMUNITY_READ_FAILED.into(),
                     }
-                })
-            }
+                }
+            }),
             Ok(positions) => {
                 self.write(|state, _| state.community_read(&before, &positions));
                 Ok(())

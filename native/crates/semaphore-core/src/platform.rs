@@ -12,6 +12,18 @@ use crate::model::{
 };
 use async_trait::async_trait;
 
+/// The words of a failed call that may be shown: the server's own, or core's in their place
+/// (`FAILED`). Empty for a body that wasn't the API's (`UNKNOWN`: a proxy's page), for the HTTP
+/// client's words (`CLIENT_*`), and for a 500, which says nothing.
+pub(crate) fn server_words<'a>(code: &str, status: u16, message: &'a str) -> &'a str {
+    match code {
+        "FAILED" => message,
+        "UNKNOWN" => "",
+        _ if code.starts_with("CLIENT_") || status == 500 => "",
+        _ => message,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CoreError {
     #[error("not available on this platform: {what}")]
@@ -55,16 +67,28 @@ impl CoreError {
     pub fn shown(&self) -> Option<&str> {
         let words = match self {
             Self::Server {
-                status, message, ..
-            } => {
-                ((400..500).contains(status) && !matches!(status, 401 | 429)).then_some(message)?
-            }
+                code,
+                status,
+                message,
+                ..
+            } => ((400..500).contains(status) && !matches!(status, 401 | 429))
+                .then(|| server_words(code, *status, message))?,
             Self::Failed { message }
             | Self::Refused { message, .. }
-            | Self::RoleChanged { message, .. } => message,
+            | Self::RoleChanged { message, .. } => message.as_str(),
             Self::Unavailable { .. } | Self::Cancelled { .. } => return None,
         };
-        (!words.trim().is_empty()).then_some(words.as_str())
+        (!words.trim().is_empty()).then_some(words)
+    }
+
+    /// The line for a place with none of its own: [`CoreError::line_or`], except that a server
+    /// that wasn't reached reads as a connection problem.
+    pub fn line(&self) -> String {
+        let connection = match self {
+            Self::Server { code, .. } => crate::wording::connection_problem(code),
+            _ => None,
+        };
+        self.line_or(connection.unwrap_or(crate::wording::SERVER_ERROR))
     }
 
     /// [`CoreError::shown`] for a place that also words what this platform can't do and what was
@@ -77,8 +101,8 @@ impl CoreError {
         line.unwrap_or_else(|| fallback.to_owned())
     }
 
-    /// As a failed read or change shows it. A server's 500 says nothing, so its words are left
-    /// out for the caller's own line ([`ErrorView::line`]).
+    /// As a failed read or change shows it. Words that may not be shown ([`server_words`]) are
+    /// left out for the caller's own line ([`ErrorView::line`]).
     pub fn view(&self) -> ErrorView {
         let (code, message, retryable) = match self {
             Self::Server {
@@ -90,11 +114,7 @@ impl CoreError {
             } => {
                 return ErrorView {
                     code: code.clone(),
-                    message: if *status == 500 {
-                        String::new()
-                    } else {
-                        message.clone()
-                    },
+                    message: server_words(code, *status, message).to_owned(),
                     retryable: *retryable,
                     retry_after_ms: *retry_after_ms,
                 };
@@ -627,5 +647,43 @@ mod error_tests {
         );
         assert_eq!(server(500, "x").view().line(), crate::wording::SERVER_ERROR);
         assert_eq!(server(403, "No").view().line(), "No");
+    }
+
+    #[test]
+    fn words_that_are_not_the_servers_never_reach_a_user() {
+        const PAGE: &str = "<html>Request Entity Too Large</html>";
+        let of = |status, code: &str, message: &str| CoreError::Server {
+            code: code.into(),
+            status,
+            message: message.into(),
+            retryable: false,
+            retry_after_ms: None,
+        };
+        let generic = crate::wording::SERVER_ERROR;
+        let offline = "Couldn't reach the server. Check your connection and try again.";
+        let tls = "Couldn't make a secure connection to the server.";
+        for (error, line) in [
+            (of(413, "UNKNOWN", PAGE), generic),
+            (of(403, "UNKNOWN", PAGE), generic),
+            (of(502, "UNKNOWN", PAGE), generic),
+            (of(0, "CLIENT_UNREACHABLE", "tcp connect error"), offline),
+            (of(0, "CLIENT_TLS", "invalid peer certificate"), tls),
+            (of(0, "CLIENT_INVALID_RESPONSE", "expected value"), generic),
+        ] {
+            assert_eq!(error.shown(), None, "{error:?}");
+            let view = error.view();
+            let CoreError::Server { code, .. } = &error else {
+                unreachable!()
+            };
+            assert_eq!((&view.code, view.message.as_str()), (code, ""), "{error:?}");
+            assert_eq!(view.line(), line, "{error:?}");
+            assert_eq!(error.line(), line, "{error:?}");
+            assert_eq!(error.line_or("Couldn't save"), "Couldn't save");
+        }
+        let refused = of(403, "FORBIDDEN", "Missing permission");
+        assert_eq!(refused.line(), "Missing permission");
+        assert_eq!(refused.view().line(), "Missing permission");
+        let unconfigured = of(503, "SERVICE_UNAVAILABLE", "GIF search is not configured");
+        assert_eq!(unconfigured.view().line(), "GIF search is not configured");
     }
 }

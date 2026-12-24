@@ -471,7 +471,9 @@ impl Core {
     pub(crate) fn backend_refused(&self, error: crate::backend::BackendError) -> CoreError {
         let explained = (400..500).contains(&error.status)
             && !matches!(error.status, 401 | 429)
-            && !error.message.trim().is_empty();
+            && !crate::platform::server_words(&error.code.as_str(), error.status, &error.message)
+                .trim()
+                .is_empty();
         if explained {
             self.probe_failure(&error);
             return CoreError::Refused {
