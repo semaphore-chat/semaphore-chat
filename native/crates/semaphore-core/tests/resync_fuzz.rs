@@ -1,6 +1,6 @@
 //! Random interleavings of resyncs with live events, gaps that hide edits and deletes, older and
-//! newer pages, jumps, failing reads, and our own sends with a file whose acks and echoes get lost,
-//! retried by the timer. Checked after every step, and against what the server holds at the end.
+//! newer pages, jumps, failing reads, read marks lost with the socket, and our own sends with a file
+//! whose acks and echoes get lost, retried by the timer, or whose attach fails and is retried. Checked after every step, and against what the server holds at the end.
 //!
 //! A few fixed seeds run as a normal test. `RESYNC_FUZZ_SEEDS=20000 cargo test -p semaphore-core
 //! --test resync_fuzz -- --nocapture` runs more, from `RESYNC_FUZZ_FIRST` when set; a failure names
@@ -219,6 +219,10 @@ struct Run {
     /// Broken after some step.
     broken: Vec<&'static str>,
     faults: u32,
+    attach_faults: usize,
+    /// The step of the last read mark the server got, and what it had before.
+    mark_sent: Option<(usize, u32)>,
+    step: usize,
     asked: u32,
     log: Vec<String>,
 }
@@ -469,6 +473,7 @@ impl Run {
                 self.log.push(format!("  marked {mark} with {n} unseen"));
                 self.broken.push("marked read unseen");
             }
+            self.mark_sent = Some((self.step, self.server.read));
             self.server.read = self.server.read.max(mark);
         }
         if marks.len() > self.marks {
@@ -631,6 +636,22 @@ impl Run {
         self.log.push(format!("retry {stored:?}"));
     }
 
+    /// Presses Retry on every failed file shown.
+    async fn retry_uploads(&mut self, rig: &Rig) {
+        for row in &rig.rows {
+            let Some(nonce) = &row.client_nonce else {
+                continue;
+            };
+            for upload in row.uploads.iter().filter(|upload| upload.failed.is_some()) {
+                rig.core
+                    .retry_upload(nonce.clone(), upload.id)
+                    .await
+                    .unwrap();
+                self.log.push(format!("retry file of {:?}", row.id));
+            }
+        }
+    }
+
     fn drive(&mut self, rig: &Rig) {
         let core = rig.core.clone();
         self.tasks
@@ -708,7 +729,8 @@ impl Run {
     }
 
     async fn step(&mut self, rig: &mut Rig, rnd: &mut Rand, step: usize) {
-        let op = rnd.below(29);
+        self.step = step;
+        let op = rnd.below(31);
         match op {
             0 => {
                 let n = self.server.add("someone", format!("new {step}"));
@@ -739,11 +761,19 @@ impl Run {
                 }
             }
             3 | 4 => {
+                // A mark sent just before may have gone into a socket that was already dead.
+                if let Some((at, before)) = self.mark_sent.take()
+                    && at + 1 == step
+                    && rnd.below(2) == 0
+                {
+                    self.server.read = before;
+                    self.log.push(format!("mark lost, read={before}"));
+                }
                 self.gap(rig);
                 rig.core.ingest(dropped());
                 let mut what = String::from("gap:");
                 for _ in 0..rnd.below(4) {
-                    match rnd.below(3) {
+                    match rnd.below(4) {
                         0 => {
                             let many = match rnd.below(8) {
                                 0 => 40,
@@ -757,7 +787,16 @@ impl Run {
                             what += &format!(" +{many}");
                         }
                         1 => what += &format!(" edit {:?}", self.server.edit(rnd, step)),
-                        _ => what += &format!(" delete {:?}", self.server.delete(rnd)),
+                        2 => what += &format!(" delete {:?}", self.server.delete(rnd)),
+                        _ => {
+                            // The oldest row loaded, which a catch-up reads back to.
+                            let oldest = rig.ids().iter().find_map(|id| number(id));
+                            if let Some(n) = oldest.filter(|n| self.server.held.remove(n).is_some())
+                            {
+                                self.server.gone.push(n);
+                                what += &format!(" delete oldest {n}");
+                            }
+                        }
                     }
                 }
                 self.server.publish(rig);
@@ -902,6 +941,18 @@ impl Run {
                 }
                 self.log.push(format!("at newest {}", self.at_newest));
             }
+            29 => {
+                *rig.backend.attach_error.lock().unwrap() = Some(BackendError {
+                    status: [0, 403, 503][rnd.below(3) as usize],
+                    code: ErrorCode::Unknown("FAULT".into()),
+                    message: "fault".into(),
+                    retryable: false,
+                    retry_after_ms: None,
+                });
+                self.attach_faults += 1;
+                self.log.push("attach fault".into());
+            }
+            30 => self.retry_uploads(rig).await,
             _ => {
                 self.open(rig, None);
                 self.log.push("open".into());
@@ -964,6 +1015,7 @@ impl Run {
         rig.backend.gate.lock().unwrap().take();
         rig.backend.page_error.lock().unwrap().take();
         rig.backend.around_error.lock().unwrap().take();
+        rig.backend.attach_error.lock().unwrap().take();
         for gate in self.gates.drain(..) {
             let _ = gate.send(());
         }
@@ -1050,6 +1102,16 @@ impl Run {
             rig.core.run_until_idle().await;
             self.sync(rig);
         }
+        self.retry_uploads(rig).await;
+        rig.core.run_until_idle().await;
+        self.sync(rig);
+        if rig
+            .rows
+            .iter()
+            .any(|row| row.uploads.iter().any(|upload| upload.failed.is_some()))
+        {
+            wrong.push("file left failed");
+        }
         let newest = rig
             .rows
             .iter()
@@ -1064,7 +1126,8 @@ impl Run {
             .rev()
             .find(|(name, _)| name == "markAsRead")
             .and_then(|(_, payload)| number(payload["lastReadMessageId"].as_str()?));
-        if newest.is_some() && newest != marked {
+        // Sent, and got there: one lost with the socket doesn't count.
+        if newest.is_some() && (newest != marked || newest > Some(self.server.read)) {
             wrong.push("newest not marked read");
         }
         self.check(rig);
@@ -1150,8 +1213,14 @@ impl Run {
                 .iter()
                 .filter(|(_, _, to)| to.as_deref() == Some(message.as_str()))
                 .count();
-            let attached = attaches.iter().filter(|(to, _)| *to == message).count();
-            if uploaded > 1 || attached > 1 {
+            let files: Vec<_> = attaches
+                .iter()
+                .filter(|(to, _)| *to == message)
+                .map(|(_, file)| file)
+                .collect();
+            let attached = files.iter().collect::<HashSet<_>>().len();
+            // Asked again only after a failure, and then for the same file.
+            if uploaded > 1 || attached > 1 || files.len() > 1 + self.attach_faults {
                 wrong.push("file sent twice");
             }
             // Settled, so the message's id was learned.
