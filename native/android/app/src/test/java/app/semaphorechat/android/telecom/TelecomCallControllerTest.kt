@@ -1394,6 +1394,51 @@ class TelecomCallControllerTest {
         assertEquals(2, h.platform.adds("dm-1"))
     }
 
+    /** The join takes longer than Telecom waits: the drop alone ends nothing, and the join still comes. */
+    @Test
+    fun anAnswerTelecomDropsBeforeItsJoinIsStillJoined() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        val handle = h.platform.handle("dm-1")!!
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        handle.dropped = true
+        advanceTimeBy(3 * TelecomCallController.TELECOM_MS)
+        runCurrent()
+        // Joining: the room is ours, and the ring is over.
+        input(h, TelecomInputs(room = DmCallRef("dm-1")))
+        assertEquals("not asked before the join is through", 0, handle.stillHeldCount)
+        assertTrue("the answer goes on", h.log.none { it.startsWith("leave") || it.startsWith("decline") })
+        assertTrue(handle.disconnects.isEmpty())
+
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 1))
+        h.controller.answerEnded(ring(), null)
+        runCurrent()
+        assertEquals(1, handle.stillHeldCount)
+        assertTrue("LiveKit has the sound", h.controller.audio.isEmpty())
+        assertTrue("the call goes on", h.log.none { it.startsWith("leave") })
+    }
+
+    /** Joined while Telecom still waits for its answer: it replies, that the call is gone, only after the drop. */
+    @Test
+    fun aCallTelecomDropsRightAfterItsJoinGoesOnWithoutIt() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        val handle = h.platform.handle("dm-1")!!
+        handle.stillHeldGate = CompletableDeferred()
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 1))
+        h.controller.answerEnded(ring(), null)
+        advanceTimeBy(TelecomCallController.TELECOM_MS)
+        runCurrent()
+        assertEquals(setOf("dm-1"), h.controller.tracked.value)
+        handle.dropped = true
+        handle.stillHeldGate!!.complete(Unit)
+        runCurrent()
+        assertTrue("LiveKit has the sound", h.controller.audio.isEmpty())
+        assertTrue(h.controller.tracked.value.isEmpty())
+        assertTrue("the call goes on", h.log.none { it.startsWith("leave") })
+    }
+
     @Test
     fun anAnsweredCallTelecomStillHasStaysWithIt() = runTest {
         val h = harness()
