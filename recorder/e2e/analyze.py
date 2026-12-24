@@ -10,7 +10,7 @@ An H.264 run (pub.mjs) also checks the H.264 rules: keyframes at least every REC
 the lower layer's size, the gap's frames missing rather than upscaled), and a new chunk at the new
 size after the resize. Joins where the size changes, and the step across the gap, are reported apart
 from the single-step check."""
-import json, os, subprocess, sys
+import json, os, struct, subprocess, sys
 import numpy as np
 
 OUT = sys.argv[1]
@@ -169,6 +169,24 @@ with open(f"{OUT}/list.ffconcat", "w") as f:
     f.write("ffconcat version 1.0\n")
     for c in man:
         f.write(f"file '{session_dir}/{c['file']}'\nduration {c['duration_s']:.6f}\n")
+
+
+def indexed(c):
+    """The chunk's c-<seq>.idx lists every packet of the chunk, within the file."""
+    path = f"{session_dir}/{c['file']}"
+    idx_path = path.removesuffix(".mkv") + ".idx"
+    if not os.path.exists(idx_path):
+        return False
+    with open(idx_path, "rb") as f:
+        head, body = f.read(8), f.read()
+    records = list(struct.iter_unpack("<QIIBBH", body[:len(body) // 20 * 20]))
+    sizes = [int(p["size"]) for p in json.loads(run(
+        "ffprobe", "-v", "error", "-show_entries", "packet=size", "-of", "json", path).stdout)["packets"]]
+    return head == b"SRIDX\0\0\1" and len(body) % 20 == 0 and [r[1] for r in records] == sizes \
+        and all(r[0] + r[1] <= os.path.getsize(path) for r in records)
+
+
+res["unindexed_chunks"] = [c["file"] for c in man if not indexed(c)]
 joined = f"{OUT}/joined.{'mkv' if CODEC == 'h264' else 'webm'}"
 r = run("ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", f"{OUT}/list.ffconcat",
         "-c", "copy", joined)
@@ -366,7 +384,7 @@ hidden_ok = res["hidden"]["samples_server_lists_recorder"] > 0 and res["hidden"]
     and not any(i.startswith(rec_id) for i in obs["joined_events"])
 res["verdict"] = {"av_flat": av_ok, "joins_single_step": joins_ok, "no_tone_dips_at_joins": tone_ok,
                   "chunks_contiguous": res["chunks_contiguous"], "decodes_clean": not res["decode_errors"],
-                  "recorder_hidden": hidden_ok, "h264_rules": h264_ok,
+                  "recorder_hidden": hidden_ok, "h264_rules": h264_ok, "chunks_indexed": not res["unindexed_chunks"],
                   "pass": av_ok and joins_ok and tone_ok and res["chunks_contiguous"] and not res["decode_errors"]
-                  and hidden_ok and h264_ok}
+                  and hidden_ok and h264_ok and not res["unindexed_chunks"]}
 print(json.dumps(res, indent=1, default=lambda o: o.item()))  # numpy scalars

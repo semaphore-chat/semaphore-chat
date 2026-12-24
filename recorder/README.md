@@ -10,12 +10,38 @@ It is a small Go service, `cmd/recorder`. It takes its work from Redis, so any n
 - **Frames.** Packets are reordered (NACK retransmissions get up to 1 s for video and 300 ms for audio). Padding-only packets (the SFU's bandwidth probes) are dropped and don't count as loss. Each packet's sequence number is shifted by the padding older than it, so a retransmission of a packet sent before a probe still lands in its own slot. A frame that can't be completed is dropped, and so is every video frame after it until the next keyframe. A fragmented H.264 NAL unit that another NAL unit cuts off (an SFU layer switch mid-frame) is dropped and counted as a cut. After a loss, the recorder sends a PLI at once and repeats it every 500 ms until a keyframe arrives.
 - **Chunks.** A chunk starts on a keyframe. It rolls over on the first keyframe after the chunk length. If none comes within 2 s of that, the recorder sends a PLI, and repeats it every 2 s while the chunk is overdue. A chunk also rolls over at once on a keyframe of another size (a layer switch). Chunks don't overlap: each chunk's duration is the next chunk's start minus its own. So the chunks join with a plain ffconcat that uses `duration` lines, with no gap and no repeat.
 - **Files.** `<dir>/c-<seq>.mkv`, written as `.part` and renamed when the chunk closes. A chunk never overwrites a file: if a sequence number's file exists, that number is skipped. A chunk that fails to write is removed and not reported. A finished chunk whose report fails (a Redis error) stays pending and is retried in order, every 2 s and at each chunk close, until it is reported or the lease is lost. Video is track 1 (H.264, every keyframe carrying its SPS and PPS). Audio, when the share has it, is track 2 (AAC-LC, 48 kHz stereo).
+- **Index.** Beside each chunk goes `c-<seq>.idx`, a list of where each frame's bytes are (below).
 - **H.264 only.** The recorder records H.264 shares; any other video codec, or non-Opus audio, ends the recording with a `failed` event, `code=unsupported_codec`. The chunks are made to be joined and copied into an MP4 without re-encoding:
   - A chunk also rolls over on a keyframe with other parameter sets, so each chunk has one decoder configuration. A keyframe must carry its own SPS and PPS: the SFU can splice simulcast layers, whose parameter sets share ids, so a bare IDR is dropped and a keyframe asked for.
   - Only the top simulcast layer is recorded. A keyframe of at most half the area of the chunk's picture (before the first chunk: of the size the track was published with) and the same shape is a lower layer: video is left out until the top layer is back (audio goes on), and a PLI is sent every 2 s meanwhile. If it stays smaller for 15 s, or its shape changes, the share itself changed size and a new chunk starts.
   - A PLI is sent when no keyframe has come for `RECORDER_KEYFRAME_SECONDS`, so a clip cut by copying starts within that of where it was asked for, and a player has little to decode before the first picture. The keyframe is in the sharer's own stream, so live viewers of that layer receive it too: at a fixed bitrate it costs a little picture quality, and a still screen uses more data (about 1.6 Mbit/s instead of 0.6 at 10 s, for still text at 3440x1440).
   - Audio is transcoded live to AAC-LC (160 kbit/s) by an FFmpeg child process per share (`RECORDER_FFMPEG`; the image ships a minimal static LGPL build with its source under `/licenses/ffmpeg`). Its input is made continuous (lost packets and DTX are filled with silent Opus frames), so each AAC frame's RTP time follows from its index, and the encoder's delay (64 samples) is subtracted. Gaps in a chunk's audio (a muted track) are filled with silent AAC frames, so the audio covers the chunk. If the encoder fails it is restarted after 1 s, doubling up to 30 s while it keeps failing, and the audio is dropped meanwhile (the chunk's is filled with silence). Gaps of up to 60 s are filled with silence in the encoder's input; after a longer one it restarts. The recorder logs a warning at start if it can't run the encoder, and H.264 shares then record without audio.
 - **Failures.** A panic in a recording's own code fails that recording (a `failed` event; retried like any failure), not the recorder.
+
+## Chunk index
+
+`c-<seq>.idx` lets a reader find every frame of `c-<seq>.mkv` without walking the file. All integers are little-endian.
+
+| Part | Size | Content |
+|---|---|---|
+| header | 8 bytes | `SRIDX`, two zero bytes, then the version byte, `1`. The version changes when the header or the record layout does: ignore an index with a version you don't know. |
+| record | 20 bytes each, one per frame, in file order | see below |
+
+| Record field | Type | Content |
+|---|---|---|
+| offset | u64 | Where the frame's bytes start in the `.mkv` (after the SimpleBlock header). |
+| size | u32 | The frame's size in bytes. |
+| ms | u32 | The frame's time in milliseconds from the chunk's start. |
+| track | u8 | 1 video, 2 audio. |
+| flags | u8 | Bit 0: keyframe (set on every audio frame). |
+| reserved | u16 | 0. |
+
+- **While a chunk is open,** its new frames are synced and then indexed every 2 s, so a record never points at bytes that haven't reached storage. The index is synced after each append, so another host reading shared storage sees the new records without waiting for the operating system to write them out.
+- **A finished chunk's** index is completed before the `.mkv` gets its final name.
+- **The index is best effort and never affects recording,** with one exception: when syncing the chunk's media reports lost data (an I/O error, a full disk or quota), the chunk fails as it would for a failed write. A chunk may have no index, or one that stops short of its end: when writing or syncing fails, when storage doesn't answer within 2 s as the chunk closes, or after a crash. A reader must drop a partial last record and any record that ends past the `.mkv`'s size, and should treat anything else that looks wrong (an unknown track, offsets or times going backwards within a track) as a reason to walk the chunk.
+- **Names.** The index is `c-<seq>.idx` whether the chunk is `.mkv` or still `.mkv.part`, so recovering a chunk after a crash leaves it valid. An existing index is never overwritten while its chunk exists; one left without its chunk is replaced. A removed chunk's index is removed with it.
+
+The backend's test fixtures (`backend/test/fixtures/replay-chunks`) come from this writer: `recorder/scripts/fixtures.sh`.
 
 ## Redis contract
 
