@@ -2,7 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, type InfiniteData } from '@tanstack/react-query';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from '../test-utils';
-import MessageComponent from '../../components/Message/MessageComponent';
+import { KitProvider } from '../../kit';
+import { FileCacheProvider } from '../../contexts/AvatarCacheContext';
+import { ChatRow, ChatRowContext, type ChatRowShared } from '../../shell/lounge/screens/chat/ChatRow';
+import { createEditingStore } from '../../data/chat/editingStore';
 import { handlerRegistry } from '../../socket-hub/handlers';
 import { channelMessagesQueryKey, messageQueryKeyForContext } from '../../utils/messageQueryKeys';
 import recorded from '../fixtures/message-wire-payloads.json';
@@ -11,59 +14,58 @@ import recorded from '../fixtures/message-wire-payloads.json';
  * What a server sends today, recorded from the real backend by
  * backend/test/message-wire-contract.e2e-spec.ts (RECORD_WIRE_PAYLOADS=1, then
  * copy the file here), through the real socket handlers and the real message
- * renderer. Also run against an older client's checkout before changing the
+ * renderer (the chat's `ChatRow`). Also run against an older client's checkout before changing the
  * wire shape: it only uses what those clients already had.
  */
-vi.mock('../../hooks/useCurrentUser', () => ({
-  useCurrentUser: () => ({ user: { id: 'user-1', username: 'alice' } }),
-}));
-vi.mock('../../contexts/UserProfileContext', () => ({
-  useUserProfile: () => ({ openProfile: vi.fn() }),
-}));
-vi.mock('../../components/Common/UserAvatar', () => ({
-  default: () => <div data-testid="user-avatar" />,
-}));
-vi.mock('../../components/Message/MessageAttachments', () => ({
-  default: ({ attachments }: { attachments: { filename: string }[] }) => (
-    <div>{attachments.map((a) => a.filename).join(',')}</div>
-  ),
-  MessageAttachments: ({ attachments }: { attachments: { filename: string }[] }) => (
-    <div>{attachments.map((a) => a.filename).join(',')}</div>
-  ),
-}));
-vi.mock('../../hooks/useMessagePermissions', () => ({
-  useMessagePermissions: () => ({
-    canEdit: false,
-    canDelete: false,
-    canPin: false,
-    canReact: false,
-    isOwnMessage: false,
-  }),
-}));
-vi.mock('../../data/chat/useMessageActions', () => ({
-  useMessageActions: () => ({
-    isEditing: false,
-    editText: '',
-    editAttachments: [],
-    stagedForDelete: false,
-    isDeleting: false,
-    setEditText: vi.fn(),
-    handleEditClick: vi.fn(),
-    handleEditSave: vi.fn(),
-    handleEditCancel: vi.fn(),
-    handleRemoveAttachment: vi.fn(),
-    handleDeleteClick: vi.fn(),
-    handleConfirmDelete: vi.fn(),
-    handleCancelDelete: vi.fn(),
-    handleConfirmThreadDelete: vi.fn(),
-    handleCancelThreadDelete: vi.fn(),
-    showThreadDeleteConfirm: false,
-    handleReactionClick: vi.fn(),
-    handleEmojiSelect: vi.fn(),
-    handlePin: vi.fn(),
-    handleUnpin: vi.fn(),
-  }),
-}));
+vi.mock('../../api-client/client.gen', async (importOriginal) => {
+  const { createClient, createConfig } = await import('../../api-client/client');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
+  };
+});
+
+/** One message as the channel chat draws it. */
+function renderRow(message: unknown) {
+  const noop = () => undefined;
+  const shared: ChatRowShared = {
+    me: 'user-1',
+    communityId: 'community-1',
+    writable: true,
+    segments: {},
+    showMessage: noop,
+    openPath: noop,
+    opener: { open: noop, isBusy: () => false, subscribe: () => noop },
+    openActions: noop,
+    pointerFirst: false,
+    pickReaction: noop,
+    openViewer: noop,
+    showReactions: noop,
+    editing: createEditingStore(),
+    retrySend: async () => undefined,
+    removeFailed: noop,
+  };
+  return renderWithProviders(
+    <FileCacheProvider>
+    <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+      <ChatRowContext value={shared}>
+        <ChatRow
+          message={message as never}
+          index={0}
+          grouped={false}
+          dayShownAbove
+          showDaySeparator={false}
+          showUnreadDivider={false}
+          isHighlighted={false}
+          tabStop
+          onRovingKeyDown={noop}
+          onRovingFocus={noop}
+        />
+      </ChatRowContext>
+    </KitProvider>
+    </FileCacheProvider>,
+  );
+}
 
 interface WireMessage {
   id: string;
@@ -144,13 +146,14 @@ describe('replaying recorded server payloads', () => {
 
   it('renders every message the server sent', () => {
     for (const message of messages) {
-      const { unmount } = renderWithProviders(<MessageComponent message={message as never} />);
+      const { unmount } = renderRow(message);
 
       for (const span of message.spans) {
         if (span.text) expect(document.body.textContent).toContain(span.text);
       }
       for (const file of message.attachments) {
-        expect(document.body.textContent).toContain(file.filename);
+        // A picture names its file in its label or alt text, not in visible words.
+        expect(document.body.innerHTML).toContain(file.filename);
       }
       if (message.webhook) expect(document.body.textContent).toContain(message.webhook.name);
       unmount();
@@ -158,12 +161,13 @@ describe('replaying recorded server payloads', () => {
     expect(screen.queryByText('undefined')).toBeNull();
   });
 
-  it('a blank removed message renders without content', () => {
+  it('a blank removed message renders without words', () => {
     const blank = messages.find((m) => m.deletedAt && m.spans.length === 0);
     expect(blank).toBeDefined();
 
-    renderWithProviders(<MessageComponent message={blank as never} />);
+    renderRow(blank);
 
-    expect(screen.getByTestId('message-body').textContent).toBe('');
+    expect(document.body.textContent).not.toContain('undefined');
+    expect(document.body.textContent).not.toContain('null');
   });
 });

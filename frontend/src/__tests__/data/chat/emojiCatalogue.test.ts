@@ -5,14 +5,8 @@ import {
   filterCustomEmojis,
   searchEmojiCategories,
 } from '../../../data/chat/emojiCatalogue';
-import * as classic from '../../../components/Message/emojiData';
 
 describe('emojiCatalogue', () => {
-  it('classic emojiData still re-exports the catalogue and the quick reactions', () => {
-    expect(classic.EMOJI_CATEGORIES).toBe(EMOJI_CATEGORIES);
-    expect(classic.QUICK_REACTIONS).toEqual(EMOJI_CATEGORIES['Frequently Used'].slice(0, 8));
-  });
-
   it('emojiName: the first name, else the emoji itself', () => {
     expect(emojiName('👍')).toBe('thumbs up');
     expect(emojiName('🦀')).toBe('🦀');

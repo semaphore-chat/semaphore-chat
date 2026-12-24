@@ -1,6 +1,6 @@
 /**
- * The desktop app's move to the native app in the page: when the notice shows (data/nativeMove.ts), the classic
- * shell's banner, dialog and settings card, and nothing for a bridge that lacks it.
+ * The desktop app's move to the native app in the page: when the notice shows (data/nativeMove.ts), its dialog, and
+ * nothing for a bridge that lacks it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, renderHook, screen, within } from '@testing-library/react';
@@ -42,8 +42,8 @@ import {
   resetNativeMoveMemory,
   useNativeMoveNotice,
 } from '../../data/nativeMove';
-import { NativeMoveNudge } from '../../components/Electron/NativeMoveNudge';
-import NativeAppSettings from '../../components/Settings/NativeAppSettings';
+import { NativeMoveDialogHost } from '../../shell/lounge/pieces/NativeMoveDialogHost';
+import { KitProvider } from '../../kit';
 
 const DAY = 24 * 60 * 60 * 1000;
 const OFFER = 'Semaphore Chat has a new desktop app that replaces this one.';
@@ -168,10 +168,21 @@ describe('useNativeMoveNotice', () => {
   });
 });
 
-describe('the classic offer', () => {
+/** The notice's action as a plain button, with the shell's dialog beside it. */
+function Offer() {
+  const notice = useNativeMoveNotice();
+  return (
+    <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+      {notice && <button onClick={notice.onAction}>{notice.actionLabel}</button>}
+      <NativeMoveDialogHost />
+    </KitProvider>
+  );
+}
+
+describe('the offer and its dialog', () => {
   async function shell() {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<NativeMoveNudge />, { wrapper });
+    render(<Offer />, { wrapper });
     await settle();
     return user;
   }
@@ -179,13 +190,12 @@ describe('the classic offer', () => {
   it('Get the new app saves the handover, then the dialog opens this install\'s download', async () => {
     const api = bridge();
     const user = await shell();
-    expect(await screen.findByText(OFFER)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Get the new app' }));
+    await user.click(await screen.findByRole('button', { name: 'Get the new app' }));
     expect(api.saveNativeHandover).toHaveBeenCalledTimes(1);
     const dialog = await screen.findByRole('dialog', { name: 'Get the new app' });
     expect(dialog).toHaveTextContent('sudo apt install ./Semaphore-Chat-Linux.deb');
     expect(dialog).toHaveTextContent('Sign in with browser');
-    await user.click(screen.getByRole('button', { name: 'Download' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Download' }));
     expect(api.openNativeAppDownload).toHaveBeenCalledExactlyOnceWith();
   });
 
@@ -197,37 +207,6 @@ describe('the classic offer', () => {
       'sudo dnf remove semaphore-chat',
     );
     expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
-  });
-
-  it('settings keep a way to the dialog after Later', async () => {
-    localStorage.setItem(NATIVE_MOVE_DISMISS_KEY, String(Date.now()));
-    const api = bridge();
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(
-      <>
-        <NativeAppSettings />
-        <NativeMoveNudge />
-      </>,
-      { wrapper },
-    );
-    await settle();
-    await user.click(await screen.findByRole('button', { name: 'Get the new app' }));
-    expect(api.saveNativeHandover).toHaveBeenCalledTimes(1);
-    expect(await screen.findByRole('dialog', { name: 'Get the new app' })).toBeInTheDocument();
-  });
-
-  it('hides the banner under its dialog and returns focus to it on close', async () => {
-    bridge();
-    const user = await shell();
-    const opener = await screen.findByRole('button', { name: 'Get the new app' });
-    await user.click(opener);
-    const dialog = await screen.findByRole('dialog', { name: 'Get the new app' });
-    expect(screen.getByTestId('native-move-offer')).toHaveStyle({ opacity: '0', pointerEvents: 'none' });
-    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
-    await settle(500);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByTestId('native-move-offer')).not.toHaveStyle({ opacity: '0' });
-    expect(opener).toHaveFocus();
   });
 
   it('closes the dialog when the session ends', async () => {

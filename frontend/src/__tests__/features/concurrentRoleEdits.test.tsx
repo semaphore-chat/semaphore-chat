@@ -1,5 +1,5 @@
 /**
- * Two admins editing at once, in the classic UI and the instance roles hook: a role save sends the actions the editor
+ * Two admins editing at once, in the instance roles hook and editor: a role save sends the actions the editor
  * opened with and the name only when it changed, and says when someone else's changes were kept.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -8,8 +8,6 @@ import type { QueryClient } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { createTestQueryClient, createTestWrapper, renderWithProviders } from '../test-utils';
-import RoleManagement from '../../components/Community/RoleManagement';
-import AdminRolesPage from '../../pages/admin/AdminRolesPage';
 import { useInstanceRoleEditor } from '../../data/adminRoles';
 import { KitProvider } from '../../kit';
 import { RolesSection } from '../../shell/lounge/screens/instanceAdmin/RolesSection';
@@ -22,12 +20,8 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
     client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
   };
 });
-vi.mock('../../features/roles/useUserPermissions', () => ({
-  useUserPermissions: () => ({ hasPermissions: true, isLoading: false }),
-}));
 
 const BASE = 'http://localhost:3000';
-const MERGED = "Saved. Changes made in the meantime were kept.";
 const role = (name: string, actions: string[]) => ({
   id: 'r-1',
   name,
@@ -84,32 +78,6 @@ describe('role edit helpers', () => {
   });
 });
 
-describe('classic community roles', () => {
-  it.each([
-    ['no other change', [] as string[], false],
-    ['a merged change', ['KICK_USER'], true],
-  ])('sends the base and no unchanged name (%s)', async (_, kept, notice) => {
-    const bodies = serve('community', kept);
-    const { user } = renderWithProviders(<RoleManagement communityId="c-1" />);
-    await user.click((await screen.findByTestId('EditIcon')).closest('button')!);
-    await user.click(screen.getByRole('button', { name: 'Update Role' }));
-    await waitFor(() => expect(bodies).toEqual([{ actions: ['BAN_USER'], baseActions: ['BAN_USER'] }]));
-    await screen.findByText('Helper');
-    expect(screen.queryByText(MERGED) !== null).toBe(notice);
-  });
-});
-
-describe('classic instance roles', () => {
-  it('sends the base and no unchanged name, and says a change was kept', async () => {
-    const bodies = serve('instance', ['DELETE_USER']);
-    const { user } = renderWithProviders(<AdminRolesPage />);
-    await user.click((await screen.findByTestId('EditIcon')).closest('button')!);
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
-    expect(await screen.findByText(MERGED)).toBeInTheDocument();
-    expect(bodies).toEqual([{ actions: ['BAN_USER'], baseActions: ['BAN_USER'] }]);
-  });
-});
-
 describe('useInstanceRoleEditor', () => {
   it('sends the base, a changed name, and reports a merge', async () => {
     const bodies = serve('instance', ['DELETE_USER']);
@@ -123,26 +91,23 @@ describe('useInstanceRoleEditor', () => {
   });
 });
 
-/** One role another admin can change after the editor opened; PUT and POST record, or refuse with `refusal`. */
-function serveLive(path: 'community' | 'instance', refusal?: string) {
+/** One role another admin can change after the editor opened; PUT records. */
+function serveLive() {
   const db = { role: role('Helper', ['BAN_USER']), gets: 0, bodies: [] as unknown[] };
   const list = () => {
     db.gets += 1;
-    return HttpResponse.json(path === 'community' ? { communityId: 'c-1', roles: [db.role] } : [db.role]);
+    return HttpResponse.json([db.role]);
   };
   const write = async ({ request }: { request: Request }) => {
     const body = (await request.json()) as { actions: string[] };
     db.bodies.push(body);
-    return refusal
-      ? HttpResponse.json({ statusCode: 409, message: refusal }, { status: 409 })
-      : HttpResponse.json({ ...db.role, actions: body.actions });
+    return HttpResponse.json({ ...db.role, actions: body.actions });
   };
-  const url = path === 'community' ? `${BASE}/api/roles/community/c-1` : `${BASE}/api/roles/instance`;
+  const url = `${BASE}/api/roles/instance`;
   server.use(
-    http.get(path === 'community' ? url : `${url}/all`, list),
+    http.get(`${url}/all`, list),
     http.get(`${url}/r-1/users`, () => HttpResponse.json([])),
     http.put(`${url}/r-1`, write),
-    http.post(url, write),
   );
   return db;
 }
@@ -164,28 +129,8 @@ describe('the base is the role as the editor opened it, not as it was reloaded',
     await user.type(field, 'Host');
   }
 
-  it('classic community editor', async () => {
-    const db = serveLive('community');
-    const { user, queryClient } = renderWithProviders(<RoleManagement communityId="c-1" />);
-    await user.click((await screen.findByTestId('EditIcon')).closest('button')!);
-    await rename(user, screen.getByRole('textbox', { name: /Role Name/i }));
-    await changeElsewhere(db, queryClient);
-    await user.click(screen.getByRole('button', { name: 'Update Role' }));
-    await waitFor(() => expect(db.bodies).toEqual(ORIGINAL));
-  });
-
-  it('classic instance editor', async () => {
-    const db = serveLive('instance');
-    const { user, queryClient } = renderWithProviders(<AdminRolesPage />);
-    await user.click((await screen.findByTestId('EditIcon')).closest('button')!);
-    await rename(user, screen.getByRole('textbox', { name: /Role Name/i }));
-    await changeElsewhere(db, queryClient);
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
-    await waitFor(() => expect(db.bodies).toEqual(ORIGINAL));
-  });
-
-  it('new instance editor', async () => {
-    const db = serveLive('instance');
+  it('the instance editor', async () => {
+    const db = serveLive();
     const rights = { read: true, write: true, readUsers: true, assign: true, actorId: 'u-admin' };
     const { user, queryClient } = renderWithProviders(
       <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
@@ -200,41 +145,3 @@ describe('the base is the role as the editor opened it, not as it was reloaded',
     await waitFor(() => expect(db.bodies).toEqual(ORIGINAL));
   });
 });
-
-describe("a refused save shows the server's reason", () => {
-  const REASON = 'The role changed, reload and try again';
-
-  it.each(['create', 'update'])('classic community editor, %s', async (verb) => {
-    serveLive('community', REASON);
-    const { user } = renderWithProviders(<RoleManagement communityId="c-1" />);
-    const edit = (await screen.findByTestId('EditIcon')).closest('button')!;
-    if (verb === 'update') {
-      await user.click(edit);
-      await user.click(screen.getByRole('button', { name: 'Update Role' }));
-    } else {
-      await user.click(screen.getByRole('button', { name: 'Create Role' }));
-      await user.type(screen.getByRole('textbox', { name: /Role Name/i }), 'Host');
-      await user.click(screen.getAllByRole('checkbox')[0]);
-      await user.click(screen.getByRole('button', { name: 'Create Role' }));
-    }
-    expect(await screen.findByText(`Failed to ${verb} role: ${REASON}`)).toBeInTheDocument();
-  });
-
-  it.each(['create', 'update'])('classic instance editor, %s', async (verb) => {
-    serveLive('instance', REASON);
-    const { user } = renderWithProviders(<AdminRolesPage />);
-    const edit = (await screen.findByTestId('EditIcon')).closest('button')!;
-    if (verb === 'update') {
-      await user.click(edit);
-      await user.click(screen.getByRole('button', { name: 'Save Changes' }));
-    } else {
-      await user.click(screen.getByRole('button', { name: 'Create Role' }));
-      const dialog = await screen.findByRole('dialog');
-      await user.type(within(dialog).getByRole('textbox', { name: /Role Name/i }), 'Host');
-      await user.click(within(dialog).getAllByRole('checkbox')[0]);
-      await user.click(within(dialog).getByRole('button', { name: 'Create Role' }));
-    }
-    expect(await screen.findByText(`Failed to ${verb} role: ${REASON}`)).toBeInTheDocument();
-  });
-});
-
