@@ -34,7 +34,6 @@ import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SignInScreen
 import app.semaphorechat.android.screens.SignInState
-import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.StartScreen
 import app.semaphorechat.android.screens.StartState
@@ -224,7 +223,7 @@ val SCREEN_STORIES: List<Story> = listOf(
     },
     Story("screen-start-server-error") {
         StartScreen(
-            StartState.Unreachable("https://chat.lumen.studio", "UNKNOWN", SERVER_ERROR_FALLBACK),
+            StartState.Unreachable("https://chat.lumen.studio", "UNKNOWN", "The server answered with an error. Try again in a moment."),
             none,
             none,
         )

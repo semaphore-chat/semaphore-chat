@@ -193,6 +193,7 @@ fn error_kind(error: &CoreError) -> &'static str {
     match error {
         CoreError::Unavailable { .. } => "unavailable",
         CoreError::Failed { .. } => "failed",
+        CoreError::Server { .. } => "server",
         CoreError::Cancelled { .. } => "cancelled",
         CoreError::Refused { .. } => "refused",
         CoreError::RoleChanged { .. } => "role changed",

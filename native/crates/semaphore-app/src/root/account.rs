@@ -1885,6 +1885,10 @@ fn failure(what: &str, error: &CoreError) -> String {
         CoreError::Refused { message, .. } | CoreError::RoleChanged { message, .. } => {
             message.clone()
         }
+        server @ CoreError::Server { .. } => match server.shown() {
+            Some(line) => format!("{what}: {line}"),
+            None => what.to_owned(),
+        },
     }
 }
 

@@ -1067,7 +1067,7 @@ async fn a_message_link_opens_the_message_and_its_thread() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&error, CoreError::Failed { message } if message.starts_with("NOT_FOUND")),
+        matches!(&error, CoreError::Server { code, status: 404, .. } if code == "NOT_FOUND"),
         "{error:?}"
     );
 }

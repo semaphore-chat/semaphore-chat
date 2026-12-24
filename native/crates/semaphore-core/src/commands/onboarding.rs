@@ -41,7 +41,7 @@ fn invalid(field: &str) -> CoreError {
 fn refused(error: BackendError) -> CoreError {
     let message = match crate::auth_forms::form_failure_text(&error) {
         Some(text) => text.to_owned(),
-        None => error.message,
+        None => error.words().to_owned(),
     };
     CoreError::Failed { message }
 }
@@ -49,7 +49,8 @@ fn refused(error: BackendError) -> CoreError {
 /// A code the server won't honour: a 404 with one of its `INVITE_*` codes (or, from a build
 /// without them, a plain 404). That answers the invite's question, so it isn't a failed read.
 fn unusable_invite(error: &BackendError) -> bool {
-    error.status == 404
+    // A plain 404 is the API's, not a proxy's page.
+    (error.status == 404 && error.code.as_str() != "UNKNOWN")
         || matches!(
             error.code,
             ErrorCode::InviteNotFound
@@ -401,5 +402,38 @@ mod tests {
         assert_eq!(shown.max_uses, None, "0 is no limit");
         assert_eq!(shown.created_by, None);
         assert_eq!(shown.valid_until_ms, Some(1_798_761_600_000));
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    fn error(status: u16, code: ErrorCode, message: &str) -> BackendError {
+        BackendError {
+            status,
+            code,
+            message: message.into(),
+            retryable: false,
+            retry_after_ms: None,
+        }
+    }
+
+    #[test]
+    fn a_proxys_page_is_no_form_refusal_and_no_answer_about_an_invite() {
+        let page = |status| {
+            let unknown = ErrorCode::Unknown("UNKNOWN".into());
+            error(status, unknown, "<html>no</html>")
+        };
+        assert_eq!(refused(page(403)).shown(), None);
+        let taken = error(
+            409,
+            ErrorCode::Unknown("CONFLICT".into()),
+            "Username already taken",
+        );
+        assert_eq!(refused(taken).shown(), Some("Username already taken"));
+        assert!(!unusable_invite(&page(404)));
+        let gone = error(404, ErrorCode::InviteExpired, "Invite expired");
+        assert!(unusable_invite(&gone));
     }
 }

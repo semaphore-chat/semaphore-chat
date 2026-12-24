@@ -344,7 +344,7 @@ impl InstanceRolesPage {
                 LoadState::Failed { error } => Alert::new(
                     "admin-roles-alert",
                     Severity::Danger,
-                    format!("Failed to load this role's users: {}", error.message),
+                    format!("Failed to load this role's users: {}", error.line()),
                 )
                 .into_any_element(),
                 LoadState::Ready if view.users.is_empty() => {

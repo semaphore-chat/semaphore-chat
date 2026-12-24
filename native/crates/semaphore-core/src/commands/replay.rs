@@ -12,7 +12,7 @@ use crate::cache::keys;
 use crate::client::{Core, State};
 use crate::commands::calls::ReplayOp;
 use crate::model::{
-    CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, QueuedCapture,
+    CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, QueuedCapture,
     REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
     ReplaySnapshotResult, ReplayState, ReplayTrim, ReplayWait, ViewKey, VoiceRoom,
 };
@@ -364,7 +364,7 @@ impl Core {
                     } else {
                         log::warn!("starting the replay buffer failed: {error}");
                         state.voice.replay = ReplayState::Failed {
-                            message: error.to_string(),
+                            message: error.line_or(crate::wording::SERVER_ERROR),
                         };
                     }
                     state.view_changed(ViewKey::Voice);
@@ -660,7 +660,7 @@ impl Core {
             Ok(job) => job,
             Err(error) if with_snapshot && snapshot_gone(&error) => {
                 return Ok(QueuedCapture::SnapshotGone {
-                    message: error.message,
+                    message: error.words().to_owned(),
                 });
             }
             Err(error) if request.snapshot_id.is_none() && queued_capture_unsupported(&error) => {
@@ -712,8 +712,12 @@ impl Core {
                 });
             }
             Err(ReplayFailure::Request(error)) if error.status == 429 => {
+                let message = match error.words() {
+                    "" => crate::model::REPLAY_BUSY_MESSAGE,
+                    words => words,
+                };
                 return Ok(ReplaySnapshotResult::Busy {
-                    message: error.message,
+                    message: message.to_owned(),
                 });
             }
             Err(ReplayFailure::Request(error)) if preview_unsupported(&error) => {
@@ -773,12 +777,7 @@ impl Core {
             }
             state.w4.clips_busy.retain(|busy| busy != clip_id);
             if let Err(error) = &result {
-                state.w4.clips_error = Some(ErrorView {
-                    code: "FAILED".into(),
-                    message: error.to_string(),
-                    retryable: true,
-                    retry_after_ms: None,
-                });
+                state.w4.clips_error = Some(error.view());
             }
             state.view_changed(ViewKey::Clips);
         });
@@ -867,7 +866,8 @@ impl Core {
 /// The capture's snapshot can't be used: expired or unknown (404, `getSnapshot`), or of an
 /// earlier share (400; the server says so only in its message, which this reads).
 fn snapshot_gone(error: &crate::backend::BackendError) -> bool {
-    error.status == 404 || (error.status == 400 && error.message.contains("earlier screen share"))
+    (error.status == 404 && error.code.as_str() != "UNKNOWN")
+        || (error.status == 400 && error.message.contains("earlier screen share"))
 }
 
 /// Older servers refuse `replay/capture-async`: the route is missing (404), or the buffer records

@@ -582,7 +582,7 @@ impl Render for ClipLibrary {
                     div().mb(px(16.)).child(Alert::new(
                         "replay-library-alert",
                         Severity::Danger,
-                        error.message.clone(),
+                        error.line().to_owned(),
                     ))
                 });
                 div()

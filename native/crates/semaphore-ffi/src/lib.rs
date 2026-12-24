@@ -989,6 +989,13 @@ pub enum CoreError {
         colour: Option<String>,
         hoist: Option<bool>,
     },
+    Server {
+        code: String,
+        status: u16,
+        message: String,
+        retryable: bool,
+        retry_after_ms: Option<u64>,
+    },
 }
 
 /// Pushed out of core to the app, across the language boundary.

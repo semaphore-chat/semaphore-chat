@@ -144,7 +144,7 @@ impl Core {
 
         let mut avatar = None;
         let mut banner = None;
-        let mut upload_error: Option<ErrorView> = None;
+        let mut upload_error: Option<Box<(ErrorView, CoreError)>> = None;
         for (slot, change_of, resource_type) in [
             (&mut avatar, &patch.avatar, ResourceType::UserAvatar),
             (&mut banner, &patch.banner, ResourceType::UserBanner),
@@ -166,7 +166,7 @@ impl Core {
                 }
             }
         }
-        let outcome: Result<wire::UserEntity, ErrorView> = match upload_error {
+        let outcome: Result<wire::UserEntity, Box<(ErrorView, CoreError)>> = match upload_error {
             Some(error) => Err(error),
             None => {
                 let body = wire::UpdateProfileDto {
@@ -182,8 +182,7 @@ impl Core {
                     .await
                     .map_err(|error| {
                         let view = error.view();
-                        let _ = self.backend_failed(error);
-                        view
+                        Box::new((view, self.backend_failed(error)))
                     })
             }
         };
@@ -219,7 +218,7 @@ impl Core {
                     state.query_changed(&key);
                 }
                 Ok(_) => {}
-                Err(error) => state.w3.edit_error = Some(error.clone()),
+                Err(failed) => state.w3.edit_error = Some(failed.0.clone()),
             }
             state.view_changed(ViewKey::ProfileEdit);
             state.view_changed(ViewKey::Profile {
@@ -227,9 +226,7 @@ impl Core {
             });
         });
         self.same_session(epoch)?;
-        outcome.map(|_| ()).map_err(|error| CoreError::Failed {
-            message: error.message,
-        })
+        outcome.map(|_| ()).map_err(|failed| failed.1)
     }
 
     /// Uploads one image for an edit, showing its progress, and returns its file id.
@@ -239,7 +236,7 @@ impl Core {
         change: u64,
         file: crate::model::DraftFile,
         resource_type: ResourceType,
-    ) -> Result<String, ErrorView> {
+    ) -> Result<String, Box<(ErrorView, CoreError)>> {
         let total = file.bytes.len() as u64;
         let image = if resource_type == ResourceType::UserBanner {
             ProfileImage::Banner
@@ -294,8 +291,7 @@ impl Core {
                         state.view_changed(ViewKey::ProfileEdit);
                     }
                 });
-                let _ = self.backend_failed(error);
-                Err(view)
+                Err(Box::new((view, self.backend_failed(error))))
             }
         }
     }

@@ -20,7 +20,7 @@ sealed interface MessageState {
     data object Sent : MessageState
     /** On its way: dimmed, "Sending…". */
     data object Pending : MessageState
-    /** Not sent: [reason] is the line to show, already through [errorText]. [retrying] while Retry runs. */
+    /** Not sent: [reason] is the line to show, already worded. [retrying] while Retry runs. */
     data class Failed(val reason: String, val retrying: Boolean = false) : MessageState
 }
 
@@ -154,7 +154,7 @@ data class AttachmentModel(
 
 /**
  * A file on its way (core's `UploadView`): [id] names it for Retry and Remove while the rest come
- * and go, [failed] is why it stopped, already through errorText.
+ * and go, [failed] is why it stopped, already worded.
  */
 data class UploadModel(val id: ULong, val name: String, val sizeBytes: Long, val sentBytes: Long, val failed: String? = null)
 

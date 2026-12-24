@@ -157,7 +157,7 @@ val MODERATION_STORIES: List<Story> = listOf(
     Story("moderation-kick-reason") { Dialog(ModerationDialogModel(ModerationDialogKind.Kick, KAI.name, reason = "Spamming invite links in #general")) },
     Story("moderation-kick-busy") { Dialog(ModerationDialogModel(ModerationDialogKind.Kick, KAI.name, reason = "Spam", busy = true)) },
     Story("moderation-kick-failed") {
-        Dialog(ModerationDialogModel(ModerationDialogKind.Kick, KAI.name, error = "FORBIDDEN (403): You can't moderate someone of equal or higher rank"))
+        Dialog(ModerationDialogModel(ModerationDialogKind.Kick, KAI.name, error = "You can't moderate someone of equal or higher rank"))
     },
     Story("moderation-kick-reason-too-long") {
         Dialog(ModerationDialogModel(ModerationDialogKind.Kick, KAI.name, reason = "Too long. ".repeat(REASON_MAX / 9)))
@@ -177,6 +177,6 @@ val MODERATION_STORIES: List<Story> = listOf(
     Story("moderation-ban") { Dialog(ban()) },
     Story("moderation-ban-temporary") { Dialog(ban(permanent = false).copy(reason = "Raid from another server")) },
     Story("moderation-ban-busy") { Dialog(ban(permanent = false).copy(busy = true)) },
-    Story("moderation-ban-failed") { Dialog(ban().copy(error = "FORBIDDEN (403): Missing permissions")) },
+    Story("moderation-ban-failed") { Dialog(ban().copy(error = "Missing permissions")) },
     Story("moderation-ban-long-name") { Dialog(ban().copy(name = LONG_NAME)) },
 )

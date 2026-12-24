@@ -265,7 +265,7 @@ async fn a_plain_user_is_refused() {
     match priya.core.instance_roles().state {
         LoadState::Failed { error } => {
             assert!(
-                error.message.contains("FORBIDDEN") && error.message.contains("Forbidden resource"),
+                error.code == "FORBIDDEN" && error.message == "Forbidden resource",
                 "{error:?}"
             );
         }

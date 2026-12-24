@@ -57,7 +57,7 @@ impl InstanceRolesPage {
                 .child(Alert::new(
                     "admin-roles-rows-alert-1",
                     Severity::Danger,
-                    format!("Failed to load instance roles: {}", error.message),
+                    format!("Failed to load instance roles: {}", error.line()),
                 ))
                 .child(
                     Button::new("admin-roles-retry", "Try again")
@@ -113,7 +113,7 @@ impl InstanceRolesPage {
                     .then(|| failure(&self.view.op, &update_action(&id)))
                     .flatten()
             })
-            .map(|error| error.message.clone());
+            .map(|error| error.line().to_owned());
         let chip = if role.is_default {
             Pill::new("Default")
         } else {

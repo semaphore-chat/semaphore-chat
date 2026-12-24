@@ -382,7 +382,7 @@ impl CommunitiesPage {
             LoadState::Failed { error } => error_block(
                 "admin-communities-retry",
                 "Failed to load communities",
-                error.message.clone(),
+                error.line().to_owned(),
                 cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(CommunitiesEvent::Retry)),
                 cx,
             ),
@@ -517,7 +517,7 @@ impl CommunitiesPage {
                         div()
                             .id("admin-community-delete-error")
                             .test_support()
-                            .child(field_error(error.message.clone(), cx))
+                            .child(field_error(error.line().to_owned(), cx))
                     }))
                     .child(
                         div()
@@ -552,7 +552,7 @@ impl CommunitiesPage {
             LoadState::Failed { error } => Alert::new(
                 "admin-communities-alert-1",
                 Severity::Danger,
-                error.message.clone(),
+                error.line().to_owned(),
             )
             .into_any_element(),
             LoadState::Ready => match &detail.community {
@@ -589,7 +589,7 @@ impl CommunitiesPage {
             Alert::new(
                 "admin-communities-alert-2",
                 Severity::Danger,
-                error.message.clone(),
+                error.line().to_owned(),
             )
         });
         view.phrase = Some(self.delete_phrase(name));

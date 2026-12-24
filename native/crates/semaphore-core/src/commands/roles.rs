@@ -559,7 +559,7 @@ impl Core {
             .and_then(|all| all.roles.into_iter().find(|role| role.id == role_id));
         match saved {
             Some(role) => CoreError::RoleChanged {
-                message: error.to_string(),
+                message: error.line_or(crate::wording::SERVER_ERROR),
                 colour: role.colour,
                 hoist: role.hoist,
             },
@@ -1044,7 +1044,7 @@ impl Core {
                     .await
                     .map_err(|mut error| {
                         if error.status == 409 {
-                            error.message = OVERWRITES_CONFLICT.into();
+                            error.say(OVERWRITES_CONFLICT.into());
                         }
                         error
                     })?;

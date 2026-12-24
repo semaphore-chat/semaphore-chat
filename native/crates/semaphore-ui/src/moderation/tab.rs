@@ -246,10 +246,7 @@ impl ModerationTab {
         let unban = admin_action(AdminActionKind::Unban, &ban.user.id);
         let busy = running(&self.bans.op, &unban);
         if let Some(error) = failure(&self.bans.op, &unban) {
-            lines.push((
-                format!("Couldn't unban: {}", error.message),
-                sem.role.danger,
-            ));
+            lines.push((format!("Couldn't unban: {}", error.line()), sem.role.danger));
         }
         let user = ban.user.clone();
         row(
@@ -316,7 +313,7 @@ impl ModerationTab {
         let busy = running(&self.timeouts.op, &lift);
         if let Some(error) = failure(&self.timeouts.op, &lift) {
             lines.push((
-                format!("Couldn't remove the timeout: {}", error.message),
+                format!("Couldn't remove the timeout: {}", error.line()),
                 sem.role.danger,
             ));
         }

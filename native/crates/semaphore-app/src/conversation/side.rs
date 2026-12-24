@@ -190,7 +190,7 @@ fn feed_search(
             at_limit: view.more,
         },
         LoadState::Failed { error } => SearchResults::Failed {
-            message: error.message.clone(),
+            message: error.line().to_owned(),
         },
     };
     panel.set_more(view.more, view.loading_more, cx);

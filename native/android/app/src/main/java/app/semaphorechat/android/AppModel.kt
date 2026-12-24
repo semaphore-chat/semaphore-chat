@@ -382,7 +382,7 @@ class AppModel(
                 if (retry) reread = core.rereadSession(server)
                 core.restoreSessionWith(server, ticket)
             } catch (failure: CoreException) {
-                RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("", failure.message.orEmpty(), true, null))
+                RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("", "", true, null))
             }
             var unreadable = false
             val current = synchronized(retryLock) {
@@ -607,7 +607,7 @@ class AppModel(
             val outcome = try {
                 core.probeServer(url)
             } catch (failure: CoreException) {
-                ProbeOutcome.Failed(uniffi.semaphore.ErrorView("", failure.message.orEmpty(), false, null))
+                ProbeOutcome.Failed(uniffi.semaphore.ErrorView("", "", false, null))
             }
             // The address changed while the probe ran: this answer is for another one, and the
             // spinner it started must not outlive it.

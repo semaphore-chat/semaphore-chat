@@ -338,7 +338,7 @@ async fn a_plain_user_is_refused() {
     let view = pri.core.admin_communities(String::new());
     match view.state {
         LoadState::Failed { error } => assert!(
-            error.message.contains("FORBIDDEN") && error.message.contains("Forbidden resource"),
+            error.code == "FORBIDDEN" && error.message == "Forbidden resource",
             "{error:?}"
         ),
         other => panic!("expected a failed read, got {other:?}"),

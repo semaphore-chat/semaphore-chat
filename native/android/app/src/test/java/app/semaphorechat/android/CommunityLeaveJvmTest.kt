@@ -157,7 +157,7 @@ class CommunityLeaveJvmTest {
         }
         assertEquals(null, coreErrorText(CoreException.Refused("X", " ")))
         // Only a refusal's words show; a technical failure keeps the friendly fallback.
-        assertEquals(null, coreErrorText(CoreException.Failed("CLIENT_UNREACHABLE (0): error sending request")))
+        assertEquals(null, coreErrorText(CoreException.Server("CLIENT_UNREACHABLE", 0u, "error sending request", false, null)))
         assertEquals("nope", coreErrorText(CoreException.Refused("X", "nope")))
     }
 

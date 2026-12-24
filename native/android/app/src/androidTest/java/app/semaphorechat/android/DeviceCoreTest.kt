@@ -295,13 +295,12 @@ class DeviceCoreTest {
         runBlocking { host.core().signIn(url, "me", "pw") }
         val failed = host.core().session()
         assertTrue("expected the sign-in to fail, got $failed", failed is SessionState.SignInFailed)
-        val message = (failed as SessionState.SignInFailed).error.message
-        // reqwest reports a refused handshake as a communication error, never as an HTTP answer;
-        // its text does not carry the verifier's reason, so the script checks the saved logcat
-        // for the verifier's `UnknownIssuer` (native/scripts/android-device-test.sh). The
-        // certificate names 10.0.2.2, so trust is the only thing left to refuse it for.
-        assertTrue("not a transport failure: $message", message.contains("Communication Error"))
-        assertFalse("TLS was never set up: $message", message.contains("TLS isn't initialised"))
+        // Core's code for a handshake the verifier refused; an unreachable server, an HTTP answer and
+        // TLS that was never set up each have another. The verifier's reason isn't in it, so the
+        // script checks the saved logcat for its `UnknownIssuer`
+        // (native/scripts/android-device-test.sh). The certificate names 10.0.2.2, so trust is the
+        // only thing left to refuse it for.
+        assertEquals("CLIENT_TLS", (failed as SessionState.SignInFailed).error.code)
         host.shutdown()
     }
 
@@ -324,17 +323,13 @@ class DeviceCoreTest {
         runBlocking { host.core().signIn(url, "me", "pw") }
         val failed = host.core().session()
         assertTrue("expected the sign-in to fail, got $failed", failed is SessionState.SignInFailed)
-        val message = (failed as SessionState.SignInFailed).error.message
+        val code = (failed as SessionState.SignInFailed).error.code
         // Nothing is asserted about the host's body: it is a third party's. What matters is that
-        // the failure is not a transport one, and not one from before any handshake.
+        // the request got past the handshake. That TLS was set up at all, trust store included, is
+        // the refusal test's: only a verifier that ran answers with its code.
         assertFalse(
-            "the handshake did not complete: $message",
-            message.contains("Communication Error"),
-        )
-        assertFalse("TLS was never set up: $message", message.contains("TLS isn't initialised"))
-        assertFalse(
-            "the platform trust store was not read: $message",
-            message.contains("cannot read the system's trusted certificates"),
+            "the handshake did not complete: $code",
+            code in setOf("CLIENT_TLS", "CLIENT_UNREACHABLE"),
         )
         host.shutdown()
     }

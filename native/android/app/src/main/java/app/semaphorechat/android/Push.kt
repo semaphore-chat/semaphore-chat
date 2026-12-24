@@ -732,16 +732,9 @@ internal fun refreshAfterRefusal(foreground: Boolean, refresh: () -> Unit) {
     if (foreground) refresh()
 }
 
-/** A backend failure's HTTP status (`CODE (status): message`), or null when there was no response. */
-internal fun httpStatus(error: Throwable): Int? {
-    val message = when (error) {
-        is CoreException.Failed -> error.failureMessage
-        else -> error.message
-    } ?: return null
-    return STATUS_IN_MESSAGE.find(message)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it != 0 }
-}
-
-private val STATUS_IN_MESSAGE = Regex("""\((\d{3})\):""")
+/** A backend failure's HTTP status, or null when there was no response. */
+internal fun httpStatus(error: Throwable): Int? =
+    (error as? CoreException.Server)?.status?.toInt()?.takeIf { it != 0 }
 
 /** What a cancel push asks of the session's core; a test stands in for it. */
 internal interface CancelCore {

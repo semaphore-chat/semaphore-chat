@@ -125,7 +125,7 @@ wait core editing-text "edit me later changed"
 server fail_route "{\"operationId\": \"MessagesController_update\", \"status\": 500, \"code\": \"INTERNAL\"}"
 press enter
 wait core element composer-error-alert
-wait core label "INTERNAL (500): Injected INTERNAL for MessagesController_update"
+wait core label "Failed to save the edit. Please try again."
 wait core editing yes
 wait core editing-text "edit me later changed"
 wait idle

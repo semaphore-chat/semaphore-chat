@@ -106,7 +106,7 @@ impl ChannelOverrides {
                     // Refused as changed: the set is read again, and the draft moves onto it.
                     if let Some(error) = failure(&view.op, &pending.action) {
                         if error.code == "CONFLICT" {
-                            self.conflict = Some(error.message.clone());
+                            self.conflict = Some(error.line().to_owned());
                         }
                         self.half_saved =
                             [SAVED_CHANNEL_NOT_PERMISSIONS, SAVED_PERMISSIONS_NOT_CHANNEL]
@@ -761,10 +761,7 @@ impl Render for ChannelOverrides {
                         Alert::new(
                             "roles-overrides-alert-1",
                             Severity::Danger,
-                            format!(
-                                "Couldn't load this channel's permissions: {}",
-                                error.message
-                            ),
+                            format!("Couldn't load this channel's permissions: {}", error.line()),
                         )
                         .action("Try again", move |_, cx| {
                             entity
@@ -818,7 +815,7 @@ impl Render for ChannelOverrides {
                 Alert::new(
                     "roles-overrides-alert-2",
                     Severity::Danger,
-                    error.message.clone(),
+                    error.line().to_owned(),
                 )
             });
         let hides = preview.hides_me.then(|| {

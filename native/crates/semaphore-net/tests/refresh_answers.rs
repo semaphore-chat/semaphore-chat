@@ -184,8 +184,12 @@ async fn a_refusal_that_is_a_web_page_keeps_the_status_and_none_of_the_page() {
         (403, "UNKNOWN")
     );
     assert_eq!(error.message, "");
-    assert_eq!(
-        semaphore_core::wording::shown_failure(&error.to_string()),
-        None
-    );
+    let shown = semaphore_core::platform::CoreError::Server {
+        code: error.code.as_str().into_owned(),
+        status: error.status,
+        message: error.message,
+        retryable: error.retryable,
+        retry_after_ms: error.retry_after_ms,
+    };
+    assert_eq!(shown.shown(), None);
 }

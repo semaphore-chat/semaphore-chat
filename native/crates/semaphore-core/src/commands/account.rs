@@ -298,9 +298,7 @@ impl Core {
         self.same_session(epoch)?;
         match result {
             Ok(answer) => Ok(u32::try_from(answer.revoked_count.max(0)).unwrap_or(u32::MAX)),
-            Err(error) => Err(CoreError::Failed {
-                message: error.message,
-            }),
+            Err(error) => Err(crate::resync::failed(error)),
         }
     }
 

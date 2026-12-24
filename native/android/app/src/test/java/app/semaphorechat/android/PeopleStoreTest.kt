@@ -45,26 +45,26 @@ class PeopleStoreTest {
             searches += query
             limits += limit
             gate?.await()
-            if (searchFails) throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline")
+            if (searchFails) throw CoreException.Server("CLIENT_UNREACHABLE", 0u, "offline", false, null)
             return users.filter { it.username.contains(query, ignoreCase = true) || it.displayName?.contains(query, ignoreCase = true) == true }
         }
 
         override suspend fun createDm(userIds: List<String>): String {
             gate?.await()
-            if (createFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            if (createFails) throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
             created += userIds
             return createdId
         }
 
         override suspend fun addMembers(dmId: String, userIds: List<String>) {
             gate?.await()
-            if (createFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            if (createFails) throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
             added += dmId to userIds
         }
 
         override suspend fun leave(dmId: String) {
             gate?.await()
-            if (createFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            if (createFails) throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
             left += dmId
         }
     }

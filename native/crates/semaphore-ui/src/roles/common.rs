@@ -136,7 +136,7 @@ pub(super) fn server_error(error: Option<&ErrorView>) -> Option<Alert> {
         Alert::new(
             "roles-common-alert",
             Severity::Danger,
-            error.message.clone(),
+            error.line().to_owned(),
         )
     })
 }

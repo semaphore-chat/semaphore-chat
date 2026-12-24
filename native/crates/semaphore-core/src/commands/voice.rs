@@ -211,7 +211,7 @@ fn in_call(status: VoiceStatus) -> bool {
 
 fn failed(error: &CoreError) -> LocalShare {
     LocalShare::Failed {
-        message: error.to_string(),
+        message: error.line_or(crate::wording::SERVER_ERROR),
     }
 }
 
@@ -1167,7 +1167,7 @@ impl Core {
             } else {
                 VoiceEndReason::AccessLost
             };
-            state.voice_lost_because(Some(reason), Some(error.message.clone()));
+            state.voice_lost_because(Some(reason), Some(error.words().to_owned()));
             state.push_effect(Effect::EndCall(state.call));
         });
     }
