@@ -78,7 +78,7 @@ test.describe('community-left @keyboard', () => {
     await page.keyboard.press('Enter');
     const menu = page.getByRole('menu', { name: 'Account menu' });
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole('menuitem')).toHaveText(['Settings', 'Your profile', 'Sign out…']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Settings', 'Keyboard shortcuts', 'Your profile', 'Sign out…']);
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await expect(button).toBeFocused();
