@@ -8,85 +8,16 @@ use semaphore_core::commands::overwrites::VIEW;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelPreset, ColourChange,
     DetectedPreset, ErrorView, LockReason, NotAllowed, OverwriteRoleOption, OverwriteRow,
-    OverwriteTarget, PermissionGroup, PresetAccess, RoleBlock, RolePatch, RoleRow, RolesView,
+    OverwriteTarget, PERMISSION_GROUP_LABELS, PermissionGroup, PresetAccess, RoleBlock, RolePatch,
+    RoleRow, RolesView, permission,
 };
 use std::collections::BTreeSet;
 
 // ---- Labels. ----
 
-/// The web's `ACTION_LABELS` (`frontend/src/constants/rbacActions.ts`); `None` for an action this
-/// build doesn't know, which shows by its wire name.
+/// Core's label; `None` for an action this build doesn't know, which shows by its wire name.
 pub fn action_label(action: &str) -> Option<&'static str> {
-    Some(match action {
-        "CREATE_MESSAGE" => "Send messages",
-        "DELETE_MESSAGE" => "Delete messages",
-        "READ_MESSAGE" => "Read messages",
-        "CREATE_CHANNEL" => "Create channels",
-        "UPDATE_CHANNEL" => "Edit channels",
-        "DELETE_CHANNEL" => "Delete channels",
-        "READ_CHANNEL" => "View channels",
-        "JOIN_CHANNEL" => "Join channels",
-        "MANAGE_CHANNEL_PERMISSIONS" => "Manage channel permissions",
-        "MANAGE_WEBHOOKS" => "Manage webhooks",
-        "SPEAK" => "Speak in voice",
-        "VIDEO" => "Use video",
-        "SCREEN_SHARE" => "Share screen",
-        "CREATE_COMMUNITY" => "Create communities",
-        "UPDATE_COMMUNITY" => "Edit community",
-        "DELETE_COMMUNITY" => "Delete community",
-        "READ_COMMUNITY" => "View community",
-        "READ_ALL_COMMUNITIES" => "View all communities",
-        "CREATE_MEMBER" => "Add members",
-        "UPDATE_MEMBER" => "Edit members",
-        "DELETE_MEMBER" => "Remove members",
-        "READ_MEMBER" => "View members",
-        "CREATE_ROLE" => "Create roles",
-        "UPDATE_ROLE" => "Edit roles",
-        "DELETE_ROLE" => "Delete roles",
-        "READ_ROLE" => "View roles",
-        "UPDATE_USER" => "Edit users",
-        "DELETE_USER" => "Delete users",
-        "READ_USER" => "View users",
-        "CREATE_INVITE" => "Create invites",
-        "DELETE_INVITE" => "Delete invites",
-        "CREATE_INSTANCE_INVITE" => "Create instance invites",
-        "DELETE_INSTANCE_INVITE" => "Delete instance invites",
-        "READ_INSTANCE_INVITE" => "View invites",
-        "UPDATE_INSTANCE_INVITE" => "Update invites",
-        "CREATE_REACTION" => "Add reactions",
-        "DELETE_REACTION" => "Remove reactions",
-        "ATTACH_FILES" => "Attach files",
-        "CREATE_ATTACHMENT" => "Upload files",
-        "DELETE_ATTACHMENT" => "Delete files",
-        "MANAGE_EMOJIS" => "Manage custom emojis",
-        "CREATE_ALIAS_GROUP" => "Create mention groups",
-        "UPDATE_ALIAS_GROUP" => "Edit mention groups",
-        "DELETE_ALIAS_GROUP" => "Delete mention groups",
-        "READ_ALIAS_GROUP" => "View mention groups",
-        "CREATE_ALIAS_GROUP_MEMBER" => "Add to mention groups",
-        "DELETE_ALIAS_GROUP_MEMBER" => "Remove from mention groups",
-        "READ_ALIAS_GROUP_MEMBER" => "View mention group members",
-        "UPDATE_ALIAS_GROUP_MEMBER" => "Edit mention group members",
-        "BAN_USER" => "Ban users",
-        "UNBAN_USER" => "Unban users",
-        "KICK_USER" => "Kick users",
-        "TIMEOUT_USER" => "Timeout users",
-        "PIN_MESSAGE" => "Pin messages",
-        "UNPIN_MESSAGE" => "Unpin messages",
-        "DELETE_ANY_MESSAGE" => "Delete any message",
-        "VIEW_BAN_LIST" => "View ban list",
-        "VIEW_MODERATION_LOGS" => "View moderation logs",
-        "MUTE_PARTICIPANT" => "Mute voice participants",
-        "CAPTURE_REPLAY" => "Capture voice replays",
-        "READ_SOUNDBOARD_SOUND" => "View soundboard sounds",
-        "CREATE_SOUNDBOARD_SOUND" => "Add soundboard sounds",
-        "DELETE_SOUNDBOARD_SOUND" => "Delete soundboard sounds",
-        "READ_INSTANCE_SETTINGS" => "View instance settings",
-        "UPDATE_INSTANCE_SETTINGS" => "Edit instance settings",
-        "READ_INSTANCE_STATS" => "View instance stats",
-        "MANAGE_USER_STORAGE" => "Manage user storage",
-        _ => return None,
-    })
+    permission(action).map(|info| info.label)
 }
 
 /// An action's label, or its wire name.
@@ -94,21 +25,15 @@ pub fn label_of(action: &str) -> String {
     action_label(action).map_or_else(|| action.to_owned(), str::to_owned)
 }
 
-/// The web's `PERMISSION_GROUPS` keys, by core's group id.
+/// Core's heading for a group id.
 pub fn group_label(id: &str) -> String {
+    if let Some((_, label)) = PERMISSION_GROUP_LABELS
+        .iter()
+        .find(|(group, _)| *group == id)
+    {
+        return (*label).into();
+    }
     match id {
-        "messages" => "Messages".into(),
-        "channels" => "Channels".into(),
-        "voice" => "Voice".into(),
-        "community" => "Community".into(),
-        "members" => "Members".into(),
-        "roles" => "Roles".into(),
-        "users" => "Users".into(),
-        "invites" => "Invites".into(),
-        "content" => "Content".into(),
-        "alias_groups" => "Alias Groups".into(),
-        "moderation" => "Moderation".into(),
-        "soundboard" => "Soundboard".into(),
         OTHER_GROUP => "Other".into(),
         other => {
             let mut label = other.replace('_', " ");
@@ -841,23 +766,11 @@ pub fn channel_action_label(action: &str) -> String {
     }
 }
 
-/// What it lets someone do (the web's `ACTION_DESCRIPTIONS`, for the channel's actions).
+/// What it lets someone do, in the channel's words for viewing and core's otherwise.
 pub fn channel_action_description(action: &str) -> &'static str {
     match action {
         VIEW => "See the channel and everything in it.",
-        "CREATE_MESSAGE" => "Send messages in channels.",
-        "ATTACH_FILES" => "Attach files to messages.",
-        "CREATE_REACTION" => "Add reactions to messages.",
-        "PIN_MESSAGE" => "Pin messages in a channel.",
-        "UNPIN_MESSAGE" => "Unpin messages.",
-        "DELETE_ANY_MESSAGE" => "Delete anyone's messages.",
-        "JOIN_CHANNEL" => "Join voice channels.",
-        "SPEAK" => "Talk in voice channels.",
-        "VIDEO" => "Turn their camera on.",
-        "SCREEN_SHARE" => "Share their screen in a call.",
-        "MUTE_PARTICIPANT" => "Mute people in a voice call.",
-        "CAPTURE_REPLAY" => "Capture voice replays.",
-        _ => "",
+        other => permission(other).map_or("", |info| info.description),
     }
 }
 

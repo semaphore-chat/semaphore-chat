@@ -93,8 +93,6 @@ pub(super) fn catalog() -> Vec<PermissionGroup> {
                 "CREATE_REACTION",
                 "DELETE_REACTION",
                 "ATTACH_FILES",
-                "CREATE_ATTACHMENT",
-                "DELETE_ATTACHMENT",
                 "MANAGE_EMOJIS",
             ],
         ),
@@ -1090,6 +1088,17 @@ pub(super) fn all() -> Vec<Story> {
                 cx,
                 |panel, window, cx| {
                     panel.search_permissions("moder", window, cx);
+                },
+            )
+        }),
+        ("role-editor-files", |_, w, cx| {
+            editing(
+                roles_for(Viewer::Owner, base_roles()),
+                Some("r-hosts"),
+                w,
+                cx,
+                |panel, window, cx| {
+                    panel.search_permissions("file", window, cx);
                 },
             )
         }),
