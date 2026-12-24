@@ -830,31 +830,36 @@ class ComposerStore(
         val over = sends.composing(sending.size)
         scope.launch {
             var failure: UploadNotice? = null
-            try {
+            val nonce = try {
                 val mentions = draftMentions(text, picks, ::lookup)
                 // Core streams each copy from its path, and deletes it once it is attached or
                 // removed. A refused send leaves them, for the tray they come back to.
                 val drafts = withContext(Dispatchers.IO) { sending.map(::outgoingFile) }
                 if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
-                val nonce = core.sendMessageWithRow(conversation, MessageDraft(text, mentions, reply?.messageId, drafts))
-                rememberPictures(nonce, sending)
-                // Sent: the copies are core's now; anything read into the draft is done with.
-                discard(sending.filter { it.file == null })
-                // The send starts a slow-mode wait.
-                readAccess()
+                core.sendMessageWithRow(conversation, MessageDraft(text, mentions, reply?.messageId, drafts))
             } catch (cancelled: CancellationException) {
                 restore(raw, picks, sending, null, reply = reply)
                 throw cancelled
             } catch (unreadable: UnreadableFile) {
                 failure = unsentNotice(sending)
                 restore(raw, picks, sending, "Couldn't read \"${unreadable.name}\"", reply = reply)
+                return@launch
             } catch (error: Exception) {
                 failure = unsentNotice(sending)
                 // Not only CoreException: nothing that goes wrong here may end the process or the text.
                 // A refusal (core's "Messages can be at most ...") says why under the field.
                 restore(raw, picks, sending, coreErrorText(error), reply = reply)
+                return@launch
             } finally {
                 over(failure)
+            }
+            // Sent: nothing from here on may bring the draft back, or it could be sent twice.
+            runCatching {
+                rememberPictures(nonce, sending)
+                // The copies are core's now; anything read into the draft is done with.
+                discard(sending.filter { it.file == null })
+                // The send starts a slow-mode wait.
+                readAccess()
             }
         }
     }
@@ -877,6 +882,11 @@ class ComposerStore(
      * text to put back, so it must not vanish without a word.
      */
     fun sendGif(url: String) {
+        // Slow mode: as for text, nothing goes yet; the reply stays and the countdown shows.
+        if (slowmodeWait() != null) {
+            readAccess()
+            return
+        }
         val reply = synchronized(lock) {
             val current = mode
             if (current is ComposerMode.Editing) return
@@ -1072,6 +1082,10 @@ class ComposerStore(
             } catch (error: Exception) {
                 // Not only CoreException: a UniFFI internal failure mustn't end the process.
                 onEditFailed(coreErrorText(error))
+                // A deleted message has nothing left to edit: its words aren't offered back.
+                if ((error as? CoreException.Refused)?.code == "NOT_FOUND" || core.messageDeleted(editing.messageId)) {
+                    return@launch
+                }
                 val reopen = synchronized(lock) {
                     // Not while the reader can't post: the edit would be closed again at once.
                     val idle = access == ComposerAccess.Open && mode == ComposerMode.Normal &&
@@ -1159,6 +1173,9 @@ class ComposerStore(
      * reads again whether its partner is blocked.
      */
     fun refresh(blocks: Boolean = false) {
+        // Core is asked outside the lock.
+        val gone = synchronized(lock) { refused.keys.toList() }.filter(core::messageDeleted)
+        if (gone.isNotEmpty()) synchronized(lock) { if (refused.keys.removeAll(gone.toSet())) publish() }
         readAccess(blocks)
         val closing = synchronized(lock) {
             if (access == ComposerAccess.Open || mode == ComposerMode.Normal) return

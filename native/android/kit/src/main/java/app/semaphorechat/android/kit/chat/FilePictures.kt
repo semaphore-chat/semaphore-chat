@@ -7,13 +7,17 @@
 
 package app.semaphorechat.android.kit.chat
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.os.Build
 import android.util.LruCache
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,17 +59,48 @@ fun decodePreview(file: File): ImageLoad = try {
             decoder.setTargetSampleSize(sample)
         }
     } else {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PREVIEW_SIDE) sample *= 2
-        BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+        decodeBeforeP(file)
     }
     if (bitmap == null) ImageLoad.Failed else ImageLoad.Ready(bitmap.asImageBitmap())
 } catch (_: Exception) {
     ImageLoad.Failed
 } catch (_: OutOfMemoryError) {
     ImageLoad.Failed
+}
+
+/** Below Android 9 the decoder ignores a photo's EXIF orientation: it is applied here. */
+internal fun decodeBeforeP(file: File): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PREVIEW_SIDE) sample *= 2
+    val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+    val turn = orientationMatrix(file) ?: return bitmap
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, turn, true)
+}
+
+/** What the file's EXIF orientation asks for; null for upright, or a file without one. */
+@Suppress("ExifInterface")
+private fun orientationMatrix(file: File): Matrix? {
+    val orientation = try {
+        ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (_: IOException) {
+        return null
+    }
+    val (degrees, mirrored) = when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> 0f to true
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180f to false
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> 180f to true
+        ExifInterface.ORIENTATION_TRANSPOSE -> 90f to true
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90f to false
+        ExifInterface.ORIENTATION_TRANSVERSE -> 270f to true
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270f to false
+        else -> return null
+    }
+    return Matrix().apply {
+        setRotate(degrees)
+        if (mirrored) postScale(-1f, 1f)
+    }
 }
 
 val LocalFilePictures = staticCompositionLocalOf<FilePictures> { DecodedPictures }

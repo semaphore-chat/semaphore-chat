@@ -112,6 +112,7 @@ class ComposerModesFlowJvmTest {
         try {
             val core = host.core()
             var refuseEdits = false
+            var refuseCode = "MESSAGE_TOO_LONG"
             // While set, a save waits for it: the reader types on before the server answers.
             var holdEdits: CompletableDeferred<Unit>? = null
             val editCalls = AtomicInteger()
@@ -120,7 +121,7 @@ class ComposerModesFlowJvmTest {
                 override suspend fun editMessage(messageId: String, draft: MessageDraft, keepAttachmentIds: List<String>?) {
                     editCalls.incrementAndGet()
                     holdEdits?.await()
-                    if (refuseEdits) throw CoreException.Refused("MESSAGE_TOO_LONG", TOO_LONG)
+                    if (refuseEdits) throw CoreException.Refused(refuseCode, TOO_LONG)
                     core.editMessage(messageId, draft, keepAttachmentIds)
                 }
             }
@@ -348,6 +349,72 @@ class ComposerModesFlowJvmTest {
             refuseEdits = false
             composer.fieldShows(composer.draft)
             composer.onDraftChange(TextFieldValue(""))
+
+            // An offered edit goes with its message: not found on saving, or deleted since.
+            fun refuseOne(words: String) {
+                composer.fieldShows(composer.draft)
+                composer.onDraftChange(TextFieldValue(""))
+                assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
+                composer.onDraftChange(TextFieldValue(words, TextRange(words.length)))
+                now += SAVE_QUIET_MS
+                // Refused only once the composer is busy again, so the words are offered.
+                val answer = CompletableDeferred<Unit>()
+                holdEdits = answer
+                val calls = editCalls.get()
+                composer.sendAndDraw()
+                composer.onDraftChange(TextFieldValue("busy", TextRange(4)))
+                until("the save asked") { editCalls.get() == calls + 1 }
+                answer.complete(Unit)
+            }
+            val failures = editFailures.get()
+            refuseCode = "NOT_FOUND"
+            refuseEdits = true
+            refuseOne("for a message that is gone")
+            until("the failure said") { editFailures.get() == failures + 1 }
+            Thread.sleep(200)
+            assertNull("nothing offered", offered())
+            refuseCode = "MESSAGE_TOO_LONG"
+            refuseOne("words for a message")
+            until("offered before the delete") { offered() == "words for a message" }
+            holdEdits = null
+            runBlocking { core.deleteMessage(mine.id!!, null) }
+            composer.refresh()
+            assertNull("dropped with its message", offered())
+            refuseEdits = false
+
+            // After a send that went, a failure reading the wait doesn't bring the draft back.
+            var broken = false
+            var waiting: String? = null
+            val gifs = AtomicInteger()
+            val failing = object : SemaphoreCoreInterface by core {
+                override fun slowmodeWait(communityId: String, channelId: String): String? {
+                    if (broken) throw IllegalStateException("broken")
+                    return waiting
+                }
+                override suspend fun sendMessageWithRow(conversation: Conversation, draft: MessageDraft): String {
+                    if (draft.text.startsWith("https://")) gifs.incrementAndGet()
+                    val nonce = core.sendMessageWithRow(conversation, draft)
+                    broken = true
+                    return nonce
+                }
+            }
+            val other = ComposerStore(Conversation.Channel(channelId), communityId, channelId, failing, scope) { now }
+            other.onDraftChange(TextFieldValue("sent only once", TextRange(14)))
+            other.send()
+            until("sent") { chat.state.value.messages.any { words(it) == "sent only once" && it.state == MessageState.Sent } }
+            Thread.sleep(200)
+            assertEquals("", other.draft.text)
+
+            // A GIF waits out slow mode too: nothing goes, the reply and the countdown stay.
+            broken = false
+            waiting = "Slow mode: you can send again in 9 s"
+            other.reply(target.id!!, target.author, target.copyText)
+            other.sendGif("https://example.invalid/a.gif")
+            Thread.sleep(200)
+            assertEquals(0, gifs.get())
+            assertTrue(other.state.value.mode is ComposerMode.Replying)
+            assertEquals(waiting, other.state.value.slowmode)
+            other.close()
 
             // Near the server's limit (4000) the counter shows what is left; over it, Send is off.
             composer.onDraftChange(TextFieldValue("a".repeat(3599)))

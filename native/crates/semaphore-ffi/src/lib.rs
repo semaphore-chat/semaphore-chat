@@ -1225,6 +1225,11 @@ impl SemaphoreCore {
         self.sync(move |core| core.channels(community_id))
     }
 
+    /// Whether the message is known to be deleted or removed, not merely unloaded.
+    pub fn message_deleted(&self, message_id: String) -> bool {
+        self.sync(move |core| core.message_deleted(message_id))
+    }
+
     /// The slow-mode line while this person may not send in the channel yet.
     pub fn slowmode_wait(&self, community_id: String, channel_id: String) -> Option<String> {
         self.sync(move |core| core.slowmode_wait(&community_id, &channel_id))

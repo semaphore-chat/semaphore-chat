@@ -8,6 +8,7 @@
 package app.semaphorechat.android.kit.chat
 
 import android.graphics.Bitmap
+import android.media.ExifInterface
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,5 +35,19 @@ class FilePicturesRobolectricTest {
         assertEquals(ImageLoad.Failed, decodePreview(File(broken.path + ".gone")))
         picture.delete()
         broken.delete()
+    }
+
+    @Test
+    fun aPhotoIsTurnedBelowAndroid9() {
+        val photo = File.createTempFile("photo", ".jpg")
+        photo.outputStream().use { Bitmap.createBitmap(1600, 800, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        assertTrue("landscape as stored", decodeBeforeP(photo)!!.let { it.width > it.height })
+        ExifInterface(photo.path).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        val turned = decodeBeforeP(photo)!!
+        assertTrue("portrait: ${turned.width}x${turned.height}", turned.height > turned.width)
+        photo.delete()
     }
 }
