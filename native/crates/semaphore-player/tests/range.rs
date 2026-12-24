@@ -42,6 +42,7 @@ impl MemoryFile {
         let mut failures = self.failures.lock().unwrap();
         for _ in 0..times {
             failures.push_back(FetchError {
+                retry_after: None,
                 retryable,
                 message: "boom".into(),
             });
@@ -250,7 +251,7 @@ fn buffered_until(
 #[test]
 fn buffered_ranges_grow_as_blocks_arrive_and_shrink_on_eviction() {
     let rt = runtime();
-    let cache = Arc::new(BlockCache::new(100 * BLOCK, 5 * BLOCK));
+    let cache = Arc::new(BlockCache::new(100 * BLOCK, 4 * BLOCK));
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
     let report = semaphore_player::BufferedReport::new(Arc::new(move |event| {
@@ -268,21 +269,21 @@ fn buffered_ranges_grow_as_blocks_arrive_and_shrink_on_eviction() {
     .unwrap()
     .with_buffered(report);
 
-    // One byte: block 0 and four blocks of read-ahead.
+    // One byte: block 0 and three blocks of read-ahead.
     a.read_exact(&mut [0u8; 1]).unwrap();
-    let growing = buffered_until(&rx, |r| r == [0.0..0.5]);
+    let growing = buffered_until(&rx, |r| r == [0.0..0.4]);
     assert_eq!(growing[0], [], "reported once on open, before any block");
     for pair in growing.windows(2) {
         assert!(coverage(&pair[1]) >= coverage(&pair[0]), "{growing:?}");
         assert!(pair[1].windows(2).all(|w| w[0].end < w[1].start), "merged");
     }
     assert!(
-        growing.len() <= 6,
+        growing.len() <= 5,
         "at most one report per change: {growing:?}"
     );
-    assert_eq!(cache.ranges("first", 10 * BLOCK as u64), [0.0..0.5]);
+    assert_eq!(cache.ranges("first", 10 * BLOCK as u64), [0.0..0.4]);
 
-    // Another file's blocks push the first file's out of the 5-block cache.
+    // Another file's blocks push the first file's out of the 4-block cache.
     let second = MemoryFile::new(10 * BLOCK);
     let mut b = RangeSource::open(
         second,
@@ -589,4 +590,78 @@ fn a_refused_fetch_is_not_retried() {
         PlayerError::NoPartialDownloads
     );
     assert_eq!(file.calls_for(0), 1);
+}
+
+/// The server's short throttle: more than 20 requests in a second are answered 429, with the
+/// wait it asks for.
+struct Throttled {
+    file: Arc<MemoryFile>,
+    starts: Mutex<Vec<Instant>>,
+    refused: AtomicUsize,
+}
+
+impl RangeFetch for Throttled {
+    fn fetch(&self, start: u64, end: u64) -> FetchFuture {
+        let now = Instant::now();
+        let mut starts = self.starts.lock().unwrap();
+        starts.retain(|at| now - *at < Duration::from_secs(1));
+        if starts.len() >= 20 {
+            self.refused.fetch_add(1, Ordering::SeqCst);
+            return Box::pin(async {
+                Err(FetchError {
+                    retryable: true,
+                    message: "429".into(),
+                    retry_after: Some(Duration::from_secs(1)),
+                })
+            });
+        }
+        starts.push(now);
+        self.file.fetch(start, end)
+    }
+}
+
+#[test]
+fn a_fast_read_stays_under_the_servers_rate_limit() {
+    let rt = runtime();
+    let file = MemoryFile::new(30 * BLOCK);
+    let server = Arc::new(Throttled {
+        file: file.clone(),
+        starts: Mutex::new(Vec::new()),
+        refused: AtomicUsize::new(0),
+    });
+    let mut source = RangeSource::open(
+        server.clone(),
+        "throttled",
+        Some(file.bytes.len() as u64),
+        Arc::new(BlockCache::default()),
+        rt.handle().clone(),
+        Cancel::default(),
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    source.read_to_end(&mut out).unwrap();
+    assert!(out == file.bytes);
+    assert_eq!(server.refused.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_refusals_retry_after_is_waited_for() {
+    let rt = runtime();
+    let file = MemoryFile::new(BLOCK);
+    file.failures.lock().unwrap().push_back(FetchError {
+        retryable: true,
+        message: "429".into(),
+        retry_after: Some(Duration::from_millis(900)),
+    });
+    let mut source = source(
+        &file,
+        &Arc::new(BlockCache::default()),
+        &rt,
+        Cancel::default(),
+    );
+    let started = Instant::now();
+    let mut byte = [0u8; 1];
+    source.read_exact(&mut byte).unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(900));
+    assert_eq!(file.calls_for(0), 2);
 }

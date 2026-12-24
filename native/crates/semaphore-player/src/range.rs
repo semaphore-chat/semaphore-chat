@@ -1,10 +1,12 @@
 //! Attachment bytes over HTTP range requests, for a player's decode thread.
 //!
-//! - **Blocks.** The file is read in 1 MiB blocks (`GET /api/file/{id}` with `Range`, bearer
+//! - **Blocks.** The file is read in 2 MiB blocks (`GET /api/file/{id}` with `Range`, bearer
 //!   token; `semaphore-net` refreshes a refused token once). Reading a block also asks for the
 //!   next [`READ_AHEAD`] in the background, on the app's tokio runtime.
+//! - **Rate.** All players together start at most [`PACE`] requests, under the server's limits,
+//!   so a seek's burst waits here instead of being refused there.
 //! - **Retries.** A retryable failure (network, 5xx, 429) is retried 3 times with backoff
-//!   (250, 500, 1000 ms); anything else fails the read at once, and the player reports a
+//!   (250, 500, 1000 ms, or the server's `Retry-After` when that is longer); anything else fails the read at once, and the player reports a
 //!   network error. A block that used up its retries has failed the read that was waiting for it:
 //!   that read fails without fetching it again, and a later read is a fresh attempt at it.
 //! - **Memory only.** Blocks live in a [`BlockCache`]: at most 16 MiB per player and 32 MiB in
@@ -18,7 +20,7 @@ use crate::engine::{Cancel, Opened, Opener};
 use semaphore_core::backend::client_codes;
 use semaphore_core::player::{PlaybackSource, PlayerError};
 use semaphore_net::HttpBackend;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
@@ -28,12 +30,24 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
-pub const BLOCK: usize = 1 << 20;
+pub const BLOCK: usize = 2 << 20;
 pub const PER_PLAYER: usize = 16 << 20;
 pub const TOTAL: usize = 32 << 20;
-pub const READ_AHEAD: u64 = 4;
+pub const READ_AHEAD: u64 = 3;
 pub const RETRIES: u32 = 3;
+/// At most so many range requests start within each window, over all players. The server allows
+/// 20 a second, 100 in 10 s and 500 a minute, which the app's other requests share.
+pub const PACE: [(Duration, usize); 3] = [
+    (Duration::from_secs(1), 12),
+    (Duration::from_secs(10), 60),
+    (Duration::from_secs(60), 400),
+];
+/// The longest a `Retry-After` is waited for.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+// A read and its read-ahead never evict each other.
+const _: () = assert!((READ_AHEAD as usize + 1) * BLOCK <= PER_PLAYER / 2);
 /// The [`FetchError::message`] of a server that ignores `Range` for a file too large to take
 /// whole: the player fails with [`PlayerError::NoPartialDownloads`].
 pub const NO_PARTIAL: &str = "the server doesn't support partial downloads";
@@ -45,6 +59,8 @@ const CANCEL_CHECK: Duration = Duration::from_millis(50);
 pub struct FetchError {
     pub retryable: bool,
     pub message: String,
+    /// How long the server said to wait before asking again.
+    pub retry_after: Option<Duration>,
 }
 
 /// One range's bytes and, when the server said, the whole file's size.
@@ -108,6 +124,7 @@ impl RangeFetch for HttpFile {
                     Err(FetchError {
                         retryable: false,
                         message: NO_PARTIAL.into(),
+                        retry_after: None,
                     })
                 }
                 Err(error) => Err(FetchError {
@@ -116,6 +133,7 @@ impl RangeFetch for HttpFile {
                         || error.status == 429
                         || error.status >= 500,
                     message: format!("{} {}", error.status, error.message),
+                    retry_after: error.retry_after_ms.map(Duration::from_millis),
                 }),
             }
         })
@@ -150,11 +168,45 @@ struct CacheInner {
     tick: u64,
 }
 
+/// When the latest requests started, to keep within [`PACE`].
+#[derive(Default)]
+struct Pacer(Mutex<VecDeque<Instant>>);
+
+impl Pacer {
+    /// How long until one more may start at `now`; taken (counted) when zero.
+    fn take(&self, now: Instant) -> Option<Duration> {
+        let mut starts = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let longest = PACE[PACE.len() - 1].0;
+        while starts.front().is_some_and(|at| now - *at >= longest) {
+            starts.pop_front();
+        }
+        let wait = PACE
+            .iter()
+            .filter_map(|&(window, most)| {
+                let free = starts[starts.len().checked_sub(most)?] + window;
+                (free > now).then(|| free - now)
+            })
+            .max();
+        if wait.is_none() {
+            starts.push_back(now);
+        }
+        wait
+    }
+
+    async fn turn(&self) {
+        while let Some(wait) = self.take(Instant::now()) {
+            tokio::time::sleep(wait).await;
+        }
+    }
+}
+
 /// Blocks of attachments being played, in memory, shared by every player.
 pub struct BlockCache {
     per_owner: usize,
     total: usize,
     inner: Mutex<CacheInner>,
+    /// Every player's requests are paced together: the cache is what they share.
+    pacer: Pacer,
 }
 
 impl Default for BlockCache {
@@ -169,6 +221,7 @@ impl BlockCache {
             per_owner,
             total,
             inner: Mutex::new(CacheInner::default()),
+            pacer: Pacer::default(),
         }
     }
 
@@ -432,11 +485,12 @@ impl RangeSource {
     fn learn_size(&mut self) -> io::Result<u64> {
         let fetch = self.fetch.clone();
         let cancel = self.cancel.clone();
+        let cache = self.cache.clone();
         let fetched = self
             .runtime
-            .block_on(
-                async move { fetch_with_retries(&*fetch, 0, BLOCK as u64 - 1, &cancel).await },
-            )
+            .block_on(async move {
+                fetch_with_retries(&*fetch, &cache.pacer, 0, BLOCK as u64 - 1, &cancel).await
+            })
             .map_err(|e| io::Error::other(e.message))?;
         let size = fetched
             .size
@@ -476,7 +530,7 @@ impl RangeSource {
         let report = self.report.clone();
         self.tasks.retain(|task| !task.is_finished());
         self.tasks.push(self.runtime.spawn(async move {
-            let result = fetch_with_retries(&*fetch, start, end, &cancel).await;
+            let result = fetch_with_retries(&*fetch, &cache.pacer, start, end, &cancel).await;
             // Cached before it stops being pending, so a reader never asks for it twice.
             match result {
                 Ok(fetched) => {
@@ -527,16 +581,19 @@ impl RangeSource {
 
 async fn fetch_with_retries(
     fetch: &dyn RangeFetch,
+    pacer: &Pacer,
     start: u64,
     end: u64,
     cancel: &Cancel,
 ) -> Result<Fetched, FetchError> {
     let mut attempt = 0;
     loop {
+        pacer.turn().await;
         if cancel.is_cancelled() {
             return Err(FetchError {
                 retryable: false,
                 message: "cancelled".into(),
+                retry_after: None,
             });
         }
         let result = fetch
@@ -547,7 +604,9 @@ async fn fetch_with_retries(
             Ok(fetched) => return Ok(fetched),
             Err(error) if error.retryable && attempt < RETRIES => {
                 // A bounded retry's backoff, not a wait for something to happen.
-                tokio::time::sleep(BACKOFF * 2u32.pow(attempt)).await;
+                let asked = error.retry_after.unwrap_or_default();
+                let backoff = BACKOFF * 2u32.pow(attempt);
+                tokio::time::sleep(asked.min(MAX_RETRY_AFTER).max(backoff)).await;
                 attempt += 1;
             }
             Err(error) => return Err(error),
@@ -568,6 +627,7 @@ fn whole(mut fetched: Fetched, start: u64, end: u64) -> Result<Fetched, FetchErr
         return Err(FetchError {
             retryable: true,
             message: format!("a short range: {got} of {wanted} bytes from {start}"),
+            retry_after: None,
         });
     }
     fetched
@@ -668,4 +728,39 @@ pub fn http_opener(backend: HttpBackend, cache: Arc<BlockCache>, runtime: Handle
             })
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_wait_for_the_window_to_move() {
+        let pacer = Pacer::default();
+        let start = Instant::now();
+        for _ in 0..12 {
+            assert_eq!(pacer.take(start), None);
+        }
+        assert_eq!(pacer.take(start), Some(Duration::from_secs(1)));
+        let later = start + Duration::from_millis(400);
+        assert_eq!(pacer.take(later), Some(Duration::from_millis(600)));
+        assert_eq!(pacer.take(start + Duration::from_secs(1)), None);
+    }
+
+    #[test]
+    fn the_longer_windows_hold_too() {
+        let pacer = Pacer::default();
+        let start = Instant::now();
+        // As fast as the one-second window allows: the ten-second one fills.
+        let mut at = start;
+        let mut taken = 0;
+        while taken < 60 {
+            match pacer.take(at) {
+                None => taken += 1,
+                Some(wait) => at += wait,
+            }
+        }
+        assert_eq!(at - start, Duration::from_secs(4));
+        assert_eq!(pacer.take(at), Some(Duration::from_secs(6)));
+    }
 }
