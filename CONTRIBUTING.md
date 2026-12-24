@@ -2,6 +2,8 @@
 
 Thanks for your interest in contributing!
 
+**The project doesn't generally take outside code right now: please open an issue first.**
+
 ## Getting Started
 
 Full development setup, testing, and code pattern guides are on the docs site:
@@ -39,4 +41,4 @@ All development is done inside Docker containers — never run `pnpm`/`npm`/`nod
 
 ## Legal
 
-_By contributing to Semaphore Chat, you agree that your contribution may be included in both open-source (AGPLv3) and commercial distributions of Semaphore Chat._
+_By contributing to Semaphore Chat, you agree that your contribution is licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only)._

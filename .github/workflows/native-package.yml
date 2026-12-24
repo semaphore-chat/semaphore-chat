@@ -167,7 +167,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           Copy-Item target/dist/semaphore-app.exe "$out/"
           Copy-Item ../LICENSE.md "$out/"
-          Copy-Item ../LICENSE_COM.md "$out/"
           # The exe is linked with the static CRT and libwebrtc is static: there are no
           # non-system DLLs to ship. Print the dependencies so that stays visible in the log.
           $dumpbin = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue |
@@ -231,7 +230,7 @@ jobs:
           "@ | Set-Content -Encoding utf8 "$out/README.txt"
           $zip = "$out/semaphore-chat-native-$version-windows-x86_64.zip"
           Remove-Item $zip -ErrorAction SilentlyContinue
-          Compress-Archive -Path "$out/semaphore-app.exe", "$out/LICENSE.md", "$out/LICENSE_COM.md", `
+          Compress-Archive -Path "$out/semaphore-app.exe", "$out/LICENSE.md", `
             "$out/THIRD-PARTY-LICENCES.txt", "$out/README.txt" -DestinationPath $zip
           Get-Item $zip | Format-List Name, Length
       - name: Check NSIS is available

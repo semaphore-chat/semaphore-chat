@@ -1,8 +1,7 @@
 # cargo-deny policy for everything we ship. scripts/test-policy.sh proves it rejects GPL.
 #
 # Licenses are an allow list, so GPL, LGPL and AGPL of any version fail unless named.
-# Semaphore is AGPL plus a commercial license: a GPL dependency would block the commercial
-# edition. Our own crates are the only AGPL allowed, each named below.
+# Our own crates (AGPL-3.0-only) are the only AGPL allowed, each named below.
 
 [graph]
 targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]

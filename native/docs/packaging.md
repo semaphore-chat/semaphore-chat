@@ -90,7 +90,6 @@ All three carry the same tree:
 /usr/share/icons/hicolor/{16x16,24x24,32x32,48x48,64x64,128x128,256x256,512x512}/apps/app.semaphorechat.semaphore.png
 /usr/share/metainfo/app.semaphorechat.semaphore.metainfo.xml
 /usr/share/doc/semaphore-chat-native/LICENSE.md
-/usr/share/doc/semaphore-chat-native/LICENSE_COM.md
 /usr/share/doc/semaphore-chat-native/copyright
 /usr/share/doc/semaphore-chat-native/THIRD-PARTY-LICENCES.txt
 ```
