@@ -1,0 +1,146 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.ConnectScreen
+import app.semaphorechat.android.screens.SignInScreen
+import app.semaphorechat.android.screens.RegisterScreen
+import app.semaphorechat.android.screens.ForgotPasswordScreen
+import app.semaphorechat.android.screens.ResetPasswordScreen
+import app.semaphorechat.android.screens.StartScreen
+
+@Composable
+internal fun StartRoute(model: AppModel) {
+    val start by model.start.collectOnMain()
+    StartScreen(start, onRetry = model::retryRestore, onOtherServer = model::useAnotherServer)
+}
+
+@Composable
+internal fun ConnectRoute(model: AppModel, openWeb: (String) -> Unit) {
+    val state by model.connect.collectOnMain()
+    ConnectScreen(
+        state,
+        onSchemeChange = model::onSchemeChange,
+        onUrlChange = model::onUrlChange,
+        onConnect = model::connect,
+        onContinue = model::continueInsecure,
+        onOpenWeb = openWeb,
+    )
+}
+
+@Composable
+internal fun SignInRoute(model: AppModel) {
+    val context = LocalContext.current
+    val ui = rememberCoroutineScope()
+    val state by model.signIn.collectOnMain()
+    val browser by model.auth.browser.collectOnMain()
+    state?.let {
+        SignInScreen(
+            it,
+            onUsernameChange = model::onUsernameChange,
+            onPasswordChange = model::onPasswordChange,
+            onSignIn = model::signIn,
+            onChangeServer = model::changeServer,
+            onForgot = model::openForgot,
+            onRegister = model::openRegister,
+            browser = browser,
+            onBrowser = {
+                model.auth.startBrowserSignIn { page ->
+                    // Core answers on a worker: the tab starts on the main thread, from
+                    // the activity showing now. The page carries the attempt's state:
+                    // opened, never logged.
+                    ui.launch(UiDispatcher) {
+                        val opener = SemaphoreHost.browserOpenerForTest
+                        val opened = if (opener != null) {
+                            opener(page)
+                            true
+                        } else {
+                            openSignInTab(context.findActivity() ?: context, page)
+                        }
+                        if (!opened) model.auth.browserTabFailed()
+                    }
+                }
+            },
+            onCancelBrowser = model.auth::cancelBrowserSignIn,
+        )
+    }
+}
+
+@Composable
+internal fun RegisterRoute(model: AppModel) {
+    val state by model.auth.register.collectOnMain()
+    state?.let {
+        RegisterScreen(
+            it,
+            onUsernameChange = model.auth::onUsernameChange,
+            onEmailChange = model.auth::onEmailChange,
+            onPasswordChange = model.auth::onRegisterPasswordChange,
+            onInviteCodeChange = model.auth::onInviteCodeChange,
+            onSubmit = model.auth::submitRegister,
+            onBack = model::backToSignIn,
+        )
+    }
+}
+
+@Composable
+internal fun ForgotPasswordRoute(model: AppModel) {
+    val state by model.auth.forgot.collectOnMain()
+    state?.let {
+        ForgotPasswordScreen(
+            it,
+            onEmailChange = model.auth::onForgotEmailChange,
+            onSend = model.auth::sendReset,
+            onHaveLink = model.auth::haveLink,
+            onResetLinkChange = model.auth::onResetLinkChange,
+            onOpenLink = model.auth::openResetLink,
+            onBack = model::backToSignIn,
+        )
+    }
+}
+
+@Composable
+internal fun ResetPasswordRoute(model: AppModel) {
+    val state by model.auth.reset.collectOnMain()
+    state?.let {
+        ResetPasswordScreen(
+            it,
+            onPasswordChange = model.auth::onResetPasswordChange,
+            onConfirmChange = model.auth::onResetConfirmChange,
+            onSubmit = model.auth::submitReset,
+            onRequestNew = model.auth::requestNewLink,
+            onSignIn = model::backToSignIn,
+        )
+    }
+}
+
+/**
+ * Sign in with browser's page in a Custom Tab, pinned to the browser that serves Custom Tabs (the
+ * default one when it does), so the server's sign-in page and its `intent:` hand-back run in that
+ * browser and not in whatever else claims the URL. With no Custom Tabs browser, a plain `VIEW`.
+ * Whether it opened: any failure to start it (no browser at all, a refused start) is false.
+ */
+private fun openSignInTab(context: Context, url: String): Boolean = try {
+    val tab = androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build()
+    androidx.browser.customtabs.CustomTabsClient.getPackageName(context, null)?.let(tab.intent::setPackage)
+    if (context.findActivity() == null) tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    tab.launchUrl(context, Uri.parse(url))
+    true
+} catch (_: Exception) {
+    false
+}
