@@ -12,7 +12,7 @@ export interface ShellBannersModel {
   /** A direct-message call ringing. */
   incomingCall: { callerName: string; groupName: string; onJoin(): void; onDecline(): void } | null;
   connection: ConnectionProblem | null;
-  /** A desktop app signed in to the account. */
+  /** The account was signed in to on another device. */
   signIn: { message: string; onDismiss(): void } | null;
   /** A new web version is waiting (the service worker); never during a call. */
   webUpdate: { onReload(): void; held?: boolean } | null;

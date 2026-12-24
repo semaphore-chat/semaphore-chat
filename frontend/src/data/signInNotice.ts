@@ -1,12 +1,12 @@
 /**
- * "A desktop app just signed in to your account": a banner that stays until dismissed. Headless.
+ * "Your account was signed in to on another device": a banner that stays until dismissed. Headless.
  *
  * useDesktopSignInNotice (AppShell) hears the server event once and raises it.
  */
 import { useSyncExternalStore } from 'react';
 
 export const DESKTOP_SIGN_IN_MESSAGE =
-  "A desktop app just signed in to your account. If this wasn't you, change your password.";
+  "Your account was signed in to on another device. If this wasn't you, change your password.";
 
 let pending = false;
 const listeners = new Set<() => void>();
