@@ -14,26 +14,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FakeControlTest {
-    /** A server that accepts, then writes [answer] and closes, or with no answer says nothing. */
-    private fun withServer(answer: String?, test: (server: String, accepted: List<Socket>) -> Unit) {
+    /**
+     * A server that reads each request, then writes [answer] and closes, or with no answer (always,
+     * or for the first [silent] requests) says nothing.
+     */
+    private fun withServer(
+        answer: String?,
+        silent: Int = 0,
+        test: (server: String, requests: List<String>) -> Unit,
+    ) {
         val listener = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         val accepted = CopyOnWriteArrayList<Socket>()
+        val requests = CopyOnWriteArrayList<String>()
         val acceptor = thread {
             while (true) {
                 val socket = runCatching { listener.accept() }.getOrNull() ?: break
                 accepted += socket
-                if (answer != null) {
-                    // The whole request first: closing with unread bytes resets the connection.
-                    val input = socket.getInputStream()
-                    var seen = ""
-                    while (!seen.endsWith("\r\n\r\n{}")) seen += input.read().toChar()
+                // The whole request first: closing with unread bytes resets the connection.
+                val input = socket.getInputStream()
+                var seen = ""
+                while (!seen.endsWith("\r\n\r\n{}")) seen += input.read().toChar()
+                requests += seen
+                if (answer != null && requests.size > silent) {
                     socket.getOutputStream().write(answer.toByteArray())
                     socket.close()
                 }
             }
         }
         try {
-            test("http://127.0.0.1:${listener.localPort}", accepted)
+            test("http://127.0.0.1:${listener.localPort}", requests)
         } finally {
             listener.close()
             acceptor.join(5_000)
@@ -41,43 +50,49 @@ class FakeControlTest {
         }
     }
 
-    /** The accept loop can lag the client's connect. */
-    private fun assertAccepted(count: Int, accepted: List<Socket>) {
+    /** The accept loop can lag the client. */
+    private fun assertRequests(count: Int, requests: List<String>) {
         val deadline = System.nanoTime() + 5_000_000_000
-        while (accepted.size < count && System.nanoTime() < deadline) Thread.yield()
-        assertEquals(count, accepted.size)
+        while (requests.size < count && System.nanoTime() < deadline) Thread.yield()
+        assertEquals(count, requests.size)
     }
 
-    private fun stall(server: String, name: String, logged: MutableList<String> = mutableListOf()): String =
-        assertThrows(IOException::class.java) {
-            fakeControl(server, name, "{}", readTimeoutMs = 300, log = logged::add)
+    private fun ids(requests: List<String>): Set<String> =
+        requests.map { request -> request.lines().single { it.startsWith("X-Control-Id: ") } }.toSet()
+
+    @Test(timeout = 10_000)
+    fun aControlWhoseAnswerIsLostIsSentAgainWithTheSameId() =
+        withServer("HTTP/1.1 200 OK\r\n\r\n{\"a\":1}", silent = 2) { server, requests ->
+            val logged = mutableListOf<String>()
+            fun send() = fakeControl(server, "friend_request", "{}", readTimeoutMs = 300, log = logged::add)
+            assertEquals("{\"a\":1}", send())
+            assertRequests(3, requests)
+            assertEquals(1, ids(requests).size)
+            assertEquals(2, logged.size)
+            logged.forEachIndexed { at, line ->
+                val start = "SemaphoreFakeControl: friend_request: no answer to try ${at + 1} of 4, sending it again"
+                assertTrue(line, line.startsWith(start))
+            }
+
+            send()
+            assertEquals("another call has its own id", 2, ids(requests).size)
+        }
+
+    @Test(timeout = 10_000)
+    fun aControlThatIsNeverAnsweredFailsAfterFourTries() = withServer(null) { server, requests ->
+        val logged = mutableListOf<String>()
+        val message = assertThrows(IOException::class.java) {
+            fakeControl(server, "friend_request", "{}", readTimeoutMs = 300, log = logged::add)
         }.message.orEmpty()
-
-    @Test(timeout = 10_000)
-    fun aStalledControlFailsAtTheReadTimeoutAndIsNotSentAgain() = withServer(null) { server, accepted ->
-        val logged = mutableListOf<String>()
-        val message = stall(server, "friend_request", logged)
-        assertEquals(emptyList<String>(), logged)
         assertTrue(message, message.startsWith("fake server control friend_request"))
-        assertTrue(message, Regex("waited \\d+ ms, attempts: 1;").containsMatchIn(message))
-        assertAccepted(1, accepted)
+        assertTrue(message, Regex("waited \\d+ ms, attempts: 4, id ").containsMatchIn(message))
+        assertEquals(3, logged.size)
+        assertRequests(4, requests)
     }
 
     @Test(timeout = 10_000)
-    fun aStalledRepeatableControlIsSentTwice() = withServer(null) { server, accepted ->
-        val logged = mutableListOf<String>()
-        val message = stall(server, "requests", logged)
-        assertTrue(message, message.contains("attempts: 2;"))
-        assertTrue(
-            logged.toString(),
-            logged.single().startsWith("SemaphoreFakeControl: requests: no answer, sending it again"),
-        )
-        assertAccepted(2, accepted)
-    }
-
-    @Test(timeout = 10_000)
-    fun aConnectionThatDoesNotOpenIsTriedAgainForAnyControl() =
-        withServer("HTTP/1.1 200 OK\r\n\r\n{}") { server, accepted ->
+    fun aConnectionThatDoesNotOpenIsTriedThreeTimes() =
+        withServer("HTTP/1.1 200 OK\r\n\r\n{}") { server, requests ->
             var opened = 0
             val logged = mutableListOf<String>()
             val timeouts = mutableSetOf<Int>()
@@ -88,7 +103,7 @@ class FakeControlTest {
             }
             assertEquals("{}", send(failures = 2))
             assertEquals(3, opened)
-            assertAccepted(1, accepted)
+            assertRequests(1, requests)
             assertEquals(setOf(10_000), timeouts)
             assertEquals(
                 (1..2).map {
