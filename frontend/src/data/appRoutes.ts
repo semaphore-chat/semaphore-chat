@@ -39,7 +39,6 @@ export const APP_ROUTE_PATHS: readonly string[] = [
   '/admin/settings',
   '/admin/debug',
   '/debug/notifications',
-  '/debug/design',
   '/profile',
   '/profile/edit',
   '/profile/:userId',

@@ -1,7 +1,7 @@
 /**
  * Where the user's (and a community's) settings' Back leaves to: the Lounge path shown before settings were opened. Eager and tiny, and kept
- * out of the Lounge's modules on purpose: sign-out (`sessionState`) clears it, and a page with the new design off must
- * not load any Lounge module (`e2e/shell-switch.spec.ts`).
+ * out of the Lounge's modules on purpose: sign-out (`sessionState`) clears it, and the first load must
+ * not pull any Lounge module in (`scripts/check-bundle-budget.mjs`).
  */
 import { previousPathname } from './routeMemory';
 import { USER_SETTINGS_PATH } from './loungeRoutes';

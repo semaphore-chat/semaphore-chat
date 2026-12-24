@@ -83,7 +83,6 @@ function hangingLogout(opts: { signal?: AbortSignal }) {
 }
 
 import { useLogout } from '../../hooks/useLogout';
-import { STORAGE_KEY } from '../../theme/constants';
 import { showDesktopSignInNotice, useDesktopSignInBanner } from '../../data/signInNotice';
 
 function renderUseLogout(queryClient = createTestQueryClient()) {
@@ -356,18 +355,13 @@ describe('useLogout', () => {
     expect(sessionStorage.getItem('semaphore-design-preview')).toBeNull();
   });
 
-  it("forgets this browser's copy of the new design setting and a sign-in notice still showing (M4)", async () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: false, newDesignVersion: 2 }));
+  it('forgets a sign-in notice still showing', async () => {
     showDesktopSignInNotice();
     const notice = renderHook(() => useDesktopSignInBanner());
-    const queryClient = createTestQueryClient();
-    const { result } = renderUseLogout(queryClient);
-    queryClient.setQueryData([{ _id: 'appearanceSettingsControllerGetSettings' }], { newDesign: true });
+    const { result } = renderUseLogout();
     await act(async () => {
       await result.current.handleLogout();
     });
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2, newDesignKnown: false });
-    expect(queryClient.getQueryData([{ _id: 'appearanceSettingsControllerGetSettings' }])).toBeUndefined();
     expect(notice.result.current).toBeNull();
   });
 

@@ -136,9 +136,9 @@ React contexts provide cross-cutting state:
 
 **Profile**: `useCurrentUser`, `useProfileForm`, `useCommunityForm`
 
-### The two designs
+### The shell
 
-The web app's new design (`shell/lounge/`, built on `src/kit`) is the default. **Settings > Appearance > New design** turns it off, synced to the account; the old design will be removed in the next release. The desktop (Electron) app always shows the old design. `shell/useShellChoice.ts` makes the choice, and `shell/preloadLoungeRoot.ts` starts fetching the new shell's chunk before React renders.
+The web and desktop apps show the new design (`shell/lounge/`, built on `src/kit`). `shell/useShellChoice.ts` picks the screen for the route; the debug pages are the only signed-in routes shown without the shell around them. `main.tsx` starts fetching the shell's chunk before React renders. The old screens are still in the tree until they are deleted, but nothing in the app reaches them.
 
 ### The shared data layer (`src/data/`)
 

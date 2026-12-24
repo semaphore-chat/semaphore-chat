@@ -5,11 +5,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act } from '@testing-library/react';
 import { createTestQueryClient } from '../test-utils';
-import { STORAGE_KEY } from '../../theme/constants';
-import { readDesignPreview, setDesignPreview } from '../../shell/designPreview';
+import { FIXTURES_KEY } from '../../shell/fixtureAccess';
 import { takeFirstAnnouncement } from '../../shell/bannerMemory';
 import { readDesktopSignInNotice, showDesktopSignInNotice } from '../../data/signInNotice';
-import { onForgetNewDesignSetting } from '../../contexts/newDesignCache';
 
 const calls = vi.hoisted(() => [] as string[]);
 
@@ -47,8 +45,6 @@ vi.mock('../../utils/clearSessionCaches', async (importOriginal) => {
 
 import { endLocalSession } from '../../utils/endLocalSession';
 
-const APPEARANCE_KEY = [{ _id: 'appearanceSettingsControllerGetSettings' }];
-
 describe('endLocalSession: the new design session state', () => {
   beforeEach(() => {
     calls.length = 0;
@@ -56,23 +52,14 @@ describe('endLocalSession: the new design session state', () => {
     sessionStorage.clear();
   });
 
-  it('forgets the setting (storage, cached query, provider value), the preview, the sign-in notice and the banners heard', () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: false, newDesignVersion: 2 }));
-    setDesignPreview('lounge');
+  it('forgets the sign-in notice, the banners heard and the fixtures asked for', () => {
+    sessionStorage.setItem(FIXTURES_KEY, 'lounge');
     act(() => showDesktopSignInNotice());
     takeFirstAnnouncement('banner:heard');
-    const providerForgot = vi.fn();
-    const unregister = onForgetNewDesignSetting(providerForgot);
-    const queryClient = createTestQueryClient();
-    queryClient.setQueryData(APPEARANCE_KEY, { newDesign: true });
 
-    act(() => endLocalSession(queryClient));
-    unregister();
+    act(() => endLocalSession(createTestQueryClient()));
 
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2, newDesignKnown: false });
-    expect(queryClient.getQueryData(APPEARANCE_KEY)).toBeUndefined();
-    expect(providerForgot).toHaveBeenCalledTimes(1);
-    expect(readDesignPreview()).toBeNull();
+    expect(sessionStorage.getItem(FIXTURES_KEY)).toBeNull();
     expect(readDesktopSignInNotice()).toBe(false);
     expect(takeFirstAnnouncement('banner:heard')).toBe(true);
   });

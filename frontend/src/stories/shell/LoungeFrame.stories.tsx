@@ -45,7 +45,6 @@ const placeholderScreen = (phonePane: 'left' | 'centre'): ThreeIslandsScreen => 
 
 const placeholderRoute = (phonePane: 'left' | 'centre'): LoungeRoute => ({
   path: '/community/:communityId',
-  widths: ['phone', 'compact', 'wide'],
   load: async () => ({ default: placeholderScreen(phonePane) }),
 });
 
@@ -70,14 +69,14 @@ function Frame({ mode, choice, placeholders }: { mode: ModeName; choice: LoungeC
 const bare = (mode: ModeName) =>
   defineComponent(
     bigCommunityScenario,
-    () => <Frame mode={mode} placeholders={false} choice={{ kind: 'lounge', route: LOUNGE_ROUTES[0], params: {} }} />,
+    () => <Frame mode={mode} placeholders={false} choice={{ route: LOUNGE_ROUTES[0], params: {} }} />,
     { maxWidth: false, extraHandlers: loungeCommunityHandlers },
   );
 
 const threeIslands = (mode: ModeName, route: LoungeRoute) =>
   defineComponent(
     bigCommunityScenario,
-    () => <Frame mode={mode} placeholders choice={{ kind: 'lounge', route, params: { communityId: LOUNGE_COMMUNITY_ID } }} />,
+    () => <Frame mode={mode} placeholders choice={{ route, params: { communityId: LOUNGE_COMMUNITY_ID } }} />,
     { maxWidth: false, extraHandlers: loungeCommunityHandlers },
   );
 
@@ -117,7 +116,7 @@ const threeIslandsInCall = (mode: ModeName, route: LoungeRoute) =>
     () => (
       <RoomContext.Provider value={{ room: inCallRoom, setRoom: () => {}, getRoom: () => inCallRoom }}>
         <SpeakingProvider>
-          <Frame mode={mode} placeholders choice={{ kind: 'lounge', route, params: { communityId: LOUNGE_COMMUNITY_ID } }} />
+          <Frame mode={mode} placeholders choice={{ route, params: { communityId: LOUNGE_COMMUNITY_ID } }} />
         </SpeakingProvider>
       </RoomContext.Provider>
     ),
@@ -154,7 +153,7 @@ const templateStory = (
   defineComponent(
     bigCommunityScenario,
     () => {
-      const frame = <Frame mode={mode} placeholders={false} choice={{ kind: 'lounge', route, params }} />;
+      const frame = <Frame mode={mode} placeholders={false} choice={{ route, params }} />;
       return inCall ? (
         <RoomContext.Provider value={{ room: inCallRoom, setRoom: () => {}, getRoom: () => inCallRoom }}>
           <SpeakingProvider>{frame}</SpeakingProvider>
@@ -222,7 +221,7 @@ const inboxStory = (mode: ModeName, path: string, routePath: string) =>
     bigCommunityScenario,
     () => (
       <AtPath path={path}>
-        <Frame mode={mode} placeholders={false} choice={{ kind: 'lounge', route: fixtureRoute(routePath), params: {} }} />
+        <Frame mode={mode} placeholders={false} choice={{ route: fixtureRoute(routePath), params: {} }} />
       </AtPath>
     ),
     { maxWidth: false, extraHandlers: [...loungeInboxHandlers, ...loungeCommunityHandlers] },

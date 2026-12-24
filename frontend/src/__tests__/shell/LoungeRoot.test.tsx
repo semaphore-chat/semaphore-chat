@@ -28,7 +28,7 @@ vi.mock('../../kit/theme/KitProvider', async (importOriginal) => {
 });
 
 vi.mock('../../hooks/useAppearance', () => ({
-  useAppearance: () => ({ baseColor: '#0d9488', mode: 'light', intensity: 'vibrant', newDesign: true }),
+  useAppearance: () => ({ baseColor: '#0d9488', mode: 'light', intensity: 'vibrant' }),
 }));
 
 const user = vi.hoisted(() => ({
@@ -72,7 +72,7 @@ afterEach(() => {
 
 describe('LoungeRoot', () => {
   it("feeds the kit the user's appearance and marks the shell", async () => {
-    const { container } = renderLounge({ kind: 'lounge', route: marker, params: {} });
+    const { container } = renderLounge({ route: marker, params: {} });
     await screen.findByRole('heading', { name: 'New design preview' });
     expect(kitProps[kitProps.length - 1]).toEqual({ base: '#0d9488', mode: 'light', intensity: 'vibrant' });
     const shell = container.querySelector('[data-shell="lounge"]');
@@ -86,10 +86,9 @@ describe('LoungeRoot', () => {
     };
     const route: LoungeRoute = {
       path: '/x',
-      widths: ['wide'],
       load: async () => ({ default: { template: 'bare', Body: Crashing, useTitle: () => null } }),
     };
-    renderLounge({ kind: 'lounge', route, params: {} });
+    renderLounge({ route, params: {} });
     expect(await screen.findByRole('heading', { name: "Couldn't show this screen" })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Back to the app' })).toBeInTheDocument();
     expect(screen.queryByTestId('outside-boundary')).toBeNull();
@@ -100,10 +99,9 @@ describe('LoungeRoot', () => {
     const Screen = ({ params }: { params: Record<string, string | undefined> }) => <p>{`community ${params.communityId}`}</p>;
     const route: LoungeRoute = {
       path: '/x',
-      widths: ['wide'],
       load: async () => ({ default: { template: 'bare', Body: Screen, useTitle: () => null } }),
     };
-    renderLounge({ kind: 'lounge', route, params: { communityId: 'c-9' } });
+    renderLounge({ route, params: { communityId: 'c-9' } });
     expect(await screen.findByText('community c-9')).toBeInTheDocument();
   });
 });
@@ -118,12 +116,11 @@ describe('a bare screen during a call', () => {
   };
   const bare = (blank?: boolean): LoungeRoute => ({
     path: '/x',
-    widths: ['wide'],
     load: async () => ({ default: { template: 'bare', blank, Body: () => <p>bare screen</p>, useTitle: () => null } }),
   });
 
   it('has the call bar under it: Mute, Deafen and Leave', async () => {
-    renderLounge({ kind: 'lounge', route: bare(), params: {} }, inCall);
+    renderLounge({ route: bare(), params: {} }, inCall);
     expect(await screen.findByRole('button', { name: 'Leave call' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^(Mute|Unmute)/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^(Deafen|Undeafen)/ })).toBeInTheDocument();
@@ -131,13 +128,13 @@ describe('a bare screen during a call', () => {
   });
 
   it('out of a call there is none', async () => {
-    renderLounge({ kind: 'lounge', route: bare(), params: {} });
+    renderLounge({ route: bare(), params: {} });
     await screen.findByText('bare screen');
     expect(screen.queryByRole('button', { name: 'Leave call' })).toBeNull();
   });
 
   it('a redirect (it shows nothing) has none', async () => {
-    renderLounge({ kind: 'lounge', route: bare(true), params: {} }, inCall);
+    renderLounge({ route: bare(true), params: {} }, inCall);
     await screen.findByText('bare screen');
     expect(screen.queryByRole('button', { name: 'Leave call' })).toBeNull();
   });
@@ -145,7 +142,7 @@ describe('a bare screen during a call', () => {
 
 describe('the marker screen', () => {
   it('shows the display name, "Not in a call" and the way back', async () => {
-    const { user: events } = renderLounge({ kind: 'lounge', route: marker, params: {} });
+    const { user: events } = renderLounge({ route: marker, params: {} });
     expect(await screen.findByText('Alex K')).toBeInTheDocument();
     expect(screen.getByText('Not in a call')).toBeInTheDocument();
     expect(screen.getByRole('main', { name: 'New design preview' })).toBeInTheDocument();
@@ -155,13 +152,13 @@ describe('the marker screen', () => {
 
   it('falls back to the username', async () => {
     user.current = { id: 'u1', username: 'alexk', displayName: null };
-    renderLounge({ kind: 'lounge', route: marker, params: {} });
+    renderLounge({ route: marker, params: {} });
     expect(await screen.findByText('alexk')).toBeInTheDocument();
   });
 
   it('says which channel the call is in, from the shared voice state', async () => {
     renderLounge(
-      { kind: 'lounge', route: marker, params: {} },
+      { route: marker, params: {} },
       {
         isConnected: true,
         contextType: VoiceSessionType.Channel,
@@ -175,7 +172,7 @@ describe('the marker screen', () => {
 
   it('says which direct message the call is in', async () => {
     renderLounge(
-      { kind: 'lounge', route: marker, params: {} },
+      { route: marker, params: {} },
       { isConnected: true, contextType: VoiceSessionType.Dm, currentDmGroupId: 'dm-1', dmGroupName: 'Hangout' },
     );
     expect(await screen.findByText('In a call in Hangout')).toBeInTheDocument();

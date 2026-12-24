@@ -27,12 +27,10 @@ export interface ThemeSettings {
   mode: ThemeMode;
   accentColor: AccentColor;
   intensity: ThemeIntensity;
-  /** Any `#rrggbb`; the old shell shows the nearest named accent. */
+  /** Any `#rrggbb`; the MUI theme shows the nearest named accent. */
   baseColor: string;
   /** Follow the operating system's light/dark preference. */
   matchSystem: boolean;
-  /** Use the new design. */
-  newDesign: boolean;
 }
 
 const BASE_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
@@ -84,19 +82,4 @@ export const defaultSettings: ThemeSettings = {
   intensity: 'minimal',
   baseColor: ACCENT_PRIMARY.teal,
   matchSystem: false,
-  newDesign: true,
 };
-
-/**
- * Marks a cached theme entry (localStorage) written since the new design became the default. An entry without it
- * holds the old default's `newDesign: false`, which says nothing about what the user wants, so it is ignored;
- * a `false` written with the mark is the user's own choice.
- */
-export const NEW_DESIGN_CACHE_VERSION = 2;
-
-/** `newDesign` as a stored theme entry holds it, or the default. */
-export function storedNewDesign(stored: Record<string, unknown>): boolean {
-  return stored.newDesignVersion === NEW_DESIGN_CACHE_VERSION && typeof stored.newDesign === 'boolean'
-    ? stored.newDesign
-    : defaultSettings.newDesign;
-}

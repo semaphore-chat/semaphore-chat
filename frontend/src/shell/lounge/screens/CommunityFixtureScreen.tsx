@@ -2,9 +2,8 @@
  * A hidden test fixture at `/__lounge/community/:communityId`: every piece of the shell on real data
  * before any real screen is registered. The dock, the community's left island with the user card, the
  * members island, the call slot (call bar, call surface, voice notice) and the banners, around a
- * placeholder centre. Nothing links to it; it is reached only with the new design on (the tab's
- * `?design=lounge` preview or the account switch at /debug/design). With the design off it is the old
- * shell's not-found page.
+ * placeholder centre. Nothing links to it; it is reached only in a tab opened with `?design=lounge`
+ * (shell/fixtureAccess), and is the not-found screen otherwise.
  *
  * It is the community home's descriptor (`communityHomeParts`) with two differences: a placeholder centre,
  * and `links`, so the dock and the "All communities" sheet move between communities on the fixture, a channel

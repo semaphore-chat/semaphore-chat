@@ -1,30 +1,26 @@
 /**
- * The shell switch (shell/AppShell.tsx): with the new design off nothing of
- * the new shell is ever loaded; with it on, only registered routes show the
- * new shell; and whichever way the switch goes (the setting, this tab's
- * preview, a navigation, a width change, a crash or a slow chunk) the call
- * underneath is never touched.
+ * The signed-in shell (shell/AppShell.tsx): registered routes show the shell, the debug pages show without it,
+ * and whatever happens (a navigation, a width change, a crash, a slow or failed chunk) the call underneath is
+ * never touched.
  *
- * Real: AppShell, ClassicShell, the three layouts, VoiceSessionLayer,
- * TrackSubscriptionProvider, AudioRenderer, VoiceProvider, the app's
- * ThemeProvider, the chooser and the preview store. Fake: the LiveKit Room,
- * leaf UI (markers), the new shell's chunk (a stub whose factory records that
+ * Real: AppShell, VoiceSessionLayer, TrackSubscriptionProvider, AudioRenderer, VoiceProvider, the app's
+ * ThemeProvider and the chooser. Fake: the LiveKit Room, the shell's chunk (a stub whose factory records that
  * it was loaded) and VoiceSessionEffects (mount counters).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React, { Suspense } from 'react';
 import { act, screen, fireEvent } from '@testing-library/react';
-import { Route, Routes, matchRoutes, createRoutesFromChildren, useLocation, useNavigate, type RouteObject } from 'react-router-dom';
+import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { Room } from 'livekit-client';
-import { http, HttpResponse } from 'msw';
-import { createAppearanceSettings, renderWithProviders } from '../test-utils';
-import { server } from '../msw/server';
+import { renderWithProviders } from '../test-utils';
 import { BottomChromeProvider } from '../../contexts/BottomChromeContext';
 import { VoiceProvider } from '../../contexts/VoiceProvider';
 import { RoomContext } from '../../contexts/RoomContextDef';
 import { VoiceActionType, VoiceSessionType, useVoiceDispatch, type VoiceAction } from '../../contexts/VoiceContext';
-import { ThemeProvider, useTheme } from '../../contexts/ThemeContext';
-import { STORAGE_KEY } from '../../theme/constants';
+import { ThemeProvider } from '../../contexts/ThemeContext';
+import { setRecoveryPending } from '../../data/voiceRecovery';
+import { setCachedItem } from '../../utils/storage';
+import { FIXTURES_KEY } from '../../shell/fixtureAccess';
 import { ErrorBoundary } from '../../components/ErrorBoundary';
 
 vi.mock('../../api-client/client.gen', async (importOriginal) => {
@@ -34,13 +30,6 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
     client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
   };
 });
-
-const platform = vi.hoisted(() => ({ electron: false }));
-vi.mock('../../utils/platform', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  isElectron: () => platform.electron,
-  isWeb: () => !platform.electron,
-}));
 
 vi.mock('../../hooks/useSocket', () => ({
   useSocket: vi.fn(() => null),
@@ -53,6 +42,8 @@ const lounge = vi.hoisted(() => ({
   loaded: 0,
   /** How many of the next loads fail like a chunk that is gone (a deploy) or offline. */
   failLoads: 0,
+  /** While set, a load waits on this instead (it then fails or succeeds as the test says). */
+  gate: null as Promise<never> | null,
   mode: 'ok' as 'ok' | 'throw' | 'suspend',
   never: new Promise<never>(() => {}),
 }));
@@ -69,6 +60,7 @@ vi.mock('../../shell/loungeRootChunk', () => {
   return {
     loadLoungeRoot: () => {
       lounge.loaded += 1;
+      if (lounge.gate) return lounge.gate;
       if (lounge.failLoads > 0) {
         lounge.failLoads -= 1;
         return Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/LoungeRoot-x.js'));
@@ -118,50 +110,16 @@ vi.mock('../../features/voice/voiceActions', async (importOriginal) => {
   };
 });
 vi.mock('../../hooks/useVoiceForegroundResync', () => ({ useVoiceForegroundResync: vi.fn() }));
-// Off by default (no settings request); the settings-wait tests turn the real hook on.
-const sync = vi.hoisted(() => ({ real: false }));
-vi.mock('../../hooks/useThemeSync', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../hooks/useThemeSync')>();
-  return { useThemeSync: () => (sync.real ? actual.useThemeSync() : undefined) };
-});
+vi.mock('../../hooks/useThemeSync', () => ({ useThemeSync: vi.fn() }));
 vi.mock('../../hooks/useAppBadge', () => ({ useAppBadge: vi.fn() }));
 vi.mock('../../hooks/usePushResync', () => ({ usePushResync: vi.fn() }));
 vi.mock('../../hooks/useDesktopSignInNotice', () => ({ useDesktopSignInNotice: vi.fn() }));
 vi.mock('../../components/LayoutProviders', () => ({
   LayoutProviders: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
-vi.mock('../../hooks/useCurrentUser', () => ({
-  useCurrentUser: () => ({ user: undefined, isLoading: false, isError: false }),
-}));
-
-vi.mock('../../components/CommunityList/CommunityToggle', () => ({
-  default: () => <div data-testid="rail" />,
-}));
-vi.mock('../../components/Notifications/NotificationCenter', () => ({ default: () => null }));
-vi.mock('../../components/Mobile/Navigation/MobileCommunityDrawer', () => ({ default: () => null }));
-vi.mock('../../components/Mobile/Screens/MobileScreenContainer', () => ({
-  MobileScreenContainer: () => <div data-testid="mobile-screen" />,
-}));
-vi.mock('../../components/Mobile/Navigation/MobileBottomNavigation', () => ({
-  MobileBottomNavigation: () => null,
-}));
-vi.mock('../../components/Mobile/Tablet/TabletSidebar', () => ({ TabletSidebar: () => null }));
-vi.mock('../../components/Mobile/Tablet/TabletContentArea', () => ({
-  TabletContentArea: () => <div data-testid="tablet-content" />,
-}));
-
-// The classic DM page (routes.tsx's lazy module): a DM call in the Lounge no longer switches to it (C4 V3d); the
-// test asserts it stays unmounted, without rendering the real page.
-vi.mock('../../pages/DirectMessagesPage', () => ({
-  default: () => <div data-testid="classic-dm-page" />,
-}));
-
 import AppShell from '../../shell/AppShell';
-import { AppRoutes } from '../../routes';
-import { DesignPreviewPage } from '../../pages/debug/PWADebugPage';
-import { clearDesignPreview, setDesignPreview } from '../../shell/designPreview';
 import { renewLoungeRoot } from '../../shell/loungeRootLazy';
-import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, CREATE_COMMUNITY_PATH, DM_CONVERSATION_PATH, LOUNGE_ROUTES, USER_SETTINGS_PATH, loungeCommunityFixturePath } from '../../shell/loungeRoutes';
+import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, DM_CONVERSATION_PATH, LOUNGE_ROUTES, USER_SETTINGS_PATH, NOT_FOUND_PATH } from '../../shell/loungeRoutes';
 import { forgetVoiceChannels, noteVoiceChannels } from '../../shell/voiceChannelMemory';
 import { readShownShellKind } from '../../shell/shownShellKind';
 
@@ -231,6 +189,9 @@ class FakeEmitter {
     this.listeners.get(event)?.delete(l);
     return this;
   }
+  listenerCount(event: string) {
+    return this.listeners.get(event)?.size ?? 0;
+  }
 }
 
 function createRoom() {
@@ -269,7 +230,7 @@ function createRoom() {
       setMicrophoneEnabled: vi.fn(async () => undefined),
     }),
   });
-  return { room, track };
+  return { room, track, micPublication };
 }
 
 const IN_A_CALL = {
@@ -285,7 +246,6 @@ const IN_A_CALL = {
 /** Handles on the router and the theme from inside the tree. */
 const handles: {
   navigate?: ReturnType<typeof useNavigate>;
-  setNewDesign?: (on: boolean) => void;
   dispatch?: (action: VoiceAction) => void;
   pathname?: string;
 } = {};
@@ -299,7 +259,7 @@ function AppSuspended() {
   return <div data-testid="app-suspended" />;
 }
 
-/** An old-shell page that is still a lazy chunk the first time it renders, like NotFoundPage. */
+/** A page without the shell (a debug page) that is still a lazy chunk the first time it renders. */
 let slowPage = React.lazy(() => new Promise<{ default: React.FC }>(() => {}));
 function renewSlowPage() {
   slowPage = React.lazy(
@@ -309,13 +269,9 @@ function renewSlowPage() {
 function Handles() {
   handles.navigate = useNavigate();
   handles.pathname = useLocation().pathname;
-  handles.setNewDesign = useTheme().setNewDesign;
   handles.dispatch = useVoiceDispatch().dispatch;
   return null;
 }
-
-/** The classic DM page routes.tsx lazy-loads for the conversation route. */
-const ClassicDmPage = React.lazy(() => import('../../pages/DirectMessagesPage'));
 
 interface RenderOptions {
   route?: string;
@@ -324,8 +280,6 @@ interface RenderOptions {
   withRoutes?: boolean;
   /** With routes: the `*` page is a lazy chunk not loaded yet. */
   slowPageRoute?: boolean;
-  /** With routes: the `*` page is the classic DM page routes.tsx lazy-loads. */
-  dmPageRoute?: boolean;
 }
 
 function renderShell({
@@ -333,10 +287,9 @@ function renderShell({
   inCall = true,
   withRoutes = false,
   slowPageRoute = false,
-  dmPageRoute = false,
   entries,
 }: RenderOptions & { entries?: string[] } = {}) {
-  const { room, track } = createRoom();
+  const { room, track, micPublication } = createRoom();
   const setRoom = vi.fn();
   const roomContext = inCall
     ? { room: room as unknown as Room, setRoom, getRoom: () => room as unknown as Room }
@@ -344,14 +297,8 @@ function renderShell({
   const shell = withRoutes ? (
     <Routes>
       <Route path="/" element={<AppShell />}>
-        <Route path="debug/design" element={<DesignPreviewPage />} />
         <Route index element={slowPageRoute ? React.createElement(slowPage) : <div data-testid="page" />} />
-        <Route
-          path="*"
-          element={
-            dmPageRoute ? <ClassicDmPage /> : slowPageRoute ? React.createElement(slowPage) : <div data-testid="page" />
-          }
-        />
+        <Route path="*" element={slowPageRoute ? React.createElement(slowPage) : <div data-testid="page" />} />
       </Route>
     </Routes>
   ) : (
@@ -375,7 +322,7 @@ function renderShell({
     </ErrorBoundary>,
     { routerProps: entries ? { initialEntries: entries, initialIndex: entries.length - 1 } : { initialEntries: [route] } },
   );
-  return { ...view, room, track, setRoom };
+  return { ...view, room, track, micPublication, setRoom };
 }
 
 /** Lets lazy chunks and effects settle. */
@@ -387,11 +334,23 @@ async function flush() {
   }
 }
 
-function setNewDesignStored(on: boolean) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ newDesign: on, newDesignVersion: 2, newDesignKnown: true }));
+const loungeShell = (container: HTMLElement) => container.querySelector('[data-shell="lounge"]');
+const bare = { default: { template: 'bare' as const, Body: () => null, useTitle: () => null } };
+
+/** A stand-in for real screen modules: they would pull the kit in after the test environment is gone (D8). */
+function stubScreens(...paths: string[]) {
+  return paths.map((path) => vi.spyOn(LOUNGE_ROUTES.find((route) => route.path === path)!, 'load').mockResolvedValue(bare));
 }
 
-const loungeShell = (container: HTMLElement) => container.querySelector('[data-shell="lounge"]');
+const openFixtures = () => sessionStorage.setItem(FIXTURES_KEY, 'lounge');
+
+/** Stubs `location.reload`; returns the spy. */
+function stubReload() {
+  const reload = vi.fn();
+  vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload } as Location);
+  return reload;
+}
+
 let getUserMedia: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
@@ -401,11 +360,11 @@ beforeEach(() => {
   counts.effectsUnmounts = 0;
   lounge.mode = 'ok';
   lounge.failLoads = 0;
-  sync.real = false;
-  platform.electron = false;
+  lounge.gate = null;
+  setRecoveryPending(null);
   appSuspended.shown = 0;
   localStorage.clear();
-  clearDesignPreview();
+  sessionStorage.clear();
   getUserMedia = vi.fn(async () => ({}));
   Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
 });
@@ -415,134 +374,115 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('with nothing stored (the default)', () => {
-  it('a browser gets the new shell, the desktop app keeps the old one', async () => {
-    createViewport(1440);
-    sync.real = true;
-    server.use(
-      http.get('http://localhost:3000/api/appearance-settings', () => HttpResponse.json(createAppearanceSettings())),
-    );
-    const web = renderShell({ route: '/community/c-1', inCall: false });
-    await vi.waitFor(() => expect(loungeShell(web.container)).not.toBeNull());
-    web.unmount();
+/** The call is the one the test started with: nothing about it was mounted again or torn down. */
+function callProbe({ container, track, room, micPublication, setRoom }: ReturnType<typeof renderShell>) {
+  const audio = container.querySelector('audio');
+  expect(audio).not.toBeNull();
+  // The subscription policy was applied once; nothing that follows applies it or listens again.
+  const subscribeCalls = micPublication.setSubscribed.mock.calls.length;
+  expect(subscribeCalls).toBeGreaterThan(0);
+  const publishedListeners = room.listenerCount('trackPublished');
+  expect(publishedListeners).toBeGreaterThan(0);
+  return (step: string) => {
+    expect(container.querySelectorAll('audio'), step).toHaveLength(1);
+    expect(container.querySelector('audio'), step).toBe(audio);
+    expect(track.attach, step).toHaveBeenCalledTimes(1);
+    expect(track.detach, step).not.toHaveBeenCalled();
+    expect(room.localParticipant.setMicrophoneEnabled, step).not.toHaveBeenCalled();
+    expect(room.disconnect, step).not.toHaveBeenCalled();
+    expect(setRoom, step).not.toHaveBeenCalled();
+    expect(getUserMedia, step).not.toHaveBeenCalled();
+    expect(voiceActions.joinVoiceChannel, step).not.toHaveBeenCalled();
+    expect(counts.effectsMounts, step).toBe(1);
+    expect(counts.effectsUnmounts, step).toBe(0);
+    expect(counts.recoveryMounts, step).toBe(1);
+    expect(screen.queryByTestId('app-crashed'), step).toBeNull();
+    expect(appSuspended.shown, step).toBe(0);
+    expect(micPublication.setSubscribed, step).toHaveBeenCalledTimes(subscribeCalls);
+    expect(room.listenerCount('trackPublished'), step).toBe(publishedListeners);
+  };
+}
 
-    platform.electron = true;
-    const desktop = renderShell({ route: '/community/c-1', inCall: false });
-    await flush();
-    expect(loungeShell(desktop.container)).toBeNull();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-  });
-});
-
-describe('with the new design off', () => {
-  beforeEach(() => setNewDesignStored(false));
-
-  it.each([
-    [390, 'mobile-screen'],
-    [820, 'tablet-content'],
-    [1440, 'rail'],
-  ] as const)('shows the old shell at %d px, on the marker and the community fixture too, and never loads the new shell', async (width, marker) => {
+describe('which routes show the shell', () => {
+  it.each([390, 820, 1440])('a registered route shows it at %d px, whatever an old setting says', async (width) => {
+    stubScreens(COMMUNITY_HOME_PATH);
     createViewport(width);
-    lounge.loaded = 0;
-    for (const route of ['/', '/__lounge', loungeCommunityFixturePath('c-1'), '/debug/notifications']) {
-      const { container, unmount } = renderShell({ route, inCall: false });
-      await flush();
-      expect(screen.getByTestId(marker)).toBeInTheDocument();
-      expect(loungeShell(container)).toBeNull();
-      unmount();
-    }
-    expect(lounge.loaded).toBe(0);
+    // Left in storage by an earlier version: ignored.
+    localStorage.setItem('semaphore-theme', JSON.stringify({ newDesign: false, newDesignVersion: 2, newDesignKnown: true }));
+    sessionStorage.setItem('semaphore-design-preview', 'classic');
+    const { container } = renderShell({ route: '/community/c-1?design=classic', inCall: false });
+    await flush();
+    expect(loungeShell(container)).toHaveAttribute('data-route', COMMUNITY_HOME_PATH);
   });
 
-  it('a preview set to classic keeps the old shell even when the account has the new design on', async () => {
+  it('a debug page shows without the shell, inside the call layer', async () => {
     createViewport(1440);
-    setNewDesignStored(true);
-    setDesignPreview('classic');
-    const { container } = renderShell({ route: '/__lounge', inCall: false });
-    await flush();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expect(loungeShell(container)).toBeNull();
-  });
-});
-
-describe('with the new design on', () => {
-  it('an unconverted route is still the old shell', async () => {
-    createViewport(1440);
-    setNewDesignStored(true);
-    const { container } = renderShell({ route: '/debug/notifications', inCall: false });
-    await flush();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
+    const { container } = renderShell({ route: '/debug/notifications', inCall: false, withRoutes: true });
+    expect(await screen.findByTestId('page')).toBeInTheDocument();
     expect(loungeShell(container)).toBeNull();
   });
 
-  it.each([390, 820, 1440])('the marker route is the new shell at %d px, with no old-shell shortcuts', async (width) => {
-    createViewport(width);
-    setNewDesignStored(true);
-    setDesignPreview('lounge');
-    const { container } = renderShell({ route: '/__lounge', inCall: false });
+  it('a fixture shows with a ?design=lounge link on its first render, and is not found without one', async () => {
+    createViewport(1440);
+    stubScreens(NOT_FOUND_PATH);
+    const without = renderShell({ route: '/__lounge', inCall: false });
     await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', '/__lounge');
-    expect(screen.queryByTestId('rail')).toBeNull();
-    expect(screen.queryByTestId('mobile-screen')).toBeNull();
-    expect(screen.queryByTestId('tablet-content')).toBeNull();
-    // ShortcutsProvider (Escape marks read, Alt+arrows) lives in the old desktop layout only.
-    expect(screen.queryByTestId('shortcut-announcer')).toBeNull();
+    expect(loungeShell(without.container)).toHaveAttribute('data-route', NOT_FOUND_PATH);
+    without.unmount();
+
+    const linked = renderShell({ route: '/__lounge?design=lounge', inCall: false });
+    await flush();
+    expect(loungeShell(linked.container)).toHaveAttribute('data-route', '/__lounge');
   });
 
-  it('a ?design=lounge link shows the new shell on its first render, before App removes the parameter', async () => {
+  it("loads the current route's screen ahead of time (M6), only for a route of the shell", async () => {
     createViewport(1440);
-    const { container } = renderShell({ route: '/__lounge?design=lounge', inCall: false });
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
-  });
-
-  it("loads the current route's screen ahead of time too (M6), only for a registered route, never with the setting off", async () => {
-    createViewport(1440);
-    const marker = LOUNGE_ROUTES[0];
-    // A stub: the real screen module would pull the kit in after the test environment is gone (D8).
-    const load = vi.spyOn(marker, 'load').mockResolvedValue({
-      default: { template: 'bare', Body: () => null, useTitle: () => null },
-    });
-
-    setNewDesignStored(false);
-    const off = renderShell({ route: '/community/c-1', inCall: false });
+    const [load] = stubScreens(COMMUNITY_HOME_PATH);
+    const debug = renderShell({ route: '/debug/notifications', inCall: false, withRoutes: true });
     await flush();
     expect(load).not.toHaveBeenCalled();
-    off.unmount();
-
-    setNewDesignStored(true);
-    const unconverted = renderShell({ route: '/debug/notifications', inCall: false });
-    await flush();
-    expect(load).not.toHaveBeenCalled();
-    act(() => setDesignPreview('lounge'));
-    act(() => handles.navigate!('/__lounge'));
+    act(() => handles.navigate!('/community/c-1'));
     await flush();
     expect(load).toHaveBeenCalled();
-    unconverted.unmount();
+    debug.unmount();
+  });
+});
+
+describe('the call across routes and widths', () => {
+  it('keeps the Room, the mic and the same <audio> element, and joins nothing', async () => {
+    stubScreens(COMMUNITY_HOME_PATH, CHANNEL_CHAT_PATH, USER_SETTINGS_PATH, DM_CONVERSATION_PATH);
+    openFixtures();
+    const viewport = createViewport(1440);
+    const view = renderShell({ withRoutes: true });
+    await flush();
+    const expectSameCall = callProbe(view);
+
+    for (const width of [390, 820, 1440]) {
+      act(() => viewport.setWidth(width));
+      for (const path of [
+        '/community/c-1',
+        '/community/c-1/channel/vc-1',
+        USER_SETTINGS_PATH,
+        '/direct-messages/dm-1',
+        '/__lounge/settings/notifications',
+        '/__lounge/community/c-1/room/vc-1',
+        '/debug/notifications',
+      ]) {
+        act(() => handles.navigate!(path));
+        await flush();
+        expect(loungeShell(view.container) === null, `${path} at ${width}px`).toBe(path.startsWith('/debug'));
+        expectSameCall(`${path} at ${width}px`);
+      }
+    }
+    forgetVoiceChannels();
+    noteVoiceChannels([]);
   });
 
-  it('the old shell also loads the new shell ahead of time once the new design is on', async () => {
+  it('a DM call connecting in its conversation never shows the app loading fallback', async () => {
+    stubScreens(DM_CONVERSATION_PATH);
     createViewport(1440);
-    lounge.loaded = 0;
-    setNewDesignStored(true);
-    renderShell({ route: '/debug/notifications', inCall: false });
+    const { container } = renderShell({ route: '/direct-messages/dm-1', inCall: false, withRoutes: true });
     await flush();
-    expect(lounge.loaded).toBeGreaterThan(0);
-  });
-
-  it('a DM call connecting in its Lounge conversation keeps the Lounge: no classic page, no app loading fallback', async () => {
-    createViewport(1440);
-    setNewDesignStored(true);
-    const { container } = renderShell({
-      route: '/direct-messages/dm-1',
-      inCall: false,
-      withRoutes: true,
-      dmPageRoute: true,
-    });
-    await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', DM_CONVERSATION_PATH);
-
-    // The voice reducer's own dispatch, as joinDmVoice's SetDmConnected lands: a synchronous render of the shell.
     act(() =>
       handles.dispatch!({
         type: VoiceActionType.SetDmConnected,
@@ -550,581 +490,208 @@ describe('with the new design on', () => {
       }),
     );
     await flush();
-    expect(screen.queryByTestId('classic-dm-page')).toBeNull();
     expect(loungeShell(container)).toHaveAttribute('data-route', DM_CONVERSATION_PATH);
-    // App's top-level Suspense would have hidden (and cleaned up) the whole signed-in tree.
     expect(appSuspended.shown).toBe(0);
   });
-});
 
-describe('the phone community home (/community/:communityId)', () => {
-  afterEach(() => forgetVoiceChannels());
-
-  /** A stub for the real screen module: it would pull the kit in after the test environment is gone (D8). */
-  function stubHomeLoad() {
-    // The channel chat too: a channel tap from the home opens it at phone width.
-    const chat = LOUNGE_ROUTES.find((route) => route.path === CHANNEL_CHAT_PATH)!;
-    vi.spyOn(chat, 'load').mockResolvedValue({
-      default: { template: 'bare', Body: () => null, useTitle: () => null },
-    });
-    const home = LOUNGE_ROUTES.find((route) => route.path === COMMUNITY_HOME_PATH)!;
-    return vi.spyOn(home, 'load').mockResolvedValue({
-      default: { template: 'bare', Body: () => null, useTitle: () => null },
-    });
-  }
-
-  it('a phone at /community/:id with the setting on shows the Lounge home; the setting off shows classic', async () => {
-    stubHomeLoad();
-    createViewport(390);
-    setNewDesignStored(false);
-    const off = renderShell({ route: '/community/c-1', inCall: false });
+  it("Back and forward between a debug page that is still a lazy chunk and the shell never show App's fallback", async () => {
+    stubScreens(COMMUNITY_HOME_PATH);
+    createViewport(1440);
+    renewSlowPage();
+    const view = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/debug/notifications', '/community/c-1'] });
     await flush();
-    expect(loungeShell(off.container)).toBeNull();
-    expect(screen.getByTestId('mobile-screen')).toBeInTheDocument();
-    off.unmount();
-
-    setNewDesignStored(true);
-    const on = renderShell({ route: '/community/c-1', inCall: false });
+    const expectSameCall = callProbe(view);
+    act(() => handles.navigate!(-1));
+    expect(await screen.findByTestId('page')).toBeInTheDocument();
+    expectSameCall('back to the debug page');
+    act(() => handles.navigate!(1));
     await flush();
-    expect(loungeShell(on.container)).toHaveAttribute('data-route', COMMUNITY_HOME_PATH);
-    expect(screen.queryByTestId('mobile-screen')).toBeNull();
-  });
-
-  it.each([820, 1440])('at %d px the real path is the Lounge home with the setting on', async (width) => {
-    stubHomeLoad();
-    createViewport(width);
-    setNewDesignStored(true);
-    const { container } = renderShell({ route: '/community/c-1', inCall: false });
-    await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', COMMUNITY_HOME_PATH);
-  });
-
-  it('/community/create at phone with the setting on is the new shell’s create screen, never the community home', async () => {
-    const load = stubHomeLoad();
-    const create = LOUNGE_ROUTES.find((route) => route.path === CREATE_COMMUNITY_PATH)!;
-    const createLoad = vi.spyOn(create, 'load').mockResolvedValue({
-      default: { template: 'bare', Body: () => null, useTitle: () => null },
-    });
-    createViewport(390);
-    setNewDesignStored(true);
-    const { container } = renderShell({ route: '/community/create', inCall: false });
-    await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', CREATE_COMMUNITY_PATH);
-    expect(createLoad).toHaveBeenCalled();
-    expect(load).not.toHaveBeenCalled();
-  });
-
-  it('Electron at phone width is classic, and loads no screen ahead of time; the fixtures still show', async () => {
-    const load = stubHomeLoad();
-    platform.electron = true;
-    createViewport(390);
-    setNewDesignStored(true);
-    const real = renderShell({ route: '/community/c-1', inCall: false });
-    await flush();
-    expect(loungeShell(real.container)).toBeNull();
-    // The old shell in the desktop app is its desktop layout at every width.
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expect(load).not.toHaveBeenCalled();
-    real.unmount();
-
-    setDesignPreview('lounge');
-    const fixture = renderShell({ route: '/__lounge', inCall: false });
-    await flush();
-    expect(loungeShell(fixture.container)).not.toBeNull();
-  });
-
-  it('a voice channel route is the Lounge at every width, whatever the shell has noted; Electron is classic', async () => {
-    stubHomeLoad();
-    const viewport = createViewport(390);
-    setNewDesignStored(true);
-    forgetVoiceChannels();
-    const { container, unmount } = renderShell({ route: '/community/c-1/channel/vc-1' });
-    await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', CHANNEL_CHAT_PATH);
-    // The memory is only a first-render hint now: a known voice channel stays the Lounge.
-    act(() => noteVoiceChannels(['vc-1']));
-    await flush();
-    expect(loungeShell(container)).toHaveAttribute('data-route', CHANNEL_CHAT_PATH);
-    for (const width of [820, 1440]) {
-      act(() => viewport.setWidth(width));
-      await flush();
-      expect(loungeShell(container), `${width}px`).toHaveAttribute('data-route', CHANNEL_CHAT_PATH);
-    }
-    unmount();
-
-    // The desktop app keeps every real route classic, at every width.
-    platform.electron = true;
-    const desktop = renderShell({ route: '/community/c-1/channel/vc-1' });
-    await flush();
-    expect(loungeShell(desktop.container)).toBeNull();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-    desktop.unmount();
-    platform.electron = false;
-    forgetVoiceChannels();
+    expect(loungeShell(view.container)).not.toBeNull();
+    expectSameCall('forward to the shell');
   });
 });
 
-describe('the call across a change of shell', () => {
-  it('keeps the Room, the mic and the same <audio> element through the setting, the preview, navigation and width', async () => {
-    const viewport = createViewport(1440);
-    setNewDesignStored(false);
-    const { container, room, track, setRoom } = renderShell();
-    await flush();
-    const audio = container.querySelector('audio');
-    expect(audio).not.toBeNull();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
+const FAILED = 'Semaphore Chat could not load';
 
-    const expectCallUntouched = (step: string) => {
-      expect(container.querySelectorAll('audio'), step).toHaveLength(1);
-      expect(container.querySelector('audio'), step).toBe(audio);
-      expect(track.attach, step).toHaveBeenCalledTimes(1);
-      expect(track.detach, step).not.toHaveBeenCalled();
-      expect(room.localParticipant.setMicrophoneEnabled, step).not.toHaveBeenCalled();
-      expect(room.disconnect, step).not.toHaveBeenCalled();
-      expect(setRoom, step).not.toHaveBeenCalled();
-      expect(getUserMedia, step).not.toHaveBeenCalled();
-      expect(counts.effectsMounts, step).toBe(1);
-      expect(counts.effectsUnmounts, step).toBe(0);
-      expect(counts.recoveryMounts, step).toBe(1);
-      expect(screen.queryByTestId('app-crashed'), step).toBeNull();
-      expect(screen.queryByTestId('app-suspended'), step).toBeNull();
-    };
-
-    // Navigation to the marker with the setting off: old shell.
-    act(() => handles.navigate!('/community/c-1'));
-    await flush();
-    expect(loungeShell(container)).toBeNull();
-    expectCallUntouched('marker, setting off');
-
-    // The tab's preview: new shell.
-    act(() => setDesignPreview('lounge'));
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
-    expectCallUntouched('preview on');
-
-    // Width: the marker is converted at every width.
-    for (const width of [820, 390, 1440]) {
-      act(() => viewport.setWidth(width));
-      await flush();
-      expect(loungeShell(container), `${width}px`).not.toBeNull();
-      expectCallUntouched(`${width}px`);
-    }
-
-    // The settings and stage templates (their hidden fixtures), at a phone and at wide: the same Room and <audio>
-    // element. The Lounge here is a stand-in; that a call control stays on screen across the templates is
-    // LoungeFrame.test.tsx's walk, on the real LoungeRoot.
-    for (const width of [390, 1440]) {
-      act(() => viewport.setWidth(width));
-      for (const path of ['/__lounge/settings', '/__lounge/settings/notifications', '/__lounge/community/c-1/room/vc-1', '/community/c-1']) {
-        act(() => handles.navigate!(path));
-        await flush();
-        expect(loungeShell(container), `${path} at ${width}px`).not.toBeNull();
-        expectCallUntouched(`${path} at ${width}px`);
-      }
-    }
-
-    // Navigation away, to a page the new shell does not have: old shell.
-    act(() => handles.navigate!('/debug/notifications'));
-    await flush();
-    expect(loungeShell(container)).toBeNull();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expectCallUntouched('to the profile editor');
-
-    // The account setting, with no preview.
-    act(() => clearDesignPreview());
-    act(() => handles.setNewDesign!(true));
-    act(() => handles.navigate!('/community/c-1'));
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
-    act(() => handles.setNewDesign!(false));
-    await flush();
-    expect(loungeShell(container)).toBeNull();
-    act(() => handles.setNewDesign!(true));
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
-    expectCallUntouched('setting flipped three times');
+describe('a shell that cannot be shown', () => {
+  beforeEach(() => {
+    stubScreens(COMMUNITY_HOME_PATH);
+    createViewport(1440);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
-  it('a voice channel stage, its chat, settings and a classic page keep the same call, and join nothing', async () => {
-    // A stand-in for every real Lounge screen this walk touches (their modules would outlive the test environment).
-    for (const path of [CHANNEL_CHAT_PATH, USER_SETTINGS_PATH]) {
-      vi.spyOn(LOUNGE_ROUTES.find((route) => route.path === path)!, 'load').mockResolvedValue({
-        default: { template: 'bare', Body: () => null, useTitle: () => null },
-      });
-    }
-    createViewport(1440);
-    setNewDesignStored(true);
-    const { container, room, track, setRoom } = renderShell();
-    await flush();
-    const audio = container.querySelector('audio');
-    expect(audio).not.toBeNull();
-    const expectSameCall = (step: string) => {
-      expect(container.querySelectorAll('audio'), step).toHaveLength(1);
-      expect(container.querySelector('audio'), step).toBe(audio);
-      expect(track.attach, step).toHaveBeenCalledTimes(1);
-      expect(track.detach, step).not.toHaveBeenCalled();
-      expect(room.disconnect, step).not.toHaveBeenCalled();
-      expect(setRoom, step).not.toHaveBeenCalled();
-      expect(getUserMedia, step).not.toHaveBeenCalled();
-      expect(counts.effectsMounts, step).toBe(1);
-      expect(counts.effectsUnmounts, step).toBe(0);
-      expect(voiceActions.joinVoiceChannel, step).not.toHaveBeenCalled();
-    };
-    const steps: Array<[string, string, string | null]> = [
-      ['a text channel chat', '/community/c-1/channel/ch-1', CHANNEL_CHAT_PATH],
-      ['the voice channel stage', '/community/c-1/channel/vc-1', CHANNEL_CHAT_PATH],
-      ['settings', USER_SETTINGS_PATH, USER_SETTINGS_PATH],
-      ['a classic page', '/debug/notifications', null],
-      ['the stage again', '/community/c-1/channel/vc-1', CHANNEL_CHAT_PATH],
-    ];
-    for (const [step, path, route] of steps) {
-      act(() => handles.navigate!(path));
-      await flush();
-      if (route === null) {
-        expect(loungeShell(container), step).toBeNull();
-        expect(screen.getByTestId('rail'), step).toBeInTheDocument();
-      } else {
-        expect(loungeShell(container), step).not.toBeNull();
-        expect(loungeShell(container), step).toHaveAttribute('data-route', route);
-      }
-      expectSameCall(step);
-    }
-  });
-
-  it('a crash in the new shell shows its own error page, without Reload, and keeps the call up', async () => {
-    createViewport(1440);
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('a crash shows Retry and Reload, and keeps the call up', async () => {
     lounge.mode = 'throw';
-    setNewDesignStored(true);
-    const { container, track, room } = renderShell({ route: '/community/c-1' });
+    const view = renderShell({ route: '/community/c-1' });
     await flush();
-    expect(screen.getByText('The new design could not be shown')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Use the old design' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
-    expect(screen.queryByTestId('app-crashed')).toBeNull();
-    expect(container.querySelectorAll('audio')).toHaveLength(1);
-    expect(track.attach).toHaveBeenCalledTimes(1);
-    expect(track.detach).not.toHaveBeenCalled();
-    expect(room.disconnect).not.toHaveBeenCalled();
-    expect(counts.effectsUnmounts).toBe(0);
-    expect(consoleError).toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: FAILED })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Your call is still connected. Reload ends it.');
+    callProbe(view)('crashed');
+
+    lounge.mode = 'ok';
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await flush();
+    expect(loungeShell(view.container)).not.toBeNull();
+    callProbe(view)('retried');
   });
 
-  it('a chunk that fails to load: "Use the old design" shows the old shell with the same call, no reload', async () => {
-    createViewport(1440);
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const reload = vi.fn();
-    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload } as Location);
-    lounge.failLoads = Number.POSITIVE_INFINITY;
+  it('a chunk that fails once: Retry loads it, with the same call and no reload', async () => {
+    const reload = stubReload();
+    lounge.failLoads = 1;
     renewLoungeRoot(); // a first load in this page, not the one earlier tests resolved
-    setDesignPreview('lounge');
-    const { container, track, room } = renderShell({ route: '/community/c-1' });
+    const view = renderShell({ route: '/community/c-1' });
     await flush();
-    const audio = container.querySelector('audio');
-    expect(audio).not.toBeNull();
-    expect(screen.getByText('The new design could not be shown')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Use the old design' }));
+    const expectSameCall = callProbe(view);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await flush();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expect(loungeShell(container)).toBeNull();
-    expect(screen.queryByText('The new design could not be shown')).toBeNull();
-    expect(container.querySelector('audio')).toBe(audio);
-    expect(track.attach).toHaveBeenCalledTimes(1);
-    expect(track.detach).not.toHaveBeenCalled();
-    expect(room.disconnect).not.toHaveBeenCalled();
-    expect(counts.effectsMounts).toBe(1);
-    expect(counts.effectsUnmounts).toBe(0);
+    expect(loungeShell(view.container)).not.toBeNull();
+    expect(screen.queryByText(FAILED)).toBeNull();
     expect(reload).not.toHaveBeenCalled();
-    // This tab is back on the current design: the marker is the old shell's 404 now.
-    act(() => handles.navigate!('/community/c-1'));
-    await flush();
-    expect(screen.queryByText('The new design could not be shown')).toBeNull();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expect(lounge.loaded).toBeGreaterThan(0);
-    expect(consoleError).toHaveBeenCalled();
+    expectSameCall('retried');
   });
 
-  it('"Use the old design" stays on the current path', async () => {
-    createViewport(1440);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    lounge.mode = 'throw';
-    setNewDesignStored(true);
-    renderShell({ route: '/friends', withRoutes: true, inCall: false });
-    await flush();
-    fireEvent.click(screen.getByRole('button', { name: 'Use the old design' }));
-    await flush();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expect(handles.pathname).toBe('/friends');
-  });
-
-  it('a chunk that keeps failing: "Try again" shows the page again, then "Back" keeps the call', async () => {
-    createViewport(1440);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('a chunk the browser will not load again, in a call: Retry never reloads; Reload does', async () => {
+    const reload = stubReload();
     lounge.failLoads = Number.POSITIVE_INFINITY;
     renewLoungeRoot();
-    setDesignPreview('lounge');
-    const { container, track, room } = renderShell({ route: '/community/c-1' });
+    const view = renderShell({ route: '/community/c-1' });
     await flush();
-    const audio = container.querySelector('audio');
-    expect(screen.getByText('The new design could not be shown')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    const expectSameCall = callProbe(view);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await flush();
-    expect(screen.getByText('The new design could not be shown')).toBeInTheDocument();
-    expect(screen.queryByTestId('app-crashed')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Use the old design' }));
-    await flush();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expect(screen.queryByTestId('app-crashed')).toBeNull();
-    expect(container.querySelector('audio')).toBe(audio);
-    expect(track.attach).toHaveBeenCalledTimes(1);
-    expect(track.detach).not.toHaveBeenCalled();
-    expect(room.disconnect).not.toHaveBeenCalled();
-    expect(counts.effectsMounts).toBe(1);
-    expect(counts.effectsUnmounts).toBe(0);
+    expect(screen.getByRole('alert')).toHaveTextContent('It still could not load.');
+    expect(reload).not.toHaveBeenCalled();
+    expectSameCall('still failing');
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it('"Back" while the old shell\'s page is still a lazy chunk never suspends the whole app (the call stays mounted)', async () => {
-    createViewport(1440);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('a chunk the browser will not load again, out of a call: Retry reloads the page', async () => {
+    const reload = stubReload();
     lounge.failLoads = Number.POSITIVE_INFINITY;
     renewLoungeRoot();
-    renewSlowPage();
-    setDesignPreview('lounge');
-    const { container, track, room } = renderShell({ route: '/community/c-1', withRoutes: true, slowPageRoute: true });
+    renderShell({ route: '/community/c-1', inCall: false });
     await flush();
-    const audio = container.querySelector('audio');
-    expect(screen.getByText('The new design could not be shown')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Use the old design' }));
-    expect(await screen.findByTestId('page')).toBeInTheDocument();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expect(appSuspended.shown).toBe(0);
-    expect(container.querySelector('audio')).toBe(audio);
-    expect(track.attach).toHaveBeenCalledTimes(1);
-    expect(track.detach).not.toHaveBeenCalled();
-    expect(room.disconnect).not.toHaveBeenCalled();
-    expect(counts.effectsMounts).toBe(1);
-    expect(counts.effectsUnmounts).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await flush();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it('the account setting turned off on the marker while the old page is a lazy chunk never suspends the whole app', async () => {
-    createViewport(1440);
-    renewSlowPage();
-    setNewDesignStored(true);
-    const { container, track, room } = renderShell({ route: '/community/c-1', withRoutes: true, slowPageRoute: true });
+  it('offline, Retry does not reload into a browser error page', async () => {
+    const reload = stubReload();
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    lounge.failLoads = Number.POSITIVE_INFINITY;
+    renewLoungeRoot();
+    renderShell({ route: '/community/c-1', inCall: false });
     await flush();
-    expect(loungeShell(container)).not.toBeNull();
-    const audio = container.querySelector('audio');
-
-    // A plain setState, as when the server's settings arrive with the setting off.
-    act(() => handles.setNewDesign!(false));
-    expect(await screen.findByTestId('page')).toBeInTheDocument();
-    expect(loungeShell(container)).toBeNull();
-    expect(appSuspended.shown).toBe(0);
-    expect(container.querySelector('audio')).toBe(audio);
-    expect(track.detach).not.toHaveBeenCalled();
-    expect(room.disconnect).not.toHaveBeenCalled();
-    expect(counts.effectsUnmounts).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await flush();
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('It still could not load.');
   });
 
-  it('a chunk that fails once: "Try again" loads it, with the same call', async () => {
+  it('a shell still loading shows the spinner and keeps the call up', async () => {
+    renewLoungeRoot(); // not the one an earlier test failed to load
+    lounge.mode = 'suspend';
+    const view = renderShell({ route: '/community/c-1' });
+    await flush();
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    expect(readShownShellKind()).toBe('classic');
+    callProbe(view)('loading');
+  });
+});
+
+/** A Retry that is still loading: `fail()` then rejects it, as a chunk that is gone does. */
+function holdLoad() {
+  let fail!: () => Promise<void>;
+  const gate = new Promise<never>((_resolve, reject) => {
+    fail = async () => {
+      await act(async () => reject(new TypeError('Failed to fetch dynamically imported module')));
+    };
+  });
+  gate.catch(() => {});
+  lounge.gate = gate;
+  return () => fail();
+}
+
+const WARNING = 'Your call is still connected. Reload ends it.';
+
+describe('a Retry never reloads the page under a call', () => {
+  beforeEach(() => {
+    stubScreens(COMMUNITY_HOME_PATH);
     createViewport(1440);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     lounge.failLoads = 1;
     renewLoungeRoot();
-    setNewDesignStored(true);
-    const { container, track } = renderShell({ route: '/community/c-1' });
-    await flush();
-    const audio = container.querySelector('audio');
-    expect(screen.getByText('The new design could not be shown')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
-    expect(screen.queryByText('The new design could not be shown')).toBeNull();
-    expect(container.querySelector('audio')).toBe(audio);
-    expect(track.attach).toHaveBeenCalledTimes(1);
-    expect(counts.effectsUnmounts).toBe(0);
   });
 
-  it('a new shell that is still loading shows the spinner and keeps the call up', async () => {
-    createViewport(1440);
-    lounge.mode = 'suspend';
-    setNewDesignStored(true);
-    const { container, track } = renderShell({ route: '/community/c-1' });
-    await flush();
-    expect(screen.getByRole('progressbar')).toBeInTheDocument();
-    expect(screen.queryByTestId('app-suspended')).toBeNull();
-    // The old-look spinner is on screen: the global chrome must not yield to a shell that is not shown.
-    expect(readShownShellKind()).toBe('classic');
-    const audio = container.querySelector('audio');
-    if (audio === null) throw new Error(container.innerHTML);
-    expect(audio.isConnected).toBe(true);
-    expect(track.attach).toHaveBeenCalledTimes(1);
-    expect(counts.effectsMounts).toBe(1);
-    expect(counts.effectsUnmounts).toBe(0);
-  });
-});
-
-describe('history POP across the two shells (the phone Back, design risk 3)', () => {
-  it('Back from a lazy old-shell page to a new-design route never shows App\'s fallback, and keeps the call', async () => {
-    // Desktop: the harness's phone layout stubs out the page (MobileScreenContainer).
-    createViewport(1440);
-    renewSlowPage();
-    setDesignPreview('lounge');
-    // The user was on the marker, tapped into an old-shell page (a lazy chunk), and goes Back.
-    const { container, track, room } = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/community/c-1', '/debug/notifications'] });
-    expect(await screen.findByTestId('page')).toBeInTheDocument();
-    await flush();
-    const audio = container.querySelector('audio');
-    expect(audio).not.toBeNull();
-    // The first render of a lazy page on a cold start suspends to App's fallback; that is page load, not a flip.
-    appSuspended.shown = 0;
-
-    act(() => handles.navigate!(-1));
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
-    expect(appSuspended.shown).toBe(0);
-    expect(container.querySelector('audio')).toBe(audio);
-    expect(track.attach).toHaveBeenCalledTimes(1);
-    expect(track.detach).not.toHaveBeenCalled();
-    expect(room.disconnect).not.toHaveBeenCalled();
-    expect(counts.effectsMounts).toBe(1);
-    expect(counts.effectsUnmounts).toBe(0);
-  });
-
-  it('Back from a new-design route to an old-shell page that is still a lazy chunk never shows App\'s fallback', async () => {
-    // Desktop: the harness's phone layout stubs out the page (MobileScreenContainer).
-    createViewport(1440);
-    renewSlowPage();
-    setDesignPreview('lounge');
-    const { container, track, room } = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/debug/notifications', '/community/c-1'] });
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
-    const audio = container.querySelector('audio');
-
-    act(() => handles.navigate!(-1));
-    expect(await screen.findByTestId('page')).toBeInTheDocument();
-    expect(loungeShell(container)).toBeNull();
-    expect(appSuspended.shown).toBe(0);
-    expect(container.querySelector('audio')).toBe(audio);
-    expect(track.detach).not.toHaveBeenCalled();
-    expect(room.disconnect).not.toHaveBeenCalled();
-    expect(counts.effectsUnmounts).toBe(0);
-  });
-});
-
-describe('the design preview page (/debug/design)', () => {
-  it('lives inside the app shell in routes.tsx, unlike /debug/pwa', () => {
-    const element = AppRoutes({}) as React.ReactElement<{ children: React.ReactNode }>;
-    const table: RouteObject[] = createRoutesFromChildren(element.props.children);
-    const underShell = (path: string) =>
-      (matchRoutes(table, path) ?? []).some((match) => (match.route.element as React.ReactElement | undefined)?.type === AppShell);
-    expect(underShell('/debug/design')).toBe(true);
-    expect(underShell('/debug/pwa')).toBe(false);
-  });
-
-  it('turning the new design on there mid-call saves it and keeps the call', async () => {
-    createViewport(1440);
-    setNewDesignStored(false);
-    const { container, track, room } = renderShell({ route: '/debug/design', withRoutes: true });
-    await flush();
-    const audio = container.querySelector('audio');
-    expect(audio).not.toBeNull();
-
-    const toggle = await screen.findByLabelText('New design (saved to your account)');
-    expect(toggle).not.toBeChecked();
-    fireEvent.click(toggle);
-    await flush();
-    expect(toggle).toBeChecked();
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}').newDesign).toBe(true);
-
-    act(() => handles.navigate!('/community/c-1'));
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
-    expect(container.querySelector('audio')).toBe(audio);
-    expect(track.attach).toHaveBeenCalledTimes(1);
-    expect(track.detach).not.toHaveBeenCalled();
-    expect(room.localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
-    expect(counts.effectsMounts).toBe(1);
-    expect(counts.effectsUnmounts).toBe(0);
-  });
-});
-
-describe('before this browser knows the account\'s choice', () => {
-  const URL = 'http://localhost:3000/api/appearance-settings';
-  /** A settings request answered when the test says so. */
-  function gate(response: () => Response) {
-    let open: () => void = () => {};
-    const opened = new Promise<void>((resolve) => (open = resolve));
-    server.use(
-      http.get(URL, async () => {
-        await opened;
-        return response();
-      }),
-    );
-    return () => open();
-  }
-  const settings = (newDesign: boolean) => () => HttpResponse.json(createAppearanceSettings({ newDesign }));
-
-  beforeEach(() => {
-    sync.real = true;
-    createViewport(1440);
-  });
-
-  it.each([true, false])('shows a loading state, then the account\'s shell (new design %s)', async (on) => {
-    const answer = gate(settings(on));
-    const { container } = renderShell({ route: '/', inCall: false });
-    await flush();
-    expect(screen.getByRole('progressbar')).toBeInTheDocument();
-    expect(loungeShell(container)).toBeNull();
-    expect(screen.queryByTestId('rail')).toBeNull();
-
-    answer();
-    if (on) await vi.waitFor(() => expect(loungeShell(container)).not.toBeNull());
-    else expect(await screen.findByTestId('rail')).toBeInTheDocument();
-    expect(screen.queryByRole('progressbar')).toBeNull();
-  });
-
-  it('an account with it off never gets the new shell mounted', async () => {
-    const seen: Element[] = [];
-    const observer = new MutationObserver(() => {
-      const found = document.querySelector('[data-shell="lounge"]');
-      if (found) seen.push(found);
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-    server.use(http.get(URL, () => settings(false)()));
-    renderShell({ route: '/', inCall: false });
-    expect(await screen.findByTestId('rail')).toBeInTheDocument();
-    observer.disconnect();
-    expect(seen).toEqual([]);
-  });
-
-  it('uses the default when the settings request fails', async () => {
-    server.use(http.get(URL, () => new HttpResponse(null, { status: 500 })));
-    const { container } = renderShell({ route: '/', inCall: false });
-    await vi.waitFor(() => expect(loungeShell(container)).not.toBeNull());
-  });
-
-  it('a browser with a cached choice does not wait', async () => {
-    gate(settings(true));
-    setNewDesignStored(true);
-    const { container } = renderShell({ route: '/', inCall: false });
-    await flush();
-    expect(loungeShell(container)).not.toBeNull();
-  });
-
-  it('the desktop app does not wait, and never loads the new shell', async () => {
-    gate(settings(true));
-    platform.electron = true;
-    lounge.loaded = 0;
+  /** The failed screen, out of a call. */
+  async function failedOutOfCall() {
+    const reload = stubReload();
     renderShell({ route: '/community/c-1', inCall: false });
     await flush();
-    expect(screen.getByTestId('rail')).toBeInTheDocument();
-    expect(lounge.loaded).toBe(0);
+    expect(screen.getByRole('alert')).not.toHaveTextContent(WARNING);
+    return reload;
+  }
+
+  it.each([
+    ['that connects', { type: VoiceActionType.SetDmConnected, payload: { dmGroupId: 'dm-1', dmGroupName: 'Aiko' } }],
+    ['that is still joining', { type: VoiceActionType.SetConnecting, payload: true, dmGroupId: 'dm-1' }],
+  ] as const)('for a call %s while the load runs', async (_name, action) => {
+    const reload = await failedOutOfCall();
+    const fail = holdLoad();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    act(() => handles.dispatch!(action as VoiceAction));
+    await fail();
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(WARNING);
+  });
+
+  it('for a call being recovered', async () => {
+    const reload = await failedOutOfCall();
+    const fail = holdLoad();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    act(() => setRecoveryPending('vc-1'));
+    await fail();
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(WARNING);
+  });
+
+  it('for a saved connection whose recovery has not started', async () => {
+    setCachedItem('semaphore_voice_connection', { contextType: VoiceSessionType.Channel, timestamp: Date.now() });
+    const reload = stubReload();
+    renderShell({ route: '/community/c-1', inCall: false });
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent(WARNING);
+    const fail = holdLoad();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await fail();
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('a debug page that will not load', () => {
+  it('keeps the call, offers Reload with its warning, and a way back without one', async () => {
+    createViewport(1440);
+    stubScreens(COMMUNITY_HOME_PATH, NOT_FOUND_PATH);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const reload = stubReload();
+    slowPage = React.lazy(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module')));
+    const view = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/community/c-1'] });
+    await flush();
+    const expectSameCall = callProbe(view);
+    act(() => handles.navigate!('/debug/notifications'));
+    await flush();
+    expect(screen.queryByTestId('app-crashed')).toBeNull();
+    expectSameCall('the page failed');
+    expect(screen.getByText(WARNING)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(reload).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the app' }));
+    await flush();
+    expect(handles.pathname).toBe('/');
+    expectSameCall('back in the app');
   });
 });

@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { act, render } from '@testing-library/react';
@@ -10,7 +9,7 @@ import {
   type ThemeContextValue,
   type ThemeSettings,
 } from '../../contexts/ThemeContext';
-import { STORAGE_KEY, NEW_DESIGN_CACHE_VERSION, accentColors, defaultSettings } from '../../theme/constants';
+import { STORAGE_KEY, accentColors, defaultSettings } from '../../theme/constants';
 import { generateTheme } from '../../theme/themeConfig';
 
 let latest: ThemeContextValue;
@@ -89,13 +88,12 @@ describe('ThemeProvider appearance settings', () => {
     vi.unstubAllGlobals();
   });
 
-  it('defaults to the default accent primary, no match-system and the new design', () => {
+  it('defaults to the default accent primary, no match-system', () => {
     renderTheme();
     expect(latest.settings.baseColor).toBe(ACCENT_PRIMARY.teal);
     expect(latest.settings.baseColor).toBe(defaultSettings.baseColor);
     expect(latest.baseColor).toBe(ACCENT_PRIMARY.teal);
     expect(latest.matchSystem).toBe(false);
-    expect(latest.newDesign).toBe(true);
     expect(latest.effectiveMode).toBe('dark');
   });
 
@@ -111,7 +109,6 @@ describe('ThemeProvider appearance settings', () => {
       intensity: 'vibrant',
       baseColor: ACCENT_PRIMARY.purple,
       matchSystem: false,
-      newDesign: true,
     });
     expect(latest.effectiveMode).toBe('light');
   });
@@ -128,54 +125,17 @@ describe('ThemeProvider appearance settings', () => {
       intensity: 'vibrant',
       baseColor: ACCENT_PRIMARY.purple,
       matchSystem: false,
-      newDesign: true,
-      newDesignVersion: NEW_DESIGN_CACHE_VERSION,
-      // Nothing from the account yet.
-      newDesignKnown: false,
     });
   });
 
-  it('ignores a false cached before the new design was the default, from the first render, and keeps the rest', () => {
+  it('ignores the design choice an earlier version stored, and drops it', () => {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ mode: 'light', accentColor: 'purple', intensity: 'vibrant', newDesign: false }),
+      JSON.stringify({ mode: 'light', newDesign: false, newDesignVersion: 2, newDesignKnown: true }),
     );
-    const seen: boolean[] = [];
-    function Recorder() {
-      seen.push(useTheme().newDesign);
-      return null;
-    }
-    const changes: unknown[] = [];
-    function Listener() {
-      const { registerOnChange } = useTheme();
-      useEffect(() => registerOnChange((settings) => changes.push(settings)), [registerOnChange]);
-      return null;
-    }
-    render(
-      <ThemeProvider>
-        <Recorder />
-        <Listener />
-      </ThemeProvider>,
-    );
-    expect(seen.length).toBeGreaterThan(0);
-    expect(seen).not.toContain(false);
-    // What useThemeSync would be told (it sends nothing before the server's settings): never a false.
-    expect(changes).not.toContainEqual(expect.objectContaining({ newDesign: false }));
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject({
-      mode: 'light',
-      accentColor: 'purple',
-      intensity: 'vibrant',
-      newDesign: true,
-      newDesignVersion: NEW_DESIGN_CACHE_VERSION,
-    });
-  });
-
-  it('keeps a false the user chose after it, across a reload', () => {
-    const first = renderTheme();
-    act(() => latest.setNewDesign(false));
-    first.unmount();
     renderTheme();
-    expect(latest.newDesign).toBe(false);
+    expect(latest.settings).not.toHaveProperty('newDesign');
+    expect(Object.keys(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).sort()).toEqual(Object.keys(defaultSettings).sort());
   });
 
   it('falls back field by field for malformed stored values', () => {
@@ -187,7 +147,6 @@ describe('ThemeProvider appearance settings', () => {
         intensity: 42,
         baseColor: '#12345',
         matchSystem: 'yes',
-        newDesign: 1,
       }),
     );
     renderTheme();
@@ -409,18 +368,10 @@ describe('ThemeProvider appearance settings', () => {
         intensity: 42,
         baseColor: 'pink',
         matchSystem: 'yes',
-        newDesign: 1,
       } as unknown as ThemeSettings),
     );
 
     expect(latest.settings).toEqual(defaultSettings);
     expect(latest.baseColor).toBe(ACCENT_PRIMARY.teal);
-  });
-
-  it('toggles the new-design flag independently of the mode', () => {
-    renderTheme();
-    act(() => latest.setNewDesign(false));
-    expect(latest.newDesign).toBe(false);
-    expect(latest.settings.mode).toBe('dark');
   });
 });

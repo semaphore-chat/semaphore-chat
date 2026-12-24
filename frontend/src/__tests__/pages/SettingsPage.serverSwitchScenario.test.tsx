@@ -1,7 +1,7 @@
 /**
  * The server switch in Settings ends the session without the shared teardown (it clears the tokens
- * and reloads), so it calls clearShellSessionState itself. User A had the new design off and banner
- * state; after the switch, user B signing in on the reloaded tab gets the classic shell and none of it.
+ * and reloads), so it calls clearShellSessionState itself. User A had banner
+ * state; after the switch, user B signing in on the reloaded tab gets none of it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -11,7 +11,6 @@ import { renderWithProviders } from '../test-utils';
 import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 import { setElectronAPIOverride } from '../../utils/electronBridge';
 import { addServer, clearAllServers } from '../../utils/serverStorage';
-import { STORAGE_KEY } from '../../theme/constants';
 import { takeFirstAnnouncement } from '../../shell/bannerMemory';
 import { readDesktopSignInNotice, showDesktopSignInNotice } from '../../data/signInNotice';
 import { useConnectionState, useRecordConnectionHistory } from '../../data/connection';
@@ -48,7 +47,7 @@ function ConnectionProbe() {
   return <span data-testid="connection">{useConnectionState()}</span>;
 }
 
-describe('user A had the new design off; a switch to another server; user B signs in', () => {
+describe('a switch to another server; user B signs in', () => {
   const originalLocation = window.location;
 
   beforeEach(() => {
@@ -70,8 +69,7 @@ describe('user A had the new design off; a switch to another server; user B sign
     Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
   });
 
-  it('B gets the default design and none of A\'s banner state', async () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: false, newDesignVersion: 2 }));
+  it('B gets none of A\'s banner state', async () => {
     act(() => showDesktopSignInNotice());
     expect(takeFirstAnnouncement('banner:a-heard')).toBe(true);
     render(
@@ -89,8 +87,6 @@ describe('user A had the new design off; a switch to another server; user B sign
     await waitFor(() => expect(window.location.reload).toHaveBeenCalled(), { timeout: 4000 });
     unmount();
 
-    // The reloaded tab reads this browser's copy of the setting: the default for B
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: true });
     expect(readDesktopSignInNotice()).toBe(false);
     expect(takeFirstAnnouncement('banner:a-heard')).toBe(true);
     render(<ConnectionProbe />);

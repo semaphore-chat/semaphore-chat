@@ -1,11 +1,10 @@
 import React, { Suspense, useEffect, useState } from 'react';
+import { Outlet } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { instanceControllerGetPublicSettingsOptions } from '../api-client/@tanstack/react-query.gen';
-import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { useVoiceRecovery } from '../hooks/useVoiceRecovery';
 import { useVoiceForegroundResync } from '../hooks/useVoiceForegroundResync';
-import type { User } from '../types/auth.type';
 import { useThemeSync } from '../hooks/useThemeSync';
 import { useAppBadge } from '../hooks/useAppBadge';
 import { usePushResync } from '../hooks/usePushResync';
@@ -14,53 +13,55 @@ import { useRecordConnectionHistory } from '../data/connection';
 import { LayoutProviders } from '../components/LayoutProviders';
 import { VoiceSessionLayer } from '../components/Voice/VoiceSessionLayer';
 import { ErrorBoundary } from '../components/ErrorBoundary';
-import { AppLoadingFallback, NewDesignErrorFallback } from '../components/AppErrorFallback';
-import { ClassicShell } from './ClassicShell';
-import { ShellKindContext } from './shellKind';
-import { setDesignPreview } from './designPreview';
+import { AppLoadingFallback, LoadFailedScreen } from '../components/AppErrorFallback';
+import { RouteErrorBoundary } from '../components/RouteErrorBoundary';
+import { useCallUnderway } from '../hooks/useCallUnderway';
+import { CALL_RELOAD_WARNING } from '../utils/callReloadWarning';
 import type { LoungeChoice } from './chooseShell';
 import { useShellChoice } from './useShellChoice';
 import { useTrackViewedConversation } from './useTrackViewedConversation';
 import { noteVoiceChannels } from './voiceChannelMemory';
 import { VoiceSessionType } from '../contexts/VoiceContext';
+import { loadLoungeRoot } from './loungeRootChunk';
 import { currentLoungeRoot, renewLoungeRoot } from './loungeRootLazy';
 
 /**
- * The new shell below the voice layer, with its own boundary and Suspense: a crash, a failed chunk
- * or a slow one never reaches the call. The fallbacks are old-look (they cannot rely on the kit), so
- * the shell kind says `classic` while they show.
+ * The shell below the voice layer, with its own boundary and Suspense: a crash, a failed chunk
+ * or a slow one never reaches the call.
  */
 const LoungeShell: React.FC<{ choice: LoungeChoice }> = ({ choice }) => {
+  const inCall = useCallUnderway();
   const [Root, setRoot] = useState(currentLoungeRoot);
   return (
     <ErrorBoundary
       fallback={(_error, reset) => (
-        <ShellKindContext value="classic">
-          <NewDesignErrorFallback
-            onBack={() => {
-              // This tab shows the old design on the same page; the next visit to a new-design route gets a fresh
-              // load. The choice is deferred (useShellChoice): this screen stays until the old page is ready.
-              renewLoungeRoot();
-              setDesignPreview('classic');
-            }}
-            onRetry={() => {
-              setRoot(() => renewLoungeRoot());
-              reset();
-            }}
-          />
-        </ShellKindContext>
+        <LoadFailedScreen
+          inCall={inCall}
+          load={loadLoungeRoot}
+          onLoaded={() => {
+            setRoot(() => renewLoungeRoot());
+            reset();
+          }}
+        />
       )}
     >
-      <Suspense
-        fallback={
-          <ShellKindContext value="classic">
-            <AppLoadingFallback />
-          </ShellKindContext>
-        }
-      >
+      <Suspense fallback={<AppLoadingFallback />}>
         <Root choice={choice} />
       </Suspense>
     </ErrorBoundary>
+  );
+};
+
+/** A page without the shell (a debug page): its own boundary and Suspense, so neither reaches the call. */
+const BarePage: React.FC = () => {
+  const inCall = useCallUnderway();
+  return (
+    <RouteErrorBoundary warning={inCall ? CALL_RELOAD_WARNING : undefined}>
+      {/* A slow page chunk must not reach the app's Suspense, which would hide the call's layer. */}
+      <Suspense fallback={<AppLoadingFallback />}>
+        <Outlet />
+      </Suspense>
+    </RouteErrorBoundary>
   );
 };
 
@@ -74,22 +75,20 @@ const DesktopSignInNotice: React.FC = () => {
 
 /**
  * The signed-in app around every page: the app-wide hooks (each runs exactly
- * once), the providers, the call's audio and behaviour, and then the switch
- * between the old shell and the new design's shell.
+ * once), the providers, the call's audio and behaviour, and then the shell, or
+ * the bare page for the few routes that have no shell screen (the debug pages).
  *
- * Everything above the switch stays mounted whichever shell shows, so a call
- * never notices a change of shell, of width or of route. The new shell's error
- * boundary and its Suspense sit below the voice layer: a crash or a slow chunk
- * there never unmounts the call.
+ * Everything above that stays mounted, so a call never notices a change of width
+ * or of route. The shell's error boundary and its Suspense sit below the voice
+ * layer: a crash or a slow chunk there never unmounts the call.
  */
 const AppShell: React.FC = () => {
-  const { user: userData } = useCurrentUser();
   const { data: publicSettings } = useQuery(instanceControllerGetPublicSettingsOptions());
   const instanceName = publicSettings?.name || 'Semaphore Chat';
   const { state: voiceState, actions: voiceActions } = useVoiceConnection();
 
   // Sync theme settings with server (server wins on initial load)
-  const settingsUnavailable = useThemeSync();
+  useThemeSync();
 
   // Attempt to recover voice connection after page refresh. Called here only:
   // each call holds its own "attempted" flag, so a call inside a layout would
@@ -137,25 +136,16 @@ const AppShell: React.FC = () => {
   // Which conversation the route shows: for alerts, unread counts and marking notifications read.
   useTrackViewedConversation();
 
-  // Old shell or new: the route, the width and the "new design" setting (or this tab's preview). Null on a first
-  // sign-in in this browser, until the account's setting is here.
-  const choice = useShellChoice(settingsUnavailable);
+  // The shell's screen for this route, or null for a page without the shell.
+  const choice = useShellChoice();
 
   return (
     <LayoutProviders>
       <DesktopSignInNotice />
-      {/* The call's audio, subscriptions and behaviour, above the shell and
-          layout choice: a breakpoint or shell change swaps what is below, never these. */}
+      {/* The call's audio, subscriptions and behaviour, above the
+          shell: what is below swaps with the route, never these. */}
       <VoiceSessionLayer>
-        <ShellKindContext value={choice?.kind ?? 'classic'}>
-          {choice === null ? (
-            <AppLoadingFallback />
-          ) : choice.kind === 'classic' ? (
-            <ClassicShell userData={userData as User | undefined} />
-          ) : (
-            <LoungeShell choice={choice} />
-          )}
-        </ShellKindContext>
+        {choice === null ? <BarePage /> : <LoungeShell choice={choice} />}
       </VoiceSessionLayer>
     </LayoutProviders>
   );

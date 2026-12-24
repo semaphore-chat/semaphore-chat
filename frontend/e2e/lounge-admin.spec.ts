@@ -37,7 +37,7 @@ async function openAdmin(
   credentials: { username: string; password: string } = TEST_USER,
 ) {
   const session = await openSession(browser, credentials, viewport);
-  await session.page.goto(`/#${pagePath}?design=lounge`);
+  await session.page.goto(`/#${pagePath}`);
   await expect(session.page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
   return session;
 }
@@ -310,7 +310,7 @@ test.describe('The Lounge instance admin', () => {
   test('a plain member sees no page', async ({ browser, request }) => {
     const member = await registerFreshUser(request);
     const session = await openSession(browser, member, WIDE);
-    await session.page.goto('/#/admin?design=lounge');
+    await session.page.goto('/#/admin');
     await expect(session.page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
     await expect(session.page.getByText("You don't have access")).toBeVisible(EVENTUAL);
     await session.context.close();

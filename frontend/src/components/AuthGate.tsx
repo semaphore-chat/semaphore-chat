@@ -138,11 +138,10 @@ export function AuthGate() {
       const status = await refreshSessionOnLoad(refreshAbort);
       if (status === null) return;
       // The session ended between visits. No session on this page, so no
-      // endLocalSession: forget the new design's state of the one that ended,
-      // but keep a `?design=` link opened now (it outlives the login redirect).
-      // Its push subscription goes too.
+      // endLocalSession: forget the shell's state of the one that ended,
+      // but keep a `?design=lounge` link opened now. Its push subscription goes too.
       if (status === "rejected") {
-        clearShellSessionState(queryClient, { keepDesignPreview: true });
+        clearShellSessionState({ keepFixtures: true });
         void releasePushSubscription();
       }
       setAuthState(authStateAfterRefresh(status));
@@ -171,7 +170,7 @@ export function AuthGate() {
     }
 
     endSession(null);
-  }, [endSession, queryClient]);
+  }, [endSession]);
 
   // Phase 2: Token validation (runs after onboarding check completes)
   useEffect(() => {

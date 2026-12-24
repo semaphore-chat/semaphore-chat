@@ -6,8 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, renderHook, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useEffect, type ReactNode } from 'react';
-import { ThemeProvider, useTheme } from '../../contexts/ThemeContext';
+import { type ReactNode } from 'react';
 import { clearShellSessionState } from '../../shell/sessionState';
 import { BottomChromeProvider, createBottomChromeStore } from '../../contexts/BottomChromeContext';
 import { setElectronAPIOverride } from '../../utils/electronBridge';
@@ -169,17 +168,7 @@ describe('useNativeMoveNotice', () => {
   });
 });
 
-/** The account has the new design on, as the server's settings say (the desktop app keeps its classic shell). */
-function AccountWithNewDesign() {
-  const { applyServerSettings } = useTheme();
-  useEffect(() => {
-    applyServerSettings({ newDesign: true } as Parameters<typeof applyServerSettings>[0]);
-  }, [applyServerSettings]);
-  const { newDesign } = useTheme();
-  return <span>{`new design ${newDesign ? 'on' : 'off'}`}</span>;
-}
-
-describe('the classic shell', () => {
+describe('the classic offer', () => {
   async function shell() {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(<NativeMoveNudge />, { wrapper });
@@ -227,20 +216,6 @@ describe('the classic shell', () => {
     expect(await screen.findByRole('dialog', { name: 'Get the new app' })).toBeInTheDocument();
   });
 
-  it('shows the notice with the account\'s new design on', async () => {
-    bridge();
-    render(
-      <ThemeProvider>
-        <AccountWithNewDesign />
-        <NativeMoveNudge />
-      </ThemeProvider>,
-      { wrapper },
-    );
-    await settle();
-    expect(screen.getByText('new design on')).toBeInTheDocument();
-    expect(await screen.findByText(OFFER)).toBeInTheDocument();
-  });
-
   it('hides the banner under its dialog and returns focus to it on close', async () => {
     bridge();
     const user = await shell();
@@ -260,7 +235,7 @@ describe('the classic shell', () => {
     const user = await shell();
     await user.click(await screen.findByRole('button', { name: 'Get the new app' }));
     await screen.findByRole('dialog', { name: 'Get the new app' });
-    act(() => clearShellSessionState(new QueryClient()));
+    act(() => clearShellSessionState());
     await settle(500);
     expect(screen.queryByRole('dialog')).toBeNull();
   });

@@ -34,7 +34,7 @@ import { forgetRouteMemory, rememberActivatedRow } from '../../shell/routeMemory
 import LoungeRoot from '../../shell/lounge/LoungeRoot';
 
 vi.mock('../../hooks/useAppearance', () => ({
-  useAppearance: () => ({ baseColor: '#0d9488', mode: 'light', intensity: 'vibrant', newDesign: true }),
+  useAppearance: () => ({ baseColor: '#0d9488', mode: 'light', intensity: 'vibrant' }),
 }));
 vi.mock('../../hooks/useCurrentUser', () => ({
   useCurrentUser: () => ({ user: { id: 'u1', username: 'alexk', displayName: 'Alex K' }, isLoading: false, isError: false }),
@@ -157,10 +157,9 @@ const channelScreen: ThreeIslandsScreen = {
   useTitle: (params) => `Channel ${params.channelId}`,
 };
 
-const ALL: LoungeRoute['widths'] = ['phone', 'compact', 'wide'];
 const ROUTES: LoungeRoute[] = [
-  { path: '/fx/community/:communityId', widths: ALL, load: async () => ({ default: homeScreen }) },
-  { path: '/fx/community/:communityId/channel/:channelId', widths: ALL, load: async () => ({ default: channelScreen }) },
+  { path: '/fx/community/:communityId', load: async () => ({ default: homeScreen }) },
+  { path: '/fx/community/:communityId/channel/:channelId', load: async () => ({ default: channelScreen }) },
   ...LOUNGE_ROUTES,
 ];
 
@@ -181,11 +180,11 @@ function Handles() {
   return null;
 }
 
-/** AppShell's switch, reduced: the new shell for a registered path, a stand-in for the old shell otherwise. */
+/** AppShell's switch, reduced: the shell for a registered path, a stand-in for a bare page otherwise. */
 function Switch({ routes }: { routes: LoungeRoute[] }) {
   const { pathname } = useLocation();
-  const choice = useMemo(() => chooseShell({ pathname, enabled: true, fixtures: true, width: 'wide', routes }), [pathname, routes]);
-  return choice.kind === 'lounge' ? <LoungeRoot choice={choice} /> : <div data-testid="classic-shell" />;
+  const choice = useMemo(() => chooseShell({ pathname, fixtures: true, routes }), [pathname, routes]);
+  return choice ? <LoungeRoot choice={choice} /> : <div data-testid="classic-shell" />;
 }
 
 /** The old shell's theme asking for its theme-color, as ThemeContext does. */
@@ -343,7 +342,6 @@ describe('descriptors', () => {
   it("the shell's community links are the app's routes, unless the descriptor (a fixture) sets its own", async () => {
     const fixtureLike: LoungeRoute = {
       path: '/fx/fixture/:communityId',
-      widths: ALL,
       load: async () => ({ default: { ...homeScreen, links: { community: (id: string) => `#/fx/fixture/${id}`, channel: (c: string, ch: string) => `#/fx/fixture/${c}/${ch}` } } }),
     };
     ROUTES.unshift(fixtureLike);
@@ -387,7 +385,6 @@ describe('descriptors', () => {
     };
     const crashing: LoungeRoute = {
       path: '/fx/community/:communityId',
-      widths: ALL,
       load: async () => ({ default: { ...homeScreen, Centre: Crashing } }),
     };
     ROUTES.unshift(crashing);
@@ -657,7 +654,6 @@ describe('error boundaries reset on the path (I4)', () => {
     };
     const picky: LoungeRoute = {
       path: '/fx/community/:communityId/channel/:channelId',
-      widths: ALL,
       load: async () => ({ default: { ...channelScreen, Centre: Picky } }),
     };
     ROUTES.unshift(picky);
@@ -744,7 +740,7 @@ describe('the probes of a stage (one per hook, each with its own key)', () => {
         return 'Room fx';
       },
     };
-    const roomRoute: LoungeRoute = { path: '/fx/community/:communityId/room/:channelId', widths: ALL, load: async () => ({ default: room }) };
+    const roomRoute: LoungeRoute = { path: '/fx/community/:communityId/room/:channelId', load: async () => ({ default: room }) };
     ROUTES.unshift(roomRoute);
     try {
       renderFrame('/fx/community/c-1/room/vc-1');
@@ -849,8 +845,8 @@ describe('the crash screen after a screen failed to load', () => {
       .mockResolvedValue({ default: { template: 'bare', Body: InboxStandIn, useTitle: () => null } });
     const { user } = renderFrame('/direct-messages', {
       routes: [
-        { path: '/', widths: ALL, load: () => import('../../shell/lounge/screens/RedirectScreens') },
-        { path: '/direct-messages', widths: ALL, load: inbox },
+        { path: '/', load: () => import('../../shell/lounge/screens/RedirectScreens') },
+        { path: '/direct-messages', load: inbox },
       ],
     });
     await user.click(await screen.findByRole('button', { name: 'Back to the app' }));

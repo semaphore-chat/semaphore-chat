@@ -400,6 +400,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
     expect((await logout).ok(), 'the server confirmed the logout').toBe(true);
 
     await expect(page).toHaveURL(/#\/login/, EVENTUAL);
+    // The tab's test fixtures close with the session.
     await expect.poll(() => page.evaluate(() => sessionStorage.getItem('semaphore-design-preview')), EVENTUAL).toBeNull();
 
     // Replayed from a context that never saw the logout's Set-Cookie: only the server can refuse them.
@@ -536,7 +537,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
     const world = await loungeWorld(request);
     const { context, page } = await openSession(browser, world.member, COMPACT);
     try {
-      await page.goto(`/#/community/${world.c1.id}?design=lounge`);
+      await page.goto(`/#/community/${world.c1.id}`);
       await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
       await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}/channel/[^/?]+$`), EVENTUAL);
       await expect(page.getByRole('heading', { name: /^# /, level: 1 })).toBeVisible(EVENTUAL);
@@ -548,7 +549,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
     }
   });
 
-  test('/community/create at 390 px with the new design on is the new shell\'s create screen, not a community', async ({ browser, request }, testInfo) => {
+  test('/community/create at 390 px is the shell\'s create screen, not a community', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
     const { context, page } = await sessionOnFixture(browser, TEST_USER, PHONE, world.c1.id, world.c1.name, { where: 'real' });
     try {

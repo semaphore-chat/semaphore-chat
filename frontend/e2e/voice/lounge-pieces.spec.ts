@@ -1048,7 +1048,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       if (/\/api\/livekit\/(token|dm-token)$/.test(new URL(req.url()).pathname)) tokens.push(req.url());
     });
 
-    await a.page.goto(`/#${channelRoute(communityId, channelId)}?design=lounge`);
+    await a.page.goto(`/#${channelRoute(communityId, channelId)}`);
     await expect(a.page.locator('[data-shell="lounge"]')).toBeAttached({ timeout: 20_000 });
     // Counts getUserMedia from here on: nothing before the press has asked for the microphone.
     await a.page.evaluate(countGetUserMedia);
@@ -1578,7 +1578,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     const communityId = await testCommunityId(a);
     const channelId = await channelIdByName(a, communityId, CH);
     await a.page.setViewportSize({ width: 1440, height: 900 });
-    await a.page.goto(`/#${channelRoute(communityId, channelId)}?design=lounge`);
+    await a.page.goto(`/#${channelRoute(communityId, channelId)}`);
     await expect(a.page.getByTestId('lounge-room-prejoin')).toBeVisible({ timeout: 20_000 });
     await a.page.getByRole('button', { name: 'Join room', exact: true }).click();
     await expect.poll(() => state(a), { timeout: 30_000, message: 'A joins from the stage' }).toBe('connected');
@@ -1762,7 +1762,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
 
     a = await launchA();
     await a.page.setViewportSize({ width: 1440, height: 900 });
-    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await a.page.goto(`/#/direct-messages/${dmGroupId}`);
     await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
     // The server lists B in the call; the screen's prompt says who is in it.
     await expect
@@ -1795,7 +1795,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
 
     // A opens the conversation and starts its call from the header.
     await a.page.setViewportSize({ width: 1440, height: 900 });
-    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await a.page.goto(`/#/direct-messages/${dmGroupId}`);
     await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
     await a.page.getByRole('button', { name: 'Start call', exact: true }).click();
     await expect.poll(() => state(a), { timeout: 30_000, message: 'A starts the DM call' }).toBe('connected');
@@ -1851,7 +1851,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       .poll(() => p.page.evaluate(() => document.querySelectorAll('audio').length), POLL)
       .toBeGreaterThan(0);
     return p.page.evaluate(() => {
-      (window.__lkRoom as unknown as Record<string, unknown>).__probe = 'shell-switch';
+      (window.__lkRoom as unknown as Record<string, unknown>).__probe = 'call-survives';
       window.__probeAudios = Array.from(document.querySelectorAll('audio'));
       return { gum: window.__gumCount ?? -1, audioCount: window.__probeAudios.length };
     });
@@ -1870,7 +1870,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(fixture(b.page)).toBeVisible();
 
     await a.page.setViewportSize({ width, height: 900 });
-    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await a.page.goto(`/#/direct-messages/${dmGroupId}`);
     await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
     await a.page.getByRole('button', { name: 'Start call', exact: true }).click();
     await expect.poll(() => state(a), { timeout: 30_000, message: 'A starts the DM call' }).toBe('connected');
@@ -1894,7 +1894,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(fixture(b.page)).toBeVisible();
 
     await a.page.setViewportSize({ width: 1440, height: 900 });
-    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await a.page.goto(`/#/direct-messages/${dmGroupId}`);
     await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
     await a.page.getByRole('button', { name: 'Start call', exact: true }).click();
     await expect.poll(() => state(a), { timeout: 30_000, message: 'A starts the DM call' }).toBe('connected');
@@ -2036,7 +2036,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(fixture(c.page)).toBeVisible();
 
     await a.page.setViewportSize(PHONE);
-    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await a.page.goto(`/#/direct-messages/${dmGroupId}`);
     await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
     await a.page.getByRole('button', { name: 'Start call', exact: true }).click();
     await expect.poll(() => state(a), { timeout: 30_000, message: 'A starts the group call' }).toBe('connected');
@@ -2079,7 +2079,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     }
 
     await a.page.setViewportSize({ width: 1440, height: 900 });
-    await a.page.goto(`/#/direct-messages/${dmGroupId}?design=lounge`);
+    await a.page.goto(`/#/direct-messages/${dmGroupId}`);
     await expect(shell(a.page)).toBeAttached({ timeout: 20_000 });
     await a.page.getByRole('button', { name: 'Start call', exact: true }).click();
     await expect.poll(() => state(a), { timeout: 30_000, message: 'A starts the group call' }).toBe('connected');

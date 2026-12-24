@@ -1,6 +1,6 @@
 /**
  * The Lounge's channel search, communities list and not-found page (#848 C4), on the real routes and the real
- * backend (the new design on for this tab through `?design=lounge`):
+ * backend:
  *
  *   - typing in the full-screen search finds a seeded message and choosing it jumps to that message in the channel;
  *   - `/communities` lists the user's communities;
@@ -30,7 +30,7 @@ test.describe('The Lounge search, communities and not-found page', () => {
     const message = await sendTestMessage(request, world.c1.lobbyId, needle, world.owner.token);
     const { context, page } = await openSession(browser, world.member, PHONE);
     try {
-      await page.goto(`/#/community/${world.c1.id}/channel/${world.c1.lobbyId}/search?design=lounge`);
+      await page.goto(`/#/community/${world.c1.id}/channel/${world.c1.lobbyId}/search`);
       await expect(lounge(page)).toBeAttached(EVENTUAL);
       const field = page.getByRole('searchbox', { name: 'Search messages' });
       await expect(field).toBeVisible(EVENTUAL);
@@ -56,7 +56,7 @@ test.describe('The Lounge search, communities and not-found page', () => {
     const world = await loungeWorld(request);
     const { context, page } = await openSession(browser, world.member, PHONE);
     try {
-      await page.goto('/#/communities?design=lounge');
+      await page.goto('/#/communities');
       await expect(lounge(page)).toBeAttached(EVENTUAL);
       await expect(page.getByRole('heading', { name: 'Communities', level: 1 })).toBeVisible(EVENTUAL);
       await expect(page.getByRole('link', { name: new RegExp(world.c1.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) })).toBeVisible(EVENTUAL);
@@ -72,7 +72,7 @@ test.describe('The Lounge search, communities and not-found page', () => {
     const world = await loungeWorld(request);
     const { context, page } = await openSession(browser, world.member, PHONE);
     try {
-      await page.goto('/#/no/such/page?design=lounge');
+      await page.goto('/#/no/such/page');
       await expect(lounge(page)).toBeAttached(EVENTUAL);
       await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible(EVENTUAL);
       await expect(page.getByRole('button', { name: 'Go to inbox' })).toBeVisible();

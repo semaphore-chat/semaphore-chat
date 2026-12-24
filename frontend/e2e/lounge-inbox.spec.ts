@@ -1,5 +1,5 @@
 /**
- * The Lounge inbox (C4 I1a) on the real routes `/direct-messages` and `/notifications`, with the new design on.
+ * The Lounge inbox (C4 I1a) on the real routes `/direct-messages` and `/notifications`.
  *
  * Each test builds its own world (`loungeWorld`): the seeded `testuser` (the owner) and a fresh member N. The owner
  * sends N a direct message and @mentions N in C1's lobby; N opens the inbox.
@@ -67,8 +67,7 @@ async function mentionCount(request: APIRequestContext, token: string, channelId
 }
 
 async function openInbox(page: Page, path = '/direct-messages'): Promise<void> {
-  const join = path.includes('?') ? '&' : '?';
-  await page.goto(`/#${path}${join}design=lounge`);
+  await page.goto(`/#${path}`);
   await expect(lounge(page)).toBeAttached(EVENTUAL);
   await expect(inbox(page)).toBeVisible(EVENTUAL);
 }
@@ -195,7 +194,7 @@ test.describe('The Lounge inbox', () => {
     const { context, page } = await openSession(browser, world.member, WIDE);
     try {
       // Read the lobby without the inbox: the server clears the channel's mention count and reads its notifications.
-      await page.goto(`/#/community/${world.c1.id}/channel/${world.c1.lobbyId}?design=lounge`);
+      await page.goto(`/#/community/${world.c1.id}/channel/${world.c1.lobbyId}`);
       await expect(page.getByRole('heading', { name: '# lobby', level: 1 })).toBeVisible(EVENTUAL);
       await expect.poll(() => mentionCount(request, world.member.token, world.c1.lobbyId), EVENTUAL).toBe(0);
       await expect

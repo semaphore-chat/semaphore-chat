@@ -11,7 +11,6 @@ import { NATIVE_NUDGE_DELAY_MS, resetNativeAppNudgeMemory } from '../../../data/
 const m = vi.hoisted(() => ({
   ringing: null as object | null,
   webUpdate: null as object | null,
-  design: null as null | { serverSettingsApplied: boolean; newDesign?: boolean },
 }));
 vi.mock('../../../hooks/useVoiceConnection', () => ({
   useVoiceConnection: () => ({ state: { isConnected: false, isConnecting: false } }),
@@ -22,7 +21,6 @@ vi.mock('../../../data/connection', async (importOriginal) => ({
 }));
 vi.mock('../../../data/pwa', () => ({ useBrowserOnline: () => true, useWebUpdate: () => m.webUpdate }));
 vi.mock('../../../contexts/IncomingCallContext', () => ({ useIncomingCall: () => ({ incomingCall: m.ringing }) }));
-vi.mock('../../../contexts/ThemeContext', () => ({ useNewDesignSwitch: () => m.design }));
 vi.mock('../../../hooks/useAppearance', () => ({
   useAppearance: () => ({ baseColor: '#8E75FF', mode: 'dark', intensity: 'minimal' }),
 }));
@@ -35,7 +33,7 @@ const LINUX = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0.0
 beforeEach(() => {
   localStorage.clear();
   resetNativeAppNudgeMemory();
-  Object.assign(m, { ringing: null, webUpdate: null, design: null });
+  Object.assign(m, { ringing: null, webUpdate: null });
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(LINUX);
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64');
   // Time passes by itself, and the offer's delay can be skipped.
@@ -79,7 +77,6 @@ describe('NativeAppNudge (classic shell)', () => {
   it.each([
     ['a call rings', () => (m.ringing = {})],
     ['a web update waits', () => (m.webUpdate = {})],
-    ['the account settings are still loading', () => (m.design = { serverSettingsApplied: false })],
   ])('waits while %s', (_name, arrange) => {
     arrange();
     renderNudge();

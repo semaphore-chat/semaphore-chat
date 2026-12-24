@@ -16,7 +16,6 @@ import { BottomChromeProvider } from '../../../contexts/BottomChromeContext';
 import { IncomingCallProvider } from '../../../contexts/IncomingCallContext';
 import { RoomContext } from '../../../contexts/RoomContextDef';
 import { chooseShell } from '../../../shell/chooseShell';
-import { useWidthRange } from '../../../kit';
 import { LOUNGE_ROUTES, type LoungeRoute } from '../../../shell/loungeRoutes';
 import type { ChannelScreen, LoungeScreenProps } from '../../../shell/lounge/screen';
 import LoungeRoot from '../../../shell/lounge/LoungeRoot';
@@ -92,7 +91,6 @@ vi.mock('../../../data/channels', async (importOriginal) => ({
   }),
 }));
 
-const ALL: LoungeRoute['widths'] = ['phone', 'compact', 'wide'];
 const PATH = '/fx/channel/:communityId/:channelId';
 const URL = '/fx/channel/c-1/ch-1';
 
@@ -134,16 +132,15 @@ const ChatStub = () => {
 
 function Harness({ routes }: { routes: LoungeRoute[] }): React.JSX.Element {
   const { pathname } = useLocation();
-  const width = useWidthRange();
   const choice = useMemo(
-    () => chooseShell({ pathname, enabled: true, width, routes }),
-    [pathname, routes, width],
+    () => chooseShell({ pathname, routes })!,
+    [pathname, routes],
   );
-  return choice.kind === 'lounge' ? <LoungeRoot choice={choice} /> : <div>classic</div>;
+  return <LoungeRoot choice={choice} />;
 }
 
 function renderChannel(centre: ComponentType<LoungeScreenProps>) {
-  const route: LoungeRoute = { path: PATH, widths: ALL, load: async () => ({ default: descriptorWith(centre) }) };
+  const route: LoungeRoute = { path: PATH, load: async () => ({ default: descriptorWith(centre) }) };
   const routes = [route, ...LOUNGE_ROUTES];
   viewport(WIDTH.wide);
   const view = renderWithProviders(

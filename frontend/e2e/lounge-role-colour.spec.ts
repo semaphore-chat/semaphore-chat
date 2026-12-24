@@ -39,7 +39,7 @@ test('a coloured, grouped role shows in the member list and on a message, live a
 
   const { context, page } = await openSession(browser, world.member, WIDE);
   try {
-    await page.goto(`/#/community/${world.c1.id}/channel/${world.c1.lobbyId}?design=lounge`);
+    await page.goto(`/#/community/${world.c1.id}/channel/${world.c1.lobbyId}`);
     const message = page.getByRole('article').filter({ hasText: 'painted in red' });
     await expect(message).toBeVisible(EVENTUAL);
     const author = message.getByRole('button', { name: world.member.username, exact: true });

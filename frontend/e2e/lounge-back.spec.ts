@@ -54,7 +54,7 @@ async function openChat(page: Page, communityId: string, channelId: string): Pro
 }
 
 /** The URL is the chat's, with nothing after the path but the design switch. */
-const onChat = (path: string) => new RegExp(`#${escapeRe(path)}(\\?design=lounge)?$`);
+const onChat = (path: string) => new RegExp(`#${escapeRe(path)}$`);
 
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
@@ -302,7 +302,7 @@ test.describe('Leaving a community on a touch device (412 px)', () => {
     const world = await loungeWorld(request);
     const { context, page } = await openTouchSession(browser, world.member);
     try {
-      await page.goto('/#/communities?design=lounge');
+      await page.goto('/#/communities');
       await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
       await page.getByRole('link', { name: world.c1.name }).tap();
       await page.getByRole('button', { name: `${world.c1.name}, community menu` }).tap();
@@ -316,7 +316,7 @@ test.describe('Leaving a community on a touch device (412 px)', () => {
       await expect(dialog).toHaveCount(0);
 
       await page.goBack();
-      await expect(page).toHaveURL(/#\/communities(\?design=lounge)?$/, EVENTUAL);
+      await expect(page).toHaveURL(/#\/communities$/, EVENTUAL);
       await expect(page.getByRole('heading', { name: 'Communities', level: 1 })).toBeVisible(EVENTUAL);
       await expect(page.getByRole('link', { name: world.c1.name })).toHaveCount(0);
     } finally {
@@ -328,7 +328,7 @@ test.describe('Leaving a community on a touch device (412 px)', () => {
     const world = await loungeWorld(request);
     const { context, page } = await openTouchSession(browser, TEST_USER);
     try {
-      await page.goto('/#/communities?design=lounge');
+      await page.goto('/#/communities');
       await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
       await page.getByRole('link', { name: world.c1.name }).tap();
       await page.getByRole('button', { name: `${world.c1.name}, community menu` }).tap();

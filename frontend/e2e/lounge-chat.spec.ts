@@ -24,7 +24,7 @@ const chatHeading = (page: Page, name: string) => page.getByRole('heading', { na
 const messages = (page: Page) => page.getByRole('list', { name: 'Messages' });
 const row = (page: Page, text: string | RegExp) => messages(page).getByRole('article').filter({ hasText: text });
 
-/** Opens a channel's chat on `where` with the new design on for this tab (`?design=lounge`), plus any other query. */
+/** Opens a channel's chat on `where`, plus any other query. `?design=lounge` opens the fixtures to this tab. */
 async function openChat(page: Page, communityId: string, channelId: string, query = '', where: LoungeWhere = 'fixture'): Promise<void> {
   const extra = query ? `${query}&` : '';
   await page.goto(`/#${chatPath(where, communityId, channelId)}?${extra}design=lounge`);
@@ -276,14 +276,14 @@ test.describe('The Lounge chat (390 px)', () => {
     const { context, page } = await openSession(browser, world.member, { width: 820, height: 1180 });
     const real = chatPath('real', world.c1.id, world.c1.lobbyId);
     try {
-      await page.goto(`/#${real}?design=lounge`);
+      await page.goto(`/#${real}`);
       await expect(chatHeading(page, 'lobby')).toBeVisible(EVENTUAL);
       await expect(page.locator('[data-shell="lounge"]')).toBeAttached();
 
       for (const viewport of [{ width: 820, height: 1180 }, PHONE]) {
         await page.setViewportSize(viewport);
         // A voice channel's route is the Lounge stage: the room before you join.
-        await page.goto(`/#${chatPath('real', world.c1.id, world.c1.hangoutId)}?design=lounge`);
+        await page.goto(`/#${chatPath('real', world.c1.id, world.c1.hangoutId)}`);
         await expect(page.locator('[data-shell="lounge"]'), `${viewport.width}px`).toBeAttached(EVENTUAL);
         await expect(page.getByTestId('lounge-room-prejoin'), `${viewport.width}px`).toBeVisible(EVENTUAL);
         await expect(page.getByRole('heading', { name: 'hangout', level: 1 }), `${viewport.width}px`).toBeVisible(EVENTUAL);
@@ -302,13 +302,13 @@ test.describe('The Lounge chat (390 px)', () => {
         const cold = await context.newPage();
         try {
           await cold.setViewportSize(viewport);
-          await cold.goto(`/#${chatPath('real', world.c1.id, world.c1.hangoutId)}?design=lounge`);
+          await cold.goto(`/#${chatPath('real', world.c1.id, world.c1.hangoutId)}`);
           await expect(cold.locator('[data-shell="lounge"]'), `${viewport.width}px, cold`).toBeAttached(EVENTUAL);
           await expect(cold.getByTestId('lounge-room-prejoin'), `${viewport.width}px, cold`).toBeVisible(EVENTUAL);
           await expect(cold.getByRole('heading', { name: 'hangout', level: 1 }), `${viewport.width}px, cold`).toBeVisible(EVENTUAL);
           await expect(cold.getByRole('textbox', { name: /^Message #/ }), `${viewport.width}px, cold`).toHaveCount(0);
-          // The tab really has the new design on: its text channel is the Lounge chat.
-          await cold.goto(`/#${real}?design=lounge`);
+          // Its text channel is the chat.
+          await cold.goto(`/#${real}`);
           await expect(chatHeading(cold, 'lobby'), `${viewport.width}px, cold`).toBeVisible(EVENTUAL);
         } finally {
           await cold.close();

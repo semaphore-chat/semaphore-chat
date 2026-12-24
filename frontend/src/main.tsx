@@ -10,7 +10,7 @@ import { settleOwedServerSignOut } from "./utils/serverSignOut";
 import { isElectron } from "./utils/platform";
 import { queryClient } from "./queryClient";
 import { pathLinkToHash } from "./utils/pathLinkToHash";
-import { preloadLoungeRoot } from "./shell/preloadLoungeRoot";
+import { loadLoungeRoot } from "./shell/loungeRootChunk";
 import { installFirstPopState } from "./utils/firstPopState";
 
 // Configure the generated API client (auth interceptors, base URL)
@@ -45,8 +45,8 @@ if (hashUrl) {
   history.replaceState(null, "", hashUrl);
 }
 
-// The new design's shell: fetch it now rather than after sign-in.
-preloadLoungeRoot(window.location.hash);
+// The shell's chunk: fetch it now rather than after sign-in. A failure is retried, and shown, by AppShell.
+loadLoungeRoot().catch(() => undefined);
 
 // Before the router adds its own popstate listener: the system Back must hear each one first.
 installFirstPopState();

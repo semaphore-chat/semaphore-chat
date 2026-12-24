@@ -2,12 +2,10 @@
  * useAppearance Hook
  *
  * The appearance the new design shell needs, in kit-independent names:
- * `KitProvider` takes `base`, `mode` and `intensity`, and `newDesign` decides
- * whether that shell is shown at all.
+ * `KitProvider` takes `base`, `mode` and `intensity`.
  */
 
 import { ACCENT_NAMES, ACCENT_PRIMARY } from '@semaphore-chat/shared';
-import { clearDesignPreview } from '../shell/designPreview';
 import { useTheme } from '../contexts/ThemeContext';
 import type { IntensityName, ModeName } from '../theme/derive/derivePalette';
 
@@ -17,12 +15,11 @@ export interface Appearance {
   /** The OS preference when "match system" is on, the chosen mode otherwise. */
   mode: ModeName;
   intensity: IntensityName;
-  newDesign: boolean;
 }
 
 export function useAppearance(): Appearance {
-  const { baseColor, effectiveMode, settings, newDesign } = useTheme();
-  return { baseColor, mode: effectiveMode, intensity: settings.intensity, newDesign };
+  const { baseColor, effectiveMode, settings } = useTheme();
+  return { baseColor, mode: effectiveMode, intensity: settings.intensity };
 }
 
 export interface AppearanceSettings {
@@ -43,17 +40,14 @@ export interface AppearanceSettings {
    */
   setBaseColor(hex: string): boolean;
   setIntensity(intensity: IntensityName): void;
-  /** Whether the new design is on (the account setting), and its switch. */
-  newDesign: boolean;
-  setNewDesign(newDesign: boolean): void;
 }
 
 /**
  * The appearance settings and their setters, for the new design's Settings > Appearance. Every write goes through the
- * app's ThemeProvider, so `useThemeSync` stays the one path to the server and both shells see one set of settings.
+ * app's ThemeProvider, so `useThemeSync` stays the one path to the server.
  */
 export function useAppearanceSettings(): AppearanceSettings {
-  const { settings, baseColor, effectiveMode, matchSystem, newDesign, setNewDesign, setMode, setMatchSystem, setBaseColor, setAccentColor, setIntensity } =
+  const { settings, baseColor, effectiveMode, matchSystem, setMode, setMatchSystem, setBaseColor, setAccentColor, setIntensity } =
     useTheme();
   return {
     mode: settings.mode,
@@ -73,11 +67,5 @@ export function useAppearanceSettings(): AppearanceSettings {
       return setBaseColor(lower);
     },
     setIntensity,
-    newDesign,
-    setNewDesign: (next: boolean) => {
-      // The switch says what this tab shows: a preview or "Use the old design" must not outrank it.
-      clearDesignPreview();
-      setNewDesign(next);
-    },
   };
 }

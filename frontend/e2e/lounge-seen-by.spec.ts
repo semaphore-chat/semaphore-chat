@@ -33,7 +33,7 @@ test('the sender sees "Seen by" once the other person reads the conversation, un
     headers: { Authorization: `Bearer ${world.owner.token}` },
   });
   expect(created.ok()).toBe(true);
-  const dmPath = `/#/direct-messages/${(await created.json()).id as string}?design=lounge`;
+  const dmPath = `/#/direct-messages/${(await created.json()).id as string}`;
 
   const owner = await openSession(browser, TEST_USER, WIDE);
   const member = await openSession(browser, world.member, WIDE);

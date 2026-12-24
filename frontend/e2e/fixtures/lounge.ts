@@ -1,10 +1,10 @@
 /**
  * Helpers for the Lounge (new design shell) specs: `lounge-pieces.spec.ts`, `voice/lounge-pieces.spec.ts` and
- * `voice/shell-switch.spec.ts`.
+ * `voice/call-survives.spec.ts`.
  *
  * The Lounge's hidden community fixture is `/__lounge/community/:communityId`: every piece of the shell on real
  * data (dock, left island with the user card, members, call slot, banners) around a placeholder centre. It is
- * reached only with the new design on (`?design=lounge` for one tab, or the account setting).
+ * reached only in a tab opened with `?design=lounge`.
  */
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { API_BASE, TEST_USER, loginViaApi } from './auth.fixture';
@@ -19,13 +19,6 @@ declare global {
     __probeAudios?: HTMLAudioElement[];
   }
 }
-
-/**
- * Requests that would mean the new shell or the kit fonts loaded: its modules (dev server) or chunks
- * (build), the kit, or the kit's font families. Not shell/loungeRootChunk.ts: that two-line loader is
- * eager by design (in a build it is part of the entry chunk).
- */
-export const NEW_SHELL_REQUEST = /\/src\/shell\/lounge\/|\/assets\/(LoungeRoot|MarkerScreen|kit)-|\/src\/kit\/|bricolage|figtree/i;
 
 /**
  * Counts getUserMedia calls on this page (a probe for the test only), and separately those that asked for video.
@@ -52,24 +45,15 @@ export async function goTo(page: Page, hashPath: string): Promise<void> {
   }, `#${hashPath}`);
 }
 
-/** Turns the account's new-design switch on or off through the API (for a participant). */
-export async function setAccountNewDesign(p: Participant, on: boolean): Promise<void> {
-  const res = await p.context.request.patch(`${API_BASE}/appearance-settings`, {
-    headers: { Authorization: `Bearer ${p.accessToken}` },
-    data: { newDesign: on },
-  });
-  if (!res.ok()) throw new Error(`PATCH appearance-settings: ${res.status()} ${await res.text()}`);
-}
-
 /**
  * Tags what must survive every step: the Room object and the remote <audio> elements, once `remote`'s mic and
  * soundboard tracks both have theirs (the soundboard one can land after audio flows). `remote` may have joined from
- * a classic bar or a Lounge room card: both publish the soundboard track (useSoundboardWarmup).
+ * the stage or a room card: both publish the soundboard track (useSoundboardWarmup).
  */
 export async function tagCall(p: Participant, remote: Participant): Promise<{ gum: number; audioCount: number }> {
   await waitForRemoteAudioElements(p, remote);
   return p.page.evaluate(() => {
-    (window.__lkRoom as unknown as Record<string, unknown>).__probe = 'shell-switch';
+    (window.__lkRoom as unknown as Record<string, unknown>).__probe = 'call-survives';
     window.__probeAudios = Array.from(document.querySelectorAll('audio'));
     return { gum: window.__gumCount ?? -1, audioCount: window.__probeAudios.length };
   });
@@ -107,7 +91,7 @@ export async function expectCallUntouched(
       ? { probe: now.probe, state: now.state, gum: now.gum, audioCount: now.audioCount, anyPaused: now.anyPaused }
       : now;
   expect(compared, step).toEqual({
-    probe: 'shell-switch',
+    probe: 'call-survives',
     state: 'connected',
     gum: before.gum,
     audioCount: before.audioCount,
@@ -145,7 +129,7 @@ export const loungeUrl = (where: LoungeWhere, communityId: string) =>
   new RegExp(`#${loungePath(where, communityId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
 
 /**
- * Opens the community fixture with the new design on for this tab (the `?design=lounge` preview) and waits for
+ * Opens the community fixture (`?design=lounge` opens it to this tab) and waits for
  * the shell and the community's header. The `?design=` parameter is removed by a `replace` navigation, so the URL
  * is not asserted here. `page.goto`: a page load (use `goTo` to keep a running call).
  */

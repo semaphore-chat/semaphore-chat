@@ -99,7 +99,7 @@ describe('useThemeSync with the appearance fields', () => {
     vi.unstubAllGlobals();
   });
 
-  it('applies baseColor, matchSystem and newDesign from the server on load', async () => {
+  it('applies baseColor, matchSystem from the server on load, and ignores newDesign', async () => {
     const matchMedia = vi.fn(() => ({
       matches: true,
       media: '(prefers-color-scheme: dark)',
@@ -114,7 +114,7 @@ describe('useThemeSync with the appearance fields', () => {
       intensity: 'balanced',
       baseColor: ACCENT_PRIMARY.purple,
       matchSystem: true,
-      newDesign: true,
+      newDesign: false,
     });
     renderSync();
 
@@ -122,7 +122,7 @@ describe('useThemeSync with the appearance fields', () => {
     expect(latest.baseColor).toBe(ACCENT_PRIMARY.purple);
     expect(latest.settings.accentColor).toBe('purple');
     expect(latest.settings.intensity).toBe('balanced');
-    expect(latest.newDesign).toBe(true);
+    expect(latest.settings).not.toHaveProperty('newDesign');
     // match-system is on, so the OS preference (dark) beats the server's own mode,
     // in the very render in which match-system turned on (no frame in light first).
     expect(latest.effectiveMode).toBe('dark');
@@ -142,7 +142,6 @@ describe('useThemeSync with the appearance fields', () => {
       intensity: 'bold',
       baseColor: 'pink',
       matchSystem: 'yes' as unknown as boolean,
-      newDesign: 1 as unknown as boolean,
     });
     renderSync();
 
@@ -151,7 +150,6 @@ describe('useThemeSync with the appearance fields', () => {
     expect(latest.settings.intensity).toBe('vibrant');
     expect(latest.baseColor).toBe(ACCENT_PRIMARY.rose);
     expect(latest.matchSystem).toBe(false);
-    expect(latest.newDesign).toBe(true);
   });
 
   it('adopts the accent an older server holds when it sends no baseColor', async () => {
@@ -163,7 +161,6 @@ describe('useThemeSync with the appearance fields', () => {
       accentColor: 'teal',
       baseColor: undefined,
       matchSystem: undefined,
-      newDesign: undefined,
     });
 
     renderSync();
@@ -220,29 +217,25 @@ describe('useThemeSync with the appearance fields', () => {
     await waitFor(() => expect(patches).toHaveLength(3));
     expect(patches[2]).toEqual({ matchSystem: true });
 
-    act(() => latest.setNewDesign(true));
-    await waitFor(() => expect(patches).toHaveLength(4));
-    expect(patches[3]).toEqual({ newDesign: true });
-
     // A named accent goes out as the accent alone: the server derives its primary,
     // and a server without `baseColor` still understands it.
     act(() => latest.setAccentColor('rose'));
-    await waitFor(() => expect(patches).toHaveLength(5));
-    expect(patches[4]).toEqual({ accentColor: 'rose' });
+    await waitFor(() => expect(patches).toHaveLength(4));
+    expect(patches[3]).toEqual({ accentColor: 'rose' });
 
     act(() => latest.setBaseColor('#123456'));
-    await waitFor(() => expect(patches).toHaveLength(6));
-    expect(patches[5]).toEqual({ baseColor: '#123456' });
+    await waitFor(() => expect(patches).toHaveLength(5));
+    expect(patches[4]).toEqual({ baseColor: '#123456' });
 
     // Picking a primary as a custom base is a named pick too.
     act(() => latest.setBaseColor(ACCENT_PRIMARY.lime));
-    await waitFor(() => expect(patches).toHaveLength(7));
-    expect(patches[6]).toEqual({ accentColor: 'lime' });
+    await waitFor(() => expect(patches).toHaveLength(6));
+    expect(patches[5]).toEqual({ accentColor: 'lime' });
 
     // Choosing a mode explicitly overrides match-system, so both go out together.
     act(() => latest.toggleMode());
-    await waitFor(() => expect(patches).toHaveLength(8));
-    expect(patches[7]).toEqual({ themeMode: 'dark', matchSystem: false });
+    await waitFor(() => expect(patches).toHaveLength(7));
+    expect(patches[6]).toEqual({ themeMode: 'dark', matchSystem: false });
   });
 
   it('sends a failed change again with the next change', async () => {
@@ -274,8 +267,8 @@ describe('useThemeSync with the appearance fields', () => {
     expect(attempts[1]).toEqual({ themeMode: 'light', intensity: 'vibrant' });
 
     // ...and once acknowledged, only the newest field goes out.
-    act(() => latest.setNewDesign(true));
+    act(() => latest.setBaseColor('#123456'));
     await waitFor(() => expect(attempts).toHaveLength(3));
-    expect(attempts[2]).toEqual({ newDesign: true });
+    expect(attempts[2]).toEqual({ baseColor: '#123456' });
   });
 });

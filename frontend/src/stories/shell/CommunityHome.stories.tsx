@@ -36,7 +36,7 @@ function Frame({ mode, openMembers }: { mode: ModeName; openMembers: boolean }):
     <KitFrameStage mode={mode}>
       <IncomingCallProvider>
         <div ref={root} style={{ display: 'contents' }}>
-          <LoungeFrame choice={{ kind: 'lounge', route: home, params: { communityId: LOUNGE_COMMUNITY_ID } }} rootRef={root} />
+          <LoungeFrame choice={{ route: home, params: { communityId: LOUNGE_COMMUNITY_ID } }} rootRef={root} />
         </div>
         {openMembers && <ClickOnMount find={findAroundButton} />}
       </IncomingCallProvider>

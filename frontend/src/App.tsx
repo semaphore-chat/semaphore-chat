@@ -9,7 +9,7 @@ import { isElectron } from "./utils/platform";
 import { useDeepLinks } from "./hooks/useDeepLinks";
 import { useNativeHandover } from "./hooks/useNativeHandover";
 import { useBlockWindowDrops } from "./hooks/useBlockWindowDrops";
-import { useDesignPreviewParam } from "./shell/designPreview";
+import { useFixtureParam } from "./shell/fixtureAccess";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AppErrorFallback, AppLoadingFallback } from "./components/AppErrorFallback";
 import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
@@ -28,9 +28,9 @@ function App() {
   useNativeHandover();
   // Desktop: a file dropped outside the message box must not open in the window
   useBlockWindowDrops();
-  // `?design=lounge|classic|reset`: this tab's design preview (shell/designPreview.ts).
-  // Here, above the sign-in gate, so a preview link survives the login redirect.
-  useDesignPreviewParam();
+  // `?design=lounge` opens the shell's test fixtures for this tab (shell/fixtureAccess.ts).
+  // Here, above the sign-in gate, so it survives the login redirect.
+  useFixtureParam();
 
   return (
     <ThemeProvider>

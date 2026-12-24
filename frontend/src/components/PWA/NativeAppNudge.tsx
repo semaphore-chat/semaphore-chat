@@ -8,7 +8,6 @@ import {
   useToastPlacement,
   useToastQueue,
 } from '../../contexts/BottomChromeContext';
-import { useNewDesignSwitch } from '../../contexts/ThemeContext';
 import { useWebUpdate } from '../../data/pwa';
 import { useAppUpdate } from '../../data/appUpdate';
 import { useNativeAppDownload, useNativeAppNudge } from '../../data/nativeAppNudge';
@@ -32,12 +31,9 @@ export const ClassicOffer: React.FC<{
   covered?: boolean;
   children: React.ReactNode;
 }> = ({ wanted: offered, testId, covered = false, children }) => {
-  const design = useNewDesignSwitch();
   const webUpdate = useWebUpdate();
   const appUpdate = useAppUpdate().state !== 'none';
-  // Wait for the account's settings rather than show first and vanish with the shell.
-  const settling = design !== null && !design.serverSettingsApplied;
-  const wanted = offered && !settling && webUpdate === null && !appUpdate;
+  const wanted = offered && webUpdate === null && !appUpdate;
   const isMyTurn = useToastQueue('native-app', TOAST_PRIORITY.INSTALL, wanted);
   const open = wanted && isMyTurn;
   const placement = useToastPlacement();

@@ -1,6 +1,6 @@
 /**
  * Guard for the world fixtures' cleanup: `deleteWorlds` removes every community a world created, so the
- * shared `testuser` does not pile up communities across a full run (see shell-switch.spec.ts).
+ * shared `testuser` does not pile up communities across a full run (see deleteWorlds).
  */
 
 import { test, expect, deleteWorlds, getUserCommunities } from './fixtures';

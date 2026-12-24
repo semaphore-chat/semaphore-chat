@@ -54,7 +54,7 @@ test('a moderator times out, kicks and bans from the member list', async ({ brow
 
   const { context, page } = await openSession(browser, moderator, WIDE);
   try {
-    await page.goto(`/#/community/${c1.id}/channel/${c1.lobbyId}?design=lounge`);
+    await page.goto(`/#/community/${c1.id}/channel/${c1.lobbyId}`);
     await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
     await expect(page.getByRole('heading', { name: "Who's around" })).toBeVisible(EVENTUAL);
 
@@ -62,10 +62,10 @@ test('a moderator times out, kicks and bans from the member list', async ({ brow
     await row(page, target.username).click({ button: 'right' });
     const stray = page.getByRole('menu', { name: `Options for ${target.username}` });
     await expect(stray.getByRole('menuitem', { name: 'Kick', exact: true })).toBeVisible(EVENTUAL);
-    await page.evaluate((hash) => void (window.location.hash = hash), `#/community/${world.c2.id}?design=lounge`);
+    await page.evaluate((hash) => void (window.location.hash = hash), `#/community/${world.c2.id}`);
     await expect(page).toHaveURL(new RegExp(world.c2.id), EVENTUAL);
     await expect(stray).toBeHidden(EVENTUAL);
-    await page.goto(`/#/community/${c1.id}/channel/${c1.lobbyId}?design=lounge`);
+    await page.goto(`/#/community/${c1.id}/channel/${c1.lobbyId}`);
 
     // Time out for an hour.
     await choose(page, target.username, 'Time out');
