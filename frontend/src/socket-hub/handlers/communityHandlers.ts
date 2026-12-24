@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
-import { invalidateViewerQueries } from '../../utils/queryInvalidation';
+import { invalidateTimedOutStatuses, invalidateViewerQueries } from '../../utils/queryInvalidation';
 import { forgetLastCommunity, readLastCommunity } from '../../utils/lastCommunity';
 import { refreshForReader } from './roleStylesCache';
 
@@ -16,6 +16,8 @@ export const handleMemberLeftCommunity: SocketEventHandler<typeof ServerEvents.M
   queryClient: QueryClient,
   call,
 ) => {
+  // They may have set someone's timeout.
+  invalidateTimedOutStatuses(queryClient, payload.communityId);
   queryClient.invalidateQueries({
     queryKey: [{ _id: 'communityControllerFindAllMine' }],
   });

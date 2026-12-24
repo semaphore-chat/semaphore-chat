@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { handleRoleAssigned, handleRoleDeleted, handleRoleUnassigned, handleRoleUpdated } from '../../../socket-hub/handlers/roleHandlers';
+import { handleMemberLeftCommunity } from '../../../socket-hub/handlers/communityHandlers';
 import { handleUserBanned, handleUserKicked } from '../../../socket-hub/handlers/moderationHandlers';
 import { moderationControllerGetTimeoutStatusQueryKey } from '../../../api-client/@tanstack/react-query.gen';
 
-const HANDLERS = { handleRoleAssigned, handleRoleUnassigned, handleRoleUpdated, handleRoleDeleted, handleUserBanned, handleUserKicked };
+const HANDLERS = { handleRoleAssigned, handleRoleUnassigned, handleRoleUpdated, handleRoleDeleted, handleUserBanned, handleUserKicked, handleMemberLeftCommunity };
 
 /** A mounted status query that counts its requests. */
 async function watched(client: QueryClient, communityId: string, userId: string, status: object) {
