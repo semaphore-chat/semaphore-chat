@@ -2,7 +2,7 @@
  * Who the reader may kick, time out or ban, one person at a time, by the server's rules (`ModerationService`): the
  * permission (`KICK_USER`, `TIMEOUT_USER`, `BAN_USER`), never yourself, never the instance owner, and a role strictly
  * above theirs (a lower position). The instance owner passes all but "yourself". Kick and time out need them to be a
- * member. Lifting a timeout needs only `TIMEOUT_USER` and not being yourself. Rules the client cannot see (who set a timeout) are the server's refusal, shown in the dialog.
+ * member. Lifting a timeout needs only `TIMEOUT_USER` and not being yourself. Who set a timeout is the server's `canLift` on its status.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
@@ -123,7 +123,9 @@ export function useMemberModeration(communityId: string | null, userId: string, 
   if (!mayAny) return NOTHING;
   if (them.isError || (membership.isError && !notMember)) return { ...NOTHING, status: 'error' };
   if (!known || (options.removeTimeout && timeout.isPending)) return { ...NOTHING, status: 'loading' };
-  return { status: 'ready', options, timedOut: timeout.data?.isTimedOut === true };
+  // Who set it decides too, and only the server knows that (absent: an older server, which still refuses).
+  const removeTimeout = options.removeTimeout && timeout.data?.canLift !== false;
+  return { status: 'ready', options: { ...options, removeTimeout }, timedOut: timeout.data?.isTimedOut === true };
 }
 
 /**

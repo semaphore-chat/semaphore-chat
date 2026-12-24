@@ -104,7 +104,7 @@ describe('toQuoteView', () => {
           { type: SpanType.PLAINTEXT, text: 'hello' },
         ],
       }),
-    ).toEqual({ id: 'r-1', authorId: 'u-2', webhookName: null, line: 'hello', deleted: false });
+    ).toEqual({ id: 'r-1', authorId: 'u-2', webhookName: null, app: false, line: 'hello', deleted: false });
     expect(toQuoteView({ ...base, authorId: null, webhook: { id: 'w-1', name: 'Build \u202Ebot' }, spans: [] })?.webhookName).toBe('Build bot');
     expect(toQuoteView({ ...base, spans: [] })?.line).toBe('Message');
     expect(toQuoteView({ ...base, deletedAt: '2026-11-16T19:05:00Z', spans: [] })?.deleted).toBe(true);

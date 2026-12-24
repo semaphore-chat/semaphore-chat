@@ -83,6 +83,9 @@ fn reply_to_view(
     let webhook = webhook_view(get(value, "webhook"));
     Some(ReplyToView {
         message_id,
+        author_mark: crate::model::quote_author_mark(
+            webhook.as_ref().map(|webhook| webhook.name.as_str()),
+        ),
         author_name: crate::model::quote_author_name(
             webhook.as_ref().map(|webhook| webhook.name.as_str()),
             &author,

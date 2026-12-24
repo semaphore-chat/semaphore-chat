@@ -247,6 +247,17 @@ val CHAT_STORIES: List<Story> = listOf(
     Story("screen-chat-failed") { Chat(ChatModel(face = ChatFace.Failed("Can't reach the server. Check your connection and try again."))) },
     Story("screen-chat-empty") { Chat(ready(emptyList(), atStart = true)) },
     Story("screen-chat-list") { Chat(ready(CONVERSATION)) },
+    // Quotes of webhook posts: marked as an app, and a long name is cut before the mark.
+    Story("screen-chat-quote-webhook") {
+        Chat(
+            ready(
+                listOf("Build bot", "Continuous integration bot for the release branch").mapIndexed { i, name ->
+                    message(i + 1L, "Ivan", "u-ivan", 2L - i, text("looking"))
+                        .copy(replyTo = QuoteItem(name, "Build 42 failed on main", mark = "(APP)"))
+                },
+            ),
+        )
+    },
     // Priya and Sam have pictures, Noor's is still loading and Ivan's fails: both keep their initials.
     Story("screen-chat-avatars") {
         val pictures = mapOf("u-priya" to "avatar-warm-priya", "u-sam" to "avatar-sam", "u-noor" to "slow-noor", "u-ivan" to "broken-ivan")

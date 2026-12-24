@@ -209,6 +209,7 @@ function Quote({ replyTo }: { replyTo: NonNullable<Message['replyTo']> }): JSX.E
   return (
     <MessageQuote
       author={quote.webhookName ?? name ?? quote.authorId ?? 'Unknown'}
+      app={quote.app}
       authorColour={colour}
       line={quote.line}
       deleted={quote.deleted}

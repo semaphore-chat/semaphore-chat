@@ -1491,6 +1491,9 @@ pub fn project(
         let author = view_of(&reply.author_id);
         ReplyToView {
             message_id: reply.id.clone(),
+            author_mark: crate::model::quote_author_mark(
+                reply.webhook.as_ref().map(|webhook| webhook.name.as_str()),
+            ),
             author_name: crate::model::quote_author_name(
                 reply.webhook.as_ref().map(|webhook| webhook.name.as_str()),
                 &author,

@@ -275,6 +275,8 @@ data class MessageQuoteItem(
     val deleted: Boolean = false,
     /** The quoted author's role name colour ([roleColour]). */
     val authorColour: Color? = null,
+    /** A short word after the name ("(APP)"): a long name is cut before it, never with it. */
+    val mark: String = "",
 )
 
 @Composable
@@ -294,13 +296,17 @@ fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
             Text(ChatKitText.QUOTE_DELETED, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true)
         } else {
             // The name gets up to 40% of the line, the words the rest.
-            BasicText(
-                quote.author,
-                modifier = Modifier.weight(0.4f, fill = false),
-                style = kitTextStyle(TextVariant.Small).copy(color = quote.authorColour ?: palette.textSecondary),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val style = kitTextStyle(TextVariant.Small).copy(color = quote.authorColour ?: palette.textSecondary)
+            Row(Modifier.weight(0.4f, fill = false), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
+                BasicText(
+                    quote.author,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = style,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (quote.mark.isNotEmpty()) BasicText(quote.mark, style = style, maxLines = 1)
+            }
             Text(quote.text, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true, modifier = Modifier.weight(1f))
         }
     }

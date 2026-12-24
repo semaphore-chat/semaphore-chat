@@ -23,6 +23,7 @@ pub const DELETED_LINE: &str = "Original message was deleted";
 pub struct MessageQuote {
     id: ElementId,
     author: SharedString,
+    mark: SharedString,
     line: SharedString,
     deleted: bool,
     author_colour: Option<Hsla>,
@@ -39,12 +40,19 @@ impl MessageQuote {
         Self {
             id: id.into(),
             author: author.into(),
+            mark: SharedString::default(),
             line: line.into(),
             deleted: false,
             author_colour: None,
             on: None,
             on_open: None,
         }
+    }
+
+    /// A short word after the name ("(APP)"): a long name is cut before it, never with it.
+    pub fn mark(mut self, mark: impl Into<SharedString>) -> Self {
+        self.mark = mark.into();
+        self
     }
 
     /// The quoted author's role colour. A screen passes none inside a mentioned or highlighted
@@ -116,13 +124,26 @@ impl RenderOnce for MessageQuote {
         } else {
             sem.role.accent
         };
-        let name = quote_name(&self.author, &self.line, self.deleted);
+        let full_author = if self.mark.is_empty() {
+            self.author.clone()
+        } else {
+            format!("{} {}", self.author, self.mark).into()
+        };
+        let name = quote_name(&full_author, &self.line, self.deleted);
         let author = (!self.deleted).then(|| {
-            one_line(TEXT_SMALL, self.author.clone())
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(SPACE_2XS))
+                .min_w_0()
                 .flex_shrink_0()
                 .max_w(relative(0.5))
                 .font_weight(FontWeight(TEXT_BODY_STRONG.weight as f32))
                 .text_color(self.author_colour.unwrap_or(sem.role.text))
+                .child(one_line(TEXT_SMALL, self.author.clone()).min_w_0())
+                .when(!self.mark.is_empty(), |author| {
+                    author.child(one_line(TEXT_SMALL, self.mark.clone()).flex_shrink_0())
+                })
         });
         let line = if self.deleted {
             one_line(TEXT_SMALL, DELETED_LINE).italic()

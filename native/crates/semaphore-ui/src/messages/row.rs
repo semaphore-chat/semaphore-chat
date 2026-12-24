@@ -36,8 +36,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::links::check_link;
 use semaphore_core::model::{
-    AttachmentKind, AttachmentView, ErrorView, GifEmbed, LinkPreviewView, MessageRow,
-    ReactionUsers, SendState,
+    APP_MARK, AttachmentKind, AttachmentView, ErrorView, GifEmbed, LinkPreviewView, MessageRow,
+    ReactionUsers, ReplyToView, SendState,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::chat::{IMAGE_MAX, image_box, strip_bidi};
@@ -64,8 +64,32 @@ const STILLS_LIMIT: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyPreview {
     pub author: String,
+    /// Drawn after the name and never cut with it ("(APP)"); blank for a person.
+    pub mark: String,
     pub text: String,
     pub deleted: bool,
+}
+
+impl From<&ReplyToView> for ReplyPreview {
+    fn from(reply: &ReplyToView) -> Self {
+        Self {
+            author: reply.author_name.clone(),
+            mark: reply.author_mark.clone(),
+            text: reply.text.clone(),
+            deleted: reply.deleted,
+        }
+    }
+}
+
+impl ReplyPreview {
+    /// The name as read out and in labels: "Build bot (APP)".
+    fn label(&self) -> String {
+        if self.mark.is_empty() {
+            self.author.clone()
+        } else {
+            format!("{} {}", self.author, self.mark)
+        }
+    }
 }
 
 /// What a row shows of its neighbours.
@@ -565,7 +589,7 @@ pub fn author_name(row: &MessageRow) -> SharedString {
 /// named webhook says " (APP)" after its name.
 pub fn author_label(row: &MessageRow) -> SharedString {
     if let Some(name) = webhook_name(row) {
-        return format!("{name} (APP)").into();
+        return format!("{name} {APP_MARK}").into();
     }
     author_name(row)
 }
@@ -674,6 +698,7 @@ fn render_quote(
         strip_bidi(&reply.text).replace('\n', " ").into()
     };
     let quote = MessageQuote::new(("reply", row.seq as u64), reply.author.clone(), line)
+        .mark(reply.mark.clone())
         .deleted(reply.deleted)
         .author_colour(
             row.reply_to
@@ -1959,7 +1984,7 @@ pub(crate) fn accessible_label(
 ) -> String {
     let mut label = format!("{author}, {clock}");
     if let Some(reply) = reply {
-        label.push_str(&format!(", replying to {}", reply.author));
+        label.push_str(&format!(", replying to {}", reply.label()));
     }
     if row.edited {
         label.push_str(", edited");

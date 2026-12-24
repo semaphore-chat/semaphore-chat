@@ -78,6 +78,22 @@ export function invalidateTimeoutQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'moderationControllerGetModerationLogs' }] });
 }
 
+/**
+ * Roles, members or bans changed, so who set a timeout may rank differently: the statuses that are timed out now are
+ * read again (only their `canLift` can move). One still on its first read may have been answered before the change.
+ */
+export function invalidateTimedOutStatuses(queryClient: QueryClient, communityId: string) {
+  void queryClient.invalidateQueries({
+    predicate: ({ queryKey, state }) => {
+      const key = queryKey[0] as { _id?: string; path?: { communityId?: string } } | undefined;
+      if (key?._id !== 'moderationControllerGetTimeoutStatus' || key.path?.communityId !== communityId) return false;
+      const status = state.data as { isTimedOut?: boolean; expiresAt?: string } | undefined;
+      if (status === undefined) return state.fetchStatus === 'fetching';
+      return status.isTimedOut === true && !(status.expiresAt !== undefined && Date.parse(status.expiresAt) <= Date.now());
+    },
+  });
+}
+
 export function invalidateAliasGroupQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'aliasGroupsControllerGetCommunityAliasGroups' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'aliasGroupsControllerGetAliasGroup' }] });

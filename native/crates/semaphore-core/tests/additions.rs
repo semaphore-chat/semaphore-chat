@@ -1718,4 +1718,8 @@ async fn a_quote_is_named_after_the_webhook_it_came_through() {
     assert_eq!(name(&rig, "hooked"), "Buildbot");
     assert_eq!(name(&rig, "unnamed"), "ava");
     assert_eq!(name(&rig, "person"), "ava");
+
+    let mark = |rig: &Rig, id: &str| rig.row(id).reply_to.clone().unwrap().author_mark;
+    assert_eq!(mark(&rig, "hooked"), "(APP)");
+    assert_eq!(mark(&rig, "person"), "");
 }

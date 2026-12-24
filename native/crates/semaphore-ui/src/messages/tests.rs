@@ -1385,6 +1385,7 @@ fn a_row_reads_out_who_when_and_what() {
         "Mike, 4:12 PM, edited: hi :wave:. Attachment: late.png"
     );
     let reply = ReplyPreview {
+        mark: String::new(),
         author: "Ava".into(),
         text: String::new(),
         deleted: false,
@@ -1730,6 +1731,7 @@ fn jump_to_latest_is_a_tab_stop(cx: &mut TestAppContext) {
 fn clicking_a_quote_opens_the_message_it_answers(cx: &mut TestAppContext) {
     let mut rows = one_author(0, 3);
     rows[2].reply_to = Some(ReplyToView {
+        author_mark: String::new(),
         message_id: "m-answered".into(),
         author_name: Default::default(),
         author: rows[0].author.clone(),
@@ -1739,6 +1741,7 @@ fn clicking_a_quote_opens_the_message_it_answers(cx: &mut TestAppContext) {
     let replies = HashMap::from([(
         2,
         ReplyPreview {
+            mark: String::new(),
             author: "Ava".into(),
             text: "the question".into(),
             deleted: false,
@@ -1769,6 +1772,7 @@ fn a_quote_shows_a_link_as_its_checked_label(cx: &mut TestAppContext) {
     let quoted_id = quoted.id.clone().unwrap();
     let mut reply = fixture::message(2, fixture::me(), NOW_MS, Body::default().text("that host?"));
     reply.reply_to = Some(ReplyToView {
+        author_mark: String::new(),
         message_id: quoted_id,
         author_name: Default::default(),
         author: sam.clone(),
@@ -1778,6 +1782,7 @@ fn a_quote_shows_a_link_as_its_checked_label(cx: &mut TestAppContext) {
     let replies = HashMap::from([(
         2,
         ReplyPreview {
+            mark: String::new(),
             author: "sam".into(),
             text: format!("see {url}"),
             deleted: false,
@@ -1797,6 +1802,7 @@ fn a_quote_whose_message_is_not_loaded_shows_a_link_as_its_checked_label(cx: &mu
     let url = "https://\u{0430}pple.com/";
     let mut reply = fixture::message(2, fixture::me(), NOW_MS, Body::default().text("that host?"));
     reply.reply_to = Some(ReplyToView {
+        author_mark: String::new(),
         message_id: "0190a0d4-0001-7000-8000-00000000abcd".into(),
         author_name: Default::default(),
         author: sam.clone(),
@@ -1806,6 +1812,7 @@ fn a_quote_whose_message_is_not_loaded_shows_a_link_as_its_checked_label(cx: &mu
     let replies = HashMap::from([(
         2,
         ReplyPreview {
+            mark: String::new(),
             author: "sam".into(),
             text: format!("see {url}"),
             deleted: false,
@@ -1832,6 +1839,7 @@ fn a_quote_of_a_removed_message_does_not_show_its_words(cx: &mut TestAppContext)
     let quoted_id = quoted.id.clone().unwrap();
     let mut reply = fixture::message(2, fixture::me(), NOW_MS, Body::default().text("that one?"));
     reply.reply_to = Some(ReplyToView {
+        author_mark: String::new(),
         message_id: quoted_id,
         author_name: Default::default(),
         author: sam.clone(),
@@ -1842,6 +1850,7 @@ fn a_quote_of_a_removed_message_does_not_show_its_words(cx: &mut TestAppContext)
     let replies = HashMap::from([(
         2,
         ReplyPreview {
+            mark: String::new(),
             author: "sam".into(),
             text: String::new(),
             deleted: false,
@@ -3604,6 +3613,7 @@ fn a_role_colour_change_redraws_names_without_rebuilding_rows(cx: &mut TestAppCo
     let reply = |seq, body: Body| {
         let mut row = fixture::message(seq, ava.clone(), NOW_MS, body);
         row.reply_to = Some(ReplyToView {
+            author_mark: String::new(),
             message_id: "m1".into(),
             author_name: Default::default(),
             author: ava.clone(),
@@ -3626,6 +3636,7 @@ fn a_role_colour_change_redraws_names_without_rebuilding_rows(cx: &mut TestAppCo
             .filter(|row| row.reply_to.is_some())
             .map(|row| {
                 let preview = ReplyPreview {
+                    mark: String::new(),
                     author: "Ava".into(),
                     text: "first".into(),
                     deleted: false,

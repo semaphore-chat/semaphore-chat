@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, MessageRow, ReactionUsers, ReplyToView, SegKind, TextStyle,
-    UnreadMarker,
+    UnreadMarker, quote_author_mark, quote_author_name,
 };
 use semaphore_core::scenario::ScenarioViews;
 use std::collections::HashMap;
@@ -1203,6 +1203,7 @@ fn base_stories() -> Vec<Story> {
             let replies = HashMap::from([(
                 2,
                 ReplyPreview {
+                    mark: String::new(),
                     author: "sam".into(),
                     text: format!("see {url}"),
                     deleted: false,
@@ -1214,45 +1215,48 @@ fn base_stories() -> Vec<Story> {
             }
             .view(cx)
         }),
-        // A quoted webhook post has no author: the quote reads the webhook's name.
+        // A quoted webhook post has no author: the quote reads the webhook's name, marked as an
+        // app, and a long name is cut before the mark.
         Story::new("messages-quote-webhook", |_, _, cx| {
-            let quoted = fixture::message(
-                1,
-                fixture::me(),
-                NOW_MS - 60_000,
-                Body::default().text("Build 42 failed on main"),
-            );
-            let mut reply = fixture::message(
-                2,
-                fixture::me(),
-                NOW_MS - 30_000,
-                Body::default().text("looking"),
-            );
-            reply.reply_to = Some(ReplyToView {
-                message_id: quoted.id.clone().unwrap_or_default(),
-                author: Default::default(),
-                author_name: "Build bot".into(),
-                text: "Build 42 failed on main".into(),
-                deleted: false,
-            });
-            let replies = HashMap::from([(
-                2,
-                ReplyPreview {
-                    author: "Build bot".into(),
+            let mut rows = Vec::new();
+            let mut replies = HashMap::new();
+            for (seq, name) in [
+                (1, "Build bot"),
+                (3, "Continuous integration bot for the release branch"),
+            ] {
+                let mut quoted = fixture::message(
+                    seq,
+                    fixture::me(),
+                    NOW_MS - 60_000 + seq,
+                    Body::default().text("Build 42 failed on main"),
+                );
+                quoted.author = Default::default();
+                quoted.webhook = Some(semaphore_core::model::WebhookView {
+                    id: "w1".into(),
+                    name: name.into(),
+                    avatar_url: None,
+                });
+                let mut reply = fixture::message(
+                    seq + 1,
+                    fixture::me(),
+                    NOW_MS - 30_000 + seq,
+                    Body::default().text("looking"),
+                );
+                let reply_to = ReplyToView {
+                    message_id: quoted.id.clone().unwrap_or_default(),
+                    author: Default::default(),
+                    author_name: quote_author_name(Some(name), &Default::default()),
+                    author_mark: quote_author_mark(Some(name)),
                     text: "Build 42 failed on main".into(),
                     deleted: false,
-                },
-            )]);
-            let mut quoted = quoted;
-            quoted.author = Default::default();
-            quoted.webhook = Some(semaphore_core::model::WebhookView {
-                id: "w1".into(),
-                name: "Build bot".into(),
-                avatar_url: None,
-            });
+                };
+                replies.insert(seq + 1, ReplyPreview::from(&reply_to));
+                reply.reply_to = Some(reply_to);
+                rows.extend([quoted, reply]);
+            }
             StoryList {
                 replies,
-                ..StoryList::new(vec![quoted, reply])
+                ..StoryList::new(rows)
             }
             .view(cx)
         }),

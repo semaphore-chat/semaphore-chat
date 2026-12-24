@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
 import { invalidateChannelPermissionQueries } from './communityHandlers';
-import { invalidateViewerQueries } from '../../utils/queryInvalidation';
+import { invalidateTimedOutStatuses, invalidateViewerQueries } from '../../utils/queryInvalidation';
 import { userControllerGetProfileQueryKey } from '../../api-client/@tanstack/react-query.gen';
 import { invalidateRoleStyles, refetchOnlineIfUnknown, refreshForReader, setRoleHolder } from './roleStylesCache';
 
@@ -42,7 +42,7 @@ export const handleRoleCreated: SocketEventHandler<typeof ServerEvents.ROLE_CREA
 };
 
 export const handleRoleUpdated: SocketEventHandler<typeof ServerEvents.ROLE_UPDATED> = (
-  _payload,
+  payload,
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
@@ -52,10 +52,11 @@ export const handleRoleUpdated: SocketEventHandler<typeof ServerEvents.ROLE_UPDA
   invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
   invalidateRoleStyles(queryClient);
+  invalidateTimedOutStatuses(queryClient, payload.communityId);
 };
 
 export const handleRoleDeleted: SocketEventHandler<typeof ServerEvents.ROLE_DELETED> = (
-  _payload,
+  payload,
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
@@ -65,6 +66,7 @@ export const handleRoleDeleted: SocketEventHandler<typeof ServerEvents.ROLE_DELE
   invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
   invalidateRoleStyles(queryClient);
+  invalidateTimedOutStatuses(queryClient, payload.communityId);
 };
 
 export const handleRoleAssigned: SocketEventHandler<typeof ServerEvents.ROLE_ASSIGNED> = (
@@ -81,6 +83,7 @@ export const handleRoleAssigned: SocketEventHandler<typeof ServerEvents.ROLE_ASS
   setRoleHolder(queryClient, payload, true);
   refetchOnlineIfUnknown(queryClient, payload.communityId, payload.userId);
   refreshForReader(queryClient, payload.communityId, payload.userId);
+  invalidateTimedOutStatuses(queryClient, payload.communityId);
 };
 
 export const handleRoleUnassigned: SocketEventHandler<typeof ServerEvents.ROLE_UNASSIGNED> = (
@@ -96,6 +99,7 @@ export const handleRoleUnassigned: SocketEventHandler<typeof ServerEvents.ROLE_U
   invalidateMembershipQueries(queryClient);
   setRoleHolder(queryClient, payload, false);
   refreshForReader(queryClient, payload.communityId, payload.userId);
+  invalidateTimedOutStatuses(queryClient, payload.communityId);
 };
 
 /**

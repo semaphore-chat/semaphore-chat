@@ -16175,7 +16175,7 @@
           },
           "canLift": {
             "type": "boolean",
-            "description": "Whether the caller may lift this timeout as far as who set it goes: not\ntheir own, and not set by a higher role (the instance owner skips both).\nRemoving it needs TIMEOUT_USER as well. Absent when there is no timeout."
+            "description": "Whether the caller may lift this timeout as far as who set it goes: not\ntheir own, and not set by a higher role (the instance owner skips both).\nRemoving it needs TIMEOUT_USER. Absent when there is no timeout, and for\ncallers without that permission."
           }
         },
         "required": [

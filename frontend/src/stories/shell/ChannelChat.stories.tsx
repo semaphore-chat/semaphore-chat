@@ -353,7 +353,7 @@ const privateHandlers: HttpHandler[] = [
 
 export const PrivateChannel = story({ handlers: privateHandlers });
 
-/** A reply to a webhook's post: the quote has no author and reads the webhook's name (a long one, cut). */
+/** A reply to a webhook's post: the quote has no author and reads the webhook's name (a long one, cut) and "(APP)". */
 const webhook = { id: 'wh-ci', name: 'Continuous integration bot for the release branch', avatarUrl: null };
 const HOOKED = [
   message('', at(0, 1), [text('Build 42 failed on main')], { id: 'm-hook', authorId: null, webhook }),

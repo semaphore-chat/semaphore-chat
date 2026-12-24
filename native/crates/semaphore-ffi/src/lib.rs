@@ -239,6 +239,7 @@ pub struct ReplyToView {
     pub message_id: String,
     pub author: UserView,
     pub author_name: String,
+    pub author_mark: String,
     pub text: String,
     pub deleted: bool,
 }
