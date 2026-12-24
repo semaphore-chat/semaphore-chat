@@ -208,7 +208,7 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
     },
     Story("kit-attachments-saving") {
         ChatPage {
-            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
                 FileTile("Q3 plan — final.pdf", "2.13 MB", Icons.Paperclip, onOpen = {}, onSave = {}, saving = true)
                 FileTile("a file name long enough that it cannot fit on one phone line at all.tar.gz", "10 MB", Icons.Paperclip, onOpen = {}, onSave = {}, saving = true)
                 FileTile("not being saved.txt", "2 KB", Icons.Paperclip, onOpen = {}, onSave = {})
