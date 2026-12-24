@@ -61,6 +61,7 @@ jobs:
               - 'frontend/**'
               - 'design/**'
               - 'shared/**'
+              - '.github/workflows/frontend-tests.yml'
 
   # The jobs below skip only when `changes` positively reported no frontend
   # changes (output 'false'). If `changes` was skipped (a push) or failed, the
