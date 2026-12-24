@@ -1,11 +1,13 @@
 import type { VoicePresenceUser as VoicePresenceUserDto } from '@semaphore-chat/shared';
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
   Inject,
 } from '@nestjs/common';
+import { ChannelType } from '@prisma/client';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import Redis from 'ioredis';
@@ -240,6 +242,18 @@ export class VoicePresenceService {
     channelId: string,
     userId: string,
   ): Promise<void> {
+    const channel = await this.databaseService.channel.findUnique({
+      where: { id: channelId },
+      select: { type: true },
+    });
+    if (channel?.type !== ChannelType.VOICE) {
+      throw new BadRequestException('Not a voice channel');
+    }
+    // Only someone in the call is listed; the webhook lists them if LiveKit
+    // does not know them yet. Fails open when it can't be asked.
+    const sessions = await this.livekitService.roomSessions(channelId);
+    if (sessions && !sessions.has(userId)) return;
+
     // Delegate to the same logic used by the webhook handler
     await this.handleWebhookChannelParticipantJoined(
       channelId,

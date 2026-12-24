@@ -302,18 +302,19 @@ describe('MessagesGateway', () => {
 
   describe('handleTypingStart wire normalization (#440)', () => {
     it('emits the typing payload in JSON wire form — undefined ids dropped, sender excluded', () => {
+      const channelId = '7f0c2b9e-6f2a-4a51-9b3e-2f6d0c1a8e11';
       const mockEmit = jest.fn();
       const mockTo = jest.fn().mockReturnValue({ emit: mockEmit });
       const mockClient = {
         handshake: { user: { id: 'user-typing' } },
-        rooms: new Set(['channel-typing']),
+        rooms: new Set([channelId]),
         to: mockTo,
       } as any;
 
-      gateway.handleTypingStart({ channelId: 'channel-typing' }, mockClient);
+      gateway.handleTypingStart({ channelId }, mockClient);
 
       // client.to() (not sendToRoom) so the sender is excluded from the broadcast
-      expect(mockTo).toHaveBeenCalledWith('channel-typing');
+      expect(mockTo).toHaveBeenCalledWith(channelId);
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
 
       expect(mockEmit).toHaveBeenCalledTimes(1);
@@ -323,10 +324,46 @@ describe('MessagesGateway', () => {
       // what same-node clients receive from socket.io's own JSON encoder
       expect(payload).toEqual({
         userId: 'user-typing',
-        channelId: 'channel-typing',
+        channelId,
         isTyping: true,
       });
       expect('directMessageGroupId' in payload).toBe(false);
     });
   });
+
+  describe.each(['handleTypingStart', 'handleTypingStop'] as const)(
+    '%s',
+    (handler) => {
+      const channelId = '7f0c2b9e-6f2a-4a51-9b3e-2f6d0c1a8e11';
+      const groupId = '0d9a4c37-1b8e-4f0d-8a6c-5e2b7d9f1a22';
+      const room = `community:${channelId}`;
+      const client = () =>
+        ({
+          handshake: { user: { id: 'user-typing' } },
+          rooms: new Set([`dm:${groupId}`, channelId, room]),
+          to: jest.fn().mockReturnValue({ emit: jest.fn() }),
+        }) as any;
+
+      it.each([
+        ['two conversations', { channelId, directMessageGroupId: groupId }],
+        ['a room name', { channelId: room }],
+        ['no id', {}],
+        ['something that is not an id', { channelId: { id: channelId } }],
+      ])('sends nothing for %s', (_name, payload) => {
+        const mockClient = client();
+
+        gateway[handler](payload as any, mockClient);
+
+        expect(mockClient.to).not.toHaveBeenCalled();
+      });
+
+      it('reaches a DM room by its id', () => {
+        const mockClient = client();
+
+        gateway[handler]({ directMessageGroupId: groupId }, mockClient);
+
+        expect(mockClient.to).toHaveBeenCalledWith(`dm:${groupId}`);
+      });
+    },
+  );
 });

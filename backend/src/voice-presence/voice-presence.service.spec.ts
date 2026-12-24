@@ -89,6 +89,9 @@ describe('VoicePresenceService', () => {
       userBlock: {
         findFirst: jest.fn(),
       },
+      channel: {
+        findUnique: jest.fn().mockResolvedValue({ type: 'VOICE' }),
+      },
     };
 
     const { unit, unitRef } = await TestBed.solitary(VoicePresenceService)
@@ -231,6 +234,46 @@ describe('VoicePresenceService', () => {
         where: { id: userId },
         select: PUBLIC_USER_SELECT,
       });
+    });
+  });
+
+  describe('joinVoiceChannelDirect: who is listed', () => {
+    beforeEach(() => {
+      mockRedis.get.mockResolvedValue(null);
+      mockDatabaseService.user.findUnique.mockResolvedValue({
+        id: 'user-123',
+        username: 'testuser',
+      });
+    });
+
+    it.each([[{ type: 'TEXT' }], [null]])(
+      'refuses a channel that is not a voice channel (%j)',
+      async (channel) => {
+        mockDatabaseService.channel.findUnique.mockResolvedValue(channel);
+
+        await expect(
+          service.joinVoiceChannelDirect('channel-123', 'user-123'),
+        ).rejects.toThrow('Not a voice channel');
+
+        expect(mockRedis.pipeline).not.toHaveBeenCalled();
+      },
+    );
+
+    it('does not list someone who is not connected to the call', async () => {
+      inRoom('someone-else');
+
+      await service.joinVoiceChannelDirect('channel-123', 'user-123');
+
+      expect(mockRedis.pipeline).not.toHaveBeenCalled();
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+    });
+
+    it('lists them when LiveKit cannot be asked', async () => {
+      livekitService.roomSessions.mockResolvedValue(null);
+
+      await service.joinVoiceChannelDirect('channel-123', 'user-123');
+
+      expect(mockPipeline.set).toHaveBeenCalled();
     });
   });
 
@@ -1972,6 +2015,7 @@ describe('VoicePresenceService', () => {
       mockRedis.get.mockResolvedValue(storedPresence('LK_1'));
       mockRedis.expire.mockResolvedValue(1);
 
+      inRoom(userId);
       await service.joinVoiceChannelDirect(channelId, userId);
 
       // TTL refreshed, record not rewritten (so the sid survives)

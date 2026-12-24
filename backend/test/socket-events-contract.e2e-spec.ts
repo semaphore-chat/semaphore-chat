@@ -314,6 +314,11 @@ describe('Socket event contract (e2e)', () => {
 
   it('voice in a channel: joined, updated, left', async () => {
     const voice = app.get(VoicePresenceService);
+    const setType = (type: 'TEXT' | 'VOICE') =>
+      app
+        .get(DatabaseService)
+        .channel.update({ where: { id: channelId }, data: { type } });
+    await setType('VOICE');
 
     await voice.joinVoiceChannelDirect(channelId, account.member.id);
     const joined = await seen<VoiceChannelUserJoinedPayload>(
@@ -327,6 +332,7 @@ describe('Socket event contract (e2e)', () => {
 
     await voice.leaveVoiceChannel(channelId, account.member.id);
     await seen(ServerEvents.VOICE_CHANNEL_USER_LEFT);
+    await setType('TEXT');
   });
 
   it('soundboard: a sound played and stopped', async () => {

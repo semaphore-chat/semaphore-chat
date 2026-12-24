@@ -498,7 +498,7 @@ export class ChannelsService {
         where: { id: channelId },
       });
 
-      // The guard checked the community in the body: the channel must be in it
+      // The body names the community to reorder: the channel must be in it
       if (!channel || channel.communityId !== communityId) {
         throw new NotFoundException('Channel not found');
       }
@@ -545,7 +545,7 @@ export class ChannelsService {
         where: { id: channelId },
       });
 
-      // The guard checked the community in the body: the channel must be in it
+      // The body names the community to reorder: the channel must be in it
       if (!channel || channel.communityId !== communityId) {
         throw new NotFoundException('Channel not found');
       }

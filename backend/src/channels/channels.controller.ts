@@ -127,9 +127,9 @@ export class ChannelsController {
   @HttpCode(200)
   @RequiredActions(RbacActions.UPDATE_CHANNEL)
   @RbacResource({
-    type: RbacResourceType.COMMUNITY,
-    idKey: 'communityId',
-    source: ResourceIdSource.BODY,
+    type: RbacResourceType.CHANNEL,
+    idKey: 'id',
+    source: ResourceIdSource.PARAM,
   })
   @ApiOkResponse({ type: [ChannelDto] })
   moveUp(
@@ -148,9 +148,9 @@ export class ChannelsController {
   @HttpCode(200)
   @RequiredActions(RbacActions.UPDATE_CHANNEL)
   @RbacResource({
-    type: RbacResourceType.COMMUNITY,
-    idKey: 'communityId',
-    source: ResourceIdSource.BODY,
+    type: RbacResourceType.CHANNEL,
+    idKey: 'id',
+    source: ResourceIdSource.PARAM,
   })
   @ApiOkResponse({ type: [ChannelDto] })
   moveDown(

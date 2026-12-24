@@ -104,6 +104,24 @@ describe('ClipLibraryService', () => {
   });
 
   describe('getPublicClips', () => {
+    it('carries no channel id', async () => {
+      mockDatabaseService.replayClip.findMany.mockResolvedValue([
+        {
+          id: 'clip-1',
+          fileId: 'file-1',
+          channelId: 'channel-1',
+          durationSeconds: 60,
+          isPublic: true,
+          capturedAt: new Date('2025-01-01'),
+          file: { id: 'file-1', filename: 'clip.mp4', size: 1 },
+        },
+      ]);
+
+      const [clip] = await service.getPublicClips('user-123');
+
+      expect(clip.channelId).toBeNull();
+    });
+
     it('should return only public clips for a user', async () => {
       const clips = [
         {

@@ -122,7 +122,11 @@ export class ClipLibraryService {
       orderBy: { capturedAt: 'desc' },
     });
 
-    return clips.map((clip) => this.mapClipToResponse(clip));
+    // A public clip carries no channel id
+    return clips.map((clip) => ({
+      ...this.mapClipToResponse(clip),
+      channelId: null,
+    }));
   }
 
   /**
