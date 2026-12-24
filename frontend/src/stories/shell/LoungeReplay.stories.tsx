@@ -9,6 +9,12 @@ import CaptureDialog from '../../shell/lounge/pieces/replay/CaptureDialog';
 import { ClipLibrary } from '../../shell/lounge/pieces/replay/ClipLibrary';
 import { CaptureUnavailable, ClipsUnavailable } from '../../shell/lounge/pieces/replay/unavailable';
 import { ReplayTrimView } from '../../shell/lounge/pieces/replay/ReplayTrim';
+import {
+  PREVIEW_EXPIRED_MESSAGE,
+  PREVIEW_FAILED_MESSAGE,
+  PREVIEW_TOOK_TOO_LONG_MESSAGE,
+  PREVIEW_TOO_MANY_MESSAGE,
+} from '../../data/replayTrim';
 import { AdaptiveDialog } from '../../shell/lounge/pieces/channelAdmin/AdaptiveDialog';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { defineComponent } from '../fixtures/componentStory';
@@ -129,7 +135,20 @@ const libraryStory = (handlers: HttpHandler[], { own = true, mode = 'dark' as Mo
   );
 
 /** A fake trim state: a story cannot play a snapshot, so the video box stays blank. */
-function TrimDialog({ mode = 'dark', error = null }: { mode?: ModeName; error?: string | null }): JSX.Element {
+function TrimDialog({
+  mode = 'dark',
+  error = null,
+  isLoading = false,
+  isBuffering = false,
+  maxDuration = 120,
+}: {
+  mode?: ModeName;
+  error?: string | null;
+  isLoading?: boolean;
+  isBuffering?: boolean;
+  /** 0: no snapshot yet */
+  maxDuration?: number;
+}): JSX.Element {
   const [loop, setLoop] = useState(false);
   const [range, setRange] = useState({ start: 60, end: 120 });
   return (
@@ -153,10 +172,12 @@ function TrimDialog({ mode = 'dark', error = null }: { mode?: ModeName; error?: 
         <Stack gap="md">
           <ReplayTrimView
             trim={{
-              videoRef: { current: null },
+              videoRef: noop,
               sessionLoading: false,
               hasActiveSession: true,
-              isLoading: false,
+              isLoading,
+              isBuffering,
+              warmingUp: false,
               error,
               isPlaying: false,
               currentTime: 0,
@@ -164,7 +185,7 @@ function TrimDialog({ mode = 'dark', error = null }: { mode?: ModeName; error?: 
               setLoopEnabled: setLoop,
               startTime: range.start,
               endTime: range.end,
-              maxDuration: 120,
+              maxDuration,
               setStart: (start) => setRange((r) => ({ ...r, start: Math.min(start, r.end - 1) })),
               setEnd: (end) => setRange((r) => ({ ...r, end: Math.max(end, r.start + 1) })),
               seek: noop,
@@ -210,9 +231,26 @@ export const TrimWarmingUp = dialogStory({
     ),
   ],
 });
+/** The first snapshot is on its way. */
+export const TrimFirstLoad = dialogStory({
+  press: ['Custom Trim'],
+  extra: [
+    http.get('/api/livekit/replay/session-info', () => HttpResponse.json({ hasActiveSession: true })),
+    http.post('/api/livekit/replay/preview/snapshot', async () => {
+      await delay('infinite');
+      return HttpResponse.json({});
+    }),
+  ],
+});
+/** The snapshot is there, its first frame is not. */
+export const TrimFirstFrame = () => <TrimDialog isLoading />;
+export const TrimSeeking = () => <TrimDialog isBuffering />;
+export const TrimTookTooLong = () => <TrimDialog maxDuration={0} error={PREVIEW_TOOK_TOO_LONG_MESSAGE} />;
+export const TrimExpired = () => <TrimDialog error={PREVIEW_EXPIRED_MESSAGE} />;
+export const TrimTooManyRequests = () => <TrimDialog error={PREVIEW_TOO_MANY_MESSAGE} />;
 export const TrimReady = () => <TrimDialog />;
 export const TrimReadyLight = () => <TrimDialog mode="light" />;
-export const TrimPreviewFailed = () => <TrimDialog error="Could not load the video preview. Please try again." />;
+export const TrimPreviewFailed = () => <TrimDialog error={PREVIEW_FAILED_MESSAGE} />;
 
 /** A piece whose chunk could not be loaded: in the dialog's place, and under a profile. */
 export const CaptureCouldNotLoad = () => (

@@ -1023,7 +1023,8 @@ Play) or a call participant (MediaTile).
 |---|---|---|---|
 |`label`|text|none (required)|Names the video.|
 |`videoRef`|a ref to the `<video>`|none|The owner's handle on it.|
-|`busy`|boolean|false|A spinner over the box.|
+|`busy`|boolean|false|A spinner over the box, a status.|
+|`busyLabel`|text|"Loading video"|What that status is called.|
 |`children`|a node|none|Drawn over the top of the box, such as an Alert for a video that could not load.|
 
 Stories: `kit-video-preview--idle`, `kit-video-preview--busy`, `kit-video-preview--failed`.
