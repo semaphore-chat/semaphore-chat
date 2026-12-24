@@ -36,7 +36,9 @@ import {
   CommunityBan,
   CommunityTimeout,
   InstanceRole,
+  RbacActions,
 } from '@prisma/client';
+import { RbacResourceType } from '@/auth/rbac-resource.decorator';
 import { PermissionsCacheService } from '@/roles/permissions-cache.service';
 import { PermissionsService } from '@/roles/permissions.service';
 import { removeCommunityMemberData } from '@/membership/member-removal.util';
@@ -811,7 +813,10 @@ export class ModerationService {
     return { isTimedOut: true, expiresAt: timeout.expiresAt };
   }
 
-  /** `isUserTimedOut`, plus whether the viewer may lift it (see liftRefusal). */
+  /**
+   * `isUserTimedOut`, plus, for a viewer with TIMEOUT_USER, whether they may
+   * lift it (see liftRefusal).
+   */
   async getTimeoutStatus(
     communityId: string,
     userId: string,
@@ -820,6 +825,18 @@ export class ModerationService {
   ): Promise<{ isTimedOut: boolean; expiresAt?: Date; canLift?: boolean }> {
     const timeout = await this.activeTimeout(communityId, userId);
     if (!timeout) return { isTimedOut: false };
+    // `canLift` hints at the setter's rank: only for those who could lift it
+    const mayTimeOut =
+      viewerRole === InstanceRole.OWNER ||
+      (await this.permissionsService.verifyActionsForUserAndResource(
+        viewerId,
+        communityId,
+        RbacResourceType.COMMUNITY,
+        [RbacActions.TIMEOUT_USER],
+      ));
+    if (!mayTimeOut) {
+      return { isTimedOut: true, expiresAt: timeout.expiresAt };
+    }
     const refusal = await this.liftRefusal(
       communityId,
       userId,

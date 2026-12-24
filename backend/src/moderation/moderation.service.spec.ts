@@ -1247,6 +1247,24 @@ describe('ModerationService', () => {
     const status = (viewer = moderatorId, role?: string) =>
       service.getTimeoutStatus(communityId, userId, viewer, role);
 
+    beforeEach(() => {
+      permissionsService.verifyActionsForUserAndResource.mockResolvedValue(true);
+    });
+
+    it('says nothing about lifting to a member without TIMEOUT_USER', async () => {
+      timedOutBy('setter');
+      permissionsService.verifyActionsForUserAndResource.mockResolvedValue(
+        false,
+      );
+
+      expect(await status()).toEqual({ isTimedOut: true, expiresAt });
+      expect(
+        permissionsService.verifyActionsForUserAndResource,
+      ).toHaveBeenCalledWith(moderatorId, communityId, 'COMMUNITY', [
+        'TIMEOUT_USER',
+      ]);
+    });
+
     it('says nothing about lifting when there is no timeout', async () => {
       mockDatabase.communityTimeout.findUnique.mockResolvedValue(null);
 
