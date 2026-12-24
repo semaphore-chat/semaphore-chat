@@ -523,7 +523,7 @@ enum class CallSoundRow(val key: String, val label: String) {
     MicUnmuted("mic-unmuted", "Mic unmuted"),
     Undeafened("undeafened", "Undeafened"),
     Camera("camera", "Camera on and off"),
-    // Desktop's row also has a failed join; on a phone that makes no sound (cues play only in a call).
+    // Desktop's row also has a failed join; on a phone that makes no sound (its call is over as it would play).
     Errors("errors", "Muted by a moderator"),
     ;
 

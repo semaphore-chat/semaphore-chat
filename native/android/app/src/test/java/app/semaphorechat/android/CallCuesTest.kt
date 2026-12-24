@@ -4,6 +4,8 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.CallSoundRow
 import app.semaphorechat.android.screens.CallSoundsModel
+import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.screens.VoiceCallModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -141,6 +143,23 @@ class CallCuesTest {
         assertEquals(listOf(R.raw.cue_error, R.raw.cue_mic_unmuted), player.played)
         assertEquals(listOf(40, 40), player.volumes)
         assertEquals("nothing out of the call's audio", 1, player.previewed.size)
+    }
+
+    /** Core plays its error cue for a failed join too, while the call still shows as connecting. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aFailedJoinIsSilentAndAModeratorsMuteIsNot() = runTest(UnconfinedTestDispatcher()) {
+        val player = FakeCuePlayer()
+        val call = MutableStateFlow<VoiceCallModel?>(null)
+        val cues = CallCues(MutableSharedFlow(), calling(call), backgroundScope, { CallSoundsModel() }, player, { joined(call.value) })
+        call.value = VoiceCallModel("Lounge", CallStatus.Connecting, emptyList())
+        cues.onCue(SoundCue.ERROR)
+        assertEquals(emptyList<Int>(), player.played)
+        for (status in listOf(CallStatus.Connected, CallStatus.Reconnecting)) {
+            call.value = VoiceCallModel("Lounge", status, emptyList())
+            cues.onCue(SoundCue.ERROR)
+        }
+        assertEquals(listOf(R.raw.cue_error, R.raw.cue_error), player.played)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

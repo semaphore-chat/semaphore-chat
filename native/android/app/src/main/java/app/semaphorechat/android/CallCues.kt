@@ -11,6 +11,8 @@ import android.media.SoundPool
 import android.os.SystemClock
 import app.semaphorechat.android.screens.CallSoundRow
 import app.semaphorechat.android.screens.CallSoundsModel
+import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.screens.VoiceCallModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -130,6 +132,8 @@ class CallCues(
     scope: CoroutineScope,
     private val settings: () -> CallSoundsModel,
     private val player: CuePlayer,
+    /** Whether the call has been joined: core's error cue is a failed join's too, which ends as it plays. */
+    private val joined: () -> Boolean = { true },
 ) {
     @Volatile private var inCall = false
 
@@ -149,10 +153,13 @@ class CallCues(
     }
 
     fun onCue(cue: SoundCue) {
-        val sound = cueToPlay(cue, settings(), inCall) ?: return
+        val sound = wanted(cue) ?: return
         // Asked again if the file was still decoding: the switches and the call may have changed.
-        player.play(sound, settings().volume) { cueToPlay(cue, settings(), inCall) == sound }
+        player.play(sound, settings().volume) { wanted(cue) == sound }
     }
+
+    private fun wanted(cue: SoundCue): Int? =
+        if (cue == SoundCue.ERROR && !joined()) null else cueToPlay(cue, settings(), inCall)
 
     /**
      * A settings play button: [row]'s sound at the chosen volume, whether the row is on or not. In a
@@ -383,6 +390,10 @@ class CallSoundsStore(private val storage: CallSoundsStorage) {
         }
     }
 }
+
+/** Whether [call] has been joined: up, or coming back after a drop. */
+fun joined(call: VoiceCallModel?): Boolean =
+    call != null && (call.status == CallStatus.Connected || call.status == CallStatus.Reconnecting)
 
 /** Whether a call is up, connecting included, from the voice store's call. */
 fun calling(call: Flow<*>): Flow<Boolean> = call.map { it != null }
