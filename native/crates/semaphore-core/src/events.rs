@@ -1359,11 +1359,13 @@ impl State {
                 self.retry_failed_queries();
                 self.release_parked_sends();
             }
-            RealtimeEvent::Subscribed => match self.subscribing.take() {
-                // Role, overwrite and timeout events sent while the socket was down never
-                // reached core: read each held community's channel capabilities again, as the
-                // web's handlers would have, so the composer and the timeout notice are current.
-                Some(reconnect) => {
+            RealtimeEvent::Subscribed => {
+                // Nothing to do if its connection is gone.
+                if let Some(reconnect) = self.subscribing.take() {
+                    // Role, overwrite and timeout events sent while the socket was down never
+                    // reached core: read each held community's channel capabilities again, as
+                    // the web's handlers would have, so the composer and the timeout notice are
+                    // current.
                     self.refresh_channel_capabilities();
                     if reconnect {
                         self.start_resync();
@@ -1371,9 +1373,7 @@ impl State {
                         self.catch_up_first_connection();
                     }
                 }
-                // Its connection is gone.
-                None => {}
-            },
+            }
             RealtimeEvent::Disconnected { reason } => {
                 log::debug!("socket disconnected: {reason}");
                 self.subscribing = None;

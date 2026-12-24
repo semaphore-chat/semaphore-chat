@@ -166,6 +166,10 @@ fn start_session(command: &Value, out: &mpsc::UnboundedSender<Value>) -> Session
                 SocketEvent::Event { name, payload } => {
                     json!({"k":"ev","t":t,"conn":conn,"e":name,"p":payload})
                 }
+                SocketEvent::Subscribed => {
+                    core_events.ingest(RealtimeEvent::Subscribed);
+                    json!({"k":"subscribed","t":t,"conn":conn})
+                }
                 SocketEvent::Resumed => {
                     core_events.ingest(RealtimeEvent::Resumed);
                     json!({"k":"resumed","t":t,"conn":conn})
