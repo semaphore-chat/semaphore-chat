@@ -67,22 +67,6 @@ export function shortcutSpokenLabel(id: ShortcutId, mac: boolean = isMacPlatform
     .join(' plus ');
 }
 
-/** A compact text hint for menus and tooltips, e.g. "Ctrl+/" or "⌘/". */
-export function shortcutHint(id: ShortcutId, mac: boolean = isMacPlatform()): string {
-  return shortcutKeyLabels(id, mac).join(mac ? '' : '+');
-}
-
-/** The `aria-keyshortcuts` value (WAI-ARIA syntax), e.g. "Control+/" or "Meta+/". */
-export function ariaKeyShortcuts(ids: ShortcutId[], mac: boolean = isMacPlatform()): string {
-  return ids
-    .map((id) =>
-      getShortcut(id)
-        .keys.map((k) => (k === 'Mod' ? (mac ? 'Meta' : 'Control') : k))
-        .join('+'),
-    )
-    .join(' ');
-}
-
 // ── Matching ───────────────────────────────────────────────────────────────
 
 type KeyEventLike = Pick<

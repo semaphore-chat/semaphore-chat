@@ -13,7 +13,6 @@ import { createMessage, createSpan, createFileMetadata } from '../../__tests__/t
 import type { Message } from '../../types/message.type';
 import type { Scenario, ScenarioUser } from './types';
 import { timeAgo } from './rng';
-import type { VoicePresenceUserDto } from '../../api-client/types.gen';
 
 /** Give `me` + the first few users unrealistically long names, to stress-test truncation/wrapping. */
 export function withLongNames(scenario: Scenario): Scenario {
@@ -40,43 +39,6 @@ export function withUnread(scenario: Scenario, contextId: string, unreadCount: n
     next[contextId] = { unreadCount, mentionCount };
   }
   return { ...scenario, unreadByContextId: next };
-}
-
-/**
- * The scenario as the app leaves it once the conversation `contextId` is on screen: that
- * conversation read. The app marks the open conversation read as soon as its newest message is
- * visible (`useMessageVisibility`), so a story whose route opens that conversation must apply this
- * — otherwise the unread badges a screenshot catches (the rail's Direct Messages count, the
- * bottom navigation, the DM list rows) depend on whether that async clear has landed yet, and the
- * same story comes out with different numbers from one capture to the next. The exception is a
- * conversation the app never gets to read (its messages hang, fail or don't exist): there the
- * seed is faithful and nothing races.
- */
-export function withOpenedContextRead(scenario: Scenario, contextId: string): Scenario {
-  return withUnread(scenario, contextId, 0);
-}
-
-/** Seed `n` scenario users (or explicit users) into a voice channel's presence list. */
-export function withVoiceParticipants(
-  scenario: Scenario,
-  channelId: string,
-  participants: number | ScenarioUser[],
-): Scenario {
-  const pool = [scenario.me, ...scenario.users];
-  const users = Array.isArray(participants) ? participants : pool.slice(0, participants);
-  const list: VoicePresenceUserDto[] = users.map((u, i) => ({
-    id: u.id,
-    username: u.username,
-    displayName: u.displayName ?? undefined,
-    avatarUrl: u.avatarUrl ?? undefined,
-    joinedAt: timeAgo(15 - i * 3),
-    isDeafened: false,
-    isServerMuted: false,
-  }));
-  return {
-    ...scenario,
-    voicePresenceByChannel: { ...scenario.voicePresenceByChannel, [channelId]: list },
-  };
 }
 
 /** Attach `replyCount` thread replies to a message (by id) in a channel. */

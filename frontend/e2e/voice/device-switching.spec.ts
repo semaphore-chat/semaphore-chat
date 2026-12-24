@@ -10,7 +10,7 @@
  * `__lkSwitchMic` hook (which calls the exact same `room.switchActiveDevice` the
  * UI path ends in). It deliberately does NOT drive the Settings DOM:
  *   - the form wiring (onDeviceChange → switchAudioInputDevice) is covered by
- *     unit tests `VoiceSettings.test.tsx` / `AudioVideoSettingsPanel.test.tsx`;
+ *     the settings screen's unit tests;
  *   - the lazy `/settings` route does not render reliably under this headless
  *     e2e harness, and the *valuable* part an E2E adds over the unit test is
  *     proving the live track actually swaps against real LiveKit without
@@ -18,7 +18,7 @@
  *
  * #347 (input-sensitivity threshold persistence) is a pure client-side
  * localStorage behaviour with no LiveKit interaction; it is fully covered by the
- * `AudioVideoSettingsPanel.test.tsx` unit test and is intentionally not
+ * unit tests and is intentionally not
  * duplicated here.
  *
  * Requires the real-LiveKit stack: scripts/run-voice-e2e.sh
@@ -67,7 +67,7 @@ test.describe('PR #351 — live mic device switching', () => {
     test.skip(
       distinct.length < 2,
       `Need >=2 distinct audio inputs to switch between; this env has ` +
-        `${distinct.length}. (Wiring is covered by AudioVideoSettingsPanel.test.tsx.)`,
+        `${distinct.length}. (Wiring is covered by unit tests.)`,
     );
 
     const before = await getLocalMicDeviceId(p);

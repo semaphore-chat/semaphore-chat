@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { getDmDisplayName, getDmHeaderName, getDmOtherUser, formatLastMessageTime } from '../../utils/dmHelpers';
+import { getDmDisplayName, getDmHeaderName, getDmOtherUser } from '../../utils/dmHelpers';
 import { createDmGroup, createDmGroupMember, resetFactoryCounter } from '../test-utils/factories';
 
 beforeEach(() => {
@@ -66,33 +66,6 @@ describe('getDmOtherUser', () => {
     const me = createDmGroupMember({ userId: 'me', user: { id: 'me', username: 'myself', displayName: null, avatarUrl: null } });
     const group = createDmGroup({ isGroup: false, members: [me] });
     expect(getDmOtherUser(group, 'me')).toBeUndefined();
-  });
-});
-
-describe('formatLastMessageTime', () => {
-  it('returns "Xd ago" for messages from days ago', () => {
-    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
-    expect(formatLastMessageTime(threeDaysAgo)).toBe('3d ago');
-  });
-
-  it('returns "Xh ago" for messages from hours ago', () => {
-    const fiveHoursAgo = new Date(Date.now() - 5 * 60 * 60 * 1000);
-    expect(formatLastMessageTime(fiveHoursAgo)).toBe('5h ago');
-  });
-
-  it('returns "Xm ago" for messages from minutes ago', () => {
-    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
-    expect(formatLastMessageTime(tenMinutesAgo)).toBe('10m ago');
-  });
-
-  it('returns "Just now" for very recent messages', () => {
-    const justNow = new Date(Date.now() - 5 * 1000);
-    expect(formatLastMessageTime(justNow)).toBe('Just now');
-  });
-
-  it('accepts an ISO string as input', () => {
-    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
-    expect(formatLastMessageTime(twoDaysAgo)).toBe('2d ago');
   });
 });
 

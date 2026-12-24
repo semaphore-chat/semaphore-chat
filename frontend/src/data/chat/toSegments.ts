@@ -2,9 +2,8 @@
  * A message's stored spans as the segments the kit's `MessageText` draws. Pure: what it needs from the app (who is
  * reading, the community's custom emoji, which channels the reader can see) comes in as plain values and lookups.
  *
- * It follows the old renderer (`components/Message/MessageSpan.tsx`) case by case, so both shells show the same
- * words: the same auto-link pattern, the same mention texts and fallbacks, the same hidden-channel label, the same
- * shortcode fallback for an unknown emoji. One difference is the kit's own: `MessageText` draws only safe web links
+ * It owns the auto-link pattern, the mention texts and fallbacks, the hidden-channel label and the shortcode
+ * fallback for an unknown emoji. One difference is the kit's own: `MessageText` draws only safe web links
  * as links (no `user:pass@` addresses), where the old renderer links any `http(s)://` match.
  */
 import type { MessageSegment, SegmentStyle } from '../../kit';

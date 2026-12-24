@@ -92,9 +92,6 @@ import { useComposerDrop } from './chat/composerDrop';
 import { focusIsAtRest, hasKeyboardFocus } from './chat/focusRules';
 import type { OpenActionsRequest } from '../../../kit';
 
-const NO_MESSAGES: Message[] = [];
-const noSend = () => undefined;
-
 /** Where the chat is: skeleton rows, the list, an empty conversation, or why it cannot be shown. */
 type ChatFace = 'loading' | 'list' | 'empty' | 'gone' | 'noAccess' | 'error';
 
@@ -394,9 +391,6 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
   const { replyToMessage, handleQuoteReply, handleCancelReply } = useReplyAndEdit({
     contextType: VoiceSessionType.Dm,
     contextId: dmGroupId,
-    authorId: conversation.me,
-    messages: NO_MESSAGES,
-    onSendMessage: noSend,
   });
   const focusComposer = useCallback(() => {
     requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));

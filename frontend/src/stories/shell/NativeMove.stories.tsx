@@ -1,12 +1,11 @@
 /**
- * The desktop app's move to the native app: the banner in the new shell's row and in the classic shell, the dialog
+ * The desktop app's move to the native app: the banner in the shell's row, the dialog
  * for each way the app can be installed, and the finished state once the new app has signed in. Desktop widths
  * only (the desktop window is at least 800px).
  */
 import type { JSX } from 'react';
 import { AppFrame, Island, KitProvider, Text } from '../../kit';
 import { NATIVE_MOVE_TEXT, NATIVE_MOVED_TEXT, type NativeMoveNotice } from '../../data/nativeMove';
-import NativeMoveClassic from '../../components/Electron/NativeMoveClassic';
 import NativeMoveDialog from '../../shell/lounge/pieces/NativeMoveDialog';
 import { ShellBanners } from '../../shell/lounge/pieces/ShellBanners';
 import { NO_BANNERS } from '../../shell/lounge/pieces/shellBannersModel';
@@ -55,14 +54,6 @@ export const BannerMoved = () => <Banner mode="dark" notice={moved} />;
 BannerMoved.meta = { viewports: ['tablet', 'desktop'] };
 export const BannerMovedLight = () => <Banner mode="light" notice={moved} />;
 BannerMovedLight.meta = { viewports: ['tablet', 'desktop'] };
-
-/** The classic shell's banner and settings card (its own appearance setting decides the mode). */
-export const ClassicOffer = () => <NativeMoveClassic kind="offer" notice={offer} />;
-ClassicOffer.meta = { viewports: ['tablet', 'desktop'] };
-export const ClassicMoved = () => <NativeMoveClassic kind="offer" notice={moved} />;
-ClassicMoved.meta = { viewports: ['tablet', 'desktop'] };
-export const ClassicSettingsCard = () => <NativeMoveClassic kind="card" moved={false} onOpen={noop} />;
-ClassicSettingsCard.meta = { viewports: ['tablet', 'desktop'] };
 
 export const DialogAppImage = () => <Dialog mode="dark" pkg="appimage" />;
 DialogAppImage.meta = { viewports: ['tablet', 'desktop'] };

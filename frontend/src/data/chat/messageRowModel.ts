@@ -1,8 +1,7 @@
 /**
  * Pure mappers from a message (and what the screen knows around it) to what the kit's chat pieces draw: the row's
  * header and state (`MessageRow`), its reactions (`ReactionChip`), its reply quote (`MessageQuote`) and its files
- * (`AttachmentTile`). The rules are the old row's (`components/Message/MessageComponent.tsx`), so both shells say
- * the same thing about the same message. No React, no data fetching: a native shell can mirror them.
+ * (`AttachmentTile`). No React, no data fetching: a native shell can mirror them.
  */
 import { spansToText } from '../../utils/mentionParser';
 import { stripBidiOverrides } from '../../utils/bidi';

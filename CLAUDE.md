@@ -95,23 +95,13 @@ A non-null API always means Electron (`isElectron: true`); individual methods ca
 
 Use hooks to encapsulate platform differences (see `src/hooks/`):
 
-- `useScreenShare()` - Platform-aware screen sharing (Electron picker vs browser native)
-- `useMediaDevices()` - Cross-platform media device management
+- `useScreenShareSession()` - What a screen share does to the call, on either platform
+- `useCallDevices()` (`src/data/callDevices.ts`) - Microphone, speaker and camera lists for a call
 
 **Example:**
 ```typescript
-// ✅ CORRECT: Use platform hook
-import { useScreenShare } from '../../hooks/useScreenShare';
-
-const MyComponent = () => {
-  const { toggleScreenShare, isScreenSharing, showSourcePicker } = useScreenShare();
-
-  return (
-    <button onClick={toggleScreenShare}>
-      {isScreenSharing ? 'Stop' : 'Share'} Screen
-    </button>
-  );
-};
+// ✅ CORRECT: the platform difference lives in a hook or a data module
+const devices = useCallDevices();
 ```
 
 ```typescript

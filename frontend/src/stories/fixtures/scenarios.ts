@@ -22,7 +22,6 @@ export const primaryCommunity = bigCommunityScenario.communities[0];
 export const generalChannel = primaryCommunity.channels.find((c) => c.name === 'general')!;
 export const secondChannel = primaryCommunity.channels.filter((c) => c.type === 'TEXT')[1] ?? generalChannel;
 export const primaryVoiceChannel = primaryCommunity.channels.find((c) => c.type === 'VOICE')!;
-export const threadParentMessageId = Object.keys(bigCommunityScenario.threadRepliesByParent)[0];
 export const firstDmGroup = bigCommunityScenario.dmGroups[0];
 
 /** Brand-new user: no communities, no DMs, no notifications, no friends. */

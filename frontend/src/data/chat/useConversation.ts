@@ -1,14 +1,12 @@
 /**
  * A text channel's conversation for the new shell's chat screen: one hook over the shared chat layer, so the
- * screen stays a view and a native shell can mirror the same model. Every behaviour comes from the hooks the old
- * chat uses (`components/Message/MessageContainer.tsx`, `components/Channel/ChannelMessageContainer.tsx`), called
- * the same way: the messages and the `?highlight=` jump (`useChannelChat`), read marks and the unread divider
+ * screen stays a view and a native shell can mirror the same model. It is built from the shared hooks: the messages and the `?highlight=` jump (`useChannelChat`), read marks and the unread divider
  * (`useReadMarks`), the anchored-to-live transition, the new-message announcement, typing, and marking the
  * channel's notifications read. What is new is only the "N new" count (`useNewWhileAway`) and that the three
  * "jump" buttons of the old chat are one Jump to latest here (the same three actions, chosen the same way).
  *
  * A DM group's conversation (`target: { kind: 'dm', dmGroupId }`) is the same model on the DM variants of those
- * hooks, as the old shell's DM screen (`components/DirectMessages/DirectMessageContainer.tsx`) calls them.
+ * hooks.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { MessageListCoreHandle } from '../../features/chat/MessageListCore';

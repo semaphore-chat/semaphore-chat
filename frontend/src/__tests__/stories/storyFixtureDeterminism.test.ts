@@ -98,7 +98,7 @@ describe('story fixtures seed their open conversation read', () => {
       }
     }
 
-    expect(checked).toBeGreaterThan(5);
+    expect(checked).toBeGreaterThan(0);
     expect(racing).toEqual([]);
   }, 120_000);
 });

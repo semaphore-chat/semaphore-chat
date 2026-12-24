@@ -79,9 +79,6 @@ import type { OpenActionsRequest } from '../../../../kit';
 import { channelTitle, useRouteChannel } from './channelTitle';
 import { setLastChannelId } from '../../../../utils/lastChannel';
 
-const NO_MESSAGES: Message[] = [];
-const noSend = () => undefined;
-
 /** A hash href as a router path. */
 const pathOf = (href: string) => href.replace(/^#/, '');
 
@@ -284,9 +281,6 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
   const { replyToMessage, handleQuoteReply, handleCancelReply } = useReplyAndEdit({
     contextType: VoiceSessionType.Channel,
     contextId: channelId,
-    authorId: conversation.me,
-    messages: NO_MESSAGES,
-    onSendMessage: noSend,
   });
   const focusComposer = useCallback(() => {
     // After the actions sheet has given focus back to the row.

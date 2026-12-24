@@ -202,18 +202,19 @@ describe('useMessageFileUpload — a failed reply in a detached list (#1420)', (
           authorId: 'me',
           onError: onErrorSpy,
         });
-        return useReplyAndEdit({
-          contextType: VoiceSessionType.Channel,
-          contextId: 'ch-1',
-          authorId: 'me',
-          messages: [],
-          onSendMessage: handleSendMessage,
-        });
+        return {
+          ...useReplyAndEdit({ contextType: VoiceSessionType.Channel, contextId: 'ch-1' }),
+          handleSendMessage,
+        };
       },
       { wrapper },
     );
     act(() => view.result.current.handleQuoteReply(target));
-    act(() => view.result.current.wrappedOnSendMessage('hello', spans));
+    // As the composer does: send with the reply's id, then drop the reply.
+    act(() => {
+      view.result.current.handleSendMessage('hello', spans, undefined, target.id);
+      view.result.current.handleCancelReply();
+    });
     expect(view.result.current.replyToMessage).toBeNull();
     return { ...view, refuse: () => act(async () => ack(answer)) };
   }

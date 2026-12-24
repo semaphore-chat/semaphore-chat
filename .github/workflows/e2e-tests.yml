@@ -46,8 +46,6 @@ jobs:
               - 'frontend/src/hooks/useVoiceEventLog*'
               - 'frontend/src/hooks/useLocalMediaState.ts'
               - 'frontend/src/components/Voice/**'
-              - 'frontend/src/components/Settings/AudioVideoSettingsPanel.tsx'
-              - 'frontend/src/components/Settings/VoiceSettings.tsx'
               - 'frontend/e2e/voice/**'
               - 'frontend/e2e/fixtures/voice.fixture.ts'
               - 'backend/src/livekit/**'

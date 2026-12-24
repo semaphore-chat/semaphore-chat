@@ -4,38 +4,22 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { render } from '@testing-library/react';
-import { renderWithProviders, createDmGroup, createMessage, createSpan } from '../test-utils';
+import { createMessage, createSpan } from '../test-utils';
 import { renderWithKit } from '../test-utils/renderWithKit';
 import { MessageQuote } from '../../kit';
 import { segmentsLine } from '../../data/chat/toSegments';
 import { replyBannerLine, toQuoteView } from '../../data/chat/messageRowModel';
 import { getMessageActionModel, messageCopyText } from '../../data/chat/messageActionModel';
 import { pinnedText } from '../../data/chat/usePinnedList';
-import { replySnippet } from '../../components/Message/ReplyComposerBanner';
 import { buildPreviewText } from '../../hooks/useMessageListAnnouncer';
 import { getMessagePreview, plainSpanText } from '../../utils/notificationHelpers';
 import { spansToText } from '../../utils/mentionParser';
-import DmListItem from '../../components/DirectMessages/DmListItem';
-import QuotePreview from '../../components/Message/QuotePreview';
-import { MessageSearchResultList } from '../../components/Message/MessageSearchResults';
-import { UnreadDmList } from '../../components/Home/HomeSections';
 import { SpanType } from '../../types/message.type';
 
 const BIDI = /[‪-‮⁦-⁩]/;
 const dirty = 'ab‮cd⁦ e‏';
 const clean = 'abcd e‏';
 const spans = [{ type: SpanType.PLAINTEXT, text: dirty }] as never;
-
-vi.mock('../../api-client/client.gen', async (importOriginal) => {
-  const { createClient, createConfig } = await import('../../api-client/client');
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
-  };
-});
-vi.mock('../../components/Common/UserAvatar', () => ({ default: () => <div /> }));
 
 describe('previews drop bidi controls', () => {
   it('segmentsLine', () => {
@@ -47,9 +31,6 @@ describe('previews drop bidi controls', () => {
   });
   it('pinnedText', () => {
     expect(pinnedText({ spans } as never)).toBe(clean);
-  });
-  it('replySnippet', () => {
-    expect(replySnippet(createMessage({ spans: [createSpan({ text: dirty })] }))).toBe(clean);
   });
   it('the announcer line', () => {
     const text = buildPreviewText(
@@ -92,41 +73,5 @@ describe('previews drop bidi controls', () => {
     const { container } = renderWithKit(<MessageQuote author="aiko" line={dirty} onOpen={() => {}} />);
     expect(container.textContent).not.toMatch(BIDI);
     expect(screen.getByRole('button').getAttribute('aria-label')).toBe(`Reply to aiko: ${clean}`);
-  });
-  it('QuotePreview', () => {
-    const { container } = renderWithProviders(
-      <QuotePreview replyTo={{ id: 'm', authorId: 'a', spans, deletedAt: null } as never} directMessageGroupId="dm" />,
-    );
-    expect(container.textContent).toContain(clean);
-    expect(container.textContent).not.toMatch(BIDI);
-  });
-  it('the DM list row', () => {
-    const group = createDmGroup({ lastMessage: { spans } as never });
-    const { container } = renderWithProviders(<DmListItem group={group} currentUserId="me" isSelected={false} onClick={() => {}} />);
-    expect(container.textContent).toContain(clean);
-    expect(container.textContent).not.toMatch(BIDI);
-  });
-  it('the home unread DM list', () => {
-    const group = createDmGroup({ lastMessage: { spans } as never });
-    const { container } = render(
-      <MemoryRouter>
-        <UnreadDmList dms={[{ group, unreadCount: 1 }] as never} currentUserId="me" />
-      </MemoryRouter>,
-    );
-    expect(container.textContent).toContain(clean);
-    expect(container.textContent).not.toMatch(BIDI);
-  });
-  it('the search result preview', () => {
-    const { container } = renderWithProviders(
-      <MessageSearchResultList
-        results={[{ id: 'r1', authorId: 'a', spans, sentAt: new Date().toISOString() }] as never}
-        scope={'channel' as never}
-        query="ab"
-        isLoading={false}
-        onSelect={() => {}}
-      />,
-    );
-    expect(container.textContent).toContain(clean);
-    expect(container.textContent).not.toMatch(BIDI);
   });
 });

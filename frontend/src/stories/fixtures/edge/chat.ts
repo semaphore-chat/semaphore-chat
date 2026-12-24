@@ -283,7 +283,7 @@ export const editedChannel = addChannel('edited', 'edited-and-replies', (ctx) =>
 });
 
 // Consecutive-author runs vs alternating
-export const runsChannel = addChannel('runs', 'author-runs', (ctx) => [
+addChannel('runs', 'author-runs', (ctx) => [
   ...['ok so', 'I have', 'a few', 'thoughts', 'coming in', 'one line at a time'].map((t, i) => makeMsg(ctx, ava.id, 60 - i, text(t))),
   ...['ping', 'pong', 'ping', 'pong', 'ping', 'pong'].map((t, i) => makeMsg(ctx, i % 2 ? bo.id : cy.id, 40 - i, text(t))),
 ]);
@@ -292,7 +292,7 @@ export const runsChannel = addChannel('runs', 'author-runs', (ctx) => [
 export const sendStatesChannel = addChannel('send', 'send-states', (ctx) => filler(ctx, 30, [ava, me, bo, me]));
 
 // Slow mode (backend enforces slowmodeSeconds; frontend has no UI for it)
-export const slowModeChannel = addChannel('slow', 'slow-mode', (ctx) => filler(ctx, 20), { slowmodeSeconds: 60 });
+addChannel('slow', 'slow-mode', (ctx) => filler(ctx, 20), { slowmodeSeconds: 60 });
 
 // Attachments
 export const mediaChannel = addChannel('media', 'media', (ctx) => [
@@ -303,7 +303,7 @@ export const mediaChannel = addChannel('media', 'media', (ctx) => [
 ]);
 
 /** One image backed by a server thumbnail, one without, and one below the bound. */
-export const thumbnailChannel = addChannel('thumbs', 'image-thumbnails', (ctx) => [
+addChannel('thumbs', 'image-thumbnails', (ctx) => [
   ...filler(ctx, 90),
   makeMsg(ctx, ava.id, 50, text('dashboard, served from its thumbnail'), {
     attachments: [file(sizedImageId('thumb-land', 1600, 900), 'dashboard.jpg', 'image/jpeg', 'IMAGE', 2_400_000, true)],
@@ -316,7 +316,7 @@ export const thumbnailChannel = addChannel('thumbs', 'image-thumbnails', (ctx) =
   }),
 ]);
 
-export const multiImageChannel = addChannel('multi', 'multi-image', (ctx) => [
+addChannel('multi', 'multi-image', (ctx) => [
   ...filler(ctx, 90),
   makeMsg(ctx, di.id, 50, text('photo dump from the weekend'), {
     attachments: [
@@ -345,7 +345,7 @@ export const filesChannel = addChannel('files', 'files', (ctx) => [
 ]);
 
 export const GIF_URL = 'https://media.giphy.com/media/edgeChatDemo/giphy.gif';
-export const gifsChannel = addChannel('gifs', 'gifs-and-previews', (ctx) => [
+addChannel('gifs', 'gifs-and-previews', (ctx) => [
   ...filler(ctx, 90),
   makeMsg(ctx, ava.id, 50, text(GIF_URL)),
   makeMsg(ctx, bo.id, 48, text(''), { attachments: [file(sizedImageId('gif', 480, 270), 'reaction.gif', 'image/gif', 'IMAGE', 2_800_000)] }),
@@ -384,14 +384,14 @@ function withReplies(parent: Message, replies: Message[], watched: boolean): Mes
   return { ...parent, replyCount: replies.length, lastReplyAt: replies.length ? replies[replies.length - 1].sentAt : null };
 }
 
-export const THREAD_IDS = {
+const THREAD_IDS = {
   none: 'edge-chat-thread-none',
   one: 'edge-chat-thread-one',
   many: 'edge-chat-thread-200',
   long: 'edge-chat-thread-long',
 };
 
-export const threadsChannel = addChannel('threads', 'threads', (ctx) => {
+addChannel('threads', 'threads', (ctx) => {
   const none = makeMsg(ctx, ava.id, 300, text('no replies on this one'), { id: THREAD_IDS.none });
   const one = makeMsg(ctx, bo.id, 290, text('one reply here'), { id: THREAD_IDS.one });
   const many = makeMsg(ctx, cy.id, 280, text('incident thread — keep all updates in here please'), { id: THREAD_IDS.many });
@@ -559,7 +559,6 @@ export const edgeChatManyMembersScenario: Scenario = {
   membershipsByCommunity: { ...edgeChatScenario.membershipsByCommunity, [community.id]: buildMemberships(users.length) },
 };
 
-export const edgeCommunityId = community.id;
 export const edgeMe = me;
 export const edgeUsers = users;
 export const channelPath = (c: Channel) => `/community/${community.id}/channel/${c.id}`;
@@ -713,14 +712,6 @@ export function hangingPageLoads(direction: 'older' | 'newer'): HttpHandler {
   });
 }
 
-/** Older pages of a channel fail (a request with a continuationToken): the list keeps what it has. */
-export function failingOlderPages(): HttpHandler {
-  return http.get('/api/messages/channel/:channelId', ({ request }) => {
-    if (!new URL(request.url).searchParams.get('continuationToken')) return undefined;
-    return HttpResponse.json({ statusCode: 500, message: 'nope' }, { status: 500 });
-  });
-}
-
 // ── Story drivers (DOM + cache) ────────────────────────────────────────
 
 /** Mirrors useResponsive's shouldUseTouchUI (coarse pointer, phone, or tablet < 1200px). */
@@ -844,13 +835,6 @@ export function attachFiles(files: FakeFile[], scope: ParentNode = document): bo
   for (const f of files) dt.items.add(fakeFile(f));
   input.files = dt.files;
   input.dispatchEvent(new Event('change', { bubbles: true }));
-  return true;
-}
-
-export function clickButtonByLabel(label: string, scope: ParentNode = document): boolean {
-  const el = scope.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
-  if (!el) return false;
-  el.click();
   return true;
 }
 

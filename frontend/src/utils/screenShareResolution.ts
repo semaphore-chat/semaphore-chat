@@ -11,8 +11,6 @@ export interface ResolutionConfig {
   frameRate: number;
 }
 
-export type ResolutionPreset = 'native' | '4k' | '1440p' | '1080p' | '720p' | '480p';
-
 /**
  * Resolution preset mappings
  */

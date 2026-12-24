@@ -79,7 +79,7 @@ function toThreadReply(message: Message): MessageDto {
 }
 
 export interface MakeHandlersOptions {
-  /** Extra handlers to try first — see `handlerHelpers.ts` (`withErrors`, `withSlowEndpoint`). */
+  /** Extra handlers to try first — pass msw handlers that override the defaults. */
   extraHandlers?: HttpHandler[];
 }
 
@@ -241,7 +241,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
     // Scenario arrays are built oldest→newest (ascending, see builder.ts).
     // The real backend's list/around/search endpoints all return
     // newest-first (`orderBy sentAt desc` — messages.service.ts ~527, 610,
-    // 634/679/745) and `MessageContainer.tsx:102` reverses that back to
+    // 634/679/745) and the client reverses that back to
     // ascending for rendering. Serving ascending here double-reverses and
     // puts the newest message at the top of the screen, so every one of
     // these must reverse to match.
@@ -330,7 +330,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
     // `TimeoutStatusResponseDto` — read by the composer (useComposerAvailability).
     http.get('/api/moderation/timeout-status/:communityId/:userId', () => HttpResponse.json({ isTimedOut: false })),
     // `ModerationLogsResponseDto` is `{logs, total}` (no continuationToken —
-    // it's offset-paginated). `ModerationLogsPanel.tsx` does
+    // it's offset-paginated). the moderation log does
     // `Math.ceil(data.total / PAGE_SIZE)`, which was `NaN` against the old
     // shape (missing `total`).
     http.get('/api/moderation/logs/:communityId', () => HttpResponse.json({ logs: [], total: 0 })),
@@ -350,7 +350,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
     http.get('/api/channel-membership/channel/:channelId', () => HttpResponse.json([])),
 
     // Real shape is `CommunityRolesResponseDto` ({communityId, roles}), not a
-    // bare array — `RoleManagement.tsx`/`RoleAssignmentDialog.tsx` both read
+    // bare array — the role screens read
     // `communityRoles.roles`, which was `undefined` (silent empty state)
     // against the old bare-array response.
     http.get('/api/roles/community/:communityId', ({ params }) =>
@@ -488,7 +488,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
     http.get('/api/read-receipts/unread-count/:contextId', () => HttpResponse.json({ unreadCount: 0, mentionCount: 0 })),
     // Real shape is `BulkPresenceResponseDto` (`{ presence: Record<string,
     // boolean> }`), not an array of `{userId, isOnline, lastSeen}` — every
-    // consumer (`MemberListContainer.tsx`, `DirectMessageList.tsx`) reads
+    // consumer reads
     // `presenceData?.presence?.[id]`, which was always `undefined` against
     // the old array response, i.e. everyone rendered "offline" regardless of
     // this handler's data. `/users/bulk` (a static path) must come before

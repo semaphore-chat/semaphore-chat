@@ -1,17 +1,14 @@
 /**
- * Task 10 — the edge chrome as one system: each piece registers with
- * BottomChromeContext and positions itself from it, the nav hides on chat
- * screens and while the keyboard is open, the voice bar sits in flow on
- * touch layouts, and only one snackbar shows at a time.
+ * The old edge chrome still mounted around the shell: each piece registers with BottomChromeContext and positions
+ * itself from it, and only one snackbar shows at a time.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { act, screen } from '@testing-library/react';
 import { renderWithProviders } from '../test-utils';
 import {
   BOTTOM_CHROME_ORDER,
   BottomChromeProvider,
-  useBottomChromeOffset,
   useChromeItem,
   useTopChromeHeight,
   useTopChromeHost,
@@ -28,15 +25,6 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
     client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
   };
 });
-
-const nav = vi.hoisted(() => ({ currentScreen: 'channels' as string }));
-vi.mock('../../components/Mobile/Navigation/MobileNavigationContext', () => ({
-  useMobileNavigation: () => ({
-    activeTab: 'home',
-    setActiveTab: vi.fn(),
-    state: { currentScreen: nav.currentScreen },
-  }),
-}));
 
 const install = vi.hoisted(() => ({ isInstallable: false }));
 vi.mock('../../hooks/useInstallPrompt', () => ({
@@ -66,10 +54,6 @@ vi.mock('../../hooks/useVoiceConnection', () => ({
     actions: { joinDmVoice: vi.fn() },
   }),
 }));
-vi.mock('../../components/Voice/VoiceBottomBarContent', () => ({
-  default: () => <div data-testid="voice-bar-content">bar</div>,
-}));
-
 const call = vi.hoisted(() => ({ incoming: null as null | Record<string, string> }));
 vi.mock('../../contexts/IncomingCallContext', () => ({
   useIncomingCall: () => ({ incomingCall: call.incoming, dismissCall: vi.fn() }),
@@ -86,18 +70,12 @@ vi.mock('../../utils/platform', async (importOriginal) => ({
   isWeb: () => !platform.electron,
 }));
 
-import { MobileBottomNavigation } from '../../components/Mobile/Navigation/MobileBottomNavigation';
-import { VoiceBottomBar } from '../../components/Voice/VoiceBottomBar';
 import { ConnectionStatusBanner } from '../../components/ConnectionStatusBanner';
 import { UpdateToast } from '../../components/PWA/UpdateToast';
 import { PWAInstallPrompt } from '../../components/PWA/PWAInstallPrompt';
 import { OfflineBanner } from '../../components/PWA/OfflineBanner';
 import { IncomingCallBanner } from '../../components/DirectMessage/IncomingCallBanner';
-import { DesktopContentArea } from '../../components/Desktop/DesktopContentArea';
 
-const OffsetProbe: React.FC<{ order: number }> = ({ order }) => (
-  <div data-testid={`offset-${order}`}>{useBottomChromeOffset(order).px}</div>
-);
 const TopHeightProbe: React.FC = () => <div data-testid="top-height">{useTopChromeHeight()}</div>;
 const TopProbe: React.FC = () => <div data-testid="top-host">{useTopChromeHost()}</div>;
 const TopOffsetProbe: React.FC<{ order: number }> = ({ order }) => (
@@ -115,7 +93,6 @@ function setOnLine(value: boolean) {
 }
 
 beforeEach(() => {
-  nav.currentScreen = 'channels';
   install.isInstallable = false;
   socket.connected = true;
   voice.connected = false;
@@ -123,107 +100,6 @@ beforeEach(() => {
   platform.electron = false;
   _resetSwUpdateForTests();
   setOnLine(true);
-});
-
-describe('MobileBottomNavigation', () => {
-  it.each(['chat', 'dm-chat', 'search'])('is hidden on the %s screen when auto-hiding (phone)', (screenName) => {
-    nav.currentScreen = screenName;
-    inStore(
-      <>
-        <MobileBottomNavigation hideOnDetailScreens />
-        <OffsetProbe order={BOTTOM_CHROME_ORDER.TOAST} />
-      </>,
-    );
-    expect(screen.queryByText('Home')).not.toBeInTheDocument();
-    expect(screen.getByTestId('offset-30')).toHaveTextContent('0');
-  });
-
-  it.each(['channels', 'dm-list', 'notifications', 'profile'])('is shown on %s and registers its height', (screenName) => {
-    nav.currentScreen = screenName;
-    inStore(
-      <>
-        <MobileBottomNavigation hideOnDetailScreens />
-        <OffsetProbe order={BOTTOM_CHROME_ORDER.TOAST} />
-      </>,
-    );
-    expect(screen.getByText('Home')).toBeInTheDocument();
-    expect(screen.getByTestId('offset-30')).toHaveTextContent('56');
-  });
-
-  it('stays visible on chat when not auto-hiding (tablet)', () => {
-    nav.currentScreen = 'chat';
-    inStore(<MobileBottomNavigation />);
-    expect(screen.getByText('Home')).toBeInTheDocument();
-  });
-
-  it('sits in normal flow instead of being fixed over the content', () => {
-    inStore(<MobileBottomNavigation />);
-    const paper = screen.getByText('Home').closest('.MuiPaper-root') as HTMLElement;
-    expect(getComputedStyle(paper).position).not.toBe('fixed');
-  });
-
-  describe('with the on-screen keyboard open', () => {
-    const original = Object.getOwnPropertyDescriptor(window, 'visualViewport');
-    afterEach(() => {
-      if (original) Object.defineProperty(window, 'visualViewport', original);
-      else delete (window as unknown as Record<string, unknown>).visualViewport;
-    });
-
-    it('hides, and comes back when the keyboard closes', () => {
-      const vv = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0 });
-      Object.defineProperty(window, 'visualViewport', { configurable: true, value: vv });
-      inStore(<MobileBottomNavigation />);
-      expect(screen.getByText('Home')).toBeInTheDocument();
-
-      act(() => {
-        vv.height = window.innerHeight - 300;
-        vv.dispatchEvent(new Event('resize'));
-      });
-      expect(screen.queryByText('Home')).not.toBeInTheDocument();
-
-      act(() => {
-        vv.height = window.innerHeight;
-        vv.dispatchEvent(new Event('resize'));
-      });
-      expect(screen.getByText('Home')).toBeInTheDocument();
-    });
-  });
-});
-
-describe('VoiceBottomBar', () => {
-  it('on touch layouts (inline) sits in normal flow and registers as the voice-bar level', async () => {
-    voice.connected = true;
-    inStore(
-      <>
-        <VoiceBottomBar inline />
-        <OffsetProbe order={BOTTOM_CHROME_ORDER.TOAST} />
-      </>,
-    );
-    await screen.findByTestId('voice-bar-content');
-    const wrapper = screen.getByTestId('voice-bottom-bar');
-    expect(getComputedStyle(wrapper).position).not.toBe('fixed');
-    // jsdom has no ResizeObserver → the declared mobile bar height is used.
-    expect(Number(screen.getByTestId('offset-30').textContent)).toBeGreaterThan(0);
-  });
-
-  it('on desktop (and in Electron at any width) stays fixed to the bottom', async () => {
-    platform.electron = true;
-    voice.connected = true;
-    inStore(<VoiceBottomBar />);
-    await screen.findByTestId('voice-bar-content');
-    expect(getComputedStyle(screen.getByTestId('voice-bottom-bar')).position).toBe('fixed');
-  });
-
-  it('registers nothing when not in a call', () => {
-    inStore(
-      <>
-        <VoiceBottomBar inline />
-        <OffsetProbe order={BOTTOM_CHROME_ORDER.TOAST} />
-      </>,
-    );
-    expect(screen.queryByTestId('voice-bottom-bar')).not.toBeInTheDocument();
-    expect(screen.getByTestId('offset-30')).toHaveTextContent('0');
-  });
 });
 
 describe('ConnectionStatusBanner', () => {
@@ -320,35 +196,6 @@ describe('top chrome', () => {
     expect(screen.getByTestId('top-height')).toHaveTextContent('64');
   });
 
-  it('on desktop the page starts below the ringing call banner, so its header controls stay clickable', () => {
-    platform.electron = true;
-    call.incoming = { dmGroupId: 'dm-1', dmGroupName: 'Pat', callerName: 'Pat', callerAvatar: '' };
-    inStore(
-      <>
-        <IncomingCallBanner />
-        <div data-testid="content">
-          <DesktopContentArea voiceConnected={false} isMenuExpanded={false} />
-        </div>
-      </>,
-    );
-    const area = screen.getByTestId('content').firstElementChild as HTMLElement;
-    expect(area).toHaveStyle({ top: '64px' });
-  });
-
-  it('on desktop the page goes back to the top once the call stops ringing', () => {
-    platform.electron = true;
-    call.incoming = null;
-    inStore(
-      <>
-        <IncomingCallBanner />
-        <div data-testid="content">
-          <DesktopContentArea voiceConnected={false} isMenuExpanded={false} />
-        </div>
-      </>,
-    );
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByTestId('content').firstElementChild as HTMLElement).toHaveStyle({ top: '0px' });
-  });
 });
 
 describe('theme matrix (Review Focus #2)', () => {

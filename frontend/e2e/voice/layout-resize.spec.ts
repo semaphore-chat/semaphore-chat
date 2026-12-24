@@ -15,7 +15,7 @@
  * seen to change is the phone layout. The chat screen's three arrangements in a
  * call are lounge-pieces V9.
  *
- * Before the voice session layer (Layout.tsx → VoiceSessionLayer), each layout
+ * Before the voice session layer (now VoiceSessionLayer), each layout
  * mounted its own AudioRenderer, so every breakpoint re-created the audio
  * elements and restarted the call's behaviour.
  *

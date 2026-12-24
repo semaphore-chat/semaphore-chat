@@ -147,9 +147,7 @@ export interface MessageListCoreProps {
  * Virtualized message list built on virtua's {@link VList}: the scroll
  * machine both shells share. It owns no look: each row's content comes from
  * `renderRow(message, ctx)` and the page-load indicators from
- * `renderLoadingOlder/Newer()` (the classic list is
- * components/Message/VirtualMessageList, which renders MessageComponent rows
- * and MUI progress bars).
+ * `renderLoadingOlder/Newer()`.
  *
  * virtua owns the scroll container and scroll position — the single renderer
  * for both normal and anchored (jump-to-message) modes. Key wiring:

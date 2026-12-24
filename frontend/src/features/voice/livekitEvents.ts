@@ -13,8 +13,8 @@ import type {
  * Runtime-import-free mirrors of the livekit-client enum members consumed by
  * modules that are ALWAYS mounted: AudioRenderer, TrackSubscriptionProvider
  * (via useTrackSubscription.ts), VoiceEventLogProvider (via
- * useVoiceEventLog.tsx), useVoiceForegroundResync (wired from Layout.tsx),
- * ReplayBufferProvider (via useReplayBuffer.ts — wraps the entire Layout
+ * useVoiceEventLog.tsx), useVoiceForegroundResync (wired from AppShell.tsx),
+ * ReplayBufferProvider (via useReplayBuffer.ts — wraps the entire shell
  * tree), and soundboardPlayer.ts/volumeStorage.ts (statically imported by
  * AudioRenderer/useTrackSubscription for a shared constant/helper, even
  * though their heavier logic is only exercised via voiceActions.ts's dynamic
@@ -23,7 +23,7 @@ import type {
  * Those modules previously did `import { RoomEvent, Track } from 'livekit-client'`
  * (a VALUE import) purely to read enum members as `room.on()` event-name
  * strings / track-source strings. Because they're mounted unconditionally in
- * Layout.tsx, that value import forced the browser to eagerly fetch AND
+ * AppShell.tsx, that value import forced the browser to eagerly fetch AND
  * evaluate the ~470KB livekit-client chunk on every authenticated page load —
  * for every user, not just those who open voice — via a
  * `<link rel="modulepreload">` Vite injects for statically-reachable chunks.

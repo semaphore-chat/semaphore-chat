@@ -31,7 +31,7 @@ let providerMountCount = 0;
 
 /**
  * Mirrors a real provider (SocketProvider/VoiceProvider/etc.) mounted as an
- * ANCESTOR of RouteErrorBoundary — exactly like Layout.tsx mounts
+ * ANCESTOR of RouteErrorBoundary — exactly like AppShell.tsx mounts
  * SocketHubProvider/ReplayBufferProvider/etc. above the panel-level
  * RouteErrorBoundary that wraps just `<Outlet />`. Deliberately does NOT
  * render an <Outlet /> itself and is NOT part of the route tree beneath the
@@ -78,7 +78,7 @@ function TrackingLayout() {
   return <Outlet />;
 }
 
-/** Composition mirroring the App.tsx / Layout.tsx nesting: a provider sits
+/** Composition mirroring the App.tsx / AppShell.tsx nesting: a provider sits
  * above RouteErrorBoundary, which wraps <Routes>. */
 function AppLikeShell() {
   return (

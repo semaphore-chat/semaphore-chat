@@ -50,15 +50,12 @@
  *    `/api/roles/my/{community,channel}` endpoints (channel roles are the
  *    community roles on the real backend — `getUserRolesForChannel`).
  */
-import { createElement, useEffect, type ReactNode } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import type { LocalParticipant, Participant, RemoteParticipant, Room } from 'livekit-client';
 import type {
-  ChannelMembershipResponseDto,
-  CommunityBanDto,
-  CommunityTimeoutDto,
+  
   RoleDto,
-  UserRolesResponseDto,
   VoicePresenceUserDto,
 } from '../../../api-client/types.gen';
 import { SocketContext } from '../../../utils/SocketContext';
@@ -67,14 +64,12 @@ import { SpeakingProvider } from '../../../contexts/SpeakingContext';
 import { SandboxShell } from '../SandboxShell';
 import { StoryRoutes } from '../StoryRoutes';
 import { makeHandlers } from '../handlers';
-import { capsFromActions, channelPermissionsHandler } from '../channelPermissions';
 import { timeAgo } from '../rng';
 import { buildScenario } from '../builder';
 import { colorFor } from '../avatars';
 import type { LadleStoryComponent } from '../screenStory';
 import { VoiceSessionType, type VoiceState } from '../../../contexts/VoiceContext';
 import type { Scenario, ScenarioCommunity, ScenarioUser } from '../types';
-import { createMessage, createSpan } from '../../../__tests__/test-utils/factories';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Scenario
@@ -113,33 +108,10 @@ export const edgeVoiceScenario: Scenario = withAllUsersInFirstCommunity(
 export const edgeCommunity: ScenarioCommunity = edgeVoiceScenario.communities[0];
 export const edgeGeneral = edgeCommunity.channels.find((c) => c.name === 'general')!;
 export const edgeVoiceChannel = edgeCommunity.channels.find((c) => c.type === 'VOICE')!;
-export const edgeSecondText = edgeCommunity.channels.filter((c) => c.type === 'TEXT')[1];
-export const edgeDmGroup = edgeVoiceScenario.dmGroups[0];
-
-/** The DM partner of `edgeDmGroup` (1:1 DM). */
-export const edgeDmPartner: ScenarioUser = edgeVoiceScenario.users.find(
-  (u) => u.id === edgeDmGroup.members.find((m) => m.userId !== edgeVoiceScenario.me.id)?.userId,
-)!;
 
 /** Other users (never `me`), in a stable order, first `n`. */
 export function others(scenario: Scenario, n: number): ScenarioUser[] {
   return scenario.users.slice(0, n);
-}
-
-/** Replace a user's display name everywhere it's embedded (users list + memberships + DM members). */
-export function withRenamedUsers(scenario: Scenario, names: Record<string, string>): Scenario {
-  const rename = <T extends { id: string; displayName?: string | null }>(u: T): T =>
-    names[u.id] ? { ...u, displayName: names[u.id] } : u;
-  return {
-    ...scenario,
-    users: scenario.users.map(rename),
-    membershipsByCommunity: Object.fromEntries(
-      Object.entries(scenario.membershipsByCommunity).map(([cid, list]) => [
-        cid,
-        list.map((m) => ({ ...m, user: m.user ? rename(m.user as never) : m.user })),
-      ]),
-    ),
-  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -170,25 +142,6 @@ export function withChannelPresence(scenario: Scenario, channelId: string, perso
     isServerMuted: !!p.serverMuted,
   }));
   return { ...scenario, voicePresenceByChannel: { ...scenario.voicePresenceByChannel, [channelId]: list } };
-}
-
-/** `GET /api/dm-groups/:id/voice-presence` for a live DM call (base handler always returns nobody). */
-export function dmPresenceHandler(dmGroupId: string, users: ScenarioUser[]): HttpHandler {
-  return http.get(`/api/dm-groups/${dmGroupId}/voice-presence`, () =>
-    HttpResponse.json({
-      dmGroupId,
-      users: users.map((u, i) => ({
-        id: u.id,
-        username: u.username,
-        displayName: u.displayName ?? undefined,
-        avatarUrl: u.avatarUrl ?? undefined,
-        joinedAt: timeAgo(12 - i),
-        isDeafened: false,
-        isServerMuted: false,
-      })),
-      count: users.length,
-    }),
-  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -418,74 +371,6 @@ export interface ControllableSocket {
   listenerCount: (event: string) => number;
 }
 
-/**
- * Like `fixtures/fakeSocket.ts`, but `fire()` can push a server event in.
- * `emit()` (client → server) is a no-op — including `sendMessage`, whose ack
- * is never called, which is exactly what the real server does when it
- * throws a `WsException` (timed out / slowmode): the client never gets an ack.
- */
-export function createControllableSocket(): ControllableSocket {
-  const handlers = new Map<string, Set<Handler>>();
-  return {
-    on(event, handler) {
-      if (!handlers.has(event)) handlers.set(event, new Set());
-      handlers.get(event)!.add(handler);
-    },
-    off(event, handler) {
-      handlers.get(event)?.delete(handler);
-    },
-    once(event, handler) {
-      const wrapped: Handler = (...args) => {
-        handlers.get(event)?.delete(wrapped);
-        handler(...args);
-      };
-      if (!handlers.has(event)) handlers.set(event, new Set());
-      handlers.get(event)!.add(wrapped);
-    },
-    emit() {},
-    connected: true,
-    id: 'ladle-edge-voice-socket',
-    fire(event, payload) {
-      const set = handlers.get(event);
-      if (!set) return 0;
-      for (const h of Array.from(set)) h(payload);
-      return set.size;
-    },
-    listenerCount: (event) => handlers.get(event)?.size ?? 0,
-  };
-}
-
-/** Waits until something listens for `event` on `socket` (the hub mounts inside Layout), then fires it once. */
-export function FireServerEvent({
-  socket,
-  event,
-  payload,
-  delayMs = 300,
-}: {
-  socket: ControllableSocket;
-  event: string;
-  payload: unknown;
-  delayMs?: number;
-}) {
-  useEffect(() => {
-    let cancelled = false;
-    const started = Date.now();
-    const tryFire = () => {
-      if (cancelled) return;
-      if (socket.listenerCount(event) > 0) {
-        setTimeout(() => !cancelled && socket.fire(event, payload), delayMs);
-        return;
-      }
-      if (Date.now() - started < 6000) setTimeout(tryFire, 100);
-    };
-    tryFire();
-    return () => {
-      cancelled = true;
-    };
-  }, [socket, event, payload, delayMs]);
-  return null;
-}
-
 /** `VoiceProvider` seed for "connected to this community voice channel". */
 export function channelVoiceState(
   channel: { id: string; name: string; communityId: string; isPrivate?: boolean },
@@ -615,130 +500,6 @@ export const ADMIN_ACTIONS: Action[] = [
   'DELETE_SOUNDBOARD_SOUND', 'READ_SOUNDBOARD_SOUND',
 ];
 
-/** A custom "Read-only" role an admin could create: Member minus CREATE_MESSAGE. */
-export const READ_ONLY_ACTIONS: Action[] = MEMBER_ACTIONS.filter(
-  (a) => a !== 'CREATE_MESSAGE' && a !== 'ATTACH_FILES',
-);
-
-export function makeRole(communityId: string, name: string, actions: Action[], position: number): RoleDto {
-  return {
-    id: `role-${name.toLowerCase().replace(/\W+/g, '-')}-${communityId}`,
-    name,
-    actions,
-    createdAt: '2025-03-01T00:00:00Z',
-    isDefault: name !== 'Read-only',
-    position,
-    colour: null,
-    hoist: false,
-  };
-}
-
-/**
- * Make `me` an ordinary instance USER holding `role` in `communityId`
- * (member list + roles list updated to match), and return the handlers
- * the permission checks read.
- */
-export function asCommunityRole(
-  scenario: Scenario,
-  communityId: string,
-  role: RoleDto,
-): { scenario: Scenario; handlers: HttpHandler[] } {
-  const me: ScenarioUser = { ...scenario.me, role: 'USER' };
-  const existingRoles = scenario.rolesByCommunity[communityId] ?? [];
-  const next: Scenario = {
-    ...scenario,
-    me,
-    rolesByCommunity: {
-      ...scenario.rolesByCommunity,
-      [communityId]: existingRoles.some((r) => r.id === role.id) ? existingRoles : [...existingRoles, role],
-    },
-    membershipsByCommunity: {
-      ...scenario.membershipsByCommunity,
-      [communityId]: (scenario.membershipsByCommunity[communityId] ?? []).map((m) =>
-        m.userId === me.id ? { ...m, roles: [role], user: me as never } : m,
-      ),
-    },
-  };
-  const channelIds = new Set(scenario.communities.find((c) => c.id === communityId)?.channels.map((c) => c.id));
-  const handlers: HttpHandler[] = [
-    http.get(`/api/roles/my/community/${communityId}`, () =>
-      HttpResponse.json({ resourceType: 'COMMUNITY', userId: me.id, resourceId: communityId, roles: [role] } satisfies UserRolesResponseDto)),
-    http.get('/api/roles/my/channel/:channelId', ({ params }) => {
-      const channelId = String(params.channelId);
-      return HttpResponse.json({
-        resourceType: 'CHANNEL',
-        userId: me.id,
-        resourceId: channelId,
-        roles: channelIds.has(channelId) ? [role] : [],
-      } satisfies UserRolesResponseDto);
-    }),
-    // What the composer, sidebar and voice controls read (useChannelPermissions)
-    channelPermissionsHandler(next, communityId, () => capsFromActions(role.actions)),
-  ];
-  return { scenario: next, handlers };
-}
-
-/** Mark a channel private and serve its explicit member list (`ChannelMembershipResponseDto[]`). */
-export function withPrivateChannel(
-  scenario: Scenario,
-  channelId: string,
-  memberIds: string[],
-): { scenario: Scenario; handlers: HttpHandler[] } {
-  const next: Scenario = {
-    ...scenario,
-    communities: scenario.communities.map((c) => ({
-      ...c,
-      channels: c.channels.map((ch) => (ch.id === channelId ? { ...ch, isPrivate: true } : ch)),
-    })),
-  };
-  const all = [scenario.me, ...scenario.users];
-  const rows: ChannelMembershipResponseDto[] = memberIds.map((id, i) => ({
-    id: `chm-${channelId}-${i}`,
-    userId: id,
-    user: all.find((u) => u.id === id) as never,
-    channelId,
-    joinedAt: timeAgo(60 * 24 * (3 + i)),
-    addedBy: scenario.me.id,
-  }));
-  return {
-    scenario: next,
-    handlers: [http.get(`/api/channel-membership/channel/${channelId}`, () => HttpResponse.json(rows))],
-  };
-}
-
-function moderationUser(u: ScenarioUser) {
-  const { email: _email, ...rest } = u;
-  return rest;
-}
-
-/** Populated `bans/:communityId` + `timeouts/:communityId` (bare arrays, like the real controller). */
-export function moderationListHandlers(scenario: Scenario, communityId: string): HttpHandler[] {
-  const [a, b, c] = scenario.users.slice(-3);
-  const mod = scenario.me;
-  const bans: CommunityBanDto[] = [
-    {
-      id: 'ban-1', communityId, userId: a.id, moderatorId: mod.id, user: moderationUser(a), moderator: moderationUser(mod),
-      reason: 'Repeated spam in #general after two warnings', createdAt: timeAgo(60 * 30), expiresAt: null, active: true,
-    },
-    {
-      id: 'ban-2', communityId, userId: b.id, moderatorId: mod.id, user: moderationUser(b), moderator: moderationUser(mod),
-      reason: null, createdAt: timeAgo(60 * 5), expiresAt: new Date(Date.now() + 6 * 24 * 3600_000).toISOString(), active: true,
-    },
-  ];
-  const timeouts: CommunityTimeoutDto[] = [
-    {
-      id: 'timeout-1', communityId, userId: c.id, moderatorId: mod.id, user: moderationUser(c), moderator: moderationUser(mod),
-      reason: 'Cool off for a bit', createdAt: new Date(Date.now() - 12 * 60_000).toISOString(),
-      // Relative to the viewer's real clock (the UI computes "time left" from Date.now()).
-      expiresAt: new Date(Date.now() + 48 * 60_000).toISOString(),
-    },
-  ];
-  return [
-    http.get(`/api/moderation/bans/${communityId}`, () => HttpResponse.json(bans)),
-    http.get(`/api/moderation/timeouts/${communityId}`, () => HttpResponse.json(timeouts)),
-  ];
-}
-
 /** Nest's default RbacGuard rejection (guard returns false → ForbiddenException). */
 export function forbidden(method: 'get' | 'post', path: string): HttpHandler {
   return http[method](path, () =>
@@ -748,76 +509,3 @@ export function forbidden(method: 'get' | 'post', path: string): HttpHandler {
 // ─────────────────────────────────────────────────────────────────────────
 // Messages + message-actions interaction
 // ─────────────────────────────────────────────────────────────────────────
-
-/** Append a newest message (unique text, so interactions can find its row). */
-export function withAppendedMessage(scenario: Scenario, channelId: string, authorId: string, text: string): Scenario {
-  const list = scenario.messagesByChannel[channelId] ?? [];
-  const message = createMessage({
-    channelId,
-    authorId,
-    spans: [createSpan({ text })],
-    sentAt: timeAgo(0.5),
-    reactions: [],
-    attachments: [],
-  });
-  return { ...scenario, messagesByChannel: { ...scenario.messagesByChannel, [channelId]: [...list, message] } };
-}
-
-function findMessageRow(text: string): HTMLElement | null {
-  const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-row-focus-target="true"]'));
-  return rows.find((r) => (r.textContent ?? '').includes(text)) ?? null;
-}
-
-/**
- * Open the per-message actions UI for the message containing `text`, the
- * way a user would on this device: a long-press (touchstart held past the
- * long-press delay) under touch UI → `MessageActionsSheet`; a right-click
- * (`contextmenu`) otherwise → `MessageContextMenu`. Both are dispatched;
- * each layout only listens for its own.
- */
-export function OpenMessageActions({ text, timeoutMs = 9000 }: { text: string; timeoutMs?: number }) {
-  useEffect(() => {
-    let cancelled = false;
-    const started = Date.now();
-    // Desktop: a visible context-menu item for this message; touch: the sheet's quick-react row.
-    // (Other, keep-mounted `role="menu"` elements exist on the page, so match on content.)
-    const isOpen = () =>
-      !!document.querySelector('[aria-label="More reactions"]') ||
-      Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).some(
-        (el) => el.offsetParent !== null && /Copy Message|Reply in Thread|Add Reaction/i.test(el.textContent ?? ''),
-      );
-    const attempt = () => {
-      if (cancelled || Date.now() - started > timeoutMs) return;
-      const row = isOpen() ? null : findMessageRow(text);
-      if (row) {
-        // Like a user would: scroll the message list down to the (newest) target first.
-        let scroller: HTMLElement | null = row.parentElement;
-        while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 4 && /(auto|scroll)/.test(getComputedStyle(scroller).overflowY))) {
-          scroller = scroller.parentElement;
-        }
-        if (scroller) scroller.scrollTop = scroller.scrollHeight;
-        const rect = row.getBoundingClientRect();
-        const x = rect.left + Math.min(120, rect.width / 2);
-        const y = rect.top + rect.height / 2;
-        try {
-          const touch = new Touch({ identifier: Date.now(), target: row, clientX: x, clientY: y });
-          row.dispatchEvent(
-            new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [touch], targetTouches: [touch] }),
-          );
-        } catch {
-          // No Touch support in this browser — desktop path below still runs.
-        }
-        row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
-      }
-      // The message list can re-mount its rows while it settles (dropping the
-      // row's local menu state) — keep re-trying until a menu/sheet is up.
-      setTimeout(attempt, 900);
-    };
-    const t = setTimeout(attempt, 400);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [text, timeoutMs]);
-  return null;
-}

@@ -5,8 +5,8 @@
  * desktop sign-in notice showing, a banner already read out and a socket that had connected. A's
  * session ends, by each path that can end one; then user B signs in on the same tab. B must get none of A's
  * banner state. Every path but the token-less page load reaches this
- * state through the shared teardown (endLocalSession -> clearShellSessionState); that one, and the
- * server switch in Settings (SettingsPage.serverSwitchScenario.test.tsx), call it themselves.
+ * state through the shared teardown (endLocalSession -> clearShellSessionState); that one calls it
+ * itself.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen } from '@testing-library/react';

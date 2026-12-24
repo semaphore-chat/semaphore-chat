@@ -45,7 +45,7 @@
  *       module id regardless of *how* eagerly the app reaches it (a dynamic
  *       import() gets the same chunk as a static import). This check catches
  *       the distinct regression where the chunk is still correctly split out,
- *       but something always-mounted (e.g. a top-level provider in Layout.tsx,
+ *       but something always-mounted (e.g. a top-level provider in shell/AppShell.tsx,
  *       or a hook/component statically reachable from it) statically imports
  *       a *value* from livekit-client, causing Vite to mark the chunk for
  *       eager <link rel="modulepreload"> fetch on every authenticated page

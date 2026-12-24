@@ -93,9 +93,6 @@ vi.mock('../../components/Voice/VoiceSessionEffects', async () => {
   };
   return { default: FakeVoiceSessionEffects };
 });
-vi.mock('../../components/Voice/VoiceBottomBarContent', () => ({
-  default: () => <div data-testid="voice-bar-content" />,
-}));
 
 // Every join the app starts (a route change must start none). The wrapper calls the real one if it is.
 const voiceActions = vi.hoisted(() => ({ joinVoiceChannel: vi.fn() }));

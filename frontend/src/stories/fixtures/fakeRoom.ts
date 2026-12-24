@@ -1,24 +1,10 @@
 /**
- * A structurally-honest fake LiveKit `Room` for the `VoiceConnected` story.
+ * A structurally-honest fake LiveKit `Room` for stories that show a connected call.
  *
- * Why: `VoiceChannelUserList.tsx` derives the participant list from
- * `voiceState.room` (not the REST voice-presence query) whenever the viewer
- * is connected to that channel — see its `isConnectedToThisChannel` branch.
- * With no real LiveKit connection, `RoomProvider`'s `room` stays `null`
- * forever, so that component (used both in the sidebar, compact, and in the
- * main channel-view panel) always renders nothing while "connected", which
- * is the empty black area this fixes.
+ * With no real LiveKit connection, `RoomProvider`'s `room` stays `null`, so the call shows nobody.
  *
- * This is NOT a generic "fake LiveKit" — it implements exactly the surface
- * actually read by the hooks that mount unconditionally in the app's global
- * layout plus the ones `VoiceChannelUserList`'s rendered rows use, traced by
- * hand against `DesktopLayout.tsx`'s always-mounted
- * `TrackSubscriptionProvider` / `VoiceBottomBar` (which calls
- * `useDeafenEffect`, `useRemoteVolumeEffect`, `useSpeaking`) and
- * `AudioRenderer`, plus `SpeakingProvider`'s `useSpeakingDetection` (mounted
- * once for the whole app), plus `useParticipantTracks` (used by
- * `UserItem`/`CompactUserItem`/`InlineUserAvatar` for each rendered
- * participant row):
+ * This is NOT a generic "fake LiveKit": it implements exactly the surface read by the hooks a connected call
+ * mounts (track subscription, deafen, remote volume, speaking and participant tracks):
  *
  *   - `room.localParticipant` / `room.remoteParticipants` (a real `Map`)
  *   - `participant.identity`, `.name`, `.metadata`, `.isSpeaking`

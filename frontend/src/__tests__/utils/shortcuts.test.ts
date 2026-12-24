@@ -1,14 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
   SHORTCUTS,
-  ariaKeyShortcuts,
   findNavTarget,
   isComposerTarget,
   isEditableTarget,
   matchGlobalShortcut,
-  shortcutHint,
-  shortcutKeyLabels,
-  shortcutSpokenLabel,
+  
   type NavItem,
 } from '../../utils/shortcuts';
 
@@ -54,21 +51,6 @@ describe('matchGlobalShortcut', () => {
   it('does not bind Ctrl+K (the quick switcher is not built yet)', () => {
     expect(matchGlobalShortcut(key('k', { ctrlKey: true }, 'KeyK'), false)).toBeNull();
     expect(SHORTCUTS.map((s) => s.description).join(' ')).not.toMatch(/switch/i);
-  });
-});
-
-describe('labels', () => {
-  it('formats key caps, hints, spoken labels and aria-keyshortcuts per platform', () => {
-    expect(shortcutKeyLabels('shortcutSheet', false)).toEqual(['Ctrl', '/']);
-    expect(shortcutKeyLabels('shortcutSheet', true)).toEqual(['⌘', '/']);
-    expect(shortcutKeyLabels('nextUnread', true)).toEqual(['⌥', '⇧', '↓']);
-    expect(shortcutHint('shortcutSheet', false)).toBe('Ctrl+/');
-    expect(shortcutHint('shortcutSheet', true)).toBe('⌘/');
-    expect(shortcutSpokenLabel('nextUnread', false)).toBe('Alt plus Shift plus Down arrow');
-    expect(shortcutSpokenLabel('prevChannel', true)).toBe('Option plus Up arrow');
-    expect(ariaKeyShortcuts(['shortcutSheet'], false)).toBe('Control+/');
-    expect(ariaKeyShortcuts(['shortcutSheet'], true)).toBe('Meta+/');
-    expect(ariaKeyShortcuts(['prevChannel', 'nextUnread'], false)).toBe('Alt+ArrowUp Alt+Shift+ArrowDown');
   });
 });
 

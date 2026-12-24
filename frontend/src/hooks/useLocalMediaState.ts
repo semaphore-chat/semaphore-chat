@@ -14,11 +14,8 @@ import { logger } from '../utils/logger';
 import { ROOM_EVENT, TRACK_SOURCE } from '../features/voice/livekitEvents';
 
 /**
- * IMPORTANT: this hook is statically imported by VoiceChannelJoinButton.tsx,
- * which mobile's always-mounted MobileChatPanel.tsx (via MobileScreenContainer,
- * rendered unconditionally by MobileLayout.tsx) imports directly — NOT behind
- * a React.lazy() boundary the way desktop's CommunityPage route is. `RoomEvent`
- * and `Track` are therefore type-only imports here — see livekitEvents.ts.
+ * IMPORTANT: this hook is statically imported by always-mounted code, NOT behind a React.lazy() boundary.
+ * `RoomEvent` and `Track` are therefore type-only imports here — see livekitEvents.ts.
  */
 
 /**
