@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-23
+
+A bug-fix release: alerts and calls you could miss, people shown in voice channels they had left, and a dozen faults in the web app's new design. No migrations, no new environment variables, no new features.
+
+### ⚠️ Breaking changes / upgrade checklist
+
+- **No migrations and no new environment variables.** Coming from 0.14 or earlier, follow the 0.15.0 checklist first.
+- **Update the server before the apps.** Several fixes are on the server: thread and clip notifications, calls that ring again after a crash, and voice channels that no longer show people who left.
+
+### Fixed
+
+#### Messages and notifications
+
+- **Direct messages alert you again in the new web design,** and the conversation you are looking at no longer alerts or shows an unread badge in either design. Alerts still arrive when the window is not focused. (#1579)
+- **Mentions in thread replies notify you,** and you are told when a thread starts on your message. A muted channel no longer notifies you about its threads, and a thread no longer notifies you about replies from someone you blocked. (#1578)
+- **A replay clip posted to a channel or DM sends notifications,** and no longer counts as unread for whoever posted it. (#1578)
+- **Reading a channel or DM no longer marks its thread notifications as read.** (#1578)
+- Attaching a file to a message that was deleted meanwhile no longer gives a server error. (#1578)
+
+#### Calls and voice channels
+
+- **A DM call rings again after an earlier call that ended uncleanly,** for example after a crash, once 90 seconds have passed. (#1583)
+- **A voice channel no longer keeps showing someone who has left,** also after their computer wakes from sleep. Someone whose connection was lost shows as offline without a reload. (#1583)
+- Leaving one voice channel no longer stops a replay recording in another. (#1583)
+- A late "call cancelled" push no longer ends a newer call from the same person. (#1571)
+
+#### Web app
+
+- **Accepting an update no longer reloads a tab that is in a call,** and an open tab notices new versions. (#1579)
+- **The thread panel's message box has room to write in.** Beside a channel it was a few letters wide. (#1588)
+- **Conversations whose newest messages fit the window load their history,** and a failed scroll-back no longer replaces the conversation with an error. (#1587)
+- Jumping to an older message stays there, and jumping to a deleted one says so. (#1587)
+- Files added to thread replies, and edits or reactions made after jumping to an older message, show without a reload. (#1587)
+- Closing the browser tab during an upload asks first, signing out no longer leaves messages waiting for files, and Remove on an upload is offered only where it works. (#1587)
+- The "is calling" desktop notification goes away when the call stops ringing. (#1587)
+- Rooms show who a moderator has muted, including people muted before you joined. (#1579)
+- A camera or screen share that cannot start says why, and screen sharing works more reliably in Safari and Firefox. (#1579)
+- No unread flash when you return to the tab, and the app backs off when the server keeps dropping the connection. (#1579)
+
+#### Android app
+
+- **Answering a call that has already ended no longer calls the other person back.** (#1594)
+- **A call that loses its connection ends** after about 4 minutes of failed attempts, or 10 minutes with no network, with a Retry button. It used to try for ever. (#1594)
+- An Answer tapped with no network joins only within 30 seconds; after that it just opens the conversation. (#1594)
+- Leaving a call while it connects no longer shows an error. (#1594)
+- Fixed a ring that could keep ringing after it was over, a call bar that could stay after a call, and a notification button that could leave the call service running. (#1594)
+
+#### For developers
+
+- The backend and browser tests in CI use one pinned ffmpeg instead of installing it each time. (#1585)
+
+### Upgrade notes
+
+1. Take a database backup, as always. Nothing is migrated.
+2. Pull the new images (or upgrade the chart).
+3. Update the apps: the native desktop and Android apps and the Electron app offer the update themselves.
+
 ## [0.15.0] - 2026-12-23
 
 The **new web design is now the default** for everyone, with a switch back to the old one for this release. The web app gains much of what the new design was missing (channel permissions per role, moderation menus, replay clips) and is far better at catching up after a dropped connection. Roles can now open or close single channels, friend requests notify you, and soundboard sounds are played by each app. The native desktop app (still a **preview**) and the Android app (still an **alpha**) get many fixes and more of what the other apps do; the Electron app keeps the old design.
