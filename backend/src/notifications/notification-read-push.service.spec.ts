@@ -414,6 +414,60 @@ describe('NotificationReadPushService', () => {
     });
   });
 
+  describe('messagesDeleted', () => {
+    const upTo = new Date('2026-01-02T03:00:00.000Z');
+    const member = 'channel:channel-1';
+
+    beforeEach(() => {
+      redis.sadd(shownKey, member);
+      push.isEnabled.mockReturnValue(true);
+      push.sendToUser.mockResolvedValue({ sent: 1, failed: 0 });
+    });
+
+    const withdraw = () =>
+      service.messagesDeleted(userId, { channelId: 'channel-1' }, upTo);
+
+    it('withdraws up to the deleted notification, though nothing is read', async () => {
+      db.notification.findFirst.mockResolvedValue(null);
+
+      await withdraw();
+
+      const [, payload] = push.sendToUser.mock.calls[0];
+      expect(payload.data).toMatchObject({
+        type: 'NOTIFICATIONS_READ',
+        scope: 'channel',
+        channelId: 'channel-1',
+        readUpTo: upTo.getTime(),
+      });
+      expect(redis.smembers(shownKey)).toEqual([]);
+    });
+
+    it('keeps the conversation shown while newer ones are unread', async () => {
+      db.notification.count.mockResolvedValueOnce(0).mockResolvedValueOnce(2);
+
+      await withdraw();
+
+      expect(push.sendToUser).toHaveBeenCalled();
+      expect(redis.smembers(shownKey)).toEqual([member]);
+    });
+
+    it('sends nothing while an older one is unread, which the push would take too', async () => {
+      db.notification.count.mockResolvedValue(1);
+
+      await withdraw();
+
+      expect(push.sendToUser).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing for a conversation with no push shown', async () => {
+      redis.del(shownKey);
+
+      await withdraw();
+
+      expect(push.sendToUser).not.toHaveBeenCalled();
+    });
+  });
+
   describe('readAll', () => {
     it('deletes the set and sends one all-read push with readUpTo when it had members', async () => {
       await service.pushed(userId, { channelId: 'ch-1' });

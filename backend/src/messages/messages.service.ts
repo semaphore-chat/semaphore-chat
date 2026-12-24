@@ -12,6 +12,11 @@ import { ChannelAccessService } from '@/roles/channel-access.service';
 import { PermissionsService } from '@/roles/permissions.service';
 import { DatabaseService } from '@/database/database.service';
 import {
+  NotificationsService,
+  REMOVED_NOTIFICATION_SELECT,
+  type RemovedNotification,
+} from '@/notifications/notifications.service';
+import {
   assertFilesStillLive,
   isDeadlock,
   lockForDelete,
@@ -43,6 +48,7 @@ export class MessagesService {
     private readonly databaseService: DatabaseService,
     private readonly channelAccessService: ChannelAccessService,
     private readonly permissionsService: PermissionsService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   /**
@@ -589,8 +595,9 @@ export class MessagesService {
     }
   }
 
-  private removeInTransaction(id: string) {
-    return this.databaseService.$transaction(
+  private async removeInTransaction(id: string) {
+    let lost: RemovedNotification[] = [];
+    const removed = await this.databaseService.$transaction(
       async (tx: Prisma.TransactionClient) => {
         const doomed = Prisma.sql`(m."id" = ${id} OR m."parentMessageId" = ${id})`;
         await lockForDelete(tx, doomed, {
@@ -608,6 +615,15 @@ export class MessagesService {
         });
 
         await this.rememberDeletedNonces(tx, threadReplies);
+
+        // Notifications cascade with their message: note who loses one. The
+        // messages are locked, so no more can be written for them.
+        // Notification has no index on messageId: one scan of the table, as
+        // each cascading delete below does anyway.
+        lost = await tx.notification.findMany({
+          where: { messageId: { in: [id, ...threadReplies.map((r) => r.id)] } },
+          select: REMOVED_NOTIFICATION_SELECT,
+        });
 
         // Delete all thread replies (thread subscribers cascade-delete with the parent)
         await tx.message.deleteMany({ where: { parentMessageId: id } });
@@ -627,6 +643,8 @@ export class MessagesService {
         return toMessageDto(deletedMessage);
       },
     );
+    this.notificationsService.announceRemoved(lost);
+    return removed;
   }
 
   async findAllForChannel(

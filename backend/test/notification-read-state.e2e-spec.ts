@@ -1,8 +1,10 @@
 import { randomUUID } from 'crypto';
 import * as request from 'supertest';
 import { SpanType } from '@prisma/client';
+import { ServerEvents } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { NotificationsService } from '@/notifications/notifications.service';
+import { WebsocketService } from '@/websocket/websocket.service';
 import {
   createE2eApp,
   E2eApp,
@@ -195,6 +197,41 @@ describe('Notification read state (e2e)', () => {
 
       expect((await notificationFor(early.id))?.read).toBe(false);
       expect((await notificationFor(late.id))?.read).toBe(false);
+    });
+  });
+
+  describe('deleting a message', () => {
+    it('tells those who lose a notification, for the thread too', async () => {
+      const parent = await message({ mention: true });
+      const reply = await message({
+        mention: true,
+        parentMessageId: parent.id,
+      });
+      const kept = await message({ mention: true });
+      await fanOut(parent);
+      await fanOut(reply);
+      await fanOut(kept);
+      const lost = [
+        (await notificationFor(parent.id))!.id,
+        (await notificationFor(reply.id))!.id,
+      ];
+      const sent = jest.spyOn(app.get(WebsocketService), 'sendToRoom');
+
+      await http()
+        .delete(`/api/messages/${parent.id}`)
+        .set('Authorization', auth('author'))
+        .expect(204);
+
+      const dismissed = sent.mock.calls
+        .filter(([, event]) => event === ServerEvents.NOTIFICATION_DISMISSED)
+        .map(([room, , payload]) => [
+          room,
+          (payload as { notificationId: string }).notificationId,
+        ]);
+      sent.mockRestore();
+      expect(dismissed.sort()).toEqual(
+        lost.map((n) => [`user:${id.reader}`, n]).sort(),
+      );
     });
   });
 });

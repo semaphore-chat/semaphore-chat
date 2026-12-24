@@ -19,6 +19,7 @@ import {
   Notification,
   UserNotificationSettings,
   ChannelNotificationOverride,
+  Prisma,
 } from '@prisma/client';
 import { CreateNotificationDto } from './dto/create-notification.dto';
 import { UpdateNotificationSettingsDto } from './dto/update-notification-settings.dto';
@@ -93,6 +94,21 @@ const CHANNEL_READ_TYPES: NotificationType[] = [
   NotificationType.SPECIAL_MENTION,
   NotificationType.CHANNEL_MESSAGE,
 ];
+
+/** What is needed of a notification that is about to be deleted. */
+export const REMOVED_NOTIFICATION_SELECT = {
+  id: true,
+  userId: true,
+  channelId: true,
+  directMessageGroupId: true,
+  read: true,
+  dismissed: true,
+  createdAt: true,
+} satisfies Prisma.NotificationSelect;
+
+export type RemovedNotification = Prisma.NotificationGetPayload<{
+  select: typeof REMOVED_NOTIFICATION_SELECT;
+}>;
 
 @Injectable()
 export class NotificationsService {
@@ -1330,6 +1346,36 @@ export class NotificationsService {
     }
 
     return { count: result.count };
+  }
+
+  /**
+   * Tells users about notifications that went with their deleted messages: a
+   * NOTIFICATION_DISMISSED for each, so their devices drop the row, close the
+   * alert and count again, and a read push for what their phones still show.
+   */
+  announceRemoved(removed: RemovedNotification[]): void {
+    const pushes = new Map<string, RemovedNotification>();
+    for (const row of removed) {
+      this.notificationsGateway.emitNotificationDismissed(row.userId, row.id);
+      if (row.read || row.dismissed) continue;
+      // The newest per user and conversation covers the rest
+      const key = `${row.userId}:${row.channelId ?? row.directMessageGroupId}`;
+      const newest = pushes.get(key);
+      if (!newest || newest.createdAt < row.createdAt) pushes.set(key, row);
+    }
+
+    // One at a time: a busy channel's message can have thousands of recipients
+    void (async () => {
+      for (const row of pushes.values()) {
+        await this.notificationReadPushService.messagesDeleted(
+          row.userId,
+          row,
+          row.createdAt,
+        );
+      }
+    })().catch((error) =>
+      this.logger.error('Failed to withdraw deleted notifications', error),
+    );
   }
 
   /** Not awaited: a slow or failing push service never holds up a read. */
