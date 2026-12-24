@@ -13,13 +13,18 @@
 #                      (default 0: an exact pixel comparison)
 #   --reuse            skip rendering the base when it was already rendered for the same base
 #                      commit, sizes and --stories filter
+#   --full-second-render
+#                      render every story of the working tree twice. By default only the stories
+#                      that differ from the base are rendered again, which is all the verdict needs,
+#                      but then only those can be listed as unstable
 #   --pr <n>           the pull request to publish the section to (--update-pr writes it)
 #   --update-pr        replace (or append) the marked section in PR <n>'s description
 #   --shards <n>       renders to run in parallel, and comparison shards (default 8,
 #                      UI_REVIEW_SHARDS)
 #
 # Output (gitignored, under native/.ui-review/):
-#   shots/{base,head,head2}/<size>/<story>.png   the renders (head twice, for unstable stories)
+#   shots/{base,head,head2}/<size>/<story>.png   the renders (head2: the second pass, for unstable
+#                                                stories)
 #   out/composites/<story>-<size>.png            before | after | diff, for what changed
 #   out/report.json                              every story and shot, machine-readable
 #   out/pr-block.md                              the section for a pull request description
@@ -36,6 +41,7 @@ REUSE=0
 PR=""
 UPDATE_PR=0
 SHARDS="${UI_REVIEW_SHARDS:-8}"
+SECOND=differing
 
 die() {
   echo "ui-review: $*" >&2
@@ -52,6 +58,7 @@ while [[ $# -gt 0 ]]; do
     --sizes) SIZES="${2:?--sizes needs a list}"; shift 2 ;;
     --fuzz) FUZZ="${2:?--fuzz needs a percentage}"; shift 2 ;;
     --reuse) REUSE=1; shift ;;
+    --full-second-render) SECOND=all; shift ;;
     --pr) PR="${2:?--pr needs a number}"; shift 2 ;;
     --update-pr) UPDATE_PR=1; shift ;;
     --shards) SHARDS="${2:?--shards needs a number}"; shift 2 ;;
@@ -146,6 +153,7 @@ REGEN="native/scripts/ui-review.sh --base $BASE_REF"
 [[ -z "$STORIES" ]] || REGEN+=" --stories $STORIES"
 [[ "$SIZES" == "desktop:1280:720,phone:390:844" ]] || REGEN+=" --sizes $SIZES"
 [[ "$FUZZ" == 0 ]] || REGEN+=" --fuzz $FUZZ"
+[[ "$SECOND" == differing ]] || REGEN+=" --full-second-render"
 if [[ -n "$PR" ]]; then REGEN+=" --pr $PR --update-pr"; fi
 
 rm -rf "$WORK" "$OUT"
@@ -291,14 +299,23 @@ fi
 
 rm -rf "$SHOTS/head" "$SHOTS/head2"
 render_side "$NATIVE" "$HEAD_SELECTED" "$SHOTS/head" head "$HEAD_RIG"
-render_side "$NATIVE" "$HEAD_SELECTED" "$SHOTS/head2" head2 "$HEAD_RIG"
+SECOND_SELECTED="$HEAD_SELECTED"
+SECOND_ARGS=()
+if [[ "$SECOND" == differing ]]; then
+  SECOND_SELECTED="$META/head2-selected.txt"
+  SECOND_ARGS=(--head2-stories "$SECOND_SELECTED")
+  log "second render: $(python3 "$REPORT" differing \
+    --base-stories "$BASE_SELECTED" --head-stories "$HEAD_SELECTED" --sizes "$SIZES" \
+    --base-dir "$SHOTS/base" --head-dir "$SHOTS/head" --out "$SECOND_SELECTED")"
+fi
+render_side "$NATIVE" "$SECOND_SELECTED" "$SHOTS/head2" head2 "$HEAD_RIG"
 
 # ---------------------------------------------------------------- comparing
 
 python3 "$REPORT" jobs \
   --base-stories "$BASE_SELECTED" --head-stories "$HEAD_SELECTED" --sizes "$SIZES" \
   --base-dir "$SHOTS/base" --head-dir "$SHOTS/head" --head2-dir "$SHOTS/head2" \
-  --out "$WORK/jobs.tsv"
+  --out "$WORK/jobs.tsv" "${SECOND_ARGS[@]}"
 
 : >"$WORK/compare.tsv"
 log "comparing $(wc -l <"$WORK/jobs.tsv" | tr -d ' ') shots ..."
@@ -312,7 +329,7 @@ python3 "$REPORT" report \
   --json "$OUT/report.json" --markdown "$OUT/pr-block.md" \
   --repo-root "$REPO_ROOT" --base-ref "$BASE_REF" --base-sha "$MERGE_BASE" \
   --head-ref "$HEAD_REF" --head-sha "$HEAD_SHA" --dirty "$DIRTY" --sizes "$SIZES" \
-  --fuzz "$FUZZ" --command "$REGEN"
+  --fuzz "$FUZZ" --command "$REGEN" --second-render "$SECOND"
 
 composites="$(find "$OUT/composites" -type f 2>/dev/null | wc -l | tr -d ' ')"
 log "report:     native/.ui-review/out/report.json"

@@ -195,7 +195,7 @@ jobs:
     name: Native UI review (before/after story renders)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    # Every story renders three times (about 80 CPU-minutes, so roughly 35 on the runner's 4 cores).
+    # Every story renders twice (base and head), and those that differ a third time (ui-review.sh).
     # A change that touches every story (a theme change, as in #863) also writes a composite for
     # every shot: that compare alone ran past 35 minutes, so 150 leaves room for it.
     timeout-minutes: 150
