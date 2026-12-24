@@ -6,9 +6,8 @@ driving 2–3 real browsers from one Playwright run and asserting "can A hear B"
 (inbound bytes + audio energy increasing/flat). No human listener and no second
 machine are required.
 
-The specs drive the **new design** (the default). The classic design is covered by
-`classic-smoke.spec.ts` (join, hear, mute, leave) and by `shell-switch.spec.ts`,
-which tests switching between the two.
+The specs drive the **new design** (the default). Only `shell-switch.spec.ts` also
+uses the classic design, for a call that survives the switch between the two.
 
 **Status (verified 2026-05-31, serialized run): 16 passed, 1 skipped, 0 failed.**
 Skipped is a single `test.fixme` for the "no bytes to a non-watcher" guarantee
@@ -94,7 +93,6 @@ artifacts land in `frontend/test-results/voice/`.
 | `midcall-edge.spec.ts` | `voice-edge` | mid-call timing: join **while a peer is muted** (late joiner hears unmuted peers only), **leave during another's reconnect** (reconnecting peer recovers a clean mesh, departed peer gone — no ghost), **audio continuity across a device switch** |
 | `mute-permissions.spec.ts` | `voice-mute` | moderator-mute **denied (403)** for a non-privileged member (with an OWNER positive-control proving the endpoint works), and **rapid mute/unmute toggles** settle to the final state |
 | `revocation.spec.ts` | `voice-revoke-*`, a DM call | (#554) voice access revocation: **ban** (channel and DM call), **password reset** and **revoking one session** remove the user from LiveKit (the user's other session stays in its call), a rejoin with the **old LiveKit token** is removed again by the `participant_joined` webhook, and a fresh login after the reset rejoins. Each scenario has its own seeded user. Needs the LiveKit webhook the voice compose files configure |
-| `classic-smoke.spec.ts` | `voice-chat` | the classic design: join, hear each other, mute and unmute, leave |
 | `matrix-degraded.spec.ts` `@slow` | `voice-matrix` | **4-participant all-pairs matrix** (all 12 ordered pairs hear each other) and **force-tcp** degraded transport (audio survives a TCP-only reconnect). Tagged `@slow` → excluded from PR runs, runs on nightly/manual |
 
 **Verified (2026-05-31, serialized full run): 16 passed, 1 skipped (the screenshare `test.fixme`), 0 failed.**

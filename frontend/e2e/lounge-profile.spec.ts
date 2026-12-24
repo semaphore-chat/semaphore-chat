@@ -22,11 +22,6 @@ const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** A 1×1 PNG, small enough to inline and a real image for the server's checks. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
-async function setNewDesign(request: APIRequestContext, token: string): Promise<void> {
-  const res = await request.patch(`${API_BASE}/appearance-settings`, { headers: auth(token), data: { newDesign: true } });
-  expect(res.ok(), `PATCH appearance-settings: ${res.status()}`).toBe(true);
-}
-
 async function profileOf(request: APIRequestContext, token: string): Promise<Record<string, unknown>> {
   const res = await request.get(`${API_BASE}/users/profile`, { headers: auth(token) });
   expect(res.ok()).toBe(true);
@@ -40,7 +35,6 @@ test.afterEach(async ({ request }) => deleteWorlds(request));
 test.describe('Profiles on the Lounge', () => {
   test('Settings > Profile: name, status, bio and a new avatar are saved and survive a reload', async ({ browser, request }, testInfo) => {
     const user = await registerFreshUser(request);
-    await setNewDesign(request, user.token);
     const { page, context } = await openSession(browser, user, WIDE);
     try {
       await page.goto('/#/settings/profile');
@@ -80,7 +74,6 @@ test.describe('Profiles on the Lounge', () => {
     const owner = await profileOf(request, world.owner.token);
     const ownerName = (owner.displayName as string | null) || (owner.username as string);
     await sendTestMessage(request, world.c1.lobbyId, 'profile check-in', world.owner.token);
-    await setNewDesign(request, world.member.token);
     const { page, context } = await openSession(browser, world.member, WIDE);
     try {
       await page.goto(`/#/community/${world.c1.id}/channel/${world.c1.lobbyId}`);
@@ -124,7 +117,6 @@ test.describe('Profiles on the Lounge', () => {
 
   test('old addresses: signing in lands on the inbox, a profile link opens the profile, the community edit page its settings', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
-    await setNewDesign(request, world.member.token);
     const context = await browser.newContext({ viewport: WIDE, storageState: { cookies: [], origins: [] } });
     const page = await context.newPage();
     try {
@@ -162,7 +154,6 @@ test.describe('Profiles on the Lounge', () => {
 
   test('home asked for again while the inbox is still loading: the inbox, not a blank page', async ({ browser, request }) => {
     const user = await registerFreshUser(request);
-    await setNewDesign(request, user.token);
     const { page, context } = await openSession(browser, user, WIDE);
     try {
       // The inbox's code arrives when the test says so (the dev server's module, or a build's chunk).

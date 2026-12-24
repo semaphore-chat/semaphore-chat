@@ -4,7 +4,7 @@
  *
  *   - typing in the full-screen search finds a seeded message and choosing it jumps to that message in the channel;
  *   - `/communities` lists the user's communities;
- *   - an unknown path shows the Lounge's not-found page, not the classic one.
+ *   - an unknown path shows the Lounge's not-found page.
  *
  * Each test builds its own world (`loungeWorld`): two communities owned by the seeded `testuser`, with `lobby` and
  * `hangout`, and a fresh plain member in both.

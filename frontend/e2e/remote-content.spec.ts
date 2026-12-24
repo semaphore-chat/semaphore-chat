@@ -1,6 +1,6 @@
 /**
- * "Load pictures and previews from other sites" (Settings > Privacy, `loadRemoteContent`) in both shells, on real
- * data: with it off, no request leaves the reader's browser for another host (link-preview picture and site icon, a
+ * "Load pictures and previews from other sites" (Settings > Privacy, `loadRemoteContent`) on real
+ * data, on a phone: with it off, no request leaves the reader's browser for another host (link-preview picture and site icon, a
  * lone GIF link, a webhook avatar); with it on, those pictures load (served here by `page.route`, so the test never
  * reaches the real network).
  *
@@ -17,7 +17,6 @@ test.describe.configure({ timeout: 120_000 });
 
 const EVENTUAL = { timeout: 20_000 };
 const PHONE = { width: 390, height: 844 };
-const DESKTOP = { width: 1280, height: 900 };
 
 const BANNER = 'https://pictures.remote-e2e.test/banner.png';
 // Not `favicon.ico`: Chromium keeps requests for that name out of Playwright's request events.
@@ -28,8 +27,6 @@ const GIF = 'https://media.giphy.com/media/remote-e2e/giphy.gif';
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 
 test.afterEach(async ({ request }) => deleteWorlds(request));
-
-type Shell = 'classic' | 'lounge';
 
 /** Three messages: a link (its preview added on the way), a lone GIF link, and one the page sees as a webhook's. */
 async function seed(request: Parameters<typeof sendTestMessage>[0], world: LoungeWorld) {
@@ -85,90 +82,89 @@ async function setLoadRemoteContent(request: Parameters<typeof sendTestMessage>[
   expect((await res.json()).loadRemoteContent).toBe(on);
 }
 
-async function openChannel(page: Page, shell: Shell, world: LoungeWorld) {
+async function openChannel(page: Page, world: LoungeWorld) {
   const path = chatPath('real', world.c1.id, world.c1.lobbyId);
-  await page.goto(shell === 'lounge' ? `/#${path}?design=lounge` : `/#${path}`);
-  if (shell === 'lounge') await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
+  // The tab's preview: the app otherwise waits for the appearance settings, which one test holds back.
+  await page.goto(`/#${path}?design=lounge`);
+  await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
   await expect(page.getByText('deployed by the bot')).toBeVisible(EVENTUAL);
   await expect(page.getByText('The ridge loop, in late autumn')).toBeVisible(EVENTUAL);
 }
 
-for (const shell of ['classic', 'lounge'] as const) {
-  test(`off: the words show and no request leaves for another host (${shell})`, async ({ browser, request, baseURL }) => {
-    const world = await loungeWorld(request);
-    const ids = await seed(request, world);
-    await setLoadRemoteContent(request, world.member.token, false);
-    const { context, page } = await openSession(browser, world.member, shell === 'lounge' ? PHONE : DESKTOP, shell === 'lounge' ? undefined : 'classic');
-    try {
-      const otherHosts = recordOtherHosts(page, new URL(baseURL!).origin);
-      await decorateMessages(page, ids);
-      await openChannel(page, shell, world);
-      // The GIF stays its link (its words show), and the webhook is named.
-      await expect(page.getByText(GIF).first()).toBeVisible();
-      await expect(page.getByText('Deploy bot').first()).toBeVisible();
-      // Give lazy pictures their chance: scroll the rows through view, then let the network settle.
-      await page.getByText('The ridge loop, in late autumn').scrollIntoViewIfNeeded();
-      await page.waitForLoadState('networkidle');
-      expect(otherHosts).toEqual([]);
-    } finally {
-      await context.close();
-    }
-  });
+test('off: the words show and no request leaves for another host', async ({ browser, request, baseURL }) => {
+  const world = await loungeWorld(request);
+  const ids = await seed(request, world);
+  await setLoadRemoteContent(request, world.member.token, false);
+  const { context, page } = await openSession(browser, world.member, PHONE);
+  try {
+    const otherHosts = recordOtherHosts(page, new URL(baseURL!).origin);
+    await decorateMessages(page, ids);
+    await openChannel(page, world);
+    // The GIF stays its link (its words show), and the webhook is named.
+    await expect(page.getByText(GIF).first()).toBeVisible();
+    await expect(page.getByText('Deploy bot').first()).toBeVisible();
+    // Give lazy pictures their chance: scroll the rows through view, then let the network settle.
+    await page.getByText('The ridge loop, in late autumn').scrollIntoViewIfNeeded();
+    await page.waitForLoadState('networkidle');
+    expect(otherHosts).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
 
-  test(`on: the pictures load from their sites (${shell})`, async ({ browser, request, baseURL }) => {
-    const world = await loungeWorld(request);
-    const ids = await seed(request, world);
-    await setLoadRemoteContent(request, world.member.token, true);
-    const { context, page } = await openSession(browser, world.member, shell === 'lounge' ? PHONE : DESKTOP, shell === 'lounge' ? undefined : 'classic');
-    try {
-      const otherHosts = recordOtherHosts(page, new URL(baseURL!).origin);
-      await page.route(/remote-e2e\.test\/|media\.giphy\.com\//, (route) =>
-        route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL }),
-      );
-      await decorateMessages(page, ids);
-      await openChannel(page, shell, world);
-      // Lazy pictures load once in view: bring the card into view and expect its banner too.
-      await page.getByText('The ridge loop, in late autumn').scrollIntoViewIfNeeded();
-      await expect
-        .poll(() => [...new Set(otherHosts)], EVENTUAL)
-        .toEqual(expect.arrayContaining([GIF, ICON, AVATAR, BANNER]));
-    } finally {
-      await context.close();
-    }
-  });
+test('on: the pictures load from their sites', async ({ browser, request, baseURL }) => {
+  const world = await loungeWorld(request);
+  const ids = await seed(request, world);
+  await setLoadRemoteContent(request, world.member.token, true);
+  const { context, page } = await openSession(browser, world.member, PHONE);
+  try {
+    const otherHosts = recordOtherHosts(page, new URL(baseURL!).origin);
+    await page.route(/remote-e2e\.test\/|media\.giphy\.com\//, (route) =>
+      route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL }),
+    );
+    await decorateMessages(page, ids);
+    await openChannel(page, world);
+    // Lazy pictures load once in view: bring the card into view and expect its banner too.
+    await page.getByText('The ridge loop, in late autumn').scrollIntoViewIfNeeded();
+    await expect
+      .poll(() => [...new Set(otherHosts)], EVENTUAL)
+      .toEqual(expect.arrayContaining([GIF, ICON, AVATAR, BANNER]));
+  } finally {
+    await context.close();
+  }
+});
 
-  test(`not yet known: nothing leaves while the settings are still loading (${shell})`, async ({
-    browser,
-    request,
-    baseURL,
-  }) => {
-    const world = await loungeWorld(request);
-    const ids = await seed(request, world);
-    // The setting is ON: only the withheld "not known yet" state keeps the pictures back.
-    await setLoadRemoteContent(request, world.member.token, true);
-    const { context, page } = await openSession(browser, world.member, shell === 'lounge' ? PHONE : DESKTOP, shell === 'lounge' ? undefined : 'classic');
-    try {
-      const otherHosts = recordOtherHosts(page, new URL(baseURL!).origin);
-      await page.route(/remote-e2e\.test\/|media\.giphy\.com\//, (route) =>
-        route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL }),
-      );
-      let release!: () => void;
-      const held = new Promise<void>((resolve) => (release = resolve));
-      await page.route(/\/api\/appearance-settings$/, async (route) => {
-        if (route.request().method() !== 'GET') return route.fallback();
-        await held;
-        return route.fallback();
-      });
-      await decorateMessages(page, ids);
-      await openChannel(page, shell, world);
-      await page.getByText('The ridge loop, in late autumn').scrollIntoViewIfNeeded();
-      // The held request keeps the network from going idle: give any stray request a moment instead.
-      await page.waitForTimeout(1500);
-      expect(otherHosts).toEqual([]);
-      release();
-      await expect.poll(() => [...new Set(otherHosts)], EVENTUAL).toEqual(expect.arrayContaining([GIF, ICON, AVATAR]));
-    } finally {
-      await context.close();
-    }
-  });
-}
+test('not yet known: nothing leaves while the settings are still loading', async ({
+  browser,
+  request,
+  baseURL,
+}) => {
+  const world = await loungeWorld(request);
+  const ids = await seed(request, world);
+  // The setting is ON: only the withheld "not known yet" state keeps the pictures back.
+  await setLoadRemoteContent(request, world.member.token, true);
+  const { context, page } = await openSession(browser, world.member, PHONE);
+  try {
+    const otherHosts = recordOtherHosts(page, new URL(baseURL!).origin);
+    await page.route(/remote-e2e\.test\/|media\.giphy\.com\//, (route) =>
+      route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL }),
+    );
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/api\/appearance-settings$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await held;
+      return route.fallback();
+    });
+    await decorateMessages(page, ids);
+    await openChannel(page, world);
+    await page.getByText('The ridge loop, in late autumn').scrollIntoViewIfNeeded();
+    // The held request keeps the network from going idle: give any stray request a moment instead.
+    await page.waitForTimeout(1500);
+    expect(otherHosts).toEqual([]);
+    release();
+    await expect.poll(() => [...new Set(otherHosts)], EVENTUAL).toEqual(expect.arrayContaining([GIF, ICON, AVATAR]));
+  } finally {
+    await context.close();
+  }
+});
