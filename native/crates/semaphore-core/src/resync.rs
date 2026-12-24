@@ -261,6 +261,9 @@ impl State {
         if !window.is_loaded() {
             return;
         }
+        // A mark sent as the socket went may never have arrived, and nothing says which: the
+        // newest is marked again once the rows are current. The server only moves a mark forwards.
+        window.marked = None;
         window.mark_stale();
         window.gaps += 1;
         if !on_screen {

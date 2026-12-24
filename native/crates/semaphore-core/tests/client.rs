@@ -2536,6 +2536,22 @@ fn marked_read(rig: &Rig) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn a_read_mark_lost_with_the_socket_is_sent_again() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.set_messages(history("m", 3));
+    rig.core.open_conversation(channel()).await.unwrap();
+    let landing = landing_of(&rig.settle().await).expect("lands");
+    rig.core.set_at_newest(channel(), landing, true);
+    rig.settle().await;
+    assert_eq!(marked_read(&rig), ["m-2"]);
+
+    // Emitted into a socket that was already dead: nothing new arrives in the gap.
+    gap(&rig, 3);
+    rig.settle().await;
+    assert_eq!(marked_read(&rig), ["m-2", "m-2"]);
+}
+
+#[tokio::test]
 async fn a_failed_catch_up_is_tried_again_and_the_missed_rows_appear() {
     let mut rig = behind(unavailable_error()).await;
     tick(&rig, 1_100);
