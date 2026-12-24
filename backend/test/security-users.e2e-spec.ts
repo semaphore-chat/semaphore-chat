@@ -18,6 +18,7 @@ import {
   E2E_INVITE_CODE,
 } from './helpers/e2e-app';
 import { DatabaseService } from '@/database/database.service';
+import { RoomSubscriptionHandler } from '@/rooms/room-subscription.handler';
 import { LivekitService } from '@/livekit/livekit.service';
 import { LivekitException } from '@/livekit/exceptions/livekit.exception';
 import { ReplayPassthroughService } from '@/livekit/replay-passthrough.service';
@@ -117,6 +118,28 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
       .set('Authorization', bearer(owner))
       .send({ userId: user.id, communityId: id })
       .expect(201);
+  }
+
+  /**
+   * Joining assigns the default role, and the server then re-applies the new
+   * member's voice grants in the background, after the request has answered.
+   * That walks the community's voice channels one LiveKit call at a time, so
+   * it can reach a channel the test has since joined them to. Wait it out
+   * before counting grants.
+   */
+  async function addToCommunityAndSettle(user: TestUser) {
+    const resync = jest.spyOn(
+      app.get(RoomSubscriptionHandler) as unknown as {
+        resyncVoiceGrants: () => Promise<void>;
+      },
+      'resyncVoiceGrants',
+    );
+    await addToCommunity(user);
+    expect(resync).toHaveBeenCalled();
+    await Promise.all(
+      resync.mock.results.map((r) => r.value as Promise<void>),
+    );
+    resync.mockRestore();
   }
 
   async function createDm(
@@ -1188,7 +1211,7 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
 
     it('a server mute holds across leaving and rejoining until lifted', async () => {
       const user = await newUser('muted');
-      await addToCommunity(user);
+      await addToCommunityAndSettle(user);
       jest.spyOn(livekit, 'muteParticipant').mockResolvedValue(undefined);
 
       await signedWebhook('participant_joined', voiceChannelId, user.id);
