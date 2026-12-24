@@ -35,7 +35,7 @@ private class MainThreadComposeRule(private val rule: ComposeTestRule) : Compose
                 val main = Looper.getMainLooper().thread
                 val observer = Snapshot.registerApplyObserver { changed, _ ->
                     val thread = Thread.currentThread()
-                    if (thread !== main) off += Throwable("on ${thread.name}, changed: ${changed.take(5)}")
+                    if (thread !== main) off += Throwable("on ${thread.name}, changed: ${changed.take(5).map { "$it".take(200) }}")
                 }
                 try {
                     inner.evaluate()
@@ -43,7 +43,11 @@ private class MainThreadComposeRule(private val rule: ComposeTestRule) : Compose
                     observer.dispose()
                 }
                 off.firstOrNull()?.let {
-                    throw AssertionError("Compose state was applied off the main thread ${off.size} times (kit/MainThread.kt); the first", it)
+                    // In the message, not only as the cause: Gradle's report prints nothing else (#1650).
+                    throw AssertionError(
+                        "Compose state was applied off the main thread ${off.size} times (kit/MainThread.kt); the first ${it.stackTraceToString()}",
+                        it,
+                    )
                 }
             }
         }
