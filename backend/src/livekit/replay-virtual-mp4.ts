@@ -6,8 +6,9 @@
  *   ftyp, moov, mdat header, chunk 1 whole, chunk 2 whole, ...
  *
  * and the Matroska headers between the frames are bytes no sample points to.
- * A chunk without audio, among chunks with it, gets a silent AAC frame put
- * into the layout once per second of its video.
+ * A chunk without audio, among chunks with it, gets silent AAC frames put
+ * into the layout between its video frames, about 0.1 s at a time: the
+ * desktop player can find no picture after a seek when they lie further off.
  *
  * Pure: no files are read.
  */
@@ -39,6 +40,8 @@ const AUDIO_TIMESCALE = 48_000;
 const AAC_SAMPLES = 1024;
 /** AAC-LC silence, 48 kHz stereo (the recorder's, see recorder/internal/aac) */
 const SILENT_FRAME = Buffer.from([0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c]);
+/** How far ahead of the video each run of silence reaches */
+const SILENCE_AHEAD_SECONDS = 0.1;
 /** How far audio may be from 1,024-sample steps and still keep them (2 ms) */
 const AUDIO_SNAP = AUDIO_TIMESCALE * 0.002;
 /** Audio that starts this close to its chunk's end is dropped */
@@ -146,35 +149,39 @@ export function buildVirtualMp4(
 
     // Silence: the frames of the chunk that have been given to a second
     let filled = 0;
-    let second = 0;
-    let silence = 0;
     const frames = Math.ceil(
       ((duration - AUDIO_END_SECONDS) * AUDIO_TIMESCALE) / AAC_SAMPLES,
     );
     const start = Math.round(base * AUDIO_TIMESCALE);
+    /** Append silent frames for the audio up to `until` s of the chunk */
     const fill = (until: number) => {
+      let count = 0;
       for (
         ;
         filled < frames && (filled * AAC_SAMPLES) / AUDIO_TIMESCALE < until;
-        filled++
+        filled++, count++
       ) {
-        addAudio(start + filled * AAC_SAMPLES, silence, SILENT_FRAME.length);
+        addAudio(
+          start + filled * AAC_SAMPLES,
+          length + count * SILENT_FRAME.length,
+          SILENT_FRAME.length,
+        );
       }
+      if (count === 0) return;
+      const bytes = Buffer.alloc(count * SILENT_FRAME.length, SILENT_FRAME);
+      layout.push({
+        at: length,
+        length: bytes.length,
+        bytes: bytes.toString('base64'),
+      });
+      length += bytes.length;
     };
 
     for (const s of samples) {
       if (s.track === VIDEO_TRACK) {
-        if (silent && s.ms >= second * 1000) {
+        if (silent && (filled * AAC_SAMPLES) / AUDIO_TIMESCALE <= s.ms / 1000) {
           take(s.offset);
-          silence = length;
-          layout.push({
-            at: length,
-            length: SILENT_FRAME.length,
-            bytes: SILENT_FRAME.toString('base64'),
-          });
-          length += SILENT_FRAME.length;
-          second = Math.floor(s.ms / 1000) + 1;
-          fill(second);
+          fill(s.ms / 1000 + SILENCE_AHEAD_SECONDS);
         }
         addVideo(base + s.ms / 1000, where(s.offset), s.size);
         if (s.key) video.keys.push(video.times.length);
@@ -186,7 +193,10 @@ export function buildVirtualMp4(
         );
       }
     }
-    if (silent && second > 0) fill(Infinity);
+    if (silent && filled > 0) {
+      take(size); // what is left of the chunk first: its frames are placed
+      fill(Infinity);
+    }
     take(size);
     base += duration;
   }

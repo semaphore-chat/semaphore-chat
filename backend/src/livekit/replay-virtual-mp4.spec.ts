@@ -114,7 +114,12 @@ function sources(mp4: VirtualMp4, n: number) {
     expect(offset + t.sizes[i]).toBeLessThanOrEqual(e.at + e.length);
     return 'file' in e
       ? [e.file, e.from + offset - e.at]
-      : (expect(Buffer.from(e.bytes, 'base64')).toEqual(SILENT), 'silence');
+      : (expect(
+          Buffer.from(e.bytes, 'base64')
+            .subarray(offset - e.at)
+            .subarray(0, 6),
+        ).toEqual(SILENT),
+        'silence');
   });
 }
 
@@ -278,19 +283,12 @@ describe('virtual MP4', () => {
     expect(tables(mp4, 0).elst).toEqual([2000, 0, 0x10000]);
   });
 
-  it('fills a chunk without audio with one silent frame a second', () => {
+  it('fills a chunk without audio with silence that stays by its video', () => {
     const silent = chunk(video(3));
 
     const mp4 = build([chunk([...video(1), ...AUDIO]), 1], [silent, 3]);
 
     contiguous(mp4);
-    const stored = mp4.layout.filter((e) => 'bytes' in e);
-    expect(stored).toHaveLength(3);
-    // Each in front of its second's first video frame
-    for (const [i, e] of stored.entries()) {
-      const next = extentAt(mp4, e.at + e.length) as Extent & { from: number };
-      expect(next.from).toBe(100 + i * 2 * 17);
-    }
     const audio = tables(mp4, 1);
     const from = sources(mp4, 1);
     expect(from.slice(3).every((s) => s === 'silence')).toBe(true);
@@ -299,10 +297,18 @@ describe('virtual MP4', () => {
     expect(audio.times[3]).toBe(48000);
     expect(audio.deltas.slice(3, -1).every((d) => d === 1024)).toBe(true);
     expect(audio.total).toBe(4 * 48000);
-    // Second n's samples use the frame stored in that second
-    audio.times.slice(3).forEach((time, i) => {
-      const second = Math.min(2, Math.floor((time - 48000) / 48000));
-      expect(audio.offsets[3 + i]).toBe(stored[second].at);
+    // Each sample has its own bytes
+    expect(new Set(audio.offsets).size).toBe(audio.offsets.length);
+    // In the file, each comes after the video 0.5 s before it at the latest
+    // (the step here) and before the video 0.1 s past it
+    const pictures = tables(mp4, 0);
+    const offsets = pictures.offsets.slice(2);
+    audio.offsets.slice(3).forEach((offset, i) => {
+      const second = (audio.times[3 + i] - 48000) / 48000;
+      const next = offsets.findIndex((o) => o > offset);
+      const before = (next < 0 ? offsets.length : next) - 1;
+      expect((before + 1) * 0.5).toBeGreaterThanOrEqual(second - 0.5);
+      expect(before * 0.5).toBeLessThanOrEqual(second);
     });
     // The video is where the chunk has it, around the silence
     expect(sources(mp4, 0).slice(2)).toEqual(
@@ -326,7 +332,6 @@ describe('virtual MP4', () => {
       ],
     );
 
-    expect(mp4.layout.filter((e) => 'bytes' in e)).toHaveLength(2);
     const audio = tables(mp4, 1);
     // All of the first chunk's 4 s, then the recorded frame
     expect(audio.times).toHaveLength(188 + 1);
