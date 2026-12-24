@@ -173,6 +173,8 @@ change backend/a; section 0.17.2 "Parts: Server"
 refuses 0.17.2 "leaving out an app fix whose only tag was refused" "desktop is left out"
 
 echo "== release notes of a partial release"
+# The backticks in its patterns are Markdown.
+notes_say() { grep -qF "$1" "$work/notes.md" || fail "$2"; }
 newrepo
 change backend/a; release 0.17.1 "Parts: Server"
 printf 'changes\n' >"$work/changes.md"
@@ -187,13 +189,16 @@ grep -q '^- fixture' "$work/notes.md" || fail "no changelog section"
 grep -qF "Current apps: [0.17.0](https://github.com/o/r/releases/tag/v0.17.0)." "$work/notes.md" \
   || fail "no link to the current apps"
 grep -q '^## Desktop and Android apps$' "$work/notes.md" && fail "a server-only release has downloads"
-grep -qF 'Images, tagged `0.17.1`' "$work/notes.md" || fail "server version"
+# shellcheck disable=SC2016
+notes_say 'Images, tagged `0.17.1`' "server version"
 ok "server only: table, one line about the apps, the server's version"
 SERVER_TAG=v0.17.0 DESKTOP_TAG=v0.17.1 ANDROID_TAG=v0.17.1 \
   "$SCRIPTS/release-notes.sh" 0.17.1 o/r "$work/changes.md" "$work/native.md" >"$work/notes.md"
 grep -q '^## Desktop and Android apps$' "$work/notes.md" || fail "no native section"
-grep -qF 'Images, tagged `0.17.0`' "$work/notes.md" || fail "server version"
-grep -qF 'version `0.17.0`' "$work/notes.md" || fail "chart version"
+# shellcheck disable=SC2016
+notes_say 'Images, tagged `0.17.0`' "server version"
+# shellcheck disable=SC2016
+notes_say 'version `0.17.0`' "chart version"
 ok "apps only: the download section, the older server's version"
 
 echo "== release-version.sh"

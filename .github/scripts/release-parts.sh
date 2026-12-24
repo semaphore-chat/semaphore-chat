@@ -124,7 +124,7 @@ if [ "$partial" = true ]; then
   lower=()
   while IFS= read -r other; do
     other="${other#v}"
-    [[ "$other" =~ $plain ]] && [ "$other" != "$version" ] || continue
+    if ! [[ "$other" =~ $plain ]] || [ "$other" = "$version" ]; then continue; fi
     older "$other" "$version" \
       || die "v$other is newer than $version: a partial release must be the newest one"
     lower+=("$other")
