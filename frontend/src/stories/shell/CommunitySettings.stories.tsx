@@ -999,6 +999,11 @@ export const RoleEditorSoundboard = rolesStory({
   clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('Search permissions', 'soundboard')],
 });
 
+/** The role editor searched to the file permissions: only those the server has. */
+export const RoleEditorFiles = rolesStory({
+  clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('Search permissions', 'file')],
+});
+
 /** The role editor with the people searched, ready to add someone. */
 export const RoleEditorMembers = rolesStory({
   clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('Search members to add', 'samira')],
