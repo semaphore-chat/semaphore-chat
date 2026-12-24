@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.key
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
@@ -99,6 +102,7 @@ object LoungeText {
     const val LEAVE_BODY = "You'll lose access to its channels and messages. To come back, you'll need a new invite."
     const val LEAVE_IN_CALL = "You'll also leave the voice call."
     fun menuLabel(name: String) = "$name, community menu"
+    fun peopleInRoom(count: Int) = if (count == 1) "1 person" else "$count people"
     fun leaveTitle(name: String) = if (name.isBlank()) "Leave this community?" else "Leave ${name.trim()}?"
     fun leaveBody(inCall: Boolean) = if (inCall) "$LEAVE_BODY $LEAVE_IN_CALL" else LEAVE_BODY
     /** In a voice room with no one in it. */
@@ -514,43 +518,67 @@ internal fun VoiceRoomCard(
     onWatchLive: ((String) -> Unit)? = null,
     onOpenPerson: ((String) -> Unit)? = null,
 ) {
+    val live = room.live.associateBy { it.id }
+    // Someone the call has and the server's list doesn't yet is listed while live.
+    val people = room.people + room.live.filter { sharer -> room.people.none { it.id == sharer.id } }
     Card(modifier = Modifier.padding(vertical = Tokens.Space.Xs)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Icon(Icons.Volume2, size = IconSize.Md)
-            Box(Modifier.weight(1f)) { Text(room.name, variant = TextVariant.Name, truncate = true) }
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f, fill = false)) { Text(room.name, variant = TextVariant.Name, truncate = true) }
+                if (people.isNotEmpty()) {
+                    val spoken = LoungeText.peopleInRoom(people.size)
+                    Box(Modifier.clearAndSetSemantics { contentDescription = spoken }) {
+                        Text("${people.size}", variant = TextVariant.Meta, tone = TextTone.Secondary)
+                    }
+                }
+            }
             if (onJoin != null) {
                 Button(LoungeText.JOIN, onClick = onJoin, variant = ButtonVariant.Soft, size = ButtonSize.Sm, startIcon = Icons.Mic)
             }
         }
-        val live = room.live.associateBy { it.id }
-        // Someone the call has and the server's list doesn't yet is listed while live.
-        val people = room.people + room.live.filter { sharer -> room.people.none { it.id == sharer.id } }
         if (people.isEmpty()) Text(LoungeText.NOBODY_HERE, variant = TextVariant.Meta, tone = TextTone.Secondary)
-        people.forEach { person ->
-            val watch = onWatchLive?.takeIf { person.id in live }
-            val profile = onOpenPerson?.let { open -> { open(person.id) } }
-            ListRow(
-                person.name,
-                leading = {
-                    Avatar(
-                        person.name,
-                        colour = personColour(person.id),
-                        size = AvatarSize.Sm,
-                        // A muted person shows no ring: who is talking can lag their mute.
-                        presence = if (person.speaking && !person.muted && !person.serverMuted) Presence.Speaking else null,
-                        decorative = true,
-                        picture = person.avatarFileId,
-                    )
-                },
-                trailing = { VoiceMarks(person, isLive = person.id in live) },
-                spokenState = if (person.speaking && !person.muted && !person.serverMuted) LoungeText.TALKING else null,
-                onClick = watch?.let { { it(person.id) } } ?: profile,
-                clickLabel = if (watch != null) WatchText.watchScreen(person.name) else profile?.let { VIEW_PROFILE },
-                onLongClick = profile?.takeIf { watch != null },
-                longClickLabel = VIEW_PROFILE.takeIf { watch != null && profile != null },
-            )
+        if (people.isNotEmpty()) {
+            // One child of the card, so its gap doesn't part the rows.
+            Column {
+                people.forEach { person ->
+                    key(person.id) { VoicePersonRow(person, isLive = person.id in live, onWatchLive, onOpenPerson) }
+                }
+            }
         }
     }
+}
+
+/**
+ * One person in a voice room. A composable of its own, so a change of who is talking recomposes only
+ * the rows it changes.
+ */
+@Composable
+private fun VoicePersonRow(person: PersonItem, isLive: Boolean, onWatchLive: ((String) -> Unit)?, onOpenPerson: ((String) -> Unit)?) {
+    val watch = onWatchLive?.takeIf { isLive }
+    val profile = onOpenPerson?.let { open -> { open(person.id) } }
+    // A muted person shows no ring: who is talking can lag their mute.
+    val talking = person.speaking && !person.muted && !person.serverMuted
+    ListRow(
+        person.name,
+        size = ListRowSize.Sm,
+        leading = {
+            Avatar(
+                person.name,
+                colour = personColour(person.id),
+                size = AvatarSize.Sm,
+                presence = if (talking) Presence.Speaking else null,
+                decorative = true,
+                picture = person.avatarFileId,
+            )
+        },
+        trailing = { VoiceMarks(person, isLive) },
+        spokenState = if (talking) LoungeText.TALKING else null,
+        onClick = watch?.let { { it(person.id) } } ?: profile,
+        clickLabel = if (watch != null) WatchText.watchScreen(person.name) else profile?.let { VIEW_PROFILE },
+        onLongClick = profile?.takeIf { watch != null },
+        longClickLabel = VIEW_PROFILE.takeIf { watch != null && profile != null },
+    )
 }
 
 /** A person's marks at the end of their row: Live, muted (by whom) and deafened. */

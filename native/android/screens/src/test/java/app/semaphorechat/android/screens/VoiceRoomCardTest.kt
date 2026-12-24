@@ -3,6 +3,11 @@
 package app.semaphorechat.android.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -57,6 +62,58 @@ class VoiceRoomCardTest {
         rule.onNodeWithText("Sam").performClick()
         rule.onNodeWithText("Sam").performTouchInput { longClick() }
         assertEquals(listOf("profile ivan", "watch sam", "profile sam"), log)
+    }
+
+    @Test
+    fun theRoomSaysHowManyAreInIt() {
+        show(VoiceRoomItem("v", "Lounge", listOf(sam, noor, ivan)))
+        rule.onNodeWithContentDescription(LoungeText.peopleInRoom(3)).assertExists()
+        assertEquals("1 person", LoungeText.peopleInRoom(1))
+    }
+
+    @Test
+    fun rowsAreAPressTargetHighAndTouch() {
+        show(VoiceRoomItem("v", "Lounge", listOf(sam, noor, ivan)))
+        fun row(name: String) = rule.onNodeWithText(name).getUnclippedBoundsInRoot()
+        assertEquals(48f, (row("Sam").bottom - row("Sam").top).value, 0.5f)
+        assertEquals(row("Sam").bottom.value, row("Noor").top.value, 0.5f)
+    }
+
+    /**
+     * Who is talking changes all the time: in a full room only the row it changed is composed again.
+     * The compiler's trace markers name each composable body that runs; a skipped one has none.
+     */
+    @OptIn(InternalComposeTracingApi::class)
+    @Test
+    fun aChangeOfWhoIsTalkingComposesOneRow() {
+        val rows = mutableListOf<String>()
+        var tracing = true
+        Composer.setTracer(object : CompositionTracer {
+            override fun isTraceInProgress() = tracing
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                if (".VoicePersonRow (" in info) rows += info
+            }
+            override fun traceEventEnd() = Unit
+        })
+        try {
+            val people = (1..30).map { PersonItem("p$it", "Person $it") }
+            val room = mutableStateOf(VoiceRoomItem("v", "Lounge", people))
+            val open: (String) -> Unit = {}
+            rule.setContent {
+                SemaphoreTheme(STORY_THEMES.first().palette) {
+                    KitRoot { VoiceRoomCard(room.value, onOpenPerson = open) }
+                }
+            }
+            rule.waitForIdle()
+            assertEquals("the markers are there", 30, rows.size)
+            rows.clear()
+            // New copies of everyone, as the call's read makes them; only one is different.
+            room.value = room.value.copy(people = people.map { it.copy(speaking = it.id == "p7") })
+            rule.waitForIdle()
+            assertEquals(1, rows.size)
+        } finally {
+            tracing = false
+        }
     }
 
     @Test

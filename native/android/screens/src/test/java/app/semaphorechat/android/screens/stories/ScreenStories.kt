@@ -94,6 +94,16 @@ private val MARKED_ROOM = VoiceRoomItem(
     live = listOf(PersonItem("u-priya", "Priya")),
 )
 
+/** A full room: the rows are a press target high, with no gap between them. */
+private val CROWDED_ROOM = VoiceRoomItem(
+    "v12",
+    "Lounge",
+    listOf("Priya", "Sam", "Noor", "Ivan", "Mae", "Tomas", "Aiko", "Grace", "Chloe", "Noah", "Zara", "Diego").mapIndexed { i, name ->
+        PersonItem("u-$name", name, speaking = i % 5 == 0, muted = i % 4 == 1, deafened = i == 5)
+    },
+    live = listOf(PersonItem("u-Noor", "Noor")),
+)
+
 private val LUMEN = COMMUNITIES[1]
 
 /** The communities with icons (one still loading, one that fails: initials), and voice people with pictures. */
@@ -271,6 +281,9 @@ val SCREEN_STORIES: List<Story> = listOf(
     },
     Story("screen-lounge-voice-only") {
         Lounge(home = CommunityHomeModel(LUMEN, Load.Ready(CommunityChannels(emptyList(), LUMEN_CHANNELS.voice))))
+    },
+    Story("screen-lounge-voice-crowd") {
+        Lounge(home = CommunityHomeModel(LUMEN, Load.Ready(CommunityChannels(LUMEN_CHANNELS.text.take(2), listOf(CROWDED_ROOM)))))
     },
     Story("screen-lounge-long-names") {
         val long = CommunitySummary("c-long", LONG, mentions = 3)
