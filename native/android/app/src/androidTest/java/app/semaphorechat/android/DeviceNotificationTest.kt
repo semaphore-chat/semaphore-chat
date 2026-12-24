@@ -217,6 +217,8 @@ class DeviceNotificationTest {
             DeviceSignIn.signIn(compose, server)
             val session = checkNotNull(SemaphoreHost.current())
             val core = session.host.core()
+            // Sign-in lands before the channel lists do.
+            until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.id == channel } } }
             val community = core.communities().first { c -> core.channels(c.id).any { it.id == channel } }.id
             val tag = "channel:$channel"
             // A message to answer, as core would post it, with a real id of the channel's.

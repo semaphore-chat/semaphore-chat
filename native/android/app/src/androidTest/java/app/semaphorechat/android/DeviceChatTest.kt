@@ -420,6 +420,8 @@ class DeviceChatTest {
 
         val session = checkNotNull(SemaphoreHost.current())
         val core = session.host.core()
+        // Sign-in lands before the channel lists do.
+        until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.id == channel } } }
         val communityId = core.communities().first { c -> core.channels(c.id).any { it.id == channel } }.id
         // A real PNG, offered through a content URI as the pickers offer theirs.
         val bitmap = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
@@ -479,6 +481,8 @@ class DeviceChatTest {
 
         val session = checkNotNull(SemaphoreHost.current())
         val core = session.host.core()
+        // Sign-in lands before the channel lists do.
+        until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.id == channel } } }
         val communityId = core.communities().first { c -> core.channels(c.id).any { it.id == channel } }.id
         // 4 s of H.264 baseline, 160x120 (src/androidTest/assets): what a phone's software decoder plays.
         val mp4 = InstrumentationRegistry.getInstrumentation().context.assets.open("viewer-clip.mp4").use { it.readBytes() }

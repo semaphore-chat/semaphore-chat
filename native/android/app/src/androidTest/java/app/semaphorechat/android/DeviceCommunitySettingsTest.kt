@@ -651,6 +651,10 @@ class DeviceCommunitySettingsTest {
         val server = argument("server")
         val owner = signedInAs(server, "me")
         val session = checkNotNull(SemaphoreHost.current())
+        // Sign-in lands before the lists do.
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+            session.host.core().communities().any { it.name == DeviceSignIn.FIRST_COMMUNITY }
+        }
         val communityId = session.host.core().communities().first { it.name == DeviceSignIn.FIRST_COMMUNITY }.id
         openMenu(expectInvite = true)
         tap(settings)
