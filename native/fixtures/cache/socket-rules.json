@@ -126,14 +126,20 @@
       "set": []
     },
     "deleteMessage": {
-      "invalidate": [],
+      "invalidate": [
+        "messagesControllerFindOne:id",
+        "moderationControllerGetPinnedMessages:channelId"
+      ],
       "remove": [
         "threadsControllerGetReplies:parentMessageId"
       ],
       "reset": [],
       "set": [
         "messagesControllerFindAllForChannel:channelId",
-        "messagesControllerFindAllForGroup:groupId"
+        "messagesControllerFindAllForGroup:groupId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindAroundForGroup:groupId",
+        "threadsControllerGetReplies:parentMessageId"
       ]
     },
     "desktopSignIn": {
@@ -315,7 +321,9 @@
       "remove": [],
       "reset": [],
       "set": [
-        "messagesControllerFindAllForChannel:channelId"
+        "messagesControllerFindAllForChannel:channelId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindOne:id"
       ]
     },
     "messageUnpinned": {
@@ -325,7 +333,9 @@
       "remove": [],
       "reset": [],
       "set": [
-        "messagesControllerFindAllForChannel:channelId"
+        "messagesControllerFindAllForChannel:channelId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindOne:id"
       ]
     },
     "newDirectMessage": {
@@ -407,7 +417,10 @@
       "set": []
     },
     "notificationsRead": {
-      "invalidate": [],
+      "invalidate": [
+        "notificationsControllerGetNotifications",
+        "notificationsControllerGetUnreadCount"
+      ],
       "remove": [],
       "reset": [],
       "set": []
@@ -439,22 +452,32 @@
       "set": []
     },
     "reactionAdded": {
-      "invalidate": [],
+      "invalidate": [
+        "moderationControllerGetPinnedMessages:channelId"
+      ],
       "remove": [],
       "reset": [],
       "set": [
         "messagesControllerFindAllForChannel:channelId",
         "messagesControllerFindAllForGroup:groupId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindAroundForGroup:groupId",
+        "messagesControllerFindOne:id",
         "threadsControllerGetReplies:parentMessageId"
       ]
     },
     "reactionRemoved": {
-      "invalidate": [],
+      "invalidate": [
+        "moderationControllerGetPinnedMessages:channelId"
+      ],
       "remove": [],
       "reset": [],
       "set": [
         "messagesControllerFindAllForChannel:channelId",
         "messagesControllerFindAllForGroup:groupId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindAroundForGroup:groupId",
+        "messagesControllerFindOne:id",
         "threadsControllerGetReplies:parentMessageId"
       ]
     },
@@ -626,12 +649,17 @@
       "set": []
     },
     "threadReplyCountUpdated": {
-      "invalidate": [],
+      "invalidate": [
+        "moderationControllerGetPinnedMessages:channelId"
+      ],
       "remove": [],
       "reset": [],
       "set": [
         "messagesControllerFindAllForChannel:channelId",
-        "messagesControllerFindAllForGroup:groupId"
+        "messagesControllerFindAllForGroup:groupId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindAroundForGroup:groupId",
+        "messagesControllerFindOne:id"
       ]
     },
     "timeoutRemoved": {
@@ -657,12 +685,18 @@
       "set": []
     },
     "updateMessage": {
-      "invalidate": [],
+      "invalidate": [
+        "moderationControllerGetPinnedMessages:channelId"
+      ],
       "remove": [],
       "reset": [],
       "set": [
         "messagesControllerFindAllForChannel:channelId",
-        "messagesControllerFindAllForGroup:groupId"
+        "messagesControllerFindAllForGroup:groupId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindAroundForGroup:groupId",
+        "messagesControllerFindOne:id",
+        "threadsControllerGetReplies:parentMessageId"
       ]
     },
     "userBanned": {

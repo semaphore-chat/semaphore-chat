@@ -38,6 +38,27 @@ const Body = () => (
       quote={<MessageQuote author="kwam3" line="no way to open this one" />}
       body={<MessageText segments={text('a plain quote (nothing to open)')} />}
     />
+    <MessageRow
+      author="kwam3"
+      avatarColour="#5FD49A"
+      time="8:25 PM"
+      quote={<MessageQuote author="Build bot" app line="ok" onOpen={noop} />}
+      body={<MessageText segments={text('a webhook, short name and line')} />}
+    />
+    <MessageRow
+      author="kwam3"
+      avatarColour="#5FD49A"
+      time="8:26 PM"
+      quote={
+        <MessageQuote
+          author="Continuous integration bot for the release branch"
+          app
+          line="Build 42 failed on main after the last merge"
+          onOpen={noop}
+        />
+      }
+      body={<MessageText segments={text('a webhook, long name: cut before (APP)')} />}
+    />
   </ChatColumn>
 );
 

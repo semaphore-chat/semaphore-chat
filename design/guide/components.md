@@ -2138,6 +2138,7 @@ A deleted original reads "Original message was deleted" and opens nothing.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`author`|text|none (required)|Who wrote the original.|
+|`app`|true, false|false|The original is a webhook's post: "(APP)" follows the name, and a long name is cut before it, never with it. Desktop takes the word itself (`mark`), Android `MessageQuoteItem.mark`, both from core's `author_mark`.|
 |`authorColour`|a colour from `useRoleColour`|none|The author's role colour on the name. Not drawn inside a mentioned or highlighted row. Web kit only so far.|
 |`line`|text|none (required)|One line of it.|
 |`deleted`|true, false|false|The original is gone.|

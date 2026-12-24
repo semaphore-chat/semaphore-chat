@@ -305,6 +305,26 @@ describe('ChannelChat (the new shell’s chat, read side)', () => {
     expect(counts.colours.get('Deleted user')).toBeUndefined();
   });
 
+  it('a quote of a webhook’s post reads the webhook’s name, marked as an app', () => {
+    conversation.current = makeConversation({
+      orderedMessages: [
+        createMessage({
+          id: 'm-2',
+          replyTo: {
+            id: 'm-1',
+            authorId: null,
+            webhook: { id: 'w-ci', name: 'Aiko', avatarUrl: null },
+            sentAt: '2026-11-16T10:00:00Z',
+            deletedAt: null,
+            spans: [{ type: SpanType.PLAINTEXT, text: 'green' }],
+          },
+        } as Partial<Message>),
+      ],
+    });
+    setup();
+    expect(screen.getByRole('button', { name: 'Reply to Aiko (APP): green' })).toBeInTheDocument();
+  });
+
   it('a replies count is a button that opens the thread on the chat’s own path (PR 10d-B)', () => {
     conversation.current = makeConversation({ orderedMessages: [createMessage({ id: 'm-1', replyCount: 3 })] });
     setup();

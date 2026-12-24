@@ -1229,6 +1229,91 @@ describe('ModerationService', () => {
     });
   });
 
+  describe('getTimeoutStatus', () => {
+    const expiresAt = new Date(Date.now() + 600000);
+    const ranks = (setter: number, viewer: number) =>
+      communityRolesService.getUserRolesForCommunity.mockImplementation(
+        (id: string) =>
+          Promise.resolve({
+            roles: [{ position: id === 'setter' ? setter : viewer }],
+          } as any),
+      );
+    const timedOutBy = (setBy: string | null) =>
+      mockDatabase.communityTimeout.findUnique.mockResolvedValue({
+        id: 'timeout-1',
+        expiresAt,
+        moderatorId: setBy,
+      } as any);
+    const status = (viewer = moderatorId, role?: string) =>
+      service.getTimeoutStatus(communityId, userId, viewer, role);
+
+    beforeEach(() => {
+      permissionsService.verifyActionsForUserAndResource.mockResolvedValue(
+        true,
+      );
+    });
+
+    it('says nothing about lifting to a member without TIMEOUT_USER', async () => {
+      timedOutBy('setter');
+      permissionsService.verifyActionsForUserAndResource.mockResolvedValue(
+        false,
+      );
+
+      expect(await status()).toEqual({ isTimedOut: true, expiresAt });
+      expect(
+        permissionsService.verifyActionsForUserAndResource,
+      ).toHaveBeenCalledWith(moderatorId, communityId, 'COMMUNITY', [
+        'TIMEOUT_USER',
+      ]);
+    });
+
+    it('says nothing about lifting when there is no timeout', async () => {
+      mockDatabase.communityTimeout.findUnique.mockResolvedValue(null);
+
+      expect(await status()).toEqual({ isTimedOut: false });
+    });
+
+    it('cannot lift a timeout set by a higher role', async () => {
+      timedOutBy('setter');
+      ranks(10, 20);
+
+      expect(await status()).toEqual({
+        isTimedOut: true,
+        expiresAt,
+        canLift: false,
+      });
+    });
+
+    it('can lift one set by an equal or lower role', async () => {
+      timedOutBy('setter');
+      ranks(20, 20);
+
+      expect((await status()).canLift).toBe(true);
+    });
+
+    it('can lift their own setting, and one nobody is recorded for', async () => {
+      timedOutBy(moderatorId);
+      expect((await status()).canLift).toBe(true);
+      timedOutBy(null);
+      expect((await status()).canLift).toBe(true);
+    });
+
+    it('cannot lift their own timeout', async () => {
+      timedOutBy('setter');
+
+      expect((await status(userId)).canLift).toBe(false);
+    });
+
+    it('lets the instance owner lift any', async () => {
+      timedOutBy('setter');
+      ranks(10, 20);
+
+      expect((await status(moderatorId, InstanceRole.OWNER)).canLift).toBe(
+        true,
+      );
+    });
+  });
+
   describe('pinMessage', () => {
     it('should pin a message successfully', async () => {
       const channel = ChannelFactory.build({ communityId });

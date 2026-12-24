@@ -46,6 +46,7 @@ export const MESSAGE_INCLUDE_WITH_REPLY = {
   replyToMessage: {
     include: {
       spans: { orderBy: { position: 'asc' as const } },
+      webhook: { select: WEBHOOK_METADATA_SELECT },
     },
   },
 } as const;
@@ -54,7 +55,10 @@ type MessageRow = Prisma.MessageGetPayload<{
   include: typeof MESSAGE_INCLUDE;
 }> & {
   replyToMessage?: Prisma.MessageGetPayload<{
-    include: { spans: true };
+    include: {
+      spans: true;
+      webhook: { select: typeof WEBHOOK_METADATA_SELECT };
+    };
   }> | null;
 };
 
@@ -111,6 +115,7 @@ function toReplyToPreview(
     spans: quoted.deletedAt ? [] : quoted.spans.map(toPreviewSpan),
     sentAt: quoted.sentAt.toISOString(),
     deletedAt: toIso(quoted.deletedAt),
+    webhook: quoted.webhook,
   };
 }
 

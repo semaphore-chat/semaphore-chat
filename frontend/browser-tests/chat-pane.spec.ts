@@ -25,6 +25,28 @@ for (const story of [
   });
 }
 
+test('reply quote: a long name leaves the words room and keeps "(APP)"; a short quote is not cut', async ({ page }) => {
+  await openStory(page, 'kit-message-quote--states', PHONE);
+  const measure = (label: string) =>
+    page.locator(`button[aria-label^="Reply to ${label}"]`).evaluate((quote) => {
+      const part = (selector: string) => quote.querySelector(selector) as HTMLElement | null;
+      const name = part('[data-name]')!;
+      const mark = part('[data-mark]');
+      const line = part('[data-author]')!.nextElementSibling as HTMLElement;
+      const box = quote.getBoundingClientRect();
+      return {
+        nameCut: name.scrollWidth > name.clientWidth,
+        lineCut: line.scrollWidth > line.clientWidth,
+        lineShare: line.getBoundingClientRect().width / box.width,
+        markWhole: mark === null || (mark.scrollWidth <= mark.clientWidth && mark.getBoundingClientRect().right <= box.right),
+      };
+    });
+  const long = await measure('Continuous integration');
+  expect(long).toMatchObject({ nameCut: true, markWhole: true });
+  expect(long.lineShare).toBeGreaterThan(0.4);
+  expect(await measure('Build bot')).toMatchObject({ nameCut: false, lineCut: false, markWhole: true });
+});
+
 test('chat pane: the typing line sits on the list region’s bottom edge and Jump to latest floats above it', async ({ page }) => {
   await openStory(page, 'kit-chat-pane--conversation', PHONE);
   const placed = await page.evaluate(() => {

@@ -208,7 +208,8 @@ function Quote({ replyTo }: { replyTo: NonNullable<Message['replyTo']> }): JSX.E
   const colour = useRoleColour(useAuthorColour(shared.communityId, quote.deleted ? null : quote.authorId));
   return (
     <MessageQuote
-      author={name ?? quote.authorId ?? 'Unknown'}
+      author={quote.webhookName ?? name ?? quote.authorId ?? 'Unknown'}
+      app={quote.app}
       authorColour={colour}
       line={quote.line}
       deleted={quote.deleted}

@@ -2,13 +2,15 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
 import { invalidateChannelPermissionQueries } from './communityHandlers';
-import { invalidateModerationQueries, invalidateViewerQueries } from '../../utils/queryInvalidation';
+import { invalidateModerationQueries, invalidateTimedOutStatuses, invalidateViewerQueries } from '../../utils/queryInvalidation';
 import { dropMember } from './roleStylesCache';
 
 export const handleUserBanned: SocketEventHandler<typeof ServerEvents.USER_BANNED> = (
   payload,
   queryClient: QueryClient,
 ) => {
+  // They may have set someone's timeout.
+  invalidateTimedOutStatuses(queryClient, payload.communityId);
   dropMember(queryClient, payload.communityId, payload.userId);
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
   // An open profile's "Member since" and roles: they're no longer a member.
@@ -34,6 +36,8 @@ export const handleUserKicked: SocketEventHandler<typeof ServerEvents.USER_KICKE
   payload,
   queryClient: QueryClient,
 ) => {
+  // They may have set someone's timeout.
+  invalidateTimedOutStatuses(queryClient, payload.communityId);
   dropMember(queryClient, payload.communityId, payload.userId);
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
   // An open profile's "Member since" and roles: they're no longer a member.

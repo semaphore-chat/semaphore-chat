@@ -6247,6 +6247,650 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Get notifications for current user with pagination
+    GET /notifications?unreadOnly=true&limit=50&offset=0
+
+    Sends a `GET` request to `/api/notifications`
+
+    Arguments:
+    - `include_dismissed`: Include dismissed notifications in the page and total. Defaults to true.
+    - `limit`
+    - `offset`
+    - `unread_only`: Only return unread notifications. Absent means all of them.
+    */
+    pub async fn notifications_controller_get_notifications<'a>(
+        &'a self,
+        include_dismissed: Option<bool>,
+        limit: Option<::std::num::NonZeroU64>,
+        offset: Option<u64>,
+        unread_only: Option<bool>,
+    ) -> Result<ResponseValue<types::NotificationListResponseDto>, Error<()>> {
+        let url = format!("{}/api/notifications", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "includeDismissed",
+                &include_dismissed,
+            ))
+            .query(&progenitor_client::QueryParam::new("limit", &limit))
+            .query(&progenitor_client::QueryParam::new("offset", &offset))
+            .query(&progenitor_client::QueryParam::new(
+                "unreadOnly",
+                &unread_only,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_get_notifications",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get unread notification count
+    GET /notifications/unread-count
+
+    Sends a `GET` request to `/api/notifications/unread-count`
+
+    */
+    pub async fn notifications_controller_get_unread_count<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::UnreadCountResponseDto>, Error<()>> {
+        let url = format!("{}/api/notifications/unread-count", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_get_unread_count",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Mark a notification as read
+    POST /notifications/:id/read
+
+    Sends a `POST` request to `/api/notifications/{id}/read`
+
+    */
+    pub async fn notifications_controller_mark_as_read<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> Result<ResponseValue<types::NotificationDto>, Error<()>> {
+        let url = format!(
+            "{}/api/notifications/{}/read",
+            self.baseurl,
+            encode_path(&id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_mark_as_read",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Mark all notifications as read
+    POST /notifications/read-all
+
+    Sends a `POST` request to `/api/notifications/read-all`
+
+    */
+    pub async fn notifications_controller_mark_all_as_read<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::UnreadCountResponseDto>, Error<()>> {
+        let url = format!("{}/api/notifications/read-all", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_mark_all_as_read",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Dismiss a notification
+    POST /notifications/:id/dismiss
+
+    Sends a `POST` request to `/api/notifications/{id}/dismiss`
+
+    */
+    pub async fn notifications_controller_dismiss_notification<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> Result<ResponseValue<types::NotificationDto>, Error<()>> {
+        let url = format!(
+            "{}/api/notifications/{}/dismiss",
+            self.baseurl,
+            encode_path(&id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_dismiss_notification",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Delete a notification
+    DELETE /notifications/:id
+
+    Sends a `DELETE` request to `/api/notifications/{id}`
+
+    */
+    pub async fn notifications_controller_delete_notification<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> Result<ResponseValue<()>, Error<()>> {
+        let url = format!(
+            "{}/api/notifications/{}",
+            self.baseurl,
+            encode_path(&id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self.client.delete(url).headers(header_map).build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_delete_notification",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            204u16 => Ok(ResponseValue::empty(response)),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get user notification settings
+    GET /notifications/settings
+
+    Sends a `GET` request to `/api/notifications/settings`
+
+    */
+    pub async fn notifications_controller_get_settings<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::UserNotificationSettingsDto>, Error<()>> {
+        let url = format!("{}/api/notifications/settings", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_get_settings",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Update user notification settings
+    PUT /notifications/settings
+
+    Sends a `PUT` request to `/api/notifications/settings`
+
+    */
+    pub async fn notifications_controller_update_settings<'a>(
+        &'a self,
+        body: &'a types::UpdateNotificationSettingsDto,
+    ) -> Result<ResponseValue<types::UserNotificationSettingsDto>, Error<()>> {
+        let url = format!("{}/api/notifications/settings", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .put(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_update_settings",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**All of the current user's channel notification overrides, for channels they
+    can still see
+    GET /notifications/channel-overrides
+
+    Sends a `GET` request to `/api/notifications/channel-overrides`
+
+    */
+    pub async fn notifications_controller_get_channel_overrides<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<::std::vec::Vec<types::ChannelNotificationOverrideDto>>, Error<()>>
+    {
+        let url = format!("{}/api/notifications/channel-overrides", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_get_channel_overrides",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get channel notification override
+    GET /notifications/channels/:channelId/override
+
+    Answers JSON null when the user has no override: an empty 200 body cannot
+    be decoded by generated API clients
+
+    Sends a `GET` request to `/api/notifications/channels/{channelId}/override`
+
+    */
+    pub async fn notifications_controller_get_channel_override<'a>(
+        &'a self,
+        channel_id: &'a str,
+    ) -> Result<
+        ResponseValue<::std::option::Option<types::ChannelNotificationOverrideDto>>,
+        Error<()>,
+    > {
+        let url = format!(
+            "{}/api/notifications/channels/{}/override",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_get_channel_override",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Set channel notification override
+    PUT /notifications/channels/:channelId/override
+
+    Sends a `PUT` request to `/api/notifications/channels/{channelId}/override`
+
+    */
+    pub async fn notifications_controller_set_channel_override<'a>(
+        &'a self,
+        channel_id: &'a str,
+        body: &'a types::UpdateChannelOverrideDto,
+    ) -> Result<ResponseValue<types::ChannelNotificationOverrideDto>, Error<()>> {
+        let url = format!(
+            "{}/api/notifications/channels/{}/override",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .put(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_set_channel_override",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Delete channel notification override
+    DELETE /notifications/channels/:channelId/override
+
+    Sends a `DELETE` request to `/api/notifications/channels/{channelId}/override`
+
+    */
+    pub async fn notifications_controller_delete_channel_override<'a>(
+        &'a self,
+        channel_id: &'a str,
+    ) -> Result<ResponseValue<()>, Error<()>> {
+        let url = format!(
+            "{}/api/notifications/channels/{}/override",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self.client.delete(url).headers(header_map).build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_delete_channel_override",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            204u16 => Ok(ResponseValue::empty(response)),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**DEBUG: Send a test notification to the current user
+    POST /notifications/debug/send-test
+    Only available to OWNER users
+
+    Sends a `POST` request to `/api/notifications/debug/send-test`
+
+    */
+    pub async fn notifications_controller_send_test_notification<'a>(
+        &'a self,
+        body: &'a types::SendTestNotificationDto,
+    ) -> Result<ResponseValue<types::DebugNotificationResponseDto>, Error<()>> {
+        let url = format!("{}/api/notifications/debug/send-test", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_send_test_notification",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**DEBUG: Get all push subscriptions for current user
+    GET /notifications/debug/subscriptions
+    Only available to OWNER users
+
+    Sends a `GET` request to `/api/notifications/debug/subscriptions`
+
+    */
+    pub async fn notifications_controller_get_debug_subscriptions<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::DebugSubscriptionsResponseDto>, Error<()>> {
+        let url = format!("{}/api/notifications/debug/subscriptions", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_get_debug_subscriptions",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**DEBUG: Clear all notification settings for current user
+    DELETE /notifications/debug/clear-all
+    Only available to OWNER users
+
+    Sends a `DELETE` request to `/api/notifications/debug/clear-all`
+
+    */
+    pub async fn notifications_controller_clear_debug_settings<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::ClearNotificationDataResponseDto>, Error<()>> {
+        let url = format!("{}/api/notifications/debug/clear-all", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .delete(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_clear_debug_settings",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Mark a notification as read from a push notification action button.
+    POST /notifications/push/mark-read
+
+    Sends a `POST` request to `/api/notifications/push/mark-read`
+
+    */
+    pub async fn push_actions_controller_mark_read<'a>(
+        &'a self,
+        body: &'a types::PushMarkReadDto,
+    ) -> Result<ResponseValue<types::SuccessMessageDto>, Error<()>> {
+        let url = format!("{}/api/notifications/push/mark-read", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "push_actions_controller_mark_read",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Sends a `POST` request to `/api/moderation/ban/{communityId}/{userId}`
 
     */
@@ -7085,650 +7729,6 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "read_receipts_controller_get_message_readers",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get notifications for current user with pagination
-    GET /notifications?unreadOnly=true&limit=50&offset=0
-
-    Sends a `GET` request to `/api/notifications`
-
-    Arguments:
-    - `include_dismissed`: Include dismissed notifications in the page and total. Defaults to true.
-    - `limit`
-    - `offset`
-    - `unread_only`: Only return unread notifications. Absent means all of them.
-    */
-    pub async fn notifications_controller_get_notifications<'a>(
-        &'a self,
-        include_dismissed: Option<bool>,
-        limit: Option<::std::num::NonZeroU64>,
-        offset: Option<u64>,
-        unread_only: Option<bool>,
-    ) -> Result<ResponseValue<types::NotificationListResponseDto>, Error<()>> {
-        let url = format!("{}/api/notifications", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "includeDismissed",
-                &include_dismissed,
-            ))
-            .query(&progenitor_client::QueryParam::new("limit", &limit))
-            .query(&progenitor_client::QueryParam::new("offset", &offset))
-            .query(&progenitor_client::QueryParam::new(
-                "unreadOnly",
-                &unread_only,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_get_notifications",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get unread notification count
-    GET /notifications/unread-count
-
-    Sends a `GET` request to `/api/notifications/unread-count`
-
-    */
-    pub async fn notifications_controller_get_unread_count<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::UnreadCountResponseDto>, Error<()>> {
-        let url = format!("{}/api/notifications/unread-count", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_get_unread_count",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Mark a notification as read
-    POST /notifications/:id/read
-
-    Sends a `POST` request to `/api/notifications/{id}/read`
-
-    */
-    pub async fn notifications_controller_mark_as_read<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> Result<ResponseValue<types::NotificationDto>, Error<()>> {
-        let url = format!(
-            "{}/api/notifications/{}/read",
-            self.baseurl,
-            encode_path(&id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_mark_as_read",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Mark all notifications as read
-    POST /notifications/read-all
-
-    Sends a `POST` request to `/api/notifications/read-all`
-
-    */
-    pub async fn notifications_controller_mark_all_as_read<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::UnreadCountResponseDto>, Error<()>> {
-        let url = format!("{}/api/notifications/read-all", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_mark_all_as_read",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Dismiss a notification
-    POST /notifications/:id/dismiss
-
-    Sends a `POST` request to `/api/notifications/{id}/dismiss`
-
-    */
-    pub async fn notifications_controller_dismiss_notification<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> Result<ResponseValue<types::NotificationDto>, Error<()>> {
-        let url = format!(
-            "{}/api/notifications/{}/dismiss",
-            self.baseurl,
-            encode_path(&id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_dismiss_notification",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Delete a notification
-    DELETE /notifications/:id
-
-    Sends a `DELETE` request to `/api/notifications/{id}`
-
-    */
-    pub async fn notifications_controller_delete_notification<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> Result<ResponseValue<()>, Error<()>> {
-        let url = format!(
-            "{}/api/notifications/{}",
-            self.baseurl,
-            encode_path(&id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self.client.delete(url).headers(header_map).build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_delete_notification",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            204u16 => Ok(ResponseValue::empty(response)),
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get user notification settings
-    GET /notifications/settings
-
-    Sends a `GET` request to `/api/notifications/settings`
-
-    */
-    pub async fn notifications_controller_get_settings<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::UserNotificationSettingsDto>, Error<()>> {
-        let url = format!("{}/api/notifications/settings", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_get_settings",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Update user notification settings
-    PUT /notifications/settings
-
-    Sends a `PUT` request to `/api/notifications/settings`
-
-    */
-    pub async fn notifications_controller_update_settings<'a>(
-        &'a self,
-        body: &'a types::UpdateNotificationSettingsDto,
-    ) -> Result<ResponseValue<types::UserNotificationSettingsDto>, Error<()>> {
-        let url = format!("{}/api/notifications/settings", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_update_settings",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**All of the current user's channel notification overrides, for channels they
-    can still see
-    GET /notifications/channel-overrides
-
-    Sends a `GET` request to `/api/notifications/channel-overrides`
-
-    */
-    pub async fn notifications_controller_get_channel_overrides<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<::std::vec::Vec<types::ChannelNotificationOverrideDto>>, Error<()>>
-    {
-        let url = format!("{}/api/notifications/channel-overrides", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_get_channel_overrides",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get channel notification override
-    GET /notifications/channels/:channelId/override
-
-    Answers JSON null when the user has no override: an empty 200 body cannot
-    be decoded by generated API clients
-
-    Sends a `GET` request to `/api/notifications/channels/{channelId}/override`
-
-    */
-    pub async fn notifications_controller_get_channel_override<'a>(
-        &'a self,
-        channel_id: &'a str,
-    ) -> Result<
-        ResponseValue<::std::option::Option<types::ChannelNotificationOverrideDto>>,
-        Error<()>,
-    > {
-        let url = format!(
-            "{}/api/notifications/channels/{}/override",
-            self.baseurl,
-            encode_path(&channel_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_get_channel_override",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Set channel notification override
-    PUT /notifications/channels/:channelId/override
-
-    Sends a `PUT` request to `/api/notifications/channels/{channelId}/override`
-
-    */
-    pub async fn notifications_controller_set_channel_override<'a>(
-        &'a self,
-        channel_id: &'a str,
-        body: &'a types::UpdateChannelOverrideDto,
-    ) -> Result<ResponseValue<types::ChannelNotificationOverrideDto>, Error<()>> {
-        let url = format!(
-            "{}/api/notifications/channels/{}/override",
-            self.baseurl,
-            encode_path(&channel_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_set_channel_override",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Delete channel notification override
-    DELETE /notifications/channels/:channelId/override
-
-    Sends a `DELETE` request to `/api/notifications/channels/{channelId}/override`
-
-    */
-    pub async fn notifications_controller_delete_channel_override<'a>(
-        &'a self,
-        channel_id: &'a str,
-    ) -> Result<ResponseValue<()>, Error<()>> {
-        let url = format!(
-            "{}/api/notifications/channels/{}/override",
-            self.baseurl,
-            encode_path(&channel_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self.client.delete(url).headers(header_map).build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_delete_channel_override",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            204u16 => Ok(ResponseValue::empty(response)),
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**DEBUG: Send a test notification to the current user
-    POST /notifications/debug/send-test
-    Only available to OWNER users
-
-    Sends a `POST` request to `/api/notifications/debug/send-test`
-
-    */
-    pub async fn notifications_controller_send_test_notification<'a>(
-        &'a self,
-        body: &'a types::SendTestNotificationDto,
-    ) -> Result<ResponseValue<types::DebugNotificationResponseDto>, Error<()>> {
-        let url = format!("{}/api/notifications/debug/send-test", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_send_test_notification",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**DEBUG: Get all push subscriptions for current user
-    GET /notifications/debug/subscriptions
-    Only available to OWNER users
-
-    Sends a `GET` request to `/api/notifications/debug/subscriptions`
-
-    */
-    pub async fn notifications_controller_get_debug_subscriptions<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::DebugSubscriptionsResponseDto>, Error<()>> {
-        let url = format!("{}/api/notifications/debug/subscriptions", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_get_debug_subscriptions",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**DEBUG: Clear all notification settings for current user
-    DELETE /notifications/debug/clear-all
-    Only available to OWNER users
-
-    Sends a `DELETE` request to `/api/notifications/debug/clear-all`
-
-    */
-    pub async fn notifications_controller_clear_debug_settings<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::ClearNotificationDataResponseDto>, Error<()>> {
-        let url = format!("{}/api/notifications/debug/clear-all", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_clear_debug_settings",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Mark a notification as read from a push notification action button.
-    POST /notifications/push/mark-read
-
-    Sends a `POST` request to `/api/notifications/push/mark-read`
-
-    */
-    pub async fn push_actions_controller_mark_read<'a>(
-        &'a self,
-        body: &'a types::PushMarkReadDto,
-    ) -> Result<ResponseValue<types::SuccessMessageDto>, Error<()>> {
-        let url = format!("{}/api/notifications/push/mark-read", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "push_actions_controller_mark_read",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;

@@ -29,7 +29,7 @@ describe('communityHandlers', () => {
 
     handleMemberLeftCommunity({ communityId: 'c1', userId: 'u1' }, queryClient);
 
-    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenCalledTimes(4);
     expect(spy).toHaveBeenCalledWith({
       queryKey: [{ _id: 'communityControllerFindAllMine' }],
     });

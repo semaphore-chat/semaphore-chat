@@ -4,6 +4,11 @@ import { MessageQuote, MessageRow } from '../../kit';
 import { renderWithKit } from '../test-utils/renderWithKit';
 
 describe('MessageQuote', () => {
+  it('a webhook’s quote is marked as an app, in words and in its name', () => {
+    renderWithKit(<MessageQuote author="Mike" app line="hi" onOpen={() => undefined} />);
+    expect(screen.getByRole('button', { name: 'Reply to Mike (APP): hi' })).toHaveTextContent('Mike (APP)hi');
+  });
+
   it('with onOpen is a button named for the reply, and opens the original', () => {
     const onOpen = vi.fn();
     renderWithKit(<MessageQuote author="kwam3" line="same time tomorrow?" onOpen={onOpen} />);

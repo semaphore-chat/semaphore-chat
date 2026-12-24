@@ -100,6 +100,10 @@ pub struct ReactionView {
 pub struct ReplyToView {
     pub message_id: String,
     pub author: UserView,
+    /// Who the quote is shown as (`quote_author_name`): the webhook's name for a webhook's post.
+    pub author_name: String,
+    /// What follows the name, never cut with it: `APP_MARK` for a webhook's post, else blank.
+    pub author_mark: String,
     /// Plain text. Blank when the message was removed.
     pub text: String,
     pub deleted: bool,
@@ -111,6 +115,36 @@ pub struct WebhookView {
     pub id: String,
     pub name: String,
     pub avatar_url: Option<String>,
+}
+
+/// A webhook's name without bidi or control characters (line breaks included), or `None` when
+/// none is left to show.
+pub fn webhook_name(name: &str) -> Option<String> {
+    let name: String = crate::links::strip_bidi(name)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Says a name is an integration's, not a person's, where the APP tag isn't drawn.
+pub const APP_MARK: &str = "(APP)";
+
+/// The mark after a quoted name (`ReplyToView::author_mark`).
+pub fn quote_author_mark(webhook: Option<&str>) -> String {
+    webhook.map(|_| APP_MARK.to_owned()).unwrap_or_default()
+}
+
+/// Who a quote is shown as: the webhook's name first (its post has no author), else the display
+/// name, else the username.
+pub fn quote_author_name(webhook: Option<&str>, author: &UserView) -> String {
+    webhook.and_then(webhook_name).unwrap_or_else(|| {
+        author
+            .display_name
+            .clone()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| author.username.clone())
+    })
 }
 
 /// As sent. The image and favicon are third-party URLs: core passes them on and loads nothing.

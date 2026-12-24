@@ -227,7 +227,6 @@ internal val DEFAULT_APPEARANCE = Appearance(
     intensity = uniffi.semaphore.ThemeIntensity.MINIMAL,
     base = uniffi.semaphore.Rgb(0x8Eu, 0x75u, 0xFFu),
     matchSystem = false,
-    newDesign = false,
     baseColourSettings = true,
     loadRemoteContent = true,
     remoteContentSetting = true,

@@ -1697,3 +1697,29 @@ async fn a_channels_receipt_leaves_an_unread_thread_reply_up() {
         }
     }
 }
+
+/// A quote of a webhook's post has no author: it is named after the webhook, cleaned of bidi and
+/// control characters. A person's quote is named as their rows are.
+#[tokio::test]
+async fn a_quote_is_named_after_the_webhook_it_came_through() {
+    let mut hooked = rich_message("hooked");
+    hooked["replyTo"]["authorId"] = Value::Null;
+    hooked["replyTo"]["webhook"] = json!({ "id": "w1", "name": "\u{202E}Build\nbot" });
+    let mut unnamed = rich_message("unnamed");
+    unnamed["replyTo"]["webhook"] = json!({ "id": "w1", "name": "\u{202E}" });
+    let rows = [hooked, unnamed, rich_message("person")]
+        .into_iter()
+        .map(|row| serde_json::from_value(row).unwrap())
+        .collect();
+    let mut rig = Rig::new().signed_in().await.open_channel(rows).await;
+    rig.settle().await;
+
+    let name = |rig: &Rig, id: &str| rig.row(id).reply_to.clone().unwrap().author_name;
+    assert_eq!(name(&rig, "hooked"), "Buildbot");
+    assert_eq!(name(&rig, "unnamed"), "ava");
+    assert_eq!(name(&rig, "person"), "ava");
+
+    let mark = |rig: &Rig, id: &str| rig.row(id).reply_to.clone().unwrap().author_mark;
+    assert_eq!(mark(&rig, "hooked"), "(APP)");
+    assert_eq!(mark(&rig, "person"), "");
+}

@@ -5872,6 +5872,9 @@ pub mod types {
         #[serde(rename = "sentAt")]
         pub sent_at: ::jiff::Timestamp,
         pub spans: ::std::vec::Vec<SpanDto>,
+        ///The webhook the quoted post came through; null when a person wrote it.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub webhook: ::std::option::Option<WebhookInfoDto>,
     }
     ///`ReportJoinFailureDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -7267,6 +7270,16 @@ pub mod types {
     ///`TimeoutStatusResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct TimeoutStatusResponseDto {
+        /**Whether the caller may lift this timeout as far as who set it goes: not
+        their own, and not set by a higher role (the instance owner skips both).
+        Removing it needs TIMEOUT_USER. Absent when there is no timeout, and for
+        callers without that permission.*/
+        #[serde(
+            rename = "canLift",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub can_lift: ::std::option::Option<bool>,
         #[serde(
             rename = "expiresAt",
             skip_serializing_if = "::std::option::Option::is_none",
@@ -7494,13 +7507,6 @@ pub mod types {
             default
         )]
         pub match_system: ::std::option::Option<bool>,
-        ///Use the new design
-        #[serde(
-            rename = "newDesign",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub new_design: ::std::option::Option<bool>,
         #[serde(
             rename = "themeMode",
             skip_serializing_if = "::std::option::Option::is_none",

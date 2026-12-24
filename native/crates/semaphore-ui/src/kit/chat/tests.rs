@@ -1448,3 +1448,16 @@ fn the_unread_bar_jumps_and_marks_read_by_pointer_and_keys(cx: &mut TestAppConte
     press_on(&rig, cx, "Mark as read", "space");
     assert_eq!(logged(&log), ["jump", "read", "jump", "read"]);
 }
+
+#[gpui_kit::test]
+fn a_marked_quote_names_the_mark(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_, _, _| {
+        div()
+            .w(px(300.))
+            .child(MessageQuote::new("hook", "Mike", "hi").mark("(APP)"))
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        assert_eq!(window.find("hook").label(), Some("Reply to Mike (APP): hi"));
+    });
+}

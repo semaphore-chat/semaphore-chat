@@ -324,7 +324,6 @@ impl Accounts {
                     intensity: "minimal".to_owned(),
                     load_remote_content: Some(true),
                     match_system: false,
-                    new_design: true,
                     theme_mode: "dark".to_owned(),
                     updated_at: now,
                     user_id: user_id.to_owned(),

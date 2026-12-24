@@ -1240,7 +1240,7 @@ internal fun MessageItem(
             is MessageState.Failed -> RowState.Failed(state.reason, state.retrying)
         },
         quote = message.replyTo?.let {
-            MessageQuoteItem(it.author, it.text, it.deleted, authorColour = authorColour(it.authorId.takeUnless { _ -> it.deleted }))
+            MessageQuoteItem(it.author, it.text, it.deleted, authorColour = authorColour(it.authorId.takeUnless { _ -> it.deleted }), mark = it.mark)
         },
         replyCount = if (inThread) 0 else message.replyCount,
         extras = message.extras,

@@ -505,6 +505,24 @@ fn quote_body(_: &mut Window, cx: &mut App) -> AnyElement {
                 cx,
             ),
             quote_row(
+                "q5",
+                "kwam3",
+                0x5fd49a,
+                "8:25 PM",
+                vec![
+                    MessageQuote::new(
+                        "q5-quote",
+                        "Continuous integration bot for the release branch",
+                        "Build 42 failed on main after the last merge",
+                    )
+                    .mark("(APP)")
+                    .on_open(|_, _| {})
+                    .into_any_element(),
+                    words("q5-body", "a webhook, long name: cut before (APP)"),
+                ],
+                cx,
+            ),
+            quote_row(
                 "q4",
                 "gracie",
                 0xffa366,

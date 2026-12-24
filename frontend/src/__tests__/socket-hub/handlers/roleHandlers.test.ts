@@ -59,7 +59,7 @@ describe('roleHandlers', () => {
       expect(keys).not.toContain('membershipControllerGetMembers');
       // Invalidates community roles + role styles + my roles + membership + the 5
       // channel-permission queries (effective permissions depend on roles) + voice presence
-      expect(invalidateSpy).toHaveBeenCalledTimes(12);
+      expect(invalidateSpy).toHaveBeenCalledTimes(13);
     });
   });
 
@@ -71,7 +71,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(12);
+      expect(invalidateSpy).toHaveBeenCalledTimes(13);
     });
   });
 
@@ -83,7 +83,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(14);
+      expect(invalidateSpy).toHaveBeenCalledTimes(15);
     });
   });
 
@@ -95,7 +95,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(14);
+      expect(invalidateSpy).toHaveBeenCalledTimes(15);
     });
   });
 

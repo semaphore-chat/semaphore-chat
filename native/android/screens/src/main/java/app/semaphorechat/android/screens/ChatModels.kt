@@ -43,6 +43,8 @@ data class QuoteItem(
     val deleted: Boolean = false,
     /** Whose message it is, for their name's role colour. */
     val authorId: String? = null,
+    /** Core's `author_mark`: "(APP)" for a webhook's post, else blank. */
+    val mark: String = "",
 )
 
 data class ChatMessage(

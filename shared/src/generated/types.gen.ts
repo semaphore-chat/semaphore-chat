@@ -97,6 +97,12 @@ export type LinkPreviewDto = {
     url: string;
 };
 
+export type WebhookInfoDto = {
+    avatarUrl?: string | null;
+    id: string;
+    name: string;
+};
+
 export type SpanDto = {
     type: SpanType;
     /**
@@ -118,15 +124,13 @@ export type SpanDto = {
 export type ReplyToPreviewDto = {
     sentAt: string;
     deletedAt: string | null;
+    /**
+     * The webhook the quoted post came through; null when a person wrote it.
+     */
+    webhook?: WebhookInfoDto | null;
     id: string;
     authorId: string | null;
     spans: Array<SpanDto>;
-};
-
-export type WebhookInfoDto = {
-    avatarUrl?: string | null;
-    id: string;
-    name: string;
 };
 
 export const FileType = {
