@@ -201,7 +201,7 @@ fun chatMessage(
             )
         },
         mentionsMe = mentionsMe,
-        replyTo = row.replyTo?.let { QuoteItem(nameOf(it.author), it.text, it.deleted, authorId = it.author.id) },
+        replyTo = row.replyTo?.let { QuoteItem(it.authorName, it.text, it.deleted, authorId = it.author.id) },
         replyCount = row.replyCount.toInt(),
         attachments = row.attachments.map { attachmentModel(it, rules) },
         uploads = row.uploads.map { upload ->

@@ -192,6 +192,7 @@ fn reply_to_preview(parent: &MessageDto) -> ReplyToPreviewDto {
             parent.spans.clone()
         },
         deleted_at: parent.deleted_at,
+        webhook: parent.webhook.clone(),
     }
 }
 

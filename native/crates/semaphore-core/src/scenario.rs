@@ -72,16 +72,22 @@ fn reply_to_view(
     let message_id = string(get(value, "id"))?;
     let author_id = string(get(value, "authorId")).unwrap_or_default();
     let deleted = !get(value, "deletedAt").is_null();
+    let author = authors
+        .get(&author_id)
+        .cloned()
+        .unwrap_or_else(|| UserView {
+            username: author_id.clone(),
+            id: author_id,
+            ..UserView::default()
+        });
+    let webhook = webhook_view(get(value, "webhook"));
     Some(ReplyToView {
         message_id,
-        author: authors
-            .get(&author_id)
-            .cloned()
-            .unwrap_or_else(|| UserView {
-                username: author_id.clone(),
-                id: author_id,
-                ..UserView::default()
-            }),
+        author_name: crate::model::quote_author_name(
+            webhook.as_ref().map(|webhook| webhook.name.as_str()),
+            &author,
+        ),
+        author,
         text: if deleted {
             String::new()
         } else {

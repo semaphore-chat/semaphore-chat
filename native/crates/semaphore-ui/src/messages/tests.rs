@@ -1731,6 +1731,7 @@ fn clicking_a_quote_opens_the_message_it_answers(cx: &mut TestAppContext) {
     let mut rows = one_author(0, 3);
     rows[2].reply_to = Some(ReplyToView {
         message_id: "m-answered".into(),
+        author_name: Default::default(),
         author: rows[0].author.clone(),
         text: "the question".into(),
         deleted: false,
@@ -1769,6 +1770,7 @@ fn a_quote_shows_a_link_as_its_checked_label(cx: &mut TestAppContext) {
     let mut reply = fixture::message(2, fixture::me(), NOW_MS, Body::default().text("that host?"));
     reply.reply_to = Some(ReplyToView {
         message_id: quoted_id,
+        author_name: Default::default(),
         author: sam.clone(),
         text: format!("see {url}"),
         deleted: false,
@@ -1796,6 +1798,7 @@ fn a_quote_whose_message_is_not_loaded_shows_a_link_as_its_checked_label(cx: &mu
     let mut reply = fixture::message(2, fixture::me(), NOW_MS, Body::default().text("that host?"));
     reply.reply_to = Some(ReplyToView {
         message_id: "0190a0d4-0001-7000-8000-00000000abcd".into(),
+        author_name: Default::default(),
         author: sam.clone(),
         text: format!("see {url}"),
         deleted: false,
@@ -1830,6 +1833,7 @@ fn a_quote_of_a_removed_message_does_not_show_its_words(cx: &mut TestAppContext)
     let mut reply = fixture::message(2, fixture::me(), NOW_MS, Body::default().text("that one?"));
     reply.reply_to = Some(ReplyToView {
         message_id: quoted_id,
+        author_name: Default::default(),
         author: sam.clone(),
         // What the server sends a reader who may not see a removed message.
         text: String::new(),
@@ -3601,6 +3605,7 @@ fn a_role_colour_change_redraws_names_without_rebuilding_rows(cx: &mut TestAppCo
         let mut row = fixture::message(seq, ava.clone(), NOW_MS, body);
         row.reply_to = Some(ReplyToView {
             message_id: "m1".into(),
+            author_name: Default::default(),
             author: ava.clone(),
             text: "first".into(),
             deleted: false,

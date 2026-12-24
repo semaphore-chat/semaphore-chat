@@ -536,12 +536,7 @@ fn wait_text(ms: u64) -> String {
 /// A webhook's name without bidi or control characters (line breaks included), or `None` when
 /// none is left to show.
 fn webhook_name(row: &MessageRow) -> Option<SharedString> {
-    let webhook = row.webhook.as_ref()?;
-    let name: String = strip_bidi(&webhook.name)
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
-    (!name.is_empty()).then(|| name.into())
+    semaphore_core::model::webhook_name(&row.webhook.as_ref()?.name).map(Into::into)
 }
 
 /// Who a row shows as: a webhook's name first (its post has no author), else the display name or

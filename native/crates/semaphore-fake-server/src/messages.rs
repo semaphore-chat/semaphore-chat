@@ -277,6 +277,7 @@ fn reply_preview(message: &MessageDto) -> ReplyToPreviewDto {
         id: message.id.clone(),
         sent_at: message.sent_at,
         spans: message.spans.clone(),
+        webhook: message.webhook.clone(),
     }
 }
 

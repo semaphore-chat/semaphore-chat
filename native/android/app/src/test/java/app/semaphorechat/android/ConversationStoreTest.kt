@@ -157,6 +157,15 @@ class ConversationStoreTest {
     }
 
     @Test
+    fun `a quoted webhook post reads the name core gave it`() {
+        val quote = ReplyToView("m1", UserView("", "", null, null), "Build bot", "Build 42 failed", false)
+
+        val message = chatMessage(row(8, display = "looking", segs = emptyList()).copy(replyTo = quote), meId = "u-me", rules = FakeRules)
+
+        assertEquals("Build bot", message.replyTo?.author)
+    }
+
+    @Test
     fun aRowBecomesTheScreensMessage() {
         val display = "hi @me and @here, see https://x.example #dev"
         fun end(text: String) = (display.indexOf(text) + text.length).toUInt()
@@ -173,7 +182,7 @@ class ConversationStoreTest {
         val message = chatMessage(
             row(7, display = display, segs = segs).copy(
                 author = UserView("u-p", "priya", "Priya Raman", null),
-                replyTo = ReplyToView("m1", UserView("u-s", "sam", " ", null), "earlier", false),
+                replyTo = ReplyToView("m1", UserView("u-s", "sam", " ", null), "sam", "earlier", false),
                 replyCount = 2u,
                 attachments = listOf(
                     AttachmentView("f", "plan.pdf", "application/pdf", 2_202_010u, AttachmentKind.DOCUMENT, false, null, null),

@@ -1163,16 +1163,10 @@ impl ConversationPane {
             let mut noted = false;
             for row in rows {
                 if let Some(reply) = &row.reply_to {
-                    let author = reply
-                        .author
-                        .display_name
-                        .clone()
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| reply.author.username.clone());
                     replies.insert(
                         row.seq,
                         ReplyPreview {
-                            author,
+                            author: reply.author_name.clone(),
                             text: reply.text.clone(),
                             deleted: reply.deleted,
                         },

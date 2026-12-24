@@ -1196,6 +1196,7 @@ fn base_stories() -> Vec<Story> {
             reply.reply_to = Some(ReplyToView {
                 message_id: quoted_id,
                 author: sam,
+                author_name: "sam".into(),
                 text: format!("see {url}"),
                 deleted: false,
             });
@@ -1207,6 +1208,48 @@ fn base_stories() -> Vec<Story> {
                     deleted: false,
                 },
             )]);
+            StoryList {
+                replies,
+                ..StoryList::new(vec![quoted, reply])
+            }
+            .view(cx)
+        }),
+        // A quoted webhook post has no author: the quote reads the webhook's name.
+        Story::new("messages-quote-webhook", |_, _, cx| {
+            let quoted = fixture::message(
+                1,
+                fixture::me(),
+                NOW_MS - 60_000,
+                Body::default().text("Build 42 failed on main"),
+            );
+            let mut reply = fixture::message(
+                2,
+                fixture::me(),
+                NOW_MS - 30_000,
+                Body::default().text("looking"),
+            );
+            reply.reply_to = Some(ReplyToView {
+                message_id: quoted.id.clone().unwrap_or_default(),
+                author: Default::default(),
+                author_name: "Build bot".into(),
+                text: "Build 42 failed on main".into(),
+                deleted: false,
+            });
+            let replies = HashMap::from([(
+                2,
+                ReplyPreview {
+                    author: "Build bot".into(),
+                    text: "Build 42 failed on main".into(),
+                    deleted: false,
+                },
+            )]);
+            let mut quoted = quoted;
+            quoted.author = Default::default();
+            quoted.webhook = Some(semaphore_core::model::WebhookView {
+                id: "w1".into(),
+                name: "Build bot".into(),
+                avatar_url: None,
+            });
             StoryList {
                 replies,
                 ..StoryList::new(vec![quoted, reply])

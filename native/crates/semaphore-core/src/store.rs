@@ -1488,9 +1488,14 @@ pub fn project(
     };
     let reply_to = dto.reply_to.as_ref().map(|reply| {
         let deleted = reply.deleted_at.is_some();
+        let author = view_of(&reply.author_id);
         ReplyToView {
             message_id: reply.id.clone(),
-            author: view_of(&reply.author_id),
+            author_name: crate::model::quote_author_name(
+                reply.webhook.as_ref().map(|webhook| webhook.name.as_str()),
+                &author,
+            ),
+            author,
             text: if deleted {
                 String::new()
             } else {
