@@ -43,6 +43,7 @@ class ConversationStoreTest {
 
     /** Cuts nothing: one piece per segment, the segment's kind, as the FFI would for ASCII. */
     private object FakeRules : ChatRules {
+        override fun removedLine(by: String?, reason: String?) = listOfNotNull(by, reason).joinToString("|").ifEmpty { null }
         override fun pieces(display: String, segs: List<TextSeg>): List<MessagePiece> {
             var from = 0
             return segs.map { seg ->
@@ -83,6 +84,27 @@ class ConversationStoreTest {
     )
 
     private fun seqs(rows: List<MessageRow>) = rows.map { it.seq }
+
+    @Test
+    fun aRowCarriesWhatItsMarksAreDrawnFrom() {
+        fun quote(deleted: Boolean) = ReplyToView("orig", user("u-b"), "Bo", "", "words", deleted)
+        val plainRow = chatMessage(row(1), null, FakeRules)
+        assertFalse(plainRow.webhook)
+        assertNull(plainRow.removedBy)
+        assertNull(plainRow.lastReplyAtMs)
+        val message = chatMessage(
+            row(2).copy(webhook = WebhookView("w1", "CI", null), lastReplyAtMs = 5_000, replyTo = quote(false)),
+            null,
+            FakeRules,
+        )
+        assertTrue(message.webhook)
+        assertEquals(5_000L, message.lastReplyAtMs)
+        assertEquals("orig", message.replyTo!!.messageId)
+        assertNull("a deleted original has nowhere to go", chatMessage(row(3).copy(replyTo = quote(true)), null, FakeRules).replyTo!!.messageId)
+        val removed = row(4).copy(removed = true, removedBy = user("u-mod", "Mo"), removedReason = "spam")
+        assertEquals("Mo|spam", chatMessage(removed, null, FakeRules).removedBy)
+        assertNull("only a removed row says who", chatMessage(removed.copy(removed = false), null, FakeRules).removedBy)
+    }
 
     @Test
     fun aCustomEmojiGetsItsPicturesFileFromTheCommunitysList() {

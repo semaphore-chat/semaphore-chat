@@ -60,6 +60,7 @@ class ConversationVisitTest {
     }
 
     private object FakeRules : ChatRules {
+        override fun removedLine(by: String?, reason: String?) = listOfNotNull(by, reason).joinToString("|").ifEmpty { null }
         override fun pieces(display: String, segs: List<TextSeg>) = listOf(MessagePiece(display, SegKind.Text, TextStyle(false, false, false, false)))
         override fun plainText(display: String, segs: List<TextSeg>) = display
         override fun typing(names: List<String>) = names.joinToString()
@@ -290,6 +291,25 @@ class ConversationVisitTest {
         again.calls.clear()
         old.complete(Unit)
         assertTrue(again.calls.toString(), again.calls.isEmpty())
+    }
+
+    @Test
+    fun aJumpTintsItsMessageForAMomentFromWhenItIsShown() {
+        val time = kotlinx.coroutines.test.TestCoroutineScheduler()
+        val chat = ConversationStore(
+            channel, Core().core, CoroutineScope(kotlinx.coroutines.test.UnconfinedTestDispatcher(time)), FakeRules,
+        )
+        chat.rows(1, 2)
+        chat.focus("id1")
+        // Loading takes as long as it takes: the tint starts when the list shows the message.
+        time.advanceTimeBy(HIGHLIGHT_MS * 2)
+        assertEquals(null, chat.state.value.highlightedId)
+        chat.clearFocus()
+        assertEquals("id1", chat.state.value.highlightedId)
+        time.advanceTimeBy(HIGHLIGHT_MS)
+        assertEquals("id1", chat.state.value.highlightedId)
+        time.advanceTimeBy(1)
+        assertEquals(null, chat.state.value.highlightedId)
     }
 
     /** `atLiveEdge` is core's at once, the rows come by event: the screen must see them together. */

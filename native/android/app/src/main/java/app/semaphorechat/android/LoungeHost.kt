@@ -786,6 +786,7 @@ private fun ConversationChat(
             onOpenThread = { message -> onOpenThread?.invoke(message) },
             onFollowThread = chat::toggleFollow,
             onFocusShown = chat::clearFocus,
+            onOpenQuote = chat::focus,
             onGifShown = { shown -> if (shown) gifStore.show() else gifStore.hide() },
             onGifQuery = gifStore::setQuery,
             onGifPick = { item -> gifStore.urlOf(item)?.let(composer::sendGif) },

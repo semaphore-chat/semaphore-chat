@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.SurfacePadding
+import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.chat.DayDivider
 import app.semaphorechat.android.kit.chat.ListSeparator
@@ -356,6 +357,26 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
                 )
                 MessageRow("Someone With A Display Name Long Enough To Never Fit On One Phone Row", "u-long", "8:23 PM", words("Long name."), authorColour = roleColour(STORY_ORANGE))
             }
+        }
+    },
+    Story("kit-message-row-marks") {
+        ChatPage {
+            MessageRow("Deploy bot", "w1", "8:19 PM", listOf(ChatPiece("Build 512 passed.")), tag = ChatKitText.APP_TAG)
+            MessageRow(
+                "An integration with a name far too long for one line on a phone", "w2", "8:20 PM",
+                listOf(ChatPiece("The tag and the time stay.")), tag = ChatKitText.APP_TAG, pinned = true,
+            )
+            MessageRow("Ada", "u1", "8:21 PM", listOf(ChatPiece("Pinned, and edited.")), pinned = true, edited = true)
+            MessageRow("Ada", "u1", "8:21 PM", listOf(ChatPiece("Pinned, on a continued row.")), pinned = true, continued = true)
+            MessageRow(
+                "Kofi", "u2", "8:22 PM", listOf(ChatPiece("The one you jumped to.")), highlighted = true,
+                quote = MessageQuoteItem("Ada", "the plan"), onOpenQuote = {},
+            )
+            MessageRow(
+                "Kofi", "u2", "8:23 PM", listOf(ChatPiece("A thread.")), replyCount = 12,
+                lastReply = "Last reply about 2 months ago", onOpenThread = {},
+            )
+            MessageRow("Mei", "u3", "8:24 PM", emptyList(), removed = true, removedBy = "Removed by Ada: posted the same advert for the fourth time today")
         }
     },
     Story("kit-reaction-chip") {

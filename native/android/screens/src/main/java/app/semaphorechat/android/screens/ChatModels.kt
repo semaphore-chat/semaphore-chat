@@ -45,6 +45,8 @@ data class QuoteItem(
     val authorId: String? = null,
     /** Core's `author_mark`: "(APP)" for a webhook's post, else blank. */
     val mark: String = "",
+    /** The message quoted, for a tap on it; null when there is nothing to go to. */
+    val messageId: String? = null,
 )
 
 data class ChatMessage(
@@ -86,6 +88,12 @@ data class ChatMessage(
     val authorAvatarFileId: String? = null,
     /** It continues the row before it in its list (core's `continuations`): no avatar or name of its own. */
     val continues: Boolean = false,
+    /** An integration's post: tagged "APP", and its name opens no profile. */
+    val webhook: Boolean = false,
+    /** When its thread was last answered. */
+    val lastReplyAtMs: Long? = null,
+    /** "Removed by Ada: spam" (core's `removed_line`): only moderators are sent who and why. */
+    val removedBy: String? = null,
 )
 
 /**
@@ -237,6 +245,8 @@ data class ChatModel(
      * scrolls to it and then clears it ([focusShown]).
      */
     val focusKey: Long? = null,
+    /** The message a jump just went to, tinted for a moment. */
+    val highlightedId: String? = null,
     /** The unread divider and bar; null with nothing unread, in a thread, or once marked read. */
     val unread: UnreadModel? = null,
     /**

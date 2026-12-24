@@ -102,6 +102,7 @@ import app.semaphorechat.android.kit.chat.ReactionRow
 import app.semaphorechat.android.kit.chat.RowState
 import app.semaphorechat.android.kit.chat.TypingLine
 import app.semaphorechat.android.kit.chat.AudioPlayback
+import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.Sheet
 import kotlinx.coroutines.launch
@@ -304,6 +305,8 @@ class ChatActions(
     val onOpenThread: (ChatMessage) -> Unit = {},
     /** The thread header's Follow/Unfollow. */
     val onFollowThread: () -> Unit = {},
+    /** A reply's quote was tapped: go to the message it quotes, by its id. */
+    val onOpenQuote: (String) -> Unit = {},
     /** The list scrolled to the message [ChatModel.focusKey] named: it may be cleared. */
     val onFocusShown: () -> Unit = {},
     /** The composer's GIF tab is shown (`true`) or not: only while it is are GIFs read. */
@@ -846,6 +849,7 @@ private fun ChatList(
                         onMessageActions,
                         seen = chat.seen?.takeIf { it.messageKey == entry.message.key },
                         onShowSeen = showSeen,
+                        highlighted = entry.message.id != null && entry.message.id == chat.highlightedId,
                     )
                 }
             }
@@ -907,6 +911,8 @@ internal fun MessageItem(
     seen: SeenByModel? = null,
     /** A tap on "Seen by" in a group DM: everyone who has seen it. */
     onShowSeen: () -> Unit = {},
+    highlighted: Boolean = false,
+    onOpenQuote: (String) -> Unit = actions.onOpenQuote,
 ) {
     val message = entry.message
     // A GIF message draws the GIF instead of its link while pictures from other sites are on and
@@ -939,6 +945,12 @@ internal fun MessageItem(
             MessageQuoteItem(it.author, it.text, it.deleted, authorColour = authorColour(it.authorId.takeUnless { _ -> it.deleted }), mark = it.mark)
         },
         replyCount = if (inThread) 0 else message.replyCount,
+        highlighted = highlighted,
+        tag = ChatKitText.APP_TAG.takeIf { message.webhook },
+        pinned = message.pinned,
+        lastReply = message.lastReplyAtMs?.let(format::lastReply),
+        removedBy = message.removedBy,
+        onOpenQuote = message.replyTo?.messageId?.let { id -> { onOpenQuote(id) } },
         extras = message.extras,
         attachments = if (!hasFiles && !showGif && cards.isEmpty()) null else {
             {
@@ -953,7 +965,7 @@ internal fun MessageItem(
         },
         onLink = actions.onOpenLink,
         onMention = { target -> openMention(target, actions) },
-        onAuthor = message.authorId.takeIf { it.isNotBlank() }?.let { id -> { actions.onOpenProfile(id) } },
+        onAuthor = message.authorId.takeIf { it.isNotBlank() && !message.webhook }?.let { id -> { actions.onOpenProfile(id) } },
         onRetry = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onRetrySend(nonce) } },
         onDelete = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onDiscardSend(nonce) } },
         reactions = message.reactions.takeIf { it.isNotEmpty() && message.id != null }?.let { list ->

@@ -82,6 +82,8 @@ interface ChatRules {
     fun jump(newCount: Int): JumpLabel
     /** The dp box an image is drawn in (`image_box`). */
     fun imageBox(width: UInt?, height: UInt?): Pair<Float, Float>
+    /** "Removed by Ada: spam", or null when neither is known (`removed_line`). */
+    fun removedLine(by: String?, reason: String?): String?
     /** For each row, oldest first, whether it continues the one before it (`message_continuations`). */
     fun continuations(rows: List<RowStamp>): List<Boolean>
 
@@ -93,9 +95,13 @@ interface ChatRules {
         override fun jump(newCount: Int): JumpLabel =
             uniffi.semaphore.jumpText(newCount.coerceAtLeast(0).toUInt()).let { JumpLabel(it.text, it.name, it.counted) }
         override fun imageBox(width: UInt?, height: UInt?) = uniffi.semaphore.imageBox(width, height).let { it.width to it.height }
+        override fun removedLine(by: String?, reason: String?) = uniffi.semaphore.removedLine(by, reason)
         override fun continuations(rows: List<RowStamp>) = uniffi.semaphore.messageContinuations(rows)
     }
 }
+
+/** How long the message a jump went to stays tinted (the web's flash). */
+const val HIGHLIGHT_MS = 3_000L
 
 /** How often the typing line is re-read while someone types: core expires names without an event. */
 const val TYPING_RECHECK_MS = 1_000L
@@ -210,7 +216,9 @@ fun chatMessage(
             )
         },
         mentionsMe = row.mentionsMe,
-        replyTo = row.replyTo?.let { QuoteItem(it.authorName, it.text, it.deleted, authorId = it.author.id, mark = it.authorMark) },
+        replyTo = row.replyTo?.let {
+            QuoteItem(it.authorName, it.text, it.deleted, authorId = it.author.id, mark = it.authorMark, messageId = it.messageId.takeUnless { _ -> it.deleted })
+        },
         replyCount = row.replyCount.toInt(),
         attachments = row.attachments.map { attachmentModel(it, rules) },
         uploads = row.uploads.map { upload ->
@@ -230,6 +238,9 @@ fun chatMessage(
         linkCards = if (row.removed) emptyList() else row.linkPreviews.map(::linkCardModel),
         gif = row.gif?.url?.takeIf { !row.removed },
         authorAvatarFileId = row.author.avatarFileId.takeIf { row.webhook == null },
+        webhook = row.webhook != null,
+        lastReplyAtMs = row.lastReplyAtMs,
+        removedBy = if (row.removed) rules.removedLine(row.removedBy?.let(::nameOf), row.removedReason) else null,
     )
 }
 
@@ -409,6 +420,9 @@ class ConversationStore(
     private val retrying = HashSet<String>()
     /** The message the list should show and scroll to (a mention's, a thread reply's), by id. */
     private var wanted: String? = null
+    /** The message just shown by a jump, tinted until [highlightJob] ends. Under [lock]. */
+    private var highlighted: String? = null
+    private var highlightJob: Job? = null
     /** A thread's Follow/Unfollow is on its way to the server. */
     private var followingBusy = false
     /** Reactions whose toggle is on its way ("messageId|key"): drawn busy, taps ignored. */
@@ -622,8 +636,23 @@ class ConversationStore(
 
     /** The list scrolled to [wanted]: it need not be scrolled to again. */
     fun clearFocus() = synchronized(lock) {
+        // Tinted from when it is on screen, however long it took to load.
+        wanted?.let(::highlight)
         wanted = null
         publish()
+    }
+
+    /** Under [lock]. */
+    private fun highlight(messageId: String) {
+        highlighted = messageId
+        highlightJob?.cancel()
+        highlightJob = scope.launch {
+            delay(HIGHLIGHT_MS)
+            synchronized(lock) {
+                highlighted = null
+                publish()
+            }
+        }
     }
 
     /** Reads the window around [messageId] (the mention jump, the parent a thread needs). */
@@ -765,6 +794,8 @@ class ConversationStore(
         away = false
         olderFailed = null
         wanted = null
+        highlightJob?.cancel()
+        highlighted = null
         displayed = false
         covered = false
         left = true
@@ -1108,6 +1139,7 @@ class ConversationStore(
             actionProblem = actionProblem,
             thread = readThread(),
             focusKey = wanted?.let { id -> rows.firstOrNull { it.id == id }?.seq },
+            highlightedId = highlighted,
             unread = readUnread(),
             landing = landing,
             landingAt = landingAt,
