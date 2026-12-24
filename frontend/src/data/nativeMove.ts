@@ -51,6 +51,8 @@ export interface NativeMove {
   package: NativePackage;
   /** The native app has signed in: the notice now says this one can go. */
   moved: boolean;
+  /** Windows: this app's uninstaller. */
+  uninstaller?: string;
 }
 
 /** What there is to tell this install about the native app, or null. */
@@ -69,7 +71,7 @@ export function useNativeMove(): NativeMove | null {
   if (!api || !status?.package) return null;
   // Someone already using it needs no server check.
   if (!status.moved && settings?.appBrowserLogin !== true) return null;
-  return { package: status.package, moved: status.moved };
+  return { package: status.package, moved: status.moved, uninstaller: status.uninstaller };
 }
 
 /** Opens the dialog, after handing the native app the newest server address and settings. */

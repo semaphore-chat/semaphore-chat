@@ -62,6 +62,8 @@ export interface NativeMoveStatus {
   package: NativePackage | null;
   /** The native app has signed in lately. */
   moved: boolean;
+  /** Windows: the full path of this app's uninstaller. */
+  uninstaller?: string;
 }
 
 export type SystemResumeEvent = 'resume' | 'unlock-screen';

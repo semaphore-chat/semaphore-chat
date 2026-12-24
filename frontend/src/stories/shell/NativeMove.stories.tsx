@@ -15,6 +15,8 @@ import type { NativePackage } from '../../types/electron-api';
 import { KitFrameStage } from '../fixtures/kitStory';
 
 const noop = () => undefined;
+const WINDOWS_UNINSTALLER =
+  'C:\\Users\\alexandra\\AppData\\Local\\Programs\\Semaphore Chat\\Uninstall Semaphore Chat.exe';
 
 const offer: NativeMoveNotice = {
   moved: false,
@@ -42,7 +44,14 @@ function Banner({ mode, notice }: { mode: ModeName; notice: NativeMoveNotice }):
 function Dialog({ mode, pkg, done = false }: { mode: ModeName; pkg: NativePackage; done?: boolean }): JSX.Element {
   return (
     <KitProvider base="#8E75FF" mode={mode} intensity="minimal">
-      <NativeMoveDialog package={pkg} moved={done} open onClose={noop} onDownload={noop} />
+      <NativeMoveDialog
+        package={pkg}
+        moved={done}
+        uninstaller={pkg === 'windows' ? WINDOWS_UNINSTALLER : undefined}
+        open
+        onClose={noop}
+        onDownload={noop}
+      />
     </KitProvider>
   );
 }
@@ -74,6 +83,10 @@ export const DialogRpm = () => <Dialog mode="dark" pkg="rpm" />;
 DialogRpm.meta = { viewports: ['tablet', 'desktop'] };
 export const DialogWindows = () => <Dialog mode="dark" pkg="windows" />;
 DialogWindows.meta = { viewports: ['tablet', 'desktop'] };
+export const DialogWindowsLight = () => <Dialog mode="light" pkg="windows" />;
+DialogWindowsLight.meta = { viewports: ['tablet', 'desktop'] };
+export const DialogMovedWindows = () => <Dialog mode="dark" pkg="windows" done />;
+DialogMovedWindows.meta = { viewports: ['tablet', 'desktop'] };
 export const DialogMoved = () => <Dialog mode="dark" pkg="appimage" done />;
 DialogMoved.meta = { viewports: ['tablet', 'desktop'] };
 export const DialogMovedLight = () => <Dialog mode="light" pkg="deb" done />;

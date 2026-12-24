@@ -8,8 +8,11 @@
  */
 import * as path from 'path';
 
-/** Where the notice is on. Windows waits until the installer has been tried on a real PC. */
-export const NATIVE_MOVE_PLATFORMS = { linux: true, windows: false };
+/** Where the notice is on. */
+export const NATIVE_MOVE_PLATFORMS = { linux: true, windows: true };
+
+/** What electron-builder's NSIS installer writes beside the app, named after productName. */
+const WINDOWS_UNINSTALLER = 'Uninstall Semaphore Chat.exe';
 
 export type NativePackage = 'appimage' | 'deb' | 'rpm' | 'windows';
 
@@ -82,6 +85,11 @@ export interface NativeMoveStatus {
   package: NativePackage | null;
   /** The native app signed in within MOVED_WINDOW_MS. */
   moved: boolean;
+  /**
+   * Windows: this app's own uninstaller. Both apps are listed as "Semaphore Chat" in Settings > Apps,
+   * so the steps name the file.
+   */
+  uninstaller?: string;
 }
 
 export function nativeMoveStatus(
@@ -94,7 +102,10 @@ export function nativeMoveStatus(
   const file = nativeLastServerFile(machine);
   const changed = file ? machine.mtimeMs(file) : null;
   // The file alone means nothing: the native uninstaller leaves it behind.
-  return { package: pkg, moved: changed !== null && now - changed <= MOVED_WINDOW_MS };
+  const status = { package: pkg, moved: changed !== null && now - changed <= MOVED_WINDOW_MS };
+  if (pkg !== 'windows') return status;
+  // `resources` sits in the install folder.
+  return { ...status, uninstaller: path.join(path.dirname(machine.resourcesPath), WINDOWS_UNINSTALLER) };
 }
 
 /** The native app's desktop entry (APP_ID in native/crates/semaphore-platform-desktop/src/links.rs). */
