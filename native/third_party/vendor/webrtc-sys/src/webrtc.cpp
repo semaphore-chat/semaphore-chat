@@ -103,6 +103,8 @@ webrtc::Thread* RtcRuntime::signaling_thread() const {
 
 std::shared_ptr<MediaStreamTrack> RtcRuntime::get_or_create_media_stream_track(
     webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> rtc_track) {
+  // Semaphore patch: a call's audio and screen capture stop in a fixed order when it ends.
+  std::vector<std::shared_ptr<MediaStreamTrack>> held;
   webrtc::MutexLock lock(&mutex_);
   for (std::weak_ptr<MediaStreamTrack> weak_existing_track :
        media_stream_tracks_) {
@@ -111,6 +113,7 @@ std::shared_ptr<MediaStreamTrack> RtcRuntime::get_or_create_media_stream_track(
       if (existing_track->rtc_track() == rtc_track) {
         return existing_track;
       }
+      held.push_back(std::move(existing_track));
     }
   }
 
