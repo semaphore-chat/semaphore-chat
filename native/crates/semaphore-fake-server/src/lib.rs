@@ -260,6 +260,8 @@ pub(crate) struct Inner {
     /// D8's Web Push subscriptions, and the messages a test has built for one.
     pub push: Mutex<push::Push>,
     pub faults: Mutex<Faults>,
+    /// The latest control calls' answers, for one that is sent again.
+    pub control_ids: http::ControlIds,
     next_sid: std::sync::atomic::AtomicU64,
     next_message: std::sync::atomic::AtomicU64,
     next_receipt: std::sync::atomic::AtomicU64,
@@ -302,7 +304,8 @@ impl Drop for Counted<'_> {
 impl Inner {
     /// Puts everything a client or a control can change back as the server started (the `reset`
     /// control), so one test's changes don't reach the next on a shared server. Live connections
-    /// stay, and so do the id counters: an id is never given out twice.
+    /// stay, so do the id counters (an id is never given out twice), and so do the controls' answers
+    /// (a repeat that comes after the reset must not run).
     pub(crate) fn reset(&self) {
         // Every field is named, so a new one has to be put on one side or the other.
         let Inner {
@@ -329,6 +332,7 @@ impl Inner {
             refused_bytes,
             refused_ended,
             // Kept.
+            control_ids: _,
             base_url: _,
             livekit: _,
             sockets: _,
@@ -748,6 +752,7 @@ impl FakeServer {
             gifs: Mutex::new(Default::default()),
             push: Mutex::new(push::Push::new()),
             faults: Mutex::new(Faults::default()),
+            control_ids: Default::default(),
             next_sid: std::sync::atomic::AtomicU64::new(0),
             next_message: std::sync::atomic::AtomicU64::new(0),
             next_receipt: std::sync::atomic::AtomicU64::new(0),

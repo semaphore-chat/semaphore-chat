@@ -12,6 +12,7 @@ mod admin_storage;
 mod admin_users;
 mod communities;
 mod community_admin;
+mod control_ids;
 mod dms;
 mod files;
 mod gifs;
@@ -49,6 +50,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
+pub(crate) use control_ids::ControlIds;
 pub(crate) use soundboard::{seed_files as seed_sound_files, sound_ids};
 
 pub(crate) fn router(inner: Arc<Inner>) -> Router {
@@ -343,8 +345,20 @@ fn failure_response(failure: &SendFailure) -> Response {
 async fn control(
     State(inner): State<Arc<Inner>>,
     Path(name): Path<String>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let run = run_control(inner.clone(), name.clone(), body);
+    match headers
+        .get(control_ids::CONTROL_ID)
+        .and_then(|id| id.to_str().ok())
+    {
+        Some(id) => inner.control_ids.once(id, &name, run).await,
+        None => run.await,
+    }
+}
+
+async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
     let request: Value = if body.is_empty() {
         Value::Null
     } else {
