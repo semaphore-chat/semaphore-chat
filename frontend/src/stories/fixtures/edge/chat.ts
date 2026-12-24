@@ -28,7 +28,7 @@ import { useEffect, useRef } from 'react';
 import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
 import { createMessage, createSpan, createChannel, createReaction, createDmGroupMember } from '../../../__tests__/test-utils/factories';
-import { EMPTY_MESSAGE_FIELDS, type Message, type Span, type FileMetadata, } from '../../../types/message.type';
+import { EMPTY_MESSAGE_FIELDS, type Message, type Span, type FileMetadata, type LinkPreview } from '../../../types/message.type';
 import { SpanType } from '../../../types/message.type';
 import type { Channel } from '../../../types/channel.type';
 import type { DirectMessageGroup } from '../../../types/direct-message.type';
@@ -282,8 +282,17 @@ export const editedChannel = addChannel('edited', 'edited-and-replies', (ctx) =>
   ];
 });
 
+// Consecutive-author runs vs alternating
+addChannel('runs', 'author-runs', (ctx) => [
+  ...['ok so', 'I have', 'a few', 'thoughts', 'coming in', 'one line at a time'].map((t, i) => makeMsg(ctx, ava.id, 60 - i, text(t))),
+  ...['ping', 'pong', 'ping', 'pong', 'ping', 'pong'].map((t, i) => makeMsg(ctx, i % 2 ? bo.id : cy.id, 40 - i, text(t))),
+]);
+
 // Optimistic send states — list is normal; the pending/failed rows are injected into the cache by the story.
 export const sendStatesChannel = addChannel('send', 'send-states', (ctx) => filler(ctx, 30, [ava, me, bo, me]));
+
+// Slow mode (backend enforces slowmodeSeconds; frontend has no UI for it)
+addChannel('slow', 'slow-mode', (ctx) => filler(ctx, 20), { slowmodeSeconds: 60 });
 
 // Attachments
 export const mediaChannel = addChannel('media', 'media', (ctx) => [
@@ -291,6 +300,40 @@ export const mediaChannel = addChannel('media', 'media', (ctx) => [
   makeMsg(ctx, ava.id, 50, text('very tall screenshot of the log'), { attachments: [file(sizedImageId('tall', 400, 2400), 'tall-log.png', 'image/png', 'IMAGE', 1_840_000)] }),
   makeMsg(ctx, bo.id, 45, text('panorama from the offsite'), { attachments: [file(sizedImageId('wide', 3200, 300), 'panorama.jpg', 'image/jpeg', 'IMAGE', 4_200_000)] }),
   makeMsg(ctx, cy.id, 40, text(''), { attachments: [file(sizedImageId('tiny', 16, 16), 'favicon.png', 'image/png', 'IMAGE', 900)] }),
+]);
+
+/** One image backed by a server thumbnail, one without, and one below the bound. */
+addChannel('thumbs', 'image-thumbnails', (ctx) => [
+  ...filler(ctx, 90),
+  makeMsg(ctx, ava.id, 50, text('dashboard, served from its thumbnail'), {
+    attachments: [file(sizedImageId('thumb-land', 1600, 900), 'dashboard.jpg', 'image/jpeg', 'IMAGE', 2_400_000, true)],
+  }),
+  makeMsg(ctx, bo.id, 45, text('no thumbnail: the client loads the original'), {
+    attachments: [file(sizedImageId('thumb-none', 400, 2400), 'tall-screenshot.png', 'image/png', 'IMAGE', 1_800_000)],
+  }),
+  makeMsg(ctx, cy.id, 40, text('below the 480 px bound, so there is no thumbnail'), {
+    attachments: [file(sizedImageId('thumb-tiny', 16, 16), 'favicon.png', 'image/png', 'IMAGE', 900)],
+  }),
+]);
+
+addChannel('multi', 'multi-image', (ctx) => [
+  ...filler(ctx, 90),
+  makeMsg(ctx, di.id, 50, text('photo dump from the weekend'), {
+    attachments: [
+      file(sizedImageId('m1', 1200, 800), 'IMG_0001.jpg', 'image/jpeg', 'IMAGE', 2_100_000),
+      file(sizedImageId('m2', 800, 1200), 'IMG_0002.jpg', 'image/jpeg', 'IMAGE', 2_300_000),
+      file(sizedImageId('m3', 1000, 1000), 'IMG_0003.jpg', 'image/jpeg', 'IMAGE', 1_900_000),
+      file(sizedImageId('m4', 1600, 600), 'IMG_0004.jpg', 'image/jpeg', 'IMAGE', 2_600_000),
+      file(sizedImageId('m5', 600, 1600), 'IMG_0005.jpg', 'image/jpeg', 'IMAGE', 2_200_000),
+    ],
+  }),
+  makeMsg(ctx, ed.id, 45, text('mixed bag'), {
+    attachments: [
+      file(sizedImageId('mix', 1200, 800), 'diagram.png', 'image/png', 'IMAGE', 340_000),
+      file('edge-chat-file-mixed-pdf', 'Q3 Delivery Reliability Review — FINAL (v7, really final).pdf', 'application/pdf', 'DOCUMENT', 3_400_000),
+      file('edge-chat-file-mixed-video', 'screen-recording.mp4', 'video/mp4', 'VIDEO', 18_000_000, true),
+    ],
+  }),
 ]);
 
 export const filesChannel = addChannel('files', 'files', (ctx) => [
@@ -302,6 +345,24 @@ export const filesChannel = addChannel('files', 'files', (ctx) => [
 ]);
 
 export const GIF_URL = 'https://media.giphy.com/media/edgeChatDemo/giphy.gif';
+addChannel('gifs', 'gifs-and-previews', (ctx) => [
+  ...filler(ctx, 90),
+  makeMsg(ctx, ava.id, 50, text(GIF_URL)),
+  makeMsg(ctx, bo.id, 48, text(''), { attachments: [file(sizedImageId('gif', 480, 270), 'reaction.gif', 'image/gif', 'IMAGE', 2_800_000)] }),
+  makeMsg(ctx, cy.id, 46, text('great write-up on queue semantics https://blog.example.com/posts/at-least-once-delivery'), {
+    linkPreviews: [{
+      url: 'https://blog.example.com/posts/at-least-once-delivery',
+      title: 'At-least-once delivery, idempotency keys, and the lies we tell ourselves about exactly-once semantics in distributed queues',
+      description: 'A long, opinionated tour through acknowledgement ordering, visibility timeouts, dead-letter queues and why "exactly once" is usually "at least once plus deduplication". '.repeat(2),
+      imageUrl: 'https://images.example.com/og/at-least-once.png',
+      siteName: 'The Example Engineering Blog',
+      faviconUrl: 'https://images.example.com/favicon.png',
+    } satisfies LinkPreview],
+  }),
+  makeMsg(ctx, di.id, 44, text('https://docs.example.com/runbooks/replay'), {
+    linkPreviews: [{ url: 'https://docs.example.com/runbooks/replay', title: 'Runbook: replaying the dead-letter queue', siteName: 'docs.example.com' }],
+  }),
+]);
 
 // Threads: 0 / 1 / 200 replies, watched vs not
 function reply(parent: Message, authorId: string, minutesAgo: number, spans: Span[], i: number): Message {
@@ -322,6 +383,40 @@ function withReplies(parent: Message, replies: Message[], watched: boolean): Mes
   threadWatched[parent.id] = watched;
   return { ...parent, replyCount: replies.length, lastReplyAt: replies.length ? replies[replies.length - 1].sentAt : null };
 }
+
+const THREAD_IDS = {
+  none: 'edge-chat-thread-none',
+  one: 'edge-chat-thread-one',
+  many: 'edge-chat-thread-200',
+  long: 'edge-chat-thread-long',
+};
+
+addChannel('threads', 'threads', (ctx) => {
+  const none = makeMsg(ctx, ava.id, 300, text('no replies on this one'), { id: THREAD_IDS.none });
+  const one = makeMsg(ctx, bo.id, 290, text('one reply here'), { id: THREAD_IDS.one });
+  const many = makeMsg(ctx, cy.id, 280, text('incident thread — keep all updates in here please'), { id: THREAD_IDS.many });
+  const long = makeMsg(ctx, di.id, 270, text('design review: queue consumer v2 (long replies)'), { id: THREAD_IDS.long });
+  const pool = [me, ...users];
+  return [
+    none,
+    withReplies(one, [reply(one, me.id, 285, text('👍 on it'), 1)], false),
+    withReplies(
+      many,
+      Array.from({ length: 200 }, (_, i) =>
+        reply(many, pool[i % 25].id, 279 - i, text(i % 7 === 0 ? `update ${i + 1}: still investigating, retry depth ${1000 + i * 13}` : `update ${i + 1}`), i + 1),
+      ),
+      true,
+    ),
+    withReplies(
+      long,
+      Array.from({ length: 8 }, (_, i) =>
+        reply(long, pool[(i * 3) % 20].id, 260 - i * 3, i % 2 ? text(LOREM) : composed(`@${users[i].username} ${LOREM.slice(0, 300)}\n\`\`\`\nconst consumer = createConsumer({ ackMode: 'after-commit', maxInFlight: ${i * 8 + 16}, visibilityTimeoutMs: 120000, deadLetterAfter: 5 });\n\`\`\``), i + 1),
+      ),
+      false,
+    ),
+    makeMsg(ctx, ed.id, 100, text('(thread badges above: 0 / 1 / 200 / 8 long replies)')),
+  ];
+});
 
 // Long history for jump-far-back
 export const HISTORY_COUNT = 400;
