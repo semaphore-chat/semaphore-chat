@@ -95,14 +95,19 @@ jobs:
       - name: Windows installer compiles and unpacks
         run: native/scripts/test-package-windows.sh
       # Same pinned image and the same script as local runs. The lint part has its own job;
-      # main-only (the release build and its checks) is skipped on pull requests.
+      # main-only (the release build and its checks) is skipped on pull requests, except those that
+      # change a dependency or a vendored crate: that is what breaks it.
       - name: Verify
         env:
           EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
           RESULT_SCHEMA_HOST: ${{ github.workspace }}/scripts/native-baseline/result.schema.json
         run: |
           parts=(--part build)
-          if [ "$EVENT" != "pull_request" ]; then parts+=(--part main-only); fi
+          if [ "$EVENT" != "pull_request" ] ||
+            ! git diff --quiet "origin/$BASE_REF"...HEAD -- native/Cargo.lock native/third_party; then
+            parts+=(--part main-only)
+          fi
           native/scripts/verify.sh "${parts[@]}"
       # The backup-codec tests need a LiveKit server, so Verify's workspace run skips them. This
       # starts one (lk-stack.sh) and runs them with the pinned OpenH264; the test binary is the one
