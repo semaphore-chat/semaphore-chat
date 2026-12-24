@@ -598,22 +598,21 @@ private fun ConversationChat(
     // The system's pickers: no storage permission, a content URI per file, copied in at once.
     val picked: (List<Uri>) -> Unit = { uris ->
         if (uris.isNotEmpty()) {
-            // The limit current at this pick, not when the screen opened: a cold start from a
-            // notification opens the conversation before the server probe answers. The composer
-            // asks each URI about itself and copies it, so a rotation doesn't stop that.
+            // The composer asks each URI about itself and copies it, so a rotation doesn't stop
+            // that, and reads the server's limit then: after a cold start the conversation opens
+            // before the server has said it.
             val owner = { authority: String ->
                 runCatching { context.packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
             }
             val sources = pickSources(uris, context.packageName, owner, contentSource(context.contentResolver))
-            composer.prepare(sources, outgoingDir(context), uploadLimitNow(session.host.core()))
+            composer.prepare(sources, outgoingDir(context))
         }
     }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
     // Take a photo or record a video with the camera app (#1178): into the tray like a pick.
     val camera = rememberCamera(composer.conversation.toString(), readLimit = { captureLimit(session.host.core()) }) { captured ->
-        val serverLimit = uploadLimitNow(session.host.core())
-        composer.attach(listOf(captured.picked(outgoingDir(context))), serverLimit)
+        composer.attach(listOf(captured.picked(outgoingDir(context))))
     }
     // The image and video viewer over a message's media, and its Save and Share.
     // Kept across a rotation: the viewer stays open, and a save picker's answer still has its item.

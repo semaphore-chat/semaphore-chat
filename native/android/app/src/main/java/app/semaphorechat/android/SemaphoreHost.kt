@@ -164,6 +164,34 @@ object SemaphoreHost {
     /** Started already, or null. */
     fun current(): Session? = session
 
+    /** Marks this process's saved place: an activity recreated within it has its screens already. */
+    private var processMark = java.util.UUID.randomUUID().toString()
+
+    /** The place a killed process's activity saved, before the core had started. */
+    private var pendingPlace: String? = null
+
+    /** The activity is saving its state: where the app is ([AppModel.savedPlace]), or null. */
+    fun savedPlace(): String? {
+        val place = session?.model?.savedPlace() ?: synchronized(lifecycle) { pendingPlace } ?: return null
+        return "$processMark\n$place"
+    }
+
+    /** An activity was created with [saved]: from a killed process, its screens come back. */
+    fun restorePlace(saved: String?) {
+        val (mark, place) = saved?.split('\n', limit = 2)?.takeIf { it.size == 2 } ?: return
+        if (mark == processMark) return
+        val started = synchronized(lifecycle) {
+            if (session == null) pendingPlace = place
+            session
+        } ?: return
+        started.model.restorePlace(place)
+    }
+
+    /** As if the process had been killed: what was saved before counts as another's. For the device test. */
+    fun newProcessForTest() {
+        processMark = java.util.UUID.randomUUID().toString()
+    }
+
     /** A notification tapped before the core had started: opened once it has. */
     private var pendingTap: NotificationTap? = null
 
@@ -409,8 +437,7 @@ object SemaphoreHost {
 
     private suspend fun create(app: Context): Session {
         NativeLib.init(app)
-        // Before any screen: an earlier process's share copies and camera captures are swept (a
-        // capture's conversation is gone with that process, so its result is dropped, not misplaced).
+        // Before any screen: an earlier process's share copies are swept, and its old camera captures.
         ShareStore.get(app)
         // noBackupFilesDir: neither the remembered server nor the sealed secrets go into backups.
         val base = app.noBackupFilesDir
@@ -572,7 +599,9 @@ object SemaphoreHost {
             networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
             onSignedIn = { server ->
                 // First: another account's notifications go before this one's are posted.
-                (core.session() as? uniffi.semaphore.SessionState.SignedIn)?.let { notifications.signedIn(server, it.me.id) }
+                val another = (core.session() as? uniffi.semaphore.SessionState.SignedIn)?.let { notifications.signedIn(server, it.me.id) }
+                // A photo the other account was taking when its process ended.
+                if (another == true) ShareCopier.sweep(captureDir(app))
                 PushController.refresh(app)
             },
             onSignedOut = {
@@ -587,6 +616,8 @@ object SemaphoreHost {
                 endPush = { PushController.sessionEnded(app) },
                 withdrawRing = { IncomingCallNotification.withdraw(app, it) },
                 notifications,
+                // A killed process's camera capture was that session's.
+                dropCaptures = { ShareCopier.sweep(captureDir(app)) },
             ),
             voice = voice,
             voiceSettings = voiceSettings,
@@ -606,6 +637,7 @@ object SemaphoreHost {
         var friends: FriendsTap? = null
         var call: CallTap? = null
         var appLink: String? = null
+        var place: String? = null
         var browserSignInExpired = false
         var idle = false
         val suspend = synchronized(lifecycle) {
@@ -620,6 +652,8 @@ object SemaphoreHost {
             pendingAppLink = null
             call = pendingCall
             pendingCall = null
+            place = pendingPlace
+            pendingPlace = null
             val suspended = state.started() == HostLifecycle.Action.Suspend
             idle = state.idle
             suspended
@@ -628,6 +662,8 @@ object SemaphoreHost {
             suspend -> core.suspend()
             idle -> idleSender.sync { core.setIdle(it) }
         }
+        // Before the taps: they open over it.
+        model.restorePlace(place)
         tapped?.let { model.openLink(it.link, it.parentMessageId) }
         friends?.let(model::openFriendRequests)
         call?.let(model::callTapped)

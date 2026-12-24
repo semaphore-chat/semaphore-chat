@@ -216,7 +216,7 @@ class ChatFlowJvmTest {
             composer.attach(List(11) { MemoryFile("f$it", ByteArray(1)).picked })
             assertTrue(composer.state.value.files.isEmpty())
             assertEquals("Maximum 10 files per message", composer.state.value.fileProblem)
-            composer.attach(listOf(PickedFile("huge.iso", ComposerCaps.MAX_FILE_BYTES + 1, "application/octet-stream") { ByteArray(0) }))
+            composer.attach(listOf(PickedFile("huge.iso", ComposerCaps.MAX_FILE_BYTES + 1, "application/octet-stream") { ByteArray(0) }), ComposerCaps.MAX_FILE_BYTES)
             assertEquals("File \"huge.iso\" exceeds the 10 MB size limit", composer.state.value.fileProblem)
             assertTrue(composer.state.value.files.isEmpty())
 

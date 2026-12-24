@@ -42,6 +42,8 @@ class ErrorTextTest {
         val tls = startUnreachableText(StartState.Unreachable(server, "CLIENT_TLS", "x"))
         assertEquals("The connection isn't secure", tls.first)
         assertTrue(!tls.second.contains("Check your connection"))
+        val storage = startUnreachableText(StartState.Unreachable(server, StartState.STORE_UNREADABLE, ""))
+        assertTrue(storage.second.contains("doesn't sign you out"))
         val failed = startUnreachableText(StartState.Unreachable(server, "UNKNOWN", SERVER_ERROR_FALLBACK))
         assertEquals("chat.lumen.studio had a problem" to SERVER_ERROR_FALLBACK, failed)
     }

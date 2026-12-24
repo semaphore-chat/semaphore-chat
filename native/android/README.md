@@ -128,7 +128,7 @@ stacks, and the core's requests go through rustls and reqwest in Rust.
 - `KeystoreSecretStore` keeps secrets as AES-256-GCM files under `noBackupFilesDir`, sealed with
   a non-exportable Android Keystore key; `save` is durable when it returns (temp file, fsync,
   rename, fsync of the directory), because a rotated refresh token lost to a crash ends the
-  session. A Keystore key that stops working is replaced (its secrets are lost: one new sign-in).
+  session. A temporary Android Keystore error no longer signs you out.
   It needs a device, so the JVM test uses an in-memory store and `DeviceCoreTest` takes
   the Keystore store through its paces: round trip, a new instance over the same directory,
   delete, and a file renamed to another key must not decrypt.

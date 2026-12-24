@@ -204,17 +204,18 @@ class ShareStore(
         internal fun forgetForTest() = store.clear()
 
         /**
-         * The process's store, its cache folders wiped the first time: what's there is an older
-         * process's, a share's copies and a capture whose result can't come back to its
-         * conversation (the screens it was taken from are gone), and the composers' copies. No
-         * composer of this process exists before the first call ([SemaphoreHost] makes it).
+         * The process's store. The first time, an older process's share copies and composers'
+         * copies are wiped, and its camera captures over a day old. No composer of this process
+         * exists before the first call ([SemaphoreHost] makes it).
          */
         fun get(context: Context): ShareStore = store.get {
             val app = context.applicationContext
             val dir = File(app.cacheDir, "share")
             val captures = captureDir(app)
             ShareCopier.sweep(dir)
-            ShareCopier.sweep(captures)
+            // A killed process's camera capture may still be on its way to its conversation
+            // (SavedPlace brings the screen back): only old ones go. A session's end takes all.
+            ShareCopier.sweepOlderThan(captures, CAPTURE_MAX_AGE_MS)
             val outgoing = outgoingDir(app)
             ShareCopier.sweep(outgoing)
             ShareStore(

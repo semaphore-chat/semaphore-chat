@@ -27,4 +27,18 @@ class OutgoingSweepRobolectricTest {
         ShareStore.get(context)
         assertTrue(held.exists())
     }
+
+    /** A process Android killed while the camera app was open: the new one still has the photo. */
+    @Test
+    fun aFreshCaptureSurvivesTheNextProcessAndAnOldOneDoesNot() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val dir = captureDir(context).apply { mkdirs() }
+        val fresh = File(dir, "fresh.jpg").apply { writeText("photo") }
+        val old = File(dir, "old.jpg").apply { writeText("photo") }
+        old.setLastModified(System.currentTimeMillis() - CAPTURE_MAX_AGE_MS - 60_000)
+        ShareStore.forgetForTest()
+        ShareStore.get(context)
+        assertTrue(fresh.exists())
+        assertFalse(old.exists())
+    }
 }

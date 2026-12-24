@@ -166,6 +166,20 @@ class AuthScreensTest {
         assertEquals(1, other)
     }
 
+    @Test
+    fun aStartThatCantReadTheStoreOffersToSignInAgain() {
+        var other = 0
+        var state by mutableStateOf(StartState.Unreachable(server.url, StartState.STORE_UNREADABLE, ""))
+        show { StartScreen(state, onRetry = {}, onOtherServer = { other++ }) }
+        rule.onNodeWithText(StartText.OTHER_SERVER).assertDoesNotExist()
+        rule.onNodeWithText(StartText.SIGN_IN_AGAIN).performClick()
+        assertEquals(1, other)
+        state = StartState.Unreachable(server.url, "CLIENT_UNREACHABLE", "")
+        rule.waitForIdle()
+        rule.onNodeWithText(StartText.OTHER_SERVER).assertExists()
+        rule.onNodeWithText(StartText.SIGN_IN_AGAIN).assertDoesNotExist()
+    }
+
     private fun holds(label: String, type: ContentType) =
         rule.onNodeWithContentDescription(label).assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentType, type))
 

@@ -103,13 +103,15 @@ class SessionNotifications(private val notifier: Notifier, private val owners: N
     /**
      * A session signed in on [server] as [userId]. Another account's notifications and shortcuts
      * (left by a session that never ended here: a start whose restore was unreachable, then a
-     * sign-in elsewhere) go before this one's post.
+     * sign-in elsewhere) go before this one's post. Whether there was such an account.
      */
-    fun signedIn(server: String, userId: String) {
+    fun signedIn(server: String, userId: String): Boolean {
         val owner = PushOwner(server, userId)
         val before = owners.owner
-        if (before != null && before != owner) notifier.clearAll()
+        val another = before != null && before != owner
+        if (another) notifier.clearAll()
         owners.owner = owner
+        return another
     }
 }
 
@@ -122,7 +124,9 @@ fun restoredSignedOut(
     endPush: () -> Unit,
     withdrawRing: (dmGroupId: String) -> Unit,
     notifications: SessionNotifications,
+    dropCaptures: () -> Unit = {},
 ): () -> Unit = {
+    dropCaptures()
     endPush()
     // Taken, so no later account is handed it.
     LastPushedRing.take()?.let { withdrawRing(it.dmGroupId) }

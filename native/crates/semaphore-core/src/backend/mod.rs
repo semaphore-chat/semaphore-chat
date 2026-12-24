@@ -152,7 +152,7 @@ pub enum SessionStorage {
     Unknown,
     /// The last read or write worked.
     Stored,
-    /// The last read or write failed: the session is lost at exit.
+    /// The last read or write failed. A write is tried again.
     Unavailable,
 }
 

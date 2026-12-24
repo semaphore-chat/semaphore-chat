@@ -1024,6 +1024,8 @@ async fn session_storage_is_what_the_backend_says() {
     assert_eq!(rig.core.session_storage(), SessionStorage::Unknown);
     *rig.backend.storage.lock().unwrap() = SessionStorage::Unavailable;
     assert_eq!(rig.core.session_storage(), SessionStorage::Unavailable);
+    let reread = rig.core.reread_session("https://chat.example".into()).await;
+    assert_eq!(reread.unwrap(), SessionStorage::Unavailable);
     *rig.backend.storage.lock().unwrap() = SessionStorage::Stored;
     assert_eq!(rig.core.session_storage(), SessionStorage::Stored);
 }
