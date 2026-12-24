@@ -1248,7 +1248,9 @@ describe('ModerationService', () => {
       service.getTimeoutStatus(communityId, userId, viewer, role);
 
     beforeEach(() => {
-      permissionsService.verifyActionsForUserAndResource.mockResolvedValue(true);
+      permissionsService.verifyActionsForUserAndResource.mockResolvedValue(
+        true,
+      );
     });
 
     it('says nothing about lifting to a member without TIMEOUT_USER', async () => {
