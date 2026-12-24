@@ -552,7 +552,7 @@ impl State {
                 view.edit_pending = editing.contains_key(&row.message.dto.id);
                 view
             });
-            if !ops.is_empty() {
+            if window.take_edge_change() || !ops.is_empty() {
                 changes.push(CoreEvent::MessagesChanged {
                     conversation: conversation.clone(),
                     ops,
@@ -806,6 +806,16 @@ impl Core {
                 })
                 .count()
         })
+    }
+
+    /// A row cap of its own for an open conversation. For tests.
+    #[doc(hidden)]
+    pub fn limit_rows(&self, conversation: &Conversation, cap: usize) {
+        self.write(|state, _| {
+            if let Some(window) = state.windows.get_mut(conversation) {
+                window.row_cap = Some(cap);
+            }
+        });
     }
 
     /// Until when the server asked for no catch-up of this conversation. For tests.

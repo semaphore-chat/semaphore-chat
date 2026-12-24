@@ -10,9 +10,12 @@ mod common;
 
 use common::*;
 use semaphore_core::backend::BackendError;
-use semaphore_core::model::{FileBody, Landing, ListOp, MessageDraft, OutgoingFile, SendState};
+use semaphore_core::model::{
+    FileBody, Landing, ListOp, MessageDraft, MessageRow, OutgoingFile, SendState,
+};
 use semaphore_core::platform::{Clock, CoreEvent};
 use semaphore_core::realtime::RealtimeError;
+use semaphore_core::store::MAX_ROWS;
 use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::types::MessageDto;
 use serde_json::{Value, json};
@@ -52,6 +55,10 @@ struct Server {
 
 /// A gap this long can always be joined up: a catch-up reads at least five pages of 25.
 const FEW: usize = 75;
+/// The messages of others a screen shows. Fewer missed than this move nobody.
+const SCREEN: usize = 25;
+/// The row cap of some runs, so that they get near it.
+const LOW_CAP: usize = 150;
 
 fn id(n: u32) -> String {
     format!("m-{n}")
@@ -167,8 +174,13 @@ struct Run {
     opening: Arc<AtomicUsize>,
     /// The user opened, jumped or closed, so the rows may be replaced for that.
     moved: bool,
+    /// The first message the latest gap could hide.
+    gap_from: u32,
     /// A gap opened in history, or while a jump was loading: only a reset recovers from it.
     reset_due: bool,
+    /// A message of mine settled while the reader was up in the history: they are on their way
+    /// to the newest, and what is there when they arrive counts as read.
+    posted_from_history: bool,
     /// Reads around a message that had failed by the last landing.
     around_failures: u64,
     /// The list ended at the newest when last looked at.
@@ -178,8 +190,18 @@ struct Run {
     /// or a reset, gets another seq.
     waiting: HashSet<i64>,
     typed_here: HashSet<i64>,
-    /// Every message that has been on screen.
+    /// Every message that has been on screen, not merely in the list.
     seen: HashSet<u32>,
+    /// Where a list that doesn't follow its newest row stands: the seq of its first row on screen.
+    top: i64,
+    /// What came over the socket.
+    live: HashSet<u32>,
+    /// What the client last said of which landing.
+    reported: Option<(u64, bool)>,
+    /// A visit that couldn't read around its first unread, or whose message last read is gone,
+    /// opened at the newest: core marks nothing, and the reader has to ask for the newest.
+    passed: bool,
+    cap: usize,
     marks: usize,
     /// The reader passed over what was unread up to here: by a jump, by writing from history,
     /// which takes them to the newest, or by a visit that had nowhere else to open.
@@ -224,6 +246,9 @@ impl Run {
         let events = rig.sync();
         let anchor_held = self.server.held.contains_key(&self.server.read);
         let mut reset = false;
+        let mut inserted = HashSet::new();
+        let mut kept = false;
+        let mut around_failed = false;
         for event in &events {
             match event {
                 CoreEvent::MessagesChanged { ops, .. } => {
@@ -237,22 +262,36 @@ impl Run {
                             ListOp::Replace { rows, .. } => &rows[..],
                             _ => &[],
                         };
-                        self.seen
-                            .extend(rows.iter().filter_map(|row| number(row.id.as_deref()?)));
+                        inserted.extend(rows.iter().filter_map(|row| number(row.id.as_deref()?)));
                     }
                 }
                 CoreEvent::Landed { id, at, .. } => {
                     self.landing = Some(*id);
-                    // With the message last read deleted, nothing says where the unread begin. On
-                    // a new visit, neither does one that can't be read just now: better the
-                    // newest than a blank screen.
+                    // A new visit opens at the newest when the message last read is deleted, as
+                    // nothing says where the unread begin, or can't be read just now: better the
+                    // newest than a blank screen. A reset ends there too, but marks nothing.
                     let failures = rig.backend.around_failures.load(Ordering::SeqCst);
                     let failed = failures > self.around_failures;
                     self.around_failures = failures;
-                    if *at == Landing::Newest
-                        && (!anchor_held || (failed && (self.moved || before.is_empty())))
-                    {
-                        self.skipped_to = self.server.next - 1;
+                    around_failed |= failed;
+                    let visit = self.moved || before.is_empty();
+                    if *at == Landing::Newest && visit && (!anchor_held || failed) {
+                        self.skipped_to = self.server.next.saturating_sub(1);
+                    }
+                    if *at == Landing::Newest && self.posted_from_history {
+                        self.skipped_to = self.server.next.saturating_sub(1);
+                    }
+                    if *at != Landing::Kept {
+                        self.posted_from_history = false;
+                        self.passed = *at == Landing::Newest && self.server.unread().count() > 0;
+                    }
+                    // Nor does anything say it when no loaded row before the first missed is left.
+                    let missed = self.server.unread().find(|n| !before.contains(n));
+                    let follows = |n: &u32| {
+                        self.server.held.contains_key(n) && missed.is_none_or(|first| *n < first)
+                    };
+                    if !anchor_held && !before.iter().any(follows) {
+                        self.skipped_to = self.server.next.saturating_sub(1);
                     }
                     self.log.push(format!(
                         "  landed {at:?} read={} unread={}",
@@ -260,10 +299,21 @@ impl Run {
                         self.server.unread().count()
                     ));
                     match at {
-                        Landing::Kept => {}
-                        at => self.at_newest = *at == Landing::Newest,
+                        Landing::Kept => kept = true,
+                        Landing::Newest => self.at_newest = true,
+                        Landing::Unread { after_seq } => {
+                            self.at_newest = false;
+                            self.top = *after_seq;
+                        }
+                        Landing::Message { message_id } => {
+                            self.at_newest = false;
+                            let row = rig
+                                .rows
+                                .iter()
+                                .find(|row| row.id.as_ref() == Some(message_id));
+                            self.top = row.map_or(self.top, |row| row.seq);
+                        }
                     }
-                    rig.core.set_at_newest(channel(), *id, self.at_newest);
                 }
                 _ => {}
             }
@@ -274,23 +324,30 @@ impl Run {
             && self.attached
             && let Some(oldest) = before.iter().filter(|n| !self.mine.contains(n)).min()
         {
-            // Not only past the newest: one that came live after the gap lies past the hole.
+            // Not only past the newest: one that came live after the gap lies past the hole, and
+            // may be all that was held.
             let missed = self
                 .server
                 .held
-                .range(oldest..)
-                .filter(|(n, _)| !before.contains(n))
+                .iter()
+                .filter(|(n, _)| (*n >= oldest || **n > self.server.read) && !before.contains(n))
                 .count();
             self.log.push(format!("  reset, {missed} missed"));
-            if missed <= FEW {
+            // With every row from before the gap deleted there is no list to stay at.
+            let survived = before
+                .iter()
+                .any(|n| self.server.held.contains_key(n) && *n < self.gap_from);
+            if missed <= FEW && survived {
                 self.broken.push("replaced after a short gap");
             } else if let Some(first) = self.server.unread().next()
                 && anchor_held
+                && !around_failed
                 && !rig.ids().contains(&id(first))
             {
                 self.broken.push("first unread not loaded");
             }
         }
+        self.paint(rig, &inserted, kept);
         self.read_marks(rig);
         let attached = rig.core.at_live_edge(channel());
         for row in &rig.rows {
@@ -316,11 +373,80 @@ impl Run {
             .filter_map(|id| number(id))
             .filter(|n| !self.mine.contains(n))
             .min();
-        self.floor = if reset {
+        // At the cap, the oldest rows make way for new ones (and a send that settles takes one
+        // row less).
+        self.floor = if reset || rig.rows.len() + 10 >= self.cap {
             oldest
         } else {
             [self.floor, oldest].into_iter().flatten().min()
         };
+    }
+
+    /// Draws the list where it stands: what is on screen now has been seen. Then the client says
+    /// whether the newest row is.
+    fn paint(&mut self, rig: &Rig, inserted: &HashSet<u32>, kept: bool) {
+        let attached = rig.core.at_live_edge(channel());
+        let others = |row: &&MessageRow| !row.mine && row.id.is_some();
+        let last = rig.rows.iter().rev().filter(others).take(SCREEN).last();
+        let last = last.map_or(i64::MIN, |row| row.seq);
+        // Too little below it to fill the screen: the list is at its end.
+        if self.top >= last && attached {
+            self.at_newest = true;
+        }
+        // Away from the newest the list stays where it is.
+        if self.at_newest {
+            self.top = last;
+        }
+        self.at_newest &= attached;
+        let screen = rig.rows.iter().filter(|row| row.seq >= self.top);
+        let shown = screen.filter(others).take(SCREEN + 1);
+        self.seen
+            .extend(shown.filter_map(|row| number(row.id.as_deref()?)));
+        // A short gap's messages go in above what came live since: they move nobody. Rows older
+        // than the gap, which come with them, weren't missed.
+        let missed =
+            |n: &&u32| **n > self.server.read && !self.mine.contains(n) && !self.live.contains(n);
+        let few = inserted.iter().filter(missed).count();
+        if self.at_newest && kept && few < SCREEN {
+            self.seen.extend(inserted);
+        }
+        self.report(rig);
+    }
+
+    fn report(&mut self, rig: &Rig) {
+        if let Some(landing) = self.landing
+            && !self.closed
+            && self.reported != Some((landing, self.at_newest))
+        {
+            self.reported = Some((landing, self.at_newest));
+            self.log.push(format!("  says {}", self.at_newest));
+            rig.core.set_at_newest(channel(), landing, self.at_newest);
+        }
+    }
+
+    /// The reader scrolls up to the first row, as a client asks for older ones only near it.
+    fn scroll_up(&mut self, rig: &Rig) {
+        if rig.rows.iter().filter(|row| !row.mine).count() <= SCREEN {
+            return;
+        }
+        let passed = rig.rows.iter().filter(|row| row.seq <= self.top);
+        self.seen
+            .extend(passed.filter_map(|row| number(row.id.as_deref()?)));
+        self.top = rig.rows[0].seq;
+        self.at_newest = false;
+        self.paint(rig, &HashSet::new(), false);
+    }
+
+    /// The reader scrolls down through what is loaded.
+    fn scroll_down(&mut self, rig: &Rig) {
+        let passed = rig.rows.iter().filter(|row| row.seq >= self.top);
+        self.seen
+            .extend(passed.filter_map(|row| number(row.id.as_deref()?)));
+        // Newer pages go in above my rows that were typed here.
+        let last = rig.rows.iter().rev().find(|row| !row.mine);
+        self.top = last.map_or(self.top, |row| row.seq);
+        self.at_newest = rig.core.at_live_edge(channel());
+        self.paint(rig, &HashSet::new(), false);
     }
 
     /// What was marked as read must have been on screen, unless the reader passed over it.
@@ -354,6 +480,7 @@ impl Run {
     /// The socket closes. What was on its way over it is lost.
     fn gap(&mut self, rig: &Rig) {
         self.echoes.clear();
+        self.gap_from = self.server.next;
         let sent = rig.realtime.sent_nonces();
         for send in &mut self.unsent {
             send.cut_off |= sent.contains(&send.nonce);
@@ -371,6 +498,7 @@ impl Run {
             .any(|row| row.id.is_none() && row.client_nonce.as_ref() == nonce);
         // A page to the newest on its way takes the waiting row with it, and then what came live
         // since: the row is where it was typed there too.
+        self.posted_from_history |= !rig.core.at_live_edge(channel());
         let coming = self.reset_due || self.opening.load(Ordering::SeqCst) > 0;
         if coming || (!on_screen && rig.core.at_live_edge(channel())) {
             self.typed_unseen.insert(n);
@@ -426,6 +554,10 @@ impl Run {
     /// Something the server broadcasts now, after what it sent before.
     fn broadcast(&mut self, rig: &Rig, name: &str, payload: Value) {
         self.flush_echoes(rig);
+        if name == "newMessage" {
+            self.live
+                .extend(payload["message"]["id"].as_str().and_then(number));
+        }
         rig.core.ingest(event(name, payload));
     }
 
@@ -506,12 +638,13 @@ impl Run {
     }
 
     fn fault(&mut self, rig: &Rig, rnd: &mut Rand) {
-        let (status, retry_after_ms) = match rnd.below(3) {
+        let (status, retry_after_ms) = match rnd.below(4) {
             0 => (503, None),
             1 => (429, Some(5_000)),
+            2 => (400, None),
             _ => (0, None),
         };
-        let around = rnd.below(3) == 0;
+        let around = rnd.below(2) == 0;
         let read = if around {
             &rig.backend.around_error
         } else {
@@ -521,7 +654,7 @@ impl Run {
             status,
             code: ErrorCode::Unknown("FAULT".into()),
             message: "fault".into(),
-            retryable: true,
+            retryable: status != 400,
             retry_after_ms,
         });
         self.faults += 1;
@@ -559,7 +692,7 @@ impl Run {
         // As the apps do: a new visit opens at the first unread.
         let visit = std::mem::take(&mut self.closed);
         if at.is_some() {
-            self.skipped_to = self.server.next - 1;
+            self.skipped_to = self.server.next.saturating_sub(1);
         }
         self.opening.fetch_add(1, Ordering::SeqCst);
         let core = rig.core.clone();
@@ -615,6 +748,7 @@ impl Run {
                             let many = match rnd.below(8) {
                                 0 => 40,
                                 1 => 150,
+                                2 => 15 + rnd.below(15) as usize,
                                 _ => 1,
                             };
                             for _ in 0..many {
@@ -631,6 +765,8 @@ impl Run {
                 self.log.push(what);
             }
             5 | 6 => {
+                self.sync(rig);
+                self.scroll_up(rig);
                 self.asked += 1;
                 let core = rig.core.clone();
                 self.tasks.push(tokio::spawn(async move {
@@ -708,7 +844,7 @@ impl Run {
                     let at = rnd.below(self.server.gone.len() as u64) as usize;
                     Some(self.server.gone[at])
                 } else {
-                    let at = rnd.below(self.server.held.len() as u64) as usize;
+                    let at = rnd.below(self.server.held.len().max(1) as u64) as usize;
                     self.server.held.keys().nth(at).copied()
                 };
                 if let Some(n) = n {
@@ -717,6 +853,9 @@ impl Run {
                 }
             }
             23 => {
+                // A client asks for them near the end of what is loaded.
+                self.sync(rig);
+                self.scroll_down(rig);
                 self.asked += 1;
                 let core = rig.core.clone();
                 self.tasks.push(tokio::spawn(async move {
@@ -749,13 +888,19 @@ impl Run {
                 self.moved = true;
                 self.log.push("close".into());
             }
-            28 => {
-                // The reader scrolls up from the newest, or back to it.
-                if let Some(landing) = self.landing {
-                    self.at_newest = !self.at_newest && rig.core.at_live_edge(channel());
-                    rig.core.set_at_newest(channel(), landing, self.at_newest);
-                    self.log.push(format!("at newest {}", self.at_newest));
+            27 | 28 => {
+                // The reader scrolls up from the newest, or back to it, in the list as core has
+                // sent it.
+                self.sync(rig);
+                if self.at_newest {
+                    let up = rnd.below(rig.rows.len().max(1) as u64) as usize;
+                    self.top = rig.rows.get(up).map_or(self.top, |row| row.seq);
+                    self.at_newest = false;
+                    self.paint(rig, &HashSet::new(), false);
+                } else {
+                    self.scroll_down(rig);
                 }
+                self.log.push(format!("at newest {}", self.at_newest));
             }
             _ => {
                 self.open(rig, None);
@@ -780,6 +925,39 @@ impl Run {
             "  rows {:?}",
             rig.ids().join(" ").replace("m-", "")
         ));
+    }
+
+    /// The reader scrolls back to what they had read, then down to the newest again.
+    async fn read_back(&mut self, rig: &mut Rig) {
+        for turn in 0..40 {
+            self.sync(rig);
+            // As far as something they had read before.
+            let reached = rig
+                .ids()
+                .iter()
+                .filter_map(|id| number(id))
+                .any(|n| n <= self.server.read && !self.mine.contains(&n))
+                || rig.core.at_history_start(channel());
+            if turn > 0 && reached {
+                break;
+            }
+            self.scroll_up(rig);
+            rig.core.load_older(channel()).await.unwrap();
+            rig.core.run_until_idle().await;
+        }
+        self.sync(rig);
+        self.scroll_up(rig);
+        for _ in 0..40 {
+            self.scroll_down(rig);
+            if rig.core.at_live_edge(channel()) {
+                break;
+            }
+            rig.core.load_newer(channel()).await.unwrap();
+            rig.core.run_until_idle().await;
+            self.sync(rig);
+        }
+        rig.core.run_until_idle().await;
+        self.sync(rig);
     }
 
     async fn finish(&mut self, rig: &mut Rig) -> Vec<&'static str> {
@@ -843,6 +1021,8 @@ impl Run {
             }
             rig.core.load_newer(channel()).await.unwrap();
             rig.core.run_until_idle().await;
+            self.sync(rig);
+            self.scroll_down(rig);
         }
         self.sync(rig);
         // Broadcasts still on their way come last, so that no reset hides how the pages left it.
@@ -850,8 +1030,23 @@ impl Run {
         rig.core.run_until_idle().await;
         self.sync(rig);
         // The reader goes down to the newest: it's marked as read.
-        if let Some(landing) = self.landing {
-            rig.core.set_at_newest(channel(), landing, true);
+        self.scroll_down(rig);
+        rig.core.run_until_idle().await;
+        self.sync(rig);
+        if self.passed {
+            self.read_back(rig).await;
+        }
+        // Only what no list can hold is left unread after that: more than the row limit, with
+        // nothing to say where it began.
+        if self.passed
+            && !self.server.held.contains_key(&self.server.read)
+            && self.server.unread().count() + SCREEN >= self.cap
+        {
+            self.moved = true;
+            self.skipped_to = self.server.next.saturating_sub(1);
+            rig.core.jump_to_present(channel()).await.unwrap();
+            rig.core.run_until_idle().await;
+            self.sync(rig);
             rig.core.run_until_idle().await;
             self.sync(rig);
         }
@@ -869,7 +1064,7 @@ impl Run {
             .rev()
             .find(|(name, _)| name == "markAsRead")
             .and_then(|(_, payload)| number(payload["lastReadMessageId"].as_str()?));
-        if newest != marked {
+        if newest.is_some() && newest != marked {
             wrong.push("newest not marked read");
         }
         self.check(rig);
@@ -932,11 +1127,15 @@ impl Run {
                 wrong.push("missing");
             }
             if let Some(floor) = self.floor
-                && self.server.held.range(floor..oldest).next().is_some()
+                && self
+                    .server
+                    .held
+                    .range(floor..oldest)
+                    .any(|(n, _)| !sorted.contains(n))
             {
                 wrong.push("history cut");
             }
-        } else if !self.server.held.is_empty() {
+        } else if self.server.held.keys().any(|n| !sorted.contains(n)) {
             wrong.push("blank");
         }
         let uploads = rig.backend.uploads.lock().unwrap().clone();
@@ -972,8 +1171,17 @@ impl Run {
 
 async fn run(seed: u64) -> (Vec<&'static str>, Vec<String>) {
     let mut rnd = Rand(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-    let mut run = Run::default();
-    for _ in 0..60 + rnd.below(60) {
+    let mut run = Run {
+        cap: if rnd.below(3) == 0 { LOW_CAP } else { MAX_ROWS },
+        ..Run::default()
+    };
+    // Some start with less than a page.
+    let first = match rnd.below(4) {
+        0 => 1 + rnd.below(4),
+        1 => 5 + rnd.below(55),
+        _ => 60 + rnd.below(60),
+    };
+    for _ in 0..first {
         let n = run.server.next;
         run.server.add("someone", format!("m {n}"));
     }
@@ -983,6 +1191,7 @@ async fn run(seed: u64) -> (Vec<&'static str>, Vec<String>) {
     let mut rig = rig.signed_in().await;
     rig.core.communities();
     rig.core.open_conversation(channel()).await.unwrap();
+    rig.core.limit_rows(&channel(), run.cap);
     rig.core.run_until_idle().await;
     run.sync(&mut rig);
     for step in 0..STEPS {

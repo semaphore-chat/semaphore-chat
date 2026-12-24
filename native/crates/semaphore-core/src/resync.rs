@@ -11,14 +11,15 @@ use crate::backend::BackendError;
 use crate::cache::{QueryKey, keys};
 use crate::client::{Core, Effect, State, window_key};
 use crate::commands::messages::{OpenFailure, open_failure};
-use crate::commands::reading::OPEN_COUNTS_WAIT_MS;
+use crate::commands::reading::{OPEN_AT_UNREAD_FROM, OPEN_COUNTS_WAIT_MS};
 use crate::commands::{AROUND_LIMIT, Step, Want};
 use crate::lifecycle::ConnectionState;
 use crate::model::{Conversation, Landing, ViewKey};
 use crate::platform::CoreError;
-use crate::retry::CAP_MS;
+use crate::retry::{CAP_MS, RetryClass};
 use crate::store::{
     LoadTarget, MAX_ROWS, PAGE_SIZE, Presence, ResyncFloor, ResyncOutcome, THREAD_PAGE_SIZE,
+    read_failure_class,
 };
 use semaphore_wire::enums::MessagePageDirection;
 use semaphore_wire::types::{AnchoredMessagesResponseDto, MessageDto};
@@ -59,8 +60,6 @@ const NATIVE_RECONNECT_INVALIDATES: &[&str] = &[
 /// Muted dimming and local notifications read the settings without asking for them, likewise.
 const RECONNECT_FETCHES_NOW: &[&str] = &[keys::DM_VOICE_PRESENCE, keys::NOTIFY_SETTINGS];
 
-/// The most pages a resync reads looking for where the loaded rows begin: the web's page cap.
-const MAX_RESYNC_PAGES: usize = MAX_ROWS / PAGE_SIZE as usize;
 /// Pages a resync may read past the ones the loaded rows fill (the web's `messageSync.ts`): room
 /// for about 100 missed messages before it gives up and reads the window anew.
 const SPARE_RESYNC_PAGES: usize = 4;
@@ -68,6 +67,8 @@ const SPARE_RESYNC_PAGES: usize = 4;
 /// in 10 s) doesn't refuse a long one every time it starts over.
 const PACED_AFTER_PAGES: usize = 10;
 const PAGE_PACE: Duration = Duration::from_millis(150);
+/// A reset whose reads around the first unread have failed this often reads the newest instead.
+const TRIES_AROUND_UNREAD: u32 = 3;
 
 impl State {
     /// A connection came back after a gap. Returns what it marked.
@@ -336,7 +337,7 @@ impl State {
                 if status == 404 {
                     // Emptied, but not current: opened again, it reads again.
                     window.apply_thread(Vec::new());
-                    window.stale = true;
+                    window.set_behind();
                     window.catch_up.ended = true;
                 }
             }
@@ -531,7 +532,11 @@ impl Core {
         let asked = self.write(|state, _| {
             let window = state.windows.get_mut(conversation)?;
             let mark = window.touch_mark();
+            let given_up = window.is_loaded() && window.catch_up.attempts >= TRIES_AROUND_UNREAD;
             let load = window.load.as_mut()?;
+            if load.id == id && load.reset && load.visit && given_up {
+                load.target = LoadTarget::Newest;
+            }
             (load.id == id).then(|| {
                 load.asked_at = mark;
                 (load.target.clone(), load.visit)
@@ -554,13 +559,15 @@ impl Core {
             let refused = failure
                 .as_ref()
                 .is_some_and(|error| matches!(error.status, 403 | 404));
+            let permanent =
+                refused || read_failure_class(failure.as_ref()) == RetryClass::Permanent;
             // A visit that can't read around its first unread reads the newest instead. A reset
-            // whose rows still show is tried again later: the newest would hide the unread.
+            // whose rows still show is tried again first: the newest hides the unread.
             let again = self.write(|state, _| {
                 let window = state.windows.get_mut(conversation)?;
                 let loaded = window.is_loaded();
                 let load = window.load.as_mut()?;
-                let later = load.reset && loaded && !load.hides_rows && !refused;
+                let later = load.reset && loaded && !load.hides_rows && !permanent;
                 (load.id == id && load.visit && !later).then(|| load.target = LoadTarget::Newest)
             });
             if again.is_some() {
@@ -639,34 +646,59 @@ impl Core {
             }
             window.catch_up.reading = Some(window.gaps);
             let floor = window.resync_floor();
+            // At most the web's page cap: the pages that fill the row cap.
+            let most = window.max_rows() / PAGE_SIZE as usize;
+            // Past the row limit too: a reader up in the history keeps the oldest rows, so those
+            // have to be read back, and they may have gone up there by the time it answers.
             let pages = (window.len().div_ceil(PAGE_SIZE as usize) + SPARE_RESYNC_PAGES)
-                .min(MAX_RESYNC_PAGES);
+                .min(most + SPARE_RESYNC_PAGES);
             let asked_at = window.touch_mark();
             let epoch = window.begin_fetch();
-            Some((session, epoch, window.gaps, floor, pages, asked_at))
+            Some((session, epoch, window.gaps, floor, (pages, most), asked_at))
         });
-        let Some((session, epoch, gaps, floor, pages, asked_at)) = begun else {
+        let Some((session, epoch, gaps, floor, (pages, most), asked_at)) = begun else {
             return;
         };
         log::debug!("resync window start");
         // Outdated by a newer gap, new rows or another session: its answer would be dropped.
-        let wanted = || {
-            self.read(|state| {
-                state.session_epoch == session
-                    && state
-                        .windows
-                        .get(&conversation)
-                        .is_some_and(|window| window.epoch == epoch && window.gaps == gaps)
-            })
+        let wanted_in = |state: &State| {
+            state.session_epoch == session
+                && state
+                    .windows
+                    .get(&conversation)
+                    .is_some_and(|window| window.epoch == epoch && window.gaps == gaps)
         };
+        let wanted = || self.read(wanted_in);
         let probe = self.probing();
         let fetched = probe
-            .fetch_until(&conversation, &floor, pages, &wanted)
+            .fetch_until(&conversation, &floor, pages, most, &wanted)
             .await;
         let failure = probe.take_probed_failure();
+        // Enough missed by a reader at the newest to take them to the first of it, which the counts
+        // say. A client that follows its newest row would show, and read, only the end.
+        let far_behind = |state: &State, rows: &[MessageDto]| {
+            let window = state.windows.get(&conversation)?;
+            let missed = window.missed_in(rows, state.me_id());
+            let far = window.at_end && missed.count >= OPEN_AT_UNREAD_FROM as usize;
+            let main = !matches!(conversation, Conversation::Thread { .. });
+            (main && far && state.is_on_screen(&conversation)).then_some(missed)
+        };
+        if let Ok(read) = &fetched
+            && wanted()
+            && self.read(|state| far_behind(state, &read.rows).is_some())
+        {
+            self.fresh_counts().await;
+        }
         self.write(|state, _| {
             if state.session_epoch != session {
                 return;
+            }
+            let behind = match &fetched {
+                Ok(read) if wanted_in(state) => far_behind(state, &read.rows),
+                _ => None,
+            };
+            if let Some(missed) = &behind {
+                state.count_missed(&conversation, missed.count);
             }
             let (mut added, mut replaced) = (false, false);
             let current;
@@ -686,11 +718,19 @@ impl Core {
                         .map(|row| row.message.dto.id.clone())
                         .collect();
                     // Stopped at the cap short of the loaded rows: those it didn't reach may
-                    // have changed unheard, so there's nothing to merge around.
-                    let outcome = if read.short {
+                    // have changed unheard, so there's nothing to merge around. Nor is there
+                    // when so much was missed that merging it would push out where it begins.
+                    let no_room = behind.as_ref().is_some_and(|missed| {
+                        missed.count + PAGE_SIZE as usize > window.max_rows()
+                    });
+                    let unread_rows = !read.complete && !window.at_end;
+                    let outcome = if read.short || no_room || unread_rows {
                         ResyncOutcome::NeedsReset
                     } else {
-                        window.apply_resync(read.rows.clone(), read.token.is_none())
+                        // A thread can't page back down to its newest reply.
+                        let stays =
+                            !window.at_end && !matches!(conversation, Conversation::Thread { .. });
+                        window.apply_resync(read.rows.clone(), read.token.is_none(), stays)
                     };
                     match outcome {
                         ResyncOutcome::Merged => {
@@ -703,7 +743,9 @@ impl Core {
                         }
                         // Rows that a selection holds, or an answer that may stop short of the
                         // first unread.
-                        ResyncOutcome::NeedsReset if window.is_held() || !read.complete => {
+                        ResyncOutcome::NeedsReset
+                            if window.is_held() || !read.complete || no_room =>
+                        {
                             log::debug!("resync window outcome=reload rows={}", read.rows.len());
                             true
                         }
@@ -731,7 +773,9 @@ impl Core {
             if replaced {
                 state.retake_marker(&conversation);
                 let at = state.newest_landing(&conversation);
-                state.land(&conversation, at);
+                state.land_reset(&conversation, at);
+            } else if added && let Some(missed) = behind {
+                state.land_after_gap(&conversation, missed.after);
             } else if added {
                 state.land(&conversation, Landing::Kept);
             }
@@ -748,6 +792,7 @@ impl Core {
         conversation: &Conversation,
         floor: &ResyncFloor,
         pages: usize,
+        most: usize,
         wanted: &(impl Fn() -> bool + Sync),
     ) -> Result<CaughtUp, CoreError> {
         if let Conversation::Thread { parent_message_id } = conversation {
@@ -784,7 +829,7 @@ impl Core {
             rows,
             token,
             complete,
-            short: !complete && pages < MAX_RESYNC_PAGES,
+            short: !complete && pages < most,
         })
     }
 }
@@ -871,7 +916,9 @@ impl State {
                 if load.hides_rows && !attached {
                     window.unload();
                 }
-                window.stale |= shown_again;
+                if shown_again {
+                    window.set_behind();
+                }
                 let loaded = window.is_loaded();
                 if !loaded {
                     window.retry_on_connect = !matches!(
@@ -931,13 +978,17 @@ impl State {
             _ if load.visit => self.newest_landing(conversation),
             _ => Landing::Newest,
         };
-        self.land(conversation, at);
+        if load.reset && load.visit {
+            self.land_reset(conversation, at);
+        } else {
+            self.land(conversation, at);
+        }
         if load.gapped {
             match load.target {
                 // A jump's history is read again where it is, so the gap doesn't undo the jump.
                 LoadTarget::Around(id) if detached && self.is_on_screen(conversation) => {
                     if let Some(window) = self.windows.get_mut(conversation) {
-                        window.stale = true;
+                        window.set_behind();
                     }
                     self.request_reset(conversation, LoadTarget::Around(id));
                 }
@@ -949,7 +1000,7 @@ impl State {
 
     /// Where rows ending at the newest put a reader: at the divider if they hold the first
     /// unread, else at the newest.
-    fn newest_landing(&self, conversation: &Conversation) -> Landing {
+    pub(crate) fn newest_landing(&self, conversation: &Conversation) -> Landing {
         let unread = self.unread_target(conversation, true);
         let window = self.windows.get(conversation);
         unread

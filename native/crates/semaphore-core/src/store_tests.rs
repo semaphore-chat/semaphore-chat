@@ -302,7 +302,7 @@ fn a_resync_merges_missed_rows_and_drops_rows_the_server_no_longer_has() {
         .collect();
     // 3 was deleted, 6 and 7 arrived.
     assert_eq!(
-        window.apply_resync(page(&[7, 6, 5, 4, 2, 1]), true),
+        window.apply_resync(page(&[7, 6, 5, 4, 2, 1]), true, false),
         ResyncOutcome::Merged
     );
     assert_eq!(ids(&window), [1, 2, 4, 5, 6, 7].map(id));
@@ -318,7 +318,7 @@ fn a_resync_merges_missed_rows_and_drops_rows_the_server_no_longer_has() {
 fn a_resync_that_does_not_reach_the_oldest_row_keeps_what_it_did_not_cover() {
     let mut window = window(1, 6);
     assert_eq!(
-        window.apply_resync(page(&[8, 7, 6, 4]), false),
+        window.apply_resync(page(&[8, 7, 6, 4]), false, false),
         ResyncOutcome::Merged
     );
     // 5 is gone (between 4 and 6, inside what the server sent); 1-3 weren't covered.
@@ -331,7 +331,7 @@ fn missed_rows_older_than_every_known_one_go_first() {
     // The server's page reached past the oldest loaded row: rows older than it come first.
     let mut window = window(5, 7);
     assert_eq!(
-        window.apply_resync(page(&[8, 7, 6, 5, 4, 3]), true),
+        window.apply_resync(page(&[8, 7, 6, 5, 4, 3]), true, false),
         ResyncOutcome::Merged
     );
     assert_eq!(ids(&window), (3..=8).map(id).collect::<Vec<_>>());
@@ -346,7 +346,7 @@ fn missed_rows_older_than_the_first_known_one_go_after_older_rows_not_covered() 
     // the first-slot placement is right: this proves that, rather than a bug.
     let mut window = window(1, 4);
     assert_eq!(
-        window.apply_resync(page(&[6, 5, 4, 0]), false),
+        window.apply_resync(page(&[6, 5, 4, 0]), false, false),
         ResyncOutcome::Merged
     );
     assert_in_server_order(&window);
@@ -358,12 +358,12 @@ fn a_resync_that_shares_no_row_asks_for_a_reset() {
     let mut window = window(1, 3);
     let before = ids(&window);
     assert_eq!(
-        window.apply_resync(page(&[9, 8, 7]), false),
+        window.apply_resync(page(&[9, 8, 7]), false, false),
         ResyncOutcome::NeedsReset
     );
     assert_eq!(ids(&window), before, "nothing changed on the way");
     assert_eq!(
-        window.apply_resync(Vec::new(), true),
+        window.apply_resync(Vec::new(), true, false),
         ResyncOutcome::NeedsReset
     );
 }
@@ -382,7 +382,7 @@ fn a_gap_with_no_seqs_left_between_two_rows_asks_for_a_reset() {
         server.extend(inserted.iter().rev().copied());
         server.push(fresh);
         server.push(0);
-        outcome = window.apply_resync(server.iter().map(|n| dto(*n)).collect(), true);
+        outcome = window.apply_resync(server.iter().map(|n| dto(*n)).collect(), true, false);
         if outcome == ResyncOutcome::NeedsReset {
             break;
         }
@@ -464,7 +464,7 @@ fn a_row_slotted_where_one_was_just_deleted_reaches_the_ui() {
     ui.sync(&mut window);
 
     assert_eq!(
-        window.apply_resync(vec![dto(3), named("m009", "missed"), dto(1)], true),
+        window.apply_resync(vec![dto(3), named("m009", "missed"), dto(1)], true, false),
         ResyncOutcome::Merged
     );
 
@@ -577,7 +577,8 @@ impl Model {
                 ids.sort_unstable_by(|a, b| b.cmp(a));
                 // Any subset of the pool: loaded rows, rows never loaded, maybe one newer than all.
                 // What doesn't connect is reset, as core does.
-                if self.window.apply_resync(page(&ids), reaches) == ResyncOutcome::NeedsReset {
+                if self.window.apply_resync(page(&ids), reaches, false) == ResyncOutcome::NeedsReset
+                {
                     self.window
                         .apply_live_page(page(&ids), ids.last().map(|n| id(*n)));
                 }
@@ -657,7 +658,7 @@ fn a_page_that_repeats_a_row_holds_it_once() {
 
     let mut window = self::window(1, 3);
     assert_eq!(
-        window.apply_resync(page(&[5, 4, 4, 3, 2, 1]), true),
+        window.apply_resync(page(&[5, 4, 4, 3, 2, 1]), true, false),
         ResyncOutcome::Merged
     );
     assert_eq!(ids(&window), (1..=5).map(id).collect::<Vec<_>>());
@@ -738,7 +739,7 @@ fn resync(window: &mut Window, newest_first: &[u32], during: impl FnOnce(&mut Wi
     window.begin_fetch();
     during(window);
     assert_eq!(
-        window.apply_resync(page(newest_first), true),
+        window.apply_resync(page(newest_first), true, false),
         ResyncOutcome::Merged
     );
     window.end_fetch();
@@ -810,7 +811,7 @@ fn a_missed_row_between_a_pending_one_and_a_later_known_one_gets_its_own_seq() {
         send: SendStatus::Pending,
     });
     window.reconcile_echo(dto(3));
-    window.apply_resync(page(&[3, 2, 1]), true);
+    window.apply_resync(page(&[3, 2, 1]), true, false);
     assert_consistent(&window);
 }
 
@@ -846,7 +847,7 @@ fn an_edit_from_before_the_gap_does_not_come_back_over_the_answer() {
     window.begin_fetch();
     let mut answer = page(&[3, 2, 1]);
     answer[1] = named(&id(2), "new");
-    window.apply_resync(answer, true);
+    window.apply_resync(answer, true, false);
     window.end_fetch();
     assert_eq!(texts(&window), ["m001", "new", "m003"]);
     window.end_fetch();
@@ -874,7 +875,7 @@ fn one_live_message_does_not_connect_windows_a_large_gap_separated() {
     window.begin_fetch();
     arrive(&mut window, dto(90));
     assert_eq!(
-        window.apply_resync(page(&[90, 89, 88]), false),
+        window.apply_resync(page(&[90, 89, 88]), false, false),
         ResyncOutcome::NeedsReset
     );
 }
@@ -911,7 +912,7 @@ fn missed_rows_do_not_follow_our_row_to_where_it_sat_while_pending() {
     // The server took ours after 4.
     window.replace_optimistic("local", StoredMessage::from_server(dto(5)));
     window.reconcile_echo(dto(7));
-    window.apply_resync(page(&[7, 6, 5, 4, 3, 2, 1]), true);
+    window.apply_resync(page(&[7, 6, 5, 4, 3, 2, 1]), true, false);
     assert_eq!(ids(&window), [1, 2, 3, 5, 4, 6, 7].map(id));
     assert_consistent(&window);
 }
@@ -935,8 +936,21 @@ fn a_live_row_after_the_gap_does_not_join_the_lists() {
     window.mark_stale();
     // It arrives once the socket is back, before the retry reads.
     window.prepend(StoredMessage::from_server(dto(9)));
-    let outcome = window.apply_resync(page(&[9, 8, 7]), false);
+    let outcome = window.apply_resync(page(&[9, 8, 7]), false, false);
     assert_eq!(outcome, ResyncOutcome::NeedsReset);
+}
+
+#[test]
+fn a_live_row_joins_an_answer_back_to_the_start() {
+    let mut window = window(1, 1);
+    window.mark_stale();
+    window.prepend(StoredMessage::from_server(dto(2)));
+    let seq = window.seq_of(&id(2));
+    // 1 was deleted unheard.
+    let outcome = window.apply_resync(page(&[3, 2]), true, false);
+    assert_eq!(outcome, ResyncOutcome::Merged);
+    assert_eq!(ids(&window), [2, 3].map(id));
+    assert_eq!(window.seq_of(&id(2)), seq);
 }
 
 fn dto_at(n: u32, second: u32) -> MessageDto {
@@ -968,8 +982,64 @@ fn a_send_settled_by_its_ack_gives_the_floor_no_date() {
     window.apply_older_page(Vec::new(), None);
     window.rows[0].message.client_id = Some("mine".into());
     let floor = window.resync_floor();
-    assert_eq!(floor.id, Some(id(3)));
     assert_eq!(floor.sent_at, None);
+}
+
+/// My message, typed first and delivered after 20 of theirs, sits above them.
+fn late_delivered_on_top() -> Window {
+    let mut window = Window::unloaded();
+    window.apply_live_page(Vec::new(), None);
+    let mine = StoredMessage {
+        client_id: Some("mine".into()),
+        send: SendStatus::Pending,
+        dto: named("mine", "x"),
+    };
+    window.prepend(mine);
+    for n in 1..=20 {
+        window.prepend(StoredMessage::from_server(dto_at(n, n)));
+    }
+    let delivered = StoredMessage {
+        client_id: Some("mine".into()),
+        ..StoredMessage::from_server(dto_at(21, 21))
+    };
+    window.replace_optimistic("mine", delivered);
+    window.mark_stale();
+    window
+}
+
+#[test]
+fn a_late_delivered_send_on_top_is_not_the_floor() {
+    let window = late_delivered_on_top();
+    let floor = window.resync_floor();
+    let page: Vec<_> = (21..=45).rev().map(|n| dto_at(n, n)).collect();
+    assert!(!floor.is_reached_by(&page));
+    assert_eq!(floor.id, Some(id(1)));
+}
+
+#[test]
+fn an_answer_that_ends_on_a_late_delivered_send_deletes_nothing_before_it() {
+    let mut window = late_delivered_on_top();
+    window.apply_resync(
+        (21..=45).rev().map(|n| dto_at(n, n)).collect(),
+        false,
+        false,
+    );
+    for n in 1..=20 {
+        assert!(window.holds_id(&id(n)), "{n}: {:?}", ids(&window));
+    }
+}
+
+/// 1 was there before the gap and is deleted since; 3 and 4 came live, 2 is mine and never did.
+#[test]
+fn what_a_gap_hid_begins_after_the_newest_row_loaded_before_it() {
+    let mut window = Window::with_rows(vec![StoredMessage::from_server(dto(1))], false);
+    window.mark_stale();
+    window.push_back(StoredMessage::from_server(dto(3)));
+    window.push_back(StoredMessage::from_server(dto(4)));
+    let mut server: Vec<_> = (2..=40).rev().map(dto).collect();
+    server.last_mut().unwrap().author_id = Some("me".into());
+    let missed = window.missed_in(&server, "me");
+    assert_eq!((missed.after, missed.count), (Some(id(4)), 36));
 }
 
 #[test]

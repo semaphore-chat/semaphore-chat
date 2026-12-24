@@ -74,7 +74,7 @@ impl StoredMessage {
         self.client_id.is_none()
     }
 
-    fn is_optimistic(&self) -> bool {
+    pub(crate) fn is_optimistic(&self) -> bool {
         self.send != SendStatus::Settled
     }
 }
@@ -187,6 +187,20 @@ pub struct CatchUp {
     pub anchor: Option<i64>,
 }
 
+/// What a failed read of a conversation's rows, other than a refusal, says about asking again.
+pub(crate) fn read_failure_class(failure: Option<&BackendError>) -> RetryClass {
+    let retry_after_ms = failure.and_then(|error| error.retry_after_ms);
+    let worth_it = failure.is_none_or(|error| {
+        // A 5xx is worth asking again, whatever its body says.
+        error.retryable || matches!(error.status, 429 | 408 | 500..)
+    });
+    if worth_it || retry_after_ms.is_some() {
+        RetryClass::Transient { retry_after_ms }
+    } else {
+        RetryClass::Permanent
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Window {
     rows: VecDeque<Row>,
@@ -198,8 +212,9 @@ pub struct Window {
     high: i64,
     low: i64,
     held: Option<(i64, i64)>,
-    /// Older rows came in during a hold, so the newest are the ones to drop when it ends.
-    grew_older_while_held: bool,
+    /// Older rows came in during a hold, or a reader up in the history has to keep their place, so
+    /// the newest are the ones to drop when it ends.
+    drops_newest_after_hold: bool,
     /// A reset was due while a span was held. It runs when the hold is released.
     pub reset_deferred: Option<LoadTarget>,
     /// A landing that fell due while `Covered`, sent on return (`commands`, "The landing rule").
@@ -208,6 +223,12 @@ pub struct Window {
     pub sent: Option<crate::model::Landing>,
     /// Whether the reader was at the newest row when the conversation was last covered.
     pub followed: bool,
+    /// Where the reader is as far as core knows: at the newest row, by the client's last report, or
+    /// about to be put there or at the divider by a landing it hasn't reported on.
+    pub at_end: bool,
+    /// Core put the reader past unread messages, or added some while a selection kept the list
+    /// where it was: being at the newest row doesn't mean they were seen (`State::mark_if_reading`).
+    pub passed_unread: bool,
     pub place: Presence,
     pub load: Option<Load>,
     /// The number of the last `CoreEvent::Landed`; 0 for none.
@@ -237,6 +258,8 @@ pub struct Window {
     pub loading_newer: bool,
     /// What the UI has, by `(seq, revision)`. `None` until the conversation is opened.
     shown: Option<Vec<(i64, u64)>>,
+    /// Whether the UI was last told of a detached window.
+    shown_detached: bool,
     send_reset: bool,
     fetching: u32,
     touched: Vec<Touch>,
@@ -252,6 +275,19 @@ pub struct Window {
     /// Ids deleted lately, newest last, at most [`TOMBSTONES`]. A delete can overtake its message
     /// (the echo of a send, a reply), and the late message must not bring the row back.
     tombstones: VecDeque<String>,
+    /// Instead of [`MAX_ROWS`]. For tests.
+    pub(crate) row_cap: Option<usize>,
+}
+
+/// What an answer read after a gap has that the rows don't.
+#[derive(Debug, Default)]
+pub(crate) struct Missed {
+    /// The loaded row that the first of them follows: the newest one from before the gap that is
+    /// still there. A send of ours, which needn't be where the server has it, only for want of
+    /// another.
+    pub after: Option<String>,
+    /// How many of them others wrote.
+    pub count: usize,
 }
 
 impl Window {
@@ -301,15 +337,41 @@ impl Window {
     /// How far back a resync must read to cover every row from before the gap.
     pub(crate) fn resync_floor(&self) -> ResyncFloor {
         let anchor = self.catch_up.anchor;
-        let mut old = self.rows.iter().filter(|row| {
-            !row.message.is_placeholder() && anchor.is_none_or(|anchor| row.seq <= anchor)
+        // Not a send of ours: it keeps the place where it was typed, which can be above messages
+        // that the server puts before it.
+        let oldest = self.rows.iter().find(|row| {
+            row.message.is_server_dated() && anchor.is_none_or(|anchor| row.seq <= anchor)
         });
         ResyncFloor {
-            id: old.clone().next().map(|row| row.message.dto.id.clone()),
-            sent_at: old
-                .find(|row| row.message.is_server_dated())
-                .map(|row| row.message.dto.sent_at),
+            id: oldest.map(|row| row.message.dto.id.clone()),
+            sent_at: oldest.map(|row| row.message.dto.sent_at),
         }
+    }
+
+    /// What this answer, newest first from the live edge, has after the rows from before the gap.
+    pub(crate) fn missed_in(&self, server: &[MessageDto], me: &str) -> Missed {
+        let mut missed = Missed::default();
+        let mut mine = None;
+        for dto in server {
+            match self.index_of(&dto.id).map(|index| &self.rows[index]) {
+                Some(row) if row.message.is_server_dated() => {
+                    missed.after.get_or_insert_with(|| dto.id.clone());
+                    if self.catch_up.anchor.is_none_or(|anchor| row.seq <= anchor) {
+                        break;
+                    }
+                    // It came live since the gap: more may be missing before it.
+                }
+                Some(_) => mine = mine.or(Some(&dto.id)),
+                // One of mine isn't missed.
+                None if dto.author_id.as_deref() == Some(me) => {}
+                None => {
+                    (missed.after, mine) = (None, None);
+                    missed.count += 1;
+                }
+            }
+        }
+        missed.after = missed.after.or(mine.cloned());
+        missed
     }
 
     /// The newest row the server knows about.
@@ -651,6 +713,15 @@ impl Window {
 
     /// The rows may have missed events from here on.
     pub fn mark_stale(&mut self) {
+        self.set_behind();
+        self.catch_up.attempts = 0;
+        self.catch_up.retry_at_ms = 0;
+        self.catch_up.ended = false;
+        self.gap_mark = self.touched.len();
+    }
+
+    /// The rows are behind the server from their newest on, if they weren't already.
+    pub(crate) fn set_behind(&mut self) {
         if !self.stale {
             let newest = self
                 .rows
@@ -659,11 +730,7 @@ impl Window {
                 .find(|row| !row.message.is_placeholder() && !row.message.is_optimistic());
             self.catch_up.anchor = Some(newest.map_or(i64::MIN, |row| row.seq));
         }
-        self.catch_up.attempts = 0;
-        self.catch_up.retry_at_ms = 0;
-        self.catch_up.ended = false;
         self.stale = true;
-        self.gap_mark = self.touched.len();
     }
 
     /// Books a failed read of a stale window: when it may be tried again. `failure` is the REST
@@ -678,24 +745,16 @@ impl Window {
     ) -> Option<u16> {
         let status = failure.map(|error| error.status);
         let retry_after_ms = failure.and_then(|error| error.retry_after_ms);
-        let class = match status {
+        match status {
             // The session has ended already.
             Some(401) => return None,
             Some(403 | 404) => {
                 self.catch_up.ended = true;
                 return status;
             }
-            Some(429) => RetryClass::Transient { retry_after_ms },
-            _ if retry_after_ms.is_some() => RetryClass::Transient { retry_after_ms },
-            // A 5xx is worth asking again, whatever its body says.
-            Some(500.. | 408) | None => RetryClass::Transient {
-                retry_after_ms: None,
-            },
-            Some(_) if failure.is_some_and(|error| error.retryable) => RetryClass::Transient {
-                retry_after_ms: None,
-            },
-            Some(_) => RetryClass::Permanent,
-        };
+            _ => {}
+        }
+        let class = read_failure_class(failure);
         self.catch_up.attempts += 1;
         let attempts = self.catch_up.attempts;
         let delay = retry::delay_ms(attempts, class, retry::jitter(seed, key, attempts));
@@ -849,7 +908,7 @@ impl Window {
                 self.push_front(StoredMessage::from_server(dto));
             }
         }
-        self.grew_older_while_held |= self.held.is_some();
+        self.drops_newest_after_hold |= self.held.is_some();
         self.evict_newest();
     }
 
@@ -981,20 +1040,28 @@ impl Window {
     /// back to the start of the history, so a row it doesn't have was deleted during the gap, unless
     /// it arrived while the answer was on its way: that one stays, with its `seq`, after the rows
     /// the gap missed.
-    pub fn apply_resync(&mut self, server: Vec<MessageDto>, reaches_oldest: bool) -> ResyncOutcome {
+    ///
+    /// Past the row cap the oldest rows go. For a reader who `stays` up among them it is the newest,
+    /// which detaches the window: they would lose their place, and what they haven't read below it.
+    pub fn apply_resync(
+        &mut self,
+        server: Vec<MessageDto>,
+        reaches_oldest: bool,
+        stays: bool,
+    ) -> ResyncOutcome {
         let server = once_each(server);
         let known: HashSet<&str> = server.iter().map(|dto| dto.id.as_str()).collect();
         let arrived = self.arrived_since_gap();
         // A row that arrived live says nothing about what lies between it and the older rows:
         // one that came while this read was out, or since the gap, before a read that failed.
+        // An answer back to the start has no hole for it to hide.
         let anchor = self.catch_up.anchor;
         let live = |row: &Row| {
             arrived.contains(&row.message.dto.id) || anchor.is_some_and(|anchor| row.seq > anchor)
         };
-        let connects = self
-            .rows
-            .iter()
-            .any(|row| known.contains(row.message.dto.id.as_str()) && !live(row));
+        let connects = self.rows.iter().any(|row| {
+            known.contains(row.message.dto.id.as_str()) && (reaches_oldest || !live(row))
+        });
         let has_settled = self
             .rows
             .iter()
@@ -1003,34 +1070,36 @@ impl Window {
             return ResyncOutcome::NeedsReset;
         }
 
-        // Rows the server no longer has, within the span its answer covers.
+        // Rows the server no longer has, within the span its answer covers. A send of ours says
+        // nothing of that span: it can sit above messages older than it.
         let oldest_covered = if reaches_oldest {
-            Some(i64::MIN)
+            i64::MIN
         } else {
             server
                 .iter()
                 .rev()
-                .find_map(|dto| self.by_id.get(dto.id.as_str()).copied())
+                .filter_map(|dto| self.index_of(&dto.id))
+                .map(|index| &self.rows[index])
+                .find(|row| row.message.is_server_dated())
+                .map_or(i64::MAX, |row| row.seq)
         };
         // A deleted row older than all of those is told by its date.
         let back_to = server.last().map(|dto| dto.sent_at);
-        if let Some(from) = oldest_covered {
-            let gone: Vec<String> = self
-                .rows
-                .iter()
-                .filter(|row| {
-                    let sent_within = row.message.is_server_dated()
-                        && back_to.is_some_and(|back_to| row.message.dto.sent_at > back_to);
-                    (row.seq >= from || sent_within)
-                        && !row.message.is_placeholder()
-                        && !known.contains(row.message.dto.id.as_str())
-                        && !arrived.contains(&row.message.dto.id)
-                })
-                .map(|row| row.message.dto.id.clone())
-                .collect();
-            for id in gone {
-                self.delete(&id);
-            }
+        let gone: Vec<String> = self
+            .rows
+            .iter()
+            .filter(|row| {
+                let sent_within = row.message.is_server_dated()
+                    && back_to.is_some_and(|back_to| row.message.dto.sent_at > back_to);
+                (row.seq >= oldest_covered || sent_within)
+                    && !row.message.is_placeholder()
+                    && !known.contains(row.message.dto.id.as_str())
+                    && !arrived.contains(&row.message.dto.id)
+            })
+            .map(|row| row.message.dto.id.clone())
+            .collect();
+        for id in gone {
+            self.delete(&id);
         }
 
         // Walk oldest to newest, updating known rows and gathering runs of missed ones.
@@ -1071,7 +1140,12 @@ impl Window {
         self.stale = false;
         self.catch_up = CatchUp::default();
         self.drop_before_gap();
-        self.evict_oldest();
+        if stays {
+            self.drops_newest_after_hold |= self.held.is_some();
+            self.evict_newest();
+        } else {
+            self.evict_oldest();
+        }
         ResyncOutcome::Merged
     }
 
@@ -1144,7 +1218,7 @@ impl Window {
     pub fn hold(&mut self, span: Option<(i64, i64)>) {
         self.held = span;
         if span.is_none() {
-            if std::mem::take(&mut self.grew_older_while_held) {
+            if std::mem::take(&mut self.drops_newest_after_hold) {
                 self.evict_newest();
             } else {
                 self.evict_oldest();
@@ -1156,11 +1230,15 @@ impl Window {
         self.held.is_some()
     }
 
+    pub(crate) fn max_rows(&self) -> usize {
+        self.row_cap.unwrap_or(MAX_ROWS)
+    }
+
     fn over_cap(&self) -> Option<usize> {
-        if self.held.is_some() || self.rows.len() <= MAX_ROWS {
+        if self.held.is_some() || self.rows.len() <= self.max_rows() {
             return None;
         }
-        Some(self.rows.len() - MAX_ROWS)
+        Some(self.rows.len() - self.max_rows())
     }
 
     /// After older rows arrive, drop the newest. The window no longer holds the live edge.
@@ -1213,6 +1291,18 @@ impl Window {
 
     pub fn is_shown(&self) -> bool {
         self.shown.is_some()
+    }
+
+    /// Whether the window has moved away from the live edge, or back to it, since the UI last heard
+    /// of it. It rereads that on any change to the list, so one is owed even with no row changed.
+    pub fn take_edge_change(&mut self) -> bool {
+        if self.shown.is_none()
+            || !self.loaded
+            || self.load.as_ref().is_some_and(|load| load.hides_rows)
+        {
+            return false;
+        }
+        std::mem::replace(&mut self.shown_detached, self.detached) != self.detached
     }
 
     /// The smallest ops that take the UI from what it has to what's here. However many changes a

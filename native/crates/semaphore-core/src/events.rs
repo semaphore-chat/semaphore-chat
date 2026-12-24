@@ -559,11 +559,12 @@ impl State {
         // It would be cleared moments later by the read mark, as a badge flash. Not while detached:
         // the message isn't visible, so the bump is the only sign one arrived.
         if !detached && self.focused && self.is_on_screen(&conversation) {
-            // Scrolled up, or with rows on their way, the reader hasn't seen it: it counts if
-            // they leave before they do. A client that never reports counts nothing.
+            // Scrolled up, with rows on their way, or put past unread messages, the reader isn't
+            // taken to have seen it: it counts if they leave first. A client that never reports
+            // counts nothing.
             if let Some(window) = self.windows.get_mut(&conversation)
                 && let Some(at_newest) = window.at_newest
-                && (!at_newest || window.load.is_some() || window.stale)
+                && (!at_newest || window.load.is_some() || window.stale || window.passed_unread)
             {
                 window.unseen += 1;
                 // A counts read on its way may predate it, and would drop it.

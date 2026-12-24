@@ -4,12 +4,12 @@
 use crate::cache::{QueryKey, keys};
 use crate::client::{Core, State};
 use crate::model::{
-    Conversation, DmPeerReadsView, ErrorView, LoadState, PeerReadView, SearchHit,
+    Conversation, DmPeerReadsView, ErrorView, Landing, LoadState, PeerReadView, SearchHit,
     SearchResultsView, SearchScope, SeenByView, ThreadInfo, UnreadMarker, UserView, ViewKey,
 };
 use crate::platform::CoreError;
 use crate::resync::unavailable;
-use crate::store::{Presence, Row, StoredMessage, channel_ref, project};
+use crate::store::{Presence, Row, StoredMessage, Window, channel_ref, project};
 use crate::text::NamedRef;
 use semaphore_wire::types as wire;
 use std::collections::{HashMap, HashSet};
@@ -182,6 +182,10 @@ impl State {
             }
             return;
         };
+        self.set_marker(conversation, snapshot);
+    }
+
+    fn set_marker(&mut self, conversation: &Conversation, snapshot: Option<Snapshot>) {
         self.reading.awaiting_counts.remove(conversation);
         self.reading.markers.insert(conversation.clone(), snapshot);
         self.view_changed(ViewKey::UnreadMarker {
@@ -233,6 +237,130 @@ impl State {
             self.counted_snapshot(conversation)??
         };
         (self.unread_for(id).0 > 0).then_some((snapshot.after_message_id, snapshot.unread_count))
+    }
+
+    /// The messages missed in a gap are unread, though the counts couldn't be read again since.
+    pub(crate) fn count_missed(&mut self, conversation: &Conversation, missed: usize) {
+        let key = keys::op(keys::UNREAD);
+        let fresh = self.cache.get(&key).is_some_and(|entry| !entry.stale)
+            && !self.fetching.contains_key(&key);
+        if let Conversation::Channel { id } | Conversation::DirectMessage { id } = conversation
+            && !fresh
+        {
+            let more = missed as i64 - i64::from(self.unread_for(id).0);
+            if more > 0 {
+                self.bump_unread(conversation, id, more, 0);
+            }
+        }
+    }
+
+    /// Lands a reader who was at the newest row after a gap whose messages have joined the rows:
+    /// at the first of them, as a visit does, if enough are unread. `after` is the newest row
+    /// from before the gap, which the divider follows when the message last read isn't loaded.
+    pub(crate) fn land_after_gap(&mut self, conversation: &Conversation, after: Option<String>) {
+        let counted = self.counted_snapshot(conversation).flatten();
+        let unread = match conversation {
+            Conversation::Channel { id } | Conversation::DirectMessage { id } => {
+                self.unread_for(id)
+            }
+            Conversation::Thread { .. } => (0, 0),
+        };
+        let window = self.windows.get(conversation);
+        let below = |id: &String| window.is_some_and(|window| window.holds_row_after(id));
+        let after = counted
+            .map(|snapshot| snapshot.after_message_id)
+            .filter(below)
+            .or(after.filter(below));
+        let Some(after_message_id) = after.filter(|_| unread.0 >= OPEN_AT_UNREAD_FROM) else {
+            return self.land(conversation, Landing::Kept);
+        };
+        let after_seq = window.and_then(|window| window.seq_of(&after_message_id));
+        let held = window.is_some_and(Window::is_held);
+        self.set_marker(
+            conversation,
+            Some(Snapshot {
+                after_message_id,
+                unread_count: unread.0,
+                mention_count: unread.1,
+            }),
+        );
+        match after_seq {
+            Some(after_seq) if !held => self.land(conversation, Landing::Unread { after_seq }),
+            _ => {
+                self.land(conversation, Landing::Kept);
+                if let Some(window) = self.windows.get_mut(conversation) {
+                    window.passed_unread = true;
+                }
+            }
+        }
+    }
+
+    /// Lands after a reset. The newest page is where it ends up when the first unread can't be
+    /// read, or my own messages fill the page before it: that marks nothing.
+    pub(crate) fn land_reset(&mut self, conversation: &Conversation, at: Landing) {
+        let me = self.me_id();
+        let theirs = self.windows.get(conversation).map_or(0, |window| {
+            let mine = |row: &&Row| row.message.dto.author_id.as_deref() == Some(me);
+            window.rows().filter(|row| !mine(row)).count()
+        });
+        let passed = at == Landing::Newest
+            && !self.holds_divider(conversation)
+            && self
+                .unread_target(conversation, true)
+                .is_some_and(|(_, count)| count >= OPEN_AT_UNREAD_FROM || count as usize > theirs);
+        self.land(conversation, at);
+        if let Some(window) = self.windows.get_mut(conversation) {
+            window.passed_unread |= passed;
+        }
+    }
+
+    /// The reader has been up in the list. If it reaches back over what was unread (the divider's
+    /// row, or as many of others' messages up to the newest), they have been among the messages
+    /// core had put them past. Not while a selection holds the list.
+    pub(crate) fn reader_was_up(&mut self, conversation: &Conversation) {
+        let reaches =
+            self.holds_divider(conversation) || self.holds_as_many_as_unread(conversation);
+        if let Some(window) = self.windows.get_mut(conversation)
+            && reaches
+            && !window.is_held()
+        {
+            window.passed_unread = false;
+        }
+    }
+
+    /// Whether the rows, ending at the newest, hold as many of others' messages as are unread:
+    /// what there is to go by when the message last read was deleted and its row never loads.
+    fn holds_as_many_as_unread(&self, conversation: &Conversation) -> bool {
+        let (Conversation::Channel { id } | Conversation::DirectMessage { id }) = conversation
+        else {
+            return false;
+        };
+        let Some(Some(snapshot)) = self.reading.markers.get(conversation) else {
+            return false;
+        };
+        let me = self.me_id();
+        self.windows.get(conversation).is_some_and(|window| {
+            // The counts as they are now, which what was deleted since has left.
+            let counted = match self.unread_for(id).0 {
+                0 => snapshot.unread_count,
+                now => now,
+            };
+            let unread = counted + window.unseen;
+            let theirs = window.rows().filter(|row| {
+                !row.message.is_optimistic() && row.message.dto.author_id.as_deref() != Some(me)
+            });
+            !window.is_detached_from_live_edge() && theirs.count() >= unread as usize
+        })
+    }
+
+    /// Whether the divider's row is loaded, or every row there is.
+    pub(crate) fn holds_divider(&self, conversation: &Conversation) -> bool {
+        let Some(after) = self.marker_after(conversation) else {
+            return true;
+        };
+        self.windows
+            .get(conversation)
+            .is_some_and(|window| window.holds_id(after) || window.at_history_start())
     }
 
     /// The message the divider follows.
