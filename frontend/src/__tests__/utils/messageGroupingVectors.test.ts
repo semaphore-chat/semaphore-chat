@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import { shouldGroupWithPrevious } from '../../utils/messageGrouping';
 import { createMessage } from '../test-utils/factories';
 // Also run by semaphore-core (model/row_facts.rs) and the Android app.
@@ -24,15 +24,13 @@ const message = (row: Row) =>
   });
 
 describe('grouping vectors', () => {
-  const zone = process.env.TZ;
   afterAll(() => {
-    if (zone === undefined) delete process.env.TZ;
-    else process.env.TZ = zone;
+    vi.unstubAllEnvs();
   });
 
   it.each(vectors)('$name', (vector) => {
     // `Date` reads TZ on each call, so the calendar day follows the vector's zone.
-    process.env.TZ = vector.zone;
+    vi.stubEnv('TZ', vector.zone);
     expect(shouldGroupWithPrevious(message(vector.previous as Row), message(vector.row as Row))).toBe(vector.continues);
   });
 });
