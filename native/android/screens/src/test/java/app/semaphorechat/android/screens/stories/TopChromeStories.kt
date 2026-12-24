@@ -7,8 +7,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import app.semaphorechat.android.kit.LocalSheetWatch
 import app.semaphorechat.android.kit.Overlay
+import app.semaphorechat.android.kit.chat.MediaItem
+import app.semaphorechat.android.kit.chat.MediaViewer
 import app.semaphorechat.android.kit.SheetWatch
-import app.semaphorechat.android.screens.FullscreenShare
 import app.semaphorechat.android.kit.stories.STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.StorySize
@@ -24,6 +25,7 @@ import app.semaphorechat.android.screens.UpdateInfo
 import app.semaphorechat.android.screens.UpdateState
 
 private val none: () -> Unit = {}
+private val PICTURE = MediaItem("f-moodboard", "moodboard.png", "image/png", video = false, thumbnail = false)
 private val RELEASE = UpdateInfo("0.17.0", "https://example.test/app.apk", "0".repeat(64), 48_000_000, null)
 private const val SIGN_IN = "Your account was signed in to on another device, from 203.0.113.7. If this wasn't you, change your password."
 
@@ -56,24 +58,12 @@ val TOP_CHROME_STORIES: List<Story> = listOf(
         }
     },
     Story("screen-top-call-bar-ringing", TOP_SIZES) { TopChromeLayout(chrome = { Bar() }, urgent = { Ringing() }) { WideChat() } },
-    // Over a fullscreen share: the ringing call alone, on top of it.
+    // Over the media viewer (a fullscreen share is on a call screen, where no ring shows).
     Story("screen-top-fullscreen-ringing", TOP_SIZES) {
         val watch = remember { SheetWatch() }
-        val people = sharing(CLEAN(3), 1)
         CompositionLocalProvider(LocalSheetWatch provides watch) {
             TopChromeLayout(chrome = { Bar() }, urgent = { Ringing() }) {
-                Overlay(fullscreen = true) {
-                    FullscreenShare(
-                        call(people = people),
-                        people[1],
-                        onExit = none,
-                        onMute = none,
-                        onDeafen = none,
-                        onLeave = none,
-                        onStopWatching = none,
-                        onResume = none,
-                    )
-                }
+                Overlay(fullscreen = true) { MediaViewer(listOf(PICTURE), 0, onIndexChange = {}, onClose = none, onShare = none, onSave = none) }
             }
         }
     },
