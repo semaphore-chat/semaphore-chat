@@ -410,7 +410,7 @@ fn a_video_that_plays_can_be_saved_from_its_bar(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn the_bar_drops_what_does_not_fit_and_keeps_play_and_download_longest() {
+fn the_bar_drops_what_does_not_fit_and_keeps_play_and_full_screen_longest() {
     let all = bar_parts(VIDEO_MAX_WIDTH, 11);
     assert!(all.download && all.expand && all.mute && all.time && all.volume);
     // The narrowest video: the volume slider goes first, everything else stays.
@@ -420,9 +420,9 @@ fn the_bar_drops_what_does_not_fit_and_keeps_play_and_download_longest() {
     assert!(all.speed);
     // A longer time label (over an hour) is still shown at the narrowest.
     assert!(bar_parts(VIDEO_MIN_WIDTH, 17).time);
-    // Smaller still: the time, Mute and Expand go before Download.
+    // Smaller still: the time, Mute and Download go before Full screen.
     let tiny = bar_parts(110., 11);
-    assert!(tiny.download && !tiny.expand && !tiny.mute && !tiny.time && !tiny.volume);
+    assert!(tiny.expand && !tiny.download && !tiny.mute && !tiny.time && !tiny.volume);
     let none = bar_parts(40., 11);
     assert!(!none.download && !none.expand);
 }

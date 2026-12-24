@@ -8,11 +8,13 @@
 //! **`seq`.** Spaced out, because a resync has to slot missed messages between rows that keep
 //! theirs: a selection is held by `seq`, and must survive a reconnect.
 
-use crate::cache::{QueryCache, keys};
+use crate::backend::BackendError;
+use crate::cache::{QueryCache, QueryKey, keys};
 use crate::model::{
     AttachmentKind, AttachmentView, ChannelRef, ErrorView, LinkPreviewView, ListOp, MessageRow,
     ReactionView, ReplyToView, SendState, TextStyle, UserView, WebhookView,
 };
+use crate::retry::{self, RetryClass};
 use crate::text::{SpanInput, layout_spans};
 use semaphore_wire::enums::SpanType;
 use semaphore_wire::types::{MessageDto, ReactionDto, SpanDto};
@@ -25,6 +27,8 @@ pub const THREAD_PAGE_SIZE: i64 = 50;
 /// The web client's `MESSAGE_MAX_PAGES`: 40 pages of 25.
 pub const MAX_ROWS: usize = 1000;
 const SEQ_STEP: i64 = 1 << 20;
+/// Left before rows still being sent when a window opens in history: a million rows' worth.
+const HISTORY_ROOM: i64 = SEQ_STEP << 20;
 /// How many deleted ids a window remembers, so a message that arrives after its delete stays gone.
 pub const TOMBSTONES: usize = 128;
 
@@ -63,6 +67,11 @@ impl StoredMessage {
 
     fn is_placeholder_for(&self, client_id: &str) -> bool {
         self.client_id.as_deref() == Some(client_id) && self.dto.id == client_id
+    }
+
+    /// `sent_at` is the server's. A send settled by its ack alone still has this device's clock.
+    fn is_server_dated(&self) -> bool {
+        self.client_id.is_none()
     }
 
     fn is_optimistic(&self) -> bool {
@@ -116,6 +125,8 @@ pub struct Load {
     pub reset: bool,
     /// A gap opened while it ran: what it reads may be from before it.
     pub gapped: bool,
+    /// The [`Window::touch_mark`] when its rows were asked for.
+    pub asked_at: usize,
     /// Where calls joining this load hear how it ended.
     pub done: tokio::sync::watch::Sender<Option<Result<(), crate::platform::CoreError>>>,
 }
@@ -139,6 +150,41 @@ pub enum ResyncOutcome {
     Merged,
     /// The server's rows don't connect to the loaded ones.
     NeedsReset,
+}
+
+/// The oldest row from before a gap. An answer reaches it by holding it or, as it may have been
+/// deleted meanwhile, by holding a message sent before it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ResyncFloor {
+    pub id: Option<String>,
+    /// When the oldest row with a date from the server was sent.
+    pub sent_at: Option<jiff::Timestamp>,
+}
+
+impl ResyncFloor {
+    pub fn is_reached_by(&self, page: &[MessageDto]) -> bool {
+        // Not at an equal time: the page may end between messages sent in the same millisecond.
+        page.iter().any(|dto| {
+            self.id.as_ref() == Some(&dto.id) || self.sent_at.is_some_and(|at| dto.sent_at < at)
+        })
+    }
+}
+
+/// The catch-up a stale window is owed: who is reading, and when to try again after a failure.
+#[derive(Debug, Default)]
+pub struct CatchUp {
+    /// `Window::gaps` when the running resync began.
+    pub reading: Option<u64>,
+    /// Failures in a row.
+    pub attempts: u32,
+    /// The timer leaves the window alone until then.
+    pub retry_at_ms: u64,
+    /// From a 429 or `Retry-After`. No catch-up starts before it, whoever asks.
+    pub server_wait_until_ms: u64,
+    /// 403 or 404: no more tries until a new gap or an open.
+    pub ended: bool,
+    /// The newest settled row's seq when the first unhealed gap opened (`i64::MIN` if none).
+    pub anchor: Option<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -180,6 +226,11 @@ pub struct Window {
     pub stale: bool,
     /// Gaps so far: a resync asked before the latest one may be older than rows held.
     pub gaps: u64,
+    pub catch_up: CatchUp,
+    /// Ids an ack gave to a row in a detached window. Such a row sits where it was typed, past
+    /// rows that aren't loaded, so no newer page may start from it, and the page that holds it
+    /// moves it to its place.
+    off_path: Vec<String>,
     /// Changes when the rows are replaced, so a response to an older request is dropped.
     pub epoch: u64,
     pub loading_older: bool,
@@ -191,6 +242,8 @@ pub struct Window {
     touched: Vec<Touch>,
     /// How much of `touched` is from before the latest gap: see `arrived_since_gap`.
     gap_mark: usize,
+    /// How many touches have left `touched`, so a mark into it stays valid as older ones go.
+    dropped: usize,
     pub last_used: u64,
     /// The last revision handed out. Revisions are unique within a window, not per row: a resync
     /// can slot a missed row at the seq of a row it just deleted, and the UI tells rows apart by
@@ -245,12 +298,18 @@ impl Window {
         self.index_of(id).map(|index| &self.rows[index].message)
     }
 
-    /// The oldest row the server knows about.
-    pub fn oldest_settled_id(&self) -> Option<&str> {
-        self.rows
-            .iter()
-            .find(|row| !row.message.is_placeholder())
-            .map(|row| row.message.dto.id.as_str())
+    /// How far back a resync must read to cover every row from before the gap.
+    pub(crate) fn resync_floor(&self) -> ResyncFloor {
+        let anchor = self.catch_up.anchor;
+        let mut old = self.rows.iter().filter(|row| {
+            !row.message.is_placeholder() && anchor.is_none_or(|anchor| row.seq <= anchor)
+        });
+        ResyncFloor {
+            id: old.clone().next().map(|row| row.message.dto.id.clone()),
+            sent_at: old
+                .find(|row| row.message.is_server_dated())
+                .map(|row| row.message.dto.sent_at),
+        }
     }
 
     /// The newest row the server knows about.
@@ -518,6 +577,7 @@ impl Window {
         self.fetching = self.fetching.saturating_sub(1);
         let touches = if self.fetching == 0 {
             self.gap_mark = 0;
+            self.dropped += self.touched.len();
             std::mem::take(&mut self.touched)
         } else {
             self.touched.clone()
@@ -536,7 +596,13 @@ impl Window {
                     self.delete(&id);
                 }
                 Touch::Sent(message) => {
-                    self.prepend(*message);
+                    if self.loaded
+                        && !self.detached
+                        && !self.by_id.contains_key(&message.dto.id)
+                        && !self.is_tombstoned(&message.dto.id)
+                    {
+                        self.place_before_waiting(vec![*message]);
+                    }
                 }
             }
         }
@@ -585,8 +651,93 @@ impl Window {
 
     /// The rows may have missed events from here on.
     pub fn mark_stale(&mut self) {
+        if !self.stale {
+            let newest = self
+                .rows
+                .iter()
+                .rev()
+                .find(|row| !row.message.is_placeholder() && !row.message.is_optimistic());
+            self.catch_up.anchor = Some(newest.map_or(i64::MIN, |row| row.seq));
+        }
+        self.catch_up.attempts = 0;
+        self.catch_up.retry_at_ms = 0;
+        self.catch_up.ended = false;
         self.stale = true;
         self.gap_mark = self.touched.len();
+    }
+
+    /// Books a failed read of a stale window: when it may be tried again. `failure` is the REST
+    /// failure, if there was one. Returns the status when the server says there's nothing here for
+    /// this user (403, 404), which ends the retries.
+    pub(crate) fn catch_up_failed(
+        &mut self,
+        failure: Option<&BackendError>,
+        now: u64,
+        key: &QueryKey,
+        seed: u64,
+    ) -> Option<u16> {
+        let status = failure.map(|error| error.status);
+        let retry_after_ms = failure.and_then(|error| error.retry_after_ms);
+        let class = match status {
+            // The session has ended already.
+            Some(401) => return None,
+            Some(403 | 404) => {
+                self.catch_up.ended = true;
+                return status;
+            }
+            Some(429) => RetryClass::Transient { retry_after_ms },
+            _ if retry_after_ms.is_some() => RetryClass::Transient { retry_after_ms },
+            // A 5xx is worth asking again, whatever its body says.
+            Some(500.. | 408) | None => RetryClass::Transient {
+                retry_after_ms: None,
+            },
+            Some(_) if failure.is_some_and(|error| error.retryable) => RetryClass::Transient {
+                retry_after_ms: None,
+            },
+            Some(_) => RetryClass::Permanent,
+        };
+        self.catch_up.attempts += 1;
+        let attempts = self.catch_up.attempts;
+        let delay = retry::delay_ms(attempts, class, retry::jitter(seed, key, attempts));
+        self.catch_up.retry_at_ms = now.saturating_add(delay);
+        if status == Some(429) || retry_after_ms.is_some() {
+            self.catch_up.server_wait_until_ms = self.catch_up.retry_at_ms;
+        }
+        None
+    }
+
+    /// My message with this nonce, when the server's copy of it is among the rows.
+    pub(crate) fn delivered(&self, nonce: &str, me: &str) -> Option<&StoredMessage> {
+        self.rows
+            .iter()
+            .rev()
+            .map(|row| &row.message)
+            .find(|message| {
+                !message.is_placeholder()
+                    && message.dto.author_id.as_deref() == Some(me)
+                    && message.dto.client_nonce.as_deref() == Some(nonce)
+            })
+    }
+
+    /// The send's message is here: its own row goes, and the message's row takes its `client_id`,
+    /// which is how that row finds its upload tiles.
+    pub(crate) fn adopt(&mut self, client_id: &str, message_id: &str) {
+        self.remove_optimistic(client_id);
+        if let Some(index) = self.index_of(message_id) {
+            let mut message = self.rows[index].message.clone();
+            message.client_id = Some(client_id.to_owned());
+            self.set_at(index, message);
+        }
+    }
+
+    /// Whether the row a send added is still waiting.
+    pub(crate) fn holds_placeholder(&self, client_id: &str) -> bool {
+        self.placeholder_index(client_id).is_some()
+    }
+
+    /// An ack named a row of this detached window.
+    pub(crate) fn note_off_path(&mut self, id: &str) {
+        self.off_path.push(id.to_owned());
     }
 
     /// Messages that came in while a fetch ran: a resync's answer may be from before them, so one
@@ -608,7 +759,23 @@ impl Window {
     /// unheard. Any other answer from before the gap is dropped (`Window::gaps`), so nothing needs
     /// it.
     pub fn drop_before_gap(&mut self) {
-        self.touched.drain(..std::mem::take(&mut self.gap_mark));
+        self.drop_before(self.dropped + self.gap_mark);
+    }
+
+    /// Where the next event is noted: what was noted before this came before whatever is asked
+    /// for now.
+    pub fn touch_mark(&self) -> usize {
+        self.dropped + self.touched.len()
+    }
+
+    /// An answer asked for at `mark` has replaced the rows: what was noted before it is in that
+    /// answer, or older than its page. Replayed, a message older than the page would land below
+    /// newer ones.
+    pub fn drop_before(&mut self, mark: usize) {
+        let count = mark.saturating_sub(self.dropped).min(self.touched.len());
+        self.touched.drain(..count);
+        self.gap_mark = self.gap_mark.saturating_sub(count);
+        self.dropped += count;
     }
 
     pub fn note_delete(&mut self, id: &str) {
@@ -646,15 +813,21 @@ impl Window {
             .map(|row| row.message)
             .collect();
         self.by_id.clear();
+        self.off_path.clear();
         self.epoch += 1;
         self.loaded = true;
         self.detached = detached;
         self.reset_deferred = None;
         self.stale = false;
+        self.catch_up = CatchUp::default();
         self.at_start = token.is_none();
         self.older_token = token;
         for dto in once_each(newest_first).into_iter().rev() {
             self.push_back(StoredMessage::from_server(dto));
+        }
+        if detached {
+            // Every newer page goes before the rows still being sent.
+            self.high += HISTORY_ROOM;
         }
         for message in unsettled {
             if !self.by_id.contains_key(&message.dto.id) {
@@ -689,7 +862,9 @@ impl Window {
         self.rows
             .iter()
             .rev()
-            .find(|row| !row.message.is_placeholder())
+            .find(|row| {
+                !row.message.is_placeholder() && !self.off_path.contains(&row.message.dto.id)
+            })
             .map(|row| row.message.dto.id.clone())
     }
 
@@ -699,28 +874,43 @@ impl Window {
     pub fn apply_newer_page(&mut self, newest_first: Vec<MessageDto>, more: bool) -> bool {
         let mut run = Vec::new();
         for dto in once_each(newest_first).into_iter().rev() {
-            if self.by_id.contains_key(&dto.id) {
-                self.update_keeping_send(dto);
-            } else {
-                run.push(dto);
+            let off_path = self.off_path.iter().position(|id| *id == dto.id);
+            match self.index_of(&dto.id) {
+                Some(index) => {
+                    if let Some(at) = off_path {
+                        // The rows up to it are loaded now, so it goes where the server has it.
+                        self.off_path.swap_remove(at);
+                        let message = self.rows[index].message.clone();
+                        self.remove_at(index);
+                        run.push(StoredMessage { dto, ..message });
+                    } else {
+                        self.update_keeping_send(dto);
+                    }
+                }
+                None => run.push(StoredMessage::from_server(dto)),
             }
         }
-        let first_unsettled = self.rows.iter().position(|row| row.message.is_optimistic());
-        let (after, before) = match first_unsettled {
-            Some(index) => (
-                index.checked_sub(1).map(|index| self.rows[index].seq),
-                Some(self.rows[index].seq),
-            ),
-            None => (self.rows.back().map(|row| row.seq), None),
-        };
-        if !self.slot_between(after, before, run) {
+        if !self.place_before_waiting(run) {
             return false;
         }
         if !more {
             self.detached = false;
+            self.off_path.clear();
         }
         self.evict_oldest();
         true
+    }
+
+    /// Puts rows after the last one in the server's order: rows still being sent, and those an ack
+    /// named past rows that aren't loaded, stay after them. False if there's no room.
+    fn place_before_waiting(&mut self, run: Vec<StoredMessage>) -> bool {
+        let last = self.rows.iter().rposition(|row| {
+            !row.message.is_optimistic() && !self.off_path.contains(&row.message.dto.id)
+        });
+        let after = last.map(|index| self.rows[index].seq);
+        let next = last.map_or(0, |index| index + 1);
+        let before = self.rows.get(next).map(|row| row.seq);
+        self.slot_between(after, before, run)
     }
 
     pub fn holds_id(&self, id: &str) -> bool {
@@ -756,11 +946,13 @@ impl Window {
             .iter()
             .map(|row| (row.message.dto.id.clone(), row.seq))
             .collect();
+        self.off_path.clear();
         self.epoch += 1;
         self.loaded = false;
         self.owed = None;
         self.detached = false;
         self.stale = false;
+        self.catch_up = CatchUp::default();
         self.at_start = false;
         self.older_token = None;
     }
@@ -786,20 +978,27 @@ impl Window {
 
     /// Merges what the server says after a gap, keeping each surviving row's `seq`. `server` runs
     /// newest first from the live edge, read since the latest gap. When `reaches_oldest` it goes
-    /// back to the start of the history, so a row it doesn't have was deleted during the gap, unless it arrived while the answer was on its
-    /// way: that one stays, with its `seq`, after the rows the gap missed.
+    /// back to the start of the history, so a row it doesn't have was deleted during the gap, unless
+    /// it arrived while the answer was on its way: that one stays, with its `seq`, after the rows
+    /// the gap missed.
     pub fn apply_resync(&mut self, server: Vec<MessageDto>, reaches_oldest: bool) -> ResyncOutcome {
         let server = once_each(server);
         let known: HashSet<&str> = server.iter().map(|dto| dto.id.as_str()).collect();
         let arrived = self.arrived_since_gap();
-        // A row that arrived live says nothing about what lies between it and the older rows.
-        let connects = self.rows.iter().any(|row| {
-            known.contains(row.message.dto.id.as_str()) && !arrived.contains(&row.message.dto.id)
-        });
+        // A row that arrived live says nothing about what lies between it and the older rows:
+        // one that came while this read was out, or since the gap, before a read that failed.
+        let anchor = self.catch_up.anchor;
+        let live = |row: &Row| {
+            arrived.contains(&row.message.dto.id) || anchor.is_some_and(|anchor| row.seq > anchor)
+        };
+        let connects = self
+            .rows
+            .iter()
+            .any(|row| known.contains(row.message.dto.id.as_str()) && !live(row));
         let has_settled = self
             .rows
             .iter()
-            .any(|row| !row.message.is_placeholder() && !arrived.contains(&row.message.dto.id));
+            .any(|row| !row.message.is_placeholder() && !live(row));
         if has_settled && !connects {
             return ResyncOutcome::NeedsReset;
         }
@@ -813,12 +1012,16 @@ impl Window {
                 .rev()
                 .find_map(|dto| self.by_id.get(dto.id.as_str()).copied())
         };
+        // A deleted row older than all of those is told by its date.
+        let back_to = server.last().map(|dto| dto.sent_at);
         if let Some(from) = oldest_covered {
             let gone: Vec<String> = self
                 .rows
                 .iter()
                 .filter(|row| {
-                    row.seq >= from
+                    let sent_within = row.message.is_server_dated()
+                        && back_to.is_some_and(|back_to| row.message.dto.sent_at > back_to);
+                    (row.seq >= from || sent_within)
                         && !row.message.is_placeholder()
                         && !known.contains(row.message.dto.id.as_str())
                         && !arrived.contains(&row.message.dto.id)
@@ -831,7 +1034,7 @@ impl Window {
         }
 
         // Walk oldest to newest, updating known rows and gathering runs of missed ones.
-        let mut run: Vec<MessageDto> = Vec::new();
+        let mut run: Vec<StoredMessage> = Vec::new();
         let mut before: Option<i64> = None;
         let mut oldest_first = server;
         oldest_first.reverse();
@@ -849,7 +1052,7 @@ impl Window {
                     self.update_keeping_send(dto);
                 }
             } else {
-                run.push(dto);
+                run.push(StoredMessage::from_server(dto));
             }
         }
         // What's left is newer than every known row, but goes before rows still being sent and
@@ -866,6 +1069,7 @@ impl Window {
             return ResyncOutcome::NeedsReset;
         }
         self.stale = false;
+        self.catch_up = CatchUp::default();
         self.drop_before_gap();
         self.evict_oldest();
         ResyncOutcome::Merged
@@ -882,7 +1086,7 @@ impl Window {
         &mut self,
         after: Option<i64>,
         before: Option<i64>,
-        run: Vec<MessageDto>,
+        run: Vec<StoredMessage>,
     ) -> bool {
         if run.is_empty() {
             return true;
@@ -891,8 +1095,8 @@ impl Window {
         let (start, step) = match (after, before) {
             (_, None) => {
                 // Past the end: ordinary new rows.
-                for dto in run {
-                    self.push_back(StoredMessage::from_server(dto));
+                for message in run {
+                    self.push_back(message);
                 }
                 return true;
             }
@@ -908,7 +1112,7 @@ impl Window {
                     .rows
                     .get(next)
                     .map_or(before, |row| row.seq.min(before));
-                let step = (before - after) / (count + 1);
+                let step = ((before - after) / (count + 1)).min(SEQ_STEP);
                 if step < 1 {
                     return false;
                 }
@@ -917,16 +1121,16 @@ impl Window {
         };
         let first = start + step;
         let at = self.rows.partition_point(|row| row.seq < first);
-        for (offset, dto) in run.into_iter().enumerate() {
+        for (offset, message) in run.into_iter().enumerate() {
             let seq = start + step * (offset as i64 + 1);
-            self.by_id.insert(dto.id.clone(), seq);
+            self.by_id.insert(message.dto.id.clone(), seq);
             let revision = self.next_revision();
             self.rows.insert(
                 at + offset,
                 Row {
                     seq,
                     revision,
-                    message: StoredMessage::from_server(dto),
+                    message,
                 },
             );
         }

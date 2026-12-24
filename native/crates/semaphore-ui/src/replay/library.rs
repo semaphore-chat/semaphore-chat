@@ -21,6 +21,8 @@ use std::collections::HashMap;
 /// Cards are at least this wide (the web's `minmax(260px, 1fr)` grid).
 const CARD_MIN: f32 = 260.;
 const GAP: f32 = 16.;
+/// A card's border and the padding around its player, both sides.
+const CARD_INSET: f32 = 18.;
 
 pub struct ClipLibrary {
     own: bool,
@@ -102,7 +104,13 @@ impl ClipLibrary {
         cx.notify();
     }
 
-    fn player(&mut self, clip: &Clip, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `room`: the width a card leaves the player, once measured.
+    fn player(
+        &mut self,
+        clip: &Clip,
+        room: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let players = self.players.clone()?;
         let (player, _) = self.made.entry(clip.id.clone()).or_insert_with(|| {
             let player = players.create(&clip_attachment(clip), cx);
@@ -127,9 +135,37 @@ impl ClipLibrary {
             (player, subscription)
         });
         Some(match player {
-            AttachmentPlayer::Video(video) => video.clone().into_any_element(),
+            AttachmentPlayer::Video(video) => {
+                if let Some(room) = room {
+                    video.update(cx, |video, _| video.set_room(room));
+                }
+                video.clone().into_any_element()
+            }
             AttachmentPlayer::Audio(audio) => audio.clone().into_any_element(),
         })
+    }
+
+    /// Starts a clip as its play button does, for the tests and stories.
+    #[cfg(any(test, feature = "stories"))]
+    pub(crate) fn play(
+        &mut self,
+        clip_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<crate::player::VideoPlayer>> {
+        let clip = self
+            .view
+            .clips
+            .iter()
+            .find(|clip| clip.id == clip_id)?
+            .clone();
+        self.player(&clip, None, cx)?;
+        match &self.made.get(clip_id)?.0 {
+            AttachmentPlayer::Video(video) => {
+                video.update(cx, |video, cx| video.toggle(cx));
+                Some(video.clone())
+            }
+            AttachmentPlayer::Audio(_) => None,
+        }
     }
 
     fn still(cx: &App) -> AnyElement {
@@ -153,10 +189,18 @@ impl ClipLibrary {
             .into_any_element()
     }
 
-    fn card(&mut self, clip: &Clip, width: Length, cx: &mut Context<Self>) -> AnyElement {
+    fn card(
+        &mut self,
+        clip: &Clip,
+        width: Length,
+        room: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let busy = self.view.busy.contains(&clip.id);
         let downloading = self.downloading.contains(&clip.id);
-        let media = self.player(clip, cx).unwrap_or_else(|| Self::still(cx));
+        let media = self
+            .player(clip, room, cx)
+            .unwrap_or_else(|| Self::still(cx));
         let sem = cx.sem();
         let id = clip.id.clone();
         let event = |make: fn(&Clip) -> ClipEvent, clip: &Clip| {
@@ -447,6 +491,8 @@ impl Render for ClipLibrary {
         } else {
             px((available - GAP * (columns - 1) as f32) / columns as f32).into()
         };
+        let room = (available > 0.)
+            .then(|| (available - GAP * (columns - 1) as f32) / columns as f32 - CARD_INSET);
         let body = match &self.view.state {
             LoadState::Loading if self.view.clips.is_empty() => {
                 let sem = cx.sem();
@@ -530,7 +576,7 @@ impl Render for ClipLibrary {
                 let clips = self.view.clips.clone();
                 let cards: Vec<AnyElement> = clips
                     .iter()
-                    .map(|clip| self.card(clip, card_width, cx))
+                    .map(|clip| self.card(clip, card_width, room, cx))
                     .collect();
                 let error = self.view.error.as_ref().map(|error| {
                     div().mb(px(16.)).child(Alert::new(

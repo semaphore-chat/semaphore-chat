@@ -99,6 +99,18 @@ pub fn message(id: &str, author: &str, text: &str) -> MessageDto {
     serde_json::from_value(message_json(id, author, text)).unwrap()
 }
 
+/// Sent `seconds` after the first message of a history.
+pub fn sent_at(seconds: u32) -> String {
+    format!(
+        "2026-09-22T{:02}:{:02}:{:02}.000Z",
+        10 + seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
+/// Sent as many seconds in as the number its id ends in, so that dates and order agree. One
+/// without a number is newer than those.
 pub fn message_json(id: &str, author: &str, text: &str) -> Value {
     json!({
         "id": id,
@@ -109,7 +121,7 @@ pub fn message_json(id: &str, author: &str, text: &str) -> Value {
         "reactions": [],
         "pinned": false,
         "replyCount": 0,
-        "sentAt": "2026-09-22T18:00:00.000Z",
+        "sentAt": sent_at(number(id).unwrap_or(8 * 3600)),
     })
 }
 
@@ -250,8 +262,13 @@ pub struct FakeBackend {
     pub gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// The next channel page fails with this, after its gate.
     pub page_error: Mutex<Option<BackendError>>,
+    /// The next thread replies read fails with this.
+    pub replies_error: Mutex<Option<BackendError>>,
     /// Likewise for the next around-page.
     pub around_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next read around a message fails with this, after its gate.
+    pub around_error: Mutex<Option<BackendError>>,
+    pub around_failures: AtomicU64,
     pub around_requests: AtomicU64,
     pub unread: Mutex<Vec<Value>>,
     pub unread_requests: AtomicU64,
@@ -820,6 +837,10 @@ impl MessagesBackend for FakeBackend {
         if let Some(gate) = gate {
             let _ = gate.await;
         }
+        if let Some(error) = self.around_error.lock().unwrap().take() {
+            self.around_failures.fetch_add(1, Ordering::SeqCst);
+            return Err(error);
+        }
         page
     }
 
@@ -843,6 +864,9 @@ impl MessagesBackend for FakeBackend {
         token: Option<String>,
         limit: Option<i64>,
     ) -> BackendResult<wire::ThreadRepliesResponseDto> {
+        if let Some(error) = self.replies_error.lock().unwrap().take() {
+            return Err(error);
+        }
         let rows = self
             .thread_replies
             .lock()

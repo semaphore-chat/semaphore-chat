@@ -57,6 +57,8 @@ pub struct VideoPlayer {
     speed: SpeedMenu,
     poster: Option<ImageSource>,
     size: (f32, f32),
+    /// The width its container leaves it, when narrower than `size` may be ([`Self::set_room`]).
+    room: Option<f32>,
     expanded: bool,
     /// The pointer moved within `HIDE_AFTER`: the controls show while playing.
     awake: bool,
@@ -115,6 +117,7 @@ impl VideoPlayer {
             speed: SpeedMenu::default(),
             poster: None,
             size: model::video_box(dimensions.0, dimensions.1),
+            room: None,
             expanded: false,
             awake: true,
             hide: None,
@@ -157,6 +160,13 @@ impl VideoPlayer {
     /// Takes the box of the kit `AttachmentTile` it is drawn in.
     pub fn set_size(&mut self, size: (f32, f32)) {
         self.size = size;
+    }
+
+    /// The width its container leaves it: the player is never wider, and its bar shows only the
+    /// controls that fit. Call it where the player sits in a box that can be narrower than
+    /// [`Self::size`], or the controls on the right are cut off.
+    pub fn set_room(&mut self, width: f32) {
+        self.room = Some(width);
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -527,7 +537,7 @@ impl VideoPlayer {
         let width = if self.expanded {
             f32::from(window.viewport_size().width)
         } else {
-            self.size.0
+            self.room.map_or(self.size.0, |room| room.min(self.size.0))
         };
         model::bar_parts(
             width,
@@ -640,14 +650,11 @@ impl VideoPlayer {
             self.source.filename,
             crate::format::file_size(self.source.size)
         );
-        div()
+        let pill = div()
             .id("player-caption")
             .test_support()
             .aria_label(label)
-            .absolute()
-            .left(px(8.))
-            .bottom(px(8.))
-            .max_w(px((self.size.0 - 16.).max(0.)))
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(6.))
@@ -663,10 +670,18 @@ impl VideoPlayer {
                     .truncate()
                     .child(text(Variant::Caption, self.source.filename.clone())),
             )
-            .child(text(
+            .child(div().flex_none().child(text(
                 Variant::Caption,
                 crate::format::file_size(self.source.size),
-            ))
+            )));
+        // Inside the tile as drawn, which a card may make narrower than the video asks for.
+        div()
+            .absolute()
+            .left(px(8.))
+            .right(px(8.))
+            .bottom(px(8.))
+            .flex()
+            .child(pill)
             .into_any_element()
     }
 

@@ -636,8 +636,8 @@ async fn a_resync_that_ends_during_a_load_changes_nothing() {
     drain().await;
     release_page.send(()).unwrap();
     driving.await.unwrap();
-    // Its second page, and no second resync.
-    assert_eq!(pages(&rig), asked + 1);
+    // Outdated by the second gap, it reads no second page; and no second resync starts.
+    assert_eq!(pages(&rig), asked);
     rig.sync();
     assert_eq!(rig.ids(), held, "the resync's rows were dropped");
     release_around.send(()).unwrap();
@@ -1139,7 +1139,9 @@ async fn rows_a_resync_replaces_land_again() {
     rig.backend.set_messages(history("m", 1500));
     *rig.backend.unread.lock().unwrap() = counts("m-199", 1300);
     let events = reconnect(&mut rig).await;
-    assert_eq!(one_landing(&events), Landing::Newest);
+    let after_seq = rig.row("m-199").seq;
+    assert_eq!(one_landing(&events), Landing::Unread { after_seq });
+    assert!(rig.ids().contains(&"m-200".to_owned()));
     assert_eq!(marks(&rig).len(), before, "{:?}", marks(&rig));
 }
 

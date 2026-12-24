@@ -1,0 +1,42 @@
+# A catch-up after a gap that fails is tried again, and a send whose ack was lost ends as one row.
+# State checks, and one shot of the end.
+app 1280 1000
+wait idle
+click auth-connect
+wait core session signed-out within 5
+wait idle
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core channel $ID(cc-general)
+wait core rows >= 14
+
+# 1. A message posted unheard, and the catch-up that would fetch it refused.
+server refuse_connections "{\"refuse\": true}"
+server drop_connections
+wait core connection disconnected within 5
+server post_as "{\"channelId\": \"$ID(cc-general)\", \"authorId\": \"$ID(u-priya)\", \"text\": \"said while you were away\", \"broadcast\": false}"
+server fail_route "{\"operationId\": \"MessagesController_findAllForChannel\", \"status\": 503, \"code\": \"UNAVAILABLE\"}"
+server refuse_connections "{\"refuse\": false}"
+wait core connection connected within 20
+wait core text "said while you were away" within 10
+expect core count "said while you were away" 1
+
+# 2. The ack is lost and the socket goes before it times out.
+server drop_acks "{\"drop\": true}"
+type "did this arrive"
+press enter
+wait core text "did this arrive"
+server drop_connections
+server drop_acks "{\"drop\": false}"
+wait core connection disconnected within 5
+wait core connection connected within 20
+wait core sent "did this arrive" within 15
+expect core count "did this arrive" 1
+expect core count "said while you were away" 1
+
+wait idle
+shot 00-caught-up
