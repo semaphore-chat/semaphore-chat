@@ -1,6 +1,6 @@
 /**
  * Instance admin > Communities (#848 C4): every community with its member and channel counts, a search, a link into
- * the community and the admin force-delete (asked first).
+ * the community and the admin force-delete (its name typed to confirm, as in the community's own settings).
  */
 import { useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -46,6 +46,7 @@ export function CommunitiesSection({ rights, onBack }: { rights: AdminCommunitie
     title: target ? `Delete ${target.name}?` : 'Delete this community?',
     description: 'Every channel, message and membership goes with it. This cannot be undone.',
     confirmLabel: 'Delete community',
+    phrase: { phrase: target?.name ?? '', label: 'Community name' },
     run: async () => {
       if (target !== null) await remove(target.id);
     },

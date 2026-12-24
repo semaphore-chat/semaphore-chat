@@ -201,6 +201,7 @@ test.describe('The Lounge instance admin', () => {
     const dialog = page.getByRole('dialog', { name: `Delete ${name}?` });
     await expect(dialog).toBeVisible(EVENTUAL);
     await shot(page, testInfo, 'communities-delete-dialog');
+    await dialog.getByRole('textbox', { name: /Community name/ }).fill(name);
     await dialog.getByRole('button', { name: 'Delete community' }).click();
     await expect
       .poll(async () => {
