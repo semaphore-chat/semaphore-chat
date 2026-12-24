@@ -4,7 +4,9 @@
  * listener the instance's /desktop-login page hands the code back to.
  */
 import http from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { http as msw, passthrough } from 'msw';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { server } from '../msw/server';
 import {
   BrowserLoginSessions,
   buildBrowserLoginUrl,
@@ -31,6 +33,9 @@ function paramsOf(attempt: BrowserLoginAttempt) {
   const query = new URLSearchParams(attempt.url.split('#/desktop-login?')[1]);
   return { state: query.get('state')!, port: Number(query.get('port')) };
 }
+
+// The requests here go to the listener under test, on this machine.
+beforeEach(() => server.use(msw.all(/^http:\/\/127\.0\.0\.1:\d+\//, () => passthrough())));
 
 let attempt: BrowserLoginAttempt | undefined;
 afterEach(() => attempt?.cancel());

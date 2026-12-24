@@ -28,6 +28,7 @@ import {
 import { clearComposerDrafts } from '../../../hooks/useComposerDraft';
 import { createChannel, createMessage, createTestQueryClient, renderWithProviders, resetFactoryCounter } from '../../test-utils';
 import { SpanType, type Message } from '../../../types/message.type';
+import { chatScreenHandlers } from '../../msw/chatScreenHandlers';
 
 // The API client against MSW (the channel list's pending and failed cases are served per test).
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
@@ -268,6 +269,8 @@ async function openActionsWithEnter(text: string) {
   fireEvent.keyDown(row, { key: 'Enter' });
   return screen.findByRole('dialog');
 }
+
+beforeEach(() => server.use(...chatScreenHandlers));
 
 describe('ChannelChat writes only to a channel known to be a text channel (I1)', () => {
   // Built for a phone (Back).

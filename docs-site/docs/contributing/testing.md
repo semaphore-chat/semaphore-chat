@@ -72,6 +72,10 @@ it('should not expose sensitive fields', () => {
 
 Test files live in `frontend/src/__tests__/` organized by type: `components/`, `hooks/`, `features/`.
 
+A request with no MSW handler fails the test that sent it, even when the component
+swallows the error. Add a handler in that test with `server.use(...)`, typed with the
+generated response type; `msw/handlers.ts` holds only the defaults shared by many screens.
+
 ```bash
 # All tests
 docker compose run --rm frontend pnpm run test
