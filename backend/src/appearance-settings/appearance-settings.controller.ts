@@ -11,6 +11,7 @@ import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { AppearanceSettingsService } from './appearance-settings.service';
 import { UpdateAppearanceSettingsDto } from './dto/update-appearance-settings.dto';
 import { AppearanceSettingsResponseDto } from './dto/appearance-settings-response.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('appearance-settings')
 @UseGuards(JwtAuthGuard)
@@ -24,6 +25,7 @@ export class AppearanceSettingsController {
    */
   @Get()
   @ApiOkResponse({ type: AppearanceSettingsResponseDto })
+  @CheckedElsewhere('own user id only')
   async getSettings(
     @Request() req: { user: { id: string } },
   ): Promise<AppearanceSettingsResponseDto> {
@@ -35,6 +37,7 @@ export class AppearanceSettingsController {
    */
   @Patch()
   @ApiOkResponse({ type: AppearanceSettingsResponseDto })
+  @CheckedElsewhere('own user id only')
   async updateSettings(
     @Request() req: { user: { id: string } },
     @Body() dto: UpdateAppearanceSettingsDto,

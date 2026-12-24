@@ -36,6 +36,7 @@ import { RoomName } from '@/common/utils/room-name.util';
 import { isUUID } from 'class-validator';
 import { MessageSendService } from './message-send.service';
 import { toWirePayload } from '@/websocket/websocket-wire.util';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @UseFilters(WsLoggingExceptionFilter)
 @WebSocketGateway({
@@ -186,6 +187,7 @@ export class MessagesGateway
   }
 
   @SubscribeMessage(ClientEvents.TYPING_START)
+  @CheckedElsewhere('the socket must already be in the room')
   handleTypingStart(
     @MessageBody() payload: TypingEventDto,
     @ConnectedSocket() client: Socket,
@@ -213,6 +215,7 @@ export class MessagesGateway
   }
 
   @SubscribeMessage(ClientEvents.TYPING_STOP)
+  @CheckedElsewhere('the socket must already be in the room')
   handleTypingStop(
     @MessageBody() payload: TypingEventDto,
     @ConnectedSocket() client: Socket,

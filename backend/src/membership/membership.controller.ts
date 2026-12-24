@@ -40,6 +40,7 @@ import {
 
 import { AuthenticatedRequest } from '@/types';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('membership')
 @UseGuards(JwtAuthGuard, RbacGuard)
@@ -142,6 +143,7 @@ export class MembershipController {
   }
 
   @Get('/user/:userId')
+  @CheckedElsewhere('refused unless it is your own id')
   findAllForUser(
     @Param('userId', ParseUUIDPipe) userId: string,
     @Req() req: AuthenticatedRequest,
@@ -153,6 +155,7 @@ export class MembershipController {
   }
 
   @Get('/my')
+  @CheckedElsewhere('own memberships only')
   findMyMemberships(
     @Req() req: AuthenticatedRequest,
   ): Promise<MembershipResponseDto[]> {
@@ -198,6 +201,7 @@ export class MembershipController {
   @ApiNotFoundResponse({
     description: 'The caller is not a member of the community',
   })
+  @CheckedElsewhere('own membership only')
   leaveCommunity(
     @Param('communityId', ParseUUIDPipe) communityId: string,
     @Req() req: AuthenticatedRequest,

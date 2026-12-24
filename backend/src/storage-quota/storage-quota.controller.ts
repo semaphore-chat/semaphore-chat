@@ -28,6 +28,7 @@ import {
   UserStorageListResponseDto,
   InstanceStorageStatsDto,
 } from './dto/storage-stats.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('storage')
 @UseGuards(JwtAuthGuard, RbacGuard)
@@ -39,6 +40,7 @@ export class StorageQuotaController {
    */
   @Get('my-usage')
   @ApiOkResponse({ type: UserStorageStatsDto })
+  @CheckedElsewhere('own user id only')
   async getMyStorageStats(
     @Req() req: AuthenticatedRequest,
   ): Promise<UserStorageStatsDto> {

@@ -41,6 +41,7 @@ import { RbacResource, RbacResourceType } from '@/auth/rbac-resource.decorator';
 import { AuthenticatedRequest } from '@/types';
 
 import { SuccessResponseDto } from '@/common/dto/common-response.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('users')
 @UseInterceptors(ClassSerializerInterceptor)
@@ -67,6 +68,7 @@ export class UserController {
   @Get('profile')
   @UseGuards(JwtAuthGuard)
   @ApiOkResponse({ type: UserEntity })
+  @CheckedElsewhere('own user id only')
   async getProfile(@Req() req: AuthenticatedRequest): Promise<UserEntity> {
     const profile = await this.userService.findById(req.user.id);
     if (!profile) {
@@ -80,6 +82,7 @@ export class UserController {
   @Patch('profile')
   @UseGuards(JwtAuthGuard)
   @ApiOkResponse({ type: UserEntity })
+  @CheckedElsewhere('own user id only; pictures must be your own uploads')
   async updateProfile(
     @Req() req: AuthenticatedRequest,
     @Body() updateProfileDto: UpdateProfileDto,
@@ -90,6 +93,7 @@ export class UserController {
   @Get('username/:name')
   @UseGuards(JwtAuthGuard)
   @ApiOkResponse({ type: UserEntity })
+  @CheckedElsewhere('public profile of any user')
   async getUserByName(@Param('name') username: string): Promise<UserEntity> {
     const user = await this.userService.findByUsername(username);
 
@@ -106,6 +110,9 @@ export class UserController {
   @ApiOkResponse({ type: [UserEntity] })
   @ApiQuery({ name: 'limit', required: false, type: 'integer' })
   @ApiQuery({ name: 'communityId', required: false })
+  @CheckedElsewhere(
+    'people from your communities or an exact username, unless you hold READ_USER',
+  )
   searchUsers(
     @Req() req: AuthenticatedRequest,
     @Query('q') query: string,
@@ -257,6 +264,7 @@ export class UserController {
   @Post('block/:userId')
   @UseGuards(JwtAuthGuard)
   @ApiCreatedResponse({ type: SuccessResponseDto })
+  @CheckedElsewhere('own block list only')
   async blockUser(
     @Req() req: AuthenticatedRequest,
     @Param('userId', ParseUUIDPipe) userId: string,
@@ -271,6 +279,7 @@ export class UserController {
   @Delete('block/:userId')
   @UseGuards(JwtAuthGuard)
   @ApiOkResponse({ type: SuccessResponseDto })
+  @CheckedElsewhere('own block list only')
   async unblockUser(
     @Req() req: AuthenticatedRequest,
     @Param('userId', ParseUUIDPipe) userId: string,
@@ -285,6 +294,7 @@ export class UserController {
   @Get('blocked')
   @UseGuards(JwtAuthGuard)
   @ApiOkResponse({ type: [UserEntity] })
+  @CheckedElsewhere('own block list only')
   async getBlockedUsers(
     @Req() req: AuthenticatedRequest,
   ): Promise<UserEntity[]> {
@@ -297,6 +307,7 @@ export class UserController {
   @Get('blocked/:userId')
   @UseGuards(JwtAuthGuard)
   @ApiOkResponse({ type: BlockedStatusResponseDto })
+  @CheckedElsewhere('own block list only')
   async isUserBlocked(
     @Req() req: AuthenticatedRequest,
     @Param('userId', ParseUUIDPipe) userId: string,
@@ -308,6 +319,7 @@ export class UserController {
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   @ApiOkResponse({ type: UserEntity })
+  @CheckedElsewhere('public profile of any user')
   async getUserById(
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<UserEntity> {

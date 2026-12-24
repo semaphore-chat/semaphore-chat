@@ -12,6 +12,7 @@ import { MembershipService } from './membership.service';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { AuthenticatedRequest } from '@/types';
 import { AcceptInviteResponseDto } from '@/invite/dto/accept-invite-response.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 /**
  * Joining an invite with an existing account.
@@ -33,6 +34,7 @@ export class AcceptInviteController {
   @Throttle({ short: { limit: 3, ttl: 1000 }, long: { limit: 10, ttl: 60000 } })
   @ApiOperation({ operationId: 'inviteControllerAcceptInvite' })
   @ApiOkResponse({ type: AcceptInviteResponseDto })
+  @CheckedElsewhere('anyone signed in with a usable code, throttled')
   async acceptInvite(
     @Req() req: AuthenticatedRequest,
     @Param('code') code: string,

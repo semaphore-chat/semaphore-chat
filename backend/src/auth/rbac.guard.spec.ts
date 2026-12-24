@@ -10,6 +10,7 @@ import {
   createMockWsExecutionContext,
 } from '@/test-utils';
 import { ResourceIdSource, RbacResourceType } from './rbac-resource.decorator';
+import { IS_PUBLIC_KEY } from './public.decorator';
 
 describe('RbacGuard', () => {
   let guard: RbacGuard;
@@ -29,18 +30,75 @@ describe('RbacGuard', () => {
   });
 
   describe('No RBAC actions required', () => {
-    it('should allow access when no RBAC actions are required', async () => {
-      const user = UserFactory.build();
-      const context = createMockHttpExecutionContext({ user });
-
-      jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue([]);
-
+    const check = async (mark?: string, isPublic?: boolean) => {
+      const context = createMockHttpExecutionContext({
+        user: UserFactory.build(),
+      });
+      jest
+        .spyOn(reflector, 'getAllAndOverride')
+        .mockImplementation((key) =>
+          key === IS_PUBLIC_KEY ? isPublic : undefined,
+        );
+      jest.spyOn(reflector, 'get').mockReturnValue(mark);
+      jest.mocked(context.getHandler).mockReturnValue(function handler() {});
+      jest.mocked(context.getClass).mockReturnValue(class Controller {});
       const result = await guard.canActivate(context);
-
-      expect(result).toBe(true);
       expect(
         permissionsService.verifyActionsForUserAndResource,
       ).not.toHaveBeenCalled();
+      return result;
+    };
+
+    it('refuses a handler that says nothing', async () => {
+      await expect(check()).resolves.toBe(false);
+    });
+
+    it('allows a handler marked as checked elsewhere', async () => {
+      await expect(check('own user id only')).resolves.toBe(true);
+    });
+
+    it('allows a public handler', async () => {
+      await expect(check(undefined, true)).resolves.toBe(true);
+    });
+  });
+
+  describe('a declared resource the request does not name', () => {
+    const check = async (
+      data: unknown,
+      role: InstanceRole = InstanceRole.USER,
+    ) => {
+      const context = createMockWsExecutionContext({
+        client: { handshake: { user: UserFactory.build({ role }) } },
+        data: data as Record<string, unknown>,
+      });
+      jest
+        .spyOn(reflector, 'getAllAndOverride')
+        .mockReturnValueOnce([RbacActions.CREATE_MESSAGE])
+        .mockReturnValueOnce({
+          type: RbacResourceType.CHANNEL,
+          idKey: 'channelId',
+          source: ResourceIdSource.PAYLOAD,
+        });
+      permissionsService.verifyActionsForUserAndResource.mockResolvedValue(
+        true,
+      );
+      return guard.canActivate(context);
+    };
+
+    it.each([
+      ['missing', {}],
+      ['null', { channelId: null }],
+      ['empty', { channelId: '' }],
+      ['not text', { channelId: { not: 'x' } }],
+    ])('refuses an id that is %s', async (_name, data) => {
+      await expect(check(data)).resolves.toBe(false);
+      expect(
+        permissionsService.verifyActionsForUserAndResource,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('leaves an instance owner to validation, which names what is missing', async () => {
+      await expect(check({}, InstanceRole.OWNER)).resolves.toBe(true);
     });
   });
 
@@ -542,7 +600,7 @@ describe('RbacGuard', () => {
   });
 
   describe('Edge cases', () => {
-    it('should handle missing resource ID gracefully', async () => {
+    it('refuses a request that leaves out the declared id', async () => {
       const user = UserFactory.build();
       const context = createMockHttpExecutionContext({
         user,
@@ -562,13 +620,11 @@ describe('RbacGuard', () => {
         .spyOn(permissionsService, 'verifyActionsForUserAndResource')
         .mockResolvedValue(true);
 
-      await guard.canActivate(context);
+      await expect(guard.canActivate(context)).resolves.toBe(false);
 
       expect(
         permissionsService.verifyActionsForUserAndResource,
-      ).toHaveBeenCalledWith(user.id, undefined, RbacResourceType.CHANNEL, [
-        RbacActions.CREATE_MESSAGE,
-      ]);
+      ).not.toHaveBeenCalled();
     });
 
     it('should handle null user gracefully', async () => {

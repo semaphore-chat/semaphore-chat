@@ -20,6 +20,7 @@ import { WebsocketService } from '@/websocket/websocket.service';
 import { WsJwtAuthGuard } from '@/auth/ws-jwt-auth.guard';
 import { WsThrottleGuard } from '@/auth/ws-throttle.guard';
 import { WsLoggingExceptionFilter } from '@/websocket/ws-exception.filter';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @UseFilters(WsLoggingExceptionFilter)
 @WebSocketGateway({
@@ -54,6 +55,7 @@ export class PresenceGateway
     this.logger.debug(`Client connected to PresenceGateway: ${client.id}`);
   }
   @SubscribeMessage(ClientEvents.PRESENCE_ONLINE)
+  @CheckedElsewhere('own connection only')
   async handleMessage(
     @ConnectedSocket() client: Socket & { handshake: { user: UserEntity } },
     @MessageBody() data?: PresenceOnlineDto,

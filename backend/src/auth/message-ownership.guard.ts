@@ -22,8 +22,8 @@ import { RbacResourceType } from './rbac-resource.decorator';
  *   assertMayStillWrite.
  * - A non-author may only DELETE, and only with DELETE_ANY_MESSAGE for the
  *   message's channel/community. DM messages are author-only.
- * - Everything else is denied. This guard never delegates to RbacGuard: with
- *   no @RequiredActions that guard allows everyone.
+ * - Everything else is denied. This guard decides on its own; it never
+ *   delegates to RbacGuard.
  * - A missing message propagates the service's NotFoundException (404).
  */
 @Injectable()

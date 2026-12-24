@@ -61,6 +61,7 @@ import { randomUUID } from 'crypto';
 import { encodePageToken } from '@/common/utils/page-token.utils';
 import { LINK_PREVIEWS_QUEUE } from '@/jobs/jobs.constants';
 import { LinkPreviewJobData } from '@/jobs/jobs.types';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 /**
  * Search results are a bare array, so the cursor for the next page travels in
@@ -413,6 +414,9 @@ export class MessagesController {
   @Post(':id/attachments')
   @ApiCreatedResponse({ type: MessageDto })
   @UseGuards(JwtAuthGuard, MessageOwnershipGuard)
+  @CheckedElsewhere(
+    'MessageOwnershipGuard: the author, who may still post there',
+  )
   async addAttachment(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() addAttachmentDto: AddAttachmentDto,
@@ -471,6 +475,9 @@ export class MessagesController {
   @Patch(':id')
   @ApiOkResponse({ type: MessageDto })
   @UseGuards(JwtAuthGuard, MessageOwnershipGuard)
+  @CheckedElsewhere(
+    'MessageOwnershipGuard: the author, who may still post there',
+  )
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updateMessageDto: UpdateMessageDto,
@@ -540,6 +547,9 @@ export class MessagesController {
   @HttpCode(204)
   @Delete(':id')
   @UseGuards(JwtAuthGuard, MessageOwnershipGuard)
+  @CheckedElsewhere(
+    'MessageOwnershipGuard: the author, or DELETE_ANY_MESSAGE (never in a DM)',
+  )
   async remove(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
     // First get the message to know which channel to notify
     const messageToDelete = await this.messagesService.findOne(id);

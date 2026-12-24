@@ -4,6 +4,7 @@ import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { GifsService } from './gifs.service';
 import { GifSearchResponseDto } from './dto/gif-response.dto';
 import { GifQueryDto } from './dto/gif-query.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('gifs')
 @UseGuards(JwtAuthGuard)
@@ -16,6 +17,7 @@ export class GifsController {
   @Get('search')
   @ApiOkResponse({ type: GifSearchResponseDto })
   @ApiQuery({ name: 'q', required: true })
+  @CheckedElsewhere('any signed-in user; no user data')
   async search(
     @Query('q') q: string,
     @Query() query: GifQueryDto,
@@ -29,6 +31,7 @@ export class GifsController {
    */
   @Get('featured')
   @ApiOkResponse({ type: GifSearchResponseDto })
+  @CheckedElsewhere('any signed-in user; no user data')
   async featured(@Query() query: GifQueryDto): Promise<GifSearchResponseDto> {
     return this.gifsService.featured(query.limit, query.pos);
   }

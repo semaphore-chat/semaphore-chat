@@ -41,6 +41,7 @@ import {
 } from '@/auth/rbac-resource.decorator';
 import { AuthenticatedRequest } from '@/types';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @ApiTags('Community')
 @ApiBearerAuth()
@@ -72,6 +73,7 @@ export class CommunityController {
   @Get('/mine')
   @ApiOkResponse({ type: [CommunityResponseDto] })
   // No RBAC check needed - users can always see their own communities
+  @CheckedElsewhere('own user id only')
   findAllMine(
     @Req() req: AuthenticatedRequest,
   ): Promise<CommunityResponseDto[]> {

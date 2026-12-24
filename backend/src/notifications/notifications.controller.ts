@@ -36,6 +36,7 @@ import {
   ClearNotificationDataResponseDto,
 } from './dto/notification-response.dto';
 import { PushNotificationsService } from '@/push-notifications/push-notifications.service';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
@@ -51,6 +52,7 @@ export class NotificationsController {
    */
   @Get()
   @ApiOkResponse({ type: NotificationListResponseDto })
+  @CheckedElsewhere('own user id, and only what you can still see')
   async getNotifications(
     @Req() req: AuthenticatedRequest,
     @Query() query: NotificationQueryDto,
@@ -89,6 +91,7 @@ export class NotificationsController {
    */
   @Get('unread-count')
   @ApiOkResponse({ type: UnreadCountResponseDto })
+  @CheckedElsewhere('own user id, and only what you can still see')
   async getUnreadCount(
     @Req() req: AuthenticatedRequest,
   ): Promise<UnreadCountResponseDto> {
@@ -103,6 +106,7 @@ export class NotificationsController {
   @Post(':id/read')
   @HttpCode(200)
   @ApiOkResponse({ type: NotificationDto })
+  @CheckedElsewhere('own user id, and only what you can still see')
   async markAsRead(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) notificationId: string,
@@ -117,6 +121,7 @@ export class NotificationsController {
   @Post('read-all')
   @HttpCode(200)
   @ApiOkResponse({ type: UnreadCountResponseDto })
+  @CheckedElsewhere('own user id only')
   async markAllAsRead(
     @Req() req: AuthenticatedRequest,
   ): Promise<{ count: number }> {
@@ -130,6 +135,7 @@ export class NotificationsController {
   @Post(':id/dismiss')
   @HttpCode(200)
   @ApiOkResponse({ type: NotificationDto })
+  @CheckedElsewhere('own notifications only')
   async dismissNotification(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) notificationId: string,
@@ -146,6 +152,7 @@ export class NotificationsController {
    */
   @Delete(':id')
   @HttpCode(204)
+  @CheckedElsewhere('own notifications only')
   async deleteNotification(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) notificationId: string,
@@ -162,6 +169,7 @@ export class NotificationsController {
    */
   @Get('settings')
   @ApiOkResponse({ type: UserNotificationSettingsDto })
+  @CheckedElsewhere('own user id only')
   async getSettings(
     @Req() req: AuthenticatedRequest,
   ): Promise<UserNotificationSettingsDto> {
@@ -174,6 +182,7 @@ export class NotificationsController {
    */
   @Put('settings')
   @ApiOkResponse({ type: UserNotificationSettingsDto })
+  @CheckedElsewhere('own user id only')
   async updateSettings(
     @Req() req: AuthenticatedRequest,
     @Body() dto: UpdateNotificationSettingsDto,
@@ -188,6 +197,7 @@ export class NotificationsController {
    */
   @Get('channel-overrides')
   @ApiOkResponse({ type: [ChannelNotificationOverrideDto] })
+  @CheckedElsewhere('own user id only')
   async getChannelOverrides(
     @Req() req: AuthenticatedRequest,
   ): Promise<ChannelNotificationOverrideDto[]> {
@@ -209,6 +219,7 @@ export class NotificationsController {
       allOf: [{ $ref: getSchemaPath(ChannelNotificationOverrideDto) }],
     },
   })
+  @CheckedElsewhere('own user id only')
   async getChannelOverride(
     @Req() req: AuthenticatedRequest,
     @Param('channelId', ParseUUIDPipe) channelId: string,
@@ -227,6 +238,9 @@ export class NotificationsController {
    */
   @Put('channels/:channelId/override')
   @ApiOkResponse({ type: ChannelNotificationOverrideDto })
+  @CheckedElsewhere(
+    'own setting; the service requires that you can see the channel',
+  )
   async setChannelOverride(
     @Req() req: AuthenticatedRequest,
     @Param('channelId', ParseUUIDPipe) channelId: string,
@@ -245,6 +259,7 @@ export class NotificationsController {
    */
   @Delete('channels/:channelId/override')
   @HttpCode(204)
+  @CheckedElsewhere('own user id only')
   async deleteChannelOverride(
     @Req() req: AuthenticatedRequest,
     @Param('channelId', ParseUUIDPipe) channelId: string,
@@ -276,6 +291,7 @@ export class NotificationsController {
   @Post('debug/send-test')
   @HttpCode(200)
   @ApiOkResponse({ type: DebugNotificationResponseDto })
+  @CheckedElsewhere('instance owner, checked in the handler; own data only')
   async sendTestNotification(
     @Req() req: AuthenticatedRequest,
     @Body() dto: SendTestNotificationDto,
@@ -299,6 +315,7 @@ export class NotificationsController {
    */
   @Get('debug/subscriptions')
   @ApiOkResponse({ type: DebugSubscriptionsResponseDto })
+  @CheckedElsewhere('instance owner, checked in the handler; own data only')
   async getDebugSubscriptions(
     @Req() req: AuthenticatedRequest,
   ): Promise<DebugSubscriptionsResponseDto> {
@@ -320,6 +337,7 @@ export class NotificationsController {
   @Delete('debug/clear-all')
   @HttpCode(200)
   @ApiOkResponse({ type: ClearNotificationDataResponseDto })
+  @CheckedElsewhere('instance owner, checked in the handler; own data only')
   async clearDebugSettings(
     @Req() req: AuthenticatedRequest,
   ): Promise<ClearNotificationDataResponseDto> {

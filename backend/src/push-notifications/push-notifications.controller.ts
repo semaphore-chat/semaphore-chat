@@ -28,6 +28,7 @@ import {
   TestPushResponseDto,
 } from './dto/push-notifications-response.dto';
 import { InstanceRole } from '@prisma/client';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('push')
 @UseGuards(JwtAuthGuard)
@@ -42,6 +43,7 @@ export class PushNotificationsController {
    */
   @Get('vapid-public-key')
   @ApiOkResponse({ type: VapidPublicKeyResponseDto })
+  @CheckedElsewhere('any signed-in user; a public key')
   getVapidPublicKey(): VapidPublicKeyResponseDto {
     const publicKey = this.pushNotificationsService.getVapidPublicKey();
     return {
@@ -57,6 +59,7 @@ export class PushNotificationsController {
   @HttpCode(HttpStatus.CREATED)
   @Throttle({ short: { limit: 5, ttl: 1000 }, long: { limit: 10, ttl: 60000 } })
   @ApiCreatedResponse({ type: SuccessMessageDto })
+  @CheckedElsewhere('own user id only')
   async subscribe(
     @Req() req: AuthenticatedRequest,
     @Body() dto: SubscribePushDto,
@@ -81,6 +84,7 @@ export class PushNotificationsController {
   @Delete('unsubscribe')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: SuccessMessageDto })
+  @CheckedElsewhere('own user id only')
   async unsubscribe(
     @Req() req: AuthenticatedRequest,
     @Body() dto: UnsubscribePushDto,
@@ -97,6 +101,7 @@ export class PushNotificationsController {
    */
   @Get('status')
   @ApiOkResponse({ type: PushStatusResponseDto })
+  @CheckedElsewhere('own user id only')
   async getStatus(
     @Req() req: AuthenticatedRequest,
   ): Promise<PushStatusResponseDto> {
@@ -114,6 +119,7 @@ export class PushNotificationsController {
    */
   @Get('subscriptions')
   @ApiOkResponse({ type: [PushSubscriptionInfoDto] })
+  @CheckedElsewhere('own user id only')
   listSubscriptions(
     @Req() req: AuthenticatedRequest,
   ): Promise<PushSubscriptionInfoDto[]> {
@@ -126,6 +132,7 @@ export class PushNotificationsController {
   @Delete('subscriptions/:id')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: SuccessMessageDto })
+  @CheckedElsewhere('own user id only')
   async revokeSubscription(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
@@ -143,6 +150,7 @@ export class PushNotificationsController {
   @HttpCode(HttpStatus.OK)
   @Throttle({ short: { limit: 1, ttl: 1000 }, long: { limit: 3, ttl: 60000 } })
   @ApiOkResponse({ type: TestPushResponseDto })
+  @CheckedElsewhere('own user id only')
   async sendTestPushToSelf(
     @Req() req: AuthenticatedRequest,
   ): Promise<TestPushResponseDto> {
@@ -184,6 +192,7 @@ export class PushNotificationsController {
   @Post('debug/send-test')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: TestPushResponseDto })
+  @CheckedElsewhere('instance owner, checked in the handler; own devices only')
   async sendTestPush(
     @Req() req: AuthenticatedRequest,
   ): Promise<TestPushResponseDto> {

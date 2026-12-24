@@ -76,6 +76,7 @@ import { JwtService } from '@nestjs/jwt';
 import { extractAccessToken } from '@/auth/access-token-extractor';
 import type { AccessTokenClaims } from '@/auth/token-blacklist.service';
 import { STORED_FILE_CSP } from '@/file/file-disposition';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('livekit')
 @UseGuards(JwtAuthGuard, RbacGuard)
@@ -297,12 +298,14 @@ export class LivekitController {
 
   @Get('connection-info')
   @ApiOkResponse({ type: ConnectionInfoResponseDto })
+  @CheckedElsewhere('LiveKit URL only, no user data')
   getConnectionInfo(): ConnectionInfoResponseDto {
     return this.livekitService.getConnectionInfo();
   }
 
   @Get('health')
   @ApiOkResponse({ type: LivekitHealthResponseDto })
+  @CheckedElsewhere('a yes/no on configuration')
   validateConfiguration(): LivekitHealthResponseDto {
     const isValid = this.livekitService.validateConfiguration();
     return {
@@ -339,6 +342,7 @@ export class LivekitController {
    */
   @Post('replay/stop')
   @ApiCreatedResponse({ type: StopReplayResponseDto })
+  @CheckedElsewhere('own replay session only')
   async stopReplayBuffer(
     @Req() req: AuthenticatedRequest,
   ): Promise<StopReplayResponseDto> {
@@ -357,6 +361,7 @@ export class LivekitController {
       'video/mp4': { schema: { type: 'string', format: 'binary' } },
     },
   })
+  @CheckedElsewhere('own replay session only')
   async streamReplay(
     @Query() query: StreamReplayDto,
     @Req() req: AuthenticatedRequest,
@@ -432,6 +437,7 @@ export class LivekitController {
    */
   @Get('replay/session-info')
   @ApiOkResponse({ type: SessionInfoResponseDto })
+  @CheckedElsewhere('own replay session only')
   async getSessionInfo(
     @Req() req: AuthenticatedRequest,
   ): Promise<SessionInfoResponseDto> {
@@ -448,6 +454,7 @@ export class LivekitController {
     short: { limit: 10, ttl: 60000 }, // 10 per minute
   })
   @ApiCreatedResponse({ type: ReplaySnapshotResponseDto })
+  @CheckedElsewhere('own session; CAPTURE_REPLAY checked again')
   async createPreviewSnapshot(
     @Req() req: AuthenticatedRequest,
   ): Promise<ReplaySnapshotResponseDto> {
@@ -462,6 +469,7 @@ export class LivekitController {
       'video/mp4': { schema: { type: 'string', format: 'binary' } },
     },
   })
+  @CheckedElsewhere('snapshot owner checked')
   async getPreviewSnapshot(
     @Param('snapshotId', ParseUUIDPipe) snapshotId: string,
     @Req() req: AuthenticatedRequest,
@@ -496,6 +504,9 @@ export class LivekitController {
     long: { limit: 15, ttl: 3600000 }, // 15 per hour
   })
   @ApiAcceptedResponse({ type: CaptureReplayJobResponseDto })
+  @CheckedElsewhere(
+    'own session; CAPTURE_REPLAY and the destination checked again',
+  )
   async captureReplayAsync(
     @Body() dto: CaptureReplayDto,
     @Req() req: AuthenticatedRequest,
@@ -513,6 +524,9 @@ export class LivekitController {
     long: { limit: 15, ttl: 3600000 }, // 15 per hour
   })
   @ApiCreatedResponse({ type: CaptureReplayResponseDto })
+  @CheckedElsewhere(
+    'own session; CAPTURE_REPLAY and the destination checked again',
+  )
   async captureReplay(
     @Body() dto: CaptureReplayDto,
     @Req() req: AuthenticatedRequest,
@@ -525,6 +539,7 @@ export class LivekitController {
    */
   @Get('clips')
   @ApiOkResponse({ type: [ClipResponseDto] })
+  @CheckedElsewhere('own clips only')
   async getMyClips(
     @Req() req: AuthenticatedRequest,
   ): Promise<ClipResponseDto[]> {
@@ -536,6 +551,7 @@ export class LivekitController {
    */
   @Get('clips/user/:userId')
   @ApiOkResponse({ type: [ClipResponseDto] })
+  @CheckedElsewhere('public clips of any user')
   async getUserPublicClips(
     @Param('userId') userId: string,
   ): Promise<ClipResponseDto[]> {
@@ -547,6 +563,7 @@ export class LivekitController {
    */
   @Put('clips/:clipId')
   @ApiOkResponse({ type: ClipResponseDto })
+  @CheckedElsewhere('clip looked up by id and own user id')
   async updateClip(
     @Param('clipId') clipId: string,
     @Body() dto: UpdateClipDto,
@@ -560,6 +577,7 @@ export class LivekitController {
    */
   @Delete('clips/:clipId')
   @ApiOkResponse({ type: SuccessResponseDto })
+  @CheckedElsewhere('clip looked up by id and own user id')
   async deleteClip(
     @Param('clipId') clipId: string,
     @Req() req: AuthenticatedRequest,
@@ -573,6 +591,7 @@ export class LivekitController {
    */
   @Post('clips/:clipId/share')
   @ApiCreatedResponse({ type: ShareClipResponseDto })
+  @CheckedElsewhere('own clip; posting right checked on the destination')
   async shareClip(
     @Param('clipId') clipId: string,
     @Body() dto: ShareClipDto,

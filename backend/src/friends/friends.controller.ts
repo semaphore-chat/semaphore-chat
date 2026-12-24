@@ -22,6 +22,7 @@ import {
 } from './dto/friends-response.dto';
 import { UserEntity } from '@/user/dto/user-response.dto';
 import { SuccessResponseDto } from '@/common/dto/common-response.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('friends')
 @UseGuards(JwtAuthGuard)
@@ -34,6 +35,7 @@ export class FriendsController {
    */
   @Get()
   @ApiOkResponse({ type: [FriendListItemDto] })
+  @CheckedElsewhere('own user id only')
   async getFriends(
     @Req() req: AuthenticatedRequest,
   ): Promise<FriendListItemDto[]> {
@@ -48,6 +50,7 @@ export class FriendsController {
    */
   @Get('requests')
   @ApiOkResponse({ type: PendingRequestsDto })
+  @CheckedElsewhere('own user id only')
   async getPendingRequests(
     @Req() req: AuthenticatedRequest,
   ): Promise<PendingRequestsDto> {
@@ -71,6 +74,7 @@ export class FriendsController {
    */
   @Get('status/:userId')
   @ApiOkResponse({ type: FriendshipStatusDto })
+  @CheckedElsewhere('own user id only')
   async getFriendshipStatus(
     @Req() req: AuthenticatedRequest,
     @Param('userId', ParseUUIDPipe) userId: string,
@@ -83,6 +87,7 @@ export class FriendsController {
    */
   @Post('request/:userId')
   @ApiCreatedResponse({ type: FriendshipDto })
+  @CheckedElsewhere('from yourself; blocks checked')
   async sendFriendRequest(
     @Req() req: AuthenticatedRequest,
     @Param('userId', ParseUUIDPipe) userId: string,
@@ -95,6 +100,7 @@ export class FriendsController {
    */
   @Post('accept/:id')
   @ApiCreatedResponse({ type: FriendshipDto })
+  @CheckedElsewhere('receiver only')
   async acceptFriendRequest(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) friendshipId: string,
@@ -107,6 +113,7 @@ export class FriendsController {
    */
   @Delete('decline/:id')
   @ApiOkResponse({ type: SuccessResponseDto })
+  @CheckedElsewhere('receiver only')
   async declineFriendRequest(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) friendshipId: string,
@@ -120,6 +127,7 @@ export class FriendsController {
    */
   @Delete('cancel/:id')
   @ApiOkResponse({ type: SuccessResponseDto })
+  @CheckedElsewhere('sender only')
   async cancelFriendRequest(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) friendshipId: string,
@@ -133,6 +141,7 @@ export class FriendsController {
    */
   @Delete(':id')
   @ApiOkResponse({ type: SuccessResponseDto })
+  @CheckedElsewhere('either of the two')
   async removeFriend(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) friendshipId: string,

@@ -28,6 +28,7 @@ import {
   UserVoiceChannelsResponseDto,
 } from './dto/voice-presence-response.dto';
 import { UpdateDeafenStateDto } from './dto/update-deafen-state.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('channels/:channelId/voice-presence')
 @UseGuards(JwtAuthGuard, RbacGuard)
@@ -247,6 +248,7 @@ export class UserVoicePresenceController {
 
   @Get('me')
   @ApiOkResponse({ type: UserVoiceChannelsResponseDto })
+  @CheckedElsewhere('own user id only')
   async getMyVoiceChannels(
     @Req() req: AuthenticatedRequest,
   ): Promise<UserVoiceChannelsResponseDto> {

@@ -12,6 +12,7 @@ import { ApiNoContentResponse } from '@nestjs/swagger';
 import type { AuthenticatedRequest } from '@/types';
 import { ReportJoinFailureDto } from './dto/report-join-failure.dto';
 import { JoinFailureThrottleGuard } from './join-failure-throttle.guard';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 /**
  * Client-side voice diagnostics. Join failures happen in the browser (ICE,
@@ -26,6 +27,7 @@ export class VoiceDiagnosticsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(JoinFailureThrottleGuard)
   @ApiNoContentResponse({ description: 'Logged' })
+  @CheckedElsewhere('only writes a log line under your own id, throttled')
   reportJoinFailure(
     @Req() req: AuthenticatedRequest,
     @Body() dto: ReportJoinFailureDto,
