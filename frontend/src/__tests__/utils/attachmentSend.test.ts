@@ -308,6 +308,21 @@ describe('failures, retry, remove and cancel', () => {
     expect(getPendingUpload(clientId)).toBeUndefined();
   });
 
+  it('Retry after the server released the upload uploads it again', async () => {
+    addAttachment.mockRejectedValueOnce({ statusCode: 403, errorCode: 'FILE_NOT_OWNED', message: 'You can only attach files you uploaded' });
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(), files: files().slice(0, 1), send: ack('msg-1') });
+    const clientId = cacheMessages()[0].clientId!;
+    uploads[0].resolve({ id: 'file-a' });
+    await flush();
+
+    void retryAttachment(clientId, 'f0');
+    expect(uploads).toHaveLength(2);
+    uploads[1].resolve({ id: 'file-b' });
+    await flush();
+    expect(addAttachment).toHaveBeenLastCalledWith(expect.objectContaining({ body: { fileId: 'file-b' } }));
+    expect(getPendingUpload(clientId)).toBeUndefined();
+  });
+
   it('Remove drops the failed file and releases its slot; the message keeps its text', async () => {
     const clientId = await sendAndFailFirstUpload();
     await removeAttachment(clientId, 'f0');

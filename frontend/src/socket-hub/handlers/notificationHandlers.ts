@@ -245,20 +245,13 @@ export const handleNotificationsRead: SocketEventHandler<
  * One notification was dismissed: the list loses the row, and an unread
  * dismissal lowers the badge count too, since the unread count leaves
  * dismissed rows out, and the channel's mention count with it. Refetch all three, so a client that
- * filters dismissed rows server-side stays correct.
+ * filters dismissed rows server-side stays correct. Deleting a message can
+ * dismiss many at once, so a burst shares one refetch.
  */
 export const handleNotificationDismissed: SocketEventHandler<
   typeof ServerEvents.NOTIFICATION_DISMISSED
 > = (_payload: NotificationDismissedPayload, queryClient: QueryClient) => {
-  queryClient.invalidateQueries({
-    queryKey: notificationsControllerGetNotificationsQueryKey(),
-  });
-  queryClient.invalidateQueries({
-    queryKey: notificationsControllerGetUnreadCountQueryKey(),
-  });
-  queryClient.invalidateQueries({
-    queryKey: readReceiptsControllerGetUnreadCountsQueryKey(),
-  });
+  scheduleNotificationsRefetch(queryClient, { unreadCounts: true });
 };
 
 /**

@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { FileType, Prisma, ResourceType } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
 import { FileService } from '@/file/file.service';
+import { unusedUpload } from '@/common/utils/file-release.utils';
 import {
   createE2eApp,
   E2eApp,
@@ -254,5 +255,78 @@ describe('Releasing unused uploads (e2e)', () => {
 
     expect(await released(fileId)).toBe(false);
     expect(await used()).toBe(10);
+  });
+
+  it('releases the rest when one file keeps failing', async () => {
+    const stuck = await upload();
+    const free = await upload();
+    await db.$executeRawUnsafe(`
+      CREATE FUNCTION uu_stuck() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN RAISE EXCEPTION 'stuck file'; END $$`);
+    await db.$executeRawUnsafe(`
+      CREATE TRIGGER uu_stuck BEFORE UPDATE ON "File" FOR EACH ROW
+      WHEN (OLD."id" = '${stuck}') EXECUTE FUNCTION uu_stuck()`);
+
+    try {
+      await files.releaseUnusedUploads();
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER uu_stuck ON "File"');
+      await db.$executeRawUnsafe('DROP FUNCTION uu_stuck()');
+    }
+
+    expect(await released(stuck)).toBe(false);
+    expect(await released(free)).toBe(true);
+    expect(await used()).toBe(10);
+  });
+
+  it('releases at most 500 a run, the oldest first', async () => {
+    const data = Array.from({ length: 502 }, (_, i) => ({
+      id: randomUUID(),
+      filename: 'f.bin',
+      mimeType: 'application/octet-stream',
+      fileType: FileType.OTHER,
+      size: 10,
+      checksum: 'x',
+      uploadedById: userId,
+      uploadedAt: new Date(Date.now() - 8 * DAY - i * 1000),
+      resourceType: ResourceType.MESSAGE_ATTACHMENT,
+      storagePath: `/tmp/unused-uploads/cap-${i}`,
+    }));
+    await db.file.createMany({ data });
+
+    await files.releaseUnusedUploads();
+
+    const left = await db.file.findMany({
+      where: { deletedAt: null },
+      select: { id: true },
+    });
+    expect(left.map((f) => f.id).sort()).toEqual(
+      [data[0].id, data[1].id].sort(),
+    );
+  });
+
+  // A new foreign key to File that the sweep doesn't know would lose files
+  it('looks at every foreign key that points at File', async () => {
+    const keys = await db.$queryRaw<{ table: string; column: string }[]>`
+      SELECT t.relname AS "table", a.attname AS "column"
+      FROM pg_constraint c
+      JOIN pg_class t ON t.oid = c.conrelid
+      JOIN pg_attribute a
+        ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+      WHERE c.contype = 'f' AND c.confrelid = '"File"'::regclass`;
+    const check = unusedUpload(new Date()).sql.replace(/\s+/g, ' ');
+
+    expect(keys.length).toBeGreaterThanOrEqual(8);
+    for (const { table, column } of keys) {
+      // One subquery per table: its alias is x, its conditions follow
+      const subquery = check
+        .split('NOT EXISTS')
+        .find((part) => part.includes(`FROM "${table}" x`));
+      expect([table, column, subquery?.includes(`x."${column}"`)]).toEqual([
+        table,
+        column,
+        true,
+      ]);
+    }
   });
 });

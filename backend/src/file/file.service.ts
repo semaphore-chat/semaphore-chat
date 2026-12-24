@@ -13,6 +13,8 @@ import {
 
 /** How many files one transaction of releaseUnusedUploads looks at. */
 const UNUSED_UPLOAD_BATCH = 100;
+/** How many it releases in a day at most: what it releases is deleted. */
+const UNUSED_UPLOADS_PER_RUN = 500;
 
 @Injectable()
 export class FileService {
@@ -57,30 +59,61 @@ export class FileService {
   /**
    * Releases uploads that no message ever took: a client that crashed, lost
    * its connection or had its send refused. They would otherwise count against
-   * the uploader's quota for good. The clean-up below then removes them.
+   * the uploader's quota for good. The clean-up below then removes them, so a
+   * run takes only so many, the oldest first.
    */
   @Cron(CronExpression.EVERY_DAY_AT_4AM)
   async releaseUnusedUploads() {
     const cutoff = new Date(Date.now() - UNUSED_UPLOAD_AGE_MS);
-    let after = '';
+    const rows = await this.databaseService.$queryRaw<
+      { id: string; size: number }[]
+    >`
+      SELECT f."id", f."size" FROM "File" f
+      WHERE ${unusedUpload(cutoff)}
+      ORDER BY f."uploadedAt", f."id" LIMIT ${UNUSED_UPLOADS_PER_RUN}`;
+    if (rows.length === 0) return;
+    const bytes = rows.reduce((sum, row) => sum + Number(row.size), 0);
+    this.logger.log(
+      `Releasing ${rows.length} uploads (${bytes} bytes) that no message used`,
+    );
+
     let released = 0;
-    for (;;) {
-      // Walks the primary key; each NOT EXISTS uses the fileId index of
-      // MessageAttachment, the rest are small tables
-      const rows = await this.databaseService.$queryRaw<{ id: string }[]>`
-        SELECT f."id" FROM "File" f
-        WHERE f."id" > ${after} AND ${unusedUpload(cutoff)}
-        ORDER BY f."id" LIMIT ${UNUSED_UPLOAD_BATCH}`;
-      if (rows.length === 0) break;
-      const ids = rows.map((row) => row.id);
-      released += await this.databaseService.$transaction((tx) =>
-        releaseUnusedUploads(tx, ids, cutoff),
+    for (let at = 0; at < rows.length; at += UNUSED_UPLOAD_BATCH) {
+      const ids = rows.slice(at, at + UNUSED_UPLOAD_BATCH).map((row) => row.id);
+      released += await this.releaseUploadBatch(ids, cutoff);
+    }
+    this.logger.log(`Released ${released} uploads that no message used`);
+  }
+
+  /**
+   * One transaction for the batch. If it fails (a lock held too long, say),
+   * one per file, so that one bad file or uploader holds up nothing else.
+   */
+  private async releaseUploadBatch(
+    ids: string[],
+    cutoff: Date,
+  ): Promise<number> {
+    const release = (some: string[]) =>
+      this.databaseService.$transaction((tx) =>
+        releaseUnusedUploads(tx, some, cutoff),
       );
-      after = ids[ids.length - 1];
+    try {
+      return await release(ids);
+    } catch (error) {
+      this.logger.error(
+        `Failed to release a batch of ${ids.length} uploads, trying one by one`,
+        error,
+      );
     }
-    if (released > 0) {
-      this.logger.log(`Released ${released} uploads that no message used`);
+    let released = 0;
+    for (const id of ids) {
+      try {
+        released += await release([id]);
+      } catch (error) {
+        this.logger.error(`Failed to release upload ${id}`, error);
+      }
     }
+    return released;
   }
 
   @Cron(CronExpression.EVERY_10_MINUTES)

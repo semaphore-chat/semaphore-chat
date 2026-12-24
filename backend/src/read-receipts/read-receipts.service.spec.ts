@@ -1,4 +1,5 @@
 import { NotificationsService } from '@/notifications/notifications.service';
+import { NOTIFICATION_MESSAGE_NOT_REMOVED } from '@/common/utils/removed-message.utils';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { TestBed } from '@suites/unit';
@@ -849,6 +850,7 @@ describe('ReadReceiptsService', () => {
       });
       expect(mockDatabase.notification.count).toHaveBeenCalledWith({
         where: {
+          ...NOTIFICATION_MESSAGE_NOT_REMOVED,
           userId,
           read: false,
           dismissed: false,
@@ -888,6 +890,7 @@ describe('ReadReceiptsService', () => {
       });
       expect(mockDatabase.notification.count).toHaveBeenCalledWith({
         where: {
+          ...NOTIFICATION_MESSAGE_NOT_REMOVED,
           userId,
           read: false,
           dismissed: false,

@@ -1,4 +1,5 @@
 import { PermissionsService } from '@/roles/permissions.service';
+import { NOTIFICATION_MESSAGE_NOT_REMOVED } from '@/common/utils/removed-message.utils';
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { ConfigService } from '@nestjs/config';
@@ -1773,6 +1774,7 @@ describe('NotificationsService', () => {
         where: {
           userId,
           read: false,
+          AND: [NOTIFICATION_MESSAGE_NOT_REMOVED],
           OR: [
             { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
@@ -1890,6 +1892,7 @@ describe('NotificationsService', () => {
         where: {
           userId: 'user-1',
           read: false,
+          AND: [NOTIFICATION_MESSAGE_NOT_REMOVED],
           OR: [
             { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
@@ -1975,6 +1978,7 @@ describe('NotificationsService', () => {
         where: {
           userId,
           read: false,
+          AND: [NOTIFICATION_MESSAGE_NOT_REMOVED],
           dismissed: false,
           OR: [
             { channelId: null, directMessageGroupId: null, messageId: null },
@@ -2292,10 +2296,16 @@ describe('NotificationsService', () => {
           read: false,
           channelId: 'channel-1',
           type: { in: ['USER_MENTION', 'SPECIAL_MENTION', 'CHANNEL_MESSAGE'] },
-          parentMessageId: null,
           OR: [
-            { messageId: null },
-            { message: { sentAt: { lte: lastReadAt } } },
+            { message: { deletedAt: { not: null } } },
+            {
+              parentMessageId: null,
+              OR: [
+                { messageId: null },
+                { messageId: 'msg-1' },
+                { message: { sentAt: { lt: lastReadAt } } },
+              ],
+            },
           ],
         },
         data: { read: true },
@@ -2322,10 +2332,16 @@ describe('NotificationsService', () => {
           read: false,
           directMessageGroupId: 'dm-group-1',
           type: { in: ['USER_MENTION', 'SPECIAL_MENTION', 'DIRECT_MESSAGE'] },
-          parentMessageId: null,
           OR: [
-            { messageId: null },
-            { message: { sentAt: { lte: lastReadAt } } },
+            { message: { deletedAt: { not: null } } },
+            {
+              parentMessageId: null,
+              OR: [
+                { messageId: null },
+                { messageId: 'msg-1' },
+                { message: { sentAt: { lt: lastReadAt } } },
+              ],
+            },
           ],
         },
         data: { read: true },
@@ -2483,6 +2499,11 @@ describe('NotificationsService', () => {
           type: {
             in: ['USER_MENTION', 'SPECIAL_MENTION', 'CHANNEL_MESSAGE'],
           },
+          OR: [
+            { messageId: null },
+            { parentMessageId: { not: null } },
+            { message: { deletedAt: { not: null } } },
+          ],
         },
         data: { read: true },
         select: { channelId: true },
@@ -4192,6 +4213,7 @@ describe('NotificationsService', () => {
 
   describe('a message the recipient has already read', () => {
     const message = {
+      id: 'msg-1',
       channelId: 'channel-1',
       directMessageGroupId: null,
       sentAt: new Date('2026-01-01T00:00:00Z'),
@@ -4225,7 +4247,10 @@ describe('NotificationsService', () => {
           where: {
             userId: { in: ['target-user'] },
             channelId: 'channel-1',
-            lastReadMessage: { sentAt: { gte: message.sentAt } },
+            OR: [
+              { lastReadMessageId: message.id },
+              { lastReadMessage: { sentAt: { gt: message.sentAt } } },
+            ],
           },
         }),
       );

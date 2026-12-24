@@ -11,6 +11,7 @@ import { MarkAsReadDto } from './dto/mark-as-read.dto';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { RoomName } from '@/common/utils/room-name.util';
+import { NOTIFICATION_MESSAGE_NOT_REMOVED } from '@/common/utils/removed-message.utils';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import { ServerEvents } from '@semaphore-chat/shared';
 import type { UserEntity } from '@/user/dto/user-response.dto';
@@ -416,6 +417,7 @@ export class ReadReceiptsService {
       dismissed: false,
       ...(channelId ? { channelId } : { directMessageGroupId }),
       type: { in: [...mentionTypes] },
+      ...NOTIFICATION_MESSAGE_NOT_REMOVED,
     };
 
     // Everything is unread until there is a position. A receipt can't outlive
@@ -507,6 +509,7 @@ export class ReadReceiptsService {
               dismissed: false,
               channelId: { in: channelIds },
               type: { in: ['USER_MENTION', 'SPECIAL_MENTION'] },
+              ...NOTIFICATION_MESSAGE_NOT_REMOVED,
             },
             _count: { channelId: true },
           })
@@ -522,6 +525,7 @@ export class ReadReceiptsService {
               type: {
                 in: ['USER_MENTION', 'SPECIAL_MENTION', 'DIRECT_MESSAGE'],
               },
+              ...NOTIFICATION_MESSAGE_NOT_REMOVED,
             },
             _count: { directMessageGroupId: true },
           })

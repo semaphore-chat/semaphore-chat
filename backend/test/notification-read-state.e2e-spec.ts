@@ -76,6 +76,31 @@ describe('Notification read state (e2e)', () => {
   const notificationFor = (messageId: string) =>
     db.notification.findFirst({ where: { userId: id.reader, messageId } });
 
+  /** The bell's count: every unread notification of the reader. */
+  const bell = async () =>
+    (
+      (
+        await http()
+          .get('/api/notifications/unread-count')
+          .set('Authorization', auth('reader'))
+          .expect(200)
+      ).body as { count: number }
+    ).count;
+
+  /** The notifications a NOTIFICATION_DISMISSED went out for, during `work`. */
+  async function dismissedDuring(work: () => Promise<unknown>) {
+    const sent = jest.spyOn(app.get(WebsocketService), 'sendToRoom');
+    await work();
+    const dismissed = sent.mock.calls
+      .filter(([, event]) => event === ServerEvents.NOTIFICATION_DISMISSED)
+      .map(([room, , payload]) => [
+        room,
+        (payload as { notificationId: string }).notificationId,
+      ]);
+    sent.mockRestore();
+    return dismissed;
+  }
+
   async function counts() {
     const res = await http()
       .get('/api/read-receipts/unread-counts')
@@ -215,23 +240,153 @@ describe('Notification read state (e2e)', () => {
         (await notificationFor(parent.id))!.id,
         (await notificationFor(reply.id))!.id,
       ];
-      const sent = jest.spyOn(app.get(WebsocketService), 'sendToRoom');
+      const dismissed = await dismissedDuring(() =>
+        http()
+          .delete(`/api/messages/${parent.id}`)
+          .set('Authorization', auth('author'))
+          .expect(204),
+      );
 
-      await http()
-        .delete(`/api/messages/${parent.id}`)
-        .set('Authorization', auth('author'))
-        .expect(204);
-
-      const dismissed = sent.mock.calls
-        .filter(([, event]) => event === ServerEvents.NOTIFICATION_DISMISSED)
-        .map(([room, , payload]) => [
-          room,
-          (payload as { notificationId: string }).notificationId,
-        ]);
-      sent.mockRestore();
       expect(dismissed.sort()).toEqual(
         lost.map((n) => [`user:${id.reader}`, n]).sort(),
       );
+    });
+  });
+
+  describe('removing a message', () => {
+    it('by a moderator takes its notifications too', async () => {
+      const older = await message();
+      const mention = await message({ mention: true });
+      await fanOut(mention);
+      const lost = (await notificationFor(mention.id))!.id;
+
+      const dismissed = await dismissedDuring(() =>
+        http()
+          .delete(`/api/moderation/message/${mention.id}`)
+          .set('Authorization', auth('author'))
+          .send({})
+          .expect(200),
+      );
+
+      expect(dismissed).toEqual([[`user:${id.reader}`, lost]]);
+      expect(await notificationFor(mention.id)).toBeNull();
+      await markRead(older.id);
+      expect(await counts()).toEqual({ unread: 0, mentions: 0 });
+    });
+
+    it('sends nothing for a notification already read', async () => {
+      const mention = await message({ mention: true });
+      await fanOut(mention);
+      await markRead(mention.id);
+
+      const dismissed = await dismissedDuring(() =>
+        http()
+          .delete(`/api/messages/${mention.id}`)
+          .set('Authorization', auth('author'))
+          .expect(204),
+      );
+
+      expect(dismissed).toEqual([]);
+    });
+
+    // Removed by a moderator before their notifications went with them
+    it('counts no mention or notification left on it, and mark-read clears it', async () => {
+      await db.notification.deleteMany({ where: { userId: id.reader } });
+      const older = await message();
+      const mention = await message({ mention: true });
+      await fanOut(mention);
+      await db.message.update({
+        where: { id: mention.id },
+        data: { deletedAt: new Date() },
+      });
+
+      expect(await bell()).toBe(0);
+      expect((await counts()).mentions).toBe(0);
+      await markRead(older.id);
+      expect((await notificationFor(mention.id))?.read).toBe(true);
+      expect(await counts()).toEqual({ unread: 0, mentions: 0 });
+    });
+
+    it('counts none without a read position either', async () => {
+      const mention = await message({ mention: true });
+      await fanOut(mention);
+      await db.message.update({
+        where: { id: mention.id },
+        data: { deletedAt: new Date() },
+      });
+
+      expect(await counts()).toEqual({ unread: 0, mentions: 0 });
+    });
+  });
+
+  describe('other ways the position moves', () => {
+    it('keeps a mention that arrived after "mark community read" moved it', async () => {
+      const read = await message({ mention: true });
+      const reply = await message({ mention: true, parentMessageId: read.id });
+      await fanOut(read);
+      await fanOut(reply);
+      await markRead(read.id);
+      await db.notification.updateMany({
+        where: { userId: id.reader, messageId: read.id },
+        data: { read: false },
+      });
+      const later = await message({ mention: true });
+      await fanOut(later);
+
+      // What markCommunityReadAndAnnounce does once the positions have moved
+      await notifications.markChannelsNotificationsAsRead(id.reader, [
+        channelId,
+      ]);
+
+      expect((await notificationFor(read.id))?.read).toBe(true);
+      expect((await notificationFor(reply.id))?.read).toBe(true);
+      expect((await notificationFor(later.id))?.read).toBe(false);
+    });
+
+    it('clears the mentions a send moves past, but not thread mentions', async () => {
+      const mention = await message({ mention: true });
+      const reply = await message({
+        mention: true,
+        parentMessageId: mention.id,
+      });
+      await fanOut(mention);
+      await fanOut(reply);
+
+      await http()
+        .post('/api/messages')
+        .set('Authorization', auth('reader'))
+        .send({
+          channelId,
+          spans: [{ type: SpanType.PLAINTEXT, text: 'yo' }],
+          attachments: [],
+        })
+        .expect(201);
+
+      // The receipt is written after the response
+      const deadline = Date.now() + 5000;
+      while (
+        !(await notificationFor(mention.id))?.read &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect((await notificationFor(mention.id))?.read).toBe(true);
+      expect((await notificationFor(reply.id))?.read).toBe(false);
+    });
+
+    it('leaves unread a mention of the same millisecond as the last read message', async () => {
+      const read = await message();
+      const twin = await message({ mention: true });
+      await db.message.update({
+        where: { id: twin.id },
+        data: { sentAt: read.sentAt },
+      });
+      await markRead(read.id);
+      await fanOut({ ...twin, sentAt: read.sentAt });
+
+      expect((await notificationFor(twin.id))?.read).toBe(false);
+      await markRead(read.id);
+      expect((await notificationFor(twin.id))?.read).toBe(false);
     });
   });
 

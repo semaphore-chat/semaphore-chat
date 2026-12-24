@@ -33,6 +33,7 @@ import {
 } from '@/push-notifications/push-notifications.service';
 import { PresenceService } from '@/presence/presence.service';
 import { flattenSpansToDisplayText } from '@/common/utils/text.utils';
+import { NOTIFICATION_MESSAGE_NOT_REMOVED } from '@/common/utils/removed-message.utils';
 import { isDndActive } from './dnd.util';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
 
@@ -597,11 +598,15 @@ export class NotificationsService {
   }
 
   /**
-   * Which of `userIds` have read their channel or DM up to this message or
-   * further.
+   * Which of `userIds` have read this message: their channel or DM position is
+   * on it or on a later one. Another message of the same millisecond doesn't
+   * count.
    */
   private async readersOf(
-    message: Pick<Message, 'channelId' | 'directMessageGroupId' | 'sentAt'>,
+    message: Pick<
+      Message,
+      'id' | 'channelId' | 'directMessageGroupId' | 'sentAt'
+    >,
     userIds: string[],
   ): Promise<string[]> {
     const { channelId, directMessageGroupId, sentAt } = message;
@@ -610,7 +615,10 @@ export class NotificationsService {
       where: {
         userId: { in: userIds },
         ...(channelId ? { channelId } : { directMessageGroupId }),
-        lastReadMessage: { sentAt: { gte: sentAt } },
+        OR: [
+          { lastReadMessageId: message.id },
+          { lastReadMessage: { sentAt: { gt: sentAt } } },
+        ],
       },
       select: { userId: true },
     });
@@ -727,7 +735,7 @@ export class NotificationsService {
     dto: CreateNotificationDto,
     readableMessage?: Pick<
       Message,
-      'channelId' | 'directMessageGroupId' | 'sentAt'
+      'id' | 'channelId' | 'directMessageGroupId' | 'sentAt'
     >,
   ): Promise<Notification> {
     const notification = await this.databaseService.notification.create({
@@ -1023,6 +1031,8 @@ export class NotificationsService {
       ...(unreadOnly && { read: false }),
       ...(!includeDismissed && { dismissed: false }),
       ...(access ?? (await this.accessFilter(userId))),
+      // The same rule as the unread and mention counts
+      ...(unreadOnly && { AND: [NOTIFICATION_MESSAGE_NOT_REMOVED] }),
     };
   }
 
@@ -1212,9 +1222,9 @@ export class NotificationsService {
 
   /**
    * Mark the mention-type notifications of a channel or DM group as read, up to
-   * the message that was read: one for a newer message stays unread. Called when
-   * a user marks messages as read, so that mentionCount stays consistent with
-   * read-receipt state.
+   * the message that was read: one for a newer message stays unread. Those of
+   * removed messages go too: there is nothing left to read. Called when a
+   * user's read position moves, so that mentionCount stays consistent with it.
    */
   async markContextNotificationsAsRead(
     userId: string,
@@ -1248,10 +1258,16 @@ export class NotificationsService {
         read: false,
         ...(channelId ? { channelId } : { directMessageGroupId }),
         type: { in: mentionTypes },
-        parentMessageId: null,
         OR: [
-          { messageId: null },
-          { message: { sentAt: { lte: lastRead.sentAt } } },
+          { message: { deletedAt: { not: null } } },
+          {
+            parentMessageId: null,
+            OR: [
+              { messageId: null },
+              { messageId: lastReadMessageId },
+              { message: { sentAt: { lt: lastRead.sentAt } } },
+            ],
+          },
         ],
       },
       data: { read: true },
@@ -1289,18 +1305,39 @@ export class NotificationsService {
    * channels that had something unread. Read pushes go to the channels with a
    * notification shown on the phone, which includes one whose earlier read push
    * failed and has nothing unread now. Asked for by name, so it covers the
-   * mentions in threads too.
+   * mentions in threads too. Otherwise each channel is read up to its position:
+   * a mention that arrived after the positions moved stays unread.
    */
   async markChannelsNotificationsAsRead(
     userId: string,
     channelIds: string[],
   ): Promise<void> {
+    const positions = await this.databaseService.readReceipt.findMany({
+      where: { userId, channelId: { in: channelIds } },
+      select: {
+        channelId: true,
+        lastReadMessageId: true,
+        lastReadMessage: { select: { sentAt: true } },
+      },
+    });
     const rows = await this.databaseService.notification.updateManyAndReturn({
       where: {
         userId,
         read: false,
         channelId: { in: channelIds },
         type: { in: CHANNEL_READ_TYPES },
+        OR: [
+          { messageId: null },
+          { parentMessageId: { not: null } },
+          { message: { deletedAt: { not: null } } },
+          ...positions.flatMap((position) => [
+            { messageId: position.lastReadMessageId },
+            {
+              channelId: position.channelId,
+              message: { sentAt: { lt: position.lastReadMessage.sentAt } },
+            },
+          ]),
+        ],
       },
       data: { read: true },
       select: { channelId: true },
@@ -1350,14 +1387,16 @@ export class NotificationsService {
 
   /**
    * Tells users about notifications that went with their deleted messages: a
-   * NOTIFICATION_DISMISSED for each, so their devices drop the row, close the
-   * alert and count again, and a read push for what their phones still show.
+   * NOTIFICATION_DISMISSED for each unread one, so their devices drop the row,
+   * close the alert and count again, and a read push for what their phones
+   * still show. Nothing for those already read or dismissed: a long thread
+   * would send an event, and cost a refetch, per reply.
    */
   announceRemoved(removed: RemovedNotification[]): void {
     const pushes = new Map<string, RemovedNotification>();
     for (const row of removed) {
-      this.notificationsGateway.emitNotificationDismissed(row.userId, row.id);
       if (row.read || row.dismissed) continue;
+      this.notificationsGateway.emitNotificationDismissed(row.userId, row.id);
       // The newest per user and conversation covers the rest
       const key = `${row.userId}:${row.channelId ?? row.directMessageGroupId}`;
       const newest = pushes.get(key);

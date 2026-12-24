@@ -24,6 +24,10 @@ import {
   MESSAGE_INCLUDE_WITH_REPLY,
   toMessageDto,
 } from '@/messages/message.mapper';
+import {
+  NotificationsService,
+  REMOVED_NOTIFICATION_SELECT,
+} from '@/notifications/notifications.service';
 import { PinnedMessageDto } from './dto/moderation-response.dto';
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import {
@@ -54,6 +58,7 @@ export class ModerationService {
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionsCacheService: PermissionsCacheService,
     private readonly permissionsService: PermissionsService,
+    private readonly notificationsService: NotificationsService,
     @InjectQueue(TIMEOUT_EXPIRY_QUEUE)
     private readonly timeoutExpiryQueue: Queue<TimeoutExpiryJobData>,
   ) {}
@@ -1010,15 +1015,24 @@ export class ModerationService {
       throw new ConflictException('Message is already deleted');
     }
 
-    // Soft delete the message
-    await this.databaseService.message.update({
-      where: { id: messageId },
-      data: {
-        deletedAt: new Date(),
-        deletedBy: moderatorId,
-        deletedByReason: reason,
-      },
+    // Soft delete the message. Its notifications go, as with a delete.
+    const lost = await this.databaseService.$transaction(async (tx) => {
+      await tx.message.update({
+        where: { id: messageId },
+        data: {
+          deletedAt: new Date(),
+          deletedBy: moderatorId,
+          deletedByReason: reason,
+        },
+      });
+      const rows = await tx.notification.findMany({
+        where: { messageId },
+        select: REMOVED_NOTIFICATION_SELECT,
+      });
+      await tx.notification.deleteMany({ where: { messageId } });
+      return rows;
     });
+    this.notificationsService.announceRemoved(lost);
 
     // Log the action
     await this.createModerationLog({
