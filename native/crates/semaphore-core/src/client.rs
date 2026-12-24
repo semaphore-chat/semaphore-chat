@@ -157,6 +157,15 @@ pub(crate) struct JoinFailureReport {
     pub(crate) epoch: u64,
 }
 
+/// How far the server is with joining this connection's rooms.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Rooms {
+    /// It follows a gap: an earlier connection was lost.
+    pub after_gap: bool,
+    /// `RealtimeEvent::Subscribed` came. Nothing is caught up before that.
+    pub joined: bool,
+}
+
 pub(crate) struct State {
     pub cache: QueryCache,
     /// True while a fetch for this key runs and the answer is already out of date.
@@ -272,6 +281,8 @@ pub(crate) struct State {
     pub network: NetworkState,
     /// A connection has been up, so the next one follows a gap: the web's `hasConnectedRef`.
     pub had_connection: bool,
+    /// The connection that is up, if any.
+    pub rooms: Option<Rooms>,
     pub token_expires_at_ms: Option<u64>,
     pub effects: VecDeque<Effect>,
     pub driver: Option<Waker>,
@@ -348,6 +359,7 @@ impl State {
             connection: ConnectionState::Disconnected,
             network: NetworkState::Available,
             had_connection: false,
+            rooms: None,
             token_expires_at_ms: None,
             effects: VecDeque::new(),
             driver: None,

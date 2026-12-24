@@ -12,7 +12,6 @@ import * as request from 'supertest';
 import { JwtService } from '@nestjs/jwt';
 import { PresenceGateway } from '@/presence/presence.gateway';
 import { RoomsGateway } from '@/rooms/rooms.gateway';
-import { RoomsService } from '@/rooms/rooms.service';
 import { WebsocketService } from '@/websocket/websocket.service';
 import type { Server as IoServer } from 'socket.io';
 import type { AuthenticatedSocket } from '@/common/utils/socket.utils';
@@ -290,12 +289,12 @@ describe('WebSocket gateways (e2e)', () => {
       return found as AuthenticatedSocket;
     }
 
-    /**
-     * What SUBSCRIBE_ALL does, awaited (the event has no acknowledgement to
-     * wait for).
-     */
+    /** SUBSCRIBE_ALL, done when the server says the rooms are joined. */
     async function subscribeAll(client: Socket): Promise<void> {
-      await app.get(RoomsService).joinAllUserRooms(serverSocket(client));
+      const answer: unknown = await client
+        .timeout(5000)
+        .emitWithAck(ClientEvents.SUBSCRIBE_ALL);
+      expect(answer).toEqual({ ok: true });
     }
 
     /** Open a socket and subscribe it to all of its rooms. */
@@ -598,6 +597,17 @@ describe('WebSocket gateways (e2e)', () => {
 
       // Still connected: a community ban isn't a sign-out
       await expect(isServed(memberSocket)).resolves.toBe(true);
+    });
+
+    it('delivers a message sent right after SUBSCRIBE_ALL is answered', async () => {
+      const receiver = await open(token);
+      const messages = received(receiver, ServerEvents.NEW_MESSAGE);
+      await subscribeAll(receiver);
+
+      // Nothing awaited in between: the rooms must be joined by the answer
+      await sendMessage(receiver, 'right after the answer');
+
+      await waitFor(() => messages.length === 1, 'the message');
     });
 
     it('an expired token disconnects the socket with TOKEN_EXPIRED', async () => {

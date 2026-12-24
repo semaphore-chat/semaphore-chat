@@ -95,6 +95,7 @@ async fn a_new_connection_retries_what_failed() {
     *rig.backend.communities_error.lock().unwrap() = None;
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.run_until_idle().await;
     assert_eq!(rig.core.load_state(ViewKey::Communities), LoadState::Ready);
 }
@@ -576,6 +577,7 @@ async fn a_reason_the_session_survived_is_forgotten() {
     rig.core.ingest(terminated("ACCOUNT_BANNED"));
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rest_401(&rig).await;
     assert_eq!(rig.core.last_sign_out(), Some(SignOutReason::Expired));
 
@@ -1263,6 +1265,7 @@ async fn the_session_after_a_sign_out_starts_disconnected_and_hears_its_connecti
         Some("resume(false)")
     );
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     assert_eq!(connection_changes(&rig), [ConnectionState::Connected]);
 }
 
@@ -1276,6 +1279,7 @@ async fn a_lost_session_is_disconnected_but_offline_and_suspended_stand() {
         .await
         .unwrap();
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     assert_eq!(rig.core.connection(), ConnectionState::Connected);
     rig.core.run_until_idle().await;
     assert_eq!(rig.core.session(), SessionState::SignedOut);

@@ -9,7 +9,7 @@
 //! to queries it doesn't hold (notifications, peer reads, presence) have nothing to change.
 
 use crate::cache::keys;
-use crate::client::{Core, State};
+use crate::client::{Core, Rooms, State};
 use crate::commands::community_admin::admin_keys::VIEWERS;
 use crate::lifecycle::ConnectionState;
 use crate::model::VoiceRoom;
@@ -127,6 +127,7 @@ const MODERATION_REMOVED_RULE: EventRule = invalidates(&[
     "membershipControllerFindViewersForChannel",
     "moderationControllerGetBanList",
     "moderationControllerGetModerationLogs",
+    "moderationControllerGetTimeoutStatus",
 ]);
 const TIMEOUT_RULE: EventRule = invalidates(&[
     CHANNEL_PERMISSIONS[0],
@@ -150,6 +151,7 @@ const ROLE_ASSIGNMENT_RULE: EventRule = EventRule {
         "membershipControllerFindOne",
         "membershipControllerFindOnline:communityId",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -168,6 +170,7 @@ const ROLE_CHANGE_RULE: EventRule = invalidates(&[
     "membershipControllerFindAllForCommunity",
     "membershipControllerFindOne",
     "membershipControllerFindViewersForChannel",
+    "moderationControllerGetTimeoutStatus",
     "rolesControllerGetCommunityRoles",
     "rolesControllerGetMyRolesForChannel",
     "rolesControllerGetMyRolesForCommunity",
@@ -190,12 +193,14 @@ const FRIENDS_RULE: EventRule = invalidates(&[
 
 /// What a role event's rule names that the reducer reads again more narrowly, or not at all:
 /// presence only for the call I'm in (`reread_moderation`), channel lists only for my own roles,
-/// and the styles and online list of that community alone (`role_styles_event`).
-const ROLE_EVENT_NARROWED: [&str; 4] = [
+/// the styles and online list of that community alone (`role_styles_event`), and only the
+/// timeout statuses of that community that are running (`w5b_reread_timed_out`).
+const ROLE_EVENT_NARROWED: [&str; 5] = [
     keys::VOICE_PRESENCE,
     keys::CHANNELS,
     keys::ROLE_STYLES,
     keys::ONLINE_MEMBERS,
+    crate::commands::moderation::keys::TIMEOUT_STATUS,
 ];
 /// What a timeout's rule names that `w5b_moderated` reads again for that community alone, and
 /// the member list, whose rows show nothing of a timeout.
@@ -238,6 +243,7 @@ pub fn rule(name: &str) -> Option<EventRule> {
             "channelsControllerFindAllForCommunity:communityId",
             "communityControllerFindAllMine",
             "communityControllerFindOne:id",
+            "moderationControllerGetTimeoutStatus",
         ]),
         "communityUpdated" => invalidates(&[
             "communityControllerFindAllMine",
@@ -1345,20 +1351,47 @@ impl State {
                 if self.connection != ConnectionState::Suspended {
                     self.set_connection(ConnectionState::Connected);
                 }
-                // Role, overwrite and timeout events sent while the socket was down never
-                // reached core: read each held community's channel capabilities again, as the
-                // web's handlers would have, so the composer and the timeout notice are current.
-                self.refresh_channel_capabilities();
-                // The first connection follows nothing, so there's no gap to close.
-                if std::mem::replace(&mut self.had_connection, true) {
-                    self.start_resync();
+                // What was sent while the socket was down is missing, and more can be until the
+                // server has joined the rooms: windows are marked now, before this connection's
+                // events land in them, and read on `Subscribed`. The first connection follows no
+                // gap, only what was asked before it.
+                let after_gap = std::mem::replace(&mut self.had_connection, true);
+                self.rooms = Some(Rooms {
+                    after_gap,
+                    joined: false,
+                });
+                let conversations: Vec<Conversation> = self.windows.keys().cloned().collect();
+                for conversation in conversations {
+                    if after_gap {
+                        self.mark_window_stale(&conversation);
+                    } else {
+                        self.catch_up_live_edge(&conversation);
+                    }
                 }
                 // Whatever failed may have failed for want of this connection.
                 self.retry_failed_queries();
                 self.release_parked_sends();
             }
+            RealtimeEvent::Subscribed => {
+                // Nothing to do if its connection is gone.
+                if let Some(rooms) = &mut self.rooms {
+                    rooms.joined = true;
+                    let after_gap = rooms.after_gap;
+                    // Role, overwrite and timeout events sent while the socket was down never
+                    // reached core: read each held community's channel capabilities again, as
+                    // the web's handlers would have, so the composer and the timeout notice are
+                    // current.
+                    self.refresh_channel_capabilities();
+                    if after_gap {
+                        self.start_resync();
+                    } else {
+                        self.catch_up_first_connection();
+                    }
+                }
+            }
             RealtimeEvent::Disconnected { reason } => {
                 log::debug!("socket disconnected: {reason}");
+                self.rooms = None;
                 // Events missed from here on would make the waiting ones wrong.
                 self.w2.pending_presence.clear();
                 self.actions.forget_pin_echoes();

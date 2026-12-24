@@ -590,6 +590,7 @@ async fn a_new_connection_reads_the_roles_again() {
     assert_eq!(rig.backend.w4.count("w6e_roles"), 1);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.instance_roles();
     rig.core.run_until_idle().await;
     assert_eq!(rig.backend.w4.count("w6e_roles"), 2);

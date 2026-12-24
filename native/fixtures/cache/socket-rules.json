@@ -308,7 +308,8 @@
       "invalidate": [
         "channelsControllerFindAllForCommunity:communityId",
         "communityControllerFindAllMine",
-        "communityControllerFindOne:id"
+        "communityControllerFindOne:id",
+        "moderationControllerGetTimeoutStatus"
       ],
       "remove": [],
       "reset": [],
@@ -527,6 +528,7 @@
         "membershipControllerFindOne",
         "membershipControllerFindOnline:communityId",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -561,6 +563,7 @@
         "membershipControllerFindAllForCommunity",
         "membershipControllerFindOne",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -582,6 +585,7 @@
         "membershipControllerFindOne",
         "membershipControllerFindOnline:communityId",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -604,6 +608,7 @@
         "membershipControllerFindAllForCommunity",
         "membershipControllerFindOne",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -706,7 +711,8 @@
         "membershipControllerFindOne",
         "membershipControllerFindViewersForChannel",
         "moderationControllerGetBanList",
-        "moderationControllerGetModerationLogs"
+        "moderationControllerGetModerationLogs",
+        "moderationControllerGetTimeoutStatus"
       ],
       "remove": [],
       "reset": [],
@@ -728,7 +734,8 @@
         "membershipControllerFindOne",
         "membershipControllerFindViewersForChannel",
         "moderationControllerGetBanList",
-        "moderationControllerGetModerationLogs"
+        "moderationControllerGetModerationLogs",
+        "moderationControllerGetTimeoutStatus"
       ],
       "remove": [],
       "reset": [],

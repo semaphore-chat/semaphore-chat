@@ -10,6 +10,7 @@ import type { CreateMessageDto } from '../generated';
 import {
   ServerEventPayloads,
   ReauthenticateResult,
+  SubscribeAllResult,
 } from '../payloads/websocket-payloads';
 
 /**
@@ -27,7 +28,9 @@ export type ServerToClientEvents = {
  */
 export type ClientToServerEvents = {
   // Connection & Room Management
-  [ClientEvents.SUBSCRIBE_ALL]: () => void;
+  [ClientEvents.SUBSCRIBE_ALL]: (
+    callback?: (result: SubscribeAllResult) => void
+  ) => void;
   [ClientEvents.PRESENCE_ONLINE]: (data?: { idle?: boolean }) => void;
   [ClientEvents.REAUTHENTICATE]: (
     data: { token: string },

@@ -333,6 +333,7 @@ async fn a_patch_keeps_an_off_screen_entry_stale() {
     let key = keys::scoped(keys::ROLE_STYLES, C);
     // A gap marks it stale and reads nothing until it is shown.
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(rig.core.query_state(&key), Some(true));
     assigned(&rig, "roleAssigned", "admin", "bo");
@@ -541,6 +542,7 @@ async fn a_reconnect_after_a_failed_first_load_keeps_the_list_drawn() {
     *rig.backend.role_styles_error.lock().unwrap() = Some(refusal(500, "boom"));
     read(&mut rig).await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     // Before the reads it started have landed.
     assert!(rig.core.members(C.into()).is_some());
     assert_eq!(rig.core.load_state(members_view()), LoadState::Ready);

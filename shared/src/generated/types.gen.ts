@@ -783,6 +783,14 @@ export type UserProfileUpdatedPayloadDto = {
     bio: string | null;
 };
 
+export type SubscribeAllResultDto = {
+    /**
+     * False when joining failed part way: some rooms are missing, so the client
+     * asks again.
+     */
+    ok: boolean;
+};
+
 /**
  * Set when not ok.
  */

@@ -5,10 +5,6 @@ import type { AddressInfo } from 'net';
 import { io, Socket } from 'socket.io-client';
 import * as request from 'supertest';
 import { DatabaseService } from '@/database/database.service';
-import type { AuthenticatedSocket } from '@/common/utils/socket.utils';
-import { RoomsService } from '@/rooms/rooms.service';
-import { WebsocketService } from '@/websocket/websocket.service';
-import type { Server as IoServer } from 'socket.io';
 import {
   createE2eApp,
   E2eApp,
@@ -85,13 +81,7 @@ describe('Sending a message (e2e)', () => {
   /** A socket in every room its user belongs to, ready to hear broadcasts. */
   async function subscribed(who: Who): Promise<Socket> {
     const client = await connect(who);
-    // SUBSCRIBE_ALL has no acknowledgement to wait for, so do what it does.
-    const server: IoServer = app.get(WebsocketService)['server'];
-    await app
-      .get(RoomsService)
-      .joinAllUserRooms(
-        server.of('/').sockets.get(client.id!) as AuthenticatedSocket,
-      );
+    await client.timeout(5000).emitWithAck(ClientEvents.SUBSCRIBE_ALL);
     return client;
   }
 

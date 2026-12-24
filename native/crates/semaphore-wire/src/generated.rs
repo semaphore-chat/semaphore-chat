@@ -7155,6 +7155,13 @@ pub mod types {
         #[serde(rename = "under90Percent")]
         pub under90_percent: i64,
     }
+    ///`SubscribeAllResultDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SubscribeAllResultDto {
+        /**False when joining failed part way: some rooms are missing, so the client
+        asks again.*/
+        pub ok: bool,
+    }
     ///`SubscribePushDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct SubscribePushDto {

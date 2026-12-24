@@ -6,7 +6,9 @@ pub(crate) mod common;
 
 use super::side::tests::{PaneRig, pane_rig_sized};
 use super::*;
-use common::{CHANNEL, Rig, connected, dropped, history, message, new_message, refusal};
+use common::{
+    CHANNEL, Rig, connected, dropped, history, message, new_message, refusal, subscribed,
+};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::cache::keys;
@@ -186,6 +188,11 @@ impl Reader {
         self.list(cx).read_with(cx, |list, _| {
             list.painted_blocks().iter().any(|(on, _)| *on == seq)
         })
+    }
+
+    /// What is drawn in the list's viewport, and exactly where.
+    fn drawn(&self, cx: &mut TestAppContext) -> Vec<(i64, Bounds<Pixels>)> {
+        self.list(cx).read_with(cx, |list, _| list.painted_blocks())
     }
 
     fn scroll_up_to(&mut self, cx: &mut TestAppContext, id: &str) {
@@ -436,10 +443,18 @@ fn a_reconnect_while_reading_history_moves_nothing(cx: &mut TestAppContext) {
         .unwrap()
         .insert(0, message("new-1", "someone", "while offline"));
     reader.pump(cx);
+    let place = reader.drawn(cx);
     reader.core.core.ingest(connected());
     reader.pump(cx);
+    assert_eq!(reader.drawn(cx), place, "connected, before the answer");
+    // The answer, and one that comes after the limit.
+    for _ in 0..2 {
+        reader.core.core.ingest(subscribed());
+        reader.pump(cx);
+        assert_eq!(reader.drawn(cx), place, "after the answer");
+        assert_eq!(reader.marks(), ["m-39"]);
+    }
     assert!(reader.on_screen(cx, "m-5"));
-    assert_eq!(reader.marks(), ["m-39"]);
 
     reader.jump_to_latest(cx);
     assert_eq!(reader.marks(), ["m-39", "new-1"]);
@@ -562,6 +577,7 @@ fn a_landing_under_a_phones_cover_still_counts_what_arrives(cx: &mut TestAppCont
         .unwrap()
         .insert(0, message("new-1", "someone", "while offline"));
     reader.core.core.ingest(connected());
+    reader.core.core.ingest(subscribed());
     reader.pump(cx);
     reader.arrives(cx, "new-2");
     reader.hide(cx, Hidden::Left);

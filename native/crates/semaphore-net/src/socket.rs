@@ -91,6 +91,12 @@ pub struct SocketConfig {
     pub randomization: f64,
     pub connect_timeout: Duration,
     pub presence_interval: Duration,
+    /// How long to wait for the answer to `subscribeAll` before reporting
+    /// [`SocketEvent::Subscribed`] anyway: an older server never answers.
+    pub subscribe_timeout: Duration,
+    /// The longest waits before `subscribeAll` is sent again when the server answers that it
+    /// couldn't join every room. After the last it gives up until the next connection.
+    pub subscribe_retry_delays: Vec<Duration>,
     pub reauthenticate_timeout: Duration,
     /// How long a socket that survived a suspend gets to answer before it is replaced.
     pub resume_probe_timeout: Duration,
@@ -107,6 +113,8 @@ impl SocketConfig {
             randomization: 0.5,
             connect_timeout: Duration::from_secs(20),
             presence_interval: Duration::from_secs(30),
+            subscribe_timeout: Duration::from_secs(5),
+            subscribe_retry_delays: [1, 3, 10, 30].map(Duration::from_secs).to_vec(),
             reauthenticate_timeout: Duration::from_secs(10),
             resume_probe_timeout: Duration::from_secs(5),
             token_refresh_jitter: Duration::from_secs(30),
@@ -119,6 +127,10 @@ pub enum SocketEvent {
     Connected {
         sid: String,
     },
+    /// The server answered this connection's `subscribeAll`, so its rooms are joined, or
+    /// [`SocketConfig::subscribe_timeout`] passed first. Then it comes again if the server
+    /// does answer: at most twice per connection.
+    Subscribed,
     /// `reason` uses socket.io-client's words, so transcripts line up.
     Disconnected {
         reason: String,
@@ -617,9 +629,9 @@ impl Actor {
         }
     }
 
-    fn on_connect_frames(&self) -> [String; 2] {
+    fn on_connect_frames(&self, subscribe_ack: u64) -> [String; 2] {
         [
-            socketio::encode_event(SUBSCRIBE_ALL, &Value::Null, None),
+            socketio::encode_event(SUBSCRIBE_ALL, &Value::Null, Some(subscribe_ack)),
             self.presence_frame(),
         ]
     }
@@ -630,7 +642,14 @@ impl Actor {
     }
 
     async fn drive(&mut self, mut ws: Ws, liveness: Duration) -> Ended {
-        for frame in self.on_connect_frames() {
+        // The server answers once the socket is in its rooms. All of these belong to this
+        // connection, so nothing left over from an earlier one can report anything here.
+        self.next_ack_id += 1;
+        let mut subscribe_ack = Some(self.next_ack_id);
+        let mut subscribe_by = Some(Instant::now() + self.config.subscribe_timeout);
+        let mut subscribe_again: Option<Instant> = None;
+        let mut subscribe_retries = self.config.subscribe_retry_delays.clone().into_iter();
+        for frame in self.on_connect_frames(self.next_ack_id) {
             if ws.send(Message::text(frame)).await.is_err() {
                 return Ended::Transport("transport error");
             }
@@ -684,6 +703,21 @@ impl Actor {
                             self.last_ping = Instant::now();
                             self.emit_event(SocketEvent::Resumed);
                         }
+                        Ok(Frame::Ack { id, args }) if subscribe_ack == Some(id) => {
+                            subscribe_ack = None;
+                            if joined_every_room(&args) {
+                                // Also after the limit: what was read then came too early.
+                                subscribe_by = None;
+                                self.emit_event(SocketEvent::Subscribed);
+                            } else if let Some(longest) = subscribe_retries.next() {
+                                // Spread out: the server may have failed everyone at once.
+                                let delay = longest.mul_f64(0.5 + jitter_unit() / 2.0);
+                                log::debug!("socket rooms not joined retry_in_ms={}", delay.as_millis());
+                                subscribe_again = Some(Instant::now() + delay);
+                            } else {
+                                log::warn!("the server couldn't join every room");
+                            }
+                        }
                         Ok(Frame::Ack { id, args }) => {
                             if let Some(ack) = self.pending.remove(&id) {
                                 let _ = ack.send(Ok(args));
@@ -695,6 +729,19 @@ impl Actor {
                     }
                 }
                 _ = sleep_until(self.last_ping + liveness) => return Ended::Transport("ping timeout"),
+                _ = sleep_until(subscribe_by.unwrap_or_else(Instant::now)), if subscribe_by.is_some() => {
+                    subscribe_by = None;
+                    self.emit_event(SocketEvent::Subscribed);
+                }
+                _ = sleep_until(subscribe_again.unwrap_or_else(Instant::now)), if subscribe_again.is_some() => {
+                    subscribe_again = None;
+                    self.next_ack_id += 1;
+                    subscribe_ack = Some(self.next_ack_id);
+                    let frame = socketio::encode_event(SUBSCRIBE_ALL, &Value::Null, subscribe_ack);
+                    if send_text(&mut ws, frame).await.is_err() {
+                        return Ended::Transport("transport error");
+                    }
+                }
                 _ = sleep_until(presence_at) => {
                     presence_at = Instant::now() + self.config.presence_interval;
                     if send_text(&mut ws, self.presence_frame()).await.is_err() {
@@ -898,8 +945,9 @@ async fn open_inner(
     let other = |error: String| ConnectFailure::Other(error);
     let url = socketio::websocket_url(&config.base_url);
     // Nagle off, as `ws` does for socket.io-client. subscribeAll and presenceOnline are two
-    // small writes in a row, so with it on, presenceOnline waits for the ack of the first,
-    // which the server delays by up to 40 ms because subscribeAll gets no reply.
+    // small writes in a row, so with it on, presenceOnline waits for the first to be
+    // acknowledged by TCP, which the server delays by up to 40 ms: it has nothing to send
+    // until it has joined the rooms and answers.
     let connector =
         crate::websocket_connector().map_err(|error| other(format!("websocket error: {error}")))?;
     let (mut ws, _) = connect_async_tls_with_config(url.as_str(), None, true, Some(connector))
@@ -959,6 +1007,11 @@ fn backoff_delay(config: &SocketConfig, attempts: u32, jitter: f64) -> Duration 
     let spread = (2.0 * jitter - 1.0) * config.randomization;
     let delay = exponential * (1.0 + spread);
     Duration::from_secs_f64(delay.min(config.reconnect_delay_max.as_secs_f64()))
+}
+
+/// What an answer to `subscribeAll` says. Only a plain `ok: false` asks for another try.
+fn joined_every_room(args: &[Value]) -> bool {
+    args.first().and_then(|result| result.get("ok")) != Some(&Value::Bool(false))
 }
 
 /// Uniform in [0, 1). Backoff jitter needs spread, not quality, and this avoids a rand dependency.
@@ -1051,13 +1104,203 @@ mod tests {
             handshake(&auth),
             json!({ "token": "Bearer first", "protocol": 2 })
         );
-        assert_eq!(next_text(&mut ws).await, r#"42["subscribeAll"]"#);
+        assert_eq!(next_text(&mut ws).await, r#"421["subscribeAll"]"#);
         for _ in 0..3 {
             assert_eq!(
                 next_text(&mut ws).await,
                 r#"42["presenceOnline",{"idle":false}]"#
             );
         }
+    }
+
+    /// The handshake, then the two frames of a connect. Returns the server's end.
+    async fn subscribing(
+        listener: &TcpListener,
+        events: &mut mpsc::UnboundedReceiver<SocketEvent>,
+        ack_id: u64,
+    ) -> ServerWs {
+        let (mut ws, _) = accept(listener, 25_000).await;
+        assert_eq!(
+            next_text(&mut ws).await,
+            format!(r#"42{ack_id}["subscribeAll"]"#)
+        );
+        next_text(&mut ws).await;
+        assert!(matches!(
+            events.recv().await,
+            Some(SocketEvent::Connected { .. })
+        ));
+        ws
+    }
+
+    fn marker(n: u32) -> String {
+        format!(r#"42["marker",{n}]"#)
+    }
+
+    async fn expect_marker(events: &mut mpsc::UnboundedReceiver<SocketEvent>, n: u32) {
+        assert_eq!(
+            events.recv().await,
+            Some(SocketEvent::Event {
+                name: "marker".into(),
+                payload: json!(n)
+            })
+        );
+    }
+
+    async fn expect_subscribed(events: &mut mpsc::UnboundedReceiver<SocketEvent>) {
+        let event = timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap();
+        assert_eq!(event, Some(SocketEvent::Subscribed));
+    }
+
+    /// A client whose answer limit is `wait`.
+    async fn client_waiting(
+        listener: &TcpListener,
+        wait: Duration,
+    ) -> (SocketClient, mpsc::UnboundedReceiver<SocketEvent>) {
+        let mut config = SocketConfig::new(format!("http://{}", listener.local_addr().unwrap()));
+        config.reconnect_delay = Duration::from_millis(1);
+        config.presence_interval = Duration::from_secs(3600);
+        config.subscribe_timeout = wait;
+        let tokens = Arc::new(FixedToken(std::sync::Mutex::new("first".into())));
+        let (client, events) = SocketClient::start(config, tokens);
+        client.connect();
+        (client, events)
+    }
+
+    #[tokio::test]
+    async fn reports_subscribed_only_once_the_server_answers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (_client, mut events) = client_waiting(&listener, Duration::from_secs(3600)).await;
+        let mut ws = subscribing(&listener, &mut events, 1).await;
+
+        ws.send(Message::text(marker(1))).await.unwrap();
+        expect_marker(&mut events, 1).await;
+        ws.send(Message::text(r#"431[{"ok":true}]"#)).await.unwrap();
+
+        expect_subscribed(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn reports_subscribed_without_an_answer_and_again_if_one_comes_late() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (_client, mut events) = client_waiting(&listener, Duration::from_millis(50)).await;
+        let mut ws = subscribing(&listener, &mut events, 1).await;
+
+        expect_subscribed(&mut events).await;
+        // Once: without an answer, nothing more is said.
+        assert!(
+            timeout(Duration::from_millis(200), events.recv())
+                .await
+                .is_err()
+        );
+        ws.send(Message::text(r#"431[{"ok":true}]"#)).await.unwrap();
+        expect_subscribed(&mut events).await;
+        // The same answer twice is one answer.
+        ws.send(Message::text(r#"431[{"ok":true}]"#)).await.unwrap();
+        ws.send(Message::text(marker(1))).await.unwrap();
+        expect_marker(&mut events, 1).await;
+    }
+
+    /// A client whose limit never comes, and which subscribes again after these waits.
+    async fn client_retrying(
+        listener: &TcpListener,
+        delays: &[u64],
+    ) -> (SocketClient, mpsc::UnboundedReceiver<SocketEvent>) {
+        let mut config = SocketConfig::new(format!("http://{}", listener.local_addr().unwrap()));
+        config.reconnect_delay = Duration::from_millis(1);
+        config.presence_interval = Duration::from_secs(3600);
+        config.subscribe_timeout = Duration::from_secs(3600);
+        config.subscribe_retry_delays = delays.iter().copied().map(Duration::from_millis).collect();
+        let tokens = Arc::new(FixedToken(std::sync::Mutex::new("first".into())));
+        let (client, events) = SocketClient::start(config, tokens);
+        client.connect();
+        (client, events)
+    }
+
+    #[tokio::test]
+    async fn subscribes_again_when_the_server_could_not_join_every_room() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (_client, mut events) = client_retrying(&listener, &[20, 20]).await;
+        let mut ws = subscribing(&listener, &mut events, 1).await;
+
+        ws.send(Message::text(r#"431[{"ok":false}]"#))
+            .await
+            .unwrap();
+        assert_eq!(next_text(&mut ws).await, r#"422["subscribeAll"]"#);
+        // Nothing was reported meanwhile, and the first try's answer says nothing now.
+        ws.send(Message::text(r#"431[{"ok":true}]"#)).await.unwrap();
+        ws.send(Message::text(marker(1))).await.unwrap();
+        expect_marker(&mut events, 1).await;
+        ws.send(Message::text(r#"432[{"ok":true}]"#)).await.unwrap();
+        expect_subscribed(&mut events).await;
+    }
+
+    #[tokio::test]
+    async fn stops_subscribing_after_a_few_failures() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (_client, mut events) = client_retrying(&listener, &[10, 10]).await;
+        let mut ws = subscribing(&listener, &mut events, 1).await;
+
+        for id in 1..=3 {
+            ws.send(Message::text(format!(r#"43{id}[{{"ok":false}}]"#)))
+                .await
+                .unwrap();
+            if id < 3 {
+                let again = format!(r#"42{}["subscribeAll"]"#, id + 1);
+                assert_eq!(next_text(&mut ws).await, again);
+            }
+        }
+        assert!(
+            timeout(Duration::from_millis(200), ws.next())
+                .await
+                .is_err()
+        );
+        // The connection goes on.
+        ws.send(Message::text(marker(1))).await.unwrap();
+        expect_marker(&mut events, 1).await;
+    }
+
+    #[tokio::test]
+    async fn does_not_subscribe_again_once_told_to_disconnect() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (client, mut events) = client_retrying(&listener, &[400]).await;
+        let mut ws = subscribing(&listener, &mut events, 1).await;
+
+        ws.send(Message::text(r#"431[{"ok":false}]"#))
+            .await
+            .unwrap();
+        ws.send(Message::text(marker(1))).await.unwrap();
+        expect_marker(&mut events, 1).await;
+        client.disconnect();
+        let mut sent = Vec::new();
+        while let Ok(Some(Ok(frame))) = timeout(Duration::from_secs(1), ws.next()).await {
+            sent.extend(frame.into_text().ok().map(|text| text.to_string()));
+        }
+        assert!(
+            sent.iter().all(|text| !text.contains(SUBSCRIBE_ALL)),
+            "{sent:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_earlier_connection_reports_nothing() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (_client, mut events) = client_waiting(&listener, Duration::from_secs(3600)).await;
+        drop(subscribing(&listener, &mut events, 1).await);
+        assert!(matches!(
+            events.recv().await,
+            Some(SocketEvent::Disconnected { .. })
+        ));
+        let mut ws = subscribing(&listener, &mut events, 2).await;
+
+        // The first connection's answer, on the second: not its own.
+        ws.send(Message::text(r#"431[{"ok":true}]"#)).await.unwrap();
+        ws.send(Message::text(marker(1))).await.unwrap();
+        expect_marker(&mut events, 1).await;
+
+        ws.send(Message::text(r#"432[{"ok":true}]"#)).await.unwrap();
+        expect_subscribed(&mut events).await;
     }
 
     #[tokio::test]
@@ -1111,7 +1354,7 @@ mod tests {
                     .await
             }
         });
-        assert_eq!(next_text(&mut ws).await, r#"421["sendMessage",{}]"#);
+        assert_eq!(next_text(&mut ws).await, r#"422["sendMessage",{}]"#);
         drop(ws);
 
         assert_eq!(call.await.unwrap(), Err(EmitError::ConnectionLost));
@@ -1142,9 +1385,9 @@ mod tests {
 
         assert_eq!(
             next_text(&mut ws).await,
-            r#"421["reauthenticate",{"token":"Bearer fresh"}]"#
+            r#"422["reauthenticate",{"token":"Bearer fresh"}]"#
         );
-        ws.send(Message::text(r#"431[{"ok":true}]"#)).await.unwrap();
+        ws.send(Message::text(r#"432[{"ok":true}]"#)).await.unwrap();
         loop {
             if let SocketEvent::Reauthenticated { result } = events.recv().await.unwrap() {
                 assert_eq!(result, json!({"ok":true}));
@@ -1191,10 +1434,10 @@ mod tests {
 
         assert_eq!(
             next_text(&mut ws).await,
-            r#"421["presenceOnline",{"idle":false}]"#
+            r#"422["presenceOnline",{"idle":false}]"#
         );
         ws.send(Message::text(r#"42["buffered",1]"#)).await.unwrap();
-        ws.send(Message::text(r#"431["ACK"]"#)).await.unwrap();
+        ws.send(Message::text(r#"432["ACK"]"#)).await.unwrap();
         assert_eq!(
             events.recv().await,
             Some(SocketEvent::Event {
@@ -1884,8 +2127,8 @@ mod tests {
             .emit_with_ack("slow", json!({}), Duration::from_millis(20))
             .await;
         assert_eq!(gave_up, Err(EmitError::Timeout));
-        assert_eq!(next_text(&mut ws).await, r#"421["slow",{}]"#);
-        ws.send(Message::text(r#"431["late"]"#)).await.unwrap();
+        assert_eq!(next_text(&mut ws).await, r#"422["slow",{}]"#);
+        ws.send(Message::text(r#"432["late"]"#)).await.unwrap();
         ws.send(Message::text(r#"43999["unknown"]"#)).await.unwrap();
 
         // The next call gets its own answer, not a stale one.
@@ -1897,8 +2140,8 @@ mod tests {
                     .await
             }
         });
-        assert_eq!(next_text(&mut ws).await, r#"422["next",{}]"#);
-        ws.send(Message::text(r#"432["mine"]"#)).await.unwrap();
+        assert_eq!(next_text(&mut ws).await, r#"423["next",{}]"#);
+        ws.send(Message::text(r#"433["mine"]"#)).await.unwrap();
         assert_eq!(call.await.unwrap(), Ok(vec![json!("mine")]));
         assert!(matches!(
             next_event(&mut events).await,
@@ -1932,7 +2175,7 @@ mod tests {
 
         // Only the call still waiting holds a place.
         assert_eq!(client.pending_acks().await, 1);
-        ws.send(Message::text(r#"434["ok"]"#)).await.unwrap();
+        ws.send(Message::text(r#"435["ok"]"#)).await.unwrap();
         assert_eq!(waiting.await.unwrap(), Ok(vec![json!("ok")]));
         assert_eq!(client.pending_acks().await, 0);
     }
@@ -1975,7 +2218,7 @@ mod tests {
         tokens.gate.as_ref().unwrap().add_permits(2);
         assert_eq!(
             next_text(&mut ws).await,
-            r#"421["reauthenticate",{"token":"Bearer fresh"}]"#
+            r#"422["reauthenticate",{"token":"Bearer fresh"}]"#
         );
         // A tokenExpiring after it finished refreshes again.
         ws.send(Message::text(r#"42["tokenExpiring",{"expiresAt":2}]"#))
@@ -1983,7 +2226,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             next_text(&mut ws).await,
-            r#"422["reauthenticate",{"token":"Bearer fresh"}]"#
+            r#"423["reauthenticate",{"token":"Bearer fresh"}]"#
         );
         assert_eq!(tokens.calls(), 2);
     }

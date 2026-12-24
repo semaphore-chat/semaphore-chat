@@ -494,6 +494,35 @@ impl Run {
             !rig.core.at_live_edge(channel()) || self.opening.load(Ordering::SeqCst) > 0;
     }
 
+    /// The server joins the rooms at once, late, or only after the client stopped waiting and
+    /// read without it. What is sent before that is missed. (Only new messages: an edit in
+    /// history that loaded since the connect stays unheard.)
+    async fn join_rooms(&mut self, rig: &mut Rig, rnd: &mut Rand, step: usize) {
+        for limit in match rnd.below(4) {
+            0 | 1 => &[][..],
+            2 => &[false][..],
+            _ => &[false, true][..],
+        } {
+            if *limit {
+                rig.core.ingest(subscribed());
+            }
+            self.drive(rig);
+            for _ in 0..rnd.below(60) {
+                tokio::task::yield_now().await;
+            }
+            let many = rnd.below(3);
+            for _ in 0..many {
+                self.server
+                    .add("someone", format!("before the join {step}"));
+            }
+            self.server.publish(rig);
+            self.log.push(format!("  joining limit={limit} +{many}"));
+            // Seconds pass here: the client has drawn what the last read brought.
+            self.sync(rig);
+        }
+        rig.core.ingest(subscribed());
+    }
+
     /// My message `n` is about to settle.
     fn settling(&mut self, rig: &Rig, n: u32) {
         let nonce = self.server.nonces.get(&n);
@@ -534,6 +563,7 @@ impl Run {
                 self.gap(rig);
                 rig.core.ingest(dropped());
                 rig.core.ingest(connected());
+                rig.core.ingest(subscribed());
             }
         }
         self.log.push(format!("stored {n} echo={echo:?}"));
@@ -802,6 +832,7 @@ impl Run {
                 self.server.publish(rig);
                 rig.core.ingest(connected());
                 self.log.push(what);
+                self.join_rooms(rig, rnd, step).await;
             }
             5 | 6 => {
                 self.sync(rig);
@@ -1308,4 +1339,19 @@ async fn interleaved_resyncs_end_with_what_the_server_holds() {
     }
     println!("resync fuzz: {total} sequences");
     assert!(failures.is_empty(), "{failures:?}");
+}
+
+/// The limit's read and the late answer's each brought less than a screen, more than one
+/// together. These failed when the model drew nothing between the two, though seconds pass there:
+/// it then held that the reader never saw what the first one brought.
+#[tokio::test]
+async fn two_catch_ups_on_one_connection_mark_nothing_unseen() {
+    for seed in [5976, 9763, 17133, 19421] {
+        let (wrong, log) = run(seed).await;
+        assert!(
+            wrong.is_empty(),
+            "seed {seed}: {wrong:?}\n{}",
+            log.join("\n")
+        );
+    }
 }

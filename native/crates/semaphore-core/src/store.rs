@@ -125,6 +125,9 @@ pub struct Load {
     pub reset: bool,
     /// A gap opened while it ran: what it reads may be from before it.
     pub gapped: bool,
+    /// It was asked for before the server had joined the rooms: rows that end at the newest may
+    /// miss a message.
+    pub before_rooms: bool,
     /// The [`Window::touch_mark`] when its rows were asked for.
     pub asked_at: usize,
     /// Where calls joining this load hear how it ended.

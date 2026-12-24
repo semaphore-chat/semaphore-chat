@@ -740,6 +740,7 @@ async fn a_timer_from_the_last_session_leaves_the_next_ones_sound_alone() {
         .await
         .unwrap();
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.channels(COMMUNITY.into());
     rig.settle().await;
     rig.core.join_voice(VOICE.into()).await.unwrap();

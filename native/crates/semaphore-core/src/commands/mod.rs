@@ -391,6 +391,7 @@ impl State {
         self.media = None;
         self.call_ended_early = None;
         self.had_connection = false;
+        self.rooms = None;
         self.connect_on_resume = false;
         self.token_expires_at_ms = None;
         self.view_changed(ViewKey::Session);
@@ -981,6 +982,7 @@ impl State {
             hides_rows,
             reset: false,
             gapped: false,
+            before_rooms: false,
             asked_at: 0,
             done: tokio::sync::watch::channel(None).0,
         });

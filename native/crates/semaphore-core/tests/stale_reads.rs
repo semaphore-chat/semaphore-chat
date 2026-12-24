@@ -118,6 +118,7 @@ async fn held_catch_up(rig: &Rig) -> (Sender<()>, JoinHandle<()>) {
     let release = hold(&rig.backend.gate);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let core = rig.core.clone();
     let running = start(async move { core.run_until_idle().await });
     turns().await;
@@ -280,6 +281,7 @@ async fn a_reset_waiting_for_counts_reads_nothing_in_the_next_session() {
     let release = hold(&rig.backend.unread_gate);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     // Runs the counts' read and the reload, which waits for them. Polled by hand, so that it goes on only once the new session's window is there.
     let core = rig.core.clone();
     let mut reload = std::pin::pin!(async move { core.run_until_idle().await });
@@ -314,6 +316,7 @@ async fn an_unread_open_waiting_for_counts_opens_nothing_in_the_next_session() {
         .await
         .unwrap();
     core.ingest(connected());
+    core.ingest(subscribed());
     drop(start(async move { core.run_until_idle().await }));
     turns().await;
     let core = rig.core.clone();
