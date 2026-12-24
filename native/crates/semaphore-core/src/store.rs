@@ -74,7 +74,7 @@ impl StoredMessage {
         self.client_id.is_none()
     }
 
-    fn is_optimistic(&self) -> bool {
+    pub(crate) fn is_optimistic(&self) -> bool {
         self.send != SendStatus::Settled
     }
 }

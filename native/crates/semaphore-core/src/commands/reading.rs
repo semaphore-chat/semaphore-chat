@@ -314,6 +314,45 @@ impl State {
         }
     }
 
+    /// The reader has been up in the list. If it reaches back over what was unread (the divider's
+    /// row, or as many of others' messages up to the newest), they have been among the messages
+    /// core had put them past. Not while a selection holds the list.
+    pub(crate) fn reader_was_up(&mut self, conversation: &Conversation) {
+        let reaches =
+            self.holds_divider(conversation) || self.holds_as_many_as_unread(conversation);
+        if let Some(window) = self.windows.get_mut(conversation)
+            && reaches
+            && !window.is_held()
+        {
+            window.passed_unread = false;
+        }
+    }
+
+    /// Whether the rows, ending at the newest, hold as many of others' messages as are unread:
+    /// what there is to go by when the message last read was deleted and its row never loads.
+    fn holds_as_many_as_unread(&self, conversation: &Conversation) -> bool {
+        let (Conversation::Channel { id } | Conversation::DirectMessage { id }) = conversation
+        else {
+            return false;
+        };
+        let Some(Some(snapshot)) = self.reading.markers.get(conversation) else {
+            return false;
+        };
+        let me = self.me_id();
+        self.windows.get(conversation).is_some_and(|window| {
+            // The counts as they are now, which what was deleted since has left.
+            let counted = match self.unread_for(id).0 {
+                0 => snapshot.unread_count,
+                now => now,
+            };
+            let unread = counted + window.unseen;
+            let theirs = window.rows().filter(|row| {
+                !row.message.is_optimistic() && row.message.dto.author_id.as_deref() != Some(me)
+            });
+            !window.is_detached_from_live_edge() && theirs.count() >= unread as usize
+        })
+    }
+
     /// Whether the divider's row is loaded, or every row there is.
     pub(crate) fn holds_divider(&self, conversation: &Conversation) -> bool {
         let Some(after) = self.marker_after(conversation) else {

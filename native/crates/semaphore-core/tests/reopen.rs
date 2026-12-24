@@ -1768,3 +1768,185 @@ async fn a_gap_at_the_row_cap_keeps_the_place_of_a_reader_up_in_the_history() {
     assert_eq!(rig.ids().last().unwrap(), "m-199");
     assert_eq!(marks(&rig).last().unwrap(), "m-99");
 }
+
+#[tokio::test]
+async fn a_newer_page_after_the_newest_rows_made_way_leaves_no_hole() {
+    let mut rig = rig_with(300, counts("m-299", 0)).await;
+    open(&rig).await;
+    rig.settle().await;
+    rig.core.limit_rows(&channel(), 100);
+    // Up through the history until the newest have made way.
+    for _ in 0..5 {
+        rig.core.load_older(channel()).await.unwrap();
+        rig.settle().await;
+    }
+    assert!(!rig.core.at_live_edge(channel()));
+    let release = hold_page(&rig);
+    let core = rig.core.clone();
+    let newer = tokio::spawn(async move { core.load_newer(channel()).await });
+    until(|| rig.backend.gate.lock().unwrap().is_none()).await;
+    rig.core.load_older(channel()).await.unwrap();
+    release.send(()).unwrap();
+    newer.await.unwrap().unwrap();
+    rig.settle().await;
+    let n: Vec<u32> = rig
+        .ids()
+        .iter()
+        .map(|id| id[2..].parse().unwrap())
+        .collect();
+    assert!(n.windows(2).all(|p| p[1] == p[0] + 1), "hole: {n:?}");
+}
+
+async fn deleted_in_a_gap_with_the_reader_up(cap: usize, loaded: usize, missed: usize) {
+    let (mut rig, id) = at_the_newest_of(loaded).await;
+    if cap != 1000 {
+        rig.core.limit_rows(&channel(), cap);
+    }
+    report(&mut rig, id, false).await;
+    miss(&rig, loaded, missed);
+    let mut rows = history("m", loaded + missed);
+    rows.retain(|row| row.id != "m-5");
+    rig.backend.set_messages(rows);
+    reconnect(&mut rig).await;
+    // Everything settles, and the timer runs.
+    for _ in 0..5 {
+        rig.clock.advance(70_000);
+        rig.core.retry_due_queries();
+        rig.settle().await;
+    }
+    assert!(
+        !has_row(&rig, "m-5"),
+        "a message deleted during the gap still shows ({cap}, {loaded}, {missed}), live edge {}, rows {}..{}",
+        rig.core.at_live_edge(channel()),
+        rig.ids()[0],
+        rig.ids().last().unwrap()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reader_up_at_a_low_row_cap_sees_what_a_gap_deleted() {
+    deleted_in_a_gap_with_the_reader_up(150, 150, 40).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reader_up_in_a_full_list_sees_what_a_gap_deleted() {
+    deleted_in_a_gap_with_the_reader_up(1000, 1000, 40).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reader_up_in_a_full_list_sees_what_a_short_gap_deleted() {
+    deleted_in_a_gap_with_the_reader_up(1000, 1000, 10).await;
+}
+
+/// A selection holds the list while 90 missed messages go in under it; one notch up and back.
+#[tokio::test]
+async fn one_notch_up_under_a_selection_marks_nothing() {
+    let (mut rig, _) = at_the_newest_of(25).await;
+    let seq = rig.row("m-20").seq;
+    rig.core.hold_rows(channel(), Some((seq, seq)));
+    miss(&rig, 25, 90);
+    let (id, _) = last_landing(&reconnect(&mut rig).await);
+    report(&mut rig, id, true).await;
+    report(&mut rig, id, false).await;
+    report(&mut rig, id, true).await;
+    assert_eq!(marks(&rig).last().unwrap(), "m-24");
+}
+
+/// Live messages while core withholds the mark count as unread once the reader leaves.
+#[tokio::test]
+async fn live_messages_while_the_mark_is_withheld_count_as_unread() {
+    let (mut rig, _) = at_the_newest_of(25).await;
+    miss(&rig, 25, 200);
+    failing_around(&rig, 400, false);
+    let (id, _) = last_landing(&reconnect(&mut rig).await);
+    report(&mut rig, id, true).await;
+    let unread = |rig: &Rig| rig.core.channels("comm".into())[0].unread_count;
+    let before = unread(&rig);
+    for n in 225..230 {
+        rig.core
+            .ingest(new_message(&format!("m-{n}"), "someone", "x"));
+    }
+    rig.settle().await;
+    rig.core.close_conversation(channel());
+    rig.settle().await;
+    assert_eq!(unread(&rig), before + 5);
+}
+
+/// Many of my own messages from another device among the missed, at the cap.
+#[tokio::test(start_paused = true)]
+async fn my_own_among_the_missed_at_the_row_cap_mark_nothing() {
+    let (mut rig, _) = at_the_newest_of(25).await;
+    rig.core.limit_rows(&channel(), 150);
+    miss(&rig, 25, 160);
+    let mut rows = history("m", 185);
+    for row in rows.iter_mut() {
+        let n: u32 = row.id[2..].parse().unwrap();
+        if n >= 25 && n.is_multiple_of(3) {
+            *row = message(&row.id.clone(), ME, "elsewhere");
+        }
+    }
+    rig.backend.set_messages(rows);
+    *rig.backend.unread.lock().unwrap() = counts("m-24", 107);
+    let (id, at) = last_landing(&reconnect(&mut rig).await);
+    if at == Landing::Kept || at == Landing::Newest {
+        report(&mut rig, id, true).await;
+    }
+    assert_eq!(
+        marks(&rig).last().unwrap(),
+        "m-24",
+        "{at:?} {:?}",
+        rig.ids().first()
+    );
+}
+
+/// The message last read was deleted in a long gap. The reader reads back past where they were, then down.
+#[tokio::test]
+async fn with_the_last_read_deleted_reading_back_over_everything_marks_it() {
+    let mut rig = rig_with(300, counts("m-299", 0)).await;
+    open(&rig).await;
+    let id = landed(&rig.settle().await)[0].0;
+    report(&mut rig, id, true).await;
+    let mut rows = history("m", 500);
+    rows.retain(|row| row.id != "m-299");
+    rig.backend.set_messages(rows);
+    *rig.backend.unread.lock().unwrap() = counts("m-299", 200);
+    failing_around(&rig, 404, false);
+    let (id, at) = last_landing(&reconnect(&mut rig).await);
+    assert_eq!(at, Landing::Newest);
+    report(&mut rig, id, true).await;
+    report(&mut rig, id, false).await;
+    report(&mut rig, id, true).await;
+    assert_eq!(marks(&rig).last().map(String::as_str), Some("m-299"));
+    report(&mut rig, id, false).await;
+    while !has_row(&rig, "m-280") {
+        rig.core.load_older(channel()).await.unwrap();
+        rig.settle().await;
+    }
+    report(&mut rig, id, false).await;
+    report(&mut rig, id, true).await;
+    assert_eq!(marks(&rig).last().map(String::as_str), Some("m-499"));
+}
+
+/// The divider and the newest don't fit the list together: coming back down from the divider counts.
+#[tokio::test]
+async fn reading_back_to_a_divider_that_does_not_fit_with_the_newest_marks() {
+    let (mut rig, _) = at_the_newest_of(25).await;
+    rig.core.limit_rows(&channel(), 150);
+    miss(&rig, 25, 200);
+    failing_around(&rig, 400, false);
+    let (id, at) = last_landing(&reconnect(&mut rig).await);
+    assert_eq!(at, Landing::Newest);
+    report(&mut rig, id, true).await;
+    report(&mut rig, id, false).await;
+    while !has_row(&rig, "m-24") {
+        rig.core.load_older(channel()).await.unwrap();
+        rig.settle().await;
+    }
+    assert!(!rig.core.at_live_edge(channel()));
+    while !rig.core.at_live_edge(channel()) {
+        rig.core.load_newer(channel()).await.unwrap();
+        rig.settle().await;
+    }
+    report(&mut rig, id, true).await;
+    assert_eq!(marks(&rig).last().map(String::as_str), Some("m-224"));
+}

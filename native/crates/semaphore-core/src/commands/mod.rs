@@ -27,7 +27,9 @@
 //! show them past all of it. A reader up in the history, or with a selection, gets `Kept`; the
 //! selection's landing comes when it ends. Where core has to put a reader past unread messages
 //! (the reads around the first unread keep failing), being at the newest row marks nothing until
-//! the rows go back to the divider (`Window::passed_unread`).
+//! the reader has been up as far as the divider, or over as many of others' messages as were
+//! unread, never while a selection holds the list (`Window::passed_unread`,
+//! `State::reader_was_up`).
 //!
 //! While rows may be missing (`stale`, or a load running) nothing is marked read. A gap during a
 //! load leaves the window stale when it ends, and it is read again.

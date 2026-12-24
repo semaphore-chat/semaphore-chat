@@ -225,46 +225,60 @@ impl Core {
     /// Loads newer rows into a window that has moved away from the live edge, sent as a `ListOp::Insert`
     /// at the end. A no-op at the live edge. [`Core::at_live_edge`] turns true with the last page.
     pub async fn load_newer(&self, conversation: Conversation) -> Result<(), CoreError> {
-        let begun = self.write(|state, _| {
-            let window = state.windows.get_mut(&conversation)?;
-            if window.loading_newer || !window.is_detached_from_live_edge() {
-                return None;
-            }
-            let Some(cursor) = window.newer_cursor() else {
-                // Nothing the server knows about to start from.
-                state.request_reset(&conversation, LoadTarget::Newest);
-                return None;
-            };
-            window.loading_newer = true;
-            Some((window.begin_fetch(), cursor))
-        });
-        let Some((epoch, cursor)) = begun else {
-            return Ok(());
-        };
-        let page = self
-            .fetch_page_toward(
-                &conversation,
-                Some(cursor),
-                Some(MessagePageDirection::Newer),
-            )
-            .await;
-        self.write(|state, _| {
-            let mut out_of_room = false;
-            if let Some(window) = state.windows.get_mut(&conversation) {
-                if let Ok((rows, token)) = &page
-                    && window.epoch == epoch
+        loop {
+            let begun = self.write(|state, _| {
+                // Coming back down from the history: this page may drop the divider's row.
+                if let Some(window) = state.windows.get(&conversation)
+                    && window.is_detached_from_live_edge()
                 {
-                    out_of_room = !window.apply_newer_page(rows.clone(), token.is_some());
+                    state.reader_was_up(&conversation);
                 }
-                window.loading_newer = false;
-                window.end_fetch();
-                window.evict_oldest();
+                let window = state.windows.get_mut(&conversation)?;
+                if window.loading_newer || !window.is_detached_from_live_edge() {
+                    return None;
+                }
+                let Some(cursor) = window.newer_cursor() else {
+                    // Nothing the server knows about to start from.
+                    state.request_reset(&conversation, LoadTarget::Newest);
+                    return None;
+                };
+                window.loading_newer = true;
+                Some((window.begin_fetch(), cursor))
+            });
+            let Some((epoch, cursor)) = begun else {
+                return Ok(());
+            };
+            let page = self
+                .fetch_page_toward(
+                    &conversation,
+                    Some(cursor.clone()),
+                    Some(MessagePageDirection::Newer),
+                )
+                .await;
+            let again = self.write(|state, _| {
+                let mut out_of_room = false;
+                let mut again = false;
+                if let Some(window) = state.windows.get_mut(&conversation) {
+                    if let Ok((rows, token)) = &page
+                        && window.epoch == epoch
+                    {
+                        again = window.newer_cursor().as_ref() != Some(&cursor);
+                        out_of_room =
+                            !again && !window.apply_newer_page(rows.clone(), token.is_some());
+                    }
+                    window.loading_newer = false;
+                    window.end_fetch();
+                    window.evict_oldest();
+                }
+                if out_of_room {
+                    state.request_reset(&conversation, LoadTarget::Newest);
+                }
+                again
+            });
+            if !again {
+                return page.map(|_| ());
             }
-            if out_of_room {
-                state.request_reset(&conversation, LoadTarget::Newest);
-            }
-        });
-        page.map(|_| ())
+        }
     }
 
     /// Whether the newest rows loaded are the newest there are. If not, nothing new lands in this list
@@ -298,7 +312,6 @@ impl Core {
     /// ignored.
     pub fn set_at_newest(&self, conversation: Conversation, landing: u64, at: bool) {
         self.write(|state, _| {
-            let has_divider = state.holds_divider(&conversation);
             let Some(window) = state
                 .windows
                 .get_mut(&conversation)
@@ -308,9 +321,8 @@ impl Core {
             };
             window.at_newest = Some(at);
             let was_up = !std::mem::replace(&mut window.at_end, at);
-            if has_divider && (was_up || !at) {
-                // They have been up among the messages core had put them past.
-                window.passed_unread = false;
+            if was_up || !at {
+                state.reader_was_up(&conversation);
             }
             if at {
                 state.retry_failed_marks();

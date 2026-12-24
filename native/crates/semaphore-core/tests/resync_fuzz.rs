@@ -178,6 +178,9 @@ struct Run {
     gap_from: u32,
     /// A gap opened in history, or while a jump was loading: only a reset recovers from it.
     reset_due: bool,
+    /// A message of mine settled while the reader was up in the history: they are on their way
+    /// to the newest, and what is there when they arrive counts as read.
+    posted_from_history: bool,
     /// Reads around a message that had failed by the last landing.
     around_failures: u64,
     /// The list ended at the newest when last looked at.
@@ -275,7 +278,11 @@ impl Run {
                     if *at == Landing::Newest && visit && (!anchor_held || failed) {
                         self.skipped_to = self.server.next.saturating_sub(1);
                     }
+                    if *at == Landing::Newest && self.posted_from_history {
+                        self.skipped_to = self.server.next.saturating_sub(1);
+                    }
                     if *at != Landing::Kept {
+                        self.posted_from_history = false;
                         self.passed = *at == Landing::Newest && self.server.unread().count() > 0;
                     }
                     // Nor does anything say it when no loaded row before the first missed is left.
@@ -491,6 +498,7 @@ impl Run {
             .any(|row| row.id.is_none() && row.client_nonce.as_ref() == nonce);
         // A page to the newest on its way takes the waiting row with it, and then what came live
         // since: the row is where it was typed there too.
+        self.posted_from_history |= !rig.core.at_live_edge(channel());
         let coming = self.reset_due || self.opening.load(Ordering::SeqCst) > 0;
         if coming || (!on_screen && rig.core.at_live_edge(channel())) {
             self.typed_unseen.insert(n);
@@ -919,6 +927,39 @@ impl Run {
         ));
     }
 
+    /// The reader scrolls back to what they had read, then down to the newest again.
+    async fn read_back(&mut self, rig: &mut Rig) {
+        for turn in 0..40 {
+            self.sync(rig);
+            // As far as something they had read before.
+            let reached = rig
+                .ids()
+                .iter()
+                .filter_map(|id| number(id))
+                .any(|n| n <= self.server.read && !self.mine.contains(&n))
+                || rig.core.at_history_start(channel());
+            if turn > 0 && reached {
+                break;
+            }
+            self.scroll_up(rig);
+            rig.core.load_older(channel()).await.unwrap();
+            rig.core.run_until_idle().await;
+        }
+        self.sync(rig);
+        self.scroll_up(rig);
+        for _ in 0..40 {
+            self.scroll_down(rig);
+            if rig.core.at_live_edge(channel()) {
+                break;
+            }
+            rig.core.load_newer(channel()).await.unwrap();
+            rig.core.run_until_idle().await;
+            self.sync(rig);
+        }
+        rig.core.run_until_idle().await;
+        self.sync(rig);
+    }
+
     async fn finish(&mut self, rig: &mut Rig) -> Vec<&'static str> {
         rig.backend.gate.lock().unwrap().take();
         rig.backend.page_error.lock().unwrap().take();
@@ -993,6 +1034,14 @@ impl Run {
         rig.core.run_until_idle().await;
         self.sync(rig);
         if self.passed {
+            self.read_back(rig).await;
+        }
+        // Only what no list can hold is left unread after that: more than the row limit, with
+        // nothing to say where it began.
+        if self.passed
+            && !self.server.held.contains_key(&self.server.read)
+            && self.server.unread().count() + SCREEN >= self.cap
+        {
             self.moved = true;
             self.skipped_to = self.server.next.saturating_sub(1);
             rig.core.jump_to_present(channel()).await.unwrap();

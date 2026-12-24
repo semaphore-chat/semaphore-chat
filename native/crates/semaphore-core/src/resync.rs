@@ -648,7 +648,10 @@ impl Core {
             let floor = window.resync_floor();
             // At most the web's page cap: the pages that fill the row cap.
             let most = window.max_rows() / PAGE_SIZE as usize;
-            let pages = (window.len().div_ceil(PAGE_SIZE as usize) + SPARE_RESYNC_PAGES).min(most);
+            // Past the row limit too: a reader up in the history keeps the oldest rows, so those
+            // have to be read back, and they may have gone up there by the time it answers.
+            let pages = (window.len().div_ceil(PAGE_SIZE as usize) + SPARE_RESYNC_PAGES)
+                .min(most + SPARE_RESYNC_PAGES);
             let asked_at = window.touch_mark();
             let epoch = window.begin_fetch();
             Some((session, epoch, window.gaps, floor, (pages, most), asked_at))
@@ -720,7 +723,8 @@ impl Core {
                     let no_room = behind.as_ref().is_some_and(|missed| {
                         missed.count + PAGE_SIZE as usize > window.max_rows()
                     });
-                    let outcome = if read.short || no_room {
+                    let unread_rows = !read.complete && !window.at_end;
+                    let outcome = if read.short || no_room || unread_rows {
                         ResyncOutcome::NeedsReset
                     } else {
                         // A thread can't page back down to its newest reply.
