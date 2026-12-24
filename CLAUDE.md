@@ -22,12 +22,10 @@ Project documentation: [docs.semaphorechat.app](https://docs.semaphorechat.app) 
 - **Channels**: Text and voice channels within communities
 - **Direct Messages & Groups**: Private messaging between users (✅ implemented with file attachments)
 
-### Platform Goals
+### Platforms
 
-- **Current**: Browser-based application
-- **Future Roadmap**:
-  - Mobile app (React Native or Electron)
-  - Desktop application (Electron)
+- **Web**: the browser app in `frontend/` (also installable as a PWA)
+- **Native clients**: desktop (GPUI, Rust) and Android, under `native/`. They share no web code.
 
 ### Key Features
 
@@ -48,135 +46,14 @@ Project documentation: [docs.semaphorechat.app](https://docs.semaphorechat.app) 
 - **Channel Types**: `VOICE` channels support both audio-only and video modes with screen sharing
 - **UI Pattern**: Bottom persistent bar when connected + video tiles overlay when video enabled
 
-### 🔌 Platform Separation Pattern (Web vs Electron)
+### 🔌 Platforms: the web app and the native clients
 
-**Semaphore Chat supports both web browsers and Electron desktop app. Use these patterns for clean platform separation:**
+`frontend/` is a web app only. The desktop and Android apps are native clients under `native/`: they talk to the same backend and share no web code. A change that both need is made in each.
 
-#### **1. Platform Detection Utility**
+The old Electron desktop app is gone (0.16.1 was its last release). Don't add Electron branches, checks or files. What is left in the web code is the sign-in and token handling for it: `utils/electronBridge.ts`, `isElectron()` and `useElectronAPI()`, with `createFakeElectronAPI()` for their tests. It is to be removed; nothing new may use it.
 
-Always use the centralized platform utility instead of inline checks:
-
-```typescript
-// ✅ CORRECT: Use platform utility
-import { isElectron, isWeb, hasElectronFeature } from './utils/platform';
-
-if (isElectron()) {
-  // Electron-specific code
-}
-
-if (hasElectronFeature('getDesktopSources')) {
-  // Feature-specific check
-}
-```
-
-#### **The Electron bridge (`window.electronAPI`)**
-
-Only `src/utils/electronBridge.ts` reads `window.electronAPI` (the preload script's API); ESLint (`no-restricted-syntax`) rejects `.electronAPI` access anywhere else. Get the API through the adapter:
-
-```typescript
-// ✅ Non-React code (utils, services)
-import { getElectronAPI } from './utils/electronBridge';
-getElectronAPI()?.clearNotifications?.(tag);   // null outside Electron
-
-// ✅ Components and hooks
-import { useElectronAPI } from './contexts/ElectronContext';
-const electronAPI = useElectronAPI();          // null outside Electron; overridable by <ElectronProvider>
-useEffect(() => electronAPI?.onDeepLink?.(handleRoute), [electronAPI]);
-```
-
-```typescript
-// ❌ WRONG: reading the global (lint error, and tests can't fake it cleanly)
-if (window.electronAPI?.getDesktopSources) { /* ... */ }
-```
-
-A non-null API always means Electron (`isElectron: true`); individual methods can be missing on older desktop builds, so call them optionally.
-
-#### **2. Platform-Specific Hooks**
-
-Use hooks to encapsulate platform differences (see `src/hooks/`):
-
-- `useScreenShareSession()` - What a screen share does to the call, on either platform
-- `useCallDevices()` (`src/data/callDevices.ts`) - Microphone, speaker and camera lists for a call
-
-**Example:**
-```typescript
-// ✅ CORRECT: the platform difference lives in a hook or a data module
-const devices = useCallDevices();
-```
-
-```typescript
-// ❌ WRONG: Platform checks in component
-const MyComponent = () => {
-  const handleClick = () => {
-    if (hasElectronFeature('getDesktopSources')) {
-      // Electron code
-    } else {
-      // Browser code
-    }
-  };
-  // Messy and hard to test
-};
-```
-
-#### **3. Platform Separation Guidelines**
-
-**When to create platform-specific code:**
-- Screen capture/sharing (different APIs)
-- Native file system access
-- Desktop notifications
-- Auto-updates (Electron only)
-- System tray integration (Electron only)
-
-**What should be platform-agnostic:**
-- Voice/video connection logic (LiveKit works on both)
-- UI components (the kit works on both)
-- State management (TanStack Query works on both)
-- WebSocket communication (works on both)
-- REST API calls (works on both)
-
-#### **4. Testing Platform Code**
-
-Fake the Electron bridge with `createFakeElectronAPI(overrides)` (`src/__tests__/test-utils/fakeElectronAPI.ts`): the whole `ElectronAPI` with harmless defaults (resolved promises, no-op actions, `on*` subscriptions returning an unsubscribe fn). Never assign `window.electronAPI` in a test.
-
-```typescript
-import { createFakeElectronAPI, emitOnSubscribe, createElectronWrapper, renderWithProviders } from '../test-utils';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
-
-// Components/hooks using useElectronAPI(): hand the tree a fake (null = web browser)
-renderWithProviders(<AutoUpdater />, {
-  electronAPI: createFakeElectronAPI({ onUpdateAvailable: emitOnSubscribe({ version: '1.4.0' }) }),
-});
-renderHook(() => useDeepLinks(), { wrapper: createElectronWrapper(createFakeElectronAPI({ onDeepLink })) });
-
-// Non-React code and isElectron()/hasElectronFeature(): swap the global bridge
-const api = createFakeElectronAPI({ getRefreshToken: vi.fn().mockResolvedValue('rt') });
-setElectronAPIOverride(api);          // null = web browser; src/__tests__/setup.ts resets it after each test
-expect(api.getRefreshToken).toHaveBeenCalled();
-```
-
-The provider only reaches `useElectronAPI()`; code that also calls `isElectron()` directly needs `setElectronAPIOverride()`. After `vi.resetModules()`, set the override on the freshly imported `electronBridge` module. Mocking `utils/platform` (`vi.mock('../../utils/platform', () => ({ isElectron: vi.fn(() => false) }))`) still works for pure detection. Ladle: `asElectron(Story, overrides)` (`src/stories/fixtures/electron.tsx`) renders a story as Electron with the fake.
-
-#### **5. Common Pitfalls**
-
-❌ **Don't**: Override browser APIs globally (breaks LiveKit)
-```typescript
-// NEVER DO THIS - Deprecated pattern
-navigator.mediaDevices.getDisplayMedia = myCustomFunction;
-```
-
-✅ **Do**: Let Electron intercept via `setDisplayMediaRequestHandler` in main process
-```typescript
-// main.ts (Electron only)
-session.defaultSession.setDisplayMediaRequestHandler(...)
-```
-
-❌ **Don't**: Read `window.electronAPI` or scatter platform checks throughout components
-
-✅ **Do**: Centralize in the adapter, utility or hooks
-```typescript
-import { isElectron, hasElectronFeature } from './utils/platform';
-import { useElectronAPI } from './contexts/ElectronContext';
-```
+- Put browser and device checks in `utils/platform.ts` (`isMobile()`, `isAndroid()`, `isMacPlatform()`, ...) or in hooks, not inline in components.
+- Never override browser APIs globally (for example `navigator.mediaDevices.getDisplayMedia`): it breaks LiveKit.
 
 ## Development Commands
 
@@ -501,7 +378,7 @@ When implementing a feature, fixing a bug, or modifying behavior in either the b
 - Frontend: `scripts/test-stack.sh <ticket> run-frontend pnpm run test` (main checkout: `docker compose run --rm frontend pnpm run test`)
 - Backend: `scripts/test-stack.sh <ticket> run-backend pnpm run test` (main checkout: `docker compose run --rm backend pnpm run test`)
 
-**Stories are required for UI changes**: when you build or change frontend UI (a component, page, layout, style, or a hook/util that drives rendering), add or update Ladle stories (`frontend/src/stories/`) in the same PR, like unit tests. Cover the states the change introduces or touches, not just the happy path: loading, empty, error, long/overflowing content, narrow phone width, permission/role variants, and Electron-only UI via `asElectron`. Stories are what the UI review screenshots, so an unstoried state is unreviewable. How to write them: `docs-site/docs/contributing/stories.md`.
+**Stories are required for UI changes**: when you build or change frontend UI (a component, page, layout, style, or a hook/util that drives rendering), add or update Ladle stories (`frontend/src/stories/`) in the same PR, like unit tests. Cover the states the change introduces or touches, not just the happy path: loading, empty, error, long/overflowing content, narrow phone width, and permission/role variants. Stories are what the UI review screenshots, so an unstoried state is unreviewable. How to write them: `docs-site/docs/contributing/stories.md`.
 
 **UI changes**: before opening or updating a PR that changes frontend UI, follow the ui-pr-review skill (`.claude/skills/ui-pr-review`) — render affected stories on base vs head at phone/tablet/desktop, review every screenshot, and include the generated before/after section in the PR description.
 

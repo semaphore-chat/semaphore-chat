@@ -210,8 +210,7 @@ it('shows error on failure', async () => {
 Unit tests check behaviour; sandbox stories show what the UI looks like. A
 change that builds or changes frontend UI adds or updates Ladle stories in the
 same pull request, covering the states it introduces or touches (loading,
-empty, error, long content, narrow phone width, permission variants,
-Electron-only UI). The [UI review](ui-review.md) screenshots them for the PR.
+empty, error, long content, narrow phone width, permission variants). The [UI review](ui-review.md) screenshots them for the PR.
 See [Writing Sandbox Stories](stories.md).
 
 ---

@@ -2,7 +2,7 @@
  * useNotificationSideEffects Hook
  *
  * Handles UI side effects for notifications: desktop notifications, sounds,
- * Electron click handling, and navigation. Uses useServerEvent() to subscribe
+ * click handling, and navigation. Uses useServerEvent() to subscribe
  * to notification events from the SocketHub.
  *
  * Cache updates are handled by notificationHandlers.ts in the hub — this hook

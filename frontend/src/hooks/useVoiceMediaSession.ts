@@ -21,9 +21,6 @@ interface UseVoiceMediaSessionOptions {
  * hangup/mic actions and — critically for #350 — raises the tab's process
  * priority so the call is less likely to be starved while the app is
  * backgrounded or the screen is locked.
- *
- * Web only: Electron uses powerSaveBlocker instead, and an OS media overlay
- * for a voice call would be surprising on desktop.
  */
 export function useVoiceMediaSession({
   isConnected,

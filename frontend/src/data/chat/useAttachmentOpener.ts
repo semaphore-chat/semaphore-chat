@@ -4,9 +4,6 @@
  * other file, whatever its name says, is downloaded and never shown as a page. The decision is made from the type
  * the server reported for the file, and the tab gets a copy of the bytes labelled with exactly that type.
  *
- * In the desktop app every file downloads, pictures too: its window-open handler refuses a blank tab and `blob:`
- * pages, so the download path (the one Electron handles) is the only one that works; a failure says so.
- *
  * The opener is one stable object for the whole list (it goes into the rows' shared context): which files are on
  * their way is read per file through `useAttachmentBusy`, so one download re-renders only its own tile.
  */

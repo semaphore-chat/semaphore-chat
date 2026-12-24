@@ -1,6 +1,6 @@
 /**
- * The app-wide notices on the sign-in screens: the browser offline, a waiting web update, the install offer and
- * the desktop app's update, in the banner row of the screen's frame. Rendered through LoungeAuthRoot, so the
+ * The app-wide notices on the sign-in screens: the browser offline, a waiting web update and the install offer,
+ * in the banner row of the screen's frame. Rendered through LoungeAuthRoot, so the
  * wiring into the real screens is covered.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';

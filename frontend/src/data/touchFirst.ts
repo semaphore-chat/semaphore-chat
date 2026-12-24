@@ -1,7 +1,6 @@
 /**
- * Whether a call bar is touch-first, so push-to-talk becomes a hold-to-talk control on the mic: never in
- * Electron; anything below the kit's wide range counts
- * as a phone or tablet, as does a touch device.
+ * Whether a call bar is touch-first, so push-to-talk becomes a hold-to-talk control on the mic: anything below
+ * the kit's wide range counts as a phone or tablet, as does a touch device.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */

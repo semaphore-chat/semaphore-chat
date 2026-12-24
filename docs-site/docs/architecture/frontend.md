@@ -152,12 +152,8 @@ The uploads run outside React, so leaving the conversation doesn't stop them, an
 
 ---
 
-## Platform Separation (Web vs Electron)
+## Platforms
 
-Use the centralized platform utility for detection:
+`frontend/` is a web app only. The desktop and Android apps are native clients (`native/`) that share no web code.
 
-```typescript
-import { isElectron, isWeb, hasElectronFeature } from './utils/platform';
-```
-
-Platform differences are encapsulated in hooks (e.g., `useScreenShareSession()`). Keep platform checks out of components. The Electron preload API (`window.electronAPI`) is read only by `utils/electronBridge.ts`: non-React code calls `getElectronAPI()`, components and hooks call `useElectronAPI()` (overridable with `<ElectronProvider>`), and tests fake it with `createFakeElectronAPI()`. See [Code Patterns](../contributing/code-patterns.md#the-electron-bridge).
+Browser and device checks live in `utils/platform.ts`; keep them out of components. See [Code Patterns](../contributing/code-patterns.md#platform-checks).

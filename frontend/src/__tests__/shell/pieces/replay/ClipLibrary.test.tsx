@@ -83,7 +83,6 @@ describe('ClipLibrary (new design)', () => {
     expect(container.querySelector('video')?.getAttribute('src')).toBe('blob:http://localhost/file-1');
   });
 
-  // The desktop app: asking for the signed address failed.
   it('a video whose address could not be had is pressable again, and a press asks again', async () => {
     videoUrls.fails = true;
     serveOwn([clip()]);

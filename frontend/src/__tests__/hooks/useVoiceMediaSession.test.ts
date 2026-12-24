@@ -1,11 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useVoiceMediaSession } from '../../hooks/useVoiceMediaSession';
-import { isElectron } from '../../utils/platform';
-
-vi.mock('../../utils/platform', () => ({
-  isElectron: vi.fn(() => false),
-}));
 
 vi.mock('../../utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -49,7 +44,6 @@ describe('useVoiceMediaSession', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(isElectron).mockReturnValue(false);
     mockSession = createMockMediaSession();
     Object.defineProperty(navigator, 'mediaSession', {
       value: mockSession,

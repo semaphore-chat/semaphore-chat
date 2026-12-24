@@ -1,6 +1,6 @@
 /**
  * Whether the system Back closes the Lounge's top layer (kit `useSystemBack`): on a touch device (Android's Back
- * gesture or button, a tablet's too, as on Discord), never in Electron, and not with a mouse, where a browser's
+ * gesture or button, a tablet's too, as on Discord), and not with a mouse, where a browser's
  * Back should keep its plain meaning and history stays free of layer entries.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).

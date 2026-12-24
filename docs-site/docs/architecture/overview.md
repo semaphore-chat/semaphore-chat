@@ -6,7 +6,7 @@ Semaphore Chat is a self-hosted communication platform with real-time messaging,
 
 ```mermaid
 graph LR
-    Browser["Browser / Electron"]
+    Browser["Browser / native apps"]
     Frontend["Frontend<br/>(React + Vite)"]
     Backend["Backend<br/>(NestJS)"]
     PostgreSQL[(PostgreSQL)]

@@ -106,7 +106,7 @@ function isReadyToRejoin(): boolean {
  * definitive refusal (401 after the session refresh, 403, 404) ends it at
  * once with its own reason; network, timeout and 5xx errors keep retrying.
  * Hanging up cancels the loop. Foreground transitions (visibility, pageshow,
- * resume, online, Electron wake from sleep / unlock) skip the current wait.
+ * resume, online) skip the current wait.
  *
  * A room-level disconnect with DUPLICATE_IDENTITY, PARTICIPANT_REMOVED or
  * ROOM_DELETED ends the call (with that reason) instead of rejoining.

@@ -8,7 +8,7 @@ import { getAppVersion } from './voiceDiagnostics';
 /**
  * Reports failed voice joins: to the server log (POST
  * /voice/diagnostics/join-failure, at most once a minute, so a rejoin backoff
- * can't flood it) and to the desktop app's log file (every failure).
+ * can't flood it).
  */
 
 export const JOIN_FAILURE_REPORT_INTERVAL_MS = 60_000;

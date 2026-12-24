@@ -62,7 +62,7 @@ export function dismissInstallOffer(): void {
 export interface UseInstallPromptResult {
   /**
    * A real browser install prompt has been captured and the app is eligible
-   * to install (not Electron, not already standalone). Used by the Settings
+   * to install (not already standalone). Used by the Settings
    * "Install app" card — shown on desktop too, ignores the 7-day dismissal.
    */
   canInstall: boolean;

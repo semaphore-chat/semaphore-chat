@@ -11,7 +11,7 @@ import { buildFriendRequestOptions, SUPPORTED_FRIEND_REQUEST_PUSH_VERSION } from
 export const FRIEND_REQUEST_TAG_PREFIX = friendRequestPushTag('');
 const BODY = 'Sent you a friend request';
 
-/** By friendship id. `notification` is null when it is closed by tag: Electron, or raised through the worker. */
+/** By friendship id. `notification` is null when it is closed by tag: raised through the worker. */
 const raised = new Map<string, { at: number; notification: Notification | null }>();
 
 /** The alerts raised here, with when each was. */
