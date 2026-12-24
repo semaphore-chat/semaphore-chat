@@ -1,8 +1,19 @@
 name: E2E Tests
 
+# A change to only the native apps or documents cannot affect this suite, so
+# it is skipped. PRs still start the workflow, so the check is reported and can
+# be required (a workflow-level path filter would leave it unreported and block
+# the PR forever): the `changes` job decides there, and a skipped job counts as
+# passing. Pushes to main are filtered here; keep the two lists in sync.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'native/**'
+      - 'docs/**'
+      - 'docs-site/**'
+      - 'design/**/*.md'
+      - '*.md'
   pull_request:
     branches: [main]
   schedule:
@@ -22,6 +33,33 @@ permissions:
   contents: read
 
 jobs:
+  # PRs only. Elsewhere it is skipped, its output is empty, and the suite runs.
+  # A deny-list: anything not named here runs the suite.
+  changes:
+    name: Detect E2E changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      # Lists the PR's files through the API, so no checkout is needed.
+      - name: Filter E2E-relevant paths
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          # A file counts if it matches a pattern and none of the '!' ones.
+          predicate-quantifier: some-with-excludes
+          filters: |
+            app:
+              - '**'
+              - '!native/**'
+              - '!docs/**'
+              - '!docs-site/**'
+              - '!design/**/*.md'
+              - '!*.md'
+
   # Builds no images. Postgres and Redis run as service containers; the backend
   # and frontend run from the checkout on the runner, as the same processes
   # the backend-test and frontend-test containers in docker-compose.e2e.yml
@@ -33,6 +71,14 @@ jobs:
   # builds are no longer built here, only by the nightly Voice E2E job.
   e2e:
     name: Playwright E2E Tests
+    needs: changes
+    # Skips only when `changes` positively reported nothing relevant ('false')
+    # and the PR has no "e2e-full" label. If `changes` was skipped (not a PR)
+    # or failed, its output is empty and the suite runs.
+    if: >-
+      !cancelled() &&
+      (needs.changes.outputs.app != 'false' ||
+      contains(github.event.pull_request.labels.*.name, 'e2e-full'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
