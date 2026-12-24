@@ -126,3 +126,46 @@ describe('LoadFailedScreen reloading with a web update waiting', () => {
     expect(updateSW).not.toHaveBeenCalled();
   });
 });
+
+describe('AppErrorFallback reloading with a web update waiting', () => {
+  const reload = vi.fn();
+  const originalLocation = window.location;
+
+  beforeEach(() => {
+    reload.mockClear();
+    _resetSwUpdateForTests();
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...originalLocation, reload } });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+    _resetSwUpdateForTests();
+  });
+
+  function waiting() {
+    const updateSW = vi.fn().mockResolvedValue(undefined);
+    startServiceWorker(() => updateSW);
+    setUpdateAvailable(true);
+    return updateSW;
+  }
+
+  it('Reload applies the update instead of reloading the old version', async () => {
+    const updateSW = waiting();
+    const { user } = renderWithProviders(<AppErrorFallback />);
+    await user.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(updateSW).toHaveBeenCalledWith(true));
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('Reload says when another tab holds the update back', async () => {
+    const updateSW = waiting();
+    const other = new BroadcastChannel('semaphore-update');
+    other.onmessage = () => other.postMessage('in-a-call');
+    const { user } = renderWithProviders(<AppErrorFallback />);
+    await user.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(await screen.findByText(UPDATE_HELD_TEXT, { exact: false })).toBeInTheDocument();
+    expect(updateSW).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    other.close();
+  });
+});
