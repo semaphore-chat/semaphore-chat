@@ -301,6 +301,8 @@ pub struct MessageRow {
     pub pending_attachments: u32,
     pub uploads: Vec<UploadView>,
     pub revision: u64,
+    pub author_name: String,
+    pub mentions_me: bool,
 }
 
 #[uniffi::remote(Record)]

@@ -79,9 +79,6 @@ class ChatFormat(
     }
 }
 
-/** Rows this close together, by one author on one day, are one group (desktop's `GROUP_WINDOW_MS`). */
-const val GROUP_WINDOW_MS: Long = 5 * 60 * 1000
-
 /** What the list draws, oldest first: the day separators and the messages. */
 sealed interface ChatEntry {
     val key: String
@@ -105,19 +102,6 @@ sealed interface ChatEntry {
     }
 }
 
-/**
- * Whether [row] continues [previous]'s group: the same author, less than [GROUP_WINDOW_MS] later on
- * the same day, [row] not a reply and [previous] with no thread (desktop's `should_group`).
- */
-fun continues(previous: ChatMessage, row: ChatMessage, format: ChatFormat): Boolean {
-    if (row.authorId.isEmpty() || row.authorId != previous.authorId) return false
-    val gap = row.sentAtMs - previous.sentAtMs
-    return gap in 0 until GROUP_WINDOW_MS &&
-        format.day(row.sentAtMs) == format.day(previous.sentAtMs) &&
-        row.replyTo == null &&
-        previous.replyCount == 0
-}
-
 /** The list key of [ChatEntry.Unread]. */
 const val UNREAD_KEY = "unread"
 
@@ -136,7 +120,7 @@ fun chatEntries(messages: List<ChatMessage>, format: ChatFormat, unreadAfter: Lo
         val unreadHere = before != null && unreadAfter != null && before.key == unreadAfter
         if (unreadHere && unreadAfter != null) entries += ChatEntry.Unread(unreadAfter)
         if (newDay) entries += ChatEntry.Day(format.dayLabel(message.sentAtMs), day.toEpochDay(), message.key)
-        val continued = !newDay && !unreadHere && before != null && continues(before, message, format)
+        val continued = !newDay && !unreadHere && before != null && message.continues
         entries += ChatEntry.Message(message, continued)
         previous = message
     }

@@ -350,7 +350,10 @@ fn message_row(
     } else {
         crate::text::gif::lone_gif_url(&display)
     };
+    let webhook = webhook_view(get(message, "webhook"));
     Ok(MessageRow {
+        author_name: crate::model::author_name(webhook.as_ref(), &author),
+        mentions_me: crate::model::mentions_user(&segs, me_id, &[]),
         seq: 0,
         id: string(get(message, "id")),
         client_nonce: None,
@@ -385,7 +388,7 @@ fn message_row(
         pinned: flag(get(message, "pinned")),
         pinned_by: None,
         pinned_at_ms: time_ms(get(message, "pinnedAt")),
-        webhook: webhook_view(get(message, "webhook")),
+        webhook,
         send_state: SendState::Sent,
         pending_attachments: 0,
         uploads: Vec::new(),

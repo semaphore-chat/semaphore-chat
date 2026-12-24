@@ -37,7 +37,7 @@ use gpui_kit::*;
 use semaphore_core::links::check_link;
 use semaphore_core::model::{
     APP_MARK, AttachmentKind, AttachmentView, ErrorView, GifEmbed, LinkPreviewView, MessageRow,
-    ReactionUsers, ReplyToView, SendState,
+    ReactionUsers, ReplyToView, SendState, continues, mentions_user,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::chat::{IMAGE_MAX, image_box, strip_bidi};
@@ -51,7 +51,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const GROUP_WINDOW_MS: i64 = 5 * 60 * 1000;
 /// Prepared rows held for repainting. About three screens' worth.
 const PREPARED_LIMIT: usize = 512;
 /// Animated avatars kept as still copies (`Shared::still`), before the copies are dropped.
@@ -235,21 +234,9 @@ impl Shared {
     }
 
     fn should_group(&self, previous: &MessageRow, row: &MessageRow) -> bool {
-        // A webhook's posts have no author: they group by webhook id and name (an integration
-        // may post under any name), and never with a person's.
-        let same_poster = match (&previous.webhook, &row.webhook) {
-            (Some(a), Some(b)) => a.id == b.id && a.name == b.name,
-            (None, None) => !row.author.id.is_empty() && row.author.id == previous.author.id,
-            _ => false,
-        };
-        if !same_poster {
-            return false;
-        }
-        let gap = row.sent_at_ms - previous.sent_at_ms;
-        (0..GROUP_WINDOW_MS).contains(&gap)
-            && self.time.day(row.sent_at_ms) == self.time.day(previous.sent_at_ms)
+        continues(previous, row, &self.time.time_zone())
+            // A row drawn with a quote above it shows its name again.
             && !self.replies.borrow().contains_key(&row.seq)
-            && previous.reply_count == 0
     }
 
     pub(crate) fn decor_at(&self, rows: &RowStore, ix: usize) -> Decor {
@@ -557,32 +544,14 @@ fn wait_text(ms: u64) -> String {
     format!("{count} {unit}{plural}")
 }
 
-/// A webhook's name without bidi or control characters (line breaks included), or `None` when
-/// none is left to show.
+/// The row's webhook's name, when there is one to show.
 fn webhook_name(row: &MessageRow) -> Option<SharedString> {
     semaphore_core::model::webhook_name(&row.webhook.as_ref()?.name).map(Into::into)
 }
 
-/// Who a row shows as: a webhook's name first (its post has no author), else the display name or
-/// username. The one place that decides it, for rows, replies, search and pins.
+/// Who a row shows as (core's `author_name`), for rows, replies, search and pins.
 pub fn author_name(row: &MessageRow) -> SharedString {
-    if let Some(name) = webhook_name(row) {
-        return name;
-    }
-    if row.author.id.is_empty() && row.author.username.is_empty() {
-        return "[Deleted User]".into();
-    }
-    row.author
-        .display_name
-        .as_deref()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(if row.author.username.is_empty() {
-            row.author.id.as_str()
-        } else {
-            row.author.username.as_str()
-        })
-        .to_owned()
-        .into()
+    semaphore_core::model::author_name(row.webhook.as_ref(), &row.author).into()
 }
 
 /// `author_name` for everywhere outside a message row, where the row's APP tag isn't drawn: a
@@ -602,7 +571,7 @@ fn prepare(row: &MessageRow, shared: &Shared) -> Prepared {
         clock: shared.time.clock(row.sent_at_ms).into(),
         full_time: shared.time.full(row.sent_at_ms).into(),
         author,
-        mentions_me: text::mentions_user(row, &shared.me_id),
+        mentions_me: mentions_user(&row.segs, &shared.me_id, &[]),
         gone: Vec::new(),
     }
 }

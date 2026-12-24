@@ -219,6 +219,10 @@ pub struct MessageRow {
     pub uploads: Vec<UploadView>,
     /// Bumped whenever the row changes, so a view can keep its shaped text until then.
     pub revision: u64,
+    /// The name to show (`author_name`).
+    pub author_name: String,
+    /// It addresses the signed-in user (`mentions_user`).
+    pub mentions_me: bool,
 }
 
 /// How a conversation's rows changed. Indices are into the list after the earlier ops.

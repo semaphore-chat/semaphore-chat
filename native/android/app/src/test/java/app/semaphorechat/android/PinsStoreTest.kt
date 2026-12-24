@@ -64,13 +64,14 @@ class PinsStoreTest {
         attachments: List<AttachmentView> = emptyList(),
         removed: Boolean = false,
         webhook: WebhookView? = null,
+        authorName: String = webhook?.name ?: author.username,
     ) = MessageRow(
         seq = 1, id = id, clientNonce = null, author = author, sentAtMs = 1_000,
         edited = false, mine = false, editPending = false, removed = removed, removedBy = null, removedReason = null,
         display = display, segs = segs, attachments = attachments, reactions = emptyList(), replyCount = 0u,
         lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null, pinned = true,
         pinnedBy = null, pinnedAtMs = null, webhook = webhook, sendState = SendState.Sent, pendingAttachments = 0u,
-        uploads = emptyList(), revision = 0u,
+        uploads = emptyList(), revision = 0u, authorName = authorName, mentionsMe = false,
     )
 
     private fun pin(id: String?, parent: String? = null) = PinnedRow(row(id), parent)
@@ -158,13 +159,13 @@ class PinsStoreTest {
             AttachmentView("f", "plan.pdf", "application/pdf", 10u, AttachmentKind.DOCUMENT, false, null, null),
             AttachmentView("i", "cat.png", "image/png", 10u, AttachmentKind.IMAGE, true, 100u, 50u),
         )
-        val named = pinItem(PinnedRow(row("m", display = "  two\n\nlines‮ here ", author = UserView("u", "ann", "Ann", "av"), attachments = files), null), fakePlainText)!!
+        val named = pinItem(PinnedRow(row("m", display = "  two\n\nlines‮ here ", author = UserView("u", "ann", "Ann", "av"), attachments = files, authorName = "Ann"), null), fakePlainText)!!
         assertEquals("Ann", named.author)
         assertEquals("av", named.authorAvatarFileId)
         assertEquals("two lines here", named.text)
         assertEquals(2, named.files)
-        val blankName = pinItem(PinnedRow(row("m", author = UserView("u", "ann", " ", null)), null), fakePlainText)!!
-        assertEquals("ann", blankName.author)
+        val deleted = pinItem(PinnedRow(row("m", author = UserView("", "", null, null), authorName = "[Deleted User]"), null), fakePlainText)!!
+        assertEquals("the name is core's", "[Deleted User]", deleted.author)
         val hook = pinItem(PinnedRow(row("m", webhook = WebhookView("w", "Deploy bot", null)), null), fakePlainText)!!
         assertEquals("Deploy bot", hook.author)
         assertEquals("w", hook.authorId)
