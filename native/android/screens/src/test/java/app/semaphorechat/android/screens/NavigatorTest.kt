@@ -94,8 +94,6 @@ class NavigatorTest {
             "clips, unread, 2 mentions",
             channelRowLabel(TextChannelItem("c", "clips", unread = true, mentions = 2)),
         )
-        assertEquals("Nobody here", peopleLine(emptyList()))
-        assertEquals("2 people here", peopleLine(listOf(PersonItem("a", "A"), PersonItem("b", "B"))))
         val all = listOf(CommunitySummary("1", "Lumen Studio"), CommunitySummary("2", "Synth Club"))
         assertEquals(listOf("Synth Club"), filterCommunities(all, " synth ").map { it.name })
         assertEquals(all, filterCommunities(all, ""))

@@ -15,6 +15,7 @@ while IFS= read -r path; do
     .github/workflows/release.yml | .github/workflows/native-build-release.yml | \
       .github/workflows/native-package.yml | native/scripts/assemble-release.py | \
       native/scripts/manifest-signature.sh | native/scripts/check-manifest.py | \
+      native/scripts/previous-manifest.sh | \
       native/scripts/android.sh | native/scripts/android-version-code.sh | native/packaging/* | \
       .github/scripts/combine-release.py)
       build=true ;;

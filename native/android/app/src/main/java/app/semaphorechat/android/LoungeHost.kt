@@ -117,6 +117,7 @@ internal fun LoungeLeft(
     onNewMessage: () -> Unit,
     onOpenMembers: () -> Unit,
     onOpenChannelMenu: (String) -> Unit,
+    onOpenProfile: (String) -> Unit,
     calls: LoungeCalls,
 ) {
     when (route) {
@@ -190,6 +191,7 @@ internal fun LoungeLeft(
                 },
                 onOpenMembers = onOpenMembers,
                 onWatchLive = calls.onWatchLive,
+                onOpenPerson = onOpenProfile,
                 onAddCommunity = model::addCommunity,
                 canCreateCommunity = canCreateCommunity,
                 onChannelOptions = onOpenChannelMenu,
@@ -242,7 +244,7 @@ internal fun LoungeLeft(
                 )
             }
             InboxLeft(
-                inbox = inbox,
+                inbox = markingCall(inbox, (calls.callRoom as? DmCallRef)?.dmGroupId),
                 format = format,
                 actions = actions,
                 friends = (friends.data as? Load.Ready)?.value?.summary ?: FriendsSummary(),
@@ -311,6 +313,7 @@ internal fun LoungeHost(
                 onNewMessage = onNewMessage,
                 onOpenMembers = onOpenMembers,
                 onOpenChannelMenu = onOpenChannelMenu,
+                onOpenProfile = onOpenProfile,
                 calls = calls,
             )
         },
@@ -341,14 +344,27 @@ internal fun LoungeHost(
     )
 }
 
-/** [channels] with who is live on the card of the voice room you are in ([callRoom]). */
+/**
+ * [channels] with what only the call knows on the card of the voice room you are in ([callRoom]):
+ * who is talking, muted or deafened, and who is live.
+ */
 internal fun withLive(channels: Load<CommunityChannels>, callRoom: CallRoomRef?, call: VoiceCallModel?): Load<CommunityChannels> {
     val room = callRoom as? VoiceRoomRef ?: return channels
     val loaded = (channels as? Load.Ready)?.value ?: return channels
-    val live = call?.participants.orEmpty().filter { it.live }
-        .map { PersonItem(it.id, it.name, it.speaking, it.picture) }
-    if (live.isEmpty()) return channels
-    return Load.Ready(loaded.copy(voice = loaded.voice.map { if (it.id == room.channelId) it.copy(live = live) else it }))
+    val participants = call?.participants.orEmpty().associateBy { it.id }
+    if (participants.isEmpty()) return channels
+    val live = participants.values.filter { it.live }.map { PersonItem(it.id, it.name, it.speaking, it.picture) }
+    val updated = loaded.copy(
+        voice = loaded.voice.map { item ->
+            if (item.id != room.channelId) return@map item
+            val people = item.people.map { person ->
+                val now = participants[person.id] ?: return@map person
+                person.copy(speaking = now.speaking, muted = now.muted, deafened = now.deafened, serverMuted = now.serverMuted)
+            }
+            item.copy(people = people, live = live)
+        },
+    )
+    return if (updated == loaded) channels else Load.Ready(updated)
 }
 
 /** The centre of a community with no channel open: its name, a line and Members. */

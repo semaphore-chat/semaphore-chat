@@ -87,7 +87,7 @@ async function run({
   } finally {
     // Only the server can delete the httpOnly refresh cookie:
     // until it confirms, the cookie must not sign anyone back in.
-    // (Marked again: a refresh already under way may have cleared it.)
+    // (Marked again in case it was cleared while the call ran.)
     if (confirmed) clearServerSignOutOwed();
     else markServerSignOutOwed();
     endLocalSession(queryClient, { signedOut: true, userId });

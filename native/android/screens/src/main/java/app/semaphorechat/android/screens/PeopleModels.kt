@@ -22,6 +22,7 @@ object PeopleText {
     const val ADD_PEOPLE = "Add people"
     const val FIND = "Find people"
     const val SELECTED = "Selected people"
+    const val GROUP_NAME = "Group name (optional)"
     const val SEARCHING = "Searching"
     const val NO_ONE_FOUND = "No one found"
     const val SEARCH_FAILED = "Couldn't search for people"
@@ -86,6 +87,8 @@ data class PeoplePickerModel(
     val selected: List<PickPerson> = emptyList(),
     /** The create (or add) call is on its way: the button spins and the picking waits. */
     val submitting: Boolean = false,
+    /** The new group's name, sent with two or more picked; empty: none. */
+    val groupName: String = "",
     /** Why the last create failed; the picks stay, for the same button to try again. */
     val error: String? = null,
 ) {
@@ -93,7 +96,16 @@ data class PeoplePickerModel(
 }
 
 /** Someone in a conversation, as the details list them. */
-data class DmMember(val id: String, val name: String, val username: String, val you: Boolean = false, val avatarFileId: String? = null)
+data class DmMember(
+    val id: String,
+    val name: String,
+    val username: String,
+    val you: Boolean = false,
+    val avatarFileId: String? = null,
+    /** This person's own state; null while unknown. */
+    val online: Boolean? = null,
+    val idle: Boolean = false,
+)
 
 /** The conversation's details (the web's `DmMembersIsland`). */
 data class DmDetailsModel(
@@ -106,6 +118,18 @@ data class DmDetailsModel(
     /** A 1:1's other person is online but idle. */
     val idle: Boolean = false,
 )
+
+/**
+ * A group's members as the desktop splits them: online, then offline, each headed with its count;
+ * one group with no heading while anyone's state is unknown.
+ */
+fun dmMemberGroups(members: List<DmMember>): List<Pair<String?, List<DmMember>>> {
+    if (members.any { it.online == null }) return listOf(null to members)
+    val (online, offline) = members.partition { it.online == true }
+    return listOf(PeopleText.ONLINE to online, PeopleText.OFFLINE to offline)
+        .filter { it.second.isNotEmpty() }
+        .map { (title, people) -> "$title — ${people.size}" to people }
+}
 
 /** The members line: "3 members". */
 fun memberCountText(count: Int): String = if (count == 1) "1 member" else "$count members"
