@@ -25,7 +25,7 @@ use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::runtime::Handle;
@@ -37,8 +37,9 @@ pub const PER_PLAYER: usize = 16 << 20;
 pub const TOTAL: usize = 32 << 20;
 pub const READ_AHEAD: u64 = 3;
 pub const RETRIES: u32 = 3;
-/// At most so many range requests start within each window, over all players. The server allows
-/// 20 a second, 100 in 10 s and 500 a minute, which the app's other requests share.
+/// At most so many range requests start within each window on one route, over all players. The
+/// server counts each route (files, preview snapshots) on its own: 20 a second, 100 in 10 s and
+/// 500 a minute, which the app's other requests for that route share.
 pub const PACE: [(Duration, usize); 3] = [
     (Duration::from_secs(1), 12),
     (Duration::from_secs(10), 60),
@@ -74,6 +75,12 @@ pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Fetched, FetchError>> 
 
 /// Reads bytes `start..=end` of one file.
 pub trait RangeFetch: Send + Sync + 'static {
+    /// Whether these are the preview snapshot's requests, which the server counts apart from
+    /// the files'.
+    fn snapshot(&self) -> bool {
+        false
+    }
+
     fn fetch(&self, start: u64, end: u64) -> FetchFuture;
 }
 
@@ -105,6 +112,10 @@ impl HttpFile {
 }
 
 impl RangeFetch for HttpFile {
+    fn snapshot(&self) -> bool {
+        self.snapshot
+    }
+
     fn fetch(&self, start: u64, end: u64) -> FetchFuture {
         let backend = self.backend.clone();
         let id = self.file_id.clone();
@@ -193,10 +204,29 @@ impl Pacer {
         wait
     }
 
-    async fn turn(&self) {
-        while let Some(wait) = self.take(Instant::now()) {
-            tokio::time::sleep(wait).await;
+    /// Waits for a slot and takes it. `false`, taking none, once `cancel` is set.
+    async fn turn(&self, cancel: &Cancel) -> bool {
+        loop {
+            if cancel.is_cancelled() {
+                return false;
+            }
+            let Some(wait) = self.take(Instant::now()) else {
+                return true;
+            };
+            tokio::time::sleep(wait.min(CANCEL_CHECK)).await;
         }
+    }
+}
+
+/// Sleeps for `wait`, or until `cancel` is set.
+async fn pause(wait: Duration, cancel: &Cancel) {
+    let until = Instant::now() + wait;
+    while !cancel.is_cancelled() {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        tokio::time::sleep(left.min(CANCEL_CHECK)).await;
     }
 }
 
@@ -205,8 +235,10 @@ pub struct BlockCache {
     per_owner: usize,
     total: usize,
     inner: Mutex<CacheInner>,
-    /// Every player's requests are paced together: the cache is what they share.
-    pacer: Pacer,
+    /// Every player's requests are paced together (the cache is what they share), the files'
+    /// and the snapshots' apart.
+    files: Pacer,
+    snapshots: Pacer,
 }
 
 impl Default for BlockCache {
@@ -221,7 +253,16 @@ impl BlockCache {
             per_owner,
             total,
             inner: Mutex::new(CacheInner::default()),
-            pacer: Pacer::default(),
+            files: Pacer::default(),
+            snapshots: Pacer::default(),
+        }
+    }
+
+    fn pacer(&self, fetch: &dyn RangeFetch) -> &Pacer {
+        if fetch.snapshot() {
+            &self.snapshots
+        } else {
+            &self.files
         }
     }
 
@@ -417,7 +458,7 @@ pub struct RangeSource {
     runtime: Handle,
     cancel: Cancel,
     shared: Arc<Shared>,
-    tasks: Vec<JoinHandle<()>>,
+    tasks: Vec<Task>,
     report: Option<BufferedReport>,
 }
 
@@ -489,7 +530,9 @@ impl RangeSource {
         let fetched = self
             .runtime
             .block_on(async move {
-                fetch_with_retries(&*fetch, &cache.pacer, 0, BLOCK as u64 - 1, &cancel).await
+                let pacer = cache.pacer(&*fetch);
+                let sent = AtomicBool::new(false);
+                fetch_with_retries(&*fetch, pacer, &sent, 0, BLOCK as u64 - 1, &cancel).await
             })
             .map_err(|e| io::Error::other(e.message))?;
         let size = fetched
@@ -528,9 +571,12 @@ impl RangeSource {
         );
         let (file, owner) = (self.file.clone(), self.owner);
         let report = self.report.clone();
-        self.tasks.retain(|task| !task.is_finished());
-        self.tasks.push(self.runtime.spawn(async move {
-            let result = fetch_with_retries(&*fetch, &cache.pacer, start, end, &cancel).await;
+        self.tasks.retain(|task| !task.handle.is_finished());
+        let sent = Arc::new(AtomicBool::new(false));
+        let queued = sent.clone();
+        let handle = self.runtime.spawn(async move {
+            let pacer = cache.pacer(&*fetch);
+            let result = fetch_with_retries(&*fetch, pacer, &sent, start, end, &cancel).await;
             // Cached before it stops being pending, so a reader never asks for it twice.
             match result {
                 Ok(fetched) => {
@@ -549,7 +595,27 @@ impl RangeSource {
                 }
             }
             shared.done.notify_all();
-        }));
+        });
+        self.tasks.push(Task {
+            index,
+            sent: queued,
+            handle,
+        });
+    }
+
+    /// Drops the requests still waiting for their turn that a read at `index` has no use for
+    /// (a seek moved on), so that its own go first.
+    fn drop_outdated(&mut self, index: u64) {
+        let shared = self.shared.clone();
+        self.tasks.retain(|task| {
+            let wanted = (index..=index + READ_AHEAD).contains(&task.index);
+            if wanted || task.sent.load(Ordering::SeqCst) {
+                return true;
+            }
+            task.handle.abort();
+            shared.flight().pending.remove(&task.index);
+            false
+        });
     }
 
     fn read_ahead(&mut self, index: u64) {
@@ -579,23 +645,32 @@ impl RangeSource {
     }
 }
 
+/// A block being fetched: whether it is asking the server now, or waiting for its turn.
+struct Task {
+    index: u64,
+    sent: Arc<AtomicBool>,
+    handle: JoinHandle<()>,
+}
+
 async fn fetch_with_retries(
     fetch: &dyn RangeFetch,
     pacer: &Pacer,
+    sent: &AtomicBool,
     start: u64,
     end: u64,
     cancel: &Cancel,
 ) -> Result<Fetched, FetchError> {
     let mut attempt = 0;
     loop {
-        pacer.turn().await;
-        if cancel.is_cancelled() {
+        sent.store(false, Ordering::SeqCst);
+        if !pacer.turn(cancel).await {
             return Err(FetchError {
                 retryable: false,
                 message: "cancelled".into(),
                 retry_after: None,
             });
         }
+        sent.store(true, Ordering::SeqCst);
         let result = fetch
             .fetch(start, end)
             .await
@@ -611,7 +686,8 @@ async fn fetch_with_retries(
                     "player: a range request failed ({}); trying again in {wait:?}",
                     loggable(&error.message)
                 );
-                tokio::time::sleep(wait).await;
+                sent.store(false, Ordering::SeqCst);
+                pause(wait, cancel).await;
                 attempt += 1;
             }
             Err(error) => {
@@ -673,7 +749,10 @@ impl Read for RangeSource {
         // Kept for the rest of this read: `request` won't fetch a block that has failed and `block`
         // returns the error, so one read never starts a second round of retries.
         self.shared.flight().failed.remove(&index);
+        self.drop_outdated(index);
         if self.arrived {
+            // The block wanted first, so that it is first in line for a turn.
+            self.request(index);
             self.read_ahead(index);
         }
         let block = self.block(index)?;
@@ -712,7 +791,7 @@ impl Seek for RangeSource {
 impl Drop for RangeSource {
     fn drop(&mut self) {
         for task in &self.tasks {
-            task.abort();
+            task.handle.abort();
         }
         self.cache.release(self.owner);
     }

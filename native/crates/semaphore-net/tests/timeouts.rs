@@ -242,3 +242,27 @@ async fn a_preview_snapshot_outwaits_the_usual_read_deadline() {
     let result = call.await.unwrap();
     assert_eq!(result.unwrap_err().status, 404);
 }
+
+/// The snapshot has its own deadline: three minutes, not an upload's ten.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_preview_snapshot_gives_up_at_its_own_deadline() {
+    use semaphore_core::backend::ReplayBackend;
+    const SNAPSHOT: &str = "post /api/livekit/replay/preview/snapshot";
+    assert_eq!(Timeouts::default().snapshot, Duration::from_secs(180));
+    let stub = Stub::auth("a").await;
+    let (backend, _secrets) = backend(Timeouts {
+        snapshot: Duration::from_millis(300),
+        ..limits(Duration::from_millis(200), LONG)
+    });
+    signed_in(&backend, &stub).await;
+
+    stub.hold(SNAPSHOT);
+    let result = tokio::time::timeout(
+        Duration::from_secs(20),
+        backend.livekit_controller_create_preview_snapshot(),
+    )
+    .await
+    .expect("its own deadline ends it");
+    assert_eq!(result.unwrap_err().status, 0);
+    stub.release(SNAPSHOT);
+}

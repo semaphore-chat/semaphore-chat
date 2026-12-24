@@ -119,12 +119,13 @@ impl Cancel {
 
 const AUDIO_TARGET: Duration = Duration::from_millis(300);
 const AUDIO_CAP: Duration = Duration::from_secs(1);
-/// The most audio queued while no video frame is: a decoder on several threads gives a frame
-/// only some packets after it, and the audio between them has to be read to get there (longer at
-/// a low frame rate).
-const AUDIO_CAP_NO_VIDEO: Duration = Duration::from_secs(4);
-/// The same while a seek hasn't landed, when every frame so far was before its target.
-const AUDIO_CAP_SEEKING: Duration = Duration::from_secs(30);
+/// The most audio queued while no video frame is, or while a seek hasn't landed: a memory bound
+/// (about 6 MB of stereo). A decoder on several threads gives a frame only some packets after it,
+/// and the audio between them has to be read to get there (10 s at a frame every 2 s).
+const AUDIO_CAP_NO_VIDEO: Duration = Duration::from_secs(30);
+/// A frame skipped on the way to a seek's target is kept when it is this close to where the
+/// picture ends (or to the target): should the file end first, it is what shows.
+const TAIL: Duration = Duration::from_secs(3);
 const VIDEO_TARGET: usize = 3;
 const VIDEO_CAP: usize = 8;
 const POSITION_EVERY: Duration = Duration::from_millis(250);
@@ -356,8 +357,11 @@ struct Context {
     device: Option<String>,
 }
 
-fn player_error(error: Error, source: &BufferedReport) -> PlayerError {
-    log::warn!("player: decoding stopped: {error:?}");
+fn player_error(error: Error, source: &BufferedReport, cancel: &Cancel) -> PlayerError {
+    // Closing the player cancels its reads: that is not a failure worth a line.
+    if !cancel.is_cancelled() {
+        log::warn!("player: decoding stopped: {error:?}");
+    }
     // A refused source reads as whatever the demuxer makes of a failed read.
     if source.is_refused() {
         return PlayerError::NoPartialDownloads;
@@ -397,15 +401,17 @@ fn run(context: Context, commands: mpsc::Receiver<Command>) {
                     Some(buffered.clone()),
                 ),
             }
-            .map_err(|error| player_error(error, &buffered))
+            .map_err(|error| player_error(error, &buffered, &context.cancel))
         });
     match opened {
         Ok(media) => Engine::new(context, media, buffered, started).run(&commands),
         Err(error) => {
-            log::warn!(
-                "player {id}: cannot open after {:?}: {error:?}",
-                started.elapsed()
-            );
+            if !context.cancel.is_cancelled() {
+                log::warn!(
+                    "player {id}: cannot open after {:?}: {error:?}",
+                    started.elapsed()
+                );
+            }
             let mut machine = Machine::new();
             for effect in machine.handle(Input::Failed(error)) {
                 if let Effect::Emit(event) = effect {
@@ -484,6 +490,10 @@ struct Engine {
     frame_duration: Duration,
     frame_measured: bool,
     last_video_pts: Option<Duration>,
+    /// Where the picture ends, as the container says: the video stream's length, else the file's.
+    video_end: Option<Duration>,
+    /// The latest frame skipped close to the end, while a seek is on its way.
+    tail: Option<Nv12Image>,
     /// The time of the frame the surface has now.
     shown: Option<Duration>,
     /// Where the audio queued so far ends on the media's timeline: the next audio frame is
@@ -526,6 +536,7 @@ impl Engine {
             }
         }
         let duration = media.duration();
+        let video_end = video.and_then(|index| streams[index].duration).or(duration);
         // Zero for a file; segments open where they were asked to.
         let initial = media.initial_position();
         let metadata = Metadata {
@@ -566,6 +577,8 @@ impl Engine {
             frame_duration: DEFAULT_FRAME,
             frame_measured: false,
             last_video_pts: None,
+            video_end,
+            tail: None,
             shown: None,
             audio_next: None,
             base: initial,
@@ -704,6 +717,7 @@ impl Engine {
             Effect::Emit(event) => {
                 if let PlayerEvent::State(semaphore_core::player::PlaybackState::Failed(error)) =
                     &event
+                    && !self.context.cancel.is_cancelled()
                 {
                     log::warn!("player {}: failed: {error:?}", self.context.id);
                 }
@@ -812,7 +826,11 @@ impl Engine {
         // Before the demuxer's own seek, which may wait for the network.
         (self.context.events)(PlayerEvent::Seeking(true));
         if let Err(error) = self.media.seek(position) {
-            self.input(Input::Failed(player_error(error, &self.buffered)));
+            self.input(Input::Failed(player_error(
+                error,
+                &self.buffered,
+                &self.context.cancel,
+            )));
             return;
         }
         while let Some(frame) = self.queue.pop_front() {
@@ -838,6 +856,7 @@ impl Engine {
         self.eof = false;
         self.last_video_pts = None;
         self.audio_next = None;
+        self.spare.extend(self.tail.take());
         self.seek = Some(SeekPending {
             target: position,
             generation,
@@ -878,9 +897,9 @@ impl Engine {
         let audio_queued = self.audio_queued();
         let audio_short = self.audio.is_some() && audio_queued < Self::frames_for(AUDIO_TARGET);
         let video_short = self.video.is_some() && self.queue.len() < VIDEO_TARGET;
-        let cap = match (&self.seek, self.video) {
-            (Some(seek), Some(_)) if !seek.landed => AUDIO_CAP_SEEKING,
-            (_, Some(_)) if self.queue.is_empty() => AUDIO_CAP_NO_VIDEO,
+        let landing = self.seek.as_ref().is_some_and(|s| !s.landed);
+        let cap = match self.video {
+            Some(_) if landing || self.queue.is_empty() => AUDIO_CAP_NO_VIDEO,
             _ => AUDIO_CAP,
         };
         let audio_full = audio_queued >= Self::frames_for(cap);
@@ -991,12 +1010,34 @@ impl Engine {
                             .is_some_and(|shown| shown >= at && shown <= seek.target);
                         stand_in = first && !self.playing && !nearer;
                         if !stand_in {
+                            let target = seek.target;
+                            let end = self.video_end.map_or(target, |end| end.min(target));
+                            if at + TAIL >= end {
+                                let mut image = self
+                                    .tail
+                                    .take()
+                                    .or_else(|| self.spare.pop())
+                                    .unwrap_or_default();
+                                if let Err(error) = frame.to_nv12(&mut image) {
+                                    self.input(Input::Failed(player_error(
+                                        error,
+                                        &self.buffered,
+                                        &self.context.cancel,
+                                    )));
+                                    return;
+                                }
+                                self.tail = Some(image);
+                            }
                             continue;
                         }
                     }
                     let mut image = self.spare.pop().unwrap_or_default();
                     if let Err(error) = frame.to_nv12(&mut image) {
-                        self.input(Input::Failed(player_error(error, &self.buffered)));
+                        self.input(Input::Failed(player_error(
+                            error,
+                            &self.buffered,
+                            &self.context.cancel,
+                        )));
                         return;
                     }
                     if stand_in {
@@ -1024,12 +1065,21 @@ impl Engine {
                     self.land_if_nothing_comes();
                 }
                 Err(error) => {
-                    self.input(Input::Failed(player_error(error, &self.buffered)));
+                    self.input(Input::Failed(player_error(
+                        error,
+                        &self.buffered,
+                        &self.context.cancel,
+                    )));
                     return;
                 }
             }
             // An AAC stream the decoder refused as more than LC: its sound stops here.
             self.stop_refused_audio();
+        }
+        // Paused, with all the sound that is held read past the target and no picture: none is
+        // coming (the video ends long before the sound), and nothing would drain the sound.
+        if !self.playing && self.audio_queued() >= Self::frames_for(AUDIO_CAP_NO_VIDEO) {
+            self.land_if_nothing_comes();
         }
         self.fill_blocked_audio();
         self.push_audio();
@@ -1072,6 +1122,7 @@ impl Engine {
         let at = pts(image.pts_us).unwrap_or(Duration::ZERO);
         let landing = self.seek.as_ref().is_some_and(|s| !s.landed);
         if landing {
+            self.spare.extend(self.tail.take());
             if !self.playing {
                 // Paused: show the frame the seek landed on at once.
                 if let Some(sink) = &self.context.sink {
@@ -1114,6 +1165,14 @@ impl Engine {
             && !seek.landed
         {
             let target = seek.target;
+            // The frame nearest the target that there is, over the keyframe standing in.
+            if let Some(image) = self.tail.take() {
+                if let Some(sink) = &self.context.sink {
+                    sink.upload(&nv12(&image));
+                }
+                self.shown = pts(image.pts_us);
+                self.spare.push(image);
+            }
             self.land(target);
         }
     }

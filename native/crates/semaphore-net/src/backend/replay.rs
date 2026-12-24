@@ -94,7 +94,7 @@ impl ReplayBackend for HttpBackend {
     ) -> BackendResult<wire::ReplaySnapshotResponseDto> {
         // The server copies the whole buffer before it answers, which outlasts the usual read
         // deadline.
-        self.call_long(|c| async move { c.livekit_controller_create_preview_snapshot().await })
+        self.call_snapshot(|c| async move { c.livekit_controller_create_preview_snapshot().await })
             .await
             .map(ResponseValue::into_inner)
     }

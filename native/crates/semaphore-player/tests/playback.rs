@@ -657,9 +657,10 @@ fn dropping_a_player_in_the_middle_of_a_seek_lets_go_of_its_decoder() {
     let rig = Rig::new();
     for _ in 0..20 {
         let surface = Arc::new(Surface::default());
-        let (player, rx) = rig.open("h264-aac.mp4", Some(surface.clone()));
+        // Large enough to decode on several threads.
+        let (player, rx) = rig.open("h264-aac-1080p-2fps.mp4", Some(surface.clone()));
         until(&rx, "looking", |e| *e == PlayerEvent::Seeking(true));
-        player.seek(Duration::from_millis(1900));
+        player.seek(Duration::from_millis(3900));
         drop(player);
         let deadline = Instant::now() + DEADLINE;
         while !surface.removed.load(Ordering::SeqCst) {
@@ -693,6 +694,51 @@ fn a_large_video_at_two_frames_a_second_seeks_and_plays_to_its_end_on_several_th
     until(&rx, "the end", state(PlaybackState::Ended));
     let shown = surface.count() - before;
     assert!((6..=8).contains(&shown), "{shown} frames of 8");
+    assert_colour("the last frame", surface.last(), BLUE);
+}
+
+#[test]
+fn a_frame_every_two_seconds_with_sound_plays_every_frame_on_several_threads() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    let (player, rx) = rig.open("h264-aac-1080p-half-fps.mp4", Some(surface.clone()));
+    until(&rx, "the first frame", |e| {
+        *e == PlayerEvent::Seeking(false)
+    });
+    let before = surface.count();
+    player.set_speed(2.0);
+    player.play();
+    until(&rx, "the end", state(PlaybackState::Ended));
+    let shown = surface.count() - before;
+    assert!((6..=8).contains(&shown), "{shown} frames of 7");
+    assert_colour("the last frame", surface.last(), BLUE);
+}
+
+#[test]
+fn a_paused_seek_to_the_very_end_shows_the_last_frame_not_its_keyframe() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    // Red up to 12 s, a blue last frame; the keyframe before it (8 s) is red.
+    let (player, rx) = rig.open("h264-aac-1080p-half-fps.mp4", Some(surface.clone()));
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    until(&rx, "the first frame", landed);
+    player.seek(Duration::from_secs(14));
+    let events = until(&rx, "the end", landed);
+    assert!(events.contains(&PlayerEvent::Position(Duration::from_secs(14))));
+    assert_colour("the last frame", surface.last(), BLUE);
+}
+
+#[test]
+fn a_paused_seek_past_the_end_of_the_picture_lands_on_its_last_frame() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    // 2 s of picture (red, then blue), 60 s of sound.
+    let (player, rx) = rig.open("h264-aac-short-video.mp4", Some(surface.clone()));
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    until(&rx, "the first frame", landed);
+    player.seek(Duration::from_secs(10));
+    let events = until(&rx, "the landing", landed);
+    assert!(events.contains(&PlayerEvent::Position(Duration::from_secs(10))));
     assert_colour("the last frame", surface.last(), BLUE);
 }
 

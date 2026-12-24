@@ -26,6 +26,8 @@ struct MemoryFile {
     calls: Mutex<Vec<(u64, u64)>>,
     failures: Mutex<VecDeque<FetchError>>,
     hang: AtomicBool,
+    /// Asks on the snapshot's route.
+    snapshot: AtomicBool,
 }
 
 impl MemoryFile {
@@ -35,6 +37,7 @@ impl MemoryFile {
             calls: Mutex::new(Vec::new()),
             failures: Mutex::new(VecDeque::new()),
             hang: AtomicBool::new(false),
+            snapshot: AtomicBool::new(false),
         })
     }
 
@@ -60,6 +63,10 @@ impl MemoryFile {
 }
 
 impl RangeFetch for MemoryFile {
+    fn snapshot(&self) -> bool {
+        self.snapshot.load(Ordering::SeqCst)
+    }
+
     fn fetch(&self, start: u64, end: u64) -> FetchFuture {
         self.calls.lock().unwrap().push((start, end));
         if self.hang.load(Ordering::SeqCst) {
@@ -664,4 +671,104 @@ fn a_refusals_retry_after_is_waited_for() {
     source.read_exact(&mut byte).unwrap();
     assert!(started.elapsed() >= Duration::from_millis(900));
     assert_eq!(file.calls_for(0), 2);
+}
+
+/// Reads nine blocks at once: each read asks for three more, so a second's twelve turns are
+/// taken once the last of them has started. The source is kept, so that they do start.
+fn use_up_a_seconds_turns(file: &Arc<MemoryFile>, range: &mut RangeSource) {
+    let mut buf = vec![0u8; 9 * BLOCK];
+    range.read_exact(&mut buf).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while file.calls.lock().unwrap().len() < 12 {
+        assert!(Instant::now() < deadline, "the read-ahead never started");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn the_snapshot_and_the_files_are_paced_apart() {
+    let rt = runtime();
+    let cache = Arc::new(BlockCache::default());
+    let files = MemoryFile::new(20 * BLOCK);
+    let mut used = source(&files, &cache, &rt, Cancel::default());
+    use_up_a_seconds_turns(&files, &mut used);
+    let snapshot = MemoryFile::new(BLOCK);
+    snapshot.snapshot.store(true, Ordering::SeqCst);
+    let started = Instant::now();
+    let mut byte = [0u8; 1];
+    source(&snapshot, &cache, &rt, Cancel::default())
+        .read_exact(&mut byte)
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_millis(500));
+}
+
+#[test]
+fn a_seek_drops_the_read_ahead_still_waiting_for_its_turn() {
+    let rt = runtime();
+    let file = MemoryFile::new(40 * BLOCK);
+    let cache = Arc::new(BlockCache::default());
+    let mut range = source(&file, &cache, &rt, Cancel::default());
+    use_up_a_seconds_turns(&file, &mut range);
+    // Block 9 is here; its read-ahead (12) waits for a turn.
+    let mut byte = [0u8; 1];
+    range.read_exact(&mut byte).unwrap();
+    range.seek(SeekFrom::Start(30 * BLOCK as u64)).unwrap();
+    range.read_exact(&mut byte).unwrap();
+    assert_eq!(byte[0], file.bytes[30 * BLOCK]);
+    // A turn that came free for block 30 was free for 12 as well, had it still been asking.
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(file.calls_for(12 * BLOCK as u64), 0);
+}
+
+/// Opens a source that has to ask for the file's size, and closes it 100 ms later.
+fn open_and_close(
+    file: &Arc<MemoryFile>,
+    cache: &Arc<BlockCache>,
+    rt: &tokio::runtime::Runtime,
+) -> Duration {
+    let cancel = Cancel::default();
+    let close = cancel.clone();
+    let closer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        close.cancel();
+    });
+    let started = Instant::now();
+    let opened = RangeSource::open(
+        file.clone(),
+        "closing",
+        None,
+        cache.clone(),
+        rt.handle().clone(),
+        cancel,
+    );
+    assert!(opened.is_err());
+    closer.join().unwrap();
+    started.elapsed()
+}
+
+#[test]
+fn closing_ends_the_wait_for_a_turn_and_takes_none() {
+    let rt = runtime();
+    let cache = Arc::new(BlockCache::default());
+    let files = MemoryFile::new(20 * BLOCK);
+    let mut used = source(&files, &cache, &rt, Cancel::default());
+    use_up_a_seconds_turns(&files, &mut used);
+    let file = MemoryFile::new(BLOCK);
+    let took = open_and_close(&file, &cache, &rt);
+    assert!(took < Duration::from_millis(600), "{took:?}");
+    assert!(file.calls.lock().unwrap().is_empty(), "nothing was asked");
+}
+
+#[test]
+fn closing_ends_the_wait_a_retry_after_asked_for() {
+    let rt = runtime();
+    let file = MemoryFile::new(BLOCK);
+    file.failures.lock().unwrap().push_back(FetchError {
+        retryable: true,
+        message: "429".into(),
+        retry_after: Some(Duration::from_secs(30)),
+    });
+    let took = open_and_close(&file, &Arc::new(BlockCache::default()), &rt);
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(file.calls_for(0), 1);
 }
