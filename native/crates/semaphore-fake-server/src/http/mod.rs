@@ -901,6 +901,7 @@ async fn control(
             lock(&inner.calls).track_sounds = track;
         }
         "idle" => inner.idle().await,
+        "reset" => inner.reset(),
         // Presence: move a user online, idle or offline, sending the matching event with its
         // `status` and changing what `GET /api/presence/users/bulk` answers.
         "set_presence" => {

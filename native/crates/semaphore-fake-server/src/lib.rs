@@ -154,6 +154,26 @@ pub(crate) struct Data {
     pub social: social::Social,
 }
 
+impl Data {
+    /// The state the scenario starts with.
+    fn seed(scenario: &scenario::Scenario) -> Self {
+        let mut files = HashMap::new();
+        http::seed_sound_files(scenario, &mut files);
+        Self {
+            channel_messages: scenario.channel_messages.clone(),
+            dm_messages: scenario.dm_messages.clone(),
+            threads: scenario.threads.clone(),
+            thread_subscriptions: Default::default(),
+            voice: scenario.voice.clone(),
+            unread: scenario.unread.clone(),
+            receipts: Default::default(),
+            nonces: HashMap::new(),
+            files,
+            social: social::Social::seed(scenario),
+        }
+    }
+}
+
 /// What arrived of an upload made while `set_count_uploads` was on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UploadDigest {
@@ -280,6 +300,72 @@ impl Drop for Counted<'_> {
 }
 
 impl Inner {
+    /// Puts everything a client or a control can change back as the server started (the `reset`
+    /// control), so one test's changes don't reach the next on a shared server. Live connections
+    /// stay, and so do the id counters: an id is never given out twice.
+    pub(crate) fn reset(&self) {
+        // Every field is named, so a new one has to be put on one side or the other.
+        let Inner {
+            scenario,
+            data,
+            clock,
+            records,
+            presence,
+            accounts,
+            calls,
+            admin,
+            rbac,
+            w6_instance,
+            w6_users,
+            w6_storage,
+            w6_content,
+            w6_roles,
+            gifs,
+            push,
+            faults,
+            count_uploads,
+            upload_digests,
+            refuse_before_reading,
+            refused_bytes,
+            refused_ended,
+            // Kept.
+            base_url: _,
+            livekit: _,
+            sockets: _,
+            socket_users: _,
+            socket_tokens: _,
+            next_sid: _,
+            next_message: _,
+            next_receipt: _,
+            inflight: _,
+            held: _,
+            queued: _,
+            notify: _,
+            close: _,
+        } = self;
+        *lock(data) = Data::seed(scenario);
+        *lock(clock) = scenario.epoch;
+        lock(records).clear();
+        *lock(presence) = presence::Presence::seed(scenario);
+        *lock(accounts) = accounts::Accounts::new();
+        *lock(calls) = Default::default();
+        *lock(admin) = Default::default();
+        *lock(rbac) = Default::default();
+        *lock(w6_instance) = Default::default();
+        *lock(w6_users) = Default::default();
+        *lock(w6_storage) = Default::default();
+        *lock(w6_content) = Default::default();
+        *lock(w6_roles) = Default::default();
+        *lock(gifs) = Default::default();
+        *lock(push) = push::Push::new();
+        *lock(faults) = Faults::default();
+        count_uploads.store(false, Ordering::SeqCst);
+        lock(upload_digests).clear();
+        refuse_before_reading.store(false, Ordering::SeqCst);
+        refused_bytes.store(0, Ordering::SeqCst);
+        refused_ended.store(false, Ordering::SeqCst);
+    }
+
     pub fn begin(&self) {
         self.inflight.fetch_add(1, Ordering::SeqCst);
     }
@@ -631,20 +717,7 @@ impl FakeServer {
         let scenario = scenario::Scenario::load(&source)?;
         let epoch = scenario.epoch;
         let presence = presence::Presence::seed(&scenario);
-        let mut files = HashMap::new();
-        http::seed_sound_files(&scenario, &mut files);
-        let data = Data {
-            channel_messages: scenario.channel_messages.clone(),
-            dm_messages: scenario.dm_messages.clone(),
-            threads: scenario.threads.clone(),
-            thread_subscriptions: Default::default(),
-            voice: scenario.voice.clone(),
-            unread: scenario.unread.clone(),
-            receipts: Default::default(),
-            nonces: HashMap::new(),
-            files,
-            social: social::Social::seed(&scenario),
-        };
+        let data = Data::seed(&scenario);
         let listener = tokio::net::TcpListener::bind((ip, port))
             .await
             .map_err(|error| ScenarioError(format!("cannot bind {ip}:{port}: {error}")))?;

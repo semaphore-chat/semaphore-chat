@@ -14,7 +14,7 @@ import java.net.URI
 /** Controls that only read, or that leave the same state when sent twice. */
 private val REPEATABLE = setOf(
     "requests", "upload_digests", "dm_call_declines", "push_last",
-    "count_uploads", "delay_route", "public_settings", "set_unread", "sign_in_as",
+    "count_uploads", "delay_route", "public_settings", "set_unread", "sign_in_as", "reset",
 )
 
 /**
