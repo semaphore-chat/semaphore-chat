@@ -2675,12 +2675,17 @@ impl SessionInner {
         log::debug!("publisher_negotiation_needed: fast_publish={}", fast_publish);
 
         if fast_publish {
-            if self.negotiation_queue.waiting_for_answer.load(Ordering::Acquire) {
-                log::debug!("already waiting for answer, marking for retry");
-                let mut state = self.negotiation_queue.state.lock();
+            // Semaphore patch: upstream livekit/rust-sdks#1748, fixed by its PR #1777 (#1601 here).
+            // Decide under the state lock: the negotiation task clears `task_running` under the
+            // same lock when it stops, so a request can never be parked in `PendingRetry` after
+            // the task has already decided to stop.
+            let mut state = self.negotiation_queue.state.lock();
+            if self.negotiation_queue.task_running.load(Ordering::Acquire) {
+                log::debug!("negotiation running, marking for retry");
                 *state = NegotiationState::PendingRetry;
                 return;
             }
+            drop(state);
             self.queue_negotiation();
         } else {
             self.debounce_negotiation();
@@ -2705,7 +2710,9 @@ impl SessionInner {
                 let session = self.clone();
                 tokio::spawn(async move {
                     session.execute_negotiation_with_retry().await;
-                    session.negotiation_queue.task_running.store(false, Ordering::Release);
+                    // Semaphore patch, tests only: see `negotiation_gap`.
+                    #[cfg(feature = "semaphore-test-hooks")]
+                    negotiation_gap::wait().await;
                 });
             }
             NegotiationState::InProgress => {
@@ -2756,6 +2763,9 @@ impl SessionInner {
                 _ => {
                     log::debug!("negotiation completed");
                     *state = NegotiationState::Idle;
+                    // Semaphore patch (rust-sdks#1748, #1777): cleared here, under the same lock
+                    // that set `Idle`, not after this future has returned.
+                    self.negotiation_queue.task_running.store(false, Ordering::Release);
                     break;
                 }
             }
@@ -3161,6 +3171,30 @@ pub mod receive_codec_filter {
             .filter(|codec| !excluded.contains(&codec.mime_type.to_lowercase()))
             .collect();
         transceiver.set_codec_preferences(codecs)
+    }
+}
+
+/// Semaphore patch, end-to-end tests only: holds a finished publisher negotiation task back for a
+/// while before it ends, so a test can put a publish into that moment
+/// (`tests/negotiation_race.rs`). Zero, the default, does nothing.
+#[cfg(feature = "semaphore-test-hooks")]
+pub mod negotiation_gap {
+    use std::{
+        sync::atomic::{AtomicU64, Ordering},
+        time::Duration,
+    };
+
+    static MILLIS: AtomicU64 = AtomicU64::new(0);
+
+    pub fn set(gap: Duration) {
+        MILLIS.store(gap.as_millis() as u64, Ordering::Release);
+    }
+
+    pub(super) async fn wait() {
+        let millis = MILLIS.load(Ordering::Acquire);
+        if millis > 0 {
+            tokio::time::sleep(Duration::from_millis(millis)).await;
+        }
     }
 }
 

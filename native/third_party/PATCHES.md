@@ -50,6 +50,15 @@ upstream's code, not ours, so it carries no `Semaphore patch` markers. And our b
 | `src/room/mod.rs` | 0.11.0's `RoomSession::release_remote_participants`, called first in `close` before anything can suspend, and the `closing` flag it sets under the participant map's write lock; `create_participant` returns `None` once it's set, and its two callers skip such a participant | Each remote publication's handlers hold its participant and the participant holds the publication, so closing a room with anyone else still in it leaked both. The participant holds the RTC engine and that holds `LkRuntime`, so the `PeerConnectionFactory`, its threads (`signaling_thread`, `network_thread`, `SyntheticAudioDevice`) and their memory outlived every call. Releasing first also covers a close that is cancelled or hangs (a lost room's background close) |
 | `src/room/participant/remote_participant.rs`, `src/room/participant/mod.rs` | 0.11.0's files verbatim: `RemoteParticipant::teardown` (unregisters each publication's callbacks, silently) and the `closed` flag that rejects updates and pending `add_subscribed_media_track` calls after it; publications are added and removed only under that flag's lock, so `Participant` no longer dispatches `add_publication`/`remove_publication` | The other half of the same fix |
 
+### A negotiation request is never left behind
+
+Marked `Semaphore patch`. Drop it when `livekit` has upstream's
+[#1777](https://github.com/livekit/rust-sdks/pull/1777).
+
+| File | Change | Why |
+|---|---|---|
+| `src/rtc_engine/rtc_session.rs` | `publisher_negotiation_needed` marks a retry only while `task_running`, decided under the state lock, and the negotiation task clears `task_running` under that lock as it sets `Idle`. With the test hooks, `negotiation_gap::set` (exported in `rtc_engine/mod.rs`) holds the finished task back | Upstream [livekit/rust-sdks#1748](https://github.com/livekit/rust-sdks/issues/1748): the state went to `Idle` before `task_running` was cleared, so a request in between was parked in `PendingRetry` and never run. That session then published nothing more: a share or camera looked live to its owner and nobody else saw it ([#1601](https://github.com/semaphore-chat/semaphore-chat/issues/1601)). `tests/negotiation_race.rs` (run by `proof/test-voice.sh`, also in PR CI) widens the gap and fails without the fix |
+
 ### Ours: backup codecs
 
 Marked `Semaphore patch`. livekit-client's `backupCodec`, which 0.10.1 doesn't have: a track
