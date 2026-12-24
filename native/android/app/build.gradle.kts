@@ -167,6 +167,12 @@ android.testOptions.unitTests.all { test ->
     // kit's tests say).
     System.getenv("ANDROID_SDK_HOME")?.let { test.systemProperty("user.home", it) }
     test.maxHeapSize = "2g"
+    // One copy of the bindings per JVM. A Robolectric sandbox loads every class again, and a second
+    // `uniffi.*` registers its callback tables with the one native library, which then calls the
+    // sandbox's handle maps: later tests fail with "Invalid handle", by class order (#1623). The
+    // property reaches every Robolectric runner; a custom runner can't, as the sandbox cache ignores
+    // package lists and the first class at an SDK decides.
+    test.systemProperty("org.robolectric.packagesToNotAcquire", "uniffi.,com.sun.jna.")
     test.testLogging {
         events("passed", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

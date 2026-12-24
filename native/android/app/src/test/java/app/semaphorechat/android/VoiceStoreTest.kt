@@ -329,8 +329,12 @@ class VoiceStoreTest {
             stops++
         }
 
+        /** When set, [updateMuted] waits for it, so the refresh reporting it stays mid-report. */
+        var muteGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
         override suspend fun updateMuted(muted: Boolean) {
             updates += muted
+            muteGate?.await()
         }
 
         override suspend fun updateCamera(cameraOn: Boolean) {
@@ -2629,6 +2633,63 @@ class VoiceStoreTest {
         assertFalse(voice.call.value!!.onHold)
         assertTrue("resume restores the mute before the hold", core.view.muted)
         assertFalse(core.view.deafened)
+    }
+
+    @Test
+    fun anOlderRefreshNeverReportsTheHoldAfterANewerOne() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        val telecom = FakeTelecomPlatform()
+        val held = TelecomCallController(
+            platform = telecom,
+            core = FakeCoreActions(core),
+            scope = backgroundScope,
+            dispatcher = StandardTestDispatcher(testScheduler),
+        )
+        voice.telecom = held
+        held.update(TelecomInputs(room = DmCallRef("dm-priya"), dmName = "Priya", connected = true, othersInRoom = 1))
+        runCurrent()
+
+        // An older refresh, from before the hold, is still reporting the mute.
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        platform.muteGate = gate
+        core.view = core.view.copy(muted = true)
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        // The hold starts, and its own refresh runs.
+        assertTrue(telecom.fireSetInactive("dm-priya") == true)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals("the notification is left on hold", true, platform.holdUpdates.lastOrNull())
+        assertEquals("never back off hold once on", listOf(false, true), platform.holdUpdates)
+    }
+
+    @Test
+    fun anOlderRefreshNeverBringsBackACallThatWasLeft() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        platform.muteGate = gate
+        core.view = core.view.copy(muted = true)
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        voice.leave()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertNull(voice.call.value)
+        assertNull("the left room is not published again", voice.room.value)
+        assertNull(voice.currentRoom())
     }
 
     @Test

@@ -221,13 +221,13 @@ class DeviceTelecomCallTest : DeviceTelecom() {
             }
             assertTrue("the voice call is on hold", session().voice.call.value?.onHold == true)
             val resume = context.getString(R.string.call_resume)
+            var heldActions: List<String>? = null
             until("the call notification offers Resume") {
-                callNotification()?.actions?.any { it.title?.toString() == resume } == true
+                heldActions = callNotification()?.actions?.map { it.title.toString() }
+                heldActions?.contains(resume) == true
             }
-            val heldActions = callNotification()?.actions?.map { it.title?.toString() }
             Log.i(TAG, "held: onHold=${session().voice.call.value?.onHold} core=${core.voice().let { "${it.muted}/${it.deafened}" }} actions=$heldActions")
             Log.i(TAG, "held: ${telecomCalls().joinToString(" | ") { it.trim() }}")
-            assertTrue("Resume offered by the call notification", heldActions?.contains(resume) == true)
             evidence("held by cellular")
 
             // The watcher turns this into `adb emu gsm cancel $number`.
