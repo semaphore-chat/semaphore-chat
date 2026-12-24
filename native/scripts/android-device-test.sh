@@ -471,6 +471,10 @@ echo "=== timings, avatar, Doze, teardown and telecom"
 # From the log saved for each test, not the device's: a full run overwrites that one, and with it what
 # a test that failed minutes ago had to say.
 find "$results" -name 'logcat-*.txt' -exec grep -haE " (SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown|SemaphorePublishLoop|SemaphoreTelecomTest|SemaphoreFakeControl) *: " {} + || true
+# The other side of a retried control: listed here, the first try arrived and its answer was lost;
+# not listed, the request never got here (#1621).
+echo "=== controls the fake server got again"
+grep 'was sent again' "$FAKE_LOG" || true
 
 # A crash ends the instrumentation with no stack trace in the results: print the device's.
 if [ "$gradle_status" != 0 ]; then

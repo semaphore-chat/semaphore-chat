@@ -124,6 +124,14 @@ class DeviceDmCallTest {
         }
     }
 
+    /**
+     * After an Answer tapped with the app off screen: waits for the activity to start, without
+     * pumping frames. The compose rule runs the app's effects even while its activity is stopped (a
+     * phone's recomposer is paused then), so a frame pumped too early joins the call before the app
+     * counts as on screen, and the call gets no service.
+     */
+    private fun untilOnScreen() = until("the app on screen") { SemaphoreHost.inForeground }
+
     private fun shell(command: String): String =
         instrumentation.uiAutomation.executeShellCommand(command).use { fd ->
             android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes().toString(Charsets.UTF_8)
@@ -269,6 +277,7 @@ class DeviceDmCallTest {
         assertTrue("the ring is over the lock screen", keyguard.isKeyguardLocked)
         control(server, "delay_route", """{"operationId":"$PRESENCE_READ","ms":$SLOW_MS}""")
         compose.onNode(answer).whenStill(compose).performClick()
+        untilOnScreen()
         untilShown("connecting, with the call service up") {
             CallService.running && session().voice.call.value?.status == CallStatus.Connecting
         }
@@ -353,10 +362,12 @@ class DeviceDmCallTest {
             assertEquals(Notification.CATEGORY_CALL, ringing.category)
             assertNotNull("the full-screen ring", ringing.fullScreenIntent)
             tap(action(ringing, Notification.EXTRA_ANSWER_INTENT, "Answer"))
+            untilOnScreen()
             untilShown("answered into the DM call") {
                 session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
             }
             until("the ring stopped") { posted(IncomingCallNotification.tag(dm)) == null }
+            assertTrue("under its service", CallService.running)
             leaveCall(server, dm, me)
             control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
 
