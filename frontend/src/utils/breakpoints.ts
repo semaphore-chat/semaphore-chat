@@ -27,21 +27,6 @@ export const TABLET_MIN_WIDTH = DEVICE_BREAKPOINTS.PHONE;       // 600px
 export const TABLET_MAX_WIDTH = DEVICE_BREAKPOINTS.DESKTOP - 1; // 1199px
 
 /**
- * Layout dimensions
- */
-export const LAYOUT_CONSTANTS = {
-  APPBAR_HEIGHT: 64,
-  APPBAR_HEIGHT_MOBILE: 56,
-  SIDEBAR_WIDTH: 80,
-  CHANNEL_LIST_WIDTH: 280,
-  VOICE_BAR_HEIGHT: 64,
-  VOICE_BAR_HEIGHT_MOBILE: 72,
-  BOTTOM_NAV_HEIGHT: 56,
-  BOTTOM_NAV_HEIGHT_MOBILE: 56,
-  MIN_TOUCH_TARGET: 48,
-} as const;
-
-/**
  * Mobile-specific constants
  */
 export const MOBILE_CONSTANTS = {
@@ -87,29 +72,10 @@ export const getBackGestureEdgeZone = (): number =>
   isStandaloneDisplayMode() ? 0 : MOBILE_CONSTANTS.EDGE_BACK_GESTURE_ZONE;
 
 /**
- * Drag-following back swipe (MobileChatPanel): how the screen settles once
- * the finger lifts.
- */
-export const BACK_SWIPE = {
-  SETTLE_DURATION: 200, // ms, snap-back / release animation
-  AXIS_LOCK_DISTANCE: 10, // px of movement before the drag commits to an axis
-  AXIS_RATIO: 1.5, // horizontal must beat vertical by this much to follow
-} as const;
-
-/**
  * Touch target sizes (accessibility)
  */
 export const TOUCH_TARGETS = {
   MINIMUM: 44,     // iOS HIG minimum
   RECOMMENDED: 48, // Material Design recommended
   COMFORTABLE: 56, // For primary actions
-} as const;
-
-/**
- * Animation durations
- */
-export const MOBILE_ANIMATIONS = {
-  FAST: 150,    // Micro-interactions
-  NORMAL: 250,  // Screen transitions
-  SLOW: 400,    // Drawer animations
 } as const;

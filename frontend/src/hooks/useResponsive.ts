@@ -106,17 +106,6 @@ export const useResponsive = () => {
 };
 
 /**
- * Simple hook for just mobile detection
- * Returns true for phone and phone landscape (< 768px).
- * Always false in Electron — a narrow desktop window is not a phone
- * (mirrors the Electron gate in useResponsive).
- */
-export const useMobileBreakpoint = (): boolean => {
-  const matches = useMediaQuery(`(max-width: ${DEVICE_BREAKPOINTS.PHONE_LANDSCAPE - 1}px)`);
-  return matches && !isElectron();
-};
-
-/**
  * Hook for tablet detection
  * Returns true for tablet portrait and landscape (768-1199px).
  * Always false in Electron (mirrors the Electron gate in useResponsive).

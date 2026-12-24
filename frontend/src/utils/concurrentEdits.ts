@@ -7,14 +7,6 @@
 /** The server merged someone else's change into a role this user saved. */
 export const MERGED_ROLE_MESSAGE = "Saved. Changes made in the meantime were kept.";
 
-/**
- * A channel permissions save was refused; the stored set has been reloaded under the user's draft. The editors show
- * it under this ("Now saved:"), with "Use theirs" to take it. This one is for an editor that sends its whole draft
- * again (the classic one).
- */
-export const OVERWRITES_CHANGED_MESSAGE =
-  "Someone else changed this channel's permissions. Saving again replaces their changes with yours.";
-
 /** The same for an editor that has merged the two (`rebaseDraft`): saving again keeps both. */
 export const OVERWRITES_MERGED_MESSAGE =
   "Someone else changed this channel's permissions. Your changes are now on top of theirs: check them, then save again.";

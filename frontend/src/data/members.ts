@@ -45,13 +45,6 @@ export interface MemberDisplayRole {
   position: number;
 }
 
-/** Compare two display roles by content (computeDisplayRole builds a fresh object each time). */
-export function sameDisplayRole(a?: MemberDisplayRole, b?: MemberDisplayRole): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.id === b.id && a.name === b.name && a.position === b.position;
-}
-
 const isDefaultMember = (role: RoleDto) => role.isDefault && role.name === 'Member';
 
 /** Highest rank first: position, then id, as the server orders them. */
@@ -428,20 +421,6 @@ export function summarizeMembers(
         roleId: group?.id ?? null,
       };
     });
-}
-
-/** Member names in the order both shells list them (`localeCompare`, the classic member list's rule). */
-export function compareMemberNames(a: string, b: string): number {
-  return a.localeCompare(b);
-}
-
-/** Within one role: online first, then by name (the classic member list's rule). */
-export function compareOnlineThenName(
-  a: { online: boolean; name: string },
-  b: { online: boolean; name: string },
-): number {
-  if (a.online !== b.online) return a.online ? -1 : 1;
-  return compareMemberNames(a.name, b.name);
 }
 
 /** One collator for every comparison: `localeCompare` with options builds one each time, ~70 times slower. */

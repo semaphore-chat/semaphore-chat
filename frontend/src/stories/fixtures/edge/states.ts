@@ -66,27 +66,6 @@ export function withHangingEndpoint(method: Method, path: string): HttpHandler {
   });
 }
 
-/**
- * Answer every `/api/...` request whose path mentions `id` with `status` —
- * e.g. every endpoint a deep link to a deleted channel or a private channel
- * you're not in would hit (channel, messages, pins, read receipts...).
- */
-export function withStatusForId(id: string, status: number, body: Record<string, unknown>): HttpHandler {
-  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return http.all(new RegExp(`/api/.*${escaped}`), () => HttpResponse.json(body, { status }));
-}
-
-/**
- * The exact 403 body NestJS returns when `RbacGuard.canActivate()` returns
- * false (backend/src/auth/rbac.guard.ts) — the default `ForbiddenException`
- * message from `@nestjs/core`'s guard consumer.
- */
-export const FORBIDDEN_BODY = { message: 'Forbidden resource', error: 'Forbidden', statusCode: 403 };
-/** NestJS `NotFoundException` body. */
-export const NOT_FOUND_BODY = { message: 'Not Found', error: 'Not Found', statusCode: 404 };
-/** NestJS's default 500 body for an unhandled exception. */
-export const INTERNAL_ERROR_BODY = { statusCode: 500, message: 'Internal server error' };
-
 function appearanceHandler(scenario: Scenario, theme: StoryTheme): HttpHandler {
   return http.get('/api/appearance-settings', () =>
     HttpResponse.json({
@@ -262,64 +241,3 @@ export function edgeScreen(scenario: Scenario, path: string, options: EdgeScreen
 }
 
 // ── Scenario transforms for empty states ─────────────────────────────────
-
-/** A community that exists but has no channels at all (fresh community, or all deleted). */
-export function withNoChannels(scenario: Scenario, communityId: string): Scenario {
-  const community = scenario.communities.find((c) => c.id === communityId);
-  const removed = new Set((community?.channels ?? []).map((c) => c.id));
-  const dropKeys = <T>(rec: Record<string, T>) =>
-    Object.fromEntries(Object.entries(rec).filter(([k]) => !removed.has(k)));
-  return {
-    ...scenario,
-    communities: scenario.communities.map((c) => (c.id === communityId ? { ...c, channels: [] } : c)),
-    messagesByChannel: dropKeys(scenario.messagesByChannel),
-    pinnedByChannel: dropKeys(scenario.pinnedByChannel),
-    voicePresenceByChannel: dropKeys(scenario.voicePresenceByChannel),
-    unreadByContextId: dropKeys(scenario.unreadByContextId),
-  };
-}
-
-/** A community whose only member is `me` (nobody else joined yet). */
-export function withSoloCommunity(scenario: Scenario, communityId: string): Scenario {
-  const community = scenario.communities.find((c) => c.id === communityId)!;
-  const voiceIds = new Set(community.channels.filter((c) => c.type === 'VOICE').map((c) => c.id));
-  return {
-    ...scenario,
-    communities: scenario.communities.map((c) => (c.id === communityId ? { ...c, memberIds: [scenario.me.id] } : c)),
-    membershipsByCommunity: {
-      ...scenario.membershipsByCommunity,
-      [communityId]: (scenario.membershipsByCommunity[communityId] ?? []).filter((m) => m.userId === scenario.me.id),
-    },
-    voicePresenceByChannel: Object.fromEntries(
-      Object.entries(scenario.voicePresenceByChannel).filter(([k]) => !voiceIds.has(k)),
-    ),
-  };
-}
-
-/** Strip a user's optional profile fields (no display name, avatar, banner, bio or status). */
-export function withBareUser(scenario: Scenario, userId: string): Scenario {
-  const strip = <U extends Scenario['me']>(u: U): U =>
-    u.id === userId ? { ...u, displayName: null, avatarUrl: null, bannerUrl: null, bio: null, status: null } : u;
-  return { ...scenario, me: strip(scenario.me), users: scenario.users.map(strip) };
-}
-
-/**
- * No DM conversations at all. Unlike `withEmpty(s, 'dmGroups')` alone, this
- * also drops the DM ids from `unreadByContextId` — otherwise
- * `/api/read-receipts/unread-counts` keeps reporting unread DMs that no
- * longer exist and the Messages tab badge contradicts the empty list.
- */
-export function withNoDms(scenario: Scenario): Scenario {
-  const dmIds = new Set(scenario.dmGroups.map((g) => g.id));
-  return {
-    ...scenario,
-    dmGroups: [],
-    messagesByDmGroup: {},
-    unreadByContextId: Object.fromEntries(Object.entries(scenario.unreadByContextId).filter(([k]) => !dmIds.has(k))),
-  };
-}
-
-/** Drop every unread count (for scenarios whose channels/DMs were emptied upstream). */
-export function withNoUnread(scenario: Scenario): Scenario {
-  return { ...scenario, unreadByContextId: {} };
-}

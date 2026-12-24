@@ -7,10 +7,7 @@
  * list (normally already loaded by the sidebar) and re-renders when any
  * cached list changes.
  */
-import { useCallback, useSyncExternalStore } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useParams } from "react-router-dom";
-import { channelsControllerFindAllForCommunityOptions } from "../api-client/@tanstack/react-query.gen";
+import { type QueryClient } from "@tanstack/react-query";
 import type { ChannelDto } from "../api-client/types.gen";
 
 const CHANNEL_LIST_KEY = [{ _id: "channelsControllerFindAllForCommunity" }];
@@ -28,32 +25,4 @@ export function findCachedChannel(
     if (found) return found;
   }
   return undefined;
-}
-
-export function useChannelMentionTarget(
-  channelId: string | null | undefined,
-): ChannelDto | undefined {
-  const queryClient = useQueryClient();
-  const { communityId } = useParams<{ communityId?: string }>();
-
-  // Keep the current community's list observed (and loaded), so a mention
-  // still resolves on a phone where the sidebar isn't mounted.
-  useQuery({
-    ...channelsControllerFindAllForCommunityOptions({
-      path: { communityId: communityId ?? "" },
-    }),
-    enabled: !!communityId && !!channelId,
-  });
-
-  const subscribe = useCallback(
-    (onChange: () => void) => queryClient.getQueryCache().subscribe(onChange),
-    [queryClient],
-  );
-
-  const getSnapshot = useCallback(
-    () => findCachedChannel(queryClient, channelId),
-    [queryClient, channelId],
-  );
-
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
