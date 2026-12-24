@@ -1468,6 +1468,8 @@ pub struct FakeMedia {
     pub diagnostics: Mutex<Option<semaphore_core::model::MediaDiagnostics>>,
     /// W4: the next `connect`, and the next `diagnostics`, wait for these.
     pub hold_connect: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next `disconnect` waits for this, as a room slow to close.
+    pub hold_disconnect: Mutex<Option<oneshot::Receiver<()>>>,
     pub hold_diagnostics: Mutex<Option<oneshot::Receiver<()>>>,
     /// What `connectivity_changed` was told, in order.
     pub connectivity: Mutex<Vec<bool>>,
@@ -1504,6 +1506,10 @@ impl MediaEngine for FakeMedia {
     }
     async fn disconnect(&self) {
         self.calls.lock().unwrap().push("disconnect".into());
+        let hold = self.hold_disconnect.lock().unwrap().take();
+        if let Some(hold) = hold {
+            let _ = hold.await;
+        }
     }
     fn set_muted(&self, muted: bool) {
         self.calls.lock().unwrap().push(format!("muted {muted}"));
