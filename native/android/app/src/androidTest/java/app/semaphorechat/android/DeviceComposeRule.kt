@@ -23,19 +23,40 @@ import org.junit.runners.model.Statement
  * that has nothing to do with it (#972, #1500). The frame is rare, the notification is not: it is
  * what is checked. The fix is UiEffect, collectOnMain or launch(UiDispatcher) (kit/MainThread.kt)
  * where the reported coroutine starts.
+ *
+ * What the Compose rule itself applies on the test's own thread, before and after the test's body,
+ * is not reported: it starts the recomposer there, and at the end cancels it there, which resumes
+ * every effect still waiting on that thread. If main has just written some state, the first of them
+ * applies it (#1650). No coroutine of the app's chose that thread, and no frame follows.
  */
 internal fun deviceComposeRule(): ComposeTestRule = MainThreadComposeRule(createEmptyComposeRule())
 
 private class MainThreadComposeRule(private val rule: ComposeTestRule) : ComposeTestRule by rule {
     override fun apply(base: Statement, description: Description): Statement {
-        val inner = rule.apply(base, description)
+        var testThread: Thread? = null
+        var inBody = false // Read on the test's thread only, which is the one that writes it.
+        val body = object : Statement() {
+            override fun evaluate() {
+                inBody = true
+                try {
+                    base.evaluate()
+                } finally {
+                    inBody = false
+                }
+            }
+        }
+        val inner = rule.apply(body, description)
         return object : Statement() {
             override fun evaluate() {
+                testThread = Thread.currentThread()
                 val off = CopyOnWriteArrayList<Throwable>()
                 val main = Looper.getMainLooper().thread
                 val observer = Snapshot.registerApplyObserver { changed, _ ->
                     val thread = Thread.currentThread()
-                    if (thread !== main) off += Throwable("on ${thread.name}, changed: ${changed.take(5).map { "$it".take(200) }}")
+                    val composeRulesOwn = thread === testThread && !inBody
+                    if (thread !== main && !composeRulesOwn) {
+                        off += Throwable("on ${thread.name}, changed: ${changed.take(5).map { "$it".take(200) }}")
+                    }
                 }
                 try {
                     inner.evaluate()
@@ -43,9 +64,9 @@ private class MainThreadComposeRule(private val rule: ComposeTestRule) : Compose
                     observer.dispose()
                 }
                 off.firstOrNull()?.let {
-                    // In the message, not only as the cause: Gradle's report prints nothing else (#1650).
+                    // All in the message, on one line: of a failure Gradle prints that and one frame (#1650).
                     throw AssertionError(
-                        "Compose state was applied off the main thread ${off.size} times (kit/MainThread.kt); the first ${it.stackTraceToString()}",
+                        "Compose state was applied off the main thread ${off.size} times (kit/MainThread.kt); the first ${it.message}, at ${placeOf(it)}",
                         it,
                     )
                 }
@@ -53,3 +74,12 @@ private class MainThreadComposeRule(private val rule: ComposeTestRule) : Compose
         }
     }
 }
+
+/** [at]'s stack on one line, without the frames every apply has: the snapshots' and the coroutines' own. */
+private fun placeOf(at: Throwable): String =
+    at.stackTrace.map { "$it" }
+        .filterNot { "MainThreadComposeRule" in it || PLUMBING.any(it::startsWith) }
+        .take(30)
+        .joinToString(" < ")
+
+private val PLUMBING = listOf("androidx.compose.runtime.snapshots.", "kotlinx.coroutines.", "kotlin.coroutines.")
