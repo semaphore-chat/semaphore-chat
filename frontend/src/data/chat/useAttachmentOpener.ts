@@ -1,5 +1,5 @@
 /**
- * Opening a message's file from the new shell's chat. Files are fetched with the reader's token (the shared file
+ * Opening a message's file from the chat. Files are fetched with the reader's token (the shared file
  * cache). Only a raster picture of a known type opens (in the chat's viewer, `viewableImages`, or a new tab); every
  * other file, whatever its name says, is downloaded and never shown as a page. The decision is made from the type
  * the server reported for the file, and the tab gets a copy of the bytes labelled with exactly that type.
@@ -27,9 +27,9 @@ export function attachmentAction(mimeType: string | null | undefined): 'open' | 
 }
 
 /**
- * The pictures a viewer may draw (the new shell): `viewerImages` narrowed to the raster types the attachment opener
+ * The pictures a viewer may draw: `viewerImages` narrowed to the raster types the attachment opener
  * allows on screen (`VIEWABLE_IMAGE_TYPES`). Any other picture type is downloaded, never drawn as a whole file. The
- * new shell's tile opens the viewer only for a file in this list, so tile and viewer agree.
+ * chat's tile opens the viewer only for a file in this list, so tile and viewer agree.
  */
 export function viewableImages<T extends { mimeType?: string | null; fileType?: string | null }>(
   attachments: readonly T[] | null | undefined,

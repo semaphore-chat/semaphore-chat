@@ -1,7 +1,7 @@
 /**
- * The new shell's banner row: the view (kit Alerts, most urgent first, as many as fit), the cap rule,
+ * The shell's banner row: the view (kit Alerts, most urgent first, as many as fit), the cap rule,
  * the three connection states with their grace period, read-out-once across remounts, and the model
- * fed from the headless state both shells share (data/).
+ * fed from the headless state in data/.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook, screen, within } from '@testing-library/react';

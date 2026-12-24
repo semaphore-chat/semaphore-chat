@@ -1,5 +1,5 @@
 /**
- * clearShellSessionState (review I5): one teardown for the new design's per-session state, called on
+ * clearShellSessionState (review I5): one teardown for the shell's per-session state, called on
  * every session-ending path. The paths are tested in AuthGate.test, useLogout.test and here (Settings'
  * server switch is covered by its own call; see the report).
  */

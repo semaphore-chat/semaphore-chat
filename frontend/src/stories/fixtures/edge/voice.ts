@@ -460,7 +460,7 @@ export function defineEdgeScreen(scenario: Scenario, options: EdgeScreenOptions)
     }
     return createElement(SandboxShell, { path, voiceState }, tree);
   };
-  // The classic voice screens.
+  // The voice screens.
   Story.msw = makeHandlers(scenario, {
     extraHandlers: [...(extraHandlers ?? []), ...voiceHeartbeatHandlers],
   });

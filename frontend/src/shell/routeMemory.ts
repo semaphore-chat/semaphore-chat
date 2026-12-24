@@ -1,13 +1,13 @@
 /**
- * The row the user last activated on each Lounge route, so coming back to the route from the old shell
- * (Back from a classic chat) puts focus on that row again (design §4, M9).
+ * The row the user last activated on each Lounge route, so coming back to the route from a page without the shell
+ * puts focus on that row again (design §4, M9).
  *
  * A piece calls `rememberActivatedRow(pathname, id)` when a row navigates away and marks the row's
  * focusable element with `data-lounge-row={id}`; RouteFocus looks it up on entry.
  *
  * It holds the user's community and channel ids, so it is per session: `clearShellSessionState` (the shared
  * session teardown) forgets it. Eager and dependency-free on purpose: that teardown runs in the first page
- * load, which must not reach the new shell's chunk.
+ * load, which must not reach the shell's chunk.
  */
 const rows = new Map<string, string>();
 /** Stable ref callbacks that mark an element as a row (for items that take no data attributes). */
@@ -54,7 +54,7 @@ export function notePathname(pathname: string): void {
   currentPathname = pathname;
 }
 
-/** The Lounge path shown now, or null (none yet, or the old shell shows). */
+/** The Lounge path shown now, or null (none yet, or a page without the shell shows). */
 export function shownPathname(): string | null {
   return currentPathname;
 }
@@ -67,14 +67,14 @@ export function noteReplacing(): void {
   replacing = { from: currentPathname, before: lastPathname };
 }
 
-/** The new shell went away (the old shell shows now): what was shown before it is not a Lounge path any more. */
+/** The shell went away (a page without it shows now): what was shown before it is not a Lounge path any more. */
 export function leftLounge(): void {
   currentPathname = null;
   lastPathname = null;
   replacing = null;
 }
 
-/** The Lounge path shown before the current one, or null (a cold start, or the previous screen was the old shell's). */
+/** The Lounge path shown before the current one, or null (a cold start, or the previous page had no shell). */
 export function previousPathname(): string | null {
   return lastPathname;
 }

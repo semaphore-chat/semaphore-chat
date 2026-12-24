@@ -1,5 +1,5 @@
 /**
- * Settings > Profile in the new shell (#848 C4, U2), in the real SettingsFrame: the preview, the draft with its
+ * Settings > Profile in the shell (#848 C4, U2), in the real SettingsFrame: the preview, the draft with its
  * unsaved-changes footer, the picture pickers, and the save.
  */
 import React from 'react';

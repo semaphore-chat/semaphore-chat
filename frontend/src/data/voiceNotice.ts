@@ -1,8 +1,8 @@
 /**
- * The voice notice as both shells show it: the last failed join or why the
+ * The voice notice: the last failed join or why the
  * last call ended, with Retry (when trying again can help) and Dismiss. The
- * classic `VoiceNotice` renders from this; the new shell's call slot must too,
- * or a join that fails from a new-shell piece says nothing (design F2).
+ * shell's call slot renders from this,
+ * so a join that fails from any piece of the shell says so (design F2).
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */

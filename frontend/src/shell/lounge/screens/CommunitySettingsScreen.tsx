@@ -1,9 +1,9 @@
 /**
  * A community's settings (`/community/:communityId/settings` and `.../settings/:section`) on the `settings` template
  * (#848 C4): Overview, Channels, Private channels, Roles, Custom emoji, Soundboard, Mention groups, Members, Invites and
- * Moderation in the new shell, and "Delete community" at the foot of the nav, as Discord's server settings.
+ * Moderation, and "Delete community" at the foot of the nav, as Discord's server settings.
  *
- * Each section shows only to someone who may manage it (`useCommunitySettingsAccess`: the classic page's and the
+ * Each section shows only to someone who may manage it (`useCommunitySettingsAccess`: the
  * server's gates); the community menu offers "Community settings" when any section shows. The list path shows the list
  * on a phone and the first section beside it at compact and wide. Back (and Escape at compact and wide) leaves to where
  * settings were opened from in this community, else to the community.

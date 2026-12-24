@@ -17,7 +17,7 @@ let memoryDismissedAt: number | null = null;
 
 /**
  * Whether the mobile install offer was dismissed less than 7 days ago. Read from localStorage on every
- * call (a number to compare, cheap), so every caller (the old shell's snackbar, the new shell's banner)
+ * call (a number to compare, cheap), so every caller (a banner, the settings card)
  * agrees at once, a first render already knows, and a dismissal in one is seen by the other. An expired
  * entry is removed.
  */
@@ -89,8 +89,8 @@ export interface UseInstallPromptResult {
  * in utils/installPrompt.ts (which registers the beforeinstallprompt listener
  * before React mounts). Consolidates the former usePWAInstall + useInstallPrompt
  * hooks: 7-day dismissal, iOS detection, desktop suppression, standalone
- * detection. Consumed by both PWAInstallPrompt (mobile snackbar) and
- * InstallAppSettings (settings card).
+  * detection. Consumed by the install banner (data/pwa.ts) and the settings'
+  * app section.
  */
 export function useInstallPrompt(): UseInstallPromptResult {
   const installAvailable = useSyncExternalStore(subscribeInstallPrompt, canInstallStore);

@@ -2,8 +2,8 @@
  * The Friends page's data (#848 C4, I3): your friends with their presence, the requests waiting on you and on them,
  * the people you blocked, a people search that says where you stand with each match, and the actions on all of them.
  *
- * The queries are the old shell's (`friendsControllerGetFriends`, `GetPendingRequests`, `userControllerGetBlockedUsers`)
- * with the same keys, so the socket handlers' invalidation (`friendHandlers`) keeps both shells live. Presence is the
+ * The queries (`friendsControllerGetFriends`, `GetPendingRequests`, `userControllerGetBlockedUsers`)
+ * have the keys the socket handlers invalidate (`friendHandlers`), so the lists stay live. Presence is the
  * bulk presence query (`useBulkPresence`): online, away (online and idle) or offline. An idle friend stays online,
  * as the Online tab and the online count count them.
  *
@@ -42,7 +42,7 @@ import { presenceOf, type UserPresence } from './presence';
 
 // ── Routes ──────────────────────────────────────────────────────────────────
 
-/** The Friends page: the same path in both shells. */
+/** The Friends page's path. */
 export const FRIENDS_PATH = '/friends';
 export const FRIENDS_TAB_PARAM = 'tab';
 export const FRIENDS_ADD_PARAM = 'add';

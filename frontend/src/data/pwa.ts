@@ -1,7 +1,6 @@
 /**
- * The browser-app notices both shells show: the network gone, a new web version waiting, the offer to
- * install the app. Headless. The old shell draws them with AppChrome's MUI strips and snackbars; the new
- * shell draws them as kit banners (ShellBanners).
+ * The browser-app notices: the network gone, a new web version waiting, the offer to
+ * install the app. Headless. The banner row (ShellBanners) draws them.
  */
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { applyUpdate, isUpdateHeld, shouldShowUpdate, subscribeSwUpdate } from '../utils/swUpdate';

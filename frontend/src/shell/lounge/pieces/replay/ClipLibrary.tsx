@@ -1,5 +1,5 @@
 /**
- * A clip library in the new shell (the old `ClipLibrary`, on `useClips`): your own clips (play, download, share, show
+ * A clip library (on `useClips`): your own clips (play, download, share, show
  * on your profile, delete after a question) or another person's public ones (play and download; nothing when none). Nothing of a video
  * is fetched until Play; leaving the library takes its players with it. Its own chunk.
  */

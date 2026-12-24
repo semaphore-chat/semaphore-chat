@@ -34,7 +34,7 @@ type ScreenLoad =
 /**
  * One load per registered route, read the same on every render. A failed load stays failed (the
  * screen boundary shows it; reading it again must not start a load per render) until the frame mounts
- * again: the next entry into the new shell tries once more.
+ * again: the next entry into the shell tries once more.
  */
 const screens = new WeakMap<LoungeRoute, ScreenLoad>();
 const failed = new Set<LoungeRoute>();

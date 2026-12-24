@@ -1,6 +1,6 @@
 /**
- * The touch-first rule of the Lounge call bar matches the classic bar's `shouldUseTouchUI`: never in Electron;
- * otherwise a touch device, or a width below wide (the classic phone and tablet widths).
+ * The touch-first rule of the Lounge call bar: never in Electron;
+ * otherwise a touch device, or a width below wide.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';

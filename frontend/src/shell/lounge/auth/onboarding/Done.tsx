@@ -1,5 +1,5 @@
 /**
- * The wizard's last step: the classic CompletionStep's summary, the setup token
+ * The wizard's last step: a summary, the setup token
  * the operator pastes (only when the server requires one), the one setup request,
  * then the success message while the new admin is signed in. Where it goes next
  * is the parent's `onComplete`, after the same two-second look at the success.
@@ -14,7 +14,7 @@ import type { OnboardingStepProps } from './types';
 /** What the backend answers when the pasted setup token is wrong. */
 const INVALID_SETUP_TOKEN_MESSAGE = 'Invalid setup token';
 
-/** How long the success message stays up before the app opens, as classic. */
+/** How long the success message stays up before the app opens. */
 const SUCCESS_DELAY_MS = 2000;
 
 export interface DoneStepProps extends OnboardingStepProps {
@@ -55,7 +55,7 @@ export function DoneStep({ draft, update, onBack, onComplete }: DoneStepProps): 
     event.preventDefault();
     if (!(await submit(draft))) return;
     setCompleted(true);
-    // The classic step completes even when this automatic sign-in fails; the
+    // The step completes even when this automatic sign-in fails; the
     // parent then opens the app, and a signed-out session lands on sign-in.
     await signIn(draft.adminUsername, draft.adminPassword);
     timer.current = window.setTimeout(onComplete, SUCCESS_DELAY_MS);

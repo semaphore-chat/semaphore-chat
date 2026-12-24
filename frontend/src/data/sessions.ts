@@ -1,6 +1,6 @@
 /**
- * The reader's signed-in sessions (Settings > Sessions), shared by both shells: the list, signing one out, and
- * signing out every other one. Lifted from the old `SessionsSettings` card, with its cache key.
+ * The reader's signed-in sessions (Settings > Sessions): the list, signing one out, and
+ * signing out every other one.
  *
  * Signing out everywhere else also ends every push subscription on the server, this device's too, so `revokeOthers`
  * re-subscribes this device's existing subscription afterwards (best effort, and only one that is this user's).

@@ -61,7 +61,7 @@ function InstanceAdminNav({ current }: { current: InstanceAdminSectionId }): JSX
             onClick={() => void navigate(section.path)}
           />
         ))}
-      {/* Has no new screen: the old design shows it. */}
+      {/* A debug page, outside the shell. */}
       {access.ready && visibleSections(access).length > 0 && (
         <ListRow primary="Debug" chevron={phone} onClick={() => void navigate(ADMIN_DEBUG_PATH)} />
       )}

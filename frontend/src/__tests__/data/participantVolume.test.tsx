@@ -1,6 +1,6 @@
 /**
  * The per-person volume hook (`data/participantVolume`): the stored value, a
- * live change applied through the boost manager (the classic storage keys and
+ * live change applied through the boost manager (the storage keys and
  * 0-2.0 floats), "Mute for me" restoring the value before it, the share's own
  * key, and no live application while deafened (the deafen effect owns that).
  */
@@ -75,7 +75,7 @@ describe('useParticipantVolume', () => {
     const { result } = renderHook(() => useParticipantVolume('u-1', 'voice'));
     act(() => result.current.setPercent(50));
     expect(localStorage.getItem('voiceUserVolume:u-1')).toBe('0.5');
-    // The restore value is kept beside it, so classic's menus keep it current too.
+    // The restore value is kept beside it, so every control keeps it current too.
     expect(localStorage.getItem('voiceUserVolume:u-1:last')).toBe('0.5');
     expect(audioBoostManager.applyVolume).toHaveBeenCalledWith(micTrack, 'u-1:microphone', 50);
   });

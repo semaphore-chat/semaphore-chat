@@ -81,7 +81,7 @@ function uninstallElectron(): void {
 }
 
 function useElectronPlatform(overrides: Partial<ElectronAPI> | undefined): void {
-  // In place before the story's first render: useResponsive reads
+  // In place before the story's first render: the shell reads
   // isElectron() while rendering. The effect re-installs after a StrictMode
   // unmount/remount and restores the browser on the real unmount.
   installElectron(overrides);

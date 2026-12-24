@@ -1,7 +1,7 @@
 /**
  * The voice notice in the call slot when there is no call (design F2, §3.5): a join that failed, or why the
  * last call ended, with Retry when trying again can help and Dismiss. It renders `useVoiceNotice()`, the
- * one notice the classic bar's `VoiceNotice` renders too, so Retry and Dismiss are the same functions.
+ * one notice of `useVoiceNotice()`, so Retry and Dismiss are its functions.
  */
 import type { JSX } from 'react';
 import { Alert, type AlertSeverity } from '../../../../kit';

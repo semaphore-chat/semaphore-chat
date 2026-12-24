@@ -1,5 +1,5 @@
 /**
- * A community's channels as both shells list them: text and voice, each in
+ * A community's channels as the app lists them: text and voice, each in
  * the server's position order. Only the server-filtered list
  * (`channelsControllerFindAllForCommunity`: private channels you cannot see
  * never arrive), kept live by the community socket handlers.

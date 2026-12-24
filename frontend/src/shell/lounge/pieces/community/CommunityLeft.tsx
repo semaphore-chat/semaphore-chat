@@ -8,8 +8,8 @@
  * filtered list), `useUnreadSummary`, a `VoiceRoomCardConnected` per room.
  *
  * The header's "N online" opens the frame's members (`useScreenChrome`) while they are not beside the list. A
- * tapped channel row is busy until its screen (the old shell's chat) takes over. The community is remembered for
- * the classic Home tab (`utils/lastCommunity`).
+ * tapped channel row is busy until its screen (the chat) takes over. The community is remembered
+ * as the last one opened (`utils/lastCommunity`).
  */
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -176,7 +176,7 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [busyId, hrefFor]);
 
-  // The classic Home tab returns to the community last opened, in either shell. Only one that loaded:
+  // The community last opened is remembered. Only one that loaded:
   // a community the user cannot open (not a member, deleted) must not become where Home leads.
   const communityLoaded = communityStatus === 'success';
   useEffect(() => {

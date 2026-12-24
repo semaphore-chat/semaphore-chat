@@ -68,7 +68,7 @@ const BarePage: React.FC = () => {
 /** Has to sit inside LayoutProviders: it needs their socket. */
 const DesktopSignInNotice: React.FC = () => {
   useDesktopSignInNotice();
-  // Whether the socket has connected this session: the new shell tells "connecting" from "reconnecting".
+  // Whether the socket has connected this session: the shell tells "connecting" from "reconnecting".
   useRecordConnectionHistory();
   return null;
 };
@@ -97,8 +97,8 @@ const AppShell: React.FC = () => {
 
   // Recover calls that silently died while backgrounded/locked (#350).
   //
-  // Mounted here (always mounted) rather than inside VoiceBottomBarContent
-  // (lazy, only mounted once `state.isConnected`) so its `room.on(Disconnected, ...)`
+  // Mounted here (always mounted) rather than in the call bar
+  // (only mounted during a call) so its `room.on(Disconnected, ...)`
   // listener attaches as soon as `voiceState.room` exists — i.e. right after
   // connectToLiveKitRoom()'s `setRoom(room)` call, which happens BEFORE mic setup
   // and BEFORE `isConnected` flips true (see voiceActions.ts). That gap can be a

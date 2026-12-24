@@ -72,12 +72,6 @@ vi.mock('../../contexts/RoomContext', () => ({
 vi.mock('../../contexts/SpeakingContext', () => ({
   SpeakingProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
-vi.mock('../../contexts/UserProfileProvider', () => ({
-  UserProfileProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
-vi.mock('../../components/ConnectionStatusBanner', () => ({
-  ConnectionStatusBanner: () => null,
-}));
 
 const BASE_URL = 'http://localhost:3000';
 

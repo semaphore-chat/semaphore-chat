@@ -1,8 +1,8 @@
 /**
  * The communities list (`/communities`, #848 C4): the user's communities and, for an instance admin who may see every
  * community, the ones they are not in; create a community when the instance allows it, or join one with an invite
- * link. One centred column (the kit's `SingleColumn`) on the Lounge's ground. The classic app has no `/communities`
- * page of its own: joining is by invite link, so the join action opens the invite link's `JoinInviteScreen`.
+ * link. One centred column (the kit's `SingleColumn`) on the Lounge's ground.
+ * Joining is by invite link, so the join action opens the invite link's `JoinInviteScreen`.
  */
 import { useMemo, useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';

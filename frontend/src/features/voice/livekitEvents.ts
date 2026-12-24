@@ -67,8 +67,8 @@ import type {
  *   — value `1` — was expected).
  *
  * Only add members here that are actually needed by an always-mounted
- * module. Lazy-loaded/join-path code (voiceActions.ts, VoiceBottomBarContent
- * and everything under it, VideoTiles, VoiceDebugPanel, etc.) should keep
+  * module. Lazy-loaded/join-path code (voiceActions.ts, the call bar
+  * and everything under it, the voice room, etc.) should keep
  * importing the real `RoomEvent`/`Track`/etc. values directly — there's no
  * bundle-splitting reason to route it through this indirection.
  */

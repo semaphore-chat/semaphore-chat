@@ -1,5 +1,5 @@
 /**
- * endLocalSession clears the new design's session state (review I5, joined with #807's teardown):
+ * endLocalSession clears the shell's session state (review I5, joined with #807's teardown):
  * one clearShellSessionState call, after the per-tab drafts and before the cache clear.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';

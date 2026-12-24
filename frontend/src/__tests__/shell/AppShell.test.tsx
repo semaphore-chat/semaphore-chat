@@ -36,7 +36,7 @@ vi.mock('../../hooks/useSocket', () => ({
 }));
 
 const counts = vi.hoisted(() => ({ recoveryMounts: 0, effectsMounts: 0, effectsUnmounts: 0 }));
-/** The new shell's chunk: `loaded` counts requests for it; `mode` says what the stub screen does. */
+/** The shell's chunk: `loaded` counts requests for it; `mode` says what the stub screen does. */
 const lounge = vi.hoisted(() => ({
   loaded: 0,
   /** How many of the next loads fail like a chunk that is gone (a deploy) or offline. */
@@ -47,7 +47,7 @@ const lounge = vi.hoisted(() => ({
   never: new Promise<never>(() => {}),
 }));
 
-// The new shell's chunk is reached only through loadLoungeRoot (shell/loungeRootChunk.ts),
+// The shell's chunk is reached only through loadLoungeRoot (shell/loungeRootChunk.ts),
 // so counting its calls proves the chunk is never even requested. The stub
 // suspends by throwing a promise that never settles.
 vi.mock('../../shell/loungeRootChunk', () => {

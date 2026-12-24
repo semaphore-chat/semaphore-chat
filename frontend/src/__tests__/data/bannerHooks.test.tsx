@@ -1,6 +1,6 @@
 /**
  * The banner hooks in src/data (connection, incomingCall, appUpdate, signInNotice): headless state the
- * old shell's chrome and the new shell's banner row both read.
+ * banner row reads.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';

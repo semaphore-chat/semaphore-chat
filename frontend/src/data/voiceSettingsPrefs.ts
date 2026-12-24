@@ -1,7 +1,7 @@
 /**
  * The user's voice and video preferences, for the settings section (C4 U1b). A headless facade over
- * `useVoiceSettings`, which the old Settings page and the call itself also read: the same `useState` and the same
- * `localStorage` entry, never a copy. Every value the old page's Voice & video panel edits is here, with a setter
+ * `useVoiceSettings`, which the call itself also reads: the same `useState` and the same
+ * `localStorage` entry, never a copy. Every voice and video value the settings edit is here, with a setter
  * typed for that value (`setEchoCancellation(boolean)` rather than `setAudioProcessing('echoCancellation', …)`).
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
@@ -10,7 +10,7 @@ import { useVoiceSettings, type VoiceInputMode, type VoiceSettings } from '../ho
 import type { MicQuality } from '../utils/voiceQuality';
 
 export interface VoiceSettingsPrefs {
-  /** The whole saved object, as the old page's hook returns it. */
+  /** The whole saved object, as the hook returns it. */
   settings: VoiceSettings;
   inputMode: VoiceInputMode;
   pushToTalkKey: string;

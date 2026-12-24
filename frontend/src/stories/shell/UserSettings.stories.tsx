@@ -1,5 +1,5 @@
 /**
- * The new shell's user settings (`/settings`, `/settings/:section`; shell/lounge/screens/UserSettingsScreen.tsx) in
+ * The user settings (`/settings`, `/settings/:section`; shell/lounge/screens/UserSettingsScreen.tsx) in
  * the real Lounge frame (#848 C4, U1a): Notifications, Appearance, Privacy and Sessions on the `settings` template,
  * each with its loading, error and edge states, in and out of a call.
  */

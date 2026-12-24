@@ -120,7 +120,7 @@ export const useVoiceConnection = () => {
 
       // One join at a time: claim the slot before leaving the current call,
       // so a double-click can't start a second join meanwhile. False says
-      // the slot was already held (Retry, a recovery, a classic join).
+      // the slot was already held (Retry, a recovery).
       const join = beginJoin({ kind: options.quiet ? 'rejoin' : 'user', channelId });
       if (!join) return false;
       try {
@@ -174,7 +174,7 @@ export const useVoiceConnection = () => {
 
       // One join at a time: claim the slot before leaving the current call,
       // so a double-click can't start a second join meanwhile. 'busy' says the
-      // slot was already held (Retry, a recovery, a classic join).
+      // slot was already held (Retry, a recovery).
       const join = beginJoin({ kind: options.quiet ? 'rejoin' : 'user', dmGroupId });
       if (!join) return 'busy';
       try {

@@ -1,5 +1,5 @@
 /**
- * The new shell's text channel chat, read side (PR 10c-1, shell/lounge/screens/chat): the chat fixture's real
+ * The text channel chat, read side (PR 10c-1, shell/lounge/screens/chat): the chat fixture's real
  * descriptor in the real frame, on the mock-ups' community (`fixtures/loungeCommunityHandlers.ts`) with a
  * conversation in #general. Only the hidden fixture reaches it in the app. At phone width a thread covers the chat;
  * at tablet width (compact) it is the right Sheet; at desktop width (wide) it is the right island beside the chat,

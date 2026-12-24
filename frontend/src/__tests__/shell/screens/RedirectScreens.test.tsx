@@ -1,5 +1,5 @@
 /**
- * The old addresses the new shell replaces (#848 C5): where each leads, and that it replaces its history entry, so
+ * The old addresses the shell replaces (#848 C5): where each leads, and that it replaces its history entry, so
  * Back returns to what came before it. Which shell answers them, per design setting, width and Electron, is
  * chooseShell.test.ts.
  */

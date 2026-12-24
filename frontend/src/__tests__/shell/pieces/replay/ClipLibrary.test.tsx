@@ -1,5 +1,5 @@
 /**
- * The new design's clip library (on `useClips`): your own clips and another person's public ones, their states, and
+ * The shell's clip library (on `useClips`): your own clips and another person's public ones, their states, and
  * visibility and delete. Nothing of a video is asked for before Play.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';

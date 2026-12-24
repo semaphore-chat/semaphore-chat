@@ -1,9 +1,9 @@
 /**
- * The desktop app's update, as a store both shells read. Headless.
+ * The desktop app's update, as a store. Headless.
  *
- * AutoUpdater (App, above both shells) holds the one subscription to the Electron updater and
- * feeds this store through `connectAppUpdates`; the old shell's snackbars and the new shell's
- * banner render from `useAppUpdate()`. Outside Electron nothing connects and the state stays `none`.
+ * AutoUpdater (App, above the shell) holds the one subscription to the Electron updater and
+ * feeds this store through `connectAppUpdates`; the banner row of the shell and of the sign-in screens
+ * renders from `useAppUpdate()`. Outside Electron nothing connects and the state stays `none`.
  *
  * The updater downloads as soon as it finds an update (electron-updater's auto-download), so an
  * update goes `none` → `downloading` → `ready`; `error` when a download fails. The flags behind
@@ -16,11 +16,11 @@ import { logger } from '../utils/logger';
 export type AppUpdateState = 'none' | 'downloading' | 'ready' | 'error';
 
 export interface AppUpdateSnapshot {
-  /** One word for the new shell's banner: `ready`, else `error`, else `downloading`, else `none`. */
+  /** One word for the banner: `ready`, else `error`, else `downloading`, else `none`. */
   state: AppUpdateState;
-  /** Downloading now (the old shell's progress snackbar). */
+  /** Downloading now. */
   downloading: boolean;
-  /** Downloaded and ready to install (the old shell's restart snackbar). */
+  /** Downloaded and ready to install. */
   ready: boolean;
   /** The version being downloaded or ready, when the updater said. */
   version: string | null;

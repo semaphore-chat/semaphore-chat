@@ -1,8 +1,8 @@
 /**
- * Settings > Privacy, shared by both shells: whether pictures from other sites load on their own (link-preview
+ * Settings > Privacy: whether pictures from other sites load on their own (link-preview
  * pictures and site icons, GIF links drawn as the GIF, webhook avatars). Stored with the appearance settings
- * (`loadRemoteContent`), the query both shells already load at start, with its cache key. The switch moves at once
- * and goes back if the save fails. Lifted from the old Settings page.
+ * (`loadRemoteContent`), the query the app already loads at start, with its cache key. The switch moves at once
+ * and goes back if the save fails.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */

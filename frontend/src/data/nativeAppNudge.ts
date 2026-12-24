@@ -1,7 +1,7 @@
 /**
- * The web app's offer of the native app, shared by both shells. Headless.
+ * The web app's offer of the native app. Headless.
  *
- * Both places that show it are inside the signed-in app (ClassicShell and the new shell's banner row), so it is
+ * It shows in the signed-in shell's banner row only, so it is
  * never offered before sign-in. Never in Electron. "Not now" hides it for 30 days. Stacking with other banners is
  * each shell's own rule.
  *

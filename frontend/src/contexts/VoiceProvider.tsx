@@ -113,7 +113,6 @@ function voiceReducer(state: VoiceState, action: VoiceAction): VoiceState {
         createdAt: null,
       };
     case VoiceActionType.SetDisconnected:
-      // showVideoTiles and pipCollapsed survive a hang-up.
       return {
         ...initialState,
         lastEnded: action.payload

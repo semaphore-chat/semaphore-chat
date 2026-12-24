@@ -39,7 +39,7 @@ export interface RoomSoundboardViewProps {
   stop?(): void;
 }
 
-/** At least the classic soundboard's 320 px (20rem) in a Popover; in a Sheet it fills the Sheet's width. */
+/** At least 320 px (20rem) in a Popover; in a Sheet it fills the Sheet's width. */
 const PANEL_WIDTH = { minWidth: '20rem', maxWidth: '100%' } as const;
 
 const SKELETON = (

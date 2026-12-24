@@ -1,5 +1,5 @@
 /**
- * The new shell's profile Sheet (#848 C4, U2): `LoungeProfileProvider` answers `UserProfileContext`, so every opener
+ * The shell's profile Sheet (#848 C4, U2): `LoungeProfileProvider` answers `UserProfileContext`, so every opener
  * in the Lounge (members rows, message authors, the voice tile menu, the account menu) opens the kit Sheet instead of
  * the old dialog.
  */

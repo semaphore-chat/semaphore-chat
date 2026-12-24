@@ -207,7 +207,7 @@ export const FromDock = () => <SheetStory startClosed />;
 export const SignOutQuestion = () => <SheetStory communities={sampleCommunities(3, MOCKUP_STATES)} askSignOut />;
 
 /**
- * On a phone, the foot's Notifications row with its unread count (the classic phone's Notifications tab, which a
+ * On a phone, the foot's Notifications row with its unread count (a
  * Lounge home has no bottom nav for). Tablet and desktop show no foot rows.
  */
 export const PhoneFootNotifications = () => <SheetStory communities={sampleCommunities(3, MOCKUP_STATES)} notificationCount={7} />;

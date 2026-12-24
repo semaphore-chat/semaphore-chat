@@ -1,12 +1,20 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import { renderWithProviders, createFakeElectronAPI } from '../test-utils';
+import { NoticeProbe } from '../test-utils/NoticeProbe';
 import { SecureStorageWarning } from '../../components/Electron/SecureStorageWarning';
 
 const WARNING_TEXT =
   'Secure credential storage is unavailable on this system; your session token will be stored unencrypted.';
 const SHOWN_KEY = 'semaphore:secureStorageWarningShown';
 const PENDING_KEY = 'semaphore:secureStorageWarningPending';
+
+const warning = (
+  <>
+    <SecureStorageWarning />
+    <NoticeProbe />
+  </>
+);
 
 describe('SecureStorageWarning', () => {
   const electronAPI = createFakeElectronAPI();
@@ -22,7 +30,7 @@ describe('SecureStorageWarning', () => {
   it('does nothing outside Electron (no Electron bridge)', async () => {
     localStorage.setItem(PENDING_KEY, 'true');
 
-    renderWithProviders(<SecureStorageWarning />, { electronAPI: null });
+    renderWithProviders(warning, { electronAPI: null });
 
     // Give effects a tick to run, then assert no notification appeared and
     // the pending marker is untouched (never consumed outside Electron).
@@ -34,7 +42,7 @@ describe('SecureStorageWarning', () => {
   it('shows the warning on mount when a pending marker is present and not dismissed', async () => {
     localStorage.setItem(PENDING_KEY, 'true');
 
-    renderWithProviders(<SecureStorageWarning />, { electronAPI });
+    renderWithProviders(warning, { electronAPI });
 
     await waitFor(() => {
       expect(screen.getByText(WARNING_TEXT)).toBeInTheDocument();
@@ -48,7 +56,7 @@ describe('SecureStorageWarning', () => {
 
   it('shows nothing on mount when no pending marker exists', async () => {
 
-    renderWithProviders(<SecureStorageWarning />, { electronAPI });
+    renderWithProviders(warning, { electronAPI });
 
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByText(WARNING_TEXT)).not.toBeInTheDocument();
@@ -59,7 +67,7 @@ describe('SecureStorageWarning', () => {
     localStorage.setItem(SHOWN_KEY, 'true');
     localStorage.setItem(PENDING_KEY, 'true');
 
-    renderWithProviders(<SecureStorageWarning />, { electronAPI });
+    renderWithProviders(warning, { electronAPI });
 
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByText(WARNING_TEXT)).not.toBeInTheDocument();
@@ -72,7 +80,7 @@ describe('SecureStorageWarning', () => {
     // AuthGate's cold-launch silent refresh) on a prior "page load".
     localStorage.setItem(PENDING_KEY, 'true');
 
-    const first = renderWithProviders(<SecureStorageWarning />, { electronAPI });
+    const first = renderWithProviders(warning, { electronAPI });
     await waitFor(() => {
       expect(screen.getByText(WARNING_TEXT)).toBeInTheDocument();
     });
@@ -80,7 +88,7 @@ describe('SecureStorageWarning', () => {
 
     // "Reload": fresh mount, localStorage persists (SHOWN_KEY now set) —
     // should NOT show again.
-    const second = renderWithProviders(<SecureStorageWarning />, { electronAPI });
+    const second = renderWithProviders(warning, { electronAPI });
     await new Promise((r) => setTimeout(r, 0));
     expect(second.queryByText(WARNING_TEXT)).not.toBeInTheDocument();
   });

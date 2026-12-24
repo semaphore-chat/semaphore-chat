@@ -6,8 +6,8 @@
  * `RoomControlsView` is the arrangement (a fake model drives it in the stories); `RoomControls` reads the call:
  * the same model the call bar renders (`useCallBarModel`), the camera and share toggles of the voice connection, and
  * what you may publish here. The camera shows only when `canVideo`; sharing only when `canShare` and the browser can
- * share a screen (`getDisplayMedia`) — not in the desktop app on X11/macOS/Windows, whose picker is classic. The
- * soundboard shows for any community channel call (`soundboardAvailable`), as classic's does. While the room
+ * share a screen (`getDisplayMedia`) — not in the desktop app on X11/macOS/Windows, which has no source picker here. The
+ * soundboard shows for any community channel call (`soundboardAvailable`). While the room
  * reconnects, camera and Share are unavailable and say why; a press still goes to the voice layer, whose notice does.
  *
  * On a phone the row is five 48 px controls — mic, Deafen, camera, More, Leave — and More is a Sheet of the actions
@@ -280,7 +280,7 @@ export function RoomControls({
   const { canVideo, canShare } = useVoicePublishPermissions();
   const { toggleVideo, toggleScreenShare } = actions;
   const micRef = useRef<HTMLButtonElement>(null);
-  // As classic: offered while the replay recorder runs for your share. The dialog stays once opened, so it can close.
+  // Offered while the replay recorder runs for your share. The dialog stays once opened, so it can close.
   const canCapture = useReplayBufferActive();
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureMounted, setCaptureMounted] = useState(false);
@@ -300,9 +300,9 @@ export function RoomControls({
   useEffect(() => {
     if (ready && document.activeElement === document.body) micRef.current?.focus();
   }, [ready]);
-  // The desktop app's source picker is a classic component the Lounge must not import, and toggleScreenShare
+  // The desktop app needs a source picker, which the shell does not have, and toggleScreenShare
   // bypasses it (it goes straight to the browser's picker). So there is no Share in the desktop app on
-  // X11/macOS/Windows; it comes with the desktop app's move to the new design. On Wayland the picker is the
+  // X11/macOS/Windows. On Wayland the picker is the
   // OS portal, which toggleScreenShare triggers.
   const desktopPicker = hasElectronFeature('getDesktopSources') && !isWayland();
   const share: RoomToggle | undefined =

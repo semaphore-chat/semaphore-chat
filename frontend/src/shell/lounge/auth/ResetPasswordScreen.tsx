@@ -1,6 +1,6 @@
 /**
  * Choosing a new password in the Lounge. The token comes from the reset link's
- * hash route (`/#/reset-password?token=…`), exactly as the classic page reads
+ * hash route (`/#/reset-password?token=…`)
  * it. A shape that cannot be a token sends nothing to the server; a token the
  * server refuses gets its one message, with a way to ask for a new link, while
  * a password it refuses by its rules says which and keeps the form.

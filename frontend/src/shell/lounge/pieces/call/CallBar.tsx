@@ -1,19 +1,19 @@
 /**
  * The call bar (design §3.5, guide "Three islands" › The call bar): the strip that shows the call you are in,
- * in the frame's call slot. It renders the one call model both shells read (`data/callBar`), and every
- * control calls that model's action: the same function the classic voice bar calls for the same action.
+ * in the frame's call slot. It renders the call model (`data/callBar`), and every
+ * control calls that model's action.
  *
  * - Every width: the room and its state line, which together are the Open call view control; the mic (tap to
  *   mute; under push-to-talk the key's hint, and on a touch layout a hold-to-talk control), Deafen and Leave.
  *   Nobody is ever deafened without a control on screen to undeafen.
  * - A mic that can do nothing (blocked, muted by a moderator, the push-to-talk key) stays focusable and named,
  *   reads as unavailable, and says why when pressed. The reason is also the state line, in full.
- * - Joining: the room and "Joining…" only, as the classic app offers nothing to press while a join runs.
+ * - Joining: the room and "Joining…" only, as there is nothing to press while a join runs.
  * - Reconnecting: a row with the attempt and Cancel above the rest, and no "connected" line.
  *
  * Not offered here (camera, starting a share, soundboard, replay, device settings, the debug panel): the camera
- * and starting a share are in classic's call view ("Open call view"); the soundboard is on the stage's own controls
- * row; replay, device settings and the debug panel are in classic settings.
+ * and starting a share are in the call view ("Open call view"); the soundboard is on the stage's own controls
+ * row; replay, device settings and the debug panel are in the call view and Settings.
  */
 import type { JSX } from 'react';
 import { Button, Card, IconButton, ListRow, Spinner, Stack, Text } from '../../../../kit';

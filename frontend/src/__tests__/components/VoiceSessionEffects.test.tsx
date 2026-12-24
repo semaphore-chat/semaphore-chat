@@ -2,7 +2,7 @@
  * The call's behaviour runs from VoiceSessionLayer while a call is active,
  * with no voice bar on screen: push-to-talk, keep-alive, wake lock, Media
  * Session, the presence heartbeat, deafen, server mute and per-user volume.
- * Before, these lived in VoiceBottomBarContent and stopped with the bar.
+  * They must run whatever is on screen.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';

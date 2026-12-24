@@ -1,5 +1,5 @@
 /**
- * A person's public profile for the new shell's profile Sheet and the 1:1 conversation's right island (#848 C4, U2):
+ * A person's public profile for the profile Sheet and the 1:1 conversation's right island (#848 C4, U2):
  * the profile itself, your friendship with them, and opening a conversation with them.
  *
  * Only public fields leave this module. The server already leaves private ones out of `UserEntity` (the Sensitive

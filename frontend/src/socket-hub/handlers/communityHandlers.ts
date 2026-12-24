@@ -28,7 +28,6 @@ export const handleMemberLeftCommunity: SocketEventHandler<typeof ServerEvents.M
     queryKey: [{ _id: 'channelsControllerFindAllForCommunity', path: { communityId: payload.communityId } }],
   });
   if (call?.activeChannelCommunityId === payload.communityId) call.leaveCall();
-  // Home (either shell) must not lead back to it.
   if (readLastCommunity() === payload.communityId) forgetLastCommunity();
 };
 

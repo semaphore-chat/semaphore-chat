@@ -1,6 +1,6 @@
 /**
  * Instance admin > Settings (#848 C4): the instance's name, description, registration mode and storage limits, as the
- * classic settings page edits them. Reading is `READ_INSTANCE_SETTINGS`, saving `UPDATE_INSTANCE_SETTINGS`
+ * settings page edits them. Reading is `READ_INSTANCE_SETTINGS`, saving `UPDATE_INSTANCE_SETTINGS`
  * (`instance.controller.ts`).
  *
  * Headless: no UI imports.

@@ -1,12 +1,12 @@
 /**
- * First-run onboarding in the Lounge: the classic wizard's five steps on the kit's
+ * First-run onboarding in the Lounge: the wizard's five steps on the kit's
  * SingleColumn (wide), behind the design preview like the other auth screens. The
  * status, setup token, fields' rules and the setup request are headless (data/onboarding);
  * this screen owns only the step and the draft.
  *
  * Page states follow OnboardingPage: a spinner while the status loads, a danger Alert
  * with Retry when it fails, a redirect to sign-in when the instance no longer needs setup,
- * and the classic message when the server neither requires nor sends a setup token.
+ * and a message when the server neither requires nor sends a setup token.
  */
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';

@@ -87,7 +87,7 @@ describe('the pending join', () => {
   });
 
   it("is busy, not joined, when another join path already holds the single slot", async () => {
-    // handleJoinVoiceChannel reports false when it could not claim the slot (Retry, a recovery, a classic join).
+    // handleJoinVoiceChannel reports false when it could not claim the slot (Retry, a recovery).
     m.joinVoiceChannel.mockResolvedValue(false);
     const { result } = renderHook(() => useJoinVoiceRoom());
     await expect(result.current(channel)).resolves.toBe('busy');

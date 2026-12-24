@@ -1,5 +1,5 @@
 /**
- * The new design's replay features: the capture dialog (in a call) with each destination and state, its custom trim,
+ * The replay features: the capture dialog (in a call) with each destination and state, its custom trim,
  * and the clip library (your own, and another person's public clips, which is read only).
  */
 import { useState, type JSX } from 'react';

@@ -1,5 +1,5 @@
 /**
- * Threads in the new shell's chat (PR 10d-B), on a faked conversation and thread: the replies button and "Reply in
+ * Threads in the shell's chat (PR 10d-B), on a faked conversation and thread: the replies button and "Reply in
  * thread" open the thread on the chat's own path (`?thread=`), the heading takes focus, Back closes it (a step back
  * when it was opened here, a replace on a cold link, `?highlight=` kept) and focus returns to the opener; Follow; the
  * channel underneath is covered (marks nothing read); a gone parent; the thread's own sheet (no Reply, no thread).

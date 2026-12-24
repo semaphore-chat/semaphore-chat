@@ -1,11 +1,11 @@
 /**
- * A conversation (C4 I2b), `/direct-messages/:dmGroupId`: the chat on the three islands, at every width (web only:
- * the desktop app keeps every real route on the old shell). The inbox is beside it, the conversation's row current;
+ * A conversation (C4 I2b), `/direct-messages/:dmGroupId`: the chat on the three islands, at every width.
+ * The inbox is beside it, the conversation's row current;
  * on a phone the chat is the pane and Back returns to the inbox.
  *
  * The centre is the channel chat's own pieces on a DM target (`useConversation`, `ChatComposer`, the rows and their
  * actions): the message list, the composer, the typing line, read marks and attachments. What a DM does not have is
- * left out: no pins (the server refuses them) and no threads (the old DM page opens none), so there are no pinned
+ * left out: no pins (the server refuses them) and no threads, so there are no pinned
  * and no thread panels, and the header has no More menu. The header shows the other person (a 1:1) or the group's
  * compact name; the right island is the other person's profile or the group's members (`DmMembersIsland`).
  *

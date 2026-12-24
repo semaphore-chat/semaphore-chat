@@ -24,7 +24,7 @@ export interface UseReadMarksOptions {
 
   /**
    * Hold the unread divider where it was when the conversation opened (as the desktop app does): read marks then
-   * move on without it, until `clearMarker` or a switch. Off (the classic shell), it follows the read receipts.
+   * move on without it, until `clearMarker` or a switch. Off, it follows the read receipts.
    */
   keepMarker?: boolean;
 }
@@ -56,7 +56,7 @@ function isUnconfirmed(message: Message): boolean {
 }
 
 /**
- * The read-marking glue of a message list, shared by both shells: the visible
+ * The read-marking glue of a message list: the visible
  * range → newest confirmed id → markAsRead (useMessageVisibility), optimistic
  * rows confirmed while in view, the unread divider's index, and the detached
  * window's follow-through back to the live edge (#404).

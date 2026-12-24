@@ -1,5 +1,5 @@
 /**
- * The new shell's chunk and the shared data layer stay headless
+ * The shell's chunk and the shared data layer stay headless
  * (design report §2, enforcement 2).
  *
  * The ESLint block for `src/data/**`, `src/features/chat/**` and `src/shell/lounge/**` (eslint.config.js)
@@ -9,7 +9,7 @@
  * all-`type` specifier lists skipped, dynamic `import()` not followed: a lazy
  * chunk is its own boundary) from those three trees and fails on any path into:
  *
- * - `src/components/` or `src/pages/` (the classic UI),
+ * - `src/components/` or `src/pages/` (app UI outside the kit),
  * - `@mui/icons-material` (the kit uses Lucide),
  * - `src/contexts/NotificationContext` (its module renders an MUI Snackbar),
  * - `@mui/*` or `@emotion/*` imported by any module that is not in `src/kit/` (MUI is the kit's own),
@@ -17,7 +17,7 @@
  *   (the lazy call-surface chunk),
  * - the raw socket (`src/utils/SocketContext`, `SocketProvider`, `socketSingleton`, and `src/hooks/useSocket`)
  *   from anywhere but the named emitters in `SOCKET_EMITTERS`: the hooks that own one kind of socket traffic each.
- *   The new shell reads server state from the query cache (kept live by socket-hub) or `useServerEvent`; what it
+ *   The shell reads server state from the query cache (kept live by socket-hub) or `useServerEvent`; what it
  *   sends goes through one of these hooks. A new kind of socket use from these trees is a new, reviewed entry.
  */
 import { describe, expect, it } from 'vitest';
@@ -195,7 +195,7 @@ export function forbiddenPaths(prefix: string, sources: ReadonlyMap<string, stri
     const file = queue.shift()!;
     for (const { specifier, typeOnly, dynamic } of importsOf(sources.get(file)!)) {
       if (!specifier.startsWith('.')) {
-        // A lazy livekit chunk is fine anywhere; a lazy classic UI module is not.
+        // A lazy livekit chunk is fine anywhere; a lazy app UI module is not.
         const reason = dynamic && specifier.startsWith('livekit-client') ? null : violation(specifier, file, typeOnly);
         if (reason) found.push(`${[...chain(file), specifier].join(' -> ')} (${reason})`);
         continue;

@@ -1,7 +1,6 @@
 /**
- * The community the user last opened, for the classic phone and tablet Home tab
- * (`MobileNavigationContext`). Both shells write it: the classic layouts when they show a community route, and
- * the new shell's community home (`CommunityLeft`), so Home returns to the community last opened in either.
+  * The community the user last opened: the community home (`CommunityLeft`) writes it, and leaving a
+  * community or signing out forgets it.
  *
  * Headless: storage only, no UI. A storage failure (private mode, blocked site data) reads as "none" and a write
  * that fails is ignored.

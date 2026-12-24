@@ -1,6 +1,6 @@
 /**
- * A community's settings as the new shell edits them (#848 C4, U3a): who may open which section, the community's
- * details, and saving, creating and deleting a community. The permission checks are the classic screens' own
+ * A community's settings as the shell edits them (#848 C4, U3a): who may open which section, the community's
+ * details, and saving, creating and deleting a community. The permission checks are these
  * (`useUserPermissions`: the instance OWNER passes every check; otherwise the actions of the user's roles in the
  * community, or on the instance for the instance-wide invite actions), read once for every section.
  *
@@ -31,7 +31,7 @@ import { moderationAdminRights, type ModerationRights } from './communityModerat
 import { memberAdminRights, roleAdminRights, type MemberAdminRights, type RoleAdminRights } from './communityPeople';
 import { soundboardAdminRights, type SoundboardRights } from './communitySoundboard';
 
-/** Every section of a community's settings, converted to the new shell or not yet. */
+/** Every section of a community's settings. */
 export type CommunitySectionId =
   | 'overview'
   | 'channels'
@@ -76,13 +76,13 @@ const holds = (held: HeldActions, action: string) => held === 'all' || held.has(
 const holdsAny = (held: HeldActions, actions: readonly string[]) => actions.some((action) => holds(held, action));
 
 /**
- * Pure: who may open which section, by the gates the classic page and the server use. A section a user can only read
+ * Pure: who may open which section, by the gates the server uses. A section a user can only read
  * (every member reads the member list, the soundboard and the mention groups) is not theirs to manage: as in Discord,
  * it shows only to someone who can change something in it.
  */
 export function communitySettingsAccess(community: HeldActions, instance: HeldActions): Omit<CommunitySettingsAccess, 'ready'> {
   const A = RBAC_ACTIONS;
-  // Classic: the Channels and Private Channels tabs open with CREATE_CHANNEL.
+  // The Channels and Private Channels sections open with CREATE_CHANNEL.
   const channels = holds(community, A.CREATE_CHANNEL);
   return {
     sections: {
@@ -102,7 +102,7 @@ export function communitySettingsAccess(community: HeldActions, instance: HeldAc
       // The server lists a community's invites to whoever may invite to it (#685): the community's CREATE_INVITE
       // (the instance OWNER passes 'all'), not the instance-wide CREATE_INSTANCE_INVITE.
       invites: holds(community, A.CREATE_INVITE),
-      // Classic: the moderation tab opens with the ban list or the power to time out (#688).
+      // The moderation section opens with the ban list or the power to time out (#688).
       moderation: holdsAny(community, [A.VIEW_BAN_LIST, A.TIMEOUT_USER]),
     },
     deleteCommunity: holds(community, A.DELETE_COMMUNITY),
@@ -174,7 +174,7 @@ export function useCommunityDetails(communityId: string): {
   return { details, status, refetch: retry, query: query as UseQueryResult<CommunityResponseDto> };
 }
 
-/** The limits the server's DTO sets (`CreateCommunityDto`), and the classic form's two-character minimum. */
+/** The limits the server's DTO sets (`CreateCommunityDto`), and a two-character minimum. */
 export const COMMUNITY_NAME_MIN = 2;
 export const COMMUNITY_NAME_MAX = 100;
 export const COMMUNITY_DESCRIPTION_MAX = 500;
@@ -235,7 +235,7 @@ export class CommunitySaveError extends Error {
 }
 
 /**
- * Saves a draft: new pictures are uploaded first (as the classic page does), then one PATCH with the fields that
+ * Saves a draft: new pictures are uploaded first, then one PATCH with the fields that
  * changed. A removed picture is `null`, which the server's DTO takes (`@IsOptional`).
  */
 export function useSaveCommunity(communityId: string): { save(draft: CommunityDraft, saved: CommunityDetails): Promise<void>; saving: boolean } {
@@ -295,7 +295,7 @@ export function useCreateCommunityPermission(): { allowed: boolean; ready: boole
   return { allowed: hasPermissions, ready: hasPermissions || !isLoading };
 }
 
-/** Creates a community (name and description, as the classic page) and returns its id. */
+/** Creates a community (name and description) and returns its id. */
 export function useCreateCommunity(): { create(input: { name: string; description: string }): Promise<string>; creating: boolean } {
   const queryClient = useQueryClient();
   const mutation = useMutation({

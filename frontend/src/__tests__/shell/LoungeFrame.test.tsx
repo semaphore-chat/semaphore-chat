@@ -184,7 +184,7 @@ function Switch({ routes }: { routes: LoungeRoute[] }) {
   return choice ? <LoungeRoot choice={choice} /> : <div data-testid="classic-shell" />;
 }
 
-/** The old shell's theme asking for its theme-color, as ThemeContext does. */
+/** The app theme asking for its theme-color, as ThemeContext does. */
 function ClassicThemeColor({ color }: { color: string }) {
   useThemeColorMeta(color);
   return null;
@@ -248,7 +248,7 @@ function themeColor(): string | null {
 const consoleError = vi.spyOn(console, 'error');
 
 /**
- * A fixed viewport `width` for the kit's queries and the old shell's (MUI's `max-width`, which the frame's banner row
+ * A fixed viewport `width` for the kit's queries and MUI's `max-width`:
  * still renders): every media query this tree asks, answered for that width.
  */
 const originalMatchMedia = window.matchMedia;
@@ -488,7 +488,7 @@ describe('theme-color', () => {
     await screen.findByRole('heading', { name: 'New design preview' });
     expect(themeColor()).toBe(ground);
 
-    // The old theme changes colour (an appearance change) while the new shell is on screen.
+    // The old theme changes colour (an appearance change) while the shell is on screen.
     view.setThemeColor('#202020');
     expect(themeColor()).toBe(ground);
 
@@ -556,35 +556,7 @@ describe('the global chrome while the new shell is shown', () => {
   });
 });
 
-describe('a notice across a shell flip (I1)', () => {
-  it('a notice showing in the old snackbar moves to a kit toast when the Lounge appears, shown once', async () => {
-    renderFrame('/debug/notifications');
-    act(() => handles.show!('Profile saved', 'success'));
-    expect((await screen.findByText('Profile saved')).closest('[class*="MuiSnackbar"]')).not.toBeNull();
-
-    await go('/__lounge');
-    await screen.findByRole('heading', { name: 'New design preview' });
-    const toast = await screen.findByText('Profile saved', { selector: '[data-kit-toast-region] *' });
-    expect(toast).toBeInTheDocument();
-    expect(document.querySelector('[class*="MuiSnackbar"]')).toBeNull();
-    expect(screen.getAllByText('Profile saved').filter((el) => el.closest('[data-kit-live-slot]') === null)).toHaveLength(1);
-  });
-
-  it('a kit toast showing when the user leaves the Lounge moves to the old snackbar, not read out again', async () => {
-    renderFrame('/__lounge');
-    await screen.findByRole('heading', { name: 'New design preview' });
-    act(() => handles.show!("Couldn't save your profile", 'error'));
-    await screen.findByText("Couldn't save your profile", { selector: '[data-kit-toast-region] *' });
-
-    await go('/debug/notifications');
-    const old = await screen.findByText("Couldn't save your profile");
-    const snackbarAlert = old.closest('[class*="MuiAlert-root"]');
-    expect(snackbarAlert).not.toBeNull();
-    // Already announced by the toast: shown, not spoken again.
-    expect(snackbarAlert).toHaveAttribute('aria-live', 'off');
-    expect(snackbarAlert).toHaveAttribute('role', 'status');
-  });
-
+describe('a notice raised at sign-in (I1)', () => {
   it('the secure-storage warning raised at sign-in shows on a Lounge start route', async () => {
     localStorage.setItem('semaphore:secureStorageWarningPending', 'true');
     renderFrame('/__lounge', { extra: <SecureStorageWarning />, electron: createFakeElectronAPI() });

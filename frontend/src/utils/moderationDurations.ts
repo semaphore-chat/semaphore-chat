@@ -1,5 +1,5 @@
 /**
- * The lengths a ban or a timeout offers, and their default, shared by the classic dialogs and the new design's (the
+ * The lengths a ban or a timeout offers, and their default (the
  * native client's `BAN_PRESETS_SECONDS` / `TIMEOUT_PRESETS_SECONDS`).
  */
 export interface DurationOption {

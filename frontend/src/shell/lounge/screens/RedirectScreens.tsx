@@ -1,5 +1,5 @@
 /**
- * Old addresses with no screen of their own in the new shell (#848 C5): each replaces itself in the history with the
+ * Old addresses with no screen of their own (#848 C5): each replaces itself in the history with the
  * screen that took its place, so Back never returns to it.
  *
  * - `/` is the inbox;
@@ -19,7 +19,7 @@ function Redirect({ to }: { to: string }): null {
   return null;
 }
 
-/** Pure: where the classic community page's `?tab=` leads. Its "settings" tab is the Overview section. */
+/** Pure: where the old community page's `?tab=` leads. Its "settings" tab is the Overview section. */
 export function communityEditTarget(communityId: string, tab: string | null): string {
   const named = tab === 'settings' ? 'overview' : tab;
   const section = COMMUNITY_SECTIONS.find((candidate) => candidate.id === named);

@@ -184,7 +184,7 @@ function liveParticipant(v: ShowcaseVoicer): LiveParticipant {
     isSpeaking: !!v.speaking,
     audioTrackPublications: audio,
     videoTrackPublications: new Map(),
-    // The new design reads each person's muted mark from here.
+    // Each person's muted mark is read from here.
     trackPublications: audio,
     getTrackPublication: (source: string) => (source === 'microphone' && v.micOn !== false ? mic : undefined),
     getTrackPublications: () => [],
@@ -453,7 +453,7 @@ function publicSettingsHandler(scenario: Scenario): HttpHandler {
 }
 
 /**
- * What the new design also asks for: the roles shown as their own group in the member list, no per-channel
+ * What the shell also asks for: the roles shown as their own group in the member list, no per-channel
  * notification overrides, nobody blocked, friends as listed.
  */
 function loungeHandlers(scenario: Scenario): HttpHandler[] {
@@ -630,7 +630,7 @@ function ShowcaseControls({
 }
 
 /**
- * The app runs on a hash router and the new design's rows are `#/...` links; the sandbox's router keeps its
+ * The app runs on a hash router and its rows are `#/...` links; the sandbox's router keeps its
  * location in memory. This passes a followed link on, so a recording can open a conversation from the list.
  */
 function HashLinks(): null {

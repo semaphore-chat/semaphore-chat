@@ -1,5 +1,5 @@
 /**
- * The new shell chat's rich rows (PR 10d-A), on a faked conversation: link preview cards, a lone GIF link drawn as
+ * The shell chat's rich rows (PR 10d-A), on a faked conversation: link preview cards, a lone GIF link drawn as
  * the GIF (and its fallback), the picture viewer, video and audio that play in place only after Play, who reacted
  * (from a chip and from the actions), and a failed send that names the reader's time-out.
  */

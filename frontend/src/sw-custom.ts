@@ -50,7 +50,7 @@ registerRoute(
 // "Update available → Reload" toast) so updates only apply on user consent.
 clientsClaim();
 
-// Apply a pending update only when the app asks (UpdateToast → updateSW(true)).
+// Apply a pending update only when the app asks (the update banner → updateSW(true)).
 self.addEventListener('message', (event: ExtendableMessageEvent) => {
   if ((event.data as { type?: string } | null)?.type === 'SKIP_WAITING') {
     event.waitUntil(self.skipWaiting());

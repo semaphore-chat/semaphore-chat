@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import LoungeAuthRoot from '../../shell/lounge/auth/LoungeAuthRoot';
+import { ThemeProvider } from '../../contexts/ThemeContext';
 import { connectAppUpdates } from '../../data/appUpdate';
 import { forgetAllAnnouncements } from '../../shell/bannerMemory';
 import { setUpdateAvailable, setUpdateDeferred, startServiceWorker, _resetSwUpdateForTests } from '../../utils/swUpdate';
@@ -27,7 +28,12 @@ vi.mock('../../hooks/useInstallPrompt', () => ({
 }));
 
 const banner = () => document.querySelector('[data-slot="banner"]');
-const render = () => renderWithProviders(<LoungeAuthRoot screen="forgotPassword" />);
+const render = () =>
+  renderWithProviders(
+    <ThemeProvider>
+      <LoungeAuthRoot screen="forgotPassword" />
+    </ThemeProvider>,
+  );
 
 function setOnline(online: boolean): void {
   Object.defineProperty(navigator, 'onLine', { value: online, configurable: true });

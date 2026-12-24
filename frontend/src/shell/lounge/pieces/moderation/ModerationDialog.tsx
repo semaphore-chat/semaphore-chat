@@ -1,6 +1,6 @@
 /**
  * Ban, kick, time out and remove a timeout, each asked first: the native client's dialogs (`moderation/dialogs.rs`),
- * which are classic's. Each has an optional reason (soft cap 512 characters, as native); a ban is permanent or for a
+ * as they are. Each has an optional reason (soft cap 512 characters, as native); a ban is permanent or for a
  * length, a timeout for a length. A refusal is shown in the server's words and the dialog stays.
  *
  * `ModerationDialogView` is the arrangement (stories and tests); the default export sends it.

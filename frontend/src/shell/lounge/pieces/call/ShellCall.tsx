@@ -4,8 +4,8 @@
  * The kit's `CallStack` arranges them: the surface is bounded and scrolls, collapses to one line while the
  * on-screen keyboard is up, and the bar under it always keeps its whole row.
  *
- * Everything comes from the data layer both shells read: `useCallBarModel` (the classic voice bar renders
- * from it too), `useVoiceNotice` (the classic `VoiceNotice`) and `useCallVideo` (the classic watch state and
+ * Everything comes from the data layer: `useCallBarModel`,
+ * `useVoiceNotice` and `useCallVideo` (the watch state and
  * watch functions). Nothing here changes the call by itself: no effect, timer or subscription of its own beyond
  * reading the room's events while mounted and preloading the room's chunk while the slot shows a call.
  */

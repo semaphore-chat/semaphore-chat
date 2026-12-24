@@ -1,6 +1,6 @@
 /**
- * The install offer's dismissal is one piece of state per browser (review I2): the old shell's snackbar
- * and the new shell's banner each call useInstallPrompt; dismissing in one holds in the other at once,
+ * The install offer's dismissal is one piece of state per browser (review I2): the banner
+ * and the settings each call useInstallPrompt; dismissing in one holds in the other at once,
  * and a stored dismissal is known on the first render (no flash of the banner on entry).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';

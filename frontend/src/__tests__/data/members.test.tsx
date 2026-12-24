@@ -46,7 +46,7 @@ function membership(n: number, roles: unknown[] = [memberRole], extra: Record<st
   };
 }
 
-/** `total` members in pages of 100 (the classic page size), with continuation tokens. */
+/** `total` members in pages of 100, with continuation tokens. */
 function memberPages(total: number, rolesFor: (n: number) => unknown[] = () => [memberRole]) {
   const all = Array.from({ length: total }, (_, i) => membership(i + 1, rolesFor(i + 1)));
   return http.get(`${BASE}/api/membership/community/c-1`, ({ request }) => {
