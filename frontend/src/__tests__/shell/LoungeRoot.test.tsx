@@ -28,7 +28,7 @@ vi.mock('../../kit/theme/KitProvider', async (importOriginal) => {
 });
 
 vi.mock('../../hooks/useAppearance', () => ({
-  useAppearance: () => ({ baseColor: '#0d9488', mode: 'light', intensity: 'vibrant', newDesign: true }),
+  useAppearance: () => ({ baseColor: '#0d9488', mode: 'light', intensity: 'vibrant' }),
 }));
 
 const user = vi.hoisted(() => ({

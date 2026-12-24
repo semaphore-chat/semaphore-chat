@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Box, Typography, Button, CircularProgress } from '@mui/material';
 import { Error as ErrorIcon } from '@mui/icons-material';
+import { CALL_RELOAD_WARNING } from '../utils/callReloadWarning';
 
 interface AppErrorFallbackProps {
   error?: Error;
@@ -75,12 +76,17 @@ interface LoadFailedScreenProps {
  */
 export const LoadFailedScreen: React.FC<LoadFailedScreenProps> = ({ load, onLoaded, inCall = false }) => {
   const [retry, setRetry] = useState<'idle' | 'trying' | 'failed'>('idle');
+  // Read when the load fails, not when Retry was pressed: a call can start in between.
+  const inCallRef = useRef(inCall);
+  useLayoutEffect(() => {
+    inCallRef.current = inCall;
+  }, [inCall]);
   const tryAgain = async () => {
     setRetry('trying');
     try {
       await load();
     } catch {
-      if (!inCall && navigator.onLine) window.location.reload();
+      if (!inCallRef.current && navigator.onLine) window.location.reload();
       else setRetry('failed');
       return;
     }
@@ -109,7 +115,7 @@ export const LoadFailedScreen: React.FC<LoadFailedScreenProps> = ({ load, onLoad
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3, maxWidth: 480 }}>
         {retry === 'failed' ? 'It still could not load. ' : ''}
         Check your connection, then try again.
-        {inCall ? ' Your call is still connected. Reload ends it.' : ''}
+        {inCall ? ` ${CALL_RELOAD_WARNING}` : ''}
       </Typography>
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'center' }}>
         <Button variant="contained" color="primary" disabled={retry === 'trying'} onClick={() => void tryAgain()}>

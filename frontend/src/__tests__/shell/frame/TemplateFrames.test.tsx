@@ -5,6 +5,7 @@
  * without the call bar while the room is the call you are in). The pieces are stand-ins with mount counters (each
  * has its own tests).
  */
+import { VoiceProvider } from '../../../contexts/VoiceProvider';
 import React, { createContext, useContext, useLayoutEffect, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen } from '@testing-library/react';
@@ -94,10 +95,12 @@ function Where(): React.JSX.Element {
 }
 
 const wrap = (node: React.ReactNode) => (
+  <VoiceProvider>
   <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
     {node}
     <Where />
   </KitProvider>
+  </VoiceProvider>
 );
 
 beforeEach(() => {

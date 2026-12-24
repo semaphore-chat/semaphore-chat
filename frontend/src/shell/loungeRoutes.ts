@@ -108,8 +108,9 @@ export const CHANNEL_SEARCH_PATH = '/community/:communityId/channel/:channelId/s
 export const COMMUNITIES_PATH = '/communities';
 
 /**
- * The Lounge's not-found screen (the old router's `*`). It is the new shell only for a path neither shell serves: a
- * known old-shell route stays classic (`chooseShell` checks `src/data/appRoutes`), and the fixtures below stay out.
+ * The Lounge's not-found screen (the router's `*`). It is only for a path the app does not serve: a route known
+ * without a screen here shows without the shell (`chooseShell` checks `src/data/appRoutes`), and the fixtures below
+ * stay out.
  */
 export const NOT_FOUND_PATH = '*';
 
@@ -130,7 +131,7 @@ export const MENTIONS_PATH = '/notifications';
 
 /**
  * The Friends page (C4 I3, `FriendsScreen`): Online / All (`?tab=all`) / Pending / Blocked, and Add friend
- * (`?add=1`). The inbox's Friends entry leads here; the old shell keeps the same path.
+ * (`?add=1`). The inbox's Friends entry leads here.
  */
 export const FRIENDS_PATH = '/friends';
 
@@ -157,8 +158,7 @@ export const USER_PROFILE_PATH = '/profile/:userId';
 export const COMMUNITY_EDIT_PATH = '/community/:communityId/edit';
 
 /**
- * A community's settings (C4 U3a, `CommunitySettingsScreen`): the list of sections. The old shell shows the same
- * path as its community settings page (`EditCommunityPage`).
+ * A community's settings (C4 U3a, `CommunitySettingsScreen`): the list of sections.
  */
 export const COMMUNITY_SETTINGS_PATH = '/community/:communityId/settings';
 
@@ -172,13 +172,12 @@ export function communitySettingsPath(communityId: string, section?: string): st
 
 /**
  * Create a community (C4 U3a, `CreateCommunityScreen`). A static path: it outranks `COMMUNITY_HOME_PATH`
- * (`/community/:communityId`) as in the old router.
+ * (`/community/:communityId`), as the router ranks them.
  */
 export const CREATE_COMMUNITY_PATH = '/community/create';
 
 /**
- * Instance administration (#848 C4): `/admin` is the Dashboard, and each page is its own path, as the classic
- * AdminLayout's nav has them. The old shell keeps the same paths for the design off (`routes.tsx`'s admin routes).
+ * Instance administration (#848 C4): `/admin` is the Dashboard, and each page is its own path.
  */
 export const INSTANCE_ADMIN_PATH = '/admin';
 

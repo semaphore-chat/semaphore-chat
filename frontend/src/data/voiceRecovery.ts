@@ -30,6 +30,11 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** True while any recovery attempt is running. */
+export function useAnyRecoveryPending(): boolean {
+  return useSyncExternalStore(subscribe, () => pendingPlaceKey !== null);
+}
+
 /** True while the recovery attempt into `placeKey` (a channel id) is running. */
 export function useRecoveryPending(placeKey: string): boolean {
   return useSyncExternalStore(subscribe, () => pendingPlaceKey === placeKey);

@@ -14,6 +14,9 @@ import { LayoutProviders } from '../components/LayoutProviders';
 import { VoiceSessionLayer } from '../components/Voice/VoiceSessionLayer';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { AppLoadingFallback, LoadFailedScreen } from '../components/AppErrorFallback';
+import { RouteErrorBoundary } from '../components/RouteErrorBoundary';
+import { useCallUnderway } from '../hooks/useCallUnderway';
+import { CALL_RELOAD_WARNING } from '../utils/callReloadWarning';
 import type { LoungeChoice } from './chooseShell';
 import { useShellChoice } from './useShellChoice';
 import { useTrackViewedConversation } from './useTrackViewedConversation';
@@ -26,7 +29,8 @@ import { currentLoungeRoot, renewLoungeRoot } from './loungeRootLazy';
  * The shell below the voice layer, with its own boundary and Suspense: a crash, a failed chunk
  * or a slow one never reaches the call.
  */
-const LoungeShell: React.FC<{ choice: LoungeChoice; inCall: boolean }> = ({ choice, inCall }) => {
+const LoungeShell: React.FC<{ choice: LoungeChoice }> = ({ choice }) => {
+  const inCall = useCallUnderway();
   const [Root, setRoot] = useState(currentLoungeRoot);
   return (
     <ErrorBoundary
@@ -45,6 +49,19 @@ const LoungeShell: React.FC<{ choice: LoungeChoice; inCall: boolean }> = ({ choi
         <Root choice={choice} />
       </Suspense>
     </ErrorBoundary>
+  );
+};
+
+/** A page without the shell (a debug page): its own boundary and Suspense, so neither reaches the call. */
+const BarePage: React.FC = () => {
+  const inCall = useCallUnderway();
+  return (
+    <RouteErrorBoundary warning={inCall ? CALL_RELOAD_WARNING : undefined}>
+      {/* A slow page chunk must not reach the app's Suspense, which would hide the call's layer. */}
+      <Suspense fallback={<AppLoadingFallback />}>
+        <Outlet />
+      </Suspense>
+    </RouteErrorBoundary>
   );
 };
 
@@ -128,14 +145,7 @@ const AppShell: React.FC = () => {
       {/* The call's audio, subscriptions and behaviour, above the shell and
           shell: what is below swaps with the route, never these. */}
       <VoiceSessionLayer>
-        {choice === null ? (
-          // Its own Suspense: a slow page chunk must not reach the app's, which would hide the call's layer.
-          <Suspense fallback={<AppLoadingFallback />}>
-            <Outlet />
-          </Suspense>
-        ) : (
-          <LoungeShell choice={choice} inCall={voiceState.contextType !== null} />
-        )}
+        {choice === null ? <BarePage /> : <LoungeShell choice={choice} />}
       </VoiceSessionLayer>
     </LayoutProviders>
   );

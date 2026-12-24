@@ -18,6 +18,8 @@ import { VoiceProvider } from '../../contexts/VoiceProvider';
 import { RoomContext } from '../../contexts/RoomContextDef';
 import { VoiceActionType, VoiceSessionType, useVoiceDispatch, type VoiceAction } from '../../contexts/VoiceContext';
 import { ThemeProvider } from '../../contexts/ThemeContext';
+import { setRecoveryPending } from '../../data/voiceRecovery';
+import { setCachedItem } from '../../utils/storage';
 import { FIXTURES_KEY } from '../../shell/fixtureAccess';
 import { ErrorBoundary } from '../../components/ErrorBoundary';
 
@@ -40,6 +42,8 @@ const lounge = vi.hoisted(() => ({
   loaded: 0,
   /** How many of the next loads fail like a chunk that is gone (a deploy) or offline. */
   failLoads: 0,
+  /** While set, a load waits on this instead (it then fails or succeeds as the test says). */
+  gate: null as Promise<never> | null,
   mode: 'ok' as 'ok' | 'throw' | 'suspend',
   never: new Promise<never>(() => {}),
 }));
@@ -56,6 +60,7 @@ vi.mock('../../shell/loungeRootChunk', () => {
   return {
     loadLoungeRoot: () => {
       lounge.loaded += 1;
+      if (lounge.gate) return lounge.gate;
       if (lounge.failLoads > 0) {
         lounge.failLoads -= 1;
         return Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/LoungeRoot-x.js'));
@@ -184,6 +189,9 @@ class FakeEmitter {
     this.listeners.get(event)?.delete(l);
     return this;
   }
+  listenerCount(event: string) {
+    return this.listeners.get(event)?.size ?? 0;
+  }
 }
 
 function createRoom() {
@@ -222,7 +230,7 @@ function createRoom() {
       setMicrophoneEnabled: vi.fn(async () => undefined),
     }),
   });
-  return { room, track };
+  return { room, track, micPublication };
 }
 
 const IN_A_CALL = {
@@ -281,7 +289,7 @@ function renderShell({
   slowPageRoute = false,
   entries,
 }: RenderOptions & { entries?: string[] } = {}) {
-  const { room, track } = createRoom();
+  const { room, track, micPublication } = createRoom();
   const setRoom = vi.fn();
   const roomContext = inCall
     ? { room: room as unknown as Room, setRoom, getRoom: () => room as unknown as Room }
@@ -314,7 +322,7 @@ function renderShell({
     </ErrorBoundary>,
     { routerProps: entries ? { initialEntries: entries, initialIndex: entries.length - 1 } : { initialEntries: [route] } },
   );
-  return { ...view, room, track, setRoom };
+  return { ...view, room, track, micPublication, setRoom };
 }
 
 /** Lets lazy chunks and effects settle. */
@@ -352,6 +360,8 @@ beforeEach(() => {
   counts.effectsUnmounts = 0;
   lounge.mode = 'ok';
   lounge.failLoads = 0;
+  lounge.gate = null;
+  setRecoveryPending(null);
   appSuspended.shown = 0;
   localStorage.clear();
   sessionStorage.clear();
@@ -365,9 +375,14 @@ afterEach(() => {
 });
 
 /** The call is the one the test started with: nothing about it was mounted again or torn down. */
-function callProbe({ container, track, room, setRoom }: ReturnType<typeof renderShell>) {
+function callProbe({ container, track, room, micPublication, setRoom }: ReturnType<typeof renderShell>) {
   const audio = container.querySelector('audio');
   expect(audio).not.toBeNull();
+  // The subscription policy was applied once; nothing that follows applies it or listens again.
+  const subscribeCalls = micPublication.setSubscribed.mock.calls.length;
+  expect(subscribeCalls).toBeGreaterThan(0);
+  const publishedListeners = room.listenerCount('trackPublished');
+  expect(publishedListeners).toBeGreaterThan(0);
   return (step: string) => {
     expect(container.querySelectorAll('audio'), step).toHaveLength(1);
     expect(container.querySelector('audio'), step).toBe(audio);
@@ -383,6 +398,8 @@ function callProbe({ container, track, room, setRoom }: ReturnType<typeof render
     expect(counts.recoveryMounts, step).toBe(1);
     expect(screen.queryByTestId('app-crashed'), step).toBeNull();
     expect(appSuspended.shown, step).toBe(0);
+    expect(micPublication.setSubscribed, step).toHaveBeenCalledTimes(subscribeCalls);
+    expect(room.listenerCount('trackPublished'), step).toBe(publishedListeners);
   };
 }
 
@@ -583,5 +600,98 @@ describe('a shell that cannot be shown', () => {
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
     expect(readShownShellKind()).toBe('classic');
     callProbe(view)('loading');
+  });
+});
+
+/** A Retry that is still loading: `fail()` then rejects it, as a chunk that is gone does. */
+function holdLoad() {
+  let fail!: () => Promise<void>;
+  const gate = new Promise<never>((_resolve, reject) => {
+    fail = async () => {
+      await act(async () => reject(new TypeError('Failed to fetch dynamically imported module')));
+    };
+  });
+  gate.catch(() => {});
+  lounge.gate = gate;
+  return () => fail();
+}
+
+const WARNING = 'Your call is still connected. Reload ends it.';
+
+describe('a Retry never reloads the page under a call', () => {
+  beforeEach(() => {
+    stubScreens(COMMUNITY_HOME_PATH);
+    createViewport(1440);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    lounge.failLoads = 1;
+    renewLoungeRoot();
+  });
+
+  /** The failed screen, out of a call. */
+  async function failedOutOfCall() {
+    const reload = stubReload();
+    renderShell({ route: '/community/c-1', inCall: false });
+    await flush();
+    expect(screen.getByRole('alert')).not.toHaveTextContent(WARNING);
+    return reload;
+  }
+
+  it.each([
+    ['that connects', { type: VoiceActionType.SetDmConnected, payload: { dmGroupId: 'dm-1', dmGroupName: 'Aiko' } }],
+    ['that is still joining', { type: VoiceActionType.SetConnecting, payload: true, dmGroupId: 'dm-1' }],
+  ] as const)('for a call %s while the load runs', async (_name, action) => {
+    const reload = await failedOutOfCall();
+    const fail = holdLoad();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    act(() => handles.dispatch!(action as VoiceAction));
+    await fail();
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(WARNING);
+  });
+
+  it('for a call being recovered', async () => {
+    const reload = await failedOutOfCall();
+    const fail = holdLoad();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    act(() => setRecoveryPending('vc-1'));
+    await fail();
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(WARNING);
+  });
+
+  it('for a saved connection whose recovery has not started', async () => {
+    setCachedItem('semaphore_voice_connection', { contextType: VoiceSessionType.Channel, timestamp: Date.now() });
+    const reload = stubReload();
+    renderShell({ route: '/community/c-1', inCall: false });
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent(WARNING);
+    const fail = holdLoad();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await fail();
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('a debug page that will not load', () => {
+  it('keeps the call, offers Reload with its warning, and a way back without one', async () => {
+    createViewport(1440);
+    stubScreens(COMMUNITY_HOME_PATH, NOT_FOUND_PATH);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const reload = stubReload();
+    slowPage = React.lazy(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module')));
+    const view = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/community/c-1'] });
+    await flush();
+    const expectSameCall = callProbe(view);
+    act(() => handles.navigate!('/debug/notifications'));
+    await flush();
+    expect(screen.queryByTestId('app-crashed')).toBeNull();
+    expectSameCall('the page failed');
+    expect(screen.getByText(WARNING)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(reload).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the app' }));
+    await flush();
+    expect(handles.pathname).toBe('/');
+    expectSameCall('back in the app');
   });
 });
