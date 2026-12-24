@@ -11,6 +11,7 @@ import { ToastRegion } from '../../../kit/display/ToastRegion';
 import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
 import { ProfileScreenBody } from '../../../shell/lounge/screens/ProfileScreen';
 import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
+import type { ClipResponseDto } from '../../../api-client/types.gen';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -28,6 +29,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '#/');
   broken = true;
   server.use(
+    http.get(`${API}/livekit/clips/user/:userId`, () => HttpResponse.json<ClipResponseDto[]>([])),
     http.get(`${API}/users/profile`, () => HttpResponse.json(createUser({ id: 'current-user-1', username: 'testuser' }))),
     http.get(`${API}/users/:id`, async ({ params }) => {
       if (params.id === 'u-slow') await delay('infinite');

@@ -9,6 +9,7 @@ import { server } from '../../../msw/server';
 import { ClipLibrary } from '../../../../shell/lounge/pieces/replay/ClipLibrary';
 import type { ClipResponseDto } from '../../../../api-client/types.gen';
 import { API, renderInKit } from './replaySetup';
+import type { CommunityResponseDto } from '../../../../api-client/types.gen';
 
 vi.mock('../../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../../api-client/client');
@@ -45,6 +46,8 @@ beforeEach(() => {
   videoUrls.asked = [];
   videoUrls.fails = false;
   videoUrls.refresh.mockClear();
+  // The share dialog lists the user's communities.
+  server.use(http.get(`${API}/community/mine`, () => HttpResponse.json<CommunityResponseDto[]>([])));
 });
 
 describe('ClipLibrary (new design)', () => {

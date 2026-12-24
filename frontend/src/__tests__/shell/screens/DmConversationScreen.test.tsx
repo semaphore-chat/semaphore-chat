@@ -21,6 +21,7 @@ import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 import { createMessage, createTestQueryClient, renderWithProviders } from '../../test-utils';
 import { SpanType } from '../../../types/message.type';
+import { chatScreenHandlers } from '../../msw/chatScreenHandlers';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -252,6 +253,8 @@ beforeEach(() => {
     'dm-g': makeConversation(),
   };
 });
+
+beforeEach(() => server.use(...chatScreenHandlers));
 
 describe('DmConversation', () => {
   describe('Seen by', () => {
