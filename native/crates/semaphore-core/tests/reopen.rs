@@ -1664,6 +1664,7 @@ async fn a_long_gap_after_a_failed_jump_lands_at_the_first_unread() {
     let release = hold_page(&rig);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let core = rig.core.clone();
     let driving = tokio::spawn(async move { core.run_until_idle().await });
     until(|| rig.backend.gate.lock().unwrap().is_none()).await;

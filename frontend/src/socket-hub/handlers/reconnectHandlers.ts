@@ -25,35 +25,49 @@ const loadedLists = (queryClient: QueryClient) => [
     .filter((query) => threadFromKey(query.queryKey)),
 ];
 
-/**
- * Records what each loaded message list and thread held before this connection's events, so that the read made once
- * the server has joined the rooms covers everything since. Asks for nothing.
- */
-export function markReconnectGap(queryClient: QueryClient): void {
-  for (const query of loadedLists(queryClient)) markStale(queryClient, query);
-}
+/** A message list whose newest page was evicted (MESSAGE_MAX_PAGES): it no longer includes the live edge. */
+const isHistory = (query: Query) =>
+  !threadFromKey(query.queryKey) &&
+  isDetachedFromLiveEdge(query.state.data as InfiniteData<PaginatedMessagesResponseDto> | undefined);
 
-/** Messages and threads after a gap (see messageSync.ts). */
-function catchUpMessageLists(queryClient: QueryClient): void {
+/**
+ * On every connect, before its events land in the lists: records what each message list and thread held, so that the
+ * read made once the server has joined the rooms covers everything since.
+ *
+ * After a gap, what no such read can mend is loaded anew here: history without its live edge, and a first load that
+ * may hang on, or have been answered by, the connection that is gone.
+ */
+export function markReconnectGap(queryClient: QueryClient, reconnected: boolean): void {
   for (const query of loadedLists(queryClient)) {
-    const thread = !!threadFromKey(query.queryKey);
-    const data = query.state.data as InfiniteData<PaginatedMessagesResponseDto> | undefined;
-    // No data: a first load may have been answered before the socket rejoined its rooms. A detached window (newest
-    // page evicted at MESSAGE_MAX_PAGES) no longer includes the live edge: reset it instead.
-    if (!data || (!thread && isDetachedFromLiveEdge(data))) {
+    if (reconnected && (query.state.data === undefined || isHistory(query))) {
       void queryClient.resetQueries({ queryKey: query.queryKey, exact: true });
     } else {
+      markStale(queryClient, query);
+    }
+  }
+}
+
+/**
+ * Messages and threads once the server has joined the rooms (see messageSync.ts). Only a list that ends at the newest
+ * message has anything to catch up: history stays as it is, so this never takes a reader away from what they read.
+ */
+function catchUpMessageLists(queryClient: QueryClient): void {
+  for (const query of loadedLists(queryClient)) {
+    afterFirstLoad(queryClient, query, () => {
+      if (query.state.data === undefined || isHistory(query)) return;
       // Not a TanStack refetch: our own resync, at once for a list on screen, else when it is opened.
       markStale(queryClient, query);
-      if (!thread) void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: 'none' });
+      if (!threadFromKey(query.queryKey)) {
+        void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: 'none' });
+      }
       if (query.getObserversCount() > 0) startResync(queryClient, query);
-    }
+    });
   }
 }
 
 /** Runs `then` now, or after the first load on its way: that one is not cancelled, so nothing appears any later. */
 function afterFirstLoad(queryClient: QueryClient, query: Query, then: () => void): void {
-  const loading = () => query.state.data === undefined && query.state.fetchStatus === 'fetching';
+  const loading = () => query.state.data === undefined && query.state.fetchStatus !== 'idle';
   if (!loading()) return then();
   const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
     if (event.query !== query || (event.type !== 'removed' && loading())) return;
@@ -77,13 +91,7 @@ const FIRST_CONNECT_IDS = [
  * the first load cheap.
  */
 export function handleFirstConnect(queryClient: QueryClient): void {
-  for (const query of loadedLists(queryClient)) {
-    afterFirstLoad(queryClient, query, () => {
-      if (query.state.data === undefined) return;
-      markStale(queryClient, query);
-      if (query.getObserversCount() > 0) startResync(queryClient, query);
-    });
-  }
+  catchUpMessageLists(queryClient);
   for (const _id of FIRST_CONNECT_IDS) {
     for (const query of queryClient.getQueryCache().findAll({ queryKey: [{ _id }] })) {
       afterFirstLoad(queryClient, query, () => void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }));
@@ -92,8 +100,9 @@ export function handleFirstConnect(queryClient: QueryClient): void {
 }
 
 /**
- * Consolidated reconnect handler. After a socket reconnect, invalidate all
- * caches that may have missed updates during the disconnect gap.
+ * Consolidated reconnect handler. Once a reconnected socket is in its rooms,
+ * invalidate all caches that may have missed updates during the disconnect
+ * gap. `markReconnectGap` has run when it connected.
  */
 export function handleReconnect(queryClient: QueryClient): void {
   // A reconnect is the usual sign the server restarted, perhaps into a new version

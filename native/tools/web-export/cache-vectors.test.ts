@@ -50,7 +50,7 @@ await import('../utils/messageCacheUpdaters.test');
 const { QueryClient } = await import('@tanstack/react-query');
 const { ServerEvents } = await import('@semaphore-chat/shared');
 const { handlerRegistry } = await import('../../socket-hub/handlers');
-const { handleReconnect } = await import('../../socket-hub/handlers/reconnectHandlers');
+const { handleReconnect, markReconnectGap } = await import('../../socket-hub/handlers/reconnectHandlers');
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW });
@@ -190,6 +190,7 @@ describe('socket rules', () => {
     vi.spyOn(client, 'resetQueries').mockImplementation((async (filters: { queryKey: unknown }) => {
       reset.push(filters.queryKey);
     }) as never);
+    markReconnectGap(client, true);
     handleReconnect(client);
     const channelId = (key: unknown) =>
       ((key as Array<{ path?: { channelId?: string } }>)[0].path ?? {}).channelId;

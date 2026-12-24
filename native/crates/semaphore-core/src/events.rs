@@ -9,7 +9,7 @@
 //! to queries it doesn't hold (notifications, peer reads, presence) have nothing to change.
 
 use crate::cache::keys;
-use crate::client::{Core, State};
+use crate::client::{Core, Rooms, State};
 use crate::commands::community_admin::admin_keys::VIEWERS;
 use crate::lifecycle::ConnectionState;
 use crate::model::VoiceRoom;
@@ -1347,13 +1347,20 @@ impl State {
                 }
                 // What was sent while the socket was down is missing, and more can be until the
                 // server has joined the rooms: windows are marked now, before this connection's
-                // events land in them, and read on `Subscribed`. The first connection marks them
-                // too, for what was asked before it.
-                let reconnect = std::mem::replace(&mut self.had_connection, true);
-                self.subscribing = Some(reconnect);
+                // events land in them, and read on `Subscribed`. The first connection follows no
+                // gap, only what was asked before it.
+                let after_gap = std::mem::replace(&mut self.had_connection, true);
+                self.rooms = Some(Rooms {
+                    after_gap,
+                    joined: false,
+                });
                 let conversations: Vec<Conversation> = self.windows.keys().cloned().collect();
                 for conversation in conversations {
-                    self.mark_window_stale(&conversation);
+                    if after_gap {
+                        self.mark_window_stale(&conversation);
+                    } else {
+                        self.catch_up_live_edge(&conversation);
+                    }
                 }
                 // Whatever failed may have failed for want of this connection.
                 self.retry_failed_queries();
@@ -1361,13 +1368,15 @@ impl State {
             }
             RealtimeEvent::Subscribed => {
                 // Nothing to do if its connection is gone.
-                if let Some(reconnect) = self.subscribing.take() {
+                if let Some(rooms) = &mut self.rooms {
+                    rooms.joined = true;
+                    let after_gap = rooms.after_gap;
                     // Role, overwrite and timeout events sent while the socket was down never
                     // reached core: read each held community's channel capabilities again, as
                     // the web's handlers would have, so the composer and the timeout notice are
                     // current.
                     self.refresh_channel_capabilities();
-                    if reconnect {
+                    if after_gap {
                         self.start_resync();
                     } else {
                         self.catch_up_first_connection();
@@ -1376,7 +1385,7 @@ impl State {
             }
             RealtimeEvent::Disconnected { reason } => {
                 log::debug!("socket disconnected: {reason}");
-                self.subscribing = None;
+                self.rooms = None;
                 // Events missed from here on would make the waiting ones wrong.
                 self.w2.pending_presence.clear();
                 self.actions.forget_pin_echoes();

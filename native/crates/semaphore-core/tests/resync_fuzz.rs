@@ -494,6 +494,33 @@ impl Run {
             !rig.core.at_live_edge(channel()) || self.opening.load(Ordering::SeqCst) > 0;
     }
 
+    /// The server joins the rooms at once, late, or only after the client stopped waiting and
+    /// read without it. What is sent before that is missed. (Only new messages: an edit in
+    /// history that loaded since the connect stays unheard.)
+    async fn join_rooms(&mut self, rig: &mut Rig, rnd: &mut Rand, step: usize) {
+        for limit in match rnd.below(4) {
+            0 | 1 => &[][..],
+            2 => &[false][..],
+            _ => &[false, true][..],
+        } {
+            if *limit {
+                rig.core.ingest(subscribed());
+            }
+            self.drive(rig);
+            for _ in 0..rnd.below(60) {
+                tokio::task::yield_now().await;
+            }
+            let many = rnd.below(3);
+            for _ in 0..many {
+                self.server
+                    .add("someone", format!("before the join {step}"));
+            }
+            self.server.publish(rig);
+            self.log.push(format!("  joining limit={limit} +{many}"));
+        }
+        rig.core.ingest(subscribed());
+    }
+
     /// My message `n` is about to settle.
     fn settling(&mut self, rig: &Rig, n: u32) {
         let nonce = self.server.nonces.get(&n);
@@ -802,8 +829,8 @@ impl Run {
                 }
                 self.server.publish(rig);
                 rig.core.ingest(connected());
-                rig.core.ingest(subscribed());
                 self.log.push(what);
+                self.join_rooms(rig, rnd, step).await;
             }
             5 | 6 => {
                 self.sync(rig);

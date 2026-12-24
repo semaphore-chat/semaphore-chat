@@ -88,7 +88,7 @@ impl State {
         let conversations: Vec<Conversation> = self.windows.keys().cloned().collect();
         let mut marked: Vec<QueryKey> = conversations.iter().map(window_key).collect();
         for conversation in conversations {
-            self.mark_window_stale(&conversation);
+            self.catch_up_live_edge(&conversation);
         }
         for op in FIRST_CONNECT_INVALIDATES {
             marked.extend(self.invalidate(&keys::op(op)));
@@ -96,7 +96,13 @@ impl State {
         self.note_invalidated(marked);
     }
 
-    /// A connection came back after a gap. Returns what it marked.
+    /// The server is not known to have joined this connection's rooms yet.
+    fn awaits_rooms(&self) -> bool {
+        self.rooms.is_some_and(|rooms| !rooms.joined)
+    }
+
+    /// A connection came back after a gap, and is in its rooms. `mark_window_stale` marked the
+    /// windows when it connected. Returns what it marked.
     pub fn start_resync(&mut self) -> Vec<QueryKey> {
         let mut marked = Vec::new();
         // As TanStack Query's `invalidateQueries` does for queries with no active observer: they
@@ -129,7 +135,7 @@ impl State {
         let windows = conversations.len();
         for conversation in conversations {
             marked.push(window_key(&conversation));
-            self.mark_window_stale(&conversation);
+            self.catch_up_live_edge(&conversation);
         }
         // An open that failed for want of a connection left nothing to resync: open it again.
         if let Some(main) = self.main_conversation.clone()
@@ -276,23 +282,52 @@ impl State {
     /// by a refetch, because its cursors no longer include the edge, so it's reset. One not on
     /// screen waits until it's opened.
     pub fn mark_window_stale(&mut self, conversation: &Conversation) {
-        let on_screen = self.is_on_screen(conversation);
         let Some(window) = self.windows.get_mut(conversation) else {
             return;
         };
         if let Some(load) = &mut window.load {
             load.gapped = true;
         }
-        if !window.is_loaded() {
-            return;
-        }
         // A mark sent as the socket went may never have arrived, and nothing says which: the
         // newest is marked again once the rows are current. The server only moves a mark forwards.
         window.marked = None;
+        self.fall_behind(conversation);
+    }
+
+    /// The server joined the rooms, or is about to: what was read before may miss a message. Only
+    /// rows that end at the newest can, so history loaded since the connection came stays as it
+    /// is, and no answer, however late, takes a reader away from a jump or their first unread.
+    /// History from before a gap is stale already, and reloads.
+    pub(crate) fn catch_up_live_edge(&mut self, conversation: &Conversation) {
+        let Some(window) = self.windows.get_mut(conversation) else {
+            return;
+        };
+        if let Some(load) = &mut window.load {
+            load.before_rooms = true;
+        }
+        if window.is_detached_from_live_edge() && !window.stale {
+            // Tells a page on its way, which may reach the newest (`Core::load_newer`).
+            window.gaps += 1;
+        } else {
+            self.fall_behind(conversation);
+        }
+    }
+
+    /// Marks loaded rows stale, and has them read again now if they're on screen and the server
+    /// has joined the rooms (`RealtimeEvent::Subscribed`).
+    fn fall_behind(&mut self, conversation: &Conversation) {
+        let on_screen = self.is_on_screen(conversation);
+        let waits = self.awaits_rooms();
+        let Some(window) = self
+            .windows
+            .get_mut(conversation)
+            .filter(|window| window.is_loaded())
+        else {
+            return;
+        };
         window.mark_stale();
         window.gaps += 1;
-        // Read once the server has joined the rooms (`RealtimeEvent::Subscribed`), not before.
-        if !on_screen || self.subscribing.is_some() {
+        if !on_screen || waits {
             return;
         }
         if window.is_detached_from_live_edge() {
@@ -306,7 +341,7 @@ impl State {
     /// it. It asks what is true now rather than remembering failures, so no path can lose one.
     /// Returns how long until the next is due.
     pub(crate) fn retry_due_windows(&mut self, now: u64) -> Option<u64> {
-        if self.connection != ConnectionState::Connected || self.subscribing.is_some() {
+        if self.connection != ConnectionState::Connected || self.awaits_rooms() {
             return None;
         }
         let mut next: Option<u64> = None;
@@ -982,7 +1017,10 @@ impl State {
                 if loaded {
                     if stale && attached {
                         self.push_effect(Effect::ResyncWindow(conversation.clone()));
-                    } else if stale && load.gapped && self.is_on_screen(conversation) {
+                    } else if stale
+                        && (load.gapped || load.before_rooms)
+                        && self.is_on_screen(conversation)
+                    {
                         // The reload this gap asked for gave way to this load.
                         self.request_reset(conversation, LoadTarget::Visit);
                     }
@@ -1038,6 +1076,8 @@ impl State {
                 }
                 _ => self.mark_window_stale(conversation),
             }
+        } else if load.before_rooms {
+            self.catch_up_live_edge(conversation);
         }
         Ok(())
     }

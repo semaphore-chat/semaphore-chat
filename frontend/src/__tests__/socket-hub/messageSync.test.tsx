@@ -14,7 +14,7 @@ import {
   handleReactionAdded,
   handleMessagePinned,
 } from '../../socket-hub/handlers/messageHandlers';
-import { handleReconnect } from '../../socket-hub/handlers/reconnectHandlers';
+import { handleReconnect, markReconnectGap } from '../../socket-hub/handlers/reconnectHandlers';
 import { retryFailedQueries } from '../../socket-hub/messageSync';
 import { prependMessageToInfinite, type MessagesInfiniteData } from '../../utils/messageCacheUpdaters';
 import { reconcileAfterSend, messagesQueryKeyFor } from '../../utils/optimisticSend';
@@ -98,7 +98,10 @@ const ids = (hook: ReturnType<typeof open>) => hook.result.current.messages.map(
 const byId = (hook: ReturnType<typeof open>, id: string) => hook.result.current.messages.find((m) => m.id === id);
 
 const reconnect = async () => {
-  act(() => handleReconnect(queryClient));
+  act(() => {
+    markReconnectGap(queryClient, true);
+    handleReconnect(queryClient);
+  });
   await advance();
 };
 
@@ -258,8 +261,62 @@ describe('message list resync after a reconnect (#839)', () => {
     await calls[0].answer([msg(1)]);
     await calls[1].answer([msg(2), msg(1)]);
     expect(ids(hook)).toEqual(['m2', 'm1']);
+    // Asked before the server answered, so it is read once more, with its rows on screen.
+    expect(calls).toHaveLength(3);
+    await calls[2].answer([msg(2), msg(1)]);
     await advance(60_000);
-    expect(calls).toHaveLength(2);
+    expect(ids(hook)).toEqual(['m2', 'm1']);
+    expect(calls).toHaveLength(3);
+  });
+
+  describe('between the connect and the answer to the subscribe', () => {
+    const connect = () => act(() => markReconnectGap(queryClient, true));
+    const answer = async () => {
+      act(() => handleReconnect(queryClient));
+      await advance();
+    };
+    /** Messages `newest` down to `oldest`. */
+    const run = (newest: number, oldest: number) =>
+      Array.from({ length: newest - oldest + 1 }, (_, i) => msg(newest - i));
+
+    it('a message that arrives does not hide a gap longer than the read', async () => {
+      const hook = await openLoaded(run(25, 1));
+      connect();
+      // m26 to m199 were missed, and the read stops after five pages.
+      await newMessage(msg(200));
+      await answer();
+      for (let page = 0; page < 5; page++) {
+        const newest = 200 - page * 25;
+        await calls[1 + page].answer(run(newest, newest - 24), `m${newest - 24}`);
+      }
+      expect(calls).toHaveLength(6);
+      expect(ids(hook)).toEqual(run(200, 76).map((m) => m.id));
+    });
+
+    it('a first load that began is not restarted, and is read again once it is in', async () => {
+      connect();
+      const hook = open();
+      await advance();
+      await answer();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].signal.aborted).toBe(false);
+      await calls[0].answer([msg(1)]);
+      expect(ids(hook)).toEqual(['m1']);
+      await calls[1].answer([msg(2), msg(1)]);
+      expect(ids(hook)).toEqual(['m2', 'm1']);
+    });
+
+    it('a reader who went far up in the history stays there', async () => {
+      const hook = await openLoaded([msg(2), msg(1)]);
+      connect();
+      const history = { pages: [{ messages: [msg(1)], continuationToken: '' }], pageParams: ['m2'] };
+      act(() => void queryClient.setQueryData(keyFor('channel'), history));
+      await advance();
+      await answer();
+      expect(ids(hook)).toEqual(['m1']);
+      expect(hook.result.current.isDetachedFromPresent).toBe(true);
+      expect(calls).toHaveLength(1);
+    });
   });
 
   describe('19: a list that is reset or removed during the read', () => {

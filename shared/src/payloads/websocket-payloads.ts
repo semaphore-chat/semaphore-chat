@@ -55,6 +55,7 @@ import type {
   RoleUnassignedPayloadDto,
   RoleUpdatedPayloadDto,
   SessionTerminatedPayloadDto,
+  SubscribeAllResultDto,
   ThreadReplyCountUpdatedPayloadDto,
   TimeoutRemovedPayloadDto,
   TokenExpiringPayloadDto,
@@ -103,10 +104,7 @@ export type TokenExpiringPayload = TokenExpiringPayloadDto;
 export type ReauthenticateResult = ReauthenticateResultDto;
 
 /** The answer to `subscribeAll`, sent once the socket is in its rooms. */
-export interface SubscribeAllResult {
-  /** False if joining failed part way. */
-  ok: boolean;
-}
+export type SubscribeAllResult = SubscribeAllResultDto;
 
 // =============================================================================
 // Acknowledgment & Error Payloads

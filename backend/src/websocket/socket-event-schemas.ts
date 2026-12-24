@@ -66,6 +66,7 @@ import {
   RoleUnassignedPayloadDto,
   RoleUpdatedPayloadDto,
   SessionTerminatedPayloadDto,
+  SubscribeAllResultDto,
   DesktopSignInPayloadDto,
   TimeoutRemovedPayloadDto,
   TokenExpiringPayloadDto,
@@ -83,7 +84,7 @@ import {
   VoiceChannelUserUpdatedPayloadDto,
 } from './dto/socket-events.dto';
 
-// SUBSCRIBE_ALL takes no payload.
+// SUBSCRIBE_ALL takes no payload, only an ack.
 type PayloadClientEvent = Exclude<ClientEvents, ClientEvents.SUBSCRIBE_ALL>;
 
 /**
@@ -193,6 +194,8 @@ export const CLIENT_EVENT_SCHEMAS = {
 
 /** The acknowledgement a client event answers with, where it has a schema. */
 export const CLIENT_EVENT_ACK_SCHEMAS = {
+  // Servers up to 0.15.x never answer it.
+  [ClientEvents.SUBSCRIBE_ALL]: SubscribeAllResultDto,
   [ClientEvents.REAUTHENTICATE]: ReauthenticateResultDto,
   // For a client that connected with `auth.protocol: 2`; others get the plain id.
   [ClientEvents.SEND_MESSAGE]: SendAckDto,

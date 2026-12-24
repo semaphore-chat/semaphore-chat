@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ServerEvents, ClientEvents } from '@semaphore-chat/shared';
-import type { ServerEventPayloads } from '@semaphore-chat/shared';
+import type { ServerEventPayloads, SubscribeAllResult } from '@semaphore-chat/shared';
 import { useSocket } from '../hooks/useSocket';
 import { handlerRegistry } from './handlers';
 import { handleFirstConnect, handleReconnect, markReconnectGap } from './handlers/reconnectHandlers';
@@ -13,6 +13,9 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 
 /** How long to wait for the server to answer SUBSCRIBE_ALL before reading anyway (an older server never does). */
 export const SUBSCRIBE_ANSWER_TIMEOUT_MS = 5_000;
+
+/** The longest waits before SUBSCRIBE_ALL is sent again when the server could not join every room. */
+export const SUBSCRIBE_RETRY_DELAYS_MS = [1_000, 3_000, 10_000, 30_000];
 
 /**
  * All ServerEvents values as an array, used to subscribe to every event.
@@ -47,21 +50,24 @@ export function useSocketHub(
     // The connection the answer is awaited for: an answer for an earlier one says nothing about this one.
     let connection = 0;
     let answerTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearTimers = () => {
+      clearTimeout(answerTimer);
+      clearTimeout(retryTimer);
+    };
 
     const handleConnect = () => {
       const current = ++connection;
-      clearTimeout(answerTimer);
+      clearTimers();
       // The first connect has nothing to invalidate, only what was asked before the rooms were joined.
       const reconnected = hasConnectedRef.current;
       hasConnectedRef.current = true;
       // Before any event of this connection lands in the lists.
-      markReconnectGap(queryClient);
+      markReconnectGap(queryClient, reconnected);
 
-      // The server answers once the socket is in its rooms: what is read before that can miss a message.
-      let done = false;
+      const isCurrent = () => current === connection && socket.connected;
+
       const catchUp = () => {
-        if (done || current !== connection || !socket.connected) return;
-        done = true;
         clearTimeout(answerTimer);
         if (reconnected) {
           logger.dev('[SocketHub] Reconnected — invalidating stale caches');
@@ -71,9 +77,30 @@ export function useSocketHub(
         }
       };
 
-      // Auto-subscribe to all rooms
-      socket.emit(ClientEvents.SUBSCRIBE_ALL, catchUp);
-      answerTimer = setTimeout(catchUp, SUBSCRIBE_ANSWER_TIMEOUT_MS);
+      // Auto-subscribe to all rooms. The server answers once the socket is in them: what is read before that can miss
+      // a message, so a good answer always catches up, also after the wait below has done so.
+      const subscribe = (attempt: number) => {
+        socket.emit(ClientEvents.SUBSCRIBE_ALL, (result?: SubscribeAllResult) => {
+          if (!isCurrent()) return;
+          if (result?.ok !== false) return catchUp();
+          const longest = SUBSCRIBE_RETRY_DELAYS_MS[attempt];
+          if (longest === undefined) {
+            logger.warn('[SocketHub] The server could not join every room');
+            return;
+          }
+          // Spread out: the server may have failed everyone at once.
+          retryTimer = setTimeout(
+            () => {
+              if (isCurrent()) subscribe(attempt + 1);
+            },
+            longest * (0.5 + Math.random() / 2),
+          );
+        });
+      };
+      subscribe(0);
+      answerTimer = setTimeout(() => {
+        if (isCurrent()) catchUp();
+      }, SUBSCRIBE_ANSWER_TIMEOUT_MS);
 
       // Send initial heartbeat
       socket.emit(ClientEvents.PRESENCE_ONLINE, { idle: getIsIdle() });
@@ -104,7 +131,7 @@ export function useSocketHub(
       socket.off('connect', handleConnect);
       unsubscribeIdle();
       clearInterval(heartbeatId);
-      clearTimeout(answerTimer);
+      clearTimers();
       connection++;
     };
   }, [socket, queryClient]);

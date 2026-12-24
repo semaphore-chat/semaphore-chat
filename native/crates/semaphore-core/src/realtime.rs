@@ -10,10 +10,11 @@ pub enum RealtimeEvent {
     Connected {
         sid: String,
     },
-    /// `reason` uses socket.io-client's words, such as `transport close`.
-    /// The server joined the socket's rooms (it answered `subscribeAll`), or didn't answer in
-    /// time: what was read before this may be missing events, and is read again now.
+    /// The server joined the socket's rooms (it answered `subscribeAll`), or didn't in time: what
+    /// was read before this may be missing events, and is read again now. A second one on the same
+    /// connection is the answer that came after all.
     Subscribed,
+    /// `reason` uses socket.io-client's words, such as `transport close`.
     Disconnected {
         reason: String,
     },

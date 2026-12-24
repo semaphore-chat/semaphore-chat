@@ -247,9 +247,9 @@ impl Core {
                     return None;
                 };
                 window.loading_newer = true;
-                Some((window.begin_fetch(), cursor))
+                Some((window.begin_fetch(), window.gaps, cursor))
             });
-            let Some((epoch, cursor)) = begun else {
+            let Some((epoch, gaps, cursor)) = begun else {
                 return Ok(());
             };
             let page = self
@@ -262,6 +262,7 @@ impl Core {
             let again = self.write(|state, _| {
                 let mut out_of_room = false;
                 let mut again = false;
+                let mut behind = false;
                 if let Some(window) = state
                     .windows
                     .get_mut(&conversation)
@@ -273,10 +274,16 @@ impl Core {
                         again = window.newer_cursor().as_ref() != Some(&cursor);
                         out_of_room =
                             !again && !window.apply_newer_page(rows.clone(), token.is_some());
+                        // Read before a gap or before the rooms were joined, its end may no
+                        // longer be the newest.
+                        behind = window.gaps != gaps && !window.is_detached_from_live_edge();
                     }
                     window.loading_newer = false;
                     window.end_fetch();
                     window.evict_oldest();
+                }
+                if behind {
+                    state.catch_up_live_edge(&conversation);
                 }
                 if out_of_room {
                     state.request_reset(&conversation, LoadTarget::Newest);

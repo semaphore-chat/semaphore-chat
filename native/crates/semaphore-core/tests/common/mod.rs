@@ -1773,6 +1773,7 @@ impl Rig {
             .await
             .unwrap();
         self.core.ingest(connected());
+        self.core.ingest(subscribed());
     }
 
     pub fn sync(&mut self) -> Vec<CoreEvent> {

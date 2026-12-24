@@ -19965,6 +19965,18 @@
           }
         }
       },
+      "SubscribeAllResultDto": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "False when joining failed part way: some rooms are missing, so the client\nasks again."
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
       "ReauthenticateError": {
         "type": "string",
         "enum": [
