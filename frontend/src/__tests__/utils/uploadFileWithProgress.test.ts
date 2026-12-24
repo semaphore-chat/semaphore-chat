@@ -98,6 +98,12 @@ describe('uploadFileWithProgress', () => {
     expect(error).toMatchObject({ message: 'File too large', status: 413 });
   });
 
+  it('keeps the server error code', async () => {
+    const promise = uploadFileWithProgress(file(), { resourceType: 'MESSAGE_ATTACHMENT' });
+    last().respond(403, { statusCode: 403, message: 'No', errorCode: 'UPLOAD_TARGET_NOT_ALLOWED' });
+    await expect(promise).rejects.toMatchObject({ status: 403, errorCode: 'UPLOAD_TARGET_NOT_ALLOWED' });
+  });
+
   it('rejects with a network error', async () => {
     const promise = uploadFileWithProgress(file(), { resourceType: 'MESSAGE_ATTACHMENT' });
     last().onerror?.();

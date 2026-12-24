@@ -4,6 +4,8 @@ import { disconnectSocket } from "./socketSingleton";
 import { cancelPendingJoin, clearSavedConnection } from "../features/voice/voiceActions";
 import { cancelVoiceReconnect } from "../features/voice/reconnectControl";
 import { releasePushSubscription } from "./pushSession";
+import { releaseAllAttachmentSends } from "./attachmentSend";
+import { listPendingUploads } from "./pendingUploadStore";
 import { isPushSupported } from "./pushSubscription";
 import {
   clearServerSignOutOwed,
@@ -62,6 +64,9 @@ async function run({
       // Best effort — don't block logout
     }
   }
+  // Needs the session, like the push removal below
+  // (Not awaited with nothing to release: sign-out then goes straight on.)
+  if (listPendingUploads().length > 0) await releaseAllAttachmentSends();
   // A join still connecting must not complete while the logout call runs
   cancelVoiceReconnect();
   cancelPendingJoin();

@@ -9,7 +9,8 @@ import {
   dmVoicePresenceControllerGetDmPresenceQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
 import type { DmVoicePresenceResponseDto } from '../../api-client';
-import { createDmGroup, createDmGroupMember } from '../test-utils';
+import { createDmGroup, createDmGroupMember, createFakeElectronAPI } from '../test-utils';
+import { setElectronAPIOverride } from '../../utils/electronBridge';
 import { VoiceEndReason, VoiceSessionType } from '../../contexts/VoiceContext';
 import type { DirectMessageGroup } from '../../types/direct-message.type';
 
@@ -448,6 +449,72 @@ describe('IncomingCallListener', () => {
       await fire(ServerEvents.DM_VOICE_CALL_DECLINED, { dmGroupId: 'dm-1', userId: 'other-user' });
 
       expect(voice.endVoiceSession).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the desktop notification', () => {
+    const shown = () => {
+      const notification = { close: vi.fn() };
+      vi.mocked(showNotification).mockResolvedValue(notification as never);
+      return notification;
+    };
+
+    it('closes when the ring ends, however it ends', async () => {
+      const notification = shown();
+      const view = renderWithProviders(<IncomingCallListener />);
+      fireCall();
+      call.incomingCall = ringing;
+      view.rerender(<IncomingCallListener />);
+      expect(notification.close).not.toHaveBeenCalled();
+      call.incomingCall = null;
+      view.rerender(<IncomingCallListener />);
+      await act(async () => {});
+      expect(notification.close).toHaveBeenCalled();
+    });
+
+    it("a second call's notification stays when it takes over the ring, and closes when that ends", async () => {
+      const [first, second] = [{ close: vi.fn() }, { close: vi.fn() }];
+      vi.mocked(showNotification)
+        .mockResolvedValueOnce(first as never)
+        .mockResolvedValueOnce(second as never);
+      const clearNotifications = vi.fn();
+      setElectronAPIOverride(createFakeElectronAPI({ clearNotifications }));
+      const view = renderWithProviders(<IncomingCallListener />);
+      fireCall();
+      call.incomingCall = ringing;
+      view.rerender(<IncomingCallListener />);
+
+      fireCall({ dmGroupId: 'dm-2' });
+      call.incomingCall = { ...ringing, dmGroupId: 'dm-2' };
+      view.rerender(<IncomingCallListener />);
+      await act(async () => {});
+      expect(first.close).toHaveBeenCalled();
+      expect(second.close).not.toHaveBeenCalled();
+      expect(clearNotifications.mock.calls).toEqual([['dm-call-dm-1']]);
+
+      call.incomingCall = null;
+      view.rerender(<IncomingCallListener />);
+      await act(async () => {});
+      expect(second.close).toHaveBeenCalled();
+      expect(clearNotifications).toHaveBeenLastCalledWith('dm-call-dm-2');
+    });
+
+    it('is not raised while the window is visible and focused', () => {
+      const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      renderWithProviders(<IncomingCallListener />);
+      fireCall();
+      expect(showNotification).not.toHaveBeenCalled();
+      focus.mockRestore();
+    });
+
+    it('focuses the window on a click', () => {
+      shown();
+      const focus = vi.spyOn(window, 'focus').mockImplementation(() => {});
+      renderWithProviders(<IncomingCallListener />);
+      fireCall();
+      vi.mocked(showNotification).mock.calls[0][0].onClick?.();
+      expect(focus).toHaveBeenCalled();
+      focus.mockRestore();
     });
   });
 

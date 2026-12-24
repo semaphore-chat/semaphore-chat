@@ -1,5 +1,5 @@
 import { forwardRef, useCallback } from "react";
-import { LinearProgress } from "@mui/material";
+import { Alert, Button, LinearProgress } from "@mui/material";
 import MessageListCore, {
   type MessageListCoreHandle,
   type MessageListCoreProps,
@@ -14,7 +14,7 @@ import { VoiceSessionType } from "../../contexts/VoiceContext";
 export type VirtualMessageListHandle = MessageListCoreHandle;
 
 export interface VirtualMessageListProps
-  extends Omit<MessageListCoreProps, "renderRow" | "renderLoadingOlder" | "renderLoadingNewer"> {
+  extends Omit<MessageListCoreProps, "renderRow" | "renderLoadingOlder" | "renderLoadingNewer" | "renderLoadFailed"> {
   authorId: string;
 
   // Thread / reply handling
@@ -27,6 +27,18 @@ export interface VirtualMessageListProps
 
 const renderLoadingOlder = () => <PageLoadBar edge="top" testId="load-older-progress" />;
 const renderLoadingNewer = () => <PageLoadBar edge="bottom" testId="load-newer-progress" />;
+const renderLoadFailed = (edge: "top" | "bottom", retry: () => void) => (
+  <Alert
+    severity="error"
+    action={
+      <Button color="inherit" size="small" onClick={retry}>
+        Try again
+      </Button>
+    }
+  >
+    {edge === "top" ? "Couldn't load older messages" : "Couldn't load newer messages"}
+  </Alert>
+);
 
 /**
  * The classic message list: the shared scroll core (features/chat/MessageListCore)
@@ -78,6 +90,7 @@ const VirtualMessageList = forwardRef<VirtualMessageListHandle, VirtualMessageLi
         renderRow={renderRow}
         renderLoadingOlder={renderLoadingOlder}
         renderLoadingNewer={renderLoadingNewer}
+        renderLoadFailed={renderLoadFailed}
       />
     );
   },

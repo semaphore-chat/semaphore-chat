@@ -9,8 +9,20 @@
  */
 import type { Query, QueryClient, QueryKey } from '@tanstack/react-query';
 import type { ThreadRepliesResponseDto } from '../api-client/types.gen';
-import { isDetachedFromLiveEdge, type MessagesInfiniteData, type MessagesPage } from '../utils/messageCacheUpdaters';
-import { MESSAGE_MAX_PAGES } from '../utils/messageQueryKeys';
+import {
+  deleteMessageFromInfinite,
+  findMessageInInfinite,
+  isDetachedFromLiveEdge,
+  updateMessageInInfinite,
+  type MessagesInfiniteData,
+  type MessagesPage,
+} from '../utils/messageCacheUpdaters';
+import { MESSAGE_MAX_PAGES, messageQueryKeyForContext } from '../utils/messageQueryKeys';
+import {
+  messagesControllerFindOneQueryKey,
+  moderationControllerGetPinnedMessagesQueryKey,
+} from '../api-client/@tanstack/react-query.gen';
+import type { Message } from '../types/message.type';
 import {
   fetchMessagesPage,
   fetchThreadPage,
@@ -234,6 +246,94 @@ export async function writeFromEvent<T>(
   if (current !== undefined && update(current) === current) return;
   queryClient.setQueryData<T>(queryKey, update);
 }
+
+/** A message and where it is. */
+export interface MessageRef {
+  id: string;
+  channelId?: string | null;
+  directMessageGroupId?: string | null;
+  /** Set for a thread reply. */
+  parentMessageId?: string | null;
+}
+
+/**
+ * Applies one change of a message (an event, the reader's own action, an upload's result, a reaction) to every loaded
+ * cache that holds it: the conversation's list, the windows around jumped-to messages, its thread's replies, the copy
+ * fetched by id and the pins. `change` returns the message as it is now, or null when it is deleted. It must be safe
+ * to apply twice. A cache that was not loaded stays that way.
+ */
+export async function applyToMessage(
+  queryClient: QueryClient,
+  ref: MessageRef,
+  change: ((message: Message) => Message) | null,
+): Promise<void> {
+  const inPages = (old: MessagesInfiniteData | undefined) => {
+    const found = findMessageInInfinite(old, ref.id);
+    if (!found) return old;
+    return change ? updateMessageInInfinite(old, change(found)) : deleteMessageFromInfinite(old, ref.id);
+  };
+  const writes: Promise<void>[] = [];
+  const listKey = messageQueryKeyForContext(ref);
+  if (listKey) writes.push(writeFromEvent<MessagesInfiniteData>(queryClient, listKey, inPages));
+
+  const loaded = (filter: QueryKey) =>
+    queryClient
+      .getQueryCache()
+      .findAll({ queryKey: filter })
+      // A failed first load holds nothing, and writing to it would start it again.
+      .filter(({ state }) => state.data !== undefined || state.fetchStatus !== 'idle');
+
+  const around = ref.channelId
+    ? { _id: 'messagesControllerFindAroundForChannel', path: { channelId: ref.channelId } }
+    : { _id: 'messagesControllerFindAroundForGroup', path: { groupId: ref.directMessageGroupId } };
+  if (listKey) {
+    for (const { queryKey } of loaded([around])) {
+      writes.push(writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, inPages));
+    }
+  }
+
+  // A delete does not say whether the message was a reply, or to what: every thread is looked at.
+  if (ref.parentMessageId || !change) {
+    for (const { queryKey } of loaded([{ _id: 'threadsControllerGetReplies' }])) {
+      const thread = threadFromKey(queryKey);
+      // Not a later page's entry.
+      if (!thread || (ref.parentMessageId && thread.parentMessageId !== ref.parentMessageId)) continue;
+      writes.push(
+        writeFromEvent<ThreadRepliesResponseDto>(queryClient, queryKey, (old) => {
+          if (!old?.replies.some((reply) => reply.id === ref.id)) return old;
+          const replies = change
+            ? old.replies.map((reply) => (reply.id === ref.id ? (change(reply) as typeof reply) : reply))
+            : old.replies.filter((reply) => reply.id !== ref.id);
+          return { ...old, replies };
+        }),
+      );
+    }
+  }
+
+  const byId = messagesControllerFindOneQueryKey({ path: { id: ref.id } });
+  if (queryClient.getQueryData(byId) !== undefined) {
+    if (change) {
+      writes.push(writeFromEvent<Message>(queryClient, byId, (old) => (old ? change(old) : old)));
+    } else {
+      void queryClient.invalidateQueries({ queryKey: byId });
+    }
+  }
+
+  // The pinned list has its own shape: read it again if it shows this message.
+  if (ref.channelId) {
+    const pins = moderationControllerGetPinnedMessagesQueryKey({ path: { channelId: ref.channelId } });
+    if (queryClient.getQueryData<{ id: string }[]>(pins)?.some((pin) => pin.id === ref.id)) {
+      void queryClient.invalidateQueries({ queryKey: pins });
+    }
+  }
+  await Promise.all(writes);
+}
+
+/** A message as the server has it now, keeping the row's client id (its React key). */
+export const replacedBy =
+  (next: Message) =>
+  (old: Message): Message =>
+    old.clientId && !next.clientId ? { ...next, clientId: old.clientId } : next;
 
 /**
  * Records that a loaded list may have a gap. An earlier record is kept: after a second disconnect, the rows from

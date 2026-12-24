@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { ServerEvents } from "@semaphore-chat/shared";
 import { useServerEvent } from "../../socket-hub/useServerEvent";
 import { useIncomingCall } from "../../contexts/IncomingCallContext";
 import { useVoiceConnection } from "../../hooks/useVoiceConnection";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { showNotification } from "../../utils/notifications";
+import { getElectronAPI } from "../../utils/electronBridge";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   directMessagesControllerFindUserDmGroupsQueryKey,
@@ -16,6 +18,7 @@ import type { DirectMessageGroup } from "../../types/direct-message.type";
 import { playSound, stopSound, Sounds } from "../../hooks/useSound";
 import { VoiceEndReason, VoiceSessionType } from "../../contexts/VoiceContext";
 import {
+  DM_CALL_ALERT_TAG_PREFIX,
   callEndStopsMyRinging,
   declineEndsMyCall,
   declineStopsMyRinging,
@@ -32,6 +35,23 @@ export const IncomingCallListener: React.FC = () => {
   const { state: voiceState, actions } = useVoiceConnection();
   const { user } = useCurrentUser();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  // The desktop notification of the call that is ringing.
+  const alertRef = useRef<{ dmGroupId: string; shown: Promise<Notification | null> } | null>(null);
+  /** Closes it, or only if it is about `dmGroupId`: a second call may have put its own up already. */
+  const closeAlert = useCallback((dmGroupId?: string) => {
+    const alert = alertRef.current;
+    if (!alert || (dmGroupId && alert.dmGroupId !== dmGroupId)) return;
+    alertRef.current = null;
+    void Promise.resolve(alert.shown).then((notification) => notification?.close());
+    getElectronAPI()?.clearNotifications?.(`${DM_CALL_ALERT_TAG_PREFIX}${alert.dmGroupId}`);
+  }, []);
+  // Every way a ring ends (answer, decline, hang-up, timeout, answered elsewhere) changes `incomingCall`.
+  const ringingDmId = incomingCall?.dmGroupId;
+  useEffect(() => {
+    if (!ringingDmId) return;
+    return () => closeAlert(ringingDmId);
+  }, [ringingDmId, closeAlert]);
   const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Loop the incoming call sound while incomingCall is active
@@ -114,15 +134,24 @@ export const IncomingCallListener: React.FC = () => {
         startedAt: Date.now(),
       });
 
-      // Fire desktop notification
-      showNotification({
-        title: `${callerName} is calling`,
-        body: "Incoming voice call",
-        tag: `dm-call-${payload.dmGroupId}`,
-        requireInteraction: true,
-      });
+      // A desktop notification, unless the window is in front of the user: the ring is on screen there.
+      if (document.visibilityState === "visible" && document.hasFocus()) return;
+      closeAlert();
+      alertRef.current = {
+        dmGroupId: payload.dmGroupId,
+        shown: showNotification({
+          title: `${callerName} is calling`,
+          body: "Incoming voice call",
+          tag: `${DM_CALL_ALERT_TAG_PREFIX}${payload.dmGroupId}`,
+          requireInteraction: true,
+          onClick: () => {
+            window.focus();
+            navigate(`/direct-messages?group=${payload.dmGroupId}`);
+          },
+        }),
+      };
     },
-    [user, voiceState, showIncomingCall, queryClient],
+    [user, voiceState, showIncomingCall, queryClient, navigate, closeAlert],
   );
 
   useServerEvent(ServerEvents.DM_VOICE_CALL_STARTED, handleDmVoiceCallStarted);

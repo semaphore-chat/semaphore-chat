@@ -7,6 +7,7 @@ import { useCallback, type JSX } from 'react';
 import MessageListCore, { type MessageRowContext } from '../../../../features/chat/MessageListCore';
 import type { Conversation } from '../../../../data/chat/useConversation';
 import type { Message } from '../../../../types/message.type';
+import { renderPageFailed } from './pageFailed';
 import { ChatRow } from './ChatRow';
 import type { SeenBy } from '../../../../data/chat/seenBy';
 
@@ -43,6 +44,7 @@ export function ChatList({
       ref={conversation.listRef}
       orderedMessages={conversation.orderedMessages}
       renderRow={renderRow}
+      renderLoadFailed={renderPageFailed}
       onEscapeToInput={onEscapeToInput}
       {...conversation.list}
     />

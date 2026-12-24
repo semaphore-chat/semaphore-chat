@@ -18,6 +18,7 @@ export const useMessages = (type: 'channel' | 'dm', id: string | undefined) => {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    isFetchNextPageError,
   } = useInfiniteQuery({
     queryKey,
     queryFn: ({ pageParam, signal }) => fetchMessagesPage({ type, id: id!, pageParam, signal }),
@@ -86,6 +87,7 @@ export const useMessages = (type: 'channel' | 'dm', id: string | undefined) => {
     continuationToken,
     isLoadingMore: isFetchingNextPage,
     onLoadMore: handleLoadMore,
+    olderFailed: isFetchNextPageError,
     isDetachedFromPresent,
     resetToPresent,
   };

@@ -22,6 +22,8 @@ export interface MessagesHookResult {
   onLoadNewer?: () => Promise<void>;
   isLoadingNewer?: boolean;
   hasNewer?: boolean;
+  olderFailed?: boolean;
+  newerFailed?: boolean;
   mode?: 'normal' | 'anchored';
   jumpToPresent?: () => void;
   isDetachedFromPresent?: boolean;
@@ -72,6 +74,8 @@ const MessageContainerWrapper: React.FC<MessageContainerWrapperProps> = ({
     onLoadNewer,
     isLoadingNewer,
     hasNewer,
+    olderFailed,
+    newerFailed,
     mode,
     jumpToPresent,
     isDetachedFromPresent,
@@ -129,6 +133,8 @@ const MessageContainerWrapper: React.FC<MessageContainerWrapperProps> = ({
         onLoadNewer={onLoadNewer}
         isLoadingNewer={isLoadingNewer}
         hasNewer={hasNewer}
+        olderFailed={olderFailed}
+        newerFailed={newerFailed}
         mode={mode}
         jumpToPresent={jumpToPresent}
         isDetachedFromPresent={isDetachedFromPresent}
