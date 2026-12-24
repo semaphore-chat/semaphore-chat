@@ -1098,11 +1098,7 @@ class ConversationStore(
             olderFailed = olderFailed,
             typing = if (typingNames.isEmpty()) "" else rules.typing(typingNames),
             jump = if (away || !atLiveEdge) rules.jump(newCount) else null,
-            connection = when (connection) {
-                ConnectionState.OFFLINE -> ChatConnection.Offline
-                ConnectionState.DISCONNECTED -> ChatConnection.Reconnecting
-                else -> ChatConnection.Live
-            },
+            connection = connection.toChat(),
             rights = cachedRights ?: readRights().also { cachedRights = it },
             people = readPeople(),
             actionProblem = actionProblem,
@@ -1125,4 +1121,11 @@ class ConversationStore(
             }
         }
     }
+}
+
+/** Core's connection as the screens' line says it. */
+internal fun ConnectionState.toChat(): ChatConnection = when (this) {
+    ConnectionState.OFFLINE -> ChatConnection.Offline
+    ConnectionState.DISCONNECTED -> ChatConnection.Reconnecting
+    else -> ChatConnection.Live
 }

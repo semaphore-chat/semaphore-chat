@@ -1,0 +1,103 @@
+// Semaphore Chat's Android screens. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.unit.Constraints
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Alert
+import app.semaphorechat.android.kit.AlertAction
+import app.semaphorechat.android.kit.AlertSeverity
+
+/**
+ * The page with the app-wide rows ([chrome]: the call bar, the update row, notices) above it, so
+ * they never cover its header. While there is a row, the rows take the status bar's inset and the
+ * page is told it is used up; with none, the page is laid out as if this were not here.
+ */
+@Composable
+fun TopChromeLayout(chrome: @Composable () -> Unit, content: @Composable () -> Unit) {
+    val insets = WindowInsets.safeDrawing
+    SubcomposeLayout { constraints ->
+        val gap = Tokens.Space.Sm.roundToPx()
+        val left = insets.getLeft(this, layoutDirection) + gap
+        val right = insets.getRight(this, layoutDirection) + gap
+        val rows = subcompose(TopSlot.Chrome) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) { chrome() }
+        }.map { it.measure(Constraints(minWidth = 0, maxWidth = (constraints.maxWidth - left - right).coerceAtLeast(0))) }
+        val height = rows.maxOfOrNull { it.height } ?: 0
+        val top = if (height > 0) insets.getTop(this) + gap else 0
+        val below = if (height > 0) top + height else 0
+        val page = subcompose(TopSlot.Page) {
+            val used = if (height > 0) Modifier.consumeWindowInsets(insets.only(WindowInsetsSides.Top)) else Modifier
+            Box(used, propagateMinConstraints = true) { content() }
+        }.map {
+            it.measure(
+                constraints.copy(
+                    minHeight = (constraints.minHeight - below).coerceAtLeast(0),
+                    maxHeight = (constraints.maxHeight - below).coerceAtLeast(0),
+                ),
+            )
+        }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            page.forEach { it.place(0, below) }
+            if (height > 0) rows.forEach { it.place(left, top) }
+        }
+    }
+}
+
+private enum class TopSlot { Chrome, Page }
+
+/**
+ * The connection as a screen without a chat of its own says it on [route]: chats and threads draw
+ * the line themselves, and the screens before sign-in have none.
+ */
+fun shellConnection(route: Route, connection: ChatConnection): ChatConnection = when (route) {
+    is Route.Channel, is Route.Dm, is Route.Thread,
+    Route.Start, Route.Connect, Route.SignIn, Route.Register, Route.ForgotPassword, Route.ResetPassword,
+    -> ChatConnection.Live
+    else -> connection
+}
+
+/** The chat's "You're offline" or "Reconnecting" line, for [TopChromeLayout]'s rows. */
+@Composable
+fun ShellConnectionLine(connection: ChatConnection) = ConnectionLine(connection)
+
+object AccountNoticeText {
+    const val REVIEW = "Review sessions"
+    const val DISMISS = "Dismiss"
+    const val SIGN_IN_NOT_SAVED =
+        "Semaphore Chat can't save your sign-in on this device, so you'll need to sign in each time you open the app."
+}
+
+/** A desktop app signed in to this account: core's [message], with a way to the sessions list. */
+@Composable
+fun DesktopSignInNotice(message: String, onReview: () -> Unit, onDismiss: () -> Unit) {
+    Alert(
+        AlertSeverity.Warning,
+        message,
+        action = AlertAction(AccountNoticeText.REVIEW, onReview),
+        secondaryAction = AlertAction(AccountNoticeText.DISMISS, onDismiss),
+    )
+}
+
+/** The device can't keep the session; [onClose] null on the sign-in screen, where it stays. */
+@Composable
+fun SignInNotSavedNotice(onClose: (() -> Unit)? = null) {
+    Alert(AlertSeverity.Warning, AccountNoticeText.SIGN_IN_NOT_SAVED, onClose = onClose)
+}
