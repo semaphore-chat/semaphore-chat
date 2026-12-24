@@ -1,3 +1,7 @@
+import type { RbacAction } from '../api-client';
+
+export type { RbacAction };
+
 // RBAC Resource Types - keep in sync with backend RbacResourceType enum
 export const RBAC_RESOURCES = {
   COMMUNITY: 'COMMUNITY',
@@ -8,7 +12,8 @@ export const RBAC_RESOURCES = {
 
 export type RbacResource = typeof RBAC_RESOURCES[keyof typeof RBAC_RESOURCES];
 
-// RBAC Actions mapping - keep in sync with backend RbacActions enum
+// Every action of the server's RbacActions enum, by name. The generated `RbacAction` type holds it to that enum: a
+// missing or unknown action doesn't compile.
 export const RBAC_ACTIONS = {
   // Message Management
   CREATE_MESSAGE: 'CREATE_MESSAGE',
@@ -75,8 +80,6 @@ export const RBAC_ACTIONS = {
   CREATE_REACTION: 'CREATE_REACTION',
   DELETE_REACTION: 'DELETE_REACTION',
   ATTACH_FILES: 'ATTACH_FILES',
-  CREATE_ATTACHMENT: 'CREATE_ATTACHMENT',
-  DELETE_ATTACHMENT: 'DELETE_ATTACHMENT',
 
   // Custom Emojis
   MANAGE_EMOJIS: 'MANAGE_EMOJIS',
@@ -106,9 +109,7 @@ export const RBAC_ACTIONS = {
   UPDATE_INSTANCE_SETTINGS: 'UPDATE_INSTANCE_SETTINGS',
   READ_INSTANCE_STATS: 'READ_INSTANCE_STATS',
   MANAGE_USER_STORAGE: 'MANAGE_USER_STORAGE',
-} as const;
-
-export type RbacAction = typeof RBAC_ACTIONS[keyof typeof RBAC_ACTIONS];
+} as const satisfies { readonly [A in RbacAction]: A };
 
 // Grouped permissions for better UI display
 export const PERMISSION_GROUPS = {
@@ -167,8 +168,6 @@ export const PERMISSION_GROUPS = {
     RBAC_ACTIONS.CREATE_REACTION,
     RBAC_ACTIONS.DELETE_REACTION,
     RBAC_ACTIONS.ATTACH_FILES,
-    RBAC_ACTIONS.CREATE_ATTACHMENT,
-    RBAC_ACTIONS.DELETE_ATTACHMENT,
     RBAC_ACTIONS.MANAGE_EMOJIS,
   ],
   'Alias Groups': [
@@ -198,7 +197,24 @@ export const PERMISSION_GROUPS = {
     RBAC_ACTIONS.CREATE_SOUNDBOARD_SOUND,
     RBAC_ACTIONS.DELETE_SOUNDBOARD_SOUND,
   ],
-};
+} satisfies Record<string, readonly RbacAction[]>;
+
+// Actions the community role editor doesn't show, and why. A role that holds one keeps it on save.
+export const HIDDEN_ACTIONS = {
+  CREATE_COMMUNITY: 'Instance-wide: no community role grants it.',
+  READ_INSTANCE_SETTINGS: 'Instance administration: set on instance roles.',
+  UPDATE_INSTANCE_SETTINGS: 'Instance administration: set on instance roles.',
+  READ_INSTANCE_STATS: 'Instance administration: set on instance roles.',
+  MANAGE_USER_STORAGE: 'Instance administration: set on instance roles.',
+} as const satisfies Partial<Record<RbacAction, string>>;
+
+// Every action is in a group or hidden: a new server action fails to compile here until it is one of the two.
+type Unplaced = Exclude<
+  RbacAction,
+  (typeof PERMISSION_GROUPS)[keyof typeof PERMISSION_GROUPS][number] | keyof typeof HIDDEN_ACTIONS
+>;
+const everyActionPlaced: [Unplaced] extends [never] ? true : Unplaced = true;
+void everyActionPlaced;
 
 // Human readable action names
 export const ACTION_LABELS: Record<RbacAction, string> = {
@@ -257,8 +273,6 @@ export const ACTION_LABELS: Record<RbacAction, string> = {
   [RBAC_ACTIONS.CREATE_REACTION]: 'Add reactions',
   [RBAC_ACTIONS.DELETE_REACTION]: 'Remove reactions',
   [RBAC_ACTIONS.ATTACH_FILES]: 'Attach files',
-  [RBAC_ACTIONS.CREATE_ATTACHMENT]: 'Upload files',
-  [RBAC_ACTIONS.DELETE_ATTACHMENT]: 'Delete files',
   [RBAC_ACTIONS.MANAGE_EMOJIS]: 'Manage custom emojis',
 
   // Alias Groups
@@ -355,8 +369,6 @@ export const ACTION_DESCRIPTIONS: Record<RbacAction, string> = {
   [RBAC_ACTIONS.CREATE_REACTION]: 'Add reactions to messages.',
   [RBAC_ACTIONS.DELETE_REACTION]: 'Remove reactions from messages.',
   [RBAC_ACTIONS.ATTACH_FILES]: 'Attach files to messages.',
-  [RBAC_ACTIONS.CREATE_ATTACHMENT]: 'Upload attachments.',
-  [RBAC_ACTIONS.DELETE_ATTACHMENT]: "Delete other people's attachments.",
   [RBAC_ACTIONS.MANAGE_EMOJIS]: 'Add and remove custom emoji.',
 
   // Alias Groups
