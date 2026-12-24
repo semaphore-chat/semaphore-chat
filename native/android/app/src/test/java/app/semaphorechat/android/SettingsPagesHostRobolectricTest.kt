@@ -206,6 +206,47 @@ class SettingsPagesHostRobolectricTest {
         }
     }
 
+    /** The account card, then Edit profile on the sheet it opens. */
+    private fun editProfileFromTheCard() {
+        val me = (model.store.session.value as uniffi.semaphore.SessionState.SignedIn).me.username
+        rule.onNode(androidx.compose.ui.test.hasText("@$me") and androidx.compose.ui.test.hasClickAction()).performClick()
+        val edit = app.semaphorechat.android.screens.ProfileText.EDIT
+        until("the profile sheet") { runCatching { rule.onNodeWithText(edit).assertExists() }.isSuccess }
+        rule.onNodeWithText(edit).performClick()
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun editProfileReplacesTheOpenSectionAsTheListDoes() {
+        show()
+        model.openSettings()
+        model.openSettingsSection(SettingsSection.Appearance)
+        rule.waitForIdle()
+
+        editProfileFromTheCard()
+
+        until("the profile section") { model.navigator.top == Route.Settings(SettingsSection.Profile) }
+        val sections = model.navigator.stack.value.filterIsInstance<Route.Settings>().mapNotNull { it.section }
+        assertEquals(listOf(SettingsSection.Profile), sections)
+    }
+
+    @Test
+    fun editProfileDoesNotLeaveADirtyPage() {
+        show()
+        val notifications = model.store.settings.notifications
+        model.openSettings()
+        model.openSettingsSection(SettingsSection.Notifications)
+        until("the notification settings") { notifications.form.value is Load.Ready }
+        val before = (notifications.form.value as Load.Ready).value
+        notifications.change(before.values.copy(channelLevel = if (before.values.channelLevel == ChannelLevel.All) ChannelLevel.Nothing else ChannelLevel.All))
+        until("the unsaved bar") { runCatching { rule.onNodeWithTag("settings-unsaved-bar").assertExists() }.isSuccess }
+
+        editProfileFromTheCard()
+
+        assertEquals(Route.Settings(SettingsSection.Notifications), model.navigator.top)
+        assertTrue("the bar is flagged", (notifications.form.value as Load.Ready).value.flagged)
+    }
+
     @Test
     fun aDirtyNotificationsPageWithPushSetupOverItIsNotLeftByATapInTheList() {
         show()

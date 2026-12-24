@@ -133,7 +133,14 @@ class PeoplePickerStore(
     }
 
     fun setGroupName(text: String) = state.update {
-        if (it.submitting) it else it.copy(groupName = text.take(GROUP_NAME_MAX), error = null)
+        if (it.submitting) it else it.copy(groupName = cutName(text), error = null)
+    }
+
+    /** [text] within the limit, never cut between a surrogate pair's halves (an emoji stays whole). */
+    private fun cutName(text: String): String {
+        if (text.length <= GROUP_NAME_MAX) return text
+        val split = text[GROUP_NAME_MAX - 1].isHighSurrogate() && text[GROUP_NAME_MAX].isLowSurrogate()
+        return text.take(if (split) GROUP_NAME_MAX - 1 else GROUP_NAME_MAX)
     }
 
     /** A row or a chip was tapped: picked, or taken out again. Nothing while the call is on its way. */
@@ -154,7 +161,7 @@ class PeoplePickerStore(
             val ids = picks.selected.map { it.id }
             val id = try {
                 when (mode) {
-                    PickerMode.NewMessage -> directory.createDm(ids, picks.groupName.takeIf { ids.size > 1 && it.isNotBlank() })
+                    PickerMode.NewMessage -> directory.createDm(ids, wellFormed(picks.groupName).takeIf { ids.size > 1 && it.isNotBlank() })
                     PickerMode.AddPeople -> checkNotNull(dmId).also { directory.addMembers(it, ids) }
                 }
             } catch (_: CoreException) {
@@ -174,15 +181,13 @@ class PeoplePickerStore(
 
 /** A conversation's details, from its row and the reader (the web's `DmMembersIsland`): the reader last. */
 fun dmDetails(row: DmRow, me: UserView?): DmDetailsModel {
-    // A 1:1's row knows its other person and you are here; a group's people come from [withPresence].
+    // You are here in a 1:1; everyone else's state is unknown until [withPresence] has it.
     val others = row.members.map {
         DmMember(
             it.id,
             personName(it),
             it.username,
             avatarFileId = it.avatarFileId,
-            online = if (row.isGroup) null else row.online,
-            idle = !row.isGroup && row.idle,
         )
     }
     val members = others + listOfNotNull(
@@ -192,8 +197,6 @@ fun dmDetails(row: DmRow, me: UserView?): DmDetailsModel {
         name = dmName(row.name, row.isGroup, others.map { it.name }),
         isGroup = row.isGroup,
         members = members,
-        online = if (row.isGroup) null else row.online,
-        idle = if (row.isGroup) false else row.idle,
     )
 }
 
@@ -201,12 +204,13 @@ fun dmDetails(row: DmRow, me: UserView?): DmDetailsModel {
 fun withPresence(details: DmDetailsModel, presence: DmPresence?): DmDetailsModel {
     if (presence == null || presence.state !is LoadState.Ready) return details
     val people = presence.people.associateBy { it.userId }
-    return details.copy(
-        members = details.members.map { member ->
-            val now = people[member.id] ?: return@map member
-            member.copy(online = now.online, idle = now.idle)
-        },
-    )
+    val members = details.members.map { member ->
+        val now = people[member.id] ?: return@map member
+        member.copy(online = now.online, idle = now.idle)
+    }
+    // A 1:1's own state is its other person's.
+    val other = members.firstOrNull { !it.you }?.takeIf { !details.isGroup }
+    return details.copy(members = members, online = other?.online, idle = other?.idle == true)
 }
 
 /** Leaving a group, behind its confirm. */

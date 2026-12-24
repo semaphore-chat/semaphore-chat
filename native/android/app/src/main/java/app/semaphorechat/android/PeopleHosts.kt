@@ -14,6 +14,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import app.semaphorechat.android.kit.collectOnMain
@@ -168,7 +169,10 @@ fun ProfileSheetHost(
     onClose: () -> Unit,
     /** The 1:1 with this person is the conversation under the sheet: Message only closes it. */
     inTheirDm: Boolean = false,
+    /** Your own profile's Edit profile, after the sheet closes. */
+    onEditProfile: () -> Unit = model::editProfile,
 ) {
+    val editProfile by rememberUpdatedState(onEditProfile)
     val profile by remember(userId) { model.store.watchProfile(userId) }.collectOnMain()
     // Closed: its profile is not re-read for the rest of the session.
     DisposableEffect(userId) { onDispose { model.store.forgetProfile(userId) } }
@@ -188,7 +192,7 @@ fun ProfileSheetHost(
             },
             onEdit = {
                 onClose()
-                model.editProfile()
+                editProfile()
             },
             onRetry = model.store::retry,
             onClose = onClose,

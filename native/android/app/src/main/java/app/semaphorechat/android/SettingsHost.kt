@@ -78,6 +78,18 @@ import uniffi.semaphore_mobile.exportLogs
 import uniffi.semaphore_mobile.logsExportFileName
 import uniffi.semaphore_mobile.setDebugLogging
 
+/**
+ * A section opened from inside Settings (the list, your profile's Edit profile): it replaces the one
+ * open, unless [guard] holds an unsaved page.
+ */
+internal fun openSectionFromSettings(model: AppModel, guard: SettingsGuard?, next: SettingsSection) {
+    if (guard?.blocked() == true) return
+    // A section replaced by another stops being read; a clean draft goes with it.
+    model.navigator.stack.value.filterIsInstance<Route.Settings>()
+        .mapNotNull { it.section }.filter { it != next }.forEach(model.store.settings::close)
+    model.navigator.openSectionFromList(Route.Settings(next))
+}
+
 /** Your own status text, kept current while the account card shows. */
 @Composable
 private fun rememberOwnStatus(model: AppModel, userId: String): String? {
@@ -116,14 +128,7 @@ fun SettingsHost(
             account = me?.let { SettingsAccount(it.id, personName(it), it.username, it.avatarFileId, rememberOwnStatus(model, it.id)) },
             onOpenProfile = onOpenProfile,
             onBack = { if (guard?.blocked() != true) model.back() },
-            onOpen = { next ->
-                if (guard?.blocked() != true) {
-                    // A section replaced by another stops being read; a clean draft goes with it.
-                    model.navigator.stack.value.filterIsInstance<Route.Settings>()
-                        .mapNotNull { it.section }.filter { it != next }.forEach(settings::close)
-                    model.navigator.openSectionFromList(Route.Settings(next))
-                }
-            },
+            onOpen = { next -> openSectionFromSettings(model, guard, next) },
             onSignOut = { if (guard?.blocked() != true) model.signOut.ask() },
             version = BuildConfig.VERSION_NAME,
             instanceAdmin = adminState.rights?.showAdmin == true,

@@ -28,6 +28,7 @@ import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SettingsGuard
 import app.semaphorechat.android.screens.SettingsPaneText
 import app.semaphorechat.android.screens.SettleDefaults
+import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.isFirstLevelSection
 import app.semaphorechat.android.screens.phonePaneOf
 import app.semaphorechat.android.screens.sectionOf
@@ -118,6 +119,7 @@ fun SettingsPagesHost(
             dmOnline = null,
             format = rememberChatFormat(LocalContext.current),
             onClose = { profileOpen = false },
+            onEditProfile = { openSectionFromSettings(model, guard, SettingsSection.Profile) },
         )
     }
 }
