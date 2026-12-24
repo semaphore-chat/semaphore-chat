@@ -7,6 +7,146 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-24
+
+The **native desktop app now does everything the old Electron app and the web app do, and the web app has only the new design.** Roles get name colours and their own groups in the member list, moderators can remove someone from a call, and unread badges, reconnecting and screen sharing are more reliable. The Android app no longer shares your phone's screen.
+
+### ⚠️ Breaking changes / upgrade checklist
+
+- **Back up the database and your uploads before you update** (the uploads folder, or your S3 bucket).
+- **Two small migrations** run with the normal `prisma migrate deploy`:
+  - `20261222200000_add_role_colour_and_hoist` adds a role's colour and "show separately" setting. Existing community roles, except the default Member role, start out shown separately, so member lists look as before. (#1525)
+  - `20261222200100_user_roles_community_role_index` adds an index on role holders. (#1525)
+- **Message uploads that were never attached to a message are deleted after 7 days,** from the first night on, at most 500 a day, oldest first. **There is no undo.** (#1608)
+- **The old web design is gone, and so is the switch back to it.** Everyone gets the new design, including people who had switched back. (#1606, #1613)
+- **The Electron desktop app is now built from a frozen branch and gets fixes only.** It keeps the old design. (#1572, #1604)
+- **The Android app no longer offers sharing your phone's screen.** Watching other people's shares stays. (#1591)
+- **Update the server before the apps.** Role colours, moderator actions in calls and notification settings that follow you need this server.
+- **No new environment variables.** Coming from 0.14 or earlier, follow the 0.15.0 checklist first.
+
+### Upgrade notes
+
+1. **Back up the database and your uploads.** Migrations are not reverted if you go back to an older version, and deleted uploads only come back from your backup.
+2. Pull the new images (or upgrade the chart) and run the migrations; the Compose and Helm setups do this at start.
+3. If the index migration (`20261222200100`) is interrupted or fails, follow the commands at the top of its `migration.sql`, then run the migrations again.
+4. Old uploads need no action: the server removes them by itself, a few each day. If you want to keep any, save them from your backup.
+5. Tell your users that the switch to the old web design is gone.
+6. If you use the Electron app, consider moving to the native desktop app; see the download page in the docs. New features arrive there.
+7. Tell Android users who shared their phone's screen that they need the desktop or web app for that.
+8. Optional: profile pictures and banners replaced before this release are still stored. The `orphaned-files` script lists them, and deletes them when you ask it to; see [Orphaned files](https://docs.semaphorechat.app/operations/orphaned-files/). (#1547)
+9. Once the server runs the new version, update the apps: the native desktop and Android apps and the Electron app offer the update themselves.
+
+### Added
+
+#### Web app
+
+- **Alt+Up and Alt+Down move between DM conversations** (with Shift, between unread ones). (#1615)
+- **Right-click or long-press a community icon** for Mark as read, Invite people, Community settings and Leave community. "Keyboard shortcuts" is in the account menu. (#1615)
+- **Roles can have a name colour and their own group in the member list.** Names are adjusted so they stay readable on your theme. (#1525, #1534, #1536)
+- **"New messages since" bar:** says how many messages are new and since when, jumps to the first one and marks the conversation read. The New divider stays put. (#1560)
+- **Remove someone from a voice call** without removing them from the community. (#1554)
+
+#### Desktop app
+
+- **Role colours and member groups,** also in the role editor. (#1542, #1552)
+- **"New messages since" bar** in channels and DMs. (#1564)
+- **Remove from call** for moderators. (#1554)
+- **Soundboard:** plays sounds itself (so deafen and your volume apply), shows who is playing, has its own volume, "Mute soundboard" per person and a Stop button. (#1535, #1538)
+- **Video:** playback speed, full screen, and full screen for clips in My Clip Library. (#1582, #1595)
+- **Calls:** faces on tiles you are not watching, the call view works from the keyboard, and "Copy link" when you are alone in a voice channel. (#1581)
+- **Recently used emoji** in the picker. (#1558)
+- **Home button,** "Open community" in Admin, invite totals, filters and exact expiry dates, and "Copy command" for .deb and .rpm updates. (#1584)
+- Ctrl+Shift+Z to redo, and spell checking follows your system language. (#1582)
+
+#### Android app
+
+- **Role colours and member groups,** also in the role editor. (#1542, #1552)
+- **Channel permissions per role,** including who can see a private channel. (#1532)
+- **Mark a whole community as read,** and its notification settings, from the community menu. (#1526)
+- **Soundboard:** plays sounds itself (also while you are muted), shows which sound a person is playing and can mute one person's soundboard. (#1546)
+- **Muted channels are dimmed.** (#1559)
+
+### Changed
+
+- **The new design is the only web design;** the old one's code is deleted. (#1606, #1613)
+- **Deleting a community asks you to type its name,** the same way everywhere, also in instance admin. (#1568, #1607)
+- **Voice menus only offer moderator actions on people you may moderate.** (#1554)
+- **Changing notification settings on one device updates your other devices** at once. (#1565)
+- **Desktop: a thread beside its channel is wider,** a narrow message box puts the text above its buttons, and Settings > Desktop App explains that the app is signed in to one server at a time. (#1605)
+- **Android: other people's screen shares are easier to find,** with a Live mark, who is live in the call's status, and moving between shares. (#1591)
+- **Desktop and Android mark a community read in one request.** (#1526)
+- **Replacing or clearing your avatar or banner deletes the old picture,** and old replay snapshots are removed sooner. (#1547, #1551)
+- **API:** appearance settings no longer include `newDesign`, and it is ignored if sent. Nothing to do when upgrading. (#1611)
+
+### Fixed
+
+#### Server
+
+- **Members can leave a private channel.** (#1616)
+- Saving a role no longer fails over "Upload files" or "Delete files". Those two entries did nothing and are gone. (#1617)
+- The list of direct messages no longer opens slower as conversations get longer. (#1617)
+- **Unread badges and notifications no longer stick** after you have read or written in a channel, or after a message is deleted or removed. Removed messages and your own no longer count as unread. (#1608)
+- Retrying a failed attachment works again after a week. (#1608)
+- Unused message uploads no longer count against your storage quota. (#1608)
+
+#### Web app
+
+- Leaving a voice room while it loaded no longer shows the room again for a moment. (#1612)
+- Pictures, avatars and files on screen keep their link after you scroll past many others. (#1612)
+- **A screen share in a voice room loads at full quality.** (#1589)
+- **Small screen shares** (under 960 pixels wide) from the web and desktop apps reach viewers whose browser can't play H.264. (#1543)
+- Downloading a clip or replay, and uploading a picture, emoji or sound, no longer fails when your sign-in has just expired. (#1548)
+- On a tablet, a thread opened from a link closes on the first press of Close. (#1600)
+- The channel permission editor's text reads correctly when one role keeps its permissions. (#1543)
+
+#### Desktop app
+
+- **Your camera and screen share no longer show as on when they aren't being sent,** share sound keeps working after a reconnect, and the call bar says why one stopped. (#1544, #1557)
+- **Small screen shares reach viewers without H.264.** (#1543)
+- **Settings that can't be saved are reported and tried again,** a microphone or speakers that fail to reopen are retried, and others see your deafen state correctly. (#1602)
+- **Linux: calls no longer offer Docker or virtual machine network addresses,** which could make the connection keep switching routes. (#1518)
+- A refused server mute says why, and keys keep working in the voice menu. (#1554)
+- A long clip name no longer runs off its preview. (#1595)
+- **A screen share or camera started right after joining a call no longer stays invisible to others.** (#1631)
+- Leaving a call is more reliable. (#1630)
+
+#### Desktop and Android apps
+
+- **Catching up after a reconnect is far more reliable:** it tries again if it fails, messages you sent no longer stay marked as failed, and after a long time offline a chat opens at the first unread message instead of marking everything read. (#1592, #1609)
+- No more disappearing messages after a reconnect when your own message arrived late, and "jump to present" shows when messages after a long gap can't be loaded. (#1609)
+- An unread badge no longer stays on the chat you are reading, and messages you never saw are no longer marked as read after two long gaps. (#1618)
+- Retrying a file that uploaded but didn't attach only attaches it, and a failed file keeps its Retry button. (#1618)
+- Signing in again is no longer affected by requests from before you signed out. (#1618)
+- Rejoining a call at once after leaving keeps you in its list of people. (#1618)
+- A message sent just as the app connected or reconnected is no longer missed until the next reload. Also on the web. (#1640)
+- **A call that ends while it is still connecting can no longer crash the app.** (#1624)
+- Push to talk and the soundboard behave correctly after a moderator's mute is lifted. (#1628)
+- "Used up" invites are worded the same, and large counts read "1M" rather than "1.0M". (#1628)
+- Replies to a webhook's post show the webhook's name in the quote, and "Remove timeout" is no longer offered on a higher role's timeout. Also on the web. (#1629)
+- A long name in a reply quote no longer pushes the quoted words off the line on the web. (#1629)
+- **Group DMs made or changed elsewhere show up at once,** and so does being given or losing an instance role. (#1562, #1577)
+- A server or proxy that ignores `Range` no longer makes files download over and over. (#1563)
+
+#### Android app
+
+- A dropped call rejoins as soon as the network changes or the phone wakes. (#1628)
+- Server and network errors no longer show as raw text or a proxy's error page. (#1628)
+- A DM call answered as the app opens no longer runs without its call service. (#1632)
+- **Unmuting just before a quick reconnect no longer leaves the mic shown on while nobody hears you.** Mute and deafen also take effect at once during a reconnect. (#1540)
+- Answering early from a headset no longer closes the call, and a call that fails to join is cleared properly. (#1580)
+- On a tablet, the chat side no longer stays empty when a channel closes just as it opens. (#1593)
+
+#### Development
+
+- The web build no longer carries the old design; tests, stories, screenshots and docs use the new one. (#1589, #1596, #1598)
+- Releases can build the Electron app from its own branch. (#1572, #1604)
+- The download pages point at the native apps first. (#1553, #1569)
+- Changelogs for 0.15.0 and 0.15.1. (#1541, #1561, #1599)
+- Tests, the native API contract and internal tidy-ups. (#1533, #1567, #1573, #1610, #1619)
+- Android device tests and the LiveKit patch check are stricter. (#1620)
+- LiveKit server 1.14.1 and the Android fix for joining a call unheard already shipped in 0.15.0. (#1531, #1555)
+- Dependency updates for the recorder. (#1142, #1405)
+
 ## [0.15.1] - 2026-12-23
 
 A bug-fix release: alerts and calls you could miss, people shown in voice channels they had left, and a dozen faults in the web app's new design. No migrations, no new environment variables, no new features.
