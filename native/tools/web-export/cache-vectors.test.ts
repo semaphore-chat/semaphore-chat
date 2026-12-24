@@ -69,6 +69,10 @@ function keyName(queryKey: unknown): string {
 function spiedClient(data: (key: string) => unknown) {
   const client = new QueryClient();
   const touched: Touched = { invalidate: new Set(), set: new Set(), remove: new Set(), reset: new Set() };
+  // Only whether an entry is there matters: what it holds is read through the spy below.
+  for (const key of searchedFor) {
+    if (data(keyName(key)) !== undefined) client.setQueryData(key, {});
+  }
   vi.spyOn(client, 'getQueryData').mockImplementation(((key: unknown) => data(keyName(key))) as never);
   vi.spyOn(client, 'cancelQueries').mockResolvedValue(undefined);
   vi.spyOn(client, 'invalidateQueries').mockImplementation((async (filters: { queryKey: unknown }) => {
@@ -90,6 +94,13 @@ function spiedClient(data: (key: string) => unknown) {
   return { client, touched };
 }
 
+/** The queries `applyToMessage` looks for in the cache instead of building their exact key. */
+const searchedFor = [
+  [{ _id: 'messagesControllerFindAroundForChannel', path: { channelId: 'chan' } }],
+  [{ _id: 'messagesControllerFindAroundForGroup', path: { groupId: 'dm' } }],
+  [{ _id: 'threadsControllerGetReplies', path: { parentMessageId: 'parent' }, query: { limit: 50, continuationToken: '' } }],
+];
+
 const message = (overrides: object) => ({
   id: 'msg', authorId: 'someone', spans: [], reactions: [], attachments: [], ...overrides,
 });
@@ -102,26 +113,32 @@ const common = {
   createdAt: NOW.toISOString(), authorId: 'someone',
 };
 const payloads = [
-  { ...common, channelId: 'chan', directMessageGroupId: null, message: message({ channelId: 'chan', directMessageGroupId: null }) },
-  { ...common, channelId: null, directMessageGroupId: 'dm', message: message({ channelId: null, directMessageGroupId: 'dm' }) },
+  { ...common, channelId: 'chan', directMessageGroupId: null, message: message({ channelId: 'chan', directMessageGroupId: null, parentMessageId: 'parent' }) },
+  { ...common, channelId: null, directMessageGroupId: 'dm', message: message({ channelId: null, directMessageGroupId: 'dm', parentMessageId: 'parent' }) },
 ];
 const profile = (id: string) => ({ id });
 /**
  * A handler that writes to a list or thread skips a write that changes nothing (`writeFromEvent`),
  * so each shape a handler needs in order to write has to be here: empty (a new message or reply is
  * added) and holding the payload's message (a reaction, edit or delete finds it). `replies` is the
- * thread cache's shape; every key gets every shape, so it sits beside `pages`.
+ * thread cache's shape; every key gets every shape, so it sits beside `pages`. Pinned messages are a
+ * plain list. A thread and the windows around a jumped-to message are found by searching the real
+ * query cache, so `spiedClient` also puts those there.
  */
 const cacheOf = (messages: object[], pageParam: string, me: string) => (key: string) =>
   key === 'userControllerGetProfile'
     ? profile(me)
-    : { users: [], notifications: [], pages: [{ messages }], pageParams: [pageParam], replies: messages };
+    : key.startsWith('moderationControllerGetPinnedMessages')
+      ? messages
+      : { users: [], notifications: [], pages: [{ messages }], pageParams: [pageParam], replies: messages };
 const caches: Array<(key: string) => unknown> = [
   () => undefined,
   cacheOf([], '', 'me'),
   // The sender's own message, in a window detached from the live edge.
   cacheOf([], 'cursor', 'someone'),
   cacheOf([message({})], '', 'me'),
+  // The payload's thread parent, for an event about it (a new reply count).
+  cacheOf([message({ id: 'parent' })], '', 'me'),
 ];
 
 const sorted = (set: Set<string>) => [...set].sort();
@@ -129,6 +146,11 @@ const rules: Record<string, Record<string, string[]>> = {};
 let reconnect: Record<string, unknown> = {};
 
 describe('socket rules', () => {
+  // Some handlers gather a burst of events into one refetch on a timer: that is run too.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: NOW });
+  });
+
   for (const name of Object.values(ServerEvents) as string[]) {
     it(`exports ${name}`, async () => {
       const handlers = (handlerRegistry as Record<string, unknown[] | undefined>)[name];
@@ -139,6 +161,7 @@ describe('socket rules', () => {
           for (const handler of handlers ?? []) {
             await (handler as (p: unknown, c: unknown) => unknown)(payload, client);
           }
+          await vi.runAllTimersAsync();
           for (const kind of ['invalidate', 'set', 'remove', 'reset'] as const) {
             touched[kind].forEach((key) => union[kind].add(key));
           }

@@ -44,6 +44,28 @@ const CONTEXT_MESSAGES: [&str; 2] = [
     "messagesControllerFindAllForChannel:channelId",
     "messagesControllerFindAllForGroup:groupId",
 ];
+/// One channel's pins, which the web reads again when the event's message is among them. Core
+/// patches the pin instead, except on a pin or unpin.
+const PINNED_LIST: &str = "moderationControllerGetPinnedMessages:channelId";
+/// Everywhere the web writes a changed message besides threads and the pins. Core holds no query
+/// for the last three: a jump is the conversation's own window, and a thread's parent is its
+/// channel's row.
+const MESSAGE_COPIES: [&str; 5] = [
+    CONTEXT_MESSAGES[0],
+    CONTEXT_MESSAGES[1],
+    "messagesControllerFindAroundForChannel:channelId",
+    "messagesControllerFindAroundForGroup:groupId",
+    "messagesControllerFindOne:id",
+];
+/// [`MESSAGE_COPIES`] and the thread, for an event that can be about a reply.
+const MESSAGE_AND_REPLY_COPIES: [&str; 6] = [
+    MESSAGE_COPIES[0],
+    MESSAGE_COPIES[1],
+    MESSAGE_COPIES[2],
+    MESSAGE_COPIES[3],
+    MESSAGE_COPIES[4],
+    "threadsControllerGetReplies:parentMessageId",
+];
 const VOICE_FALLBACK: &[&str] = &[
     "dmVoicePresenceControllerGetDmPresence",
     "userVoicePresenceControllerGetMyVoiceChannels",
@@ -78,14 +100,19 @@ const NEW_MESSAGE_RULE: EventRule = EventRule {
     remove: &[],
     reset: &CONTEXT_MESSAGES,
 };
-const REACTION_RULE: EventRule = sets(&[
-    CONTEXT_MESSAGES[0],
-    CONTEXT_MESSAGES[1],
-    "threadsControllerGetReplies:parentMessageId",
-]);
+const MESSAGE_CHANGE_RULE: EventRule = EventRule {
+    invalidate: &[PINNED_LIST],
+    set: &MESSAGE_AND_REPLY_COPIES,
+    remove: &[],
+    reset: &[],
+};
 const PIN_RULE: EventRule = EventRule {
-    invalidate: &["moderationControllerGetPinnedMessages:channelId"],
-    set: &["messagesControllerFindAllForChannel:channelId"],
+    invalidate: &[PINNED_LIST],
+    set: &[
+        "messagesControllerFindAllForChannel:channelId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindOne:id",
+    ],
     remove: &[],
     reset: &[],
 };
@@ -217,8 +244,15 @@ pub fn rule(name: &str) -> Option<EventRule> {
             "communityControllerFindOne",
         ]),
         "deleteMessage" => EventRule {
-            invalidate: &[],
-            set: &CONTEXT_MESSAGES,
+            invalidate: &["messagesControllerFindOne:id", PINNED_LIST],
+            // Without the by-id copy, which is read again rather than written.
+            set: &[
+                CONTEXT_MESSAGES[0],
+                CONTEXT_MESSAGES[1],
+                "messagesControllerFindAroundForChannel:channelId",
+                "messagesControllerFindAroundForGroup:groupId",
+                "threadsControllerGetReplies:parentMessageId",
+            ],
             remove: &["threadsControllerGetReplies:parentMessageId"],
             reset: &[],
         },
@@ -266,8 +300,13 @@ pub fn rule(name: &str) -> Option<EventRule> {
             "notificationsControllerGetChannelOverrides",
         ]),
         "notificationSettingsUpdated" => invalidates(&["notificationsControllerGetSettings"]),
+        // The scope that says which rows is read by the reducer; the unread counts are its own.
+        "notificationsRead" => invalidates(&[
+            "notificationsControllerGetNotifications",
+            "notificationsControllerGetUnreadCount",
+        ]),
         "newThreadReply" => sets(&["threadsControllerGetReplies:parentMessageId"]),
-        "reactionAdded" | "reactionRemoved" => REACTION_RULE,
+        "reactionAdded" | "reactionRemoved" | "updateMessage" => MESSAGE_CHANGE_RULE,
         "readReceiptUpdated" => EventRule {
             invalidate: &["readReceiptsControllerGetDmPeerReads:directMessageGroupId"],
             set: &[
@@ -323,7 +362,12 @@ pub fn rule(name: &str) -> Option<EventRule> {
             CHANNEL_PERMISSIONS[2],
             CHANNEL_PERMISSIONS[3],
         ]),
-        "threadReplyCountUpdated" | "updateMessage" => sets(&CONTEXT_MESSAGES),
+        "threadReplyCountUpdated" => EventRule {
+            invalidate: &[PINNED_LIST],
+            set: &MESSAGE_COPIES,
+            remove: &[],
+            reset: &[],
+        },
         "timeoutRemoved" | "userTimedOut" => TIMEOUT_RULE,
         // A ban was lifted: the ban list and the log have a new entry; the membership list does
         // not change, as the user has to rejoin.
@@ -914,15 +958,19 @@ impl State {
                 self.heard_reaction(&event.message_id);
                 self.confirm_reaction_added(&event.message_id, &reaction);
                 self.reaction_users_changed(Some(&event.message_id));
+                let change = |dto: &mut MessageDto| {
+                    match dto.reactions.iter_mut().find(|r| r.emoji == reaction.emoji) {
+                        Some(existing) => *existing = reaction.clone(),
+                        None => dto.reactions.push(reaction.clone()),
+                    }
+                };
                 self.edit_rows(
                     context(&event.channel_id, &event.direct_message_group_id),
                     event.parent_message_id.as_deref(),
                     &event.message_id,
-                    |dto| match dto.reactions.iter_mut().find(|r| r.emoji == reaction.emoji) {
-                        Some(existing) => *existing = reaction.clone(),
-                        None => dto.reactions.push(reaction.clone()),
-                    },
+                    change,
                 );
+                self.edit_pins(&event.message_id, change);
                 self.reapply_pending_reactions(&event.message_id);
             }
             ServerEvent::ReactionRemoved(event) => {
@@ -930,12 +978,14 @@ impl State {
                 self.heard_reaction(&event.message_id);
                 self.confirm_reactions(&event.message_id, &reactions);
                 self.reaction_users_changed(Some(&event.message_id));
+                let change = |dto: &mut MessageDto| dto.reactions = reactions.clone();
                 self.edit_rows(
                     context(&event.channel_id, &event.direct_message_group_id),
                     event.parent_message_id.as_deref(),
                     &event.message_id,
-                    |dto| dto.reactions = reactions.clone(),
+                    change,
                 );
+                self.edit_pins(&event.message_id, change);
                 self.reapply_pending_reactions(&event.message_id);
             }
             ServerEvent::MessagePinned(event) => {

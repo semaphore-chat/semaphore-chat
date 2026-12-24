@@ -1509,6 +1509,36 @@ async fn edits_and_updates_reach_the_cached_pins() {
 }
 
 #[tokio::test]
+async fn others_reactions_reach_the_cached_pins() {
+    let id = uuid(1);
+    let mut pinned = message_json(&id, "ava", "x");
+    pinned["pinned"] = json!(true);
+    let mut rig = rig_with(vec![dto(pinned.clone())]).await;
+    rig.backend.set_pins(&[dto(pinned)]);
+    rig.core.pinned_messages(CHANNEL.into());
+    rig.settle().await;
+
+    rig.core.ingest(reaction_added(&id, "👍", &["ava"]));
+    let events = rig.sync();
+    assert!(views(&events).contains(&ViewKey::Pins {
+        channel_id: CHANNEL.into()
+    }));
+    let list = rig.core.pinned_messages(CHANNEL.into());
+    assert_eq!(list.rows[0].row.reactions[0].count, 1);
+
+    rig.core.ingest(event(
+        "reactionRemoved",
+        json!({
+            "messageId": id, "channelId": CHANNEL, "directMessageGroupId": null,
+            "parentMessageId": null, "emoji": "👍", "reactions": [],
+        }),
+    ));
+    rig.sync();
+    let list = rig.core.pinned_messages(CHANNEL.into());
+    assert!(list.rows[0].row.reactions.is_empty());
+}
+
+#[tokio::test]
 async fn a_moderator_rereads_a_removed_message_instead_of_taking_the_blank_socket_copy() {
     let id = uuid(1);
     let mut kept = message_json(&id, "ava", "kept");
