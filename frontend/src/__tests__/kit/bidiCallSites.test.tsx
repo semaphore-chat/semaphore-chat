@@ -11,8 +11,9 @@ import { segmentsLine } from '../../data/chat/toSegments';
 import { replyBannerLine, toQuoteView } from '../../data/chat/messageRowModel';
 import { getMessageActionModel, messageCopyText } from '../../data/chat/messageActionModel';
 import { pinnedText } from '../../data/chat/usePinnedList';
+import { resultText } from '../../shell/lounge/screens/chat/SearchPanel';
 import { buildPreviewText } from '../../hooks/useMessageListAnnouncer';
-import { getMessagePreview, plainSpanText } from '../../utils/notificationHelpers';
+import { plainSpanText } from '../../utils/notificationHelpers';
 import { spansToText } from '../../utils/mentionParser';
 import { SpanType } from '../../types/message.type';
 
@@ -32,15 +33,15 @@ describe('previews drop bidi controls', () => {
   it('pinnedText', () => {
     expect(pinnedText({ spans } as never)).toBe(clean);
   });
+  it('a search result', () => {
+    expect(resultText({ spans } as never)).toBe(clean);
+  });
   it('the announcer line', () => {
     const text = buildPreviewText(
       createMessage({ spans: [createSpan({ text: dirty }), { type: SpanType.SPECIAL_MENTION, specialKind: 'he‮re' } as never] }),
     );
     expect(text).not.toMatch(BIDI);
     expect(text).toContain(clean);
-  });
-  it('getMessagePreview (notification list)', () => {
-    expect(getMessagePreview({ message: { spans } } as never)).toBe(clean);
   });
   it('plainSpanText (desktop notification body)', () => {
     expect(plainSpanText(spans)).toBe(clean);
