@@ -45,6 +45,7 @@ fun PeoplePickerHost(store: PeoplePickerStore, onClose: () -> Unit, onDone: (Str
         PeoplePickerActions(
             onQuery = store::setQuery,
             onToggle = store::toggle,
+            onGroupName = store::setGroupName,
             onRetry = store::retry,
             // The callback runs on the store's Default scope: hop to the UI before writing its state.
             onSubmit = { store.submit { id -> ui.launch(UiDispatcher) { onDone(id) } } },
@@ -83,7 +84,10 @@ fun DmSheetsHost(
     onOpenPerson: (String) -> Unit = {},
 ) {
     val dms by model.store.inbox.dms.collectOnMain()
-    val details = remember(dms, dmId) { model.details(dmId) }
+    val watched = remember(dmId) { model.store.watchDmPresence(dmId) }
+    DisposableEffect(watched) { onDispose { model.store.forgetDmPresence(dmId) } }
+    val presence by watched.collectOnMain()
+    val details = remember(dms, presence, dmId) { model.details(dmId)?.let { withPresence(it, presence) } }
     val leave = remember(dmId) { model.leaveStore() }
     val phase by leave.phase.collectOnMain()
     val ui = rememberCoroutineScope()

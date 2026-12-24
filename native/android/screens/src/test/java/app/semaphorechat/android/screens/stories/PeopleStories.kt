@@ -123,6 +123,9 @@ val PEOPLE_STORIES: List<Story> = listOf(
     Story("screen-newmsg-results") { Picker(ready("a")) },
     Story("screen-newmsg-one-picked") { Picker(ready("a", selected = listOf(FOUND[0]))) },
     Story("screen-newmsg-group-picked") { Picker(ready("a", selected = listOf(FOUND[0], FOUND[1]))) },
+    Story("screen-newmsg-group-named") {
+        Picker(ready("a", selected = listOf(FOUND[0], FOUND[1])).copy(groupName = "Launch crew for the Friday shoot and everything after it"))
+    },
     Story("screen-newmsg-many-picked") { Picker(ready("a", people = LONG_FOUND, selected = LONG_FOUND.take(3) + MANY)) },
     Story("screen-newmsg-long") { Picker(ready("some", people = LONG_FOUND, selected = listOf(LONG_FOUND[0]))) },
     Story("screen-newmsg-empty") { Picker(PeoplePickerModel(query = "zzz", status = SearchStatus.Ready)) },
@@ -139,6 +142,14 @@ val PEOPLE_STORIES: List<Story> = listOf(
         WithImages { Picker(ready("a", people = FOUND.map { it.copy(avatarFileId = pictures[it.id]) }), PickerMode.AddPeople) }
     },
     Story("screen-dm-details-group") { Details(GROUP) },
+    // H3: online (one of them idle) and offline, each headed.
+    Story("screen-dm-details-group-presence") {
+        Details(
+            GROUP.copy(
+                members = MEMBERS.map { it.copy(online = it.id != "u-diego" && it.id != "u-noor", idle = it.id == "u-sam") },
+            ),
+        )
+    },
     Story("screen-dm-details-group-long") {
         Details(
             DmDetailsModel(
@@ -150,10 +161,10 @@ val PEOPLE_STORIES: List<Story> = listOf(
         )
     },
     Story("screen-dm-details-online") {
-        Details(DmDetailsModel("Priya Raman", isGroup = false, members = listOf(DmMember("u-priya", "Priya Raman", "priya"), DmMember("u-me", "Alex", "alex", you = true)), online = true))
+        Details(DmDetailsModel("Priya Raman", isGroup = false, members = listOf(DmMember("u-priya", "Priya Raman", "priya", online = true), DmMember("u-me", "Alex", "alex", you = true, online = true)), online = true))
     },
     Story("screen-dm-details-offline") {
-        Details(DmDetailsModel("Priya Raman", isGroup = false, members = listOf(DmMember("u-priya", "Priya Raman", "priya"), DmMember("u-me", "Alex", "alex", you = true)), online = false))
+        Details(DmDetailsModel("Priya Raman", isGroup = false, members = listOf(DmMember("u-priya", "Priya Raman", "priya", online = false), DmMember("u-me", "Alex", "alex", you = true, online = true)), online = false))
     },
     Story("screen-dm-leave-confirm") { Details(GROUP, LeavePhase.Confirming) },
     Story("screen-dm-leave-working") { Details(GROUP, LeavePhase.Working) },

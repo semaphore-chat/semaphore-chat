@@ -2,6 +2,11 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.dmMemberGroups
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.DmRow
+import uniffi.semaphore.DmPresence
+import uniffi.semaphore.DmPersonPresence
 import app.semaphorechat.android.kit.Presence
 import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.MessagePhase
@@ -34,6 +39,7 @@ class PeopleStoreTest {
         val limits = mutableListOf<UInt>()
         val created = mutableListOf<List<String>>()
         val added = mutableListOf<Pair<String, List<String>>>()
+        val names = mutableListOf<String?>()
         val left = mutableListOf<String>()
         var users = listOf(user("u-me", "me"), user("u-ava", "ava", "Ava Stone"), user("u-sam", "sam"), user("u-noor", "noor", "Noor"))
         var searchFails = false
@@ -49,10 +55,11 @@ class PeopleStoreTest {
             return users.filter { it.username.contains(query, ignoreCase = true) || it.displayName?.contains(query, ignoreCase = true) == true }
         }
 
-        override suspend fun createDm(userIds: List<String>): String {
+        override suspend fun createDm(userIds: List<String>, name: String?): String {
             gate?.await()
             if (createFails) throw CoreException.Failed("FORBIDDEN (403): no")
             created += userIds
+            names += name
             return createdId
         }
 
@@ -471,5 +478,51 @@ class PeopleStoreTest {
         directory.gate!!.complete(Unit)
         advanceUntilIdle()
         assertEquals(listOf("dm-ann"), opened)
+    }
+
+    @Test
+    fun aGroupsNameIsSentAndAOneToOneSendsNone() = runTest {
+        val directory = FakeDirectory()
+        val group = picker(directory)
+        group.toggle(PickPerson("u-ava", "Ava", "ava"))
+        group.toggle(PickPerson("u-sam", "Sam", "sam"))
+        group.setGroupName("x".repeat(GROUP_NAME_MAX + 5))
+        assertEquals(GROUP_NAME_MAX, group.model.value.groupName.length)
+        group.setGroupName("Launch crew")
+        group.submit {}
+        advanceUntilIdle()
+        // Back to one person: the name typed before is not sent.
+        val single = picker(directory)
+        single.toggle(PickPerson("u-ava", "Ava", "ava"))
+        single.toggle(PickPerson("u-sam", "Sam", "sam"))
+        single.setGroupName("Launch crew")
+        single.toggle(PickPerson("u-sam", "Sam", "sam"))
+        single.submit {}
+        advanceUntilIdle()
+        assertEquals(listOf("Launch crew", null), directory.names)
+        group.close()
+        single.close()
+    }
+
+    @Test
+    fun eachPersonInTheDetailsHasTheirOwnState() {
+        val me = user("u-me", "me")
+        val row = DmRow("dm", null, false, listOf(user("u-ava", "ava")), null, 0u, 0u, online = false, idle = false)
+        val before = dmDetails(row, me)
+        assertEquals("your row is not the other person's", listOf(false, true), before.members.map { it.online })
+        val presence = DmPresence(
+            LoadState.Ready,
+            listOf(DmPersonPresence("u-ava", online = true, idle = true), DmPersonPresence("u-me", online = true, idle = false)),
+        )
+        assertEquals(listOf("u-ava" to true, "u-me" to false), withPresence(before, presence).members.map { it.id to it.idle })
+        val group = dmDetails(row.copy(isGroup = true), me)
+        assertEquals("unknown until core says", listOf(null, null), group.members.map { it.online })
+        assertEquals(group, withPresence(group, DmPresence(LoadState.Loading, presence.people)))
+        val offline = DmPresence(LoadState.Ready, listOf(DmPersonPresence("u-ava", false, false), DmPersonPresence("u-me", true, false)))
+        assertEquals(
+            listOf("Online — 1" to listOf("u-me"), "Offline — 1" to listOf("u-ava")),
+            dmMemberGroups(withPresence(group, offline).members).map { (title, people) -> title to people.map { it.id } },
+        )
+        assertEquals(listOf<String?>(null), dmMemberGroups(group.members).map { it.first })
     }
 }

@@ -28,7 +28,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.DmPresence
 import uniffi.semaphore.DmRow
+import uniffi.semaphore.LoadState
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.UserView
 
@@ -38,10 +40,14 @@ const val SEARCH_DEBOUNCE_MS = 300L
 /** The web's `NEW_DM_SEARCH_LIMIT`. */
 private const val SEARCH_LIMIT = 25u
 
+/** The most a group's name holds (core refuses a longer one): the field stops there. */
+const val GROUP_NAME_MAX = 100
+
 /** The four calls the people pickers and the details make on core; a fake in the unit tests. */
 interface PeopleDirectory {
     suspend fun search(query: String, limit: UInt): List<UserView>
-    suspend fun createDm(userIds: List<String>): String
+    /** [name] is a group's; core drops it for a 1:1 and trims it. */
+    suspend fun createDm(userIds: List<String>, name: String? = null): String
     suspend fun addMembers(dmId: String, userIds: List<String>)
     suspend fun leave(dmId: String)
 }
@@ -51,7 +57,7 @@ class CorePeople(private val core: SemaphoreCoreInterface) : PeopleDirectory {
     override suspend fun search(query: String, limit: UInt): List<UserView> = core.searchUsers(query, limit)
 
     // The server decides 1:1 or group from the count, and a 1:1 that exists comes back as itself.
-    override suspend fun createDm(userIds: List<String>): String = core.createDm(userIds, null)
+    override suspend fun createDm(userIds: List<String>, name: String?): String = core.createDm(userIds, name)
 
     override suspend fun addMembers(dmId: String, userIds: List<String>) = core.addDmMembers(dmId, userIds)
 
@@ -126,6 +132,10 @@ class PeoplePickerStore(
         state.update { if (it.query.trim() == query) it.copy(status = SearchStatus.Ready, people = people) else it }
     }
 
+    fun setGroupName(text: String) = state.update {
+        if (it.submitting) it else it.copy(groupName = text.take(GROUP_NAME_MAX), error = null)
+    }
+
     /** A row or a chip was tapped: picked, or taken out again. Nothing while the call is on its way. */
     fun toggle(person: PickPerson) = state.update {
         when {
@@ -144,7 +154,7 @@ class PeoplePickerStore(
             val ids = picks.selected.map { it.id }
             val id = try {
                 when (mode) {
-                    PickerMode.NewMessage -> directory.createDm(ids)
+                    PickerMode.NewMessage -> directory.createDm(ids, picks.groupName.takeIf { ids.size > 1 && it.isNotBlank() })
                     PickerMode.AddPeople -> checkNotNull(dmId).also { directory.addMembers(it, ids) }
                 }
             } catch (_: CoreException) {
@@ -164,14 +174,38 @@ class PeoplePickerStore(
 
 /** A conversation's details, from its row and the reader (the web's `DmMembersIsland`): the reader last. */
 fun dmDetails(row: DmRow, me: UserView?): DmDetailsModel {
-    val others = row.members.map { DmMember(it.id, personName(it), it.username, avatarFileId = it.avatarFileId) }
-    val members = others + listOfNotNull(me?.let { DmMember(it.id, personName(it), it.username, you = true, avatarFileId = it.avatarFileId) })
+    // A 1:1's row knows its other person and you are here; a group's people come from [withPresence].
+    val others = row.members.map {
+        DmMember(
+            it.id,
+            personName(it),
+            it.username,
+            avatarFileId = it.avatarFileId,
+            online = if (row.isGroup) null else row.online,
+            idle = !row.isGroup && row.idle,
+        )
+    }
+    val members = others + listOfNotNull(
+        me?.let { DmMember(it.id, personName(it), it.username, you = true, avatarFileId = it.avatarFileId, online = if (row.isGroup) null else true) },
+    )
     return DmDetailsModel(
         name = dmName(row.name, row.isGroup, others.map { it.name }),
         isGroup = row.isGroup,
         members = members,
         online = if (row.isGroup) null else row.online,
         idle = if (row.isGroup) false else row.idle,
+    )
+}
+
+/** Each person's own state, once core has it (`dm_presence`); until then [details] stand as they are. */
+fun withPresence(details: DmDetailsModel, presence: DmPresence?): DmDetailsModel {
+    if (presence == null || presence.state !is LoadState.Ready) return details
+    val people = presence.people.associateBy { it.userId }
+    return details.copy(
+        members = details.members.map { member ->
+            val now = people[member.id] ?: return@map member
+            member.copy(online = now.online, idle = now.idle)
+        },
     )
 }
 
