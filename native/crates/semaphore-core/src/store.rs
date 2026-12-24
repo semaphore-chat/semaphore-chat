@@ -1603,6 +1603,7 @@ pub fn project(
             .client_id
             .as_ref()
             .and_then(|client_id| uploads.get(client_id))
+            .or_else(|| uploads.get(&dto.id))
             .cloned()
             .unwrap_or_default(),
         revision: row.revision,

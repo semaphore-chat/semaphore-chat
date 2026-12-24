@@ -786,6 +786,12 @@ impl Core {
         })
     }
 
+    /// Messages whose files are still held. For tests.
+    #[doc(hidden)]
+    pub fn held_upload_jobs(&self) -> usize {
+        self.read(|state| state.uploads.len())
+    }
+
     /// Rows still shown as being sent, in any window, with no send behind them: nothing could
     /// ever settle one. For tests.
     #[doc(hidden)]

@@ -12,7 +12,7 @@ use crate::client::{Core, Effect, State};
 use crate::model::{Conversation, ErrorView, OutgoingFile, UploadView};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
-use semaphore_wire::enums::ResourceType;
+use semaphore_wire::enums::{ErrorCode, ResourceType};
 use semaphore_wire::types as wire;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -37,6 +37,9 @@ pub(crate) struct UploadFile {
     cancel: Option<oneshot::Sender<()>>,
     /// True once the bytes are uploaded and the attach request is under way.
     attaching: bool,
+    /// The server's id for the bytes, once they're up: a retry only attaches them. An unattached
+    /// file is kept there, and attaching one twice changes nothing.
+    uploaded: Option<uuid::Uuid>,
 }
 
 /// One message's files, keyed by its send's nonce.
@@ -78,6 +81,7 @@ impl UploadJob {
                     running: false,
                     cancel: None,
                     attaching: false,
+                    uploaded: None,
                 }
             })
             .collect();
@@ -111,11 +115,17 @@ impl UploadJob {
 }
 
 impl State {
-    /// Every upload in progress, by the client id of the row it belongs to.
+    /// Every upload in progress, by the client id of the row it belongs to, and by its message's
+    /// id once known: a row read again from the server has no client id.
     pub(crate) fn upload_views(&self) -> HashMap<String, Vec<UploadView>> {
         self.uploads
             .values()
-            .map(|job| (job.client_id.clone(), job.views()))
+            .flat_map(|job| {
+                let ids = [Some(&job.client_id), job.message_id.as_ref()];
+                ids.into_iter()
+                    .flatten()
+                    .map(|id| (id.clone(), job.views()))
+            })
             .collect()
     }
 
@@ -232,8 +242,12 @@ impl Core {
                 let file = job.files.iter_mut().find(|file| file.failed.is_none())?;
                 let (cancel, cancelled) = oneshot::channel();
                 file.running = true;
-                file.sent = 0;
-                file.cancel = Some(cancel);
+                // Bytes already up aren't sent again, and can't be called back.
+                file.attaching = file.uploaded.is_some();
+                if file.uploaded.is_none() {
+                    file.sent = 0;
+                    file.cancel = Some(cancel);
+                }
                 Some((
                     message_id.clone(),
                     file.id,
@@ -246,68 +260,67 @@ impl Core {
                         resource_id: Some(message_id.clone()),
                     },
                     cancelled,
+                    file.uploaded,
                 ))
             });
-            let Some((message_id, file_id, total, upload, cancelled)) = next else {
+            let Some((message_id, file_id, total, upload, cancelled, uploaded)) = next else {
                 return;
             };
-            let progress = self.progress(nonce.clone(), file_id, total);
-            let uploaded = tokio::select! {
-                biased;
-                _ = cancelled => continue,
-                result = services
-                    .backend
-                    .file_upload_controller_upload_file(upload, progress) => result,
-            };
-            let uploaded = match uploaded {
-                Ok(file) => file,
-                Err(error) => {
-                    let error = failed(&error);
-                    self.write(|state, _| {
-                        let Some(job) = state.uploads.get_mut(&nonce) else {
-                            return;
-                        };
-                        if let Some(file) = job.files.iter_mut().find(|file| file.id == file_id) {
-                            file.running = false;
-                            file.cancel = None;
-                            file.failed = Some(error);
-                        }
-                        state.touch_upload_row(&nonce);
+            let file = match uploaded {
+                Some(file) => file,
+                None => {
+                    let progress = self.progress(nonce.clone(), file_id, total);
+                    let uploaded = tokio::select! {
+                        biased;
+                        _ = cancelled => continue,
+                        result = services
+                            .backend
+                            .file_upload_controller_upload_file(upload, progress) => result,
+                    };
+                    let named = uploaded.map_err(|error| failed(&error)).and_then(|file| {
+                        uuid::Uuid::parse_str(&file.id).map_err(|_| ErrorView {
+                            code: "FAILED".into(),
+                            message: format!("the server named the upload oddly: {}", file.id),
+                            retryable: false,
+                            retry_after_ms: None,
+                        })
                     });
-                    continue;
+                    let attaching = self.write(|state, _| {
+                        let job = state.uploads.get_mut(&nonce)?;
+                        let file = job.files.iter_mut().find(|file| file.id == file_id)?;
+                        file.cancel = None;
+                        match named {
+                            Ok(id) => {
+                                file.uploaded = Some(id);
+                                file.attaching = true;
+                                Some(id)
+                            }
+                            Err(error) => {
+                                file.running = false;
+                                file.failed = Some(error);
+                                state.touch_upload_row(&nonce);
+                                None
+                            }
+                        }
+                    });
+                    let Some(id) = attaching else {
+                        continue;
+                    };
+                    id
                 }
             };
-            let attaching = self.write(|state, _| {
-                let Some(job) = state.uploads.get_mut(&nonce) else {
-                    return false;
-                };
-                let Some(file) = job.files.iter_mut().find(|file| file.id == file_id) else {
-                    return false;
-                };
-                file.attaching = true;
-                file.cancel = None;
-                true
-            });
-            if !attaching {
-                continue;
-            }
-            let attached = match uuid::Uuid::parse_str(&uploaded.id) {
-                Ok(id) => services
-                    .backend
-                    .messages_controller_add_attachment(
-                        message_id,
-                        wire::AddAttachmentDto { file_id: Some(id) },
-                    )
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| failed(&error)),
-                Err(_) => Err(ErrorView {
-                    code: "FAILED".into(),
-                    message: format!("the server named the upload oddly: {}", uploaded.id),
-                    retryable: false,
-                    retry_after_ms: None,
-                }),
-            };
+            let attached = services
+                .backend
+                .messages_controller_add_attachment(
+                    message_id,
+                    wire::AddAttachmentDto {
+                        file_id: Some(file),
+                    },
+                )
+                .await
+                .map(|_| ())
+                // The one refusal that says the bytes are gone, or never were this user's.
+                .map_err(|error| (failed(&error), error.code == ErrorCode::FileNotOwned));
             self.write(|state, _| {
                 if let Some(job) = state.uploads.get_mut(&nonce) {
                     match attached {
@@ -318,12 +331,16 @@ impl Core {
                                 job.files.retain(|file| file.id != file_id);
                             }
                         }
-                        Err(error) => {
+                        Err((error, gone)) => {
                             if let Some(file) = job.files.iter_mut().find(|file| file.id == file_id)
                             {
                                 file.running = false;
                                 file.attaching = false;
                                 file.failed = Some(error);
+                                if gone {
+                                    file.uploaded = None;
+                                    file.sent = 0;
+                                }
                             }
                         }
                     }

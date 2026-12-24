@@ -355,6 +355,8 @@ pub struct FakeBackend {
     pub upload_error_after: Mutex<Option<usize>>,
     /// Each attach: message id, file id (none releases a slot).
     pub attaches: Mutex<Vec<(String, Option<String>)>>,
+    /// The next attach fails with this.
+    pub attach_error: Mutex<Option<BackendError>>,
     /// W1 part A's calls: `actions.rs`.
     pub actions: actions::ActionsFake,
     /// W4: each join-failure report, as it was sent.
@@ -1257,6 +1259,9 @@ impl FilesBackend for FakeBackend {
         let gate = self.attach_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
+        }
+        if let Some(error) = self.attach_error.lock().unwrap().take() {
+            return Err(error);
         }
         Ok(message(&id, ME, "with files"))
     }
