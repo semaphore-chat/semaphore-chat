@@ -175,11 +175,18 @@ class AppModel(
     private val connectState = MutableStateFlow(savedConnectState(lastServer.orEmpty()))
     private val signInState = MutableStateFlow<SignInState?>(null)
     private val allOpenState = MutableStateFlow(false)
+    private val inviteWaitingState = MutableStateFlow(false)
     private val sheetQueryState = MutableStateFlow("")
 
     val start: StateFlow<StartState> = startState
     val connect: StateFlow<ConnectState> = connectState
     val signIn: StateFlow<SignInState?> = signInState
+
+    /**
+     * An opened invite link waits for a sign-in: sign-in and Create an account say so. The public
+     * invite lookup names no community, so neither can they.
+     */
+    val inviteWaiting: StateFlow<Boolean> = inviteWaitingState
     val allOpen: StateFlow<Boolean> = allOpenState
     val sheetQuery: StateFlow<String> = sheetQueryState
 
@@ -221,6 +228,10 @@ class AppModel(
      * opens once signed in. Kept across sign-in and Create an account, never written anywhere.
      */
     private var pendingInvite: String? = null
+        set(value) {
+            field = value
+            inviteWaitingState.value = value != null
+        }
 
     /** A ring's notification (or its Answer) tapped before the session was signed in. */
     private var pendingCall: CallTap? = null
