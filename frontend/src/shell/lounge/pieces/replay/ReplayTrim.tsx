@@ -3,7 +3,7 @@
  * video box, its playback controls, and the range as a Start and an End slider, one second apart at the least.
  */
 import type { JSX } from 'react';
-import { Alert, IconButton, Slider, Spinner, Stack, Switch, Text, VideoPreview } from '../../../../kit';
+import { Alert, IconButton, Slider, Stack, Switch, Text, VideoPreview } from '../../../../kit';
 import { useReplayTrim, type UseReplayTrimOptions } from '../../../../data/replayTrim';
 import { formatPlaybackTime } from '../../../../utils/format';
 
@@ -14,12 +14,9 @@ export function ReplayTrim(props: UseReplayTrimOptions): JSX.Element {
 /** The trim drawn from its state (stories drive it with a fake). */
 export function ReplayTrimView({ trim }: { trim: ReturnType<typeof useReplayTrim> }): JSX.Element {
   const { error, maxDuration, startTime, endTime } = trim;
-  const spinner = (
-    <div role="status" aria-label="Loading replay preview">
-      <Spinner size="md" />
-    </div>
-  );
-  if (trim.sessionLoading) return spinner;
+  // The box the video will take, so nothing jumps when it arrives
+  const loading = <VideoPreview label="Replay buffer preview" busy busyLabel="Loading replay preview" />;
+  if (trim.sessionLoading) return loading;
   if (!trim.hasActiveSession) {
     return <Alert severity="warning">No replay yet. Start screen sharing to record a replay.</Alert>;
   }
@@ -31,7 +28,7 @@ export function ReplayTrimView({ trim }: { trim: ReturnType<typeof useReplayTrim
         </Alert>
       );
     }
-    if (!trim.warmingUp) return spinner;
+    if (!trim.warmingUp) return loading;
     return <Alert severity="info">Getting your replay ready — keep sharing your screen for a few seconds.</Alert>;
   }
   return (

@@ -101,6 +101,8 @@ describe('ReplayTrim loading and errors', () => {
     await waitFor(() => expect(asked.count).toBe(1));
     await delay(50);
     expect(screen.getByRole('status', { name: 'Loading replay preview' })).toBeInTheDocument();
+    // In the box the video will take
+    expect(video()).toBeInTheDocument();
     expect(screen.queryByText(/Getting your replay ready/)).not.toBeInTheDocument();
   });
 
@@ -202,6 +204,8 @@ describe('ReplayTrim loading and errors', () => {
   ])('asks for one byte after a video error: %s', async (status, message) => {
     serveSnapshots(() => snapshot());
     const ranges: (string | null)[] = [];
+    // MSW's copy of the request drops `cache`: read what fetch was given
+    const fetched = vi.spyOn(globalThis, 'fetch');
     server.use(
       http.get('*/livekit/replay/preview/snapshot/:id', ({ request }) => {
         ranges.push(request.headers.get('Range'));
@@ -214,6 +218,11 @@ describe('ReplayTrim loading and errors', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(spinner()).not.toBeInTheDocument();
     expect(ranges).toEqual(['bytes=0-0']);
+    expect(fetched).toHaveBeenCalledWith(
+      expect.stringContaining('/preview/snapshot/snap-1'),
+      expect.objectContaining({ cache: 'no-store' }),
+    );
+    fetched.mockRestore();
   });
 
   it('keeps the picked footage on Retry', async () => {
@@ -229,5 +238,98 @@ describe('ReplayTrim loading and errors', () => {
     await user.click(await screen.findByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(onSnapshotChange).toHaveBeenLastCalledWith('snap-2'));
     expect(onRangeChange).toHaveBeenLastCalledWith(15, 45);
+  });
+
+  it.each([
+    ['partly gone', 30, [0, 20]],
+    ['all gone', 60, [90, 120]],
+    ['of an earlier share', 3600, [90, 120]],
+  ])('on Retry with the picked footage %s', async (_, movedSeconds, [start, end]) => {
+    serveSnapshots((n) => snapshot(n, (n - 1) * movedSeconds));
+    server.use(http.get('*/livekit/replay/preview/snapshot/:id', () => new HttpResponse(null, { status: 404 })));
+    const onRangeChange = vi.fn();
+    const onSnapshotChange = vi.fn();
+    const { user } = renderInKit(<ReplayTrim onRangeChange={onRangeChange} onSnapshotChange={onSnapshotChange} />);
+    fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '20' } });
+    fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '50' } });
+    fire('error');
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(onSnapshotChange).toHaveBeenLastCalledWith('snap-2'));
+    expect(onRangeChange).toHaveBeenLastCalledWith(start, end);
+  });
+
+  it('gives the video its source when the snapshot answers before the session', async () => {
+    let answerSession = () => {};
+    const sessionAnswered = new Promise<void>((resolve) => (answerSession = resolve));
+    server.use(
+      http.get(`${API}/livekit/replay/session-info`, async () => {
+        await sessionAnswered;
+        return HttpResponse.json({ hasActiveSession: true });
+      }),
+      http.post(`${API}/livekit/replay/preview/snapshot`, () => snapshot()),
+    );
+    const onSnapshotChange = vi.fn();
+    renderInKit(<ReplayTrim onRangeChange={vi.fn()} onSnapshotChange={onSnapshotChange} />);
+    await waitFor(() => expect(onSnapshotChange).toHaveBeenCalledWith('snap-1'));
+    answerSession();
+    await screen.findByRole('slider', { name: 'Start' });
+    expect(video().getAttribute('src')).toContain('/preview/snapshot/snap-1');
+    fire('seeked');
+    expect(spinner()).not.toBeInTheDocument();
+  });
+
+  it.each(['seeked', 'error'])('keeps spinning through a Refresh when the old video fires %s', async (type) => {
+    let answer = () => {};
+    const released = new Promise<void>((resolve) => (answer = resolve));
+    const asked = serveSnapshots(async (n) => {
+      if (n > 1) await released;
+      return snapshot(n);
+    });
+    server.use(http.get('*/livekit/replay/preview/snapshot/:id', () => new HttpResponse(null, { status: 404 })));
+    const onSnapshotChange = vi.fn();
+    const { user } = renderInKit(<ReplayTrim onRangeChange={vi.fn()} onSnapshotChange={onSnapshotChange} />);
+    await screen.findByRole('slider', { name: 'Start' });
+    fire('seeked');
+    await user.click(screen.getByRole('button', { name: 'Refresh segments' }));
+    await waitFor(() => expect(asked.count).toBe(2));
+    fire(type);
+    if (type === 'error') await screen.findByText('This replay preview has expired.');
+    else expect(spinner()).toBeInTheDocument();
+    answer();
+    await waitFor(() => expect(video().getAttribute('src')).toContain('snap-2'));
+    expect(spinner()).toBeInTheDocument();
+    fire('seeked');
+    expect(spinner()).not.toBeInTheDocument();
+  });
+
+  /** A video that has its metadata and no frame, as iOS leaves it until a tap. */
+  async function openWithMetadataOnly() {
+    serveSnapshots(() => snapshot());
+    const view = await openWithPreview();
+    const play = vi.fn(() => Promise.resolve());
+    Object.defineProperty(video(), 'readyState', { value: 1, configurable: true });
+    Object.defineProperty(video(), 'play', { value: play, configurable: true });
+    return { ...view, play };
+  }
+
+  it('stops spinning when no frame follows the metadata', async () => {
+    await openWithMetadataOnly();
+    vi.useFakeTimers();
+    fire('loadedmetadata');
+    // The seek that is held back
+    fire('seeking');
+    await pass(4_000);
+    expect(spinner()).toBeInTheDocument();
+    await pass(2_000);
+    expect(spinner()).not.toBeInTheDocument();
+  });
+
+  it.each(['Play video', 'Play selection from start'])('plays with the metadata only: %s', async (name) => {
+    const { user, play } = await openWithMetadataOnly();
+    fire('loadedmetadata');
+    await user.click(screen.getByRole('button', { name }));
+    expect(play).toHaveBeenCalled();
+    fire('playing');
+    expect(spinner()).not.toBeInTheDocument();
   });
 });

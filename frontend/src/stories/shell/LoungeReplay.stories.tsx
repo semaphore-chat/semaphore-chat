@@ -172,7 +172,7 @@ function TrimDialog({
         <Stack gap="md">
           <ReplayTrimView
             trim={{
-              videoRef: { current: null },
+              videoRef: noop,
               sessionLoading: false,
               hasActiveSession: true,
               isLoading,
