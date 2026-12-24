@@ -73,6 +73,8 @@ interface MessageContainerProps {
   onLoadNewer?: () => Promise<void>;
   isLoadingNewer?: boolean;
   hasNewer?: boolean;
+  olderFailed?: boolean;
+  newerFailed?: boolean;
   mode?: 'normal' | 'anchored';
   jumpToPresent?: () => void;
 
@@ -117,6 +119,8 @@ const MessageContainer: React.FC<MessageContainerProps> = ({
   onLoadNewer,
   isLoadingNewer,
   hasNewer,
+  olderFailed,
+  newerFailed,
   mode = 'normal',
   jumpToPresent,
   isDetachedFromPresent,
@@ -396,6 +400,8 @@ const MessageContainer: React.FC<MessageContainerProps> = ({
             onLoadNewer={onLoadNewer}
             isLoadingNewer={isLoadingNewer}
             hasNewer={hasNewer}
+            olderFailed={olderFailed}
+            newerFailed={newerFailed}
             unreadCount={unreadCount}
             lastReadIndex={lastReadIndex}
             highlightMessageId={highlightMessageId}

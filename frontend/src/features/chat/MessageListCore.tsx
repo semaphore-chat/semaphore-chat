@@ -24,6 +24,8 @@ import { useReaderScroll } from "./useReaderScroll";
 const LOAD_MORE_INDEX_PROXIMITY = 8;
 /** How close to the end (in item indices) triggers a newer-page load (anchored mode). */
 const LOAD_NEWER_INDEX_PROXIMITY = 8;
+/** Loads asked for without a scroll that may go by with nothing landing. */
+const AUTO_LOAD_TRIES = 3;
 /** Distance from the bottom (px) within which the list is considered pinned. */
 const BOTTOM_PIN_THRESHOLD_PX = 40;
 /** Growth (px) of a rendered row that counts as growing (ignores sub-pixel layout noise). */
@@ -94,6 +96,11 @@ export interface MessageListCoreProps {
   onLoadNewer?: () => Promise<unknown>;
   isLoadingNewer?: boolean;
   hasNewer?: boolean;
+  /** The last older (or newer) page failed: it is not asked for again until the reader retries. */
+  olderFailed?: boolean;
+  newerFailed?: boolean;
+  /** The failure and its retry, shown at the edge the page was loading into. */
+  renderLoadFailed?: (edge: 'top' | 'bottom', retry: () => void) => React.ReactNode;
 
   // Unread divider
   unreadCount: number;
@@ -153,6 +160,10 @@ export interface MessageListCoreProps {
  *   disambiguated via bounded-prefix content membership (`isCapEvictionAppend`,
  *   next to `isPrepend`'s definition) so `shift` still stays false for the
  *   append.
+ * - **Pagination is a condition, not an event**: a page is wanted while the reader is near that edge (or
+ *   everything fits), there is one, none is loading and the last did not fail. It is checked on scroll, and
+ *   without one after positioning, after rows and the viewport are measured, when a page lands and on retry.
+ *   A hidden or zero-height list asks for nothing.
  * - **Older pagination**: near the top of the visible range, `onLoadMore` fires.
  * - **Newer pagination (anchored)**: near the end of the visible range,
  *   `onLoadNewer` fires (mirrors the older-load trigger; in-flight-guarded).
@@ -256,6 +267,9 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       onLoadNewer,
       isLoadingNewer,
       hasNewer,
+      olderFailed,
+      newerFailed,
+      renderLoadFailed,
       unreadCount,
       lastReadIndex,
       highlightMessageId,
@@ -532,6 +546,14 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     const onVisibleRangeChangeRef = useRef(onVisibleRangeChange);
     onVisibleRangeChangeRef.current = onVisibleRangeChange;
 
+    // Asks for the next page without a scroll (see the module doc); set below, where the loading lives.
+    const checkPagesRef = useRef<() => void>(() => {});
+    // Not before the list has scrolled to where it opens: until then it stands at the top.
+    const settledRef = useRef(false);
+    const settle = useCallback(() => {
+      settledRef.current = true;
+      checkPagesRef.current();
+    }, []);
     /** Reports [0, len - 1] when every row fits the viewport, where no
      * scroll event will ever report it. Waits for virtua to measure the
      * viewport; virtua's scrollSize is max(content, viewport), so the content
@@ -598,6 +620,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
           scrollToBottomRef.current();
         }
         reportRangeIfFits();
+        checkPagesRef.current();
       });
       rowObserverRef.current = observer;
       // Rows that mounted before the observer existed.
@@ -629,15 +652,15 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     const handledViewportHeightRef = useRef<number | null>(null);
 
     // Stay pinned when the list's viewport changes height (see the module
-    // doc). The container's height is the VList's (the page-load bars are
-    // absolutely positioned). Created in a layout effect after virtua's own
+    // doc). It watches the scroller, not the container: a "Couldn't load" row
+    // beside the VList takes some of the container's height. Created in a layout effect after virtua's own
     // viewport observer (its child layout effects run first), so within a
     // delivery virtua already has the new viewport size when this scrolls,
     // and before the scroll event of any offset change virtua made in the
     // same delivery, so `pinnedRef` still says where the reader was.
     useLayoutEffect(() => {
-      const container = listContainerRef.current;
-      if (!container || typeof ResizeObserver === "undefined") return;
+      const scroller = getScroller();
+      if (!scroller || typeof ResizeObserver === "undefined") return;
       const observer = new ResizeObserver((entries) => {
         noteMeasured();
         const entry = entries[entries.length - 1];
@@ -667,13 +690,27 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
           return;
         }
         if (pinnedRef.current) scrollToBottomRef.current();
+        checkPagesRef.current();
       });
-      observer.observe(container);
+      observer.observe(scroller);
       return () => {
         observer.disconnect();
         handledViewportHeightRef.current = null;
       };
-    }, [noteMeasured]);
+    }, [noteMeasured, getScroller]);
+
+    /** How far the reader is from the end, by the scroller's live layout (see handleScroll). */
+    const distanceFromBottom = useCallback(
+      (offset?: number) => {
+        const scroller = getScroller();
+        if (scroller && scroller.clientHeight > 0) {
+          return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+        }
+        const handle = vlistRef.current;
+        return handle ? handle.scrollSize - (offset ?? handle.scrollOffset) - handle.viewportSize : 0;
+      },
+      [getScroller],
+    );
 
     // A new consumer callback (markAsRead is re-created when the socket
     // connects or read tracking is enabled) gets the current range too.
@@ -688,6 +725,8 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     // and the frame firing (the anchor-restore case is exactly when the user
     // is near the top), and cancelling then would drop the positioning entirely.
     const positioningRafsRef = useRef<[number, number]>([0, 0]);
+    /** The `highlightSeq` of the last jump the list went to (the jump effect below). */
+    const lastScrolledSeqRef = useRef(0);
     const cancelPositioningRafs = () => {
       cancelAnimationFrame(positioningRafsRef.current[0]);
       cancelAnimationFrame(positioningRafsRef.current[1]);
@@ -711,6 +750,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       cancelPositioningRafs();
       cancelResume();
       initialPositionedRef.current = false;
+      settledRef.current = false;
       pinnedRef.current = true;
       loadOlderInFlightRef.current = false;
       loadNewerInFlightRef.current = false;
@@ -749,6 +789,8 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         cancelPositioningRafs();
         cancelPendingFocusRaf();
         focusRequestSeqRef.current += 1;
+        // The jump whose frames were just cancelled has not happened: StrictMode mounts the same list again.
+        lastScrolledSeqRef.current = 0;
       };
     }, []);
 
@@ -780,6 +822,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
           const readerSeq = readerScrollSeqRef.current;
           positioningRafsRef.current[1] = requestAnimationFrame(() => {
             if (readerSeq === readerScrollSeqRef.current) goToRow(idx, "center");
+            settle();
           });
         });
         positioningRafsRef.current = [raf1, 0];
@@ -800,6 +843,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
             if (readerSeq === readerScrollSeqRef.current) goToRow(0, "start");
             pinnedRef.current = fits();
             onAtBottomChange?.(pinnedRef.current);
+            settle();
           });
         });
         positioningRafsRef.current = [raf1, 0];
@@ -817,6 +861,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         const readerSeq = readerScrollSeqRef.current;
         positioningRafsRef.current[1] = requestAnimationFrame(() => {
           if (readerSeq === readerScrollSeqRef.current) goToRow(len - 1, "end");
+          settle();
         });
       });
       positioningRafsRef.current = [raf1, 0];
@@ -827,7 +872,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       // doesn't re-run on every highlight change — only at the start of a
       // positioning epoch. resetKey/mode are deps so a context/mode switch
       // re-positions even when the new context has the same message count.
-    }, [len, resetKey, mode, onAtBottomChange, startAt, goToRow, readerScrollSeqRef]);
+    }, [len, resetKey, mode, onAtBottomChange, startAt, goToRow, readerScrollSeqRef, settle]);
 
     // Stick-to-bottom: a newer message appended while pinned (not a prepend), or rows added above the newest one
     // with the first row unchanged (messages missed during a disconnect, #839).
@@ -882,7 +927,6 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     // (re)starting the CSS flash. Double-rAF re-assert: a single rAF can race
     // virtua's measurement readiness, especially for a freshly-mounted
     // anchored window.
-    const lastScrolledSeqRef = useRef(0);
     useEffect(() => {
       if (
         !highlightMessageId ||
@@ -897,22 +941,123 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       if (idx < 0) return;
 
       cancelPositioningRafs();
+      // The jump decides where the reader is, not the end. Said here and not left to the scroll event: a list that
+      // already stands at the row gets none, and the next row to grow would pull it down.
+      pinnedRef.current = false;
+      initialPositionedRef.current = true;
+      if (mode === 'anchored') onAtBottomChange?.(false);
       const raf1 = requestAnimationFrame(() => {
         goToRow(idx, "center");
         const readerSeq = readerScrollSeqRef.current;
         positioningRafsRef.current[1] = requestAnimationFrame(() => {
           if (readerSeq === readerScrollSeqRef.current) goToRow(idx, "center");
+          if (mode === 'normal') {
+            // A row at the end (the newest message): the list follows new ones from there.
+            pinnedRef.current = distanceFromBottom() < BOTTOM_PIN_THRESHOLD_PX;
+            onAtBottomChange?.(pinnedRef.current);
+          }
+          settle();
         });
       });
       positioningRafsRef.current = [raf1, 0];
       lastScrolledSeqRef.current = highlightSeq;
+    }, [
+      highlightMessageId,
+      highlightSeq,
+      orderedMessages,
+      mode,
+      onAtBottomChange,
+      goToRow,
+      readerScrollSeqRef,
+      settle,
+      distanceFromBottom,
+    ]);
 
-      if (mode === 'anchored') {
-        pinnedRef.current = false;
-        initialPositionedRef.current = true;
-        onAtBottomChange?.(false);
+    // ── Pages (see the module doc) ──
+    const wantsNewer = mode === 'anchored' || startAt === 'start';
+    const canLoadOlder = !isLoadingMore && !olderFailed && !!continuationToken && !!onLoadMore;
+    const canLoadNewer = wantsNewer && !isLoadingNewer && !newerFailed && !!hasNewer && !!onLoadNewer;
+    const pagesRef = useRef({ canLoadOlder, canLoadNewer, onLoadMore, onLoadNewer, oldestKey: '', newestKey: '' });
+    pagesRef.current = {
+      canLoadOlder,
+      canLoadNewer,
+      onLoadMore,
+      onLoadNewer,
+      oldestKey: `${oldestId}|${continuationToken}`,
+      newestKey: `${newestId}`,
+    };
+    // A request that changes nothing is not repeated for ever: a few goes at one page, then the reader has to ask.
+    const olderTriesRef = useRef({ key: '', count: 0 });
+    const newerTriesRef = useRef({ key: '', count: 0 });
+
+    const loadOlder = useCallback(() => {
+      const load = pagesRef.current.onLoadMore;
+      if (loadOlderInFlightRef.current || !load) return;
+      loadOlderInFlightRef.current = true;
+      void load().finally(() => {
+        loadOlderInFlightRef.current = false;
+        checkPagesRef.current();
+      });
+    }, []);
+    const loadNewer = useCallback(() => {
+      const load = pagesRef.current.onLoadNewer;
+      if (loadNewerInFlightRef.current || !load) return;
+      loadNewerInFlightRef.current = true;
+      void load().finally(() => {
+        loadNewerInFlightRef.current = false;
+        checkPagesRef.current();
+      });
+    }, []);
+
+    const checkPages = useCallback(() => {
+      const handle = vlistRef.current;
+      const count = orderedMessagesRef.current.length;
+      if (!handle || !settledRef.current || count === 0 || handledViewportHeightRef.current === 0) return;
+      const pages = pagesRef.current;
+      const { scrollSize, viewportSize, scrollOffset } = handle;
+      if (viewportSize <= 0 || !(pages.canLoadOlder || pages.canLoadNewer)) return;
+      const fits = scrollSize - viewportSize < 1;
+      const startIndex = fits ? 0 : handle.findItemIndex(scrollOffset);
+      const endIndex = fits ? count - 1 : handle.findItemIndex(scrollOffset + viewportSize);
+      const attempt = (tries: { key: string; count: number }, key: string, load: () => void) => {
+        if (tries.key !== key) Object.assign(tries, { key, count: 0 });
+        if (tries.count >= AUTO_LOAD_TRIES) return;
+        tries.count += 1;
+        load();
+      };
+      if (pages.canLoadOlder && !loadOlderInFlightRef.current && startIndex <= LOAD_MORE_INDEX_PROXIMITY) {
+        attempt(olderTriesRef.current, pages.oldestKey, loadOlder);
       }
-    }, [highlightMessageId, highlightSeq, orderedMessages, mode, onAtBottomChange, goToRow, readerScrollSeqRef]);
+      if (pages.canLoadNewer && !loadNewerInFlightRef.current && endIndex >= count - 1 - LOAD_NEWER_INDEX_PROXIMITY) {
+        attempt(newerTriesRef.current, pages.newestKey, loadNewer);
+      }
+    }, [loadOlder, loadNewer]);
+
+    // Deferred two frames, so that virtua has placed what just landed: before that the list still looks as if it
+    // were at the top, and every page would ask for the next.
+    const checkRafsRef = useRef<[number, number]>([0, 0]);
+    checkPagesRef.current = () => {
+      cancelAnimationFrame(checkRafsRef.current[0]);
+      cancelAnimationFrame(checkRafsRef.current[1]);
+      checkRafsRef.current[0] = requestAnimationFrame(() => {
+        checkRafsRef.current[1] = requestAnimationFrame(checkPages);
+      });
+    };
+    useEffect(() => {
+      const frames = checkRafsRef.current;
+      return () => {
+        cancelAnimationFrame(frames[0]);
+        cancelAnimationFrame(frames[1]);
+      };
+    }, []);
+    useEffect(() => {
+      checkPagesRef.current();
+    }, [len, oldestId, newestId, canLoadOlder, canLoadNewer, continuationToken, resetKey, mode]);
+
+    const retryPage = useCallback(
+      (edge: 'top' | 'bottom') => (edge === 'top' ? loadOlder() : loadNewer()),
+      [loadOlder, loadNewer],
+    );
 
     const handleScroll = useCallback(
       (offset: number) => {
@@ -920,7 +1065,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         if (!handle) return;
         noteScroll();
 
-        const { scrollSize, viewportSize } = handle;
+        const { viewportSize } = handle;
         // Pinned or not comes from the scroller's live layout, not virtua's cached sizes (#930). virtua records a new
         // viewport size only when its ResizeObserver runs, and the scroll event of the browser clamping `scrollTop`
         // after the list got taller can arrive first: with the old, shorter viewport a reader at the very bottom
@@ -928,9 +1073,6 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         // hidden list, or jsdom) virtua's sizes are all there is.
         const scroller = getScroller();
         const live = scroller !== null && scroller.clientHeight > 0;
-        const distanceFromBottom = live
-          ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
-          : scrollSize - offset - viewportSize;
         // A height change laid out but not yet handled by the viewport observer (the scroll event and the observer
         // come in either order): the observer decides from where the reader was before it, so the scroll event may
         // pin a reader it finds at the bottom but not unpin one (after a shrink a pinned reader is briefly above
@@ -938,7 +1080,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         const handledHeight = handledViewportHeightRef.current;
         const resizePending =
           live && handledHeight !== null && Math.abs(scroller.clientHeight - handledHeight) > VIEWPORT_ROUNDING_PX;
-        const atBottom = distanceFromBottom < BOTTOM_PIN_THRESHOLD_PX || (resizePending && pinnedRef.current);
+        const atBottom = distanceFromBottom(offset) < BOTTOM_PIN_THRESHOLD_PX || (resizePending && pinnedRef.current);
         pinnedRef.current = atBottom;
         onAtBottomChange?.(atBottom);
 
@@ -946,54 +1088,22 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         const endIndex = handle.findItemIndex(offset + viewportSize);
         onVisibleRangeChange?.(startIndex, endIndex);
 
-        // Older-page load: near the top, not already loading, more to fetch.
-        // The in-flight ref covers the window between this call and the next
-        // render with isLoadingMore=true.
-        if (
-          initialPositionedRef.current &&
-          startIndex <= LOAD_MORE_INDEX_PROXIMITY &&
-          !isLoadingMore &&
-          !loadOlderInFlightRef.current &&
-          continuationToken &&
-          onLoadMore
-        ) {
-          loadOlderInFlightRef.current = true;
-          void onLoadMore().finally(() => {
-            loadOlderInFlightRef.current = false;
-          });
-        }
-
-        // Newer-page load (anchored mode): near the end, not already loading,
-        // more to fetch. Mirrors the older-load trigger above.
-        if (
-          initialPositionedRef.current &&
-          (mode === 'anchored' || startAt === 'start') &&
-          endIndex >= len - 1 - LOAD_NEWER_INDEX_PROXIMITY &&
-          !isLoadingNewer &&
-          !loadNewerInFlightRef.current &&
-          hasNewer &&
-          onLoadNewer
-        ) {
-          loadNewerInFlightRef.current = true;
-          void onLoadNewer().finally(() => {
-            loadNewerInFlightRef.current = false;
-          });
+        // The reader moved: a page near either edge is asked for afresh.
+        if (initialPositionedRef.current) {
+          const pages = pagesRef.current;
+          if (pages.canLoadOlder && startIndex <= LOAD_MORE_INDEX_PROXIMITY) loadOlder();
+          if (pages.canLoadNewer && endIndex >= len - 1 - LOAD_NEWER_INDEX_PROXIMITY) loadNewer();
         }
       },
       [
-        isLoadingMore,
-        continuationToken,
-        onLoadMore,
         onAtBottomChange,
         onVisibleRangeChange,
-        mode,
-        isLoadingNewer,
-        hasNewer,
-        onLoadNewer,
         len,
-        startAt,
         getScroller,
+        distanceFromBottom,
         noteScroll,
+        loadOlder,
+        loadNewer,
       ],
     );
 
@@ -1028,6 +1138,8 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
             plain roving-tabindex Arrow keys implemented here. A plain list
             with an aria-label, one listitem per row, correctly conveys
             "a list of messages" without those false guarantees. */}
+        {/* A failed page takes its own room beside the list (not over it): a short list could not scroll out from under. */}
+        {olderFailed && !isLoadingMore && renderLoadFailed?.('top', () => retryPage('top'))}
         <VList
           ref={vlistRef}
           role="list"
@@ -1090,6 +1202,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
             );
           })}
         </VList>
+        {newerFailed && !isLoadingNewer && renderLoadFailed?.('bottom', () => retryPage('bottom'))}
         {/* Page-load indicators: a thin bar pinned to the edge the page is
             loading into, absolutely positioned so it takes no layout space
             (an in-flow placeholder would resize the VList mid-scroll). The

@@ -46,6 +46,8 @@ export const useAnchoredMessages = (
     hasPreviousPage,
     isFetchingNextPage,
     isFetchingPreviousPage,
+    isFetchNextPageError,
+    isFetchPreviousPageError,
   } = useInfiniteQuery({
     queryKey,
     queryFn: async ({ pageParam, signal }): Promise<AnchoredPage> => {
@@ -162,5 +164,7 @@ export const useAnchoredMessages = (
     onLoadNewer: handleLoadNewer,
     isLoadingNewer: isFetchingPreviousPage,
     hasNewer: hasPreviousPage,
+    olderFailed: isFetchNextPageError,
+    newerFailed: isFetchPreviousPageError,
   };
 };

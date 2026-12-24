@@ -35,21 +35,23 @@ export class UploadAbortedError extends Error {
 }
 
 export class UploadHttpError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly errorCode?: string) {
     super(message);
     this.name = "UploadHttpError";
   }
 }
 
-function errorMessageFrom(xhr: XMLHttpRequest): string {
+function errorFrom(xhr: XMLHttpRequest): UploadHttpError {
+  let body: { message?: unknown; errorCode?: unknown } | null = null;
   try {
-    const body = JSON.parse(xhr.responseText) as { message?: unknown };
-    if (typeof body.message === "string" && body.message) return body.message;
-    if (Array.isArray(body.message) && typeof body.message[0] === "string") return body.message[0];
+    body = JSON.parse(xhr.responseText);
   } catch {
     // not JSON
   }
-  return `Upload failed with status ${xhr.status}`;
+  const text = Array.isArray(body?.message) ? body.message[0] : body?.message;
+  const message = typeof text === "string" && text ? text : `Upload failed with status ${xhr.status}`;
+  const code = typeof body?.errorCode === "string" ? body.errorCode : undefined;
+  return new UploadHttpError(message, xhr.status, code);
 }
 
 function sendOnce(file: File, options: UploadFileWithProgressOptions, token: string): Promise<UploadedFileDto> {
@@ -89,7 +91,7 @@ function sendOnce(file: File, options: UploadFileWithProgressOptions, token: str
         }
         return;
       }
-      reject(new UploadHttpError(errorMessageFrom(xhr), xhr.status));
+      reject(errorFrom(xhr));
     };
     xhr.onerror = () => {
       cleanup();

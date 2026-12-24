@@ -519,3 +519,22 @@ describe('a click on an alert about a thread reply', () => {
     expect(path()).toBe('/community/co-1/channel/c-1?highlight=p-1&thread=p-1');
   });
 });
+
+describe('a click on an incoming call alert', () => {
+  it('opens the DM of a call from a clicked desktop notification (Electron reports clicks by tag)', () => {
+    let click: (id: string) => void = () => {};
+    setElectronAPIOverride(
+      createFakeElectronAPI({
+        onNotificationClick: (callback: (id: string) => void) => {
+          click = callback;
+          return () => {};
+        },
+      }),
+    );
+    const { path } = setup();
+
+    act(() => click('dm-call-dm-9'));
+
+    expect(path()).toBe('/direct-messages?group=dm-9');
+  });
+});

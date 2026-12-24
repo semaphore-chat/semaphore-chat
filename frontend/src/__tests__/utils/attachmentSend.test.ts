@@ -41,17 +41,27 @@ import {
   startAttachmentUploads,
   discardAttachmentSend,
   abortAllAttachmentSends,
+  releaseAllAttachmentSends,
   resetAttachmentSendsForTests,
   type AttachmentSendRuntime,
 } from '../../utils/attachmentSend';
 import { getPendingUpload, listPendingUploads, resetPendingUploadsForTests } from '../../utils/pendingUploadStore';
+import { setElectronAPIOverride } from '../../utils/electronBridge';
 import { clearSessionCaches } from '../../utils/clearSessionCaches';
-import { uploadFileWithProgress } from '../../utils/uploadFileWithProgress';
+import { uploadFileWithProgress, UploadHttpError } from '../../utils/uploadFileWithProgress';
+import { shouldShowUpdate, setUpdateAvailable, _resetSwUpdateForTests } from '../../utils/swUpdate';
+import { threadsControllerGetRepliesQueryKey } from '../../api-client/@tanstack/react-query.gen';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import { channelMessagesQueryKey, dmMessagesQueryKey } from '../../utils/messageQueryKeys';
 import { handleNewMessage } from '../../socket-hub/handlers/messageHandlers';
 import type { PaginatedMessagesResponseDto } from '../../api-client';
-import { createTestQueryClient, createInfiniteData, createMessage, createFileMetadata } from '../test-utils';
+import {
+  createTestQueryClient,
+  createInfiniteData,
+  createMessage,
+  createFileMetadata,
+  createFakeElectronAPI,
+} from '../test-utils';
 import type { Message } from '../../types/message.type';
 import type { NewMessagePayload, SendMessageResult } from '../../hooks/useSendMessage';
 
@@ -421,5 +431,171 @@ describe('sendUnlistedWithAttachments (a thread reply)', () => {
     expect(id).toBeNull();
     expect(listPendingUploads()).toEqual([]);
     expect(uploads).toEqual([]);
+  });
+});
+
+describe('leaving while files upload', () => {
+  const leaveWarns = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it('warns and holds the web update while files are uploading, and not otherwise', async () => {
+    _resetSwUpdateForTests();
+    setUpdateAvailable(true);
+    expect(leaveWarns()).toBe(false);
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(), files: files().slice(0, 1), send: ack('msg-1') });
+    expect(leaveWarns()).toBe(true);
+    expect(shouldShowUpdate()).toBe(false);
+    uploads[0].resolve({ id: 'file-a' });
+    await flush();
+    expect(leaveWarns()).toBe(false);
+    expect(shouldShowUpdate()).toBe(true);
+  });
+
+  it('on desktop, where the warning would silently block quitting, only holds the web update', async () => {
+    setElectronAPIOverride(createFakeElectronAPI());
+    _resetSwUpdateForTests();
+    setUpdateAvailable(true);
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(), files: files(), send: ack('msg-1') });
+    expect(leaveWarns()).toBe(false);
+    expect(shouldShowUpdate()).toBe(false);
+  });
+
+  it('does not warn for files of a send that failed', async () => {
+    await sendMessageWithAttachments({
+      runtime: runtime(), payload: payload(), files: files(), send: async () => ({ success: false }),
+    });
+    expect(leaveWarns()).toBe(false);
+  });
+
+  it('sign-out releases the slots and deletes a message left empty', async () => {
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(''), files: files(), send: ack('msg-1') });
+    await releaseAllAttachmentSends();
+    expect(addAttachment.mock.calls.map(([o]) => o.body)).toEqual([{}, {}]);
+    expect(removeMessage).toHaveBeenCalledWith(expect.objectContaining({ path: { id: 'msg-1' } }));
+    expect(uploads.every((u) => u.signal?.aborted)).toBe(true);
+    expect(listPendingUploads()).toEqual([]);
+  });
+
+  describe('sign-out while the send is unanswered', () => {
+    afterEach(() => vi.useRealTimers());
+
+    const unanswered = (text = '') => {
+      let answer: (result: SendMessageResult) => void = () => {};
+      const send = () => new Promise<SendMessageResult>((resolve) => (answer = resolve));
+      const sent = sendMessageWithAttachments({ runtime: runtime(), payload: payload(text), files: files(), send });
+      return { sent, answer: (result: SendMessageResult) => answer(result) };
+    };
+
+    it('waits for the answer, then releases by its id, uploading nothing', async () => {
+      const { sent, answer } = unanswered();
+      const released = releaseAllAttachmentSends();
+      await flush();
+      expect(addAttachment).not.toHaveBeenCalled();
+
+      answer({ success: true, messageId: 'msg-1' });
+      await Promise.all([sent, released]);
+      expect(uploads).toEqual([]);
+      expect(addAttachment.mock.calls.map(([o]) => [o.path.id, o.body])).toEqual([['msg-1', {}], ['msg-1', {}]]);
+      expect(removeMessage).toHaveBeenCalledWith(expect.objectContaining({ path: { id: 'msg-1' } }));
+      expect(listPendingUploads()).toEqual([]);
+    });
+
+    it('does the same for a thread reply', async () => {
+      let answer: (id: string) => void = () => {};
+      const sent = sendUnlistedWithAttachments({
+        runtime: runtime(), files: files().slice(0, 1), hasText: true, send: () => new Promise((r) => (answer = r)),
+      });
+      const released = releaseAllAttachmentSends();
+      answer('reply-1');
+      await Promise.all([sent, released]);
+      expect(uploads).toEqual([]);
+      expect(addAttachment.mock.calls.map(([o]) => [o.path.id, o.body])).toEqual([['reply-1', {}]]);
+      expect(removeMessage).not.toHaveBeenCalled();
+    });
+
+    it('releases a message whose echo came but whose ack did not', async () => {
+      const { sent, answer } = unanswered('words');
+      const clientId = listPendingUploads()[0].clientId;
+      const released = releaseAllAttachmentSends();
+      startAttachmentUploads(clientId, 'msg-1'); // the row turned real
+      answer({ success: false, error: new Error('timed out') });
+      await Promise.all([sent, released]);
+      expect(uploads).toEqual([]);
+      expect(addAttachment).toHaveBeenCalledTimes(2);
+    });
+
+    it('has nothing to release when the send is refused', async () => {
+      const { sent, answer } = unanswered();
+      const released = releaseAllAttachmentSends();
+      answer({ success: false, error: new Error('refused') });
+      await Promise.all([sent, released]);
+      expect(addAttachment).not.toHaveBeenCalled();
+      expect(listPendingUploads()).toEqual([]);
+    });
+
+    it('gives up after 5 s without an answer', async () => {
+      vi.useFakeTimers();
+      unanswered();
+      let done = false;
+      void releaseAllAttachmentSends().then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(4900);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(done).toBe(true);
+    });
+  });
+
+  it('sign-out keeps a message with text, and says why an empty one could not be deleted', async () => {
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload('words'), files: files(), send: ack('msg-1') });
+    await releaseAllAttachmentSends();
+    expect(removeMessage).not.toHaveBeenCalled();
+
+    removeMessage.mockRejectedValue({ statusCode: 500, message: 'server busy' });
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(''), files: files(), send: ack('msg-2') });
+    await releaseAllAttachmentSends();
+    expect(notifyError).toHaveBeenCalledWith("Couldn't delete the empty message: server busy");
+  });
+
+  it('a refused upload target means the message is gone: no failed tile, no toast', async () => {
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(), files: files(), send: ack('msg-1') });
+    uploads[0].reject(
+      new UploadHttpError('You cannot upload a file for this resource', 403, 'UPLOAD_TARGET_NOT_ALLOWED'),
+    );
+    await flush();
+    expect(listPendingUploads()).toEqual([]);
+    expect(notifyError).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 404])('a plain %i while uploading is a failure like any other, with Retry', async (status) => {
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(), files: files(), send: ack('msg-1') });
+    uploads[0].reject(new UploadHttpError('Refused', status));
+    await flush();
+    expect(listPendingUploads()[0].files[0]).toMatchObject({ status: 'failed', error: 'Refused' });
+    expect(notifyError).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a thread reply with a file', () => {
+  it('shows the file on the reply when its upload finishes', async () => {
+    const threadKey = threadsControllerGetRepliesQueryKey({
+      path: { parentMessageId: 'parent' },
+      query: { limit: 50, continuationToken: '' },
+    });
+    queryClient.setQueryData(threadKey, { replies: [{ ...serverMessage([], 1), id: 'reply-1', parentMessageId: 'parent' }] });
+    addAttachment.mockImplementation(async () => ({
+      data: {
+        ...serverMessage([{ id: 'file-a', filename: 'x', mimeType: 'image/png' }]),
+        id: 'reply-1',
+        parentMessageId: 'parent',
+      },
+    }));
+    await sendUnlistedWithAttachments({ runtime: runtime(), files: files().slice(0, 1), hasText: true, send: async () => 'reply-1' });
+    uploads[0].resolve({ id: 'file-a' });
+    await flush();
+    const data = queryClient.getQueryData<{ replies: Message[] }>(threadKey);
+    expect(data?.replies[0].attachments.map((a) => a.id)).toEqual(['file-a']);
   });
 });
