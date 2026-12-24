@@ -372,6 +372,8 @@ minute is given up.
 | Windows portable zip | announces the version; the card's Release page link is the manifest's `notes_url`, the versioned release's page with both Windows files; nothing is downloaded | n/a (electron-builder ships NSIS/MSI) |
 
 Native never asks for elevated rights: installing a package is left to the user's package manager.
+The update card and Settings > Desktop app show the command, with "Copy command" to put it on the
+clipboard. A path that no command can name (not UTF-8) gets no command and no button, only the folder.
 That is a deliberate difference from Electron, which installs `.deb`/`.rpm` under `pkexec` (see
 `frontend/src/__tests__/electron/linuxUpdaterInstall.node.test.ts` and `patches/README.md`).
 

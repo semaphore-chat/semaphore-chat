@@ -21,6 +21,9 @@ work="$NATIVE_DIR/tools/web-export/.work-$name"
 cleanup() { git -C "$NATIVE_DIR" worktree remove --force "$work" 2>/dev/null || true; }
 trap cleanup EXIT
 cleanup
+# A pin taken from a pull request's branch is on no branch once that is squash-merged.
+git -C "$NATIVE_DIR" cat-file -e "$commit^{commit}" 2>/dev/null \
+  || git -C "$NATIVE_DIR" fetch -q origin "$commit"
 git -C "$NATIVE_DIR" worktree add -q --detach "$work" "$commit"
 
 mkdir -p "$work/frontend/src/__tests__/native-export"

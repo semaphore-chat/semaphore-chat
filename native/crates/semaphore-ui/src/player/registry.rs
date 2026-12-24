@@ -169,6 +169,10 @@ impl MediaPlayer for Counted {
     fn set_muted(&self, muted: bool) {
         self.player.set_muted(muted);
     }
+
+    fn set_speed(&self, speed: f32) {
+        self.player.set_speed(speed);
+    }
 }
 
 impl Drop for Counted {
@@ -417,6 +421,30 @@ impl ListPlayers {
         };
         // Dropped outside the borrow: a player's drop may reach back into the list.
         drop(gone);
+    }
+
+    /// The message whose video is full screen, by its key.
+    fn full_screen_message(&self, cx: &App) -> Option<String> {
+        self.slots
+            .borrow()
+            .iter()
+            .find(|(_, slot)| match &slot.player {
+                AttachmentPlayer::Video(player) => player.read(cx).is_expanded(),
+                AttachmentPlayer::Audio(_) => false,
+            })
+            .map(|((message, _), _)| message.clone())
+    }
+
+    /// Of `rows`, the seq of the one with the full screen video: the list keeps that row drawn
+    /// while it has the focus, or new messages would scroll it, and full screen with it, away.
+    pub fn full_screen_row<'a>(
+        &self,
+        mut rows: impl Iterator<Item = &'a MessageRow>,
+        cx: &App,
+    ) -> Option<i64> {
+        let message = self.full_screen_message(cx)?;
+        rows.find(|row| message_key(row) == message)
+            .map(|row| row.seq)
     }
 
     pub fn players(&self) -> Vec<AttachmentPlayer> {

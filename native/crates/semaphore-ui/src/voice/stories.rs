@@ -16,7 +16,7 @@ use crate::theme::{self, DEFAULT_BASE, ThemeInput};
 use gpui_kit::*;
 use semaphore_core::model::{
     LocalMediaView, LocalShare, ParticipantView, ShareResolution, UserView, VideoTrackView,
-    VoiceStatus, VoiceView,
+    VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CaptureKind, Thumbnail};
 use semaphore_design::{Intensity, Mode};
@@ -1088,8 +1088,109 @@ fn long_names(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage(m, window, cx)
 }
 
+/// Others' cameras and a share, none watched: each a Watch tile with its person's face. One name
+/// runs longer than a tile.
+fn watch_model() -> VoiceStageModel {
+    let mut people = cameras(4);
+    people[1].user.display_name =
+        Some("A display name far longer than any tile could hope to show".into());
+    people[2].screen_share = Some(VideoTrackView {
+        track_sid: "TR_screen".into(),
+        width: 1920,
+        height: 1080,
+    });
+    model(people)
+}
+
+fn watch_tiles(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage_entity_as_is(watch_model(), window, cx).into()
+}
+
+fn watch_tiles_light(env: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    watch_tiles(env, window, cx)
+}
+
+/// The keyboard on the stage, `tabs` presses in: its ring, and a focused tile's buttons.
+fn tabbed(model: VoiceStageModel, tabs: usize, window: &mut Window, cx: &mut App) -> AnyView {
+    let stage = stage_entity_as_is(model, window, cx);
+    // After the first draw, which makes the tiles' stops.
+    window.defer(cx, move |window, cx| {
+        for _ in 0..tabs {
+            window.focus_next(cx);
+        }
+        // A key press, so the ring (keyboard focus only) shows.
+        if let Ok(key) = Keystroke::parse("f13") {
+            window.dispatch_keystroke(key, cx);
+        }
+    });
+    stage.into()
+}
+
+/// The toolbar's stops come first (the switch and the three layouts), then your own camera's tile
+/// with its Hide and Fill, then the second person's tile.
+const TABS_TO_SECOND_TILE: usize = 8;
+
+fn watch_focused(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    tabbed(watch_model(), TABS_TO_SECOND_TILE, window, cx)
+}
+
+fn watch_focused_light(env: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    watch_focused(env, window, cx)
+}
+
+/// A watched picture's tile with the focus while its person talks: the focus ring inside the edge,
+/// the speaking ring outside it.
+fn speaking_focused(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = watch_model();
+    watch_everyone(&mut call);
+    tabbed(call, TABS_TO_SECOND_TILE, window, cx)
+}
+
+/// Stop watching, reached with Tab: the tile's buttons show without a pointer.
+fn button_focused(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = watch_model();
+    watch_everyone(&mut call);
+    tabbed(call, TABS_TO_SECOND_TILE + 1, window, cx)
+}
+
+/// Alone in a community's voice channel: Copy link.
+fn solo_model(channel: &str) -> VoiceStageModel {
+    let mut call = model(vec![person(0)]);
+    call.voice.room = Some(VoiceRoom::Channel {
+        channel_id: "general-voice".into(),
+        community_id: Some("lounge".into()),
+    });
+    call.channel_name = channel.into();
+    call
+}
+
+fn solo(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage(solo_model("general-voice"), window, cx)
+}
+
+fn solo_light(env: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    solo(env, window, cx)
+}
+
+fn solo_long_name(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let name = "a voice channel with a name that runs right off the end of any window there is";
+    stage(solo_model(name), window, cx)
+}
+
 pub fn stories() -> Vec<Story> {
     vec![
+        Story::new("voice-watch-tiles", watch_tiles),
+        Story::new("voice-watch-tiles-light", watch_tiles_light),
+        Story::new("voice-watch-focused", watch_focused),
+        Story::new("voice-watch-focused-light", watch_focused_light),
+        Story::new("voice-tile-button-focused", button_focused),
+        Story::new("voice-speaking-focused", speaking_focused),
+        Story::new("voice-solo", solo),
+        Story::new("voice-solo-light", solo_light),
+        Story::new("voice-solo-long-name", solo_long_name),
         Story::new("voice-empty", empty),
         Story::new("voice-grid-short", grid_short),
         Story::new("voice-server-muted", server_muted),

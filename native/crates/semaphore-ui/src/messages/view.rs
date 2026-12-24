@@ -2348,6 +2348,13 @@ impl Render for MessageList {
         if focused_row_gone {
             window.focus(&self.focus, cx);
         }
+        let full_screen = self
+            .shared
+            .list_players
+            .full_screen_row(self.shared.rows.borrow().iter().map(|row| row.as_ref()), cx);
+        if let Some(seq) = full_screen {
+            self.shared.roving.set(Some(seq));
+        }
         self.sync_focusable_row(cx);
         self.shared.stop.set(self.tab_stop());
         self.shared.list_players.next_frame();

@@ -34,6 +34,7 @@ import app.semaphorechat.android.telecom.FakeTelecomPlatform
 import app.semaphorechat.android.telecom.MuteState
 import app.semaphorechat.android.telecom.TelecomCallController
 import app.semaphorechat.android.telecom.TelecomInputs
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -91,6 +92,19 @@ class VoiceStoreTest {
         var endsDuringJoin: VoiceView? = null
         val joins = mutableListOf<Pair<String, VoiceJoinOptions>>()
         var leaves = 0
+
+        /** What the server says of a DM call: others in it, nobody (false), or no answer (null). */
+        var others: Boolean? = true
+        var presenceReads = 0
+
+        /** When set, the answer waits for it, as on a slow network. */
+        var presenceGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+        override suspend fun dmCallHasOthers(dmGroupId: String): Boolean {
+            presenceReads++
+            presenceGate?.await()
+            return others ?: throw IllegalStateException("no network")
+        }
         val mutes = mutableListOf<Boolean>()
         val deafens = mutableListOf<Boolean>()
         val cameras = mutableListOf<Boolean>()
@@ -324,6 +338,7 @@ class VoiceStoreTest {
         }
 
         override val micDowngraded = kotlinx.coroutines.flow.MutableStateFlow(false)
+        override val startsRefused = kotlinx.coroutines.flow.MutableStateFlow(0)
 
         override val volumes: ParticipantVolumeStorage = MemoryParticipantVolumes()
     }
@@ -444,6 +459,265 @@ class VoiceStoreTest {
     private val allGranted = VoicePermissionState(micGranted = true, bluetoothGranted = true, permanentlyDenied = false)
     private val firstTime = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = false)
     private val neverAsk = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = true)
+
+    // ----- an answer joins only a call that is still on ----------------------------------------
+
+    @Test
+    fun anAnswerToACallThatEndedJoinsNothing() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply { others = false }
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        var over = 0
+        voice.onCallOver = { over++ }
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(0, core.dmJoins.size)
+        assertEquals("the service that took the press is stopped", 1, platform.stops)
+        assertEquals(1, over)
+        assertNull(voice.joinError.value)
+        assertNull(voice.call.value)
+        assertNull(voice.room.value)
+        assertFalse(voice.holdsDm("dm-priya"))
+    }
+
+    @Test
+    fun anAnswerHasItsServiceAndShowsConnectingWhileTheServerIsAsked() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val core = FakeVoiceCore(view = disconnected()).apply { presenceGate = gate }
+        val platform = FakePlatform(core.log)
+        var visible = true
+        val voice = voice(core, platform, inForeground = { visible })
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals("the service starts from the press", listOf(Triple("Priya", true, false)), platform.starts)
+        assertEquals(CallStatus.Connecting, voice.call.value?.status)
+        assertEquals("Priya", voice.call.value?.roomName)
+        assertEquals(DmCallRef("dm-priya"), voice.room.value)
+        assertTrue("a second Answer is this one", voice.holdsDm("dm-priya"))
+        assertEquals(0, core.dmJoins.size)
+
+        // The phone is locked before the server answers: the service is up, so the join goes on.
+        visible = false
+        voice.backgrounded()
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertEquals(CallStatus.Connecting, voice.call.value?.status)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(1, core.dmJoins.size)
+        assertEquals(CallStatus.Connected, voice.call.value?.status)
+        assertEquals(0, platform.stops)
+    }
+
+    @Test
+    fun anAnswerWithNoServiceAndTheAppOffScreenOffersRetryInsteadOfJoining() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        var visible = false
+        val voice = voice(core, platform, inForeground = { visible })
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(0, platform.starts.size)
+        assertEquals(0, core.dmJoins.size)
+        assertNull(voice.call.value)
+        assertEquals(SERVICE_REFUSED, voice.joinError.value?.message)
+        visible = true
+        voice.foregrounded()
+        runCurrent()
+        assertEquals("no service for a call that is not there", 0, platform.starts.size)
+        voice.retryJoin()
+        runCurrent()
+        assertEquals(1, platform.starts.size)
+        assertEquals(1, core.dmJoins.size)
+    }
+
+    @Test
+    fun hangingUpAnAnswerDoesNotWaitForTheServer() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply { presenceGate = kotlinx.coroutines.CompletableDeferred() }
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        voice.leave()
+        runCurrent()
+        assertNull(voice.call.value)
+        assertNull(voice.room.value)
+        assertEquals(1, platform.stops)
+        assertNull(voice.joinError.value)
+        assertFalse(voice.holdsDm("dm-priya"))
+        core.presenceGate = null
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals("the next press joins", 1, core.dmJoins.size)
+        assertEquals(CallStatus.Connected, voice.call.value?.status)
+    }
+
+    @Test
+    fun aServiceRefusedWhileTheServerIsAskedEndsTheAnswer() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply { presenceGate = kotlinx.coroutines.CompletableDeferred() }
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        platform.startsRefused.value++
+        runCurrent()
+        assertNull(voice.call.value)
+        assertEquals(SERVICE_REFUSED, voice.joinError.value?.message)
+        core.presenceGate = null
+        voice.retryJoin()
+        runCurrent()
+        assertEquals(1, core.dmJoins.size)
+    }
+
+    @Test
+    fun aMuteMadeWhileTheServerIsAskedCounts() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        // Muted in the last call: the answer starts unmuted all the same.
+        val core = FakeVoiceCore(view = disconnected().copy(muted = true)).apply { presenceGate = gate }
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertFalse(voice.call.value!!.muted)
+        voice.toggleMute()
+        runCurrent()
+        assertTrue(voice.call.value!!.muted)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(VoiceJoinOptions(muted = true, deafened = false)), core.dmJoins.map { it.second })
+    }
+
+    @Test
+    fun anAnswerInAnotherCallLeavesThatCallUntilItsOwnIsKnownToBeOn() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val core = FakeVoiceCore(view = disconnected()).apply { others = false; presenceGate = gate }
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        joinSquad(voice)
+        val before = voice.call.value
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(before, voice.call.value)
+        assertEquals("that call's service keeps its name", 1, platform.starts.size)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(before, voice.call.value)
+        assertEquals(0, platform.stops)
+        assertEquals(0, core.dmJoins.size)
+
+        // The other call ends while the server is asked again: nothing is left running.
+        core.presenceGate = kotlinx.coroutines.CompletableDeferred()
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        core.view = disconnected()
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        core.presenceGate!!.complete(Unit)
+        runCurrent()
+        assertNull(voice.call.value)
+        assertNull(voice.room.value)
+        assertEquals(1, platform.stops)
+    }
+
+    @Test
+    fun signingOutWhileTheServerIsAskedJoinsNothing() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val core = FakeVoiceCore(view = disconnected()).apply { presenceGate = gate }
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        voice.sessionEnded()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(0, core.dmJoins.size)
+        assertNull(voice.call.value)
+        assertNull(voice.joinError.value)
+    }
+
+    @Test
+    fun aPressWhosePermissionDialogNeverAnsweredGivesWayToANewOne() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = firstTime)
+        runCurrent()
+        // The activity went away with the dialog up; the DM rings.
+        assertFalse("an Answer is not taken for the forgotten press", voice.holdsDm("dm-priya"))
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(1, core.dmJoins.size)
+        voice.leave()
+        runCurrent()
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.permissionResult(micGranted = true)
+        runCurrent()
+        assertEquals("the old dialog's answer joins nothing", 0, core.joins.size)
+        assertEquals(1, core.dmJoins.size)
+    }
+
+    @Test
+    fun anAnswerThatCannotBeCheckedJoinsNothingAndRetryChecksAgain() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply { others = null }
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(0, core.dmJoins.size)
+        assertEquals("its service goes with it", platform.starts.size, platform.stops)
+        assertEquals(ANSWER_UNCHECKED, voice.joinError.value?.message)
+        assertTrue(voice.joinError.value!!.retry)
+
+        voice.retryJoin()
+        runCurrent()
+        assertEquals("still not heard: still nothing", 0, core.dmJoins.size)
+        core.others = true
+        voice.retryJoin()
+        runCurrent()
+        assertEquals(3, core.presenceReads)
+        assertEquals(1, core.dmJoins.size)
+    }
+
+    @Test
+    fun anAnswerToACallStillOnJoinsItAndAPressAsksNothing() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(1, core.dmJoins.size)
+        voice.leave()
+        runCurrent()
+        core.others = false
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        assertEquals("calling someone needs nobody there", 2, core.dmJoins.size)
+        assertEquals(1, core.presenceReads)
+    }
+
+    @Test
+    fun aSystemAnswerToACallThatEndedJoinsNothing() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply { others = false }
+        val voice = voice(core)
+        val result = backgroundScope.async { voice.joinAnsweredDm("dm-priya", "Priya", video = false, micAllowed = true) }
+        runCurrent()
+        assertEquals(AnsweredJoin.Failed, result.await())
+        assertEquals(0, core.dmJoins.size)
+    }
+
+    @Test
+    fun aCallItsServiceWouldNotTakeIsLeftAndSaysSo() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        platform.startsRefused.value++
+        runCurrent()
+        assertEquals(1, core.leaves)
+        assertNull(voice.call.value)
+        assertEquals(SERVICE_REFUSED, voice.joinError.value?.message)
+        voice.retryJoin()
+        runCurrent()
+        assertEquals(2, core.dmJoins.size)
+    }
 
     // ----- push to talk and the camera flip ---------------------------------------------------
 
@@ -2543,14 +2817,38 @@ class VoiceStoreTest {
         val old = failure(uniffi.semaphore.JoinFailureClass.PERMISSION, 1)
         val core = FakeVoiceCore(view = disconnected()).apply {
             diag = diag.copy(lastFailure = old)
-            joinFails = "the call was left while joining"
+            joinFails = "message=the call was left while joining"
             // Superseded: core keeps the earlier failure.
             failureOnJoin = old
         }
         val voice = voice(core)
         joinSquad(voice)
-        assertNull(voice.joinError.value?.kind)
-        assertEquals("the call was left while joining", voice.joinError.value?.message)
+        assertNull("a join that was given up is not an error", voice.joinError.value)
+    }
+
+    @Test
+    fun leavingWhileConnectingShowsNoError() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        core.joinGate = gate
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        voice.leave()
+        runCurrent()
+        // Too early for core to have stopped it: the join still comes through, and is left again.
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, core.leaves)
+        assertNull(voice.joinError.value)
+        assertNull(voice.call.value)
+    }
+
+    @Test
+    fun theNotificationsLeaveGoesThroughTheStore() = runTest {
+        var left = 0
+        CoreCallControls(core = { null }, leaveStore = { left++; true }).leave()
+        assertEquals(1, left)
     }
 
     @Test

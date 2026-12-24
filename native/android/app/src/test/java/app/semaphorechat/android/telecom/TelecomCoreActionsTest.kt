@@ -49,6 +49,8 @@ class TelecomCoreActionsTest {
 
         override fun view(): VoiceView = view
 
+        override suspend fun dmCallHasOthers(dmGroupId: String): Boolean = true
+
         override fun prejoin(communityId: String, channelId: String): VoicePreJoinView = error("unused")
 
         override suspend fun join(channelId: String, options: uniffi.semaphore.VoiceJoinOptions) = Unit

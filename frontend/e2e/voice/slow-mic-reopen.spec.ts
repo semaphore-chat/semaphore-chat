@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   closeParticipant,
   getInboundAudioStats,
+  joinDmCall,
   launchParticipant,
   waitForAudioFlow,
   TEST_USER,
@@ -26,19 +27,6 @@ test.describe('A mic that is slow to open again on join', () => {
   test.afterEach(async () => {
     await Promise.all([a, b].filter(Boolean).map((p) => closeParticipant(p).catch(() => {})));
   });
-
-  /** Join the DM's call from its header, and wait for the Room. */
-  async function joinDmCall(p: Participant, dmGroupId: string): Promise<void> {
-    await p.page.goto(`/#/direct-messages/${dmGroupId}`);
-    await p.page.getByLabel(/^(Start|Join) voice call$/).getByRole('button').click();
-    await expect
-      .poll(() => p.page.evaluate(() => window.__lkRoom?.state ?? 'none'), {
-        timeout: 30_000,
-        message: `${p.name} joins the DM call`,
-      })
-      .toBe('connected');
-    p.identity = await p.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
-  }
 
   test('is still heard in a DM call seconds after the join', async () => {
     test.setTimeout(120_000);

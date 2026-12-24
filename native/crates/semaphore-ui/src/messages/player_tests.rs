@@ -382,3 +382,69 @@ fn a_videos_play_button_is_skipped_by_tab_outside_the_tab_stop_row(cx: &mut Test
         Some(7)
     );
 }
+
+#[gpui_kit::test]
+fn a_full_screen_video_stays_as_messages_arrive_and_goes_with_its_message(cx: &mut TestAppContext) {
+    let opened = open(cx, rows(1), true);
+    let (view, cx) = (opened.view, opened.cx);
+    opened.fake.set_script(Script::video());
+    let AttachmentPlayer::Video(video) = by_file(&view, "f-video", cx) else {
+        panic!("a video player");
+    };
+    cx.update(|window, cx| {
+        video.update(cx, |player, cx| {
+            player.toggle(cx);
+            player.set_expanded(true, window, cx);
+        })
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let full = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            (
+                window.try_find("player-overlay").is_some(),
+                window.is_fullscreen(),
+            )
+        })
+    };
+    assert_eq!(full(cx), (true, true));
+    // Two hundred messages land below and the list follows them: the video's row is far gone.
+    let more: Vec<MessageRow> = synth::rows(1000, 200);
+    view.update(cx, |list, cx| {
+        list.apply(
+            ListOp::Insert {
+                index: list.row_count() as u32,
+                rows: more,
+            },
+            cx,
+        );
+        list.scroll_to_latest();
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    assert_eq!(full(cx), (true, true), "still playing full screen");
+    // Another conversation: the player is gone, and so is full screen.
+    view.update(cx, |list, cx| {
+        list.apply(
+            ListOp::Replace {
+                index: 0,
+                rows: synth::rows(5000, 3),
+            },
+            cx,
+        );
+        list.apply(
+            ListOp::Remove {
+                index: 3,
+                count: list.row_count() as u32 - 3,
+            },
+            cx,
+        );
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    assert_eq!(full(cx), (false, false));
+}

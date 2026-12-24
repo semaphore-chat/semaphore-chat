@@ -2779,3 +2779,30 @@ async fn an_earlier_settings_echo_does_not_replace_a_later_change_here() {
     let shown = level_after_a_change(saved_at(2, "none"), vec![saved_at(1, "all")]).await;
     assert_eq!(shown, NotifyLevel::Muted);
 }
+
+/// A group made, joined or left elsewhere has no message to bring it: the events read the list again.
+#[tokio::test]
+async fn a_dm_group_event_reads_the_list_again() {
+    let rig = w2_rig().await;
+    rig.core.dm_list();
+    rig.core.run_until_idle().await;
+    let events = [
+        (
+            "dmGroupCreated",
+            json!({ "groupId": "g-new", "memberIds": [ME] }),
+        ),
+        (
+            "dmGroupMemberAdded",
+            json!({ "groupId": GROUP, "userIds": [BOB] }),
+        ),
+        (
+            "dmGroupMemberLeft",
+            json!({ "groupId": GROUP, "userId": BOB }),
+        ),
+    ];
+    for (read, (name, payload)) in events.into_iter().enumerate() {
+        rig.core.ingest(event(name, payload));
+        rig.core.run_until_idle().await;
+        assert_eq!(rig.backend.w2.count("dms"), read + 2, "{name}");
+    }
+}

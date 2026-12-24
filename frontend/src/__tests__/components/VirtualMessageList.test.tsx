@@ -142,9 +142,9 @@ function resizeRows(heights: Record<string, number>) {
 }
 
 /** Deliver a ResizeObserver notification for the list's own viewport (the
- * scroll container's box) at the given height to every observer watching it. */
-function resizeViewport(height: number) {
-  const target = document.querySelector('[data-testid="virtual-scroll-container"]');
+ * scroller's box) at the given height to every observer watching it. */
+function resizeViewport(height: number, testId = 'vlist') {
+  const target = document.querySelector(`[data-testid="${testId}"]`);
   for (const observer of FakeResizeObserver.instances) {
     if (target === null || !observer.observed.has(target)) continue;
     const entry = { target, contentRect: { height } as DOMRectReadOnly, borderBoxSize: [{ blockSize: height, inlineSize: 390 }] };
@@ -616,6 +616,46 @@ describe('VirtualMessageList', () => {
         expect.anything(),
         { align: 'center' },
       );
+    });
+
+    it('a jump the list opens with still goes there when React mounts it twice (StrictMode)', () => {
+      render(
+        <React.StrictMode>
+          <VirtualMessageList {...baseProps} orderedMessages={messages(5)} highlightMessageId="msg-0" highlightSeq={1} />
+        </React.StrictMode>,
+      );
+      expect(fakeHandle.scrollToIndex).toHaveBeenLastCalledWith(0, { align: 'center' });
+    });
+
+    describe('and following the newest message (normal mode)', () => {
+      const jumpTo = (id: string) => {
+        installFakeResizeObserver();
+        const onAtBottomChange = vi.fn();
+        const props = { ...baseProps, onAtBottomChange, highlightMessageId: id, highlightSeq: 1 };
+        const utils = render(<VirtualMessageList {...props} orderedMessages={messages(5)} />);
+        resizeRows({ 'msg-0': 60, 'msg-1': 60, 'msg-4': 60 });
+        resizeViewport(1028);
+        fakeHandle.scrollToIndex.mockClear();
+        return { ...utils, props, onAtBottomChange };
+      };
+
+      it('a jump to a message the list already stands at (no scroll event) is not pulled to the end', () => {
+        const { onAtBottomChange } = jumpTo('msg-0');
+        expect(onAtBottomChange).toHaveBeenLastCalledWith(false);
+
+        resizeRows({ 'msg-1': 300 }); // an image loads
+        resizeViewport(616); // the search panel or the keyboard changes the height
+        expect(fakeHandle.scrollToIndex).not.toHaveBeenCalled();
+      });
+
+      it('a jump to the newest message still follows a new one', () => {
+        fakeHandle.scrollOffset = 600; // at the end: 1000 px of content, a 400 px view
+        const { rerender, props, onAtBottomChange } = jumpTo('msg-4');
+        expect(onAtBottomChange).toHaveBeenLastCalledWith(true);
+
+        rerender(<VirtualMessageList {...props} orderedMessages={messages(6)} />);
+        expect(fakeHandle.scrollToIndex).toHaveBeenCalledWith(5, { align: 'end' });
+      });
     });
   });
 
@@ -1436,6 +1476,27 @@ describe('VirtualMessageList', () => {
       resizeViewport(616);
 
       expect(fakeHandle.scrollToIndex).not.toHaveBeenCalled();
+    });
+
+    it('follows the list itself, which a "Couldn\'t load" row beside it makes shorter than its container', () => {
+      const onAtBottomChange = vi.fn();
+      installFakeResizeObserver();
+      render(<VirtualMessageList {...baseProps} orderedMessages={messages(5)} onAtBottomChange={onAtBottomChange} />);
+      resizeViewport(616, 'virtual-scroll-container');
+      resizeViewport(616);
+      layOut({ top: 808, client: 616, scroll: 1424 });
+      act(() => capturedProps.onScroll?.(808)); // at the bottom → pinned
+      fakeHandle.scrollToIndex.mockClear();
+
+      // The row appears: the list loses 48 px, its container none. The newest message stays in view.
+      layOut({ top: 808, client: 568, scroll: 1424 });
+      resizeViewport(568);
+      expect(bottomScrolls()).toHaveLength(1);
+
+      // And a reader who scrolls up is not pinned any more.
+      layOut({ top: 200, client: 568, scroll: 1424 });
+      act(() => capturedProps.onScroll?.(200));
+      expect(onAtBottomChange).toHaveBeenLastCalledWith(false);
     });
 
     // #930: the pin comes from the scroller's live layout, and the scroll event and the viewport observer arrive in

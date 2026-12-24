@@ -9,25 +9,26 @@
  * 10 minutes.
  *
  * One worker serves every tab, so applying an update reloads them all. A tab is
- * never reloaded while in a call: the applying tab first asks the others over a
- * BroadcastChannel and holds the update if one is in a call, and a tab whose
- * worker changes anyway (no BroadcastChannel, a call joined meanwhile) waits
- * for the user. It holds:
+ * never reloaded while it is busy, meaning in a call or with files still
+ * uploading (utils/attachmentSend), which a reload would lose: the applying tab
+ * first asks the others over a BroadcastChannel and holds the update if one is
+ * busy, and a tab whose worker changes anyway (no BroadcastChannel, a call or an
+ * upload started meanwhile) waits for the user. It holds:
  *   - the `updateSW` callback returned by registerSW (calling it with `true`
  *     posts SKIP_WAITING to the waiting SW and reloads once it activates),
  *   - an `updateAvailable` flag set from registerSW's `onNeedRefresh`,
- *   - a `deferred` flag the voice layer raises while the user is in a call so
- *     we never reload mid-call.
+ *   - a `deferred` flag the voice layer raises while the user is in a call, and
+ *     an `uploading` flag raised while files are on their way up.
  *
  * UpdateToast subscribes via useSyncExternalStore and shows only when an update
- * is available AND not deferred.
+ * is available AND the tab is not busy.
  */
 
 type UpdateSWFn = (reloadPage?: boolean) => Promise<void>;
 type Listener = () => void;
 
 /** What both shells say when Reload is held back. */
-export const UPDATE_HELD_TEXT = 'A call is running in another tab. Reload after it ends.';
+export const UPDATE_HELD_TEXT = 'Another tab is in a call or uploading files. Reload after it finishes.';
 type RegisterSW = typeof import('virtual:pwa-register').registerSW;
 
 const CHECK_EVERY_MS = 60 * 60 * 1000;
@@ -37,14 +38,14 @@ let registration: ServiceWorkerRegistration | null = null;
 let lastCheck = 0;
 let stopChecking: (() => void) | null = null;
 
-/** How long another tab has to say it is in a call. */
+/** How long another tab has to say it is busy (in a call, or uploading). */
 const ANSWER_MS = 500;
 const ASK = 'any-call?';
 const IN_CALL = 'in-a-call';
 
 let channel: BroadcastChannel | null = null;
 let reloadPage = (): void => window.location.reload();
-/** The new worker already serves this page, which was in a call: a plain reload applies it. */
+/** The new worker already serves this page, which was busy: a plain reload applies it. */
 let reloadPending = false;
 let held = false;
 /** A new worker reloads this page once. */
@@ -53,15 +54,19 @@ let reloaded = false;
 let updateSW: UpdateSWFn | null = null;
 let updateAvailable = false;
 let deferred = false;
+let uploading = false;
 const listeners = new Set<Listener>();
 
 function notify(): void {
   listeners.forEach((listener) => listener());
 }
 
-/** The new worker serves this page: reload it, or leave that to the user while in a call. */
+/** A reload now would end a call or lose files on their way up. */
+const busy = (): boolean => deferred || uploading;
+
+/** The new worker serves this page: reload it, or leave that to the user while busy. */
 function takeOver(): void {
-  if (deferred) reloadPending = true;
+  if (busy()) reloadPending = true;
   else if (!reloaded) {
     reloaded = true;
     reloadPage();
@@ -79,7 +84,7 @@ export function startServiceWorker(registerSW: RegisterSW, reload?: () => void):
   if (typeof BroadcastChannel === 'function') {
     channel = new BroadcastChannel('semaphore-update');
     channel.onmessage = (event: MessageEvent) => {
-      if (event.data === ASK && deferred) channel?.postMessage(IN_CALL);
+      if (event.data === ASK && busy()) channel?.postMessage(IN_CALL);
     };
   }
   const update = registerSW({
@@ -136,6 +141,13 @@ export function setUpdateDeferred(value: boolean): void {
   notify();
 }
 
+/** Files are on their way up, which a reload would lose: hold the prompt, as for a call. */
+export function setUpdateUploading(value: boolean): void {
+  if (uploading === value) return;
+  uploading = value;
+  notify();
+}
+
 export function isUpdateAvailable(): boolean {
   return updateAvailable;
 }
@@ -144,12 +156,12 @@ export function isUpdateDeferred(): boolean {
   return deferred;
 }
 
-/** True only when an update is waiting and it isn't currently deferred. */
+/** True only when an update is waiting and this tab is not busy. */
 export function shouldShowUpdate(): boolean {
-  return updateAvailable && !deferred;
+  return updateAvailable && !busy();
 }
 
-/** Whether the last try to apply was held back for a call in another tab. */
+/** Whether the last try to apply was held back because another tab is busy. */
 export function isUpdateHeld(): boolean {
   return held;
 }
@@ -161,7 +173,7 @@ export function setUpdateHeld(value: boolean): void {
   notify();
 }
 
-/** Asks the other tabs whether one of them is in a call. */
+/** Asks the other tabs whether one of them is busy. */
 function callInAnotherTab(): Promise<boolean> {
   const asking = channel;
   if (!asking) return Promise.resolve(false);
@@ -183,7 +195,7 @@ function callInAnotherTab(): Promise<boolean> {
 
 /**
  * Apply the waiting update: triggers skipWaiting + reload, unless another tab is
- * in a call ('held'). Rejects if the worker isn't registered yet (e.g. Electron,
+ * busy ('held'). Rejects if the worker isn't registered yet (e.g. Electron,
  * or before registration) so callers can reset their pending UI state.
  */
 export async function applyUpdate(): Promise<'applied' | 'held'> {
@@ -220,6 +232,7 @@ export function _resetSwUpdateForTests(): void {
   updateSW = null;
   updateAvailable = false;
   deferred = false;
+  uploading = false;
   reloadPending = false;
   held = false;
   reloaded = false;

@@ -98,6 +98,8 @@ pub(crate) struct W2State {
     /// older than they are). Dropped on a disconnect, after which the next answer is newer than
     /// any of them.
     pub pending_presence: HashMap<String, (bool, bool)>,
+    /// Outdated answers dropped in a row, by count query (`fetch_query`).
+    pub dropped_counts: HashMap<QueryKey, u8>,
 }
 
 #[derive(Debug, Clone, Copy)]

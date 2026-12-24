@@ -579,9 +579,7 @@ impl Updater {
                 UpdateState::Ready {
                     version,
                     action: ReadyAction::Package {
-                        command: self.config.install.command(&target).unwrap_or_else(|| {
-                            "your package manager (open the folder to find the file)".into()
-                        }),
+                        command: self.config.install.command(&target),
                         path: target,
                     },
                 }
@@ -1113,6 +1111,7 @@ mod tests {
                 .join("cache/updates/semaphore-chat-native_9.9.9_amd64.deb")
         );
         assert_eq!(std::fs::read(&path).unwrap(), BODY);
+        let command = command.expect("a command for this path");
         assert!(
             command.starts_with("sudo apt install '")
                 && command.contains("semaphore-chat-native_9.9.9_amd64.deb"),

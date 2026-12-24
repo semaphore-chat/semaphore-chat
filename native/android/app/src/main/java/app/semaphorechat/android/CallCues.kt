@@ -10,7 +10,9 @@ import android.os.SystemClock
 import app.semaphorechat.android.screens.CallSoundRow
 import app.semaphorechat.android.screens.CallSoundsModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -116,7 +118,8 @@ class CallCues(
             }
         }
         scope.launch {
-            events.filterIsInstance<CoreEvent.Sound>().collect { guarded("cue ${it.cue}") { onCue(it.cue) } }
+            // Every cue is its own sound: none is dropped while one is handled.
+            events.filterIsInstance<CoreEvent.Sound>().buffer(Channel.UNLIMITED).collect { guarded("cue ${it.cue}") { onCue(it.cue) } }
         }
     }
 

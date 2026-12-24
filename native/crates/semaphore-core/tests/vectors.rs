@@ -166,8 +166,8 @@ fn every_web_cache_updater_test_passes_as_a_vector() {
         assert_matches(&window, expected, test);
     }
     // The pinned commit's file. A re-export with fewer means a test stopped reaching the updaters.
-    assert_eq!(tests.len(), 52, "web test cases exported");
-    assert_eq!(calls.len(), 52, "calls those test cases made");
+    assert_eq!(tests.len(), 53, "web test cases exported");
+    assert_eq!(calls.len(), 53, "calls those test cases made");
 }
 
 fn names(list: &Value) -> BTreeSet<String> {
@@ -203,7 +203,7 @@ fn the_event_rules_match_the_web_handlers() {
         }
     }
     assert!(mismatches.is_empty(), "core != web: {mismatches:#?}");
-    assert_eq!(events.len(), 47, "server events in the fixture");
+    assert_eq!(events.len(), 81, "server events in the fixture");
 }
 
 #[test]

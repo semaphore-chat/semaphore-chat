@@ -207,6 +207,8 @@ object Tokens {
         val LeftColumn: Dp = 288.dp
         /** `layout.rightColumn`, dp. */
         val RightColumn: Dp = 264.dp
+        /** `layout.threadColumn`, dp. */
+        val ThreadColumn: Dp = 400.dp
         /** `layout.dock`, dp. */
         val Dock: Dp = 60.dp
         /** `layout.dialogSm`, dp. */

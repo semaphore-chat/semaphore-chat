@@ -292,6 +292,8 @@ pub struct FakeBackend {
     pub bulk_presence_requests: AtomicU64,
     pub notification_count: Mutex<i64>,
     pub notification_requests: AtomicU64,
+    /// The next notification-count read waits for this.
+    pub notification_count_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub capabilities: Mutex<Option<Value>>,
     /// What the capabilities read fails with, while set (before `capabilities` is looked at).
     pub capabilities_error: Mutex<Option<BackendError>>,
@@ -739,9 +741,13 @@ impl CommunitiesBackend for FakeBackend {
         &self,
     ) -> BackendResult<wire::UnreadCountResponseDto> {
         self.notification_requests.fetch_add(1, Ordering::SeqCst);
-        Ok(wire::UnreadCountResponseDto {
-            count: *self.notification_count.lock().unwrap(),
-        })
+        // Answered from the count as it was when the read came in, even if it's held.
+        let count = *self.notification_count.lock().unwrap();
+        let gate = self.notification_count_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        Ok(wire::UnreadCountResponseDto { count })
     }
 
     async fn membership_controller_search_community_members(

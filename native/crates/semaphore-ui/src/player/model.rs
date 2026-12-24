@@ -11,6 +11,14 @@ pub const SEEK_STEP: Duration = Duration::from_secs(5);
 /// Up and down change the volume this much.
 pub const VOLUME_STEP: f32 = 0.1;
 
+/// The speeds the players offer, as recorded first being 1.0.
+pub const SPEEDS: [f32; 5] = [0.5, 1., 1.25, 1.5, 2.];
+
+/// "1x", "1.25x".
+pub fn speed_label(speed: f32) -> String {
+    format!("{speed}x")
+}
+
 /// The web's video box: 100% wide up to the row's width, at most 400 px tall, the whole frame.
 pub const VIDEO_MAX_WIDTH: f32 = 480.;
 pub const VIDEO_MAX_HEIGHT: f32 = 400.;
@@ -299,6 +307,7 @@ pub struct BarParts {
     pub download: bool,
     pub expand: bool,
     pub mute: bool,
+    pub speed: bool,
     pub time: bool,
     pub volume: bool,
 }
@@ -310,12 +319,14 @@ const BAR_BUTTON: f32 = 36.;
 /// The caption text, per character, and the gap after the time.
 const BAR_TIME_CHAR: f32 = 6.;
 const BAR_TIME_GAP: f32 = 4.;
+/// The speed pill ("1.25x") and the gap after it.
+const BAR_SPEED: f32 = 48.;
 /// The volume slider and its margins.
 const BAR_VOLUME: f32 = 76.;
 
 /// Which controls fit a bar `width` wide, the time label `time_chars` long. Play always stays;
-/// then Download, the time, Mute, Expand, and last the volume slider (the up and down keys
-/// still change the volume).
+/// then Download, the time, Mute, Full screen, the speed, and last the volume slider (the up and
+/// down keys still change the volume).
 pub fn bar_parts(width: f32, time_chars: usize) -> BarParts {
     let mut room = width - BAR_PADDING - BAR_BUTTON;
     let mut take = |need: f32| {
@@ -330,6 +341,7 @@ pub fn bar_parts(width: f32, time_chars: usize) -> BarParts {
         time: take(time_chars as f32 * BAR_TIME_CHAR + BAR_TIME_GAP),
         mute: take(BAR_BUTTON),
         expand: take(BAR_BUTTON),
+        speed: take(BAR_SPEED),
         volume: take(BAR_VOLUME),
     }
 }

@@ -97,7 +97,7 @@ pub fn placement(
 }
 
 /// What to remember of the window: its normal bounds, and whether it's maximized. A fullscreen
-/// window remembers the bounds it returns to, as not maximized.
+/// window gives the bounds it returns to; [`remembered_over`] keeps its maximized.
 pub fn remembered(bounds: WindowBounds) -> WindowState {
     let (normal, maximized) = match bounds {
         WindowBounds::Windowed(normal) => (normal, false),
@@ -111,6 +111,16 @@ pub fn remembered(bounds: WindowBounds) -> WindowState {
         height: f32::from(normal.size.height).round().max(1.) as u32,
         maximized,
     }
+}
+
+/// [`remembered`] over what was saved before: a full screen window doesn't say whether it was
+/// maximized, so what it was stays.
+pub fn remembered_over(previous: Option<&WindowState>, bounds: WindowBounds) -> WindowState {
+    let mut state = remembered(bounds);
+    if matches!(bounds, WindowBounds::Fullscreen(_)) {
+        state.maximized = previous.is_some_and(|saved| saved.maximized);
+    }
+    state
 }
 
 /// Whether windows go where the client asks on this platform.
@@ -405,7 +415,10 @@ fn handle(event: DesktopEvent, cx: &mut App) {
 impl AppRoot {
     /// Writes the window's state to the settings, if it changed.
     pub fn save_window_state(&mut self, window: &Window) {
-        let state = remembered(window.desktop_window_bounds());
+        let state = remembered_over(
+            self.settings().window.as_ref(),
+            window.desktop_window_bounds(),
+        );
         if self.settings().window.as_ref() != Some(&state) {
             self.update_settings(|settings| settings.window = Some(state));
         }
@@ -561,7 +574,7 @@ impl LinkRegistrar for DesktopLinks {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: GPUI's glob brings its own `test` attribute.
-    use super::{WindowState, hides_on_close, placement, rect, remembered};
+    use super::{WindowState, hides_on_close, placement, rect, remembered, remembered_over};
     use gpui_kit::{Bounds, Pixels, WindowBounds, px, size};
 
     fn state(x: i32, y: i32, width: u32, height: u32, maximized: bool) -> WindowState {
@@ -643,6 +656,18 @@ mod tests {
             placement(None, &[], true),
             WindowBounds::Windowed(rect(0., 0., 1280., 800.))
         );
+    }
+
+    #[test]
+    fn full_screen_keeps_what_was_saved_about_maximized() {
+        let full = WindowBounds::Fullscreen(rect(0., 0., 800., 600.));
+        let maximized = remembered(WindowBounds::Maximized(rect(0., 0., 800., 600.)));
+        assert!(remembered_over(Some(&maximized), full).maximized);
+        let windowed = remembered(WindowBounds::Windowed(rect(0., 0., 800., 600.)));
+        assert!(!remembered_over(Some(&windowed), full).maximized);
+        assert!(!remembered_over(None, full).maximized);
+        let back = WindowBounds::Windowed(rect(0., 0., 800., 600.));
+        assert!(!remembered_over(Some(&maximized), back).maximized);
     }
 
     #[test]

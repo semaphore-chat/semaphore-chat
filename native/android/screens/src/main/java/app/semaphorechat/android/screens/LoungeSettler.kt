@@ -48,9 +48,11 @@ class LoungeSettler(
      * Observes the stack, width and channel list until cancelled. Recording the top channel and
      * settling run on the same collected value, so a channel opened and left quickly is still
      * remembered as last viewed.
+     * It follows [Navigator.revisions], not the stack itself: a channel opened and closed again before
+     * this ran once leaves the stack equal to the last one seen, and would never be settled.
      */
     suspend fun run() {
-        combine(navigator.stack, widthRange) { stack, range -> stack to range }
+        combine(navigator.revisions, widthRange) { _, range -> navigator.stack.value to range }
             .flatMapLatest { (stack, range) ->
                 val id = communityToWatch(stack, range)
                 if (id == null) {

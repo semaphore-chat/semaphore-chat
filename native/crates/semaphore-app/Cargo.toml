@@ -33,6 +33,8 @@ serde_json.workspace = true
 rustls = { version = "0.23", default-features = false }
 # The running version, compared with a release's (`src/update.rs`). Already in Cargo.lock.
 semver = "1"
+# The system's language, where there is no LANG to read (Windows). Already in the app's tree.
+sys-locale = "0.3"
 gpui-kit.workspace = true
 log.workspace = true
 semaphore-core.workspace = true

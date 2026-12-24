@@ -2,7 +2,7 @@
 //! scrubber, the time and the volume, and the same states as the video player.
 
 use super::PlayerViewEvent;
-use super::controls::{self, Ink, PlayerView, Scrub};
+use super::controls::{self, Ink, PlayerView, Scrub, SpeedMenu};
 use super::model::{self, Failure, KeyCommand, MainButton, Phase};
 use super::session::{Playback, PlayerOpener};
 use crate::kit::{Button, Icon, IconButton, Spinner, Variant, text};
@@ -22,7 +22,10 @@ pub struct AudioPlayer {
     source: AttachmentSource,
     playback: Playback,
     scrub: Scrub,
+    speed: SpeedMenu,
     focus: FocusHandle,
+    /// The speed menu went with a failure: focus the player at the next frame.
+    refocus: bool,
     volume: Entity<SliderState>,
     /// Drawn in an attachment tile, which shows the file's name: only the controls, no card.
     in_tile: bool,
@@ -72,7 +75,9 @@ impl AudioPlayer {
             playback,
             in_tile: false,
             scrub: Scrub::default(),
+            speed: SpeedMenu::default(),
             focus: cx.focus_handle(),
+            refocus: false,
             volume,
             _inbox: task,
             _volume_events: volume_events,
@@ -92,8 +97,17 @@ impl AudioPlayer {
         &self.source
     }
 
+    /// A story's way in: at `speed`, with the speed menu open.
+    #[cfg(feature = "stories")]
+    pub(super) fn show_speed_menu(&mut self, speed: f32, cx: &mut Context<Self>) {
+        self.playback.set_speed(speed);
+        self.speed.open = true;
+        cx.notify();
+    }
+
     /// Stops for good and frees the file (a sign-out); the next play opens it again.
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.speed.open = false;
         self.playback.close();
         cx.notify();
     }
@@ -110,11 +124,27 @@ impl AudioPlayer {
 
     fn sync(&mut self, cx: &mut Context<Self>) {
         if self.playback.drain() {
+            // Failed: the row with the speed pill and its menu is gone.
+            if self.speed.open && !self.menu_drawn() {
+                self.speed.open = false;
+                self.refocus = true;
+            }
             cx.notify();
         }
     }
 
+    fn menu_drawn(&self) -> bool {
+        model::audio_shown(&self.playback.phase).1.is_none()
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The speed menu's keys are its own, while it is drawn.
+        if self.speed.open {
+            if self.menu_drawn() {
+                return;
+            }
+            self.speed.open = false;
+        }
         let Some(command) = model::key_command(&event.keystroke.key, false) else {
             return;
         };
@@ -197,7 +227,9 @@ impl AudioPlayer {
             Failure::Retryable => Button::new("player-retry", "Retry")
                 .text()
                 .start_icon(LoungeIcon::RefreshCw)
-                .on_click(cx.listener(|view, _, _, cx| {
+                .on_click(cx.listener(|view, _, window, cx| {
+                    // This button goes with the failure.
+                    window.focus(&view.focus, cx);
                     view.playback.retry();
                     view.commanded(cx);
                 })),
@@ -245,6 +277,14 @@ impl PlayerView for AudioPlayer {
         &mut self.scrub
     }
 
+    fn speed_menu(&mut self) -> &mut SpeedMenu {
+        &mut self.speed
+    }
+
+    fn keys(&self) -> &FocusHandle {
+        &self.focus
+    }
+
     fn commanded(&mut self, cx: &mut Context<Self>) {
         self.sync(cx);
         cx.notify();
@@ -253,6 +293,10 @@ impl PlayerView for AudioPlayer {
 
 impl Render for AudioPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.refocus) {
+            let focus = self.focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
         // At phone width the scrubber needs the room; mute, and up and down, still work.
         let narrow = window.viewport_size().width < px(PHONE_WIDTH);
         let sem = cx.sem();
@@ -309,6 +353,11 @@ impl Render for AudioPlayer {
                     .when(!narrow, |row| {
                         row.child(controls::volume_slider(&self.volume))
                     })
+                    .child(controls::speed_control(
+                        self.playback.speed,
+                        self.speed.open,
+                        cx,
+                    ))
                     .into_any_element(),
             };
         let in_tile = self.in_tile;

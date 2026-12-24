@@ -95,39 +95,89 @@ const PRESENCE_RULE: EventRule = sets(&[
 ]);
 const MODERATION_REMOVED_RULE: EventRule = invalidates(&[
     "communityControllerFindAllMine",
-    "membershipControllerGetMembers",
+    "membershipControllerFindAllForCommunity",
+    "membershipControllerFindOne",
+    "membershipControllerFindViewersForChannel",
+    "moderationControllerGetBanList",
+    "moderationControllerGetModerationLogs",
 ]);
 const TIMEOUT_RULE: EventRule = invalidates(&[
     CHANNEL_PERMISSIONS[0],
     CHANNEL_PERMISSIONS[1],
     CHANNEL_PERMISSIONS[2],
     CHANNEL_PERMISSIONS[3],
-    "membershipControllerGetMembers",
+    "membershipControllerFindAllForCommunity",
+    "moderationControllerGetBanList",
+    "moderationControllerGetModerationLogs",
+    "moderationControllerGetTimeoutList",
     "moderationControllerGetTimeoutStatus",
 ]);
-const ROLE_ASSIGNMENT_RULE: EventRule = invalidates(&[
-    CHANNEL_PERMISSIONS[0],
-    CHANNEL_PERMISSIONS[1],
-    CHANNEL_PERMISSIONS[2],
-    CHANNEL_PERMISSIONS[3],
-    "membershipControllerFindAllForCommunity",
-    "membershipControllerGetMembers",
-    "rolesControllerGetCommunityRoles",
-    "rolesControllerGetMyRolesForChannel",
-    "rolesControllerGetMyRolesForCommunity",
-    "voicePresenceControllerGetChannelPresence",
-]);
+const ROLE_ASSIGNMENT_RULE: EventRule = EventRule {
+    invalidate: &[
+        CHANNEL_PERMISSIONS[0],
+        CHANNEL_PERMISSIONS[1],
+        CHANNEL_PERMISSIONS[2],
+        CHANNEL_PERMISSIONS[3],
+        "channelsControllerFindAllForCommunity",
+        "membershipControllerFindAllForCommunity",
+        "membershipControllerFindOne",
+        "membershipControllerFindOnline:communityId",
+        "membershipControllerFindViewersForChannel",
+        "rolesControllerGetCommunityRoles",
+        "rolesControllerGetMyRolesForChannel",
+        "rolesControllerGetMyRolesForCommunity",
+        "rolesControllerGetRoleStyles:communityId",
+        "voicePresenceControllerGetChannelPresence",
+    ],
+    set: &[],
+    remove: &[],
+    reset: &ONLINE_AND_STYLES,
+};
 const ROLE_CHANGE_RULE: EventRule = invalidates(&[
     CHANNEL_PERMISSIONS[0],
     CHANNEL_PERMISSIONS[1],
     CHANNEL_PERMISSIONS[2],
     CHANNEL_PERMISSIONS[3],
     "membershipControllerFindAllForCommunity",
+    "membershipControllerFindOne",
+    "membershipControllerFindViewersForChannel",
     "rolesControllerGetCommunityRoles",
     "rolesControllerGetMyRolesForChannel",
     "rolesControllerGetMyRolesForCommunity",
+    "rolesControllerGetRoleStyles",
     "voicePresenceControllerGetChannelPresence",
 ]);
+const ONLINE_AND_STYLES: [&str; 2] = [
+    "membershipControllerFindOnline:communityId",
+    "rolesControllerGetRoleStyles:communityId",
+];
+const DM_GROUP_RULE: EventRule = invalidates(&[
+    "directMessagesControllerFindDmGroup",
+    "directMessagesControllerFindUserDmGroups",
+]);
+const FRIENDS_RULE: EventRule = invalidates(&[
+    "friendsControllerGetFriends",
+    "friendsControllerGetFriendshipStatus",
+    "friendsControllerGetPendingRequests",
+]);
+
+/// What a role event's rule names that the reducer reads again more narrowly, or not at all:
+/// presence only for the call I'm in (`reread_moderation`), channel lists only for my own roles,
+/// and the styles and online list of that community alone (`role_styles_event`).
+const ROLE_EVENT_NARROWED: [&str; 4] = [
+    keys::VOICE_PRESENCE,
+    keys::CHANNELS,
+    keys::ROLE_STYLES,
+    keys::ONLINE_MEMBERS,
+];
+/// What a timeout's rule names that `w5b_moderated` reads again for that community alone, and
+/// the member list, whose rows show nothing of a timeout.
+const TIMEOUT_NARROWED: [&str; 4] = [
+    keys::MEMBERS,
+    "moderationControllerGetBanList",
+    "moderationControllerGetModerationLogs",
+    "moderationControllerGetTimeoutList",
+];
 
 /// The rule for an event by wire name. An event not listed has no cache handler on the web.
 pub fn rule(name: &str) -> Option<EventRule> {
@@ -142,11 +192,26 @@ pub fn rule(name: &str) -> Option<EventRule> {
             CHANNEL_PERMISSIONS[3],
             "channelsControllerFindAllForCommunity",
             "channelsControllerFindOne:id",
+            "membershipControllerFindViewersForChannel",
             "voicePresenceControllerGetChannelPresence:channelId",
         ]),
-        "communityDeleted" | "memberAddedToCommunity" => {
-            invalidates(&["communityControllerFindAllMine"])
-        }
+        "communityDeleted" => invalidates(&["communityControllerFindAllMine"]),
+        "memberAddedToCommunity" => EventRule {
+            invalidate: &[
+                "communityControllerFindAllMine",
+                ONLINE_AND_STYLES[0],
+                ONLINE_AND_STYLES[1],
+            ],
+            set: &[],
+            remove: &[],
+            reset: &ONLINE_AND_STYLES,
+        },
+        // Sent to the one who left, about themselves.
+        "memberLeftCommunity" => invalidates(&[
+            "channelsControllerFindAllForCommunity:communityId",
+            "communityControllerFindAllMine",
+            "communityControllerFindOne:id",
+        ]),
         "communityUpdated" => invalidates(&[
             "communityControllerFindAllMine",
             "communityControllerFindOne",
@@ -174,14 +239,26 @@ pub fn rule(name: &str) -> Option<EventRule> {
         }
         "messagePinned" | "messageUnpinned" => PIN_RULE,
         "newMessage" | "newDirectMessage" => NEW_MESSAGE_RULE,
-        "newNotification" => sets(&[
+        "newNotification" => EventRule {
+            invalidate: &["readReceiptsControllerGetUnreadCounts"],
+            set: &[
+                "notificationsControllerGetNotifications",
+                "notificationsControllerGetUnreadCount",
+                "readReceiptsControllerGetUnreadCounts",
+            ],
+            remove: &[],
+            reset: &[],
+        },
+        "notificationRead" => EventRule {
+            invalidate: &["notificationsControllerGetUnreadCount"],
+            set: &["notificationsControllerGetNotifications"],
+            remove: &[],
+            reset: &[],
+        },
+        "notificationDismissed" => invalidates(&[
             "notificationsControllerGetNotifications",
             "notificationsControllerGetUnreadCount",
             "readReceiptsControllerGetUnreadCounts",
-        ]),
-        "notificationRead" => sets(&[
-            "notificationsControllerGetNotifications",
-            "notificationsControllerGetUnreadCount",
         ]),
         // This user's own levels and settings, changed here or on another device (#1556).
         "channelNotificationLevelUpdated" => invalidates(&[
@@ -191,15 +268,34 @@ pub fn rule(name: &str) -> Option<EventRule> {
         "notificationSettingsUpdated" => invalidates(&["notificationsControllerGetSettings"]),
         "newThreadReply" => sets(&["threadsControllerGetReplies:parentMessageId"]),
         "reactionAdded" | "reactionRemoved" => REACTION_RULE,
-        "readReceiptUpdated" => sets(&[
-            "readReceiptsControllerGetDmPeerReads:directMessageGroupId",
-            "readReceiptsControllerGetUnreadCounts",
-        ]),
+        "readReceiptUpdated" => EventRule {
+            invalidate: &["readReceiptsControllerGetDmPeerReads:directMessageGroupId"],
+            set: &[
+                "readReceiptsControllerGetDmPeerReads:directMessageGroupId",
+                "readReceiptsControllerGetUnreadCounts",
+            ],
+            remove: &[],
+            reset: &[],
+        },
         "roleAssigned" | "roleUnassigned" => ROLE_ASSIGNMENT_RULE,
         "roleCreated" => invalidates(&[
             "membershipControllerFindAllForCommunity",
+            "membershipControllerFindOne",
+            "membershipControllerFindViewersForChannel",
             "rolesControllerGetCommunityRoles",
+            "rolesControllerGetRoleStyles",
         ]),
+        "dmGroupCreated" | "dmGroupMemberAdded" | "dmGroupMemberLeft" => DM_GROUP_RULE,
+        "friendRemoved"
+        | "friendRequestAccepted"
+        | "friendRequestCancelled"
+        | "friendRequestDeclined"
+        | "friendRequestSent" => FRIENDS_RULE,
+        "userBlocksChanged" => invalidates(&[
+            "userControllerGetBlockedUsers",
+            "userControllerIsUserBlocked",
+        ]),
+        "instanceRolesUpdated" => invalidates(&["rolesControllerGetMyInstanceRoles"]),
         "roleDeleted" | "roleUpdated" => ROLE_CHANGE_RULE,
         // A mention group changed: the lists and the one group read again (the web invalidates
         // both of its queries whole).
@@ -235,7 +331,7 @@ pub fn rule(name: &str) -> Option<EventRule> {
             "moderationControllerGetBanList",
             "moderationControllerGetModerationLogs",
         ]),
-        "memberLeftCommunity" | "userBanned" | "userKicked" => MODERATION_REMOVED_RULE,
+        "userBanned" | "userKicked" => MODERATION_REMOVED_RULE,
         "webhookCreated" | "webhookDeleted" => {
             invalidates(&["webhooksControllerFindAllForChannel:channelId"])
         }
@@ -292,15 +388,15 @@ impl State {
         }
     }
 
-    /// [`State::invalidate_for`] for the events that narrow which rooms' presence they read
-    /// again: everything in the rule but that.
-    fn invalidate_but_presence(&mut self, name: &str) {
+    /// [`State::invalidate_for`] for the events that read some of their rule's queries more
+    /// narrowly: everything in the rule but those.
+    fn invalidate_for_but(&mut self, name: &str, narrowed: &[&str]) {
         let Some(rule) = rule(name) else {
             return;
         };
         for op in rule.invalidate {
             let op = op.split(':').next().unwrap_or(op);
-            if op != keys::VOICE_PRESENCE {
+            if !narrowed.contains(&op) {
                 self.invalidate(&keys::op(op));
             }
         }
@@ -650,10 +746,11 @@ impl State {
             return;
         };
         let key = keys::scoped(keys::DM_PEER_READS, &dm_group_id);
+        // First: a first read on its way may answer without this mark, so it is asked again.
+        self.note_direct_update(&key);
         if self.cache.dm_peer_reads_mut(&key).is_none() {
             return;
         }
-        self.note_direct_update(&key);
         if let Some(peers) = self.cache.dm_peer_reads_mut(&key) {
             match peers.iter_mut().find(|peer| peer.user_id == user_id) {
                 Some(peer) => peer.last_read_at = payload.last_read_at,
@@ -737,19 +834,25 @@ impl State {
         let scope = ["channelId", "directMessageGroupId", "dmGroupId"]
             .iter()
             .find_map(|field| payload.get(field)?.as_str());
+        // A query named in both lists is read once: a second invalidation would mark the read
+        // the first one started as old.
+        let mut stale = std::collections::BTreeSet::new();
+        // The rule names the web's block queries; this client's block list comes with friends.
+        if name == "userBlocksChanged" {
+            stale.insert(keys::op(keys::FRIENDS));
+        }
         for op in rule.invalidate.iter().chain(rule.set) {
             let (op, scoped) = match op.split_once(':') {
                 Some((op, _)) => (op, true),
                 None => (*op, false),
             };
-            match (scoped, scope) {
-                (true, Some(id)) if op != keys::THREAD_REPLIES => {
-                    self.invalidate(&keys::scoped(op, id));
-                }
-                _ => {
-                    self.invalidate(&keys::op(op));
-                }
-            }
+            stale.insert(match (scoped, scope) {
+                (true, Some(id)) if op != keys::THREAD_REPLIES => keys::scoped(op, id),
+                _ => keys::op(op),
+            });
+        }
+        for key in stale {
+            self.invalidate(&key);
         }
     }
 
@@ -864,6 +967,9 @@ impl State {
                         *count += 1;
                         self.view_changed(ViewKey::Rail);
                     }
+                    // As for the unread counts below: a read already answered may have counted
+                    // this one.
+                    self.invalidate(&key);
                 }
                 let is_mention = matches!(
                     event.type_,
@@ -885,25 +991,26 @@ impl State {
                     self.mention_notifications
                         .insert(event.notification_id, conversation.clone());
                     self.bump_unread(&conversation, &id, 0, 1);
+                    // The bump is for an instant badge. A read already answered may have counted
+                    // the row, and only the server's count is exact (the web's #817).
+                    self.invalidate_for(name);
                 }
             }
             ServerEvent::NotificationRead(event) => {
                 self.w2_on_notification_read(&event.notification_id);
                 if let Some(conversation) =
                     self.mention_notifications.remove(&event.notification_id)
-                {
-                    if let Conversation::Channel { id } | Conversation::DirectMessage { id } =
+                    && let Conversation::Channel { id } | Conversation::DirectMessage { id } =
                         &conversation
-                    {
-                        let id = id.clone();
-                        let before = self.dm_mentions(&conversation);
-                        self.bump_unread(&conversation, &id, 0, -1);
-                        self.dm_mentions_read(before - self.dm_mentions(&conversation));
-                    }
-                } else {
-                    self.invalidate(&keys::op(keys::UNREAD));
+                {
+                    let id = id.clone();
+                    let before = self.dm_mentions(&conversation);
+                    self.bump_unread(&conversation, &id, 0, -1);
+                    self.dm_mentions_read(before - self.dm_mentions(&conversation));
                 }
-                // The server has the last word: another device may have read the same one.
+                // The server has the last word: its counts may have left this one out already,
+                // and another device may have read the same one.
+                self.invalidate(&keys::op(keys::UNREAD));
                 self.invalidate(&keys::op(keys::NOTIFICATION_COUNT));
             }
             ServerEvent::VoiceChannelUserJoined(event) => {
@@ -1018,68 +1125,57 @@ impl State {
                 });
                 self.invalidate(&keys::op(keys::SESSIONS));
             }
-            // Who's listed changed. The rules hold the web's keys, and this read has its own.
+            // Who's listed changed. Named here rather than from the rules, which hold the web's
+            // wider keys: `role_styles_event` and `w5b_event` read those by community.
             ServerEvent::MemberAddedToCommunity(_)
             | ServerEvent::MemberLeftCommunity(_)
             | ServerEvent::UserBanned(_)
             | ServerEvent::UserKicked(_) => {
-                self.invalidate_for(name);
+                self.invalidate(&keys::op(keys::COMMUNITIES));
                 self.invalidate(&keys::op(keys::MEMBERS));
                 self.invalidate(&keys::op(VIEWERS));
             }
-            // Who sees a restricted channel may have changed, and after a role given to or
-            // taken from this user, which channels they see (the web's
-            // `invalidateViewerQueries` and `invalidateOwnChannels`).
-            ServerEvent::RoleAssigned(ref event) if event.user_id == self.me_id() => {
-                self.invalidate_but_presence(name);
+            // After a role given to or taken from this user, which channels they see changed
+            // too (the web's `invalidateOwnChannels`).
+            ServerEvent::RoleAssigned(ref event) => {
+                self.invalidate_for_but(name, &ROLE_EVENT_NARROWED);
                 self.reread_moderation(&event.community_id);
-                self.invalidate(&keys::op(keys::CHANNELS));
-                self.invalidate(&keys::op(VIEWERS));
+                if event.user_id == self.me_id() {
+                    self.invalidate(&keys::op(keys::CHANNELS));
+                }
             }
-            ServerEvent::RoleUnassigned(ref event) if event.user_id == self.me_id() => {
-                self.invalidate_but_presence(name);
+            ServerEvent::RoleUnassigned(ref event) => {
+                self.invalidate_for_but(name, &ROLE_EVENT_NARROWED);
                 self.reread_moderation(&event.community_id);
-                self.invalidate(&keys::op(keys::CHANNELS));
-                self.invalidate(&keys::op(VIEWERS));
+                if event.user_id == self.me_id() {
+                    self.invalidate(&keys::op(keys::CHANNELS));
+                }
             }
             // Overrides carry MUTE_PARTICIPANT too: that room's presence, no other.
             ServerEvent::ChannelPermissionsUpdated(ref event) => {
-                self.invalidate_but_presence(name);
+                self.invalidate_for_but(name, &[keys::VOICE_PRESENCE]);
                 self.invalidate(&keys::scoped(keys::VOICE_PRESENCE, &event.channel_id));
-                self.invalidate(&keys::op(VIEWERS));
-            }
-            ServerEvent::RoleAssigned(ref event) => {
-                self.invalidate_but_presence(name);
-                self.reread_moderation(&event.community_id);
-                self.invalidate(&keys::op(VIEWERS));
             }
             ServerEvent::RoleDeleted(ref event) => {
-                self.invalidate_but_presence(name);
+                self.invalidate_for_but(name, &ROLE_EVENT_NARROWED);
                 self.reread_moderation(&event.community_id);
-                self.invalidate(&keys::op(VIEWERS));
-            }
-            ServerEvent::RoleUnassigned(ref event) => {
-                self.invalidate_but_presence(name);
-                self.reread_moderation(&event.community_id);
-                self.invalidate(&keys::op(VIEWERS));
             }
             ServerEvent::RoleUpdated(ref event) => {
-                self.invalidate_but_presence(name);
+                self.invalidate_for_but(name, &ROLE_EVENT_NARROWED);
                 self.reread_moderation(&event.community_id);
-                self.invalidate(&keys::op(VIEWERS));
             }
             ServerEvent::RoleCreated(_) => {
-                self.invalidate_for(name);
-                self.invalidate(&keys::op(VIEWERS));
+                self.invalidate_for_but(name, &ROLE_EVENT_NARROWED);
+            }
+            ServerEvent::TimeoutRemoved(_) | ServerEvent::UserTimedOut(_) => {
+                self.invalidate_for_but(name, &TIMEOUT_NARROWED);
             }
             ServerEvent::ChannelCreated(_)
             | ServerEvent::ChannelDeleted(_)
             | ServerEvent::ChannelsReordered(_)
             | ServerEvent::ChannelUpdated(_)
             | ServerEvent::CommunityDeleted(_)
-            | ServerEvent::CommunityUpdated(_)
-            | ServerEvent::TimeoutRemoved(_)
-            | ServerEvent::UserTimedOut(_) => self.invalidate_for(name),
+            | ServerEvent::CommunityUpdated(_) => self.invalidate_for(name),
             ServerEvent::PrivateChannelAdded(_) | ServerEvent::PrivateChannelRemoved(_) => {
                 self.invalidate(&keys::op(VIEWERS));
             }
@@ -1101,11 +1197,11 @@ impl State {
             // W4: a DM call the other person declined, or one that ended.
             ServerEvent::DmVoiceCallDeclined(event) => self.w4_declined(&event),
             ServerEvent::DmVoiceCallEnded(event) => self.w4_ended(&event.dm_group_id),
-            // A DM group changed, on this device or another: core reads the DM list again after
-            // its own changes and when it's shown, so these add nothing yet.
+            // A DM group was created, gained members or lost one, here or on another device. A
+            // loaded list is never stale by itself, so nothing else would show it.
             ServerEvent::DmGroupCreated(_)
             | ServerEvent::DmGroupMemberAdded(_)
-            | ServerEvent::DmGroupMemberLeft(_) => {}
+            | ServerEvent::DmGroupMemberLeft(_) => self.invalidate_for(name),
             // A friendship changed, here or by the other person: the friends list (and with it a
             // pending-request badge) is read again at once, not only when next shown (#1174).
             ServerEvent::FriendRequestNotify(event) => self.w2_on_friend_request(event, now),
@@ -1122,9 +1218,8 @@ impl State {
             | ServerEvent::UserBlocksChanged(_) => {
                 self.invalidate(&keys::op(keys::FRIENDS));
             }
-            // An instance role assignment: the next read of the instance roles (W6's screens, and
-            // the admin entry) picks it up, as it did before the event existed.
-            ServerEvent::InstanceRolesUpdated(_) => {}
+            // An instance role given or taken: the admin entry and screens follow.
+            ServerEvent::InstanceRolesUpdated(_) => self.invalidate_for(name),
             ServerEvent::ChannelNotificationLevelUpdated(event) => {
                 let level = event
                     .level

@@ -10,7 +10,7 @@ use super::frames::{Fit, VideoFrames};
 use super::model::{
     CallViewPrefs, QualityLevel, StageLayout, StageMode, StageView, StreamKind, Tile, TileContent,
     TileDemand, TileFilter, VoiceController, VoiceStageModel, Watch, build_tiles, display_name,
-    filter_tiles, grid_columns, initial, stage_layout, tile_hue,
+    filter_tiles, grid_columns, initial, stage_layout, stream_key, tile_hue,
 };
 use super::offer::OfferRow;
 use super::soundboard::SoundboardBar;
@@ -25,7 +25,9 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use semaphore_core::model::{LocalShare, ParticipantView, PlayingSoundView, VoiceStatus};
+use semaphore_core::model::{
+    LocalShare, ParticipantView, PlayingSoundView, VoiceRoom, VoiceStatus,
+};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     BORDER_HAIRLINE, ICON_MD, RADIUS_CARD, RADIUS_FULL, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS,
@@ -227,6 +229,29 @@ pub(crate) fn grid_tile_width(
     max_width.map_or(fit, |max| fit.min(max))
 }
 
+/// A thing on a tile that takes the keyboard's focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+    /// The tile itself: a press on it (Watch, spotlight, pin).
+    Tile,
+    /// Stop watching, or Hide on your own.
+    Unwatch,
+    /// Stop sharing, on your own screen.
+    StopShare,
+    /// Fill window, and the way out while filling.
+    Fill,
+    /// A screen share's volume.
+    Volume,
+}
+
+/// A focus stop that was drawn, or the one that has the focus.
+#[derive(Clone)]
+struct Drawn {
+    key: String,
+    part: Part,
+    focus: FocusHandle,
+}
+
 pub struct VoiceStage {
     model: VoiceStageModel,
     frames: Arc<VideoFrames>,
@@ -236,11 +261,23 @@ pub struct VoiceStage {
     view: StageView,
     /// The tile under the pointer, whose buttons show.
     hovered: Option<String>,
-    /// The Tab stops of your own screen's Hide and Stop sharing, which stay mounted (unseen) while
-    /// the tile isn't hovered, and show while one has the focus.
-    own_hide_focus: FocusHandle,
-    own_stop_focus: FocusHandle,
-    own_buttons_focused: bool,
+    /// The Tab stops of the tiles and their buttons, by tile key and part, so the focus follows a
+    /// tile from one layout to another. Buttons stay mounted (unseen) while their tile isn't
+    /// hovered, and show while the tile or one of them has the focus.
+    stops: RefCell<HashMap<(String, Part), FocusHandle>>,
+    /// The stops drawn this frame, in Tab order.
+    drawn: RefCell<Vec<Drawn>>,
+    /// The tile (by key) holding the focus this draw, itself or one of its buttons.
+    focused_key: Option<String>,
+    /// The stop that had the focus at the last draw, and its tile's place among the tiles: if it
+    /// is gone at the next, the focus moves to a neighbour.
+    focus_at: Option<(Drawn, usize)>,
+    /// A tile to focus at the next draw: what the pressed pill or row brought up.
+    focus_next: Option<String>,
+    /// Holds the focus when there is no tile left to give it to, so the app's keys still work.
+    body_focus: FocusHandle,
+    /// Where each tile was drawn, for the participant menu opened from the keyboard.
+    tile_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     /// The phone's list: its scroll, and the stream to bring into view at its next draw (once).
     compact_scroll: ScrollHandle,
     scroll_to: Option<String>,
@@ -314,9 +351,13 @@ impl VoiceStage {
             controller,
             view: StageView::default(),
             hovered: None,
-            own_hide_focus: cx.focus_handle(),
-            own_stop_focus: cx.focus_handle(),
-            own_buttons_focused: false,
+            stops: RefCell::default(),
+            drawn: RefCell::default(),
+            focused_key: None,
+            focus_at: None,
+            focus_next: None,
+            body_focus: cx.focus_handle(),
+            tile_bounds: Rc::default(),
             compact_scroll: ScrollHandle::new(),
             scroll_to: None,
             muted_from: HashMap::new(),
@@ -350,6 +391,8 @@ impl VoiceStage {
             self.volume_hover = None;
             self.volume_slider = None;
             self.volume_focus.clear();
+            self.stops.get_mut().clear();
+            self.focus_next = None;
             self.volume_sent.clear();
             self.dismissed_offers.clear();
         } else {
@@ -454,7 +497,7 @@ impl VoiceStage {
         cx.notify();
     }
 
-    /// A press on a tile, where it is drawn: Watch (or Show) on a placeholder, otherwise the
+    /// A press on a tile, where it is drawn: Watch on a placeholder, otherwise the
     /// web's spotlight or pin.
     fn press(&mut self, tile: &Tile, place: Place, cx: &mut Context<Self>) {
         if !tile.is_shown() {
@@ -475,6 +518,66 @@ impl VoiceStage {
             Place::Fill => return,
         }
         cx.notify();
+    }
+
+    /// A tile's focus stop, made on first use and kept while the tile is there, and noted as drawn.
+    fn stop(&self, key: &str, part: Part, cx: &App) -> FocusHandle {
+        let focus = self
+            .stops
+            .borrow_mut()
+            .entry((key.to_owned(), part))
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone();
+        self.drawn.borrow_mut().push(Drawn {
+            key: key.to_owned(),
+            part,
+            focus: focus.clone(),
+        });
+        focus
+    }
+
+    /// Keeps the keyboard's place: a focused tile or button that wasn't drawn this time gives the
+    /// focus to its tile, else to the tile now where its tile was, else to the view itself (so
+    /// push to talk and the app's keys go on working). `focused`: what had the focus at this draw.
+    fn keep_focus(
+        &mut self,
+        focused: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let drawn = self.drawn.borrow().clone();
+        let tiles: Vec<&Drawn> = drawn
+            .iter()
+            .filter(|stop| stop.part == Part::Tile)
+            .collect();
+        let place = |key: &str| tiles.iter().position(|tile| tile.key == key);
+        let on = |stop: &Drawn| Some((stop.clone(), place(&stop.key).unwrap_or(0)));
+        let move_to = |target: FocusHandle, window: &mut Window, cx: &mut Context<Self>| {
+            cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
+        };
+        if let Some(key) = self.focus_next.take()
+            && let Some(at) = place(&key)
+        {
+            self.focus_at = on(tiles[at]);
+            move_to(tiles[at].focus.clone(), window, cx);
+        } else if let Some(now) = drawn
+            .iter()
+            .find(|stop| Some(&stop.focus) == focused.as_ref())
+        {
+            self.focus_at = on(now);
+        } else if let Some((was, at)) = &self.focus_at
+            && Some(&was.focus) == focused.as_ref()
+        {
+            let target = place(&was.key)
+                .map(|same| tiles[same])
+                .or_else(|| tiles.get((*at).min(tiles.len().saturating_sub(1))).copied());
+            let handle = target.map_or_else(|| self.body_focus.clone(), |stop| stop.focus.clone());
+            self.focus_at = target.and_then(on);
+            move_to(handle, window, cx);
+        } else if !self.fill_focus.contains_focused(window, cx) {
+            // Filling the window keeps the place, for the way back.
+            self.focus_at = None;
+        }
     }
 
     fn enter_fill(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -745,13 +848,35 @@ impl VoiceStage {
     /// Your own screen's Hide, for tests.
     #[cfg(test)]
     pub(super) fn own_hide_focus(&self) -> FocusHandle {
-        self.own_hide_focus.clone()
+        let key = self
+            .model
+            .voice
+            .participants
+            .iter()
+            .find(|p| p.is_self)
+            .map(|p| format!("{}-screen", p.identity))
+            .unwrap_or_default();
+        self.stops.borrow()[&(key, Part::Unwatch)].clone()
     }
 
     /// The phone's list's scroll, for tests.
     #[cfg(test)]
     pub(super) fn compact_scroll(&self) -> ScrollHandle {
         self.compact_scroll.clone()
+    }
+
+    /// What of the stage has the focus, as "tile-key Part" ("body" for the view itself), for tests.
+    #[cfg(test)]
+    pub(super) fn focused_stop(&self, window: &Window, cx: &App) -> Option<String> {
+        let focused = window.focused(cx)?;
+        if focused == self.body_focus {
+            return Some("body".into());
+        }
+        self.drawn
+            .borrow()
+            .iter()
+            .find(|stop| stop.focus == focused)
+            .map(|stop| format!("{} {:?}", stop.key, stop.part))
     }
 
     /// A screen share's speaker's focus, for tests.
@@ -813,6 +938,21 @@ impl VoiceStage {
         .speaking(speaking)
         .avatar_file(tile.participant.user.avatar_file_id.as_deref())
         .status(tile_marks(tile));
+        if placeholder {
+            // Only someone else's stream is a placeholder: yours, hidden, has no tile at all.
+            media = media.watch(display_name(&tile.participant).to_owned(), "Click to watch");
+        }
+        // A press is the tile's, by pointer or keyboard, except while it fills the window.
+        let focus = (place != Place::Fill).then(|| self.stop(&tile.key, Part::Tile, cx));
+        if let Some(focus) = &focus {
+            let pressed = tile.clone();
+            let stage = cx.entity().downgrade();
+            media = media.track_focus(focus).on_press(move |_, cx| {
+                stage
+                    .update(cx, |stage, cx| stage.press(&pressed, place, cx))
+                    .ok();
+            });
+        }
         if let Some(sound) = tile_sound(tile, &self.model.voice.sounds_playing) {
             media = media.sound(sound.emoji.as_deref(), &sound.name);
         }
@@ -878,28 +1018,26 @@ impl VoiceStage {
             .rounded(px(RADIUS_SM))
             .bg(sem.role.surface)
         });
-        // The words of the press it stands for, the tile's own name.
-        let watch_mark = placeholder.then(|| {
-            tipped_mark(
-                SharedString::from(format!("tile-{key}-watch-mark")),
-                Icon::new(LoungeIcon::Eye)
-                    .size(ICON_MD)
-                    .color(sem.role.text_secondary),
-                tile_label(tile),
-            )
-            .test_support()
-            .p(px(SPACE_XS))
-            .rounded(px(RADIUS_SM))
-            .bg(sem.role.surface)
-        });
+        // Unseen buttons sit outside the picture's row, taking no room in it, so nothing beside
+        // them moves; they are still Tab stops.
+        let (buttons, unseen) = match buttons {
+            Some((row, true)) => (Some(row), None),
+            Some((row, false)) => (None, Some(row)),
+            None => (None, None),
+        };
         // In the narrow strip the marks and buttons wrap inside the tile instead of running
         // past it.
         let controls = [
-            watch_mark.map(IntoElement::into_any_element),
             trouble.map(IntoElement::into_any_element),
             buttons.map(IntoElement::into_any_element),
         ];
         media = media.controls(controls.into_iter().flatten(), wraps);
+        let menu = self.controller.clone();
+        let menu_identity = tile.participant.identity.clone();
+        let menu_key = key.clone();
+        let bounds = self.tile_bounds.clone();
+        let measured = self.tile_bounds.clone();
+        let measured_key = key.clone();
         let card = div()
             .id(SharedString::from(format!("tile-{key}")))
             .test_support()
@@ -927,8 +1065,39 @@ impl VoiceStage {
                 cx.stop_propagation();
                 controller.open_participant_menu(identity.clone(), event.position);
             })
-            .child(media);
-        card.children(volume.map(|volume| {
+            // The menu key or Shift+F10 on the focused tile: the participant menu, at its foot.
+            .on_key_down(move |event, window, cx| {
+                let asks = event.keystroke.key == "menu"
+                    || (event.keystroke.key == "f10" && event.keystroke.modifiers.shift);
+                if asks && focus.as_ref().is_some_and(|focus| focus.is_focused(window)) {
+                    cx.stop_propagation();
+                    if let Some(at) = bounds.borrow().get(&menu_key) {
+                        menu.open_participant_menu(menu_identity.clone(), at.bottom_left());
+                    }
+                }
+            })
+            .child(media)
+            .child(
+                canvas(
+                    move |at, _, _| {
+                        measured.borrow_mut().insert(measured_key, at);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
+        card.children(unseen.map(|row| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_0()
+                .overflow_hidden()
+                .opacity(0.)
+                .child(row)
+        }))
+        .children(volume.map(|volume| {
             div()
                 .absolute()
                 .bottom(px(SPACE_SM))
@@ -958,8 +1127,10 @@ impl VoiceStage {
         }
         let identity = participant.identity.clone();
         let percent = participant.screen_share_volume_percent;
+        // Like the tile's other buttons, the speaker shows while the tile has the focus.
         let hovered = matches!(place, Place::Alone | Place::Fill)
-            || self.hovered.as_deref() == Some(tile.key.as_str());
+            || self.hovered.as_deref() == Some(tile.key.as_str())
+            || self.focused_key.as_deref() == Some(tile.key.as_str());
         // Deafened, nothing is heard: the control says why and changes nothing, as on the web.
         let deafened = self.model.voice.deafened;
         let open = !deafened && self.volume_open.as_deref() == Some(identity.as_str());
@@ -1067,29 +1238,47 @@ impl VoiceStage {
         });
         if let Some(focus) = self.volume_focus.get(&participant.identity) {
             speaker = speaker.track_focus(focus);
+            self.drawn.borrow_mut().push(Drawn {
+                key: key.clone(),
+                part: Part::Volume,
+                focus: focus.clone(),
+            });
         }
         let holder = div()
             .id(SharedString::from(format!("tile-{key}-volume-holder")))
             .when(!chrome.button, |hidden| hidden.opacity(0.))
-            .child(speaker);
+            .child(speaker)
+            // Opacity can't be read back, so tests look for this.
+            .when(chrome.button, |holder| {
+                holder.child(
+                    div()
+                        .id(SharedString::from(format!("tile-{key}-volume-shown")))
+                        .test_support()
+                        .absolute(),
+                )
+            });
         // Deafened, the button's label (so its tooltip) is the reason.
         control = control.child(holder);
         Some(control.into_any_element())
     }
 
-    /// The buttons on a tile while the pointer is over it, or while it is alone (the web's
-    /// `isHovered || isSpotlighted`): Stop watching (Hide, on your own) and Fill (or its way out).
-    /// A screen share's speaker is its own control, at the other corner.
-    fn tile_buttons(&self, tile: &Tile, place: Place, cx: &mut Context<Self>) -> Option<Div> {
-        let shown = matches!(place, Place::Alone | Place::Fill)
-            || self.hovered.as_deref() == Some(tile.key.as_str());
-        // Your own screen's Hide and Stop sharing are always mounted, so the keyboard reaches them:
-        // unseen until the tile is hovered or one of them has the focus.
-        let own_screen = place != Place::Fill && tile.participant.is_self && tile.is_screen();
-        let seen = shown || (own_screen && self.own_buttons_focused);
-        if (!seen && !own_screen) || !tile.is_shown() {
+    /// The buttons on a shown stream's tile: Stop watching (Hide, on your own) and Fill (or its
+    /// way out). Always mounted, so Tab reaches them; seen while the pointer is over the tile, while
+    /// it is alone, or while it or one of them has the focus (the web's `isHovered ||
+    /// isSpotlighted`). A screen share's speaker is its own control, at the other corner.
+    fn tile_buttons(
+        &self,
+        tile: &Tile,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) -> Option<(Div, bool)> {
+        if !tile.is_shown() {
             return None;
         }
+        let own_screen = place != Place::Fill && tile.participant.is_self && tile.is_screen();
+        let seen = self.focused_key.as_deref() == Some(tile.key.as_str())
+            || matches!(place, Place::Alone | Place::Fill)
+            || self.hovered.as_deref() == Some(tile.key.as_str());
         let stream = tile.stream()?;
         let key = tile.key.clone();
         let entity = cx.entity().downgrade();
@@ -1110,9 +1299,7 @@ impl VoiceStage {
             let controller = self.controller.clone();
             let stage = entity.clone();
             let mut hide = ghost(format!("tile-{key}-unwatch"), icon, label);
-            if own_screen {
-                hide = hide.track_focus(&self.own_hide_focus);
-            }
+            hide = hide.track_focus(&self.stop(&tile.key, Part::Unwatch, cx));
             row = row.child(hide.on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 if is_self {
@@ -1135,15 +1322,12 @@ impl VoiceStage {
                 IconButton::new("voice-stop-share", LoungeIcon::ScreenShare, "Stop sharing")
                     .small()
                     .variant(IconButtonVariant::Danger)
-                    .track_focus(&self.own_stop_focus)
+                    .track_focus(&self.stop(&tile.key, Part::StopShare, cx))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         controller.toggle_screen_share();
                     }),
             );
-        }
-        if !seen {
-            return Some(row.opacity(0.));
         }
         let (label, icon, id) = if place == Place::Fill {
             (
@@ -1159,7 +1343,8 @@ impl VoiceStage {
             )
         };
         let stage = entity;
-        row = row.child(ghost(id, icon, label).on_click(move |_, window, cx| {
+        let fill = ghost(id, icon, label).track_focus(&self.stop(&tile.key, Part::Fill, cx));
+        row = row.child(fill.on_click(move |_, window, cx| {
             cx.stop_propagation();
             let key = key.clone();
             stage
@@ -1172,7 +1357,7 @@ impl VoiceStage {
                 })
                 .ok();
         }));
-        Some(row)
+        Some((row, seen))
     }
 
     fn grid(
@@ -1396,6 +1581,7 @@ impl VoiceStage {
             let (watch_key, dismiss_key) = (tile.key.clone(), tile.key.clone());
             let Some(watch) = tile.watch() else { continue };
             let (watch_stage, dismiss_stage) = (stage.clone(), stage.clone());
+            let main_key = main.to_owned();
             card = card.child(
                 OfferRow::new(
                     SharedString::from(format!("voice-offer-{}", tile.key)),
@@ -1403,9 +1589,11 @@ impl VoiceStage {
                     LoungeIcon::ScreenShare,
                     SharedString::from(format!("voice-offer-watch-{}", tile.key)),
                     format!("Watch {name}'s screen"),
-                    move |_, cx| {
+                    move |window, cx| {
+                        let keyboard = window.last_input_was_keyboard();
                         watch_stage
                             .update(cx, |stage, cx| {
+                                stage.focus_next = keyboard.then(|| watch_key.clone());
                                 stage.watch_in_spotlight(watch.clone(), &watch_key, cx)
                             })
                             .ok();
@@ -1415,9 +1603,12 @@ impl VoiceStage {
                 .dismiss(
                     SharedString::from(format!("voice-offer-dismiss-{}", tile.key)),
                     format!("Dismiss {name}'s screen share"),
-                    move |_, cx| {
+                    move |window, cx| {
+                        let keyboard = window.last_input_was_keyboard();
                         dismiss_stage
                             .update(cx, |stage, cx| {
+                                // The row goes: the keyboard goes to the tile on stage.
+                                stage.focus_next = keyboard.then(|| main_key.clone());
                                 stage.dismissed_offers.insert(dismiss_key.clone());
                                 cx.notify();
                             })
@@ -1428,25 +1619,32 @@ impl VoiceStage {
         }
         if offers.more > 0 {
             let (row_stage, button_stage) = (stage.clone(), stage);
-            let show_all = move |stage: &mut Self, cx: &mut Context<Self>| {
+            let first = offers.shown.first().map(|tile| tile.key.clone());
+            let show_all = move |stage: &mut Self, keyboard: bool, cx: &mut Context<Self>| {
+                stage.focus_next = first.clone().filter(|_| keyboard);
                 stage.view.show_all();
                 cx.notify();
             };
+            let row_all = show_all.clone();
             card = card.child(
                 ListRow::new("voice-offers-more", format!("and {} more", offers.more))
                     .size(RowSize::Sm)
                     .label(format!("{} more shares, show them all", offers.more))
-                    .on_click(move |_, cx| {
-                        row_stage.update(cx, |stage, cx| show_all(stage, cx)).ok();
+                    .on_click(move |window, cx| {
+                        let keyboard = window.last_input_was_keyboard();
+                        row_stage
+                            .update(cx, |stage, cx| row_all(stage, keyboard, cx))
+                            .ok();
                     })
                     .trailing(
                         Button::new("voice-offers-all", "Show all")
                             .accessibility_label("Show every share in the grid")
                             .ghost()
                             .size(ControlSize::Sm)
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
+                                let keyboard = window.last_input_was_keyboard();
                                 button_stage
-                                    .update(cx, |stage, cx| show_all(stage, cx))
+                                    .update(cx, |stage, cx| show_all(stage, keyboard, cx))
                                     .ok();
                             }),
                     ),
@@ -1626,9 +1824,15 @@ impl VoiceStage {
                 .text()
                 .size(ControlSize::Sm)
                 .accessibility_label(show_label)
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
+                    let keyboard = window.last_input_was_keyboard();
                     stage
                         .update(cx, |stage, cx| {
+                            // The pill goes: the keyboard goes to the tile it brought back.
+                            let me = stage.model.voice.participants.iter().find(|p| p.is_self);
+                            stage.focus_next = me
+                                .filter(|_| keyboard)
+                                .map(|me| Watch::new(&me.identity, kind).tile_key());
                             stage.update_view(cx, |view| match kind {
                                 StreamKind::Camera => view.hide_camera = false,
                                 StreamKind::Screen => view.hide_screen = false,
@@ -1674,6 +1878,7 @@ impl VoiceStage {
                         div()
                             .flex()
                             .items_center()
+                            .max_w_full()
                             .gap(px(SPACE_XS))
                             .text_color(sem.role.text_secondary)
                             .child(
@@ -1682,9 +1887,20 @@ impl VoiceStage {
                                     .color(sem.role.text_secondary),
                             )
                             .child(
-                                type_text(TEXT_META, self.model.channel_name.clone()).truncate(),
+                                type_text(TEXT_META, self.model.channel_name.clone())
+                                    .min_w_0()
+                                    .truncate(),
                             ),
-                    ),
+                    )
+                    // A community's voice channel has a link to invite someone with.
+                    .children(self.has_channel_link().then(|| {
+                        let controller = self.controller.clone();
+                        Button::new("voice-copy-link", "Copy link")
+                            .accessibility_label("Copy channel link")
+                            .soft()
+                            .start_icon(LoungeIcon::Link)
+                            .on_click(move |_, _, _| controller.copy_channel_link())
+                    })),
             )
             .children(tile.map(|tile| {
                 div()
@@ -1694,6 +1910,17 @@ impl VoiceStage {
                     .w(px(w))
                     .child(self.tile(tile, Place::Grid, true, cx))
             }))
+    }
+
+    fn has_channel_link(&self) -> bool {
+        !self.model.is_dm
+            && matches!(
+                self.model.voice.room,
+                Some(VoiceRoom::Channel {
+                    community_id: Some(_),
+                    ..
+                })
+            )
     }
 
     fn empty(&self, sem: &Sem) -> impl IntoElement {
@@ -1978,8 +2205,21 @@ impl Render for VoiceStage {
         {
             self.hovered = None;
         }
-        self.own_buttons_focused = self.own_hide_focus.contains_focused(window, cx)
-            || self.own_stop_focus.contains_focused(window, cx);
+        let focused = window.focused(cx);
+        // A screen share's speaker is its tile's too.
+        self.focused_key = self
+            .stops
+            .borrow()
+            .iter()
+            .find(|(_, focus)| Some(*focus) == focused.as_ref())
+            .map(|((key, _), _)| key.clone())
+            .or_else(|| {
+                self.volume_focus
+                    .iter()
+                    .find(|(_, focus)| Some(*focus) == focused.as_ref())
+                    .map(|(identity, _)| stream_key(identity, StreamKind::Screen))
+            });
+        self.drawn.borrow_mut().clear();
         let live: Vec<String> = tiles
             .iter()
             .filter(|tile| {
@@ -2038,6 +2278,13 @@ impl Render for VoiceStage {
                 .spotlight(tiles.iter().find(|tile| tile.key == main), narrow, cx)
                 .into_any_element(),
         };
+        self.keep_focus(focused, window, cx);
+        self.stops
+            .get_mut()
+            .retain(|(key, _), _| tiles.iter().any(|tile| &tile.key == key));
+        self.tile_bounds
+            .borrow_mut()
+            .retain(|key, _| tiles.iter().any(|tile| &tile.key == key));
         let visible = self.visible.clone();
         let demands = self.demands.clone();
         let controller = self.controller.clone();
@@ -2050,6 +2297,7 @@ impl Render for VoiceStage {
             .size_full()
             .flex()
             .flex_col()
+            .track_focus(&self.body_focus)
             .bg(sem.role.surface)
             // A press on the call view keeps the focus where it was (the composer beside a DM's
             // stage, the app's root for push to talk) rather than handing it to the button

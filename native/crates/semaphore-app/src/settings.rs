@@ -254,8 +254,11 @@ pub struct Settings {
     /// Settings › Notifications › Sounds, on this device: the volume of every app sound and the
     /// call cues switched off.
     pub sounds: SoundSettings,
-    /// Settings > Language: underline misspelled words in the composer. On by default.
-    pub check_spelling: bool,
+    /// Settings > Language: underline misspelled words in the composer. `None` until the user
+    /// chooses: then it follows the system's language (`root::spelling::check_spelling`). Files
+    /// from before this hold `true`, written for everyone, and it stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_spelling: Option<bool>,
     /// The dictionaries to check with, as BCP 47 tags (`semaphore_ui::spell::SpellLanguage::code`).
     /// Empty: the one for the system's locale.
     pub spell_languages: Vec<String>,
@@ -489,7 +492,7 @@ impl Default for Settings {
             home_invite_dismissed: false,
             open_links: None,
             sounds: SoundSettings::default(),
-            check_spelling: true,
+            check_spelling: None,
             spell_languages: Vec::new(),
             device_dictionaries: BTreeMap::new(),
             call_card: None,

@@ -280,47 +280,19 @@ impl ExpiryPreset {
     }
 }
 
-/// The chip on an invite row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InviteStatus {
-    Active,
-    Expired,
-    MaxedOut,
-    Disabled,
-}
+use semaphore_core::invites::InviteFacts;
+pub use semaphore_core::invites::InviteStatus;
 
-impl InviteStatus {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Active => "Active",
-            Self::Expired => "Expired",
-            Self::MaxedOut => "Max Uses Reached",
-            Self::Disabled => "Disabled",
-        }
-    }
-}
-
-/// `InviteManagement`: expired (strictly after `valid_until`) wins, then used up, then disabled.
+/// The chip a community invite row shows.
 pub fn invite_status(invite: &InviteRow, now_ms: i64) -> InviteStatus {
-    if invite.valid_until_ms.is_some_and(|until| now_ms > until) {
-        InviteStatus::Expired
-    } else if invite
-        .max_uses
-        .is_some_and(|max| max > 0 && invite.uses >= max)
-    {
-        InviteStatus::MaxedOut
-    } else if invite.disabled {
-        InviteStatus::Disabled
-    } else {
-        InviteStatus::Active
-    }
+    InviteFacts::from(invite).status(now_ms)
 }
 
 /// "Uses: 3/10", or "Uses: 3" without a limit.
-pub fn uses_label(invite: &InviteRow) -> String {
-    match invite.max_uses {
-        Some(max) if max > 0 => format!("Uses: {}/{max}", invite.uses),
-        _ => format!("Uses: {}", invite.uses),
+pub fn uses_label(uses: u32, max_uses: Option<u32>) -> String {
+    match max_uses {
+        Some(max) if max > 0 => format!("Uses: {uses}/{max}"),
+        _ => format!("Uses: {uses}"),
     }
 }
 

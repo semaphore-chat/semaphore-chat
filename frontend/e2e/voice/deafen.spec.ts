@@ -7,7 +7,7 @@
  * participants' tiles read `participant.metadata`, and the sidebar reads the
  * REST voice presence. These specs assert both, as real users see them, through
  * real LiveKit:
- *   - the "Deafened" badge on A's tile in B's view (data-testid voice-badge-deafened)
+ *   - the "Deafened" mark on A's tile on B's stage (and nowhere else on B's page once undeafened)
  *   - A's own Deafen button state and A's mic being off
  *   - (channel calls) GET voice-presence reports A as deafened
  * for a channel call and a DM call.
@@ -20,6 +20,8 @@ import {
   joinVoiceChannel,
   closeParticipant,
   forceReconnect,
+  callControls,
+  joinDmCall as joinDm,
   TEST_USER,
   TEST_USER_2,
   type Participant,
@@ -28,17 +30,22 @@ import { API_BASE } from '../fixtures/auth.fixture';
 
 const POLL = { timeout: 15_000 };
 
-/** The "Deafened" badges visible on `viewer`'s page (tiles of other participants). */
-function deafenedBadges(viewer: Participant) {
-  return viewer.page.getByTestId('voice-badge-deafened');
+/** The "Deafened" marks on the tiles of `viewer`'s stage. */
+function deafenedTileMarks(viewer: Participant) {
+  return viewer.page.getByTestId('lounge-room-stage').getByLabel('Deafened', { exact: true });
 }
 
-/** The bottom bar's Deafen toggle (scoped: the channel is named voice-deafen too). */
+/** Every "Deafened" mark on `viewer`'s page: tiles and the room card's row. */
+function deafenedMarks(viewer: Participant) {
+  return viewer.page.getByLabel('Deafened', { exact: true });
+}
+
+/** The stage's Deafen toggle. */
 function deafenButton(p: Participant) {
-  return p.page.getByTestId('voice-bar-controls').getByRole('button', { name: 'Deafen', exact: true });
+  return callControls(p.page).getByRole('button', { name: 'Deafen', exact: true });
 }
 
-/** Click the bottom bar's Deafen toggle. */
+/** Click the stage's Deafen toggle. */
 async function setDeafened(p: Participant, deafened: boolean): Promise<void> {
   const button = deafenButton(p);
   await button.click();
@@ -89,7 +96,7 @@ test.describe('Deafen — channel call', () => {
         POLL,
       )
       .toBe(1);
-    await expect(deafenedBadges(b)).toHaveCount(0);
+    await expect(deafenedMarks(b)).toHaveCount(0);
   });
 
   test.afterAll(async () => {
@@ -101,7 +108,7 @@ test.describe('Deafen — channel call', () => {
   test('A deafens: B sees A deafened, A shows deafened with the mic off, presence agrees', async () => {
     await setDeafened(a, true);
 
-    await expect(deafenedBadges(b).first()).toBeVisible(POLL);
+    await expect(deafenedTileMarks(b).first()).toBeVisible(POLL);
     await expectMicOff(a);
     await expect
       .poll(() => presenceDeafened(b, presencePath(), a.identity), POLL)
@@ -111,7 +118,7 @@ test.describe('Deafen — channel call', () => {
   test('A undeafens: B no longer sees A deafened', async () => {
     await setDeafened(a, false);
 
-    await expect(deafenedBadges(b)).toHaveCount(0, POLL);
+    await expect(deafenedMarks(b)).toHaveCount(0, POLL);
     await expect
       .poll(() => presenceDeafened(b, presencePath(), a.identity), POLL)
       .toBe(false);
@@ -119,12 +126,12 @@ test.describe('Deafen — channel call', () => {
 
   test('A deafens and hangs up: B sees A leave, and a fresh join starts undeafened for everyone', async () => {
     await setDeafened(a, true);
-    await expect(deafenedBadges(b).first()).toBeVisible(POLL);
+    await expect(deafenedTileMarks(b).first()).toBeVisible(POLL);
 
     // Hang-up resets the client's deafen state (SetDisconnected), so this is
     // not a "rejoin while deafened": the new session must not inherit a stale
     // server-side deafened flag either.
-    await a.page.getByRole('button', { name: 'Disconnect' }).click();
+    await callControls(a.page).getByRole('button', { name: 'Leave call' }).click();
     await expect
       .poll(() => b.page.evaluate(() => window.__lkRoom!.remoteParticipants.size), POLL)
       .toBe(0);
@@ -134,7 +141,7 @@ test.describe('Deafen — channel call', () => {
       .poll(() => b.page.evaluate(() => window.__lkRoom!.remoteParticipants.size), POLL)
       .toBe(1);
     await expect(deafenButton(a)).toHaveAttribute('aria-pressed', 'false');
-    await expect(deafenedBadges(b)).toHaveCount(0);
+    await expect(deafenedMarks(b)).toHaveCount(0);
     await expect
       .poll(() => presenceDeafened(b, presencePath(), a.identity), POLL)
       .toBe(false);
@@ -142,14 +149,14 @@ test.describe('Deafen — channel call', () => {
 
   test('A deafens, then a full LiveKit reconnect rebuilds the session: B still sees A deafened', async () => {
     await setDeafened(a, true);
-    await expect(deafenedBadges(b).first()).toBeVisible(POLL);
+    await expect(deafenedTileMarks(b).first()).toBeVisible(POLL);
 
     // A full reconnect is the rejoin that keeps the app's deafen state.
     await forceReconnect(a, 'full-reconnect');
     await waitConnected(a.page);
 
     await expect(deafenButton(a)).toHaveAttribute('aria-pressed', 'true');
-    await expect(deafenedBadges(b).first()).toBeVisible(POLL);
+    await expect(deafenedTileMarks(b).first()).toBeVisible(POLL);
     await expect
       .poll(() => presenceDeafened(b, presencePath(), a.identity), POLL)
       .toBe(true);
@@ -161,13 +168,6 @@ test.describe('Deafen — DM call', () => {
   let a: Participant; // testuser
   let b: Participant; // testuser2
   let dmGroupId: string;
-
-  async function joinDmCall(p: Participant): Promise<void> {
-    await p.page.goto(`/#/direct-messages/${dmGroupId}`);
-    await p.page.getByLabel('Start voice call').getByRole('button').click();
-    await waitConnected(p.page);
-    p.identity = await p.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
-  }
 
   test.beforeAll(async () => {
     a = await launchParticipant(TEST_USER, 'sample-a.wav');
@@ -187,8 +187,8 @@ test.describe('Deafen — DM call', () => {
     if (!dm) throw new Error('no seeded DM between testuser and testuser2');
     dmGroupId = dm.id;
 
-    await joinDmCall(a);
-    await joinDmCall(b);
+    await joinDm(a, dmGroupId);
+    await joinDm(b, dmGroupId);
     await expect
       .poll(() => b.page.evaluate(() => window.__lkRoom!.remoteParticipants.size), POLL)
       .toBe(1);
@@ -203,10 +203,10 @@ test.describe('Deafen — DM call', () => {
     // state (the deafen route only sets LiveKit metadata; see
     // VoicePresenceService.updateDmDeafenState), so tiles are the signal.
     await setDeafened(a, true);
-    await expect(deafenedBadges(b).first()).toBeVisible(POLL);
+    await expect(deafenedTileMarks(b).first()).toBeVisible(POLL);
     await expectMicOff(a);
 
     await setDeafened(a, false);
-    await expect(deafenedBadges(b)).toHaveCount(0, POLL);
+    await expect(deafenedMarks(b)).toHaveCount(0, POLL);
   });
 });

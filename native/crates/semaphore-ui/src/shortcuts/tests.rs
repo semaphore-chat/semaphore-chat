@@ -44,8 +44,17 @@ const WEB: &[WebGroup] = &[
     ("Help", &[("Show keyboard shortcuts", &["Ctrl", "/"])]),
 ];
 
-/// The desktop app's own group, which the web (zoomed by the browser) doesn't list; it goes
-/// before "Help".
+/// The desktop app's own groups, which the web (where the browser undoes and zooms) doesn't
+/// list; they go before "Help".
+const TYPING: WebGroup = (
+    "Typing",
+    &[
+        ("Undo", &["Ctrl", "Z"]),
+        ("Redo", &["Ctrl", "Shift", "Z"]),
+        ("Redo (second shortcut)", &["Ctrl", "Y"]),
+    ],
+);
+
 const DESKTOP: WebGroup = (
     "View",
     &[
@@ -74,6 +83,7 @@ fn every_web_shortcut_is_listed() {
         })
         .collect();
     let mut groups = WEB.to_vec();
+    groups.insert(groups.len() - 1, TYPING);
     groups.insert(groups.len() - 1, DESKTOP);
     let expected: Vec<ListedGroup> = groups
         .iter()

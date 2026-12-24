@@ -70,6 +70,18 @@ describe('applying an update with another tab in a call', () => {
     expect(other.store.isUpdateHeld()).toBe(false);
   });
 
+  it('holds the update while another tab is uploading, and applies it once the upload is over', async () => {
+    const uploading = await tab();
+    const other = await tab();
+    uploading.store.setUpdateUploading(true);
+
+    expect(await apply(other)).toBe('held');
+    expect(other.updateSW).not.toHaveBeenCalled();
+
+    uploading.store.setUpdateUploading(false);
+    expect(await apply(other)).toBe('applied');
+  });
+
   it('applies when no other tab is in a call', async () => {
     await tab();
     const other = await tab();
@@ -104,5 +116,33 @@ describe('the new worker taking over (another tab applied it)', () => {
     expect(await apply(inCall)).toBe('applied');
     expect(inCall.reload).toHaveBeenCalledTimes(1);
     expect(inCall.updateSW).not.toHaveBeenCalled();
+  });
+
+  it('never reloads a tab that is uploading: after it, the prompt comes back and Reload reloads', async () => {
+    const uploading = await tab();
+    uploading.store.setUpdateUploading(true);
+    uploading.controllerChanged();
+    expect(uploading.reload).not.toHaveBeenCalled();
+    expect(uploading.store.shouldShowUpdate()).toBe(false);
+
+    uploading.store.setUpdateUploading(false);
+    expect(uploading.store.shouldShowUpdate()).toBe(true);
+    expect(await apply(uploading)).toBe('applied');
+    expect(uploading.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays held until both the call and the upload are over', async () => {
+    const busy = await tab();
+    const other = await tab();
+    busy.store.setUpdateDeferred(true);
+    busy.store.setUpdateUploading(true);
+
+    busy.store.setUpdateDeferred(false);
+    expect(busy.store.shouldShowUpdate()).toBe(false);
+    expect(await apply(other)).toBe('held');
+
+    busy.store.setUpdateUploading(false);
+    expect(busy.store.shouldShowUpdate()).toBe(true);
+    expect(await apply(other)).toBe('applied');
   });
 });

@@ -1,7 +1,9 @@
-import { useCallback, useRef, type JSX } from 'react';
+import { useCallback, useEffect, useRef, type JSX } from 'react';
+import type { Track } from 'livekit-client';
 import { MediaTile, type MediaTileControl, type MediaTileStatus } from '../../../kit';
 import type { CallVideoTile, CallVideoTrack } from '../../../data/callVideo';
 import { tileLabel } from '../pieces/call/callSurfaceText';
+import { setScreenShareFocused } from '../../../utils/screenShareViewQuality';
 
 /**
  * One watched tile: the video once its track has arrived, the label until then. The track is attached once per
@@ -19,9 +21,20 @@ export type VideoTileProps = {
   label?: string;
   /** A right-click (or the menu key) on the tile: open its actions at that point. */
   onOpenActions?: (at: { x: number; y: number }) => void;
+  /** A remote screen share on stage: ask for its top layer, however small the view is (screenShareViewQuality). */
+  topLayer?: boolean;
 } & MediaTileControl;
 
-export function VideoTile({ tile, mirrored, status, sound, label, onOpenActions, ...control }: VideoTileProps): JSX.Element {
+export function VideoTile({
+  tile,
+  mirrored,
+  status,
+  sound,
+  label,
+  onOpenActions,
+  topLayer = false,
+  ...control
+}: VideoTileProps): JSX.Element {
   const shown = useRef<{ element: HTMLVideoElement; track: CallVideoTrack } | null>(null);
   const { track } = tile;
   const attach = useCallback(
@@ -37,6 +50,13 @@ export function VideoTile({ tile, mirrored, status, sound, label, onOpenActions,
     },
     [track],
   );
+  useEffect(() => {
+    if (!topLayer || track === null) return;
+    // The stage's track is livekit's own RemoteVideoTrack behind the data layer's narrow type.
+    const remote = track as unknown as Track;
+    setScreenShareFocused(remote, true);
+    return () => setScreenShareFocused(remote, false);
+  }, [topLayer, track]);
   return (
     <MediaTile
       kind={tile.kind}

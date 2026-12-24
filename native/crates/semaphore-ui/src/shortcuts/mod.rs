@@ -34,6 +34,8 @@ pub enum ShortcutKey {
     Plus,
     Minus,
     Zero,
+    Y,
+    Z,
 }
 
 impl ShortcutKey {
@@ -54,6 +56,8 @@ impl ShortcutKey {
             ShortcutKey::Plus => "+",
             ShortcutKey::Minus => "-",
             ShortcutKey::Zero => "0",
+            ShortcutKey::Y => "Y",
+            ShortcutKey::Z => "Z",
         }
     }
 
@@ -72,6 +76,8 @@ impl ShortcutKey {
             ShortcutKey::Plus => "Plus",
             ShortcutKey::Minus => "Minus",
             ShortcutKey::Zero => "Zero",
+            ShortcutKey::Y => "Y",
+            ShortcutKey::Z => "Z",
         }
     }
 }
@@ -100,7 +106,8 @@ impl Shortcut {
     }
 }
 
-/// The web's `SHORTCUTS`, in its order, and before "Help" the desktop app's own "View" group.
+/// The web's `SHORTCUTS`, in its order, and before "Help" the desktop app's own "Typing" and
+/// "View" groups.
 pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut {
         group: "Navigation",
@@ -131,6 +138,21 @@ pub const SHORTCUTS: &[Shortcut] = &[
         group: "Messages",
         description: "Edit your last message (in an empty message box)",
         keys: &[ShortcutKey::Up],
+    },
+    Shortcut {
+        group: "Typing",
+        description: "Undo",
+        keys: &[ShortcutKey::Mod, ShortcutKey::Z],
+    },
+    Shortcut {
+        group: "Typing",
+        description: "Redo",
+        keys: &[ShortcutKey::Mod, ShortcutKey::Shift, ShortcutKey::Z],
+    },
+    Shortcut {
+        group: "Typing",
+        description: "Redo (second shortcut)",
+        keys: &[ShortcutKey::Mod, ShortcutKey::Y],
     },
     Shortcut {
         group: "View",

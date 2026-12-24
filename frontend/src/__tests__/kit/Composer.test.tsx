@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Composer, type ComposerProps } from '../../kit';
 import { useBehaviourHost, type BehaviourHostValue } from '../../kit/behaviour/hosts/hostContext';
 import { renderWithKit } from '../test-utils/renderWithKit';
+import { cssRulesFor } from '../test-utils/cssRulesFor';
 import { expectNoAxeViolations, runAxe } from '../test-utils/a11y';
 
 const field = () => screen.getByRole('textbox', { name: 'Message #general' });
@@ -278,5 +279,22 @@ describe('Composer', () => {
     expectNoAxeViolations(await runAxe(container));
     rerender(<Live notice={{ text: 'Blocked', action: { label: 'Unblock', onClick: vi.fn(), busy: true } }} />);
     expectNoAxeViolations(await runAxe(container));
+  });
+
+  // The layout itself is checked in a real browser (browser-tests/composer-narrow.spec.ts).
+  it('gives the text its own row in a narrow box, by the box\'s own width', () => {
+    renderWithKit(<Live onAttach={vi.fn()} />);
+    const input = field().parentElement!;
+    const pill = input.parentElement!;
+    expect(cssRulesFor(pill)).toMatch(/container-type:\s*inline-size/);
+    expect(cssRulesFor(input)).toMatch(/@container kit-composer \(max-width: 251\.98px\)[^@]*order:\s*-1;[^}]*flex-basis:\s*100%/);
+  });
+
+  it('keeps the placeholder on one line, cut with an ellipsis', () => {
+    renderWithKit(<Live />);
+    const rules = cssRulesFor(field().parentElement!);
+    expect(rules).toMatch(/textarea:placeholder-shown[^}]*white-space:\s*nowrap/);
+    expect(rules).toMatch(/textarea:placeholder-shown[^}]*text-overflow:\s*ellipsis/);
+    expect(rules).toMatch(/textarea:placeholder-shown[^}]*height:\s*22px !important/);
   });
 });

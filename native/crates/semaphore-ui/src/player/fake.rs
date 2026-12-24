@@ -23,6 +23,7 @@ pub enum Call {
     Seek(Duration),
     Volume(f32),
     Muted(bool),
+    Speed(f32),
 }
 
 /// What the fake answers.
@@ -287,6 +288,10 @@ impl MediaPlayer for FakePlayer {
 
     fn set_muted(&self, muted: bool) {
         self.log(Call::Muted(muted));
+    }
+
+    fn set_speed(&self, speed: f32) {
+        self.log(Call::Speed(speed));
     }
 }
 

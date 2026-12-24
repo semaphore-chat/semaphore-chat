@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -46,6 +47,25 @@ class LoungeSettlerTest {
             until("the surviving channel") { navigator.stack.value == listOf(Route.Community("c1"), Route.Channel("c1", "c")) }
         } finally {
             job.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aChannelRemovedBeforeTheSettlerSawItOpenStillSettlesOnAnother() {
+        val navigator = Navigator(Route.Community("c1"))
+        val settler = LoungeSettler(navigator, MutableStateFlow(WidthRange.Wide)) { MutableStateFlow(Load.Ready(channelsA)) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // Runs inside the settler's own push, so the stack is back before the settler can see the change.
+        scope.launch(Dispatchers.Unconfined) {
+            navigator.stack.first { it.lastOrNull() == Route.Channel("c1", "a") }
+            settler.channelRemoved("c1", "a")
+            navigator.reset(Route.Community("c1"))
+        }
+        scope.launch { settler.run() }
+        try {
+            until("another channel") { navigator.stack.value == listOf(Route.Community("c1"), Route.Channel("c1", "b")) }
+        } finally {
             scope.cancel()
         }
     }
