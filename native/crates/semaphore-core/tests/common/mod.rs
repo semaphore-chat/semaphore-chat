@@ -1473,6 +1473,9 @@ pub struct FakeMedia {
     pub hold_diagnostics: Mutex<Option<oneshot::Receiver<()>>>,
     /// What `connectivity_changed` was told, in order.
     pub connectivity: Mutex<Vec<bool>>,
+    /// The next `connectivity_changed` says it's in, then waits before it takes the value.
+    pub hold_connectivity:
+        Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
 }
 
 #[async_trait]
@@ -1540,6 +1543,11 @@ impl MediaEngine for FakeMedia {
     }
     fn set_watched_streams(&self, _watched: Vec<WatchedStream>) {}
     fn connectivity_changed(&self, available: bool) {
+        let hold = self.hold_connectivity.lock().unwrap().take();
+        if let Some((entered, release)) = hold {
+            let _ = entered.send(());
+            let _ = release.recv_timeout(std::time::Duration::from_secs(30));
+        }
         self.connectivity.lock().unwrap().push(available);
     }
     async fn set_camera(&self, on: bool) -> Result<(), CoreError> {

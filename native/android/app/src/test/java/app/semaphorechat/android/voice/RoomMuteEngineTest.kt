@@ -175,6 +175,131 @@ class RoomMuteEngineTest {
         assertTrue(gateway.micOpen)
     }
 
+    /** An unmute or an undeafen meant for the next call must not open the one it replaces. */
+    @Test
+    fun whatACallStartsWithWaitsForTheOneBeforeAndTakesLaterPresses() = runTest {
+        val engine = engine(pushToTalk = false)
+        join(engine, muted = true)
+        gateway.mic.clear()
+        engine.startWith(2u, MicStart(muted = false, deafened = false, roomMuted = false))
+        engine.setMuted(false)
+        runCurrent()
+        assertFalse("the old call's mic stays shut: ${gateway.mic}", gateway.mic.contains(true))
+        assertFalse(gateway.micOpen)
+        engine.connect("wss://livekit.example", "token", 2u)
+        runCurrent()
+        assertEquals(true, gateway.mic.last())
+
+        engine.startWith(3u, MicStart(muted = false, deafened = false, roomMuted = false))
+        engine.setMuted(true)
+        runCurrent()
+        assertFalse("a mute shuts at once", gateway.micOpen)
+        engine.connect("wss://livekit.example", "token", 3u)
+        runCurrent()
+        assertFalse("and is not overwritten", gateway.micOpen)
+    }
+
+    @Test
+    fun anUndeafenForTheNextCallOpensNothingInTheOldOne() = runTest {
+        val engine = engine(pushToTalk = false)
+        join(engine, deafened = true)
+        gateway.mic.clear()
+        engine.startWith(2u, MicStart(muted = false, deafened = false, roomMuted = false))
+        engine.setDeafened(false)
+        runCurrent()
+        assertFalse("the old call's mic stays shut: ${gateway.mic}", gateway.mic.contains(true))
+        assertFalse(gateway.micOpen)
+        engine.connect("wss://livekit.example", "token", 2u)
+        runCurrent()
+        assertEquals(true, gateway.mic.last())
+
+        engine.startWith(3u, MicStart(muted = false, deafened = false, roomMuted = false))
+        engine.setDeafened(true)
+        engine.connect("wss://livekit.example", "token", 3u)
+        runCurrent()
+        assertFalse(gateway.micOpen)
+        assertTrue(report.deafened)
+    }
+
+    private fun TestScope.changeToPushToTalk(engine: LiveKitMediaEngine) {
+        engine.setMediaSettings(MediaSettings(inputMode = InputMode.PushToTalk))
+        runCurrent()
+    }
+
+    @Test
+    fun changingToPushToTalkReleasesALiftedMute() = runTest {
+        val engine = engine(pushToTalk = false)
+        join(engine)
+        moderatorMutes()
+        moderatorLifts()
+        assertTrue("on voice activity the user unmutes", report.muted)
+
+        changeToPushToTalk(engine)
+        assertFalse(report.muted)
+        assertFalse(report.roomMuted)
+        assertFalse("not until the button is held", gateway.pushToTalkHeld)
+        hold(engine)
+        assertTrue(talking)
+    }
+
+    @Test
+    fun changingToPushToTalkOpensNothingAModeratorHolds() = runTest {
+        val engine = engine(pushToTalk = false)
+        join(engine)
+        moderatorMutes()
+        changeToPushToTalk(engine)
+        hold(engine)
+        assertFalse(talking)
+        assertTrue(report.roomMuted)
+    }
+
+    @Test
+    fun changingToPushToTalkKeepsTheUsersOwnMute() = runTest {
+        val engine = engine(pushToTalk = false)
+        join(engine)
+        engine.setMuted(true)
+        moderatorMutes()
+        moderatorLifts()
+        changeToPushToTalk(engine)
+        hold(engine)
+        assertFalse(talking)
+        assertTrue(report.muted)
+    }
+
+    @Test
+    fun changingToPushToTalkWhileDeafenedOpensNothing() = runTest {
+        val engine = engine(pushToTalk = false)
+        join(engine)
+        moderatorMutes()
+        moderatorLifts()
+        engine.setDeafened(true)
+        changeToPushToTalk(engine)
+        hold(engine)
+        assertFalse(talking)
+        assertFalse(gateway.micOpen)
+
+        engine.setDeafened(false)
+        hold(engine)
+        assertTrue(talking)
+    }
+
+    @Test
+    fun theNetworkToldInAHealthyCallOrAfterALeaveJoinsNothing() = runTest {
+        val engine = engine(pushToTalk = false)
+        join(engine)
+        engine.connectivityChanged(false)
+        engine.connectivityChanged(true)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(1, gateway.connects.size)
+
+        engine.disconnect()
+        engine.connectivityChanged(true)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(1, gateway.connects.size)
+    }
+
     @Test
     fun aRejoinAfterADropKeepsTheMute() = runTest {
         val engine = engine()

@@ -1105,6 +1105,32 @@ async fn the_engine_hears_the_network_and_waking() {
     assert_eq!(*rig.media.connectivity.lock().unwrap(), [false, true, true]);
 }
 
+/// Two threads can tell the engine about the network (a wake and the platform's callback). What
+/// reaches it last must be what's true now, or a rejoin waits for a network that is there.
+#[tokio::test]
+async fn an_older_word_on_the_network_never_reaches_the_engine_after_a_newer_one() {
+    use semaphore_core::NetworkState::{Available, Unavailable};
+    let rig = in_call(&["me"]).await;
+    let (entered, at_the_engine) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    *rig.media.hold_connectivity.lock().unwrap() = Some((entered, held));
+    std::thread::scope(|scope| {
+        let core = &rig.core;
+        scope.spawn(move || core.network_changed(Unavailable));
+        at_the_engine.recv().unwrap();
+        let (done, newer) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            core.network_changed(Available);
+            // Waiting its turn, it gets here after the other end has stopped listening.
+            let _ = done.send(());
+        });
+        // It waits its turn; unordered, it would be done well within this.
+        let _ = newer.recv_timeout(std::time::Duration::from_millis(500));
+        release.send(()).unwrap();
+    });
+    assert_eq!(*rig.media.connectivity.lock().unwrap(), [false, true]);
+}
+
 #[tokio::test]
 async fn a_voice_rooms_people_are_loading_or_failed_rather_than_nobody() {
     let rig = Rig::new().signed_in().await;

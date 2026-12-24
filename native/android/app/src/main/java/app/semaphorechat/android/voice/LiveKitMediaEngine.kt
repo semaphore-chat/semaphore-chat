@@ -838,15 +838,21 @@ class LiveKitMediaEngine(
      */
     fun setMediaSettings(settings: MediaSettings) {
         launchEngine("the voice settings could not be applied") {
+            val before = this@LiveKitMediaEngine.settings.inputMode
             this@LiveKitMediaEngine.settings = settings.clamped()
             // Back on voice activity, the talk button has nothing to hold open.
             if (this@LiveKitMediaEngine.settings.inputMode != InputMode.PushToTalk) {
                 talkHeld = false
                 applyPushToTalk(false)
             }
-            if (gateway.applySettings(this@LiveKitMediaEngine.settings)) syncMic()
+            val republished = gateway.applySettings(this@LiveKitMediaEngine.settings)
+            // Changed to push to talk, a mute the room left on is lifted now: the button can't unmute.
+            val toPushToTalk = before != InputMode.PushToTalk &&
+                this@LiveKitMediaEngine.settings.inputMode == InputMode.PushToTalk
+            if (republished || (toPushToTalk && roomMuted)) syncMic()
             applyAudio()
             applySubscriptions()
+            publish()
         }
     }
 
