@@ -4,6 +4,15 @@ on:
   push:
     branches:
       - main
+    # A push to main that only touches the native apps or documents changes no
+    # image. Tag pushes ignore path filters, so releases always build. Keep in
+    # sync with the `changes` job below.
+    paths-ignore:
+      - 'native/**'
+      - 'docs/**'
+      - 'docs-site/**'
+      - 'design/**/*.md'
+      - '*.md'
     tags:
       - 'v*.*.*'        # Full release
       - 'docker-v*.*.*' # Docker-only release
@@ -65,17 +74,18 @@ permissions:
   contents: read
 
 jobs:
-  # PRs only. Pushes to main, release tags and manual dispatch are unfiltered:
-  # `changes` is skipped, its outputs are empty, and both images build, scan
-  # and publish.
+  # PRs only. On pushes (main is filtered by `paths-ignore` above, tags not at
+  # all) and manual dispatch `changes` is skipped, its outputs are empty, and
+  # the images build, scan and publish.
   #
   # Deny-list, deliberately not an allow-list: skip only PRs that cannot
-  # change either image or its Trivy result (docs, the Helm chart, root-level
-  # Markdown, other CI config). Everything else — Dockerfiles, lockfile,
-  # package.json files, patches/, shared/, .npmrc, .trivyignore, and any file
-  # a Dockerfile starts COPYing in the future — still builds + scans, so a
-  # Dockerfile or dependency change can't slip through. This workflow file
-  # is under the excluded .github/**, so it gets its own filter.
+  # change either image or its Trivy result (the native apps, docs, the Helm
+  # chart, root-level and design Markdown, other CI config). Everything else —
+  # Dockerfiles, lockfile, package.json files, patches/, shared/, .npmrc,
+  # .trivyignore, and any file a Dockerfile starts COPYing in the future —
+  # still builds + scans, so a Dockerfile or dependency change can't slip
+  # through. This workflow file is under the excluded .github/**, so it gets
+  # its own filter.
   changes:
     name: Detect image changes
     if: github.event_name == 'pull_request'
@@ -97,6 +107,8 @@ jobs:
           filters: |
             images:
               - '**'
+              - '!native/**'
+              - '!design/**/*.md'
               - '!docs/**'
               - '!docs-site/**'
               - '!helm/**'

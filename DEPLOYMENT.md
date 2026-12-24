@@ -84,7 +84,8 @@ docker run -p 5173:5173 -e BACKEND_URL=http://localhost:3000 semaphore-frontend:
 ### Docker Publishing (`.github/workflows/docker-publish.yml`)
 
 **Triggers:**
-- Push to `main` branch
+- Push to `main` branch (not when only `native/`, `docs/`, `docs-site/`, root-level Markdown or Markdown under `design/` changed)
+- Pull requests (build and scan only; skipped when they cannot change an image)
 - Version tags (`v*.*.*`)
 - Manual dispatch
 

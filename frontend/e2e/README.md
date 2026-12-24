@@ -133,6 +133,11 @@ Tests run automatically on:
 - All pull requests: `@smoke` tests only, or the full suite if the PR has the `e2e-full` label
 - Push to `main`, the nightly schedule and manual dispatch: the full suite
 
+A pull request or push to `main` that changes only `native/`, `docs/`,
+`docs-site/`, root-level Markdown or Markdown under `design/` skips the suite
+(the nightly and manual dispatch always run it, and so does a PR with the
+`e2e-full` label). A skipped check still lets the PR merge.
+
 CI builds no Docker images for this. Postgres and Redis run as GitHub Actions
 service containers, and the backend (`pnpm run start:dev`) and frontend (Vite
 with `vite.config.e2e.ts`) run directly on the runner, with the same
