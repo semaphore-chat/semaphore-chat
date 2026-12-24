@@ -76,6 +76,7 @@ describe('DirectMessagesService', () => {
       ]);
 
       // Messages query
+      mockDatabase.$queryRaw.mockResolvedValue([{ id: lastMessage.id }]);
       mockDatabase.message.findMany.mockResolvedValue([lastMessage]);
 
       const result = await service.findUserDmGroups(user.id);
@@ -128,6 +129,7 @@ describe('DirectMessagesService', () => {
       ]);
 
       // No messages
+      mockDatabase.$queryRaw.mockResolvedValue([]);
       mockDatabase.message.findMany.mockResolvedValue([]);
 
       const result = await service.findUserDmGroups(user.id);
@@ -167,6 +169,10 @@ describe('DirectMessagesService', () => {
         { id: 'dm-A', name: null, isGroup: false, createdAt: jan1 },
       ]);
 
+      mockDatabase.$queryRaw.mockResolvedValue([
+        { id: msgA.id },
+        { id: msgB.id },
+      ]);
       mockDatabase.message.findMany.mockResolvedValue([msgA, msgB]);
 
       const result = await service.findUserDmGroups(user.id);

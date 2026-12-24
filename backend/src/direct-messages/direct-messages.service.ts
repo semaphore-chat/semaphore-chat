@@ -18,6 +18,7 @@ import {
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { isBlockedWithAny } from '@/common/utils/user-block.utils';
 import { MAX_DM_GROUP_MEMBERS } from './direct-messages.constants';
+import { lastDmMessageIdsQuery } from './last-message.query';
 
 function toDmMember(member: DmGroupMemberDto): DmGroupMemberDto {
   return {
@@ -86,19 +87,7 @@ export class DirectMessagesService {
           },
         },
       }),
-      // Fetch last message for each group
-      // Use Message model (DM messages have directMessageGroupId set)
-      this.databaseService.message.findMany({
-        where: { directMessageGroupId: { in: groupIds } },
-        orderBy: { sentAt: 'desc' },
-        select: {
-          id: true,
-          authorId: true,
-          spans: true,
-          sentAt: true,
-          directMessageGroupId: true,
-        },
-      }),
+      this.findLastMessages(groupIds),
     ]);
 
     // Step 3: Build lookup maps for efficient assembly
@@ -109,19 +98,9 @@ export class DirectMessagesService {
       membersByGroupId.set(member.groupId, existing);
     }
 
-    // Get first (most recent) message per group
-    const lastMessageByGroupId = new Map<
-      string,
-      (typeof lastMessages)[0] | null
-    >();
-    for (const message of lastMessages) {
-      if (
-        message.directMessageGroupId &&
-        !lastMessageByGroupId.has(message.directMessageGroupId)
-      ) {
-        lastMessageByGroupId.set(message.directMessageGroupId, message);
-      }
-    }
+    const lastMessageByGroupId = new Map(
+      lastMessages.map((m) => [m.directMessageGroupId, m]),
+    );
 
     // Step 4: Assemble and sort by most recent activity
     const result = groups.map((group) => {
@@ -151,6 +130,24 @@ export class DirectMessagesService {
     );
 
     return result;
+  }
+
+  /** The newest message of each DM that has one. */
+  private async findLastMessages(groupIds: string[]) {
+    const ids = await this.databaseService.$queryRaw<{ id: string }[]>(
+      lastDmMessageIdsQuery(groupIds),
+    );
+
+    return this.databaseService.message.findMany({
+      where: { id: { in: ids.map((m) => m.id) } },
+      select: {
+        id: true,
+        authorId: true,
+        spans: true,
+        sentAt: true,
+        directMessageGroupId: true,
+      },
+    });
   }
 
   async createDmGroup(
