@@ -6,7 +6,6 @@
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
 import { useSyncExternalStore } from 'react';
-import { isElectron } from '../utils/platform';
 
 export const SYSTEM_BACK_QUERY = '(pointer: coarse)';
 
@@ -41,5 +40,5 @@ export function navigateAfterLayers(run: () => void): void {
 
 export function useSystemBackEnabled(): boolean {
   const coarse = useSyncExternalStore(subscribe, readCoarse, () => false);
-  return coarse && !isElectron();
+  return coarse;
 }

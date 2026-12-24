@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { isElectron } from '../utils/platform';
 import { logger } from '../utils/logger';
 
 /**
@@ -23,7 +22,6 @@ export function useWakeLock(active: boolean): void {
   useEffect(() => {
     if (!active) return;
     // Electron keeps the screen awake through the OS power-save blocker.
-    if (isElectron()) return;
     if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
 
     let released = false;

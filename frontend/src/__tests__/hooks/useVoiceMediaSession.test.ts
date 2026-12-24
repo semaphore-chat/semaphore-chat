@@ -143,12 +143,6 @@ describe('useVoiceMediaSession', () => {
     expect(mockSession.metadata).toBeNull();
   });
 
-  it('does nothing in Electron', () => {
-    vi.mocked(isElectron).mockReturnValue(true);
-    renderHook(() => useVoiceMediaSession(defaultOptions));
-    expect(mockSession.setActionHandler).not.toHaveBeenCalled();
-  });
-
   it('does nothing when the Media Session API is absent', () => {
     delete (navigator as { mediaSession?: unknown }).mediaSession;
     expect(() => renderHook(() => useVoiceMediaSession(defaultOptions))).not.toThrow();

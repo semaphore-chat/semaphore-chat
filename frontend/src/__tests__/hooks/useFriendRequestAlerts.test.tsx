@@ -4,14 +4,13 @@ import React from 'react';
 import { http, HttpResponse } from 'msw';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ServerEvents } from '@semaphore-chat/shared';
-import { createTestQueryClient, createFakeElectronAPI } from '../test-utils';
+import { createTestQueryClient } from '../test-utils';
 import { createTestHubWrapper } from '../test-utils/wrappers';
 import { createEventBus } from '../../socket-hub/emitter';
 import {
   friendsControllerGetPendingRequestsQueryKey,
   notificationsControllerGetSettingsQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
 import { useFriendRequestAlerts } from '../../hooks/useFriendRequestAlerts';
 import { server } from '../msw/server';
 import { OTHER_WINDOW_WAIT_MS, isAnotherWindowFocused } from '../../utils/friendRequestAlerts';
@@ -226,32 +225,6 @@ describe('useFriendRequestAlerts', () => {
     expect(other.close).not.toHaveBeenCalled();
   });
 
-  it('in Electron shows through the bridge, clears by tag, and opens Pending on a click', async () => {
-    let click: (tag: string) => void = () => {};
-    const api = createFakeElectronAPI({
-      showNotification: vi.fn(),
-      clearNotifications: vi.fn(),
-      onNotificationClick: vi.fn((callback: (tag: string) => void) => {
-        click = callback;
-        return () => {};
-      }),
-    });
-    setElectronAPIOverride(api);
-    const { notify, emit, path } = setup();
-    const id = newId();
-
-    await notify(id);
-    expect(api.showNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Mira', tag: `friend-request:${id}`, silent: true }),
-    );
-
-    act(() => click(`friend-request:${id}`));
-    expect(path.value).toBe('/friends?tab=pending');
-
-    await emit(ServerEvents.FRIEND_REQUEST_ACCEPTED, ended(id));
-    expect(api.clearNotifications).toHaveBeenCalledWith(`friend-request:${id}`);
-  });
-
   /** A service worker registration that holds what it is asked to show. */
   function fakeRegistration() {
     const open: { title: string; tag: string; data: { sentAt: number }; close: ReturnType<typeof vi.fn> }[] = [];
@@ -319,19 +292,6 @@ describe('useFriendRequestAlerts', () => {
 
     await setup().notify(id);
     expect(shown).toHaveLength(2);
-  });
-
-  it('clears its alerts by tag in Electron when it unmounts', async () => {
-    const api = createFakeElectronAPI({ showNotification: vi.fn(), clearNotifications: vi.fn() });
-    setElectronAPIOverride(api);
-    const { notify, unmount } = setup();
-    const id = newId();
-    await notify(id);
-    expect(api.clearNotifications).not.toHaveBeenCalled();
-
-    unmount();
-
-    expect(api.clearNotifications).toHaveBeenCalledWith(`friend-request:${id}`);
   });
 
   it('shows nothing while another tab of the app has focus', async () => {

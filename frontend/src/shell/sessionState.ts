@@ -9,7 +9,6 @@
  */
 import { dismissDesktopSignInNotice } from '../data/signInNotice';
 import { forgetConnectionHistory } from '../data/connection';
-import { setNativeMoveDialogOpen } from '../data/nativeMoveDialog';
 import { closeFixtures } from './fixtureAccess';
 import { forgetAllAnnouncements } from './bannerMemory';
 import { forgetRouteMemory } from './routeMemory';
@@ -32,7 +31,6 @@ export interface ClearShellSessionStateOptions {
 export function clearShellSessionState({ keepFixtures }: ClearShellSessionStateOptions = {}): void {
   if (!keepFixtures) closeFixtures();
   dismissDesktopSignInNotice();
-  setNativeMoveDialogOpen(false);
   forgetConnectionHistory();
   forgetAllAnnouncements();
   forgetRouteMemory();

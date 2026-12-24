@@ -7,11 +7,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import LoungeAuthRoot from '../../shell/lounge/auth/LoungeAuthRoot';
 import { ThemeProvider } from '../../contexts/ThemeContext';
-import { connectAppUpdates } from '../../data/appUpdate';
 import { forgetAllAnnouncements } from '../../shell/bannerMemory';
 import { setUpdateAvailable, setUpdateDeferred, startServiceWorker, _resetSwUpdateForTests } from '../../utils/swUpdate';
 import { renderWithProviders } from '../test-utils';
-import { createFakeElectronAPI, emitOnSubscribe } from '../test-utils/fakeElectronAPI';
 
 vi.mock('../../utils/logger', () => ({
   logger: { dev: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -132,17 +130,5 @@ describe('the sign-in screens banner row', () => {
     expect(banner()).toHaveTextContent('Install Semaphore Chat');
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(installPrompt.dismiss).toHaveBeenCalled();
-  });
-
-  it("offers to restart into the desktop app's downloaded update", async () => {
-    const quitAndInstall = vi.fn();
-    const disconnect = connectAppUpdates(
-      createFakeElectronAPI({ onUpdateDownloaded: emitOnSubscribe({ version: '1.4.0' }), quitAndInstall }),
-    );
-    const { user } = render();
-    expect(banner()).toHaveTextContent('Version 1.4.0 is ready.');
-    await user.click(screen.getByRole('button', { name: 'Restart now' }));
-    expect(quitAndInstall).toHaveBeenCalledTimes(1);
-    act(() => disconnect());
   });
 });

@@ -6,7 +6,6 @@
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
 import { useSyncExternalStore } from 'react';
-import { isElectron } from '../utils/platform';
 
 /** The width ranges of the shell's kit (`useWidthRange`), by name. */
 export type TouchFirstRange = 'phone' | 'compact' | 'wide';
@@ -26,5 +25,5 @@ function readTouchDevice(): boolean {
 
 export function useTouchFirst(range: TouchFirstRange): boolean {
   const touchDevice = useSyncExternalStore(subscribe, readTouchDevice, () => false);
-  return !isElectron() && (touchDevice || range !== 'wide');
+  return touchDevice || range !== 'wide';
 }

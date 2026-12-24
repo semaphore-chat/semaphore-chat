@@ -15,7 +15,6 @@ import type { LoungeRoute } from '../../loungeRoutes';
 import type { ChannelScreen, LoungeParams, LoungeScreen, StageScreen, UseScreenTitle } from '../screen';
 import { useBannerRow } from '../pieces/useBannerRow';
 import { useShellBannersModel } from '../pieces/useShellBannersModel';
-import { NativeMoveDialogHost } from '../pieces/NativeMoveDialogHost';
 import { ScreenBoundary } from './ScreenBoundary';
 import { ScreenError } from './ScreenError';
 import { ShellEffects } from './ShellEffects';
@@ -184,7 +183,6 @@ function ShellBannerSlot({ children }: { children: ReactNode }): JSX.Element {
   return (
     <>
       <AppFrame banner={banner}>{children}</AppFrame>
-      <NativeMoveDialogHost />
     </>
   );
 }

@@ -33,11 +33,7 @@ import {
 } from '../utils/messageAlerts';
 import { isNotificationShown, markNotificationAsShown } from '../utils/notificationTracking';
 import { isViewedAndFocused } from '../utils/activeContextTracking';
-import { useElectronAPI } from '../contexts/ElectronContext';
 import { listenForNotificationOpen } from '../utils/notificationOpen';
-import { FRIEND_REQUEST_TAG_PREFIX } from '../utils/friendRequestAlerts';
-import { friendsTabPath } from '../data/friends';
-import { DM_CALL_ALERT_TAG_PREFIX } from '../features/voice/dmCallRinging';
 import { logger } from '../utils/logger';
 import { playSound as playSoundEffect, stopSound, Sounds, type SoundName } from './useSound';
 
@@ -68,7 +64,6 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
   } = options;
 
   const navigate = useNavigate();
-  const electronAPI = useElectronAPI();
   const notificationsRef = useRef<Map<string, NewNotificationPayload>>(new Map());
 
   const queryClient = useQueryClient();
@@ -103,30 +98,20 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
 
   const handleNotificationClicked = useCallback(
     (notificationId: string) => {
-      // Electron reports a click by tag, so a friend request alert (useFriendRequestAlerts) arrives here too
-      if (notificationId.startsWith(FRIEND_REQUEST_TAG_PREFIX)) {
-        navigate(friendsTabPath('pending'));
-        return;
-      }
-      // And so does an incoming call's (IncomingCallListener)
-      if (notificationId.startsWith(DM_CALL_ALERT_TAG_PREFIX)) {
-        navigateToNotification({ directMessageGroupId: notificationId.slice(DM_CALL_ALERT_TAG_PREFIX.length) });
-        return;
-      }
       const notification = notificationsRef.current.get(notificationId);
       if (notification) {
         navigateToNotification(notification);
       }
       onNotificationClick?.(notificationId);
     },
-    [navigate, navigateToNotification, onNotificationClick],
+    [navigateToNotification, onNotificationClick],
   );
 
   // Subscribe to NEW_NOTIFICATION for side effects
   useServerEvent(ServerEvents.NEW_NOTIFICATION, async (payload: NewNotificationPayload) => {
     logger.dev('[Notifications] New notification received:', payload);
 
-    // Store for later lookup (Electron click)
+    // Store for later lookup (a click on the alert)
     notificationsRef.current.set(payload.notificationId, payload);
 
     // Custom callback
@@ -218,21 +203,6 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
 
   // A click on an alert the service worker shows
   useEffect(() => listenForNotificationOpen((path) => navigate(path)), [navigate]);
-
-  // Electron notification click handler
-  useEffect(() => {
-    // Null outside Electron.
-    if (!electronAPI?.onNotificationClick) return;
-
-    const unsubscribe = electronAPI.onNotificationClick((notificationId: string) => {
-      logger.dev('[Notifications] Electron notification clicked:', notificationId);
-      handleNotificationClicked(notificationId);
-    });
-
-    return () => {
-      unsubscribe?.();
-    };
-  }, [electronAPI, handleNotificationClicked]);
 
   const requestPermission = useCallback(async () => {
     const { requestNotificationPermission } = await import('../utils/notifications');

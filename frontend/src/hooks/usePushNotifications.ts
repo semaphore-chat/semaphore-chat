@@ -4,7 +4,7 @@
  * Manages push notification subscription state and provides
  * methods to subscribe/unsubscribe from push notifications.
  *
- * This hook is only relevant for web PWA - Electron uses native notifications.
+ * This hook is only relevant for the web PWA.
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';

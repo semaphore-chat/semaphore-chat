@@ -6,7 +6,7 @@
  * `RoomControlsView` is the arrangement (a fake model drives it in the stories); `RoomControls` reads the call:
  * the same model the call bar renders (`useCallBarModel`), the camera and share toggles of the voice connection, and
  * what you may publish here. The camera shows only when `canVideo`; sharing only when `canShare` and the browser can
- * share a screen (`getDisplayMedia`) — not in the desktop app on X11/macOS/Windows, which has no source picker here. The
+ * share a screen (`getDisplayMedia`). The
  * soundboard shows for any community channel call (`soundboardAvailable`). While the room
  * reconnects, camera and Share are unavailable and say why; a press still goes to the voice layer, whose notice does.
  *
@@ -25,7 +25,6 @@ import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
 import { useLocalMediaState } from '../../../../hooks/useLocalMediaState';
 import { useVoicePublishPermissions } from '../../../../hooks/useVoicePublishPermissions';
 import { logger } from '../../../../utils/logger';
-import { hasElectronFeature, isWayland } from '../../../../utils/platform';
 import { MicControl, MicNotice } from '../../pieces/call/MicControl';
 import { RoomOverlay } from './RoomOverlay';
 import { RoomSoundboard } from './RoomSoundboard';
@@ -300,13 +299,8 @@ export function RoomControls({
   useEffect(() => {
     if (ready && document.activeElement === document.body) micRef.current?.focus();
   }, [ready]);
-  // The desktop app needs a source picker, which the shell does not have, and toggleScreenShare
-  // bypasses it (it goes straight to the browser's picker). So there is no Share in the desktop app on
-  // X11/macOS/Windows. On Wayland the picker is the
-  // OS portal, which toggleScreenShare triggers.
-  const desktopPicker = hasElectronFeature('getDesktopSources') && !isWayland();
   const share: RoomToggle | undefined =
-    canShare && canGetDisplay && !desktopPicker
+    canShare && canGetDisplay
       ? {
           on: isScreenShareEnabled,
           toggle: () => settle('share', toggleScreenShare),

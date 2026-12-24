@@ -13,13 +13,12 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { renderWithProviders } from '../test-utils';
 import { createMockSocket } from '../test-utils/mockSocket';
+import { setUpdateAvailable } from '../../utils/swUpdate';
 import { VoiceProvider } from '../../contexts/VoiceProvider';
 import { RoomContext } from '../../contexts/RoomContextDef';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import { useNotification } from '../../contexts/NotificationContext';
 import { VoiceActionType, useVoiceDispatch } from '../../contexts/VoiceContext';
-import { createFakeElectronAPI, emitOnSubscribe } from '../test-utils/fakeElectronAPI';
-import { connectAppUpdates } from '../../data/appUpdate';
 import { forgetAllAnnouncements } from '../../shell/bannerMemory';
 import { useThemeColorMeta } from '../../hooks/useThemeColorMeta';
 import { derivePalette } from '../../theme/derive/derivePalette';
@@ -210,7 +209,6 @@ function renderFrame(
     connected?: boolean;
     themeColor?: string;
     extra?: ReactNode;
-    electron?: ReturnType<typeof createFakeElectronAPI>;
     strict?: boolean;
     /** The history before `path` (the entries under it). */
     before?: string[];
@@ -236,7 +234,6 @@ function renderFrame(
     routerProps: { initialEntries: [...(options.before ?? []), path], initialIndex: options.before?.length ?? 0 },
     socket,
     isSocketConnected: options.connected ?? true,
-    electronAPI: options.electron,
   });
   return { ...view, socket, setThemeColor: (color: string) => view.rerender(tree(color)) };
 }
@@ -611,32 +608,18 @@ describe('a crash in the banner row', () => {
 });
 
 describe('the banner row does not re-render the screen (I6)', () => {
-  it('a voice state change and update progress re-render zero screen components', async () => {
-    let progress: (p: { percent: number; bytesPerSecond: number; transferred: number; total: number }) => void = () => undefined;
+  it('a voice state change and an update arriving re-render zero screen components', async () => {
     renderFrame('/fx/community/c-1');
     await screen.findByRole('heading', { name: 'Home of c-1' });
-    let disconnect = () => undefined as void;
-    act(() => {
-      disconnect = connectAppUpdates(
-        createFakeElectronAPI({
-          onUpdateAvailable: emitOnSubscribe({ version: '1.4.0' }),
-          onDownloadProgress: (cb: typeof progress) => {
-            progress = cb;
-            return () => undefined;
-          },
-        }),
-      );
-    });
     const before = centreRenders.count;
     const leftBefore = pieces.leftProps.length;
 
     act(() => handles.voice!({ type: VoiceActionType.SetDeafened, payload: true }));
-    for (const percent of [10, 20, 30]) {
-      act(() => progress({ percent, bytesPerSecond: 1, transferred: percent, total: 100 }));
-    }
+    act(() => setUpdateAvailable(true));
+    await screen.findByText('Update available');
     expect(centreRenders.count).toBe(before);
     expect(pieces.leftProps.length).toBe(leftBefore);
-    act(() => disconnect());
+    act(() => setUpdateAvailable(false));
   });
 });
 

@@ -17,12 +17,11 @@ import {
 import { livekitControllerGenerateToken, livekitControllerGenerateDmToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerRefreshPresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState, soundboardControllerPlaySound, soundboardControllerStopSound } from "../../api-client/sdk.gen";
 import { queryClient } from "../../queryClient";
 
-import { getScreenShareSettings, DEFAULT_SCREEN_SHARE_SETTINGS } from "../../utils/screenShareState";
+import { DEFAULT_SCREEN_SHARE_SETTINGS } from "../../utils/screenShareState";
 import { getScreenShareAudioConfig } from "../../utils/screenShareResolution";
 import { getMicPublishDefaults, type MicQuality } from "../../utils/voiceQuality";
 import { publishScreenShare } from "./screenSharePublish";
 import { logger } from "../../utils/logger";
-import { isElectron } from "../../utils/platform";
 import { getCachedItem, setCachedItem, removeCachedItem } from "../../utils/storage";
 import { getAccessToken, getAccessTokenUserId } from "../../utils/tokenService";
 import { fetchWithSession } from "../../utils/authenticatedFetch";
@@ -1468,13 +1467,12 @@ export async function toggleScreenShareUnified(deps: VoiceActionDeps) {
 
   try {
     if (newState) {
-      const settings = getScreenShareSettings() || DEFAULT_SCREEN_SHARE_SETTINGS;
+      const settings = DEFAULT_SCREEN_SHARE_SETTINGS;
       logger.info('[Voice] Screen share settings:', settings);
 
       const audioConfig = getScreenShareAudioConfig(settings.enableAudio !== false);
 
       logger.info('[Voice] Screen share audio config passed to LiveKit:', JSON.stringify(audioConfig));
-      logger.info('[Voice] Platform:', isElectron() ? 'electron' : 'web');
 
       try {
         await publishScreenShare(room, settings, audioConfig);

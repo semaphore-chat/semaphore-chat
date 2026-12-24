@@ -124,7 +124,6 @@ vi.mock('../../utils/storage', () => ({
 }));
 
 vi.mock('../../utils/screenShareState', () => ({
-  getScreenShareSettings: vi.fn().mockReturnValue(null),
   DEFAULT_SCREEN_SHARE_SETTINGS: { resolution: '1080p', fps: 30, enableAudio: true },
 }));
 
@@ -138,7 +137,6 @@ vi.mock('../../features/voice/screenSharePublish', () => ({
 }));
 
 vi.mock('../../utils/platform', () => ({
-  isElectron: vi.fn().mockReturnValue(false),
 }));
 
 vi.mock('../../hooks/useSound', () => ({
@@ -201,7 +199,7 @@ import { getJoinAttempts, resetJoinAttempts } from '../../features/voice/joinAtt
 import { resetJoinFailureReporting } from '../../features/voice/joinFailureReport';
 import { voiceDiagnosticsControllerReportJoinFailure } from '../../api-client/sdk.gen';
 import { publishScreenShare } from '../../features/voice/screenSharePublish';
-import { getScreenShareSettings, DEFAULT_SCREEN_SHARE_SETTINGS } from '../../utils/screenShareState';
+import { DEFAULT_SCREEN_SHARE_SETTINGS } from '../../utils/screenShareState';
 import { getScreenShareAudioConfig } from '../../utils/screenShareResolution';
 import { getMicPublishDefaults } from '../../utils/voiceQuality';
 
@@ -264,7 +262,6 @@ describe('voiceActions', () => {
     Object.keys(roomEventHandlers).forEach((key) => delete roomEventHandlers[key]);
     roomCtorArgs.length = 0;
     vi.mocked(getCachedItem).mockReturnValue(null);
-    vi.mocked(getScreenShareSettings).mockReturnValue(undefined);
     vi.mocked(publishScreenShare).mockResolvedValue(undefined);
     mockLocalParticipant.isScreenShareEnabled = false;
   });
@@ -1232,16 +1229,6 @@ describe('voiceActions', () => {
 
       expect(publishScreenShare).toHaveBeenCalledWith(mockRoomInstance, DEFAULT_SCREEN_SHARE_SETTINGS, true);
       expect(mockLocalParticipant.setScreenShareEnabled).not.toHaveBeenCalled();
-    });
-
-    it('uses stored settings when present', async () => {
-      const stored = { resolution: '4k', fps: 60, enableAudio: false };
-      vi.mocked(getScreenShareSettings).mockReturnValue(stored as never);
-      vi.mocked(getScreenShareAudioConfig).mockReturnValue(false);
-      await toggleScreenShareUnified(createMockDeps());
-
-      expect(getScreenShareAudioConfig).toHaveBeenCalledWith(false);
-      expect(publishScreenShare).toHaveBeenCalledWith(mockRoomInstance, stored, false);
     });
 
     it('retries without audio on NotReadableError and flags the failure', async () => {

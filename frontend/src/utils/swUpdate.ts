@@ -195,8 +195,8 @@ function callInAnotherTab(): Promise<boolean> {
 
 /**
  * Apply the waiting update: triggers skipWaiting + reload, unless another tab is
- * busy ('held'). Rejects if the worker isn't registered yet (e.g. Electron,
- * or before registration) so callers can reset their pending UI state.
+ * busy ('held'). Rejects if the worker isn't registered yet (e.g. before
+ * registration) so callers can reset their pending UI state.
  */
 export async function applyUpdate(): Promise<'applied' | 'held'> {
   if (channel && (await callInAnotherTab())) {

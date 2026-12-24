@@ -5,7 +5,7 @@ import type { ThemeMode, AccentColor, ThemeIntensity } from './constants';
 import { FONT_FAMILY, HTML_FONT_SIZE, TYPE_SCALE, ICON_SCALE, RADIUS_UNIT } from './tokens';
 import type { TypeScale, IconScale } from './tokens';
 // Self-hosted UI font (see tokens.ts for why). Loaded here so it is present
-// wherever the theme is: app, Electron and the Ladle sandbox.
+// wherever the theme is: app and the Ladle sandbox.
 import '@fontsource/roboto/400.css';
 import '@fontsource/roboto/500.css';
 import '@fontsource/roboto/600.css';

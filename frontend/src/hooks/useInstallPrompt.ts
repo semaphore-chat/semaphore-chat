@@ -1,5 +1,5 @@
 import { useSyncExternalStore, useCallback, useEffect, useMemo, useState } from 'react';
-import { isElectron, isDesktopBrowser } from '../utils/platform';
+import { isDesktopBrowser } from '../utils/platform';
 import { detectNativeAppPlatform } from '../utils/nativeAppPlatform';
 import {
   canInstall as canInstallStore,
@@ -129,7 +129,7 @@ export function useInstallPrompt(): UseInstallPromptResult {
 
   const dismiss = useCallback(() => dismissInstallOffer(), []);
 
-  const canInstall = installAvailable && !isElectron() && !isInstalled;
+  const canInstall = installAvailable && !isInstalled;
   // Where the Android app is offered it replaces this offer (data/nativeAppNudge).
   const hasApk =
     typeof navigator !== 'undefined' &&

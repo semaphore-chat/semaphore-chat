@@ -80,7 +80,7 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
   const keyboard = useKeyboardInset() > 0;
   const oneLine = keyboard && range === 'phone';
   const visible = visibleBanners(model, range, keyboard);
-  const { incomingCall, connection, signIn, update, webUpdate, install, nativeApp, nativeMove } = model;
+  const { incomingCall, connection, signIn, webUpdate, install, nativeApp } = model;
 
   // A notice that went is new again when it comes back.
   const presentSignature = presentBanners(model)
@@ -104,36 +104,6 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
               signIn && (
                 <OnceAlert key={kind} memory={kind} severity="warning" onClose={signIn.onDismiss}>
                   {signIn.message}
-                </OnceAlert>
-              )
-            );
-          case 'updateError':
-            return (
-              update?.state === 'error' && (
-                <OnceAlert
-                  key={kind}
-                  memory={kind}
-                  severity="danger"
-                  title="Couldn't download the update"
-                  onClose={update.onDismiss}
-                >
-                  It tries again the next time the app starts.
-                </OnceAlert>
-              )
-            );
-          case 'updateReady':
-            return (
-              update?.state === 'ready' && (
-                <OnceAlert
-                  key={kind}
-                  memory={kind}
-                  severity="success"
-                  title="Update ready"
-                  action={{ label: 'Restart now', onClick: update.onRestart }}
-                >
-                  {update.version
-                    ? `Version ${update.version} is ready. The app restarts to install it.`
-                    : 'The update is ready. The app restarts to install it.'}
                 </OnceAlert>
               )
             );
@@ -190,29 +160,6 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
                   announce={false}
                 >
                   {nativeApp.text}
-                </Alert>
-              )
-            );
-          case 'nativeMove':
-            return (
-              nativeMove && (
-                <Alert
-                  key={kind}
-                  oneLine={oneLine}
-                  severity="info"
-                  action={{ label: nativeMove.actionLabel, onClick: nativeMove.onAction }}
-                  secondaryAction={{ label: 'Later', onClick: nativeMove.onLater }}
-                  announce={false}
-                >
-                  {nativeMove.text}
-                </Alert>
-              )
-            );
-          case 'downloading':
-            return (
-              update?.state === 'downloading' && (
-                <Alert key={kind} severity="info" announce={false} oneLine={oneLine}>
-                  {`Downloading an update (${Math.round(update.progress)}%)`}
                 </Alert>
               )
             );

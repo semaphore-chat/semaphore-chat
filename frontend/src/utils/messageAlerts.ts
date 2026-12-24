@@ -2,9 +2,9 @@
  * The alert for one message notification: sound plus OS notification, once, whichever of the socket event and the
  * push gets here first. Both are tagged with the notification id.
  */
-import { clearNotificationsByTag, isNotificationPermissionGranted, showNotification } from './notifications';
+import { isNotificationPermissionGranted, showNotification } from './notifications';
 import { closeWorkerAlerts, hasPushSubscription, isShownByWorker, showThroughWorker } from './osAlerts';
-import { isAndroid, isElectron } from './platform';
+import { isAndroid } from './platform';
 
 export interface MessageAlertData extends Record<string, unknown> {
   notificationId: string;
@@ -16,7 +16,7 @@ export interface MessageAlertData extends Record<string, unknown> {
 
 /** Arrived and not yet dealt with: reading one meanwhile drops it. */
 const pending = new Map<string, MessageAlertData>();
-/** Raised by this tab. `notification` is null when it is closed by tag: Electron, or raised through the worker. */
+/** Raised by this tab. `notification` is null when it is closed by tag: raised through the worker. */
 const raised = new Map<string, { data: MessageAlertData; notification: Notification | null }>();
 
 export const expectMessageAlert = (data: MessageAlertData): void => {
@@ -92,8 +92,8 @@ export async function raiseMessageAlert(alert: {
   await onceAcrossTabs(tag, async () => {
     if (!pending.has(tag)) return;
     // A push (or another tab) got here first, and made its noise: leave it, with its actions
-    if (!isElectron() && (await isShownByWorker(tag))) return;
-    const android = !isElectron() && isAndroid();
+    if (await isShownByWorker(tag)) return;
+    const android = isAndroid();
     // There the push is the OS alert: one raised here first would be silent or be replaced without a new alert.
     // The server holds the push back while the user is active, so the app still sounds.
     if (android && (await hasPushSubscription())) {
@@ -106,7 +106,7 @@ export async function raiseMessageAlert(alert: {
     const options = { body, icon, tag, data, silent };
     const entry = { data, notification: null as Notification | null };
     raised.set(tag, entry);
-    if (isElectron() || !(await showThroughWorker(title, options))) {
+    if (!(await showThroughWorker(title, options))) {
       entry.notification = await showNotification({ title, ...options, onClick });
       // Android has no page notification: without the worker's, only the app can alert
       if (android && !entry.notification) void playSound?.();
@@ -125,7 +125,6 @@ export function closeMessageAlerts(matches: (data: MessageAlertData) => boolean)
   for (const [id, { data, notification }] of raised) {
     if (!matches(data)) continue;
     notification?.close();
-    clearNotificationsByTag(id);
     raised.delete(id);
   }
   void closeWorkerAlerts((n) => {

@@ -29,8 +29,8 @@ const ActiveCallEffects: React.FC = () => {
   // Prevent tab freeze / OS suspension while in voice
   useBackgroundVoiceKeepAlive({ isConnected: state.isConnected });
 
-  // Keep the screen awake while connected (touch devices / web); no-op in
-  // Electron and where the Wake Lock API is unsupported.
+  // Keep the screen awake while connected (touch devices); no-op
+  // where the Wake Lock API is unsupported.
   useWakeLock(state.isConnected);
 
   // Surface the call via the Media Session API (Android ongoing-call
@@ -54,8 +54,7 @@ const ActiveCallEffects: React.FC = () => {
   // Listen for server mute WS events and enforce on local user
   useServerMuteEffect();
 
-  // A screen share's audio-failed notice, own-share reveal and Electron
-  // selection clean-up (the picker stays with the share button)
+  // A screen share's audio-failed notice
   useScreenShareSession();
 
   // Soundboard sounds that each client plays itself (#1309)

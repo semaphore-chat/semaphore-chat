@@ -8,7 +8,6 @@ import { useIncomingCallPrompt } from '../../../data/incomingCall';
 import { useDesktopSignInBanner } from '../../../data/signInNotice';
 import { useBrowserOnline } from '../../../data/pwa';
 import { openInNewTab, useNativeAppNudge } from '../../../data/nativeAppNudge';
-import { useNativeMoveNotice } from '../../../data/nativeMove';
 import type { ConnectionProblem, ShellBannersModel } from './shellBannersModel';
 import { useBrowserBanners } from './useBrowserBanners';
 
@@ -39,9 +38,7 @@ export function useShellBannersModel(): ShellBannersModel {
   const signIn = useDesktopSignInBanner();
   const browser = useBrowserBanners();
   const nativeApp = useNativeAppNudge();
-  const nativeMove = useNativeMoveNotice();
   return {
-    nativeMove,
     incomingCall: call && {
       callerName: call.callerName,
       groupName: call.groupName,

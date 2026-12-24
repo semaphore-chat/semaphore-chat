@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { isElectron } from '../utils/platform';
 import { logger } from '../utils/logger';
 
 // 'hangup' / 'togglemicrophone' are in the Media Session spec (video
@@ -34,7 +33,7 @@ export function useVoiceMediaSession({
   onToggleMic,
 }: UseVoiceMediaSessionOptions): void {
   useEffect(() => {
-    if (!isConnected || isElectron() || !('mediaSession' in navigator)) {
+    if (!isConnected || !('mediaSession' in navigator)) {
       return;
     }
 
@@ -73,7 +72,7 @@ export function useVoiceMediaSession({
   // Mirror the mic state into the call notification's mic indicator.
   // setMicrophoneActive is Chromium-only and recent — feature-detected.
   useEffect(() => {
-    if (!isConnected || isElectron() || !('mediaSession' in navigator)) {
+    if (!isConnected || !('mediaSession' in navigator)) {
       return;
     }
     const mediaSession = navigator.mediaSession as MediaSession & {

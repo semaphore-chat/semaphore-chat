@@ -4,9 +4,8 @@
  */
 import { friendRequestPushTag } from '@semaphore-chat/shared';
 import type { FriendRequestPushPayload } from '@semaphore-chat/shared';
-import { clearNotificationsByTag, showNotification } from './notifications';
+import { showNotification } from './notifications';
 import { closeWorkerAlerts, showThroughWorker } from './osAlerts';
-import { isElectron } from './platform';
 import { buildFriendRequestOptions, SUPPORTED_FRIEND_REQUEST_PUSH_VERSION } from './swPush';
 
 export const FRIEND_REQUEST_TAG_PREFIX = friendRequestPushTag('');
@@ -49,7 +48,7 @@ export async function raiseFriendRequestAlert(request: {
     },
   };
   // Through the worker when there is one, like the push
-  const shown = !isElectron() && (await showThroughWorker(name, buildFriendRequestOptions(payload)));
+  const shown = (await showThroughWorker(name, buildFriendRequestOptions(payload)));
   if (!shown) {
     alert.notification = await showNotification({
       title: name,
@@ -62,7 +61,6 @@ export async function raiseFriendRequestAlert(request: {
   // Ended or closed while it was being shown
   if (!raised.has(friendshipId)) {
     alert.notification?.close();
-    clearNotificationsByTag(tag);
     await closeRegistrationAlerts((n) => n.tag === tag);
   }
 }
@@ -72,7 +70,6 @@ export function closeFriendRequestAlert(friendshipId: string): void {
   const tag = friendRequestPushTag(friendshipId);
   raised.get(friendshipId)?.notification?.close();
   raised.delete(friendshipId);
-  clearNotificationsByTag(tag);
   void closeRegistrationAlerts((n) => n.tag === tag);
 }
 
@@ -83,7 +80,6 @@ export async function closeRaisedFriendRequestAlerts(): Promise<void> {
   for (const [friendshipId, alert] of raised) {
     const tag = friendRequestPushTag(friendshipId);
     alert.notification?.close();
-    clearNotificationsByTag(tag);
     tags.add(tag);
   }
   raised.clear();
