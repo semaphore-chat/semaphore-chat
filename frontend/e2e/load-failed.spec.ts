@@ -7,7 +7,7 @@
  * Run: scripts/run-e2e.sh load-failed
  */
 import type { Page, TestInfo } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, loginViaApi, TEST_USER } from './fixtures';
 
 /** The dev server's module or the build's chunk. */
 const SHELL = /\/(src\/shell\/lounge\/LoungeRoot\.tsx|assets\/LoungeRoot-[^/]*\.js)/;
@@ -44,13 +44,23 @@ async function failThenRetry(page: Page, chunk: RegExp, path: string, testInfo: 
 }
 
 test.describe('A part of the app that will not load', () => {
-  test("the app's shell: Retry gets in @smoke", async ({ page }, testInfo) => {
-    await failThenRetry(page, SHELL, '/#/friends', testInfo);
-    await expect(page.locator('[data-shell="lounge"]')).toBeAttached({ timeout: 20_000 });
+  // Contexts of their own: a sign-in of this test's, not the shared (rotating) refresh cookie.
+  const fresh = () => ({ storageState: { cookies: [], origins: [] }, serviceWorkers: 'block' as const });
+
+  test("the app's shell: Retry gets in @smoke", async ({ browser }, testInfo) => {
+    const context = await browser.newContext(fresh());
+    try {
+      await loginViaApi(context.request, TEST_USER);
+      const page = await context.newPage();
+      await failThenRetry(page, SHELL, '/#/friends', testInfo);
+      await expect(page.locator('[data-shell="lounge"]')).toBeAttached({ timeout: 20_000 });
+    } finally {
+      await context.close();
+    }
   });
 
   test('a sign-in screen: Retry gets in @smoke', async ({ browser }, testInfo) => {
-    const context = await browser.newContext({ storageState: { cookies: [], origins: [] }, serviceWorkers: 'block' });
+    const context = await browser.newContext(fresh());
     try {
       const page = await context.newPage();
       await failThenRetry(page, SIGN_IN, '/#/login', testInfo);

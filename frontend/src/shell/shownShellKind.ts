@@ -6,8 +6,8 @@
  *
  * "Shown" means the new shell has committed to the screen: its ShellEffects (shell/lounge/frame) publishes
  * `'lounge'` in a layout effect when it mounts and `'classic'` when it unmounts (or when Suspense hides it). While the new
- * shell's chunk loads, or after it crashed, the old-look fallbacks show and the value stays `'classic'`.
- * With the new design off nothing ever publishes, so it is `'classic'` for good.
+ * shell's chunk loads, or after it crashed, and on a page without the shell (sign-in, the debug pages), the value is
+ * `'classic'`.
  *
  * Eager and tiny: no React tree, no kit.
  */
