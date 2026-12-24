@@ -10,7 +10,6 @@ import {
   HttpCode,
   HttpStatus,
   NotFoundException,
-  ForbiddenException,
   Req,
 } from '@nestjs/common';
 import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
@@ -27,7 +26,6 @@ import {
   PushSubscriptionInfoDto,
   TestPushResponseDto,
 } from './dto/push-notifications-response.dto';
-import { InstanceRole } from '@prisma/client';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('push')
@@ -166,52 +164,6 @@ export class PushNotificationsController {
       tag: `test-${Date.now()}`,
       data: {
         type: 'TEST',
-      },
-    });
-
-    return {
-      success: result.sent > 0,
-      sent: result.sent,
-      failed: result.failed,
-      message:
-        result.sent > 0
-          ? `Push notification sent to ${result.sent} device(s)`
-          : 'No active push subscriptions found',
-    };
-  }
-
-  // ============================================================================
-  // DEBUG ENDPOINTS (Admin only)
-  // ============================================================================
-
-  /**
-   * DEBUG: Send a test push notification to the current user
-   * POST /push/debug/send-test
-   * Only available to OWNER users
-   */
-  @Post('debug/send-test')
-  @HttpCode(HttpStatus.OK)
-  @ApiOkResponse({ type: TestPushResponseDto })
-  @CheckedElsewhere('instance owner, checked in the handler; own devices only')
-  async sendTestPush(
-    @Req() req: AuthenticatedRequest,
-  ): Promise<TestPushResponseDto> {
-    if (req.user.role !== InstanceRole.OWNER) {
-      throw new ForbiddenException('Debug endpoints are admin-only');
-    }
-
-    if (!this.pushNotificationsService.isEnabled()) {
-      throw new NotFoundException(
-        'Push notifications are not configured on this instance. Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY in .env',
-      );
-    }
-
-    const result = await this.pushNotificationsService.sendToUser(req.user.id, {
-      title: 'Test Push Notification',
-      body: 'This is a test push notification from the debug panel.',
-      tag: `debug-test-${Date.now()}`,
-      data: {
-        type: 'DEBUG',
       },
     });
 

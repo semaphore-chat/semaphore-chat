@@ -1,6 +1,5 @@
 /**
- * The signed-in shell (shell/AppShell.tsx): registered routes show the shell, the debug pages show without it,
- * and whatever happens (a navigation, a width change, a crash, a slow or failed chunk) the call underneath is
+ * The signed-in shell (shell/AppShell.tsx): registered routes show the shell, and whatever happens (a navigation, a width change, a crash, a slow or failed chunk) the call underneath is
  * never touched.
  *
  * Real: AppShell, VoiceSessionLayer, TrackSubscriptionProvider, AudioRenderer, VoiceProvider, the app's
@@ -10,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React, { Suspense } from 'react';
 import { act, screen, fireEvent } from '@testing-library/react';
-import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import type { Room } from 'livekit-client';
 import { renderWithProviders } from '../test-utils';
 import { VoiceProvider } from '../../contexts/VoiceProvider';
@@ -115,7 +114,7 @@ vi.mock('../../components/LayoutProviders', () => ({
 }));
 import AppShell from '../../shell/AppShell';
 import { renewLoungeRoot } from '../../shell/loungeRootLazy';
-import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, DM_CONVERSATION_PATH, LOUNGE_ROUTES, USER_SETTINGS_PATH, NOT_FOUND_PATH } from '../../shell/loungeRoutes';
+import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, DM_CONVERSATION_PATH, LOUNGE_ROUTES, USER_SETTINGS_PATH, NOT_FOUND_PATH, FRIENDS_PATH } from '../../shell/loungeRoutes';
 import { forgetVoiceChannels, noteVoiceChannels } from '../../shell/voiceChannelMemory';
 
 // --- A viewport whose width can change, with real media-query listeners ------
@@ -242,7 +241,6 @@ const IN_A_CALL = {
 const handles: {
   navigate?: ReturnType<typeof useNavigate>;
   dispatch?: (action: VoiceAction) => void;
-  pathname?: string;
 } = {};
 
 /** App's top-level Suspense fallback: counts how often it is shown (it hides, and cleans up, the whole signed-in tree). */
@@ -254,16 +252,8 @@ function AppSuspended() {
   return <div data-testid="app-suspended" />;
 }
 
-/** A page without the shell (a debug page) that is still a lazy chunk the first time it renders. */
-let slowPage = React.lazy(() => new Promise<{ default: React.FC }>(() => {}));
-function renewSlowPage() {
-  slowPage = React.lazy(
-    () => new Promise<{ default: React.FC }>((resolve) => setTimeout(() => resolve({ default: () => <div data-testid="page" /> }), 30)),
-  );
-}
 function Handles() {
   handles.navigate = useNavigate();
-  handles.pathname = useLocation().pathname;
   handles.dispatch = useVoiceDispatch().dispatch;
   return null;
 }
@@ -271,34 +261,17 @@ function Handles() {
 interface RenderOptions {
   route?: string;
   inCall?: boolean;
-  /** Render AppShell inside real routes (its Outlet then shows the page). */
-  withRoutes?: boolean;
-  /** With routes: the `*` page is a lazy chunk not loaded yet. */
-  slowPageRoute?: boolean;
 }
 
 function renderShell({
   route = '/community/c-1/channel/ch-1',
   inCall = true,
-  withRoutes = false,
-  slowPageRoute = false,
-  entries,
-}: RenderOptions & { entries?: string[] } = {}) {
+}: RenderOptions = {}) {
   const { room, track, micPublication } = createRoom();
   const setRoom = vi.fn();
   const roomContext = inCall
     ? { room: room as unknown as Room, setRoom, getRoom: () => room as unknown as Room }
     : { room: null, setRoom, getRoom: () => null };
-  const shell = withRoutes ? (
-    <Routes>
-      <Route path="/" element={<AppShell />}>
-        <Route index element={slowPageRoute ? React.createElement(slowPage) : <div data-testid="page" />} />
-        <Route path="*" element={slowPageRoute ? React.createElement(slowPage) : <div data-testid="page" />} />
-      </Route>
-    </Routes>
-  ) : (
-    <AppShell />
-  );
   const view = renderWithProviders(
     // Anything reaching these would mean the switch's own boundaries failed.
     <ErrorBoundary fallback={<div data-testid="app-crashed" />}>
@@ -307,13 +280,13 @@ function renderShell({
           <VoiceProvider initialState={inCall ? IN_A_CALL : undefined}>
             <RoomContext.Provider value={roomContext}>
               <Handles />
-              {shell}
+              <AppShell />
             </RoomContext.Provider>
           </VoiceProvider>
         </ThemeProvider>
       </Suspense>
     </ErrorBoundary>,
-    { routerProps: entries ? { initialEntries: entries, initialIndex: entries.length - 1 } : { initialEntries: [route] } },
+    { routerProps: { initialEntries: [route] } },
   );
   return { ...view, room, track, micPublication, setRoom };
 }
@@ -408,13 +381,6 @@ describe('which routes show the shell', () => {
     expect(loungeShell(container)).toHaveAttribute('data-route', COMMUNITY_HOME_PATH);
   });
 
-  it('a debug page shows without the shell, inside the call layer', async () => {
-    createViewport(1440);
-    const { container } = renderShell({ route: '/debug/notifications', inCall: false, withRoutes: true });
-    expect(await screen.findByTestId('page')).toBeInTheDocument();
-    expect(loungeShell(container)).toBeNull();
-  });
-
   it('a fixture shows with a ?design=lounge link on its first render, and is not found without one', async () => {
     createViewport(1440);
     stubScreens(NOT_FOUND_PATH);
@@ -428,16 +394,16 @@ describe('which routes show the shell', () => {
     expect(loungeShell(linked.container)).toHaveAttribute('data-route', '/__lounge');
   });
 
-  it("loads the current route's screen ahead of time (M6), only for a route of the shell", async () => {
+  it("loads the current route's screen ahead of time (M6), and the next one's on a navigation", async () => {
     createViewport(1440);
-    const [load] = stubScreens(COMMUNITY_HOME_PATH);
-    const debug = renderShell({ route: '/debug/notifications', inCall: false, withRoutes: true });
+    const [home, friends] = stubScreens(COMMUNITY_HOME_PATH, FRIENDS_PATH);
+    renderShell({ route: '/friends', inCall: false });
     await flush();
-    expect(load).not.toHaveBeenCalled();
+    expect(friends).toHaveBeenCalled();
+    expect(home).not.toHaveBeenCalled();
     act(() => handles.navigate!('/community/c-1'));
     await flush();
-    expect(load).toHaveBeenCalled();
-    debug.unmount();
+    expect(home).toHaveBeenCalled();
   });
 });
 
@@ -446,7 +412,7 @@ describe('the call across routes and widths', () => {
     stubScreens(COMMUNITY_HOME_PATH, CHANNEL_CHAT_PATH, USER_SETTINGS_PATH, DM_CONVERSATION_PATH);
     openFixtures();
     const viewport = createViewport(1440);
-    const view = renderShell({ withRoutes: true });
+    const view = renderShell();
     await flush();
     const expectSameCall = callProbe(view);
 
@@ -459,11 +425,10 @@ describe('the call across routes and widths', () => {
         '/direct-messages/dm-1',
         '/__lounge/settings/notifications',
         '/__lounge/community/c-1/room/vc-1',
-        '/debug/notifications',
       ]) {
         act(() => handles.navigate!(path));
         await flush();
-        expect(loungeShell(view.container) === null, `${path} at ${width}px`).toBe(path.startsWith('/debug'));
+        expect(loungeShell(view.container), `${path} at ${width}px`).not.toBeNull();
         expectSameCall(`${path} at ${width}px`);
       }
     }
@@ -474,7 +439,7 @@ describe('the call across routes and widths', () => {
   it('a DM call connecting in its conversation never shows the app loading fallback', async () => {
     stubScreens(DM_CONVERSATION_PATH);
     createViewport(1440);
-    const { container } = renderShell({ route: '/direct-messages/dm-1', inCall: false, withRoutes: true });
+    const { container } = renderShell({ route: '/direct-messages/dm-1', inCall: false });
     await flush();
     act(() =>
       handles.dispatch!({
@@ -487,21 +452,6 @@ describe('the call across routes and widths', () => {
     expect(appSuspended.shown).toBe(0);
   });
 
-  it("Back and forward between a debug page that is still a lazy chunk and the shell never show App's fallback", async () => {
-    stubScreens(COMMUNITY_HOME_PATH);
-    createViewport(1440);
-    renewSlowPage();
-    const view = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/debug/notifications', '/community/c-1'] });
-    await flush();
-    const expectSameCall = callProbe(view);
-    act(() => handles.navigate!(-1));
-    expect(await screen.findByTestId('page')).toBeInTheDocument();
-    expectSameCall('back to the debug page');
-    act(() => handles.navigate!(1));
-    await flush();
-    expect(loungeShell(view.container)).not.toBeNull();
-    expectSameCall('forward to the shell');
-  });
 });
 
 const FAILED = 'Semaphore Chat could not load';
@@ -661,29 +611,5 @@ describe('a Retry never reloads the page under a call', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await fail();
     expect(reload).not.toHaveBeenCalled();
-  });
-});
-
-describe('a debug page that will not load', () => {
-  it('keeps the call, offers Reload with its warning, and a way back without one', async () => {
-    createViewport(1440);
-    stubScreens(COMMUNITY_HOME_PATH, NOT_FOUND_PATH);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const reload = stubReload();
-    slowPage = React.lazy(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module')));
-    const view = renderShell({ withRoutes: true, slowPageRoute: true, entries: ['/community/c-1'] });
-    await flush();
-    const expectSameCall = callProbe(view);
-    act(() => handles.navigate!('/debug/notifications'));
-    await flush();
-    expect(screen.queryByTestId('app-crashed')).toBeNull();
-    expectSameCall('the page failed');
-    expect(screen.getByText(WARNING)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
-    expect(reload).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the app' }));
-    await flush();
-    expect(handles.pathname).toBe('/');
-    expectSameCall('back in the app');
   });
 });

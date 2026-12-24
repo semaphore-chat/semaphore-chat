@@ -1,14 +1,14 @@
 /**
- * A call survives leaving the shell: the debug pages show without the app around them (no call bar, no stage), and
- * going there, coming back and resizing must not touch the call. Its behaviour still runs there: deafen, a
- * moderator's mute, push-to-talk and the presence heartbeat. Against real LiveKit:
+ * A call survives leaving its stage: going to another page (the friends page), coming back and resizing must not
+ * touch the call. Its behaviour still runs there: deafen, a moderator's mute, push-to-talk and the presence
+ * heartbeat. Against real LiveKit:
  *
- *   1. to a debug page and back, then across widths: same Room, no new getUserMedia, same <audio> elements,
+ *   1. to another page and back, then across widths: same Room, no new getUserMedia, same <audio> elements,
  *      audio both ways;
- *   2. deafened on the debug page, a newcomer is not heard;
- *   3. muted by a moderator on the debug page, the mic stays off;
- *   4. push-to-talk works on the debug page;
- *   5. 100 s on the debug page: still listed in voice presence (TTL 90 s) (@slow).
+ *   2. deafened on another page, a newcomer is not heard;
+ *   3. muted by a moderator on another page, the mic stays off;
+ *   4. push-to-talk works on another page;
+ *   5. 100 s on another page: still listed in voice presence (TTL 90 s) (@slow).
  *
  * A shell that will not load during a call is AppShell.test.tsx's (the chunk is already here once a call runs).
  *
@@ -39,26 +39,28 @@ const HEIGHT = 900;
 const POLL = { timeout: 15_000 };
 
 const shell = (page: Page) => page.locator('[data-shell="lounge"]');
+/** The controls of your own room's stage: absent on any other page, where the call bar stands in. */
+const stageControls = (page: Page) => page.getByTestId('lounge-room-controls');
 const micOn = (p: Participant) =>
   p.page.evaluate(
     () => (window.__lkRoom?.localParticipant as unknown as { isMicrophoneEnabled?: boolean } | undefined)?.isMicrophoneEnabled ?? null,
   );
 
-/** A page without the shell, by an in-app navigation (the call stays on this document). */
-async function toBarePage(page: Page): Promise<void> {
-  await goTo(page, '/debug/notifications');
-  await expect(shell(page)).toHaveCount(0);
+/** A page that is not the call's, by an in-app navigation (the call stays on this document). */
+async function offStage(page: Page): Promise<void> {
+  await goTo(page, '/friends');
+  await expect(stageControls(page)).toHaveCount(0);
 }
 
 /** Back to the call's stage (`hash` is where the join left the page). */
 async function toStage(page: Page, hash: string): Promise<void> {
   await goTo(page, hash);
-  await expect(callControls(page)).toBeVisible();
+  await expect(stageControls(page)).toBeVisible();
 }
 
 const hashOf = (page: Page) => new URL(page.url()).hash.slice(1);
 
-test.describe('The call outside the shell', () => {
+test.describe('The call away from its stage', () => {
   let a: Participant;
   let b: Participant;
   let c: Participant;
@@ -74,7 +76,7 @@ test.describe('The call outside the shell', () => {
     a = b = c = undefined as unknown as Participant;
   });
 
-  test('to a debug page, back and across widths: the same Room, mic and audio', async () => {
+  test('to another page, back and across widths: the same Room, mic and audio', async () => {
     test.setTimeout(240_000);
     await a.page.addInitScript(countGetUserMedia);
     await joinVoiceChannel(a, CH);
@@ -85,8 +87,8 @@ test.describe('The call outside the shell', () => {
     const before = await tagCall(a, b);
     expect(before.gum).toBeGreaterThan(0);
 
-    await toBarePage(a.page);
-    await expectCallUntouched(a, before, 'on the debug page');
+    await offStage(a.page);
+    await expectCallUntouched(a, before, 'on another page');
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
 
@@ -102,24 +104,24 @@ test.describe('The call outside the shell', () => {
     }
   });
 
-  test('on the debug page, deafen silences a newcomer and a moderator mute holds', async () => {
+  test('off the stage, deafen silences a newcomer and a moderator mute holds', async () => {
     test.setTimeout(240_000);
     await joinVoiceChannel(a, CH);
     await joinVoiceChannel(b, CH);
     await waitForAudioFlow(b, a);
     const stage = hashOf(a.page);
 
-    // A deafens on the stage, leaves for the debug page, then C joins.
+    // A deafens on the stage, leaves the stage, then C joins.
     const deafen = callControls(a.page).getByRole('button', { name: 'Deafen', exact: true });
     await deafen.click();
     await expect(deafen).toHaveAttribute('aria-pressed', 'true', POLL);
-    await toBarePage(a.page);
+    await offStage(a.page);
 
     c = await launchParticipant(ADMIN_USER, 'sample-c.wav');
     await joinVoiceChannel(c, CH);
     await expect.poll(() => a.page.evaluate(() => window.__lkRoom?.remoteParticipants.size ?? 0), POLL).toBe(2);
     // Deafen plays everyone at volume 0 (the media still arrives): C's track, which
-    // arrived while no call controls were mounted, must be silenced too.
+    // arrived while the stage was not on screen, must be silenced too.
     const playedVolumeOfC = () =>
       a.page.evaluate((identity) => {
         type Publication = { source: string; track?: unknown };
@@ -142,19 +144,19 @@ test.describe('The call outside the shell', () => {
     await expect.poll(() => micOn(a), POLL).toBe(true);
     await waitForAudioFlow(b, a);
 
-    // On the debug page, the moderator (C, an instance owner) mutes A.
-    await toBarePage(a.page);
+    // On another page, the moderator (C, an instance owner) mutes A.
+    await offStage(a.page);
     await moderatorMute(c, a.identity, true, a.channelId);
     await expect.poll(() => micOn(a), { ...POLL, message: "the moderator's mute turns A's mic off" }).toBe(false);
     await expectNoAudioGrowth(b, a);
-    // A cannot undo it there: the server mute is enforced with no controls mounted.
+    // A cannot undo it there: the server mute is enforced off the stage.
     await setMicEnabled(a, true).catch(() => {});
     await expectNoAudioGrowth(b, a);
 
     await moderatorMute(c, a.identity, false, a.channelId);
   });
 
-  test('push-to-talk works on the debug page', async () => {
+  test('push-to-talk works off the stage', async () => {
     test.setTimeout(180_000);
     await a.page.evaluate(() =>
       localStorage.setItem(
@@ -166,7 +168,7 @@ test.describe('The call outside the shell', () => {
     await joinVoiceChannel(b, CH);
     await expect.poll(() => micOn(a), { ...POLL, message: 'PTT starts with the mic off' }).toBe(false);
 
-    await toBarePage(a.page);
+    await offStage(a.page);
     await a.page.keyboard.down('Backquote');
     await expect.poll(() => micOn(a), { ...POLL, message: 'holding the key transmits' }).toBe(true);
     await waitForAudioFlow(b, a);
@@ -174,7 +176,7 @@ test.describe('The call outside the shell', () => {
     await expect.poll(() => micOn(a), { ...POLL, message: 'letting go stops' }).toBe(false);
   });
 
-  test('100 s on the debug page keeps A in voice presence @slow', async () => {
+  test('100 s off the stage keeps A in voice presence @slow', async () => {
     test.slow();
     await joinVoiceChannel(a, CH);
     await joinVoiceChannel(b, CH);
@@ -189,9 +191,9 @@ test.describe('The call outside the shell', () => {
     };
     await expect.poll(presenceListsA, POLL).toBe(true);
 
-    await toBarePage(a.page);
+    await offStage(a.page);
     // The duration is what is under test: longer than the presence TTL (90 s), so
-    // only the heartbeat (VoiceSessionEffects, no controls mounted) can keep A listed.
+    // only the heartbeat (VoiceSessionEffects, no stage mounted) can keep A listed.
     await a.page.waitForTimeout(100_000);
     expect(await presenceListsA()).toBe(true);
     expect(await a.page.evaluate(() => window.__lkRoom?.state)).toBe('connected');

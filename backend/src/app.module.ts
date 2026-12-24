@@ -52,7 +52,6 @@ import { CustomEmojiModule } from './custom-emoji/custom-emoji.module';
 import { SoundboardModule } from './soundboard/soundboard.module';
 import { GifsModule } from './gifs/gifs.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
-import { DebugModule } from './debug/debug.module';
 import { MetricsModule } from './metrics/metrics.module';
 import { HttpThrottlerGuard } from './throttler/http-throttler.guard';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
@@ -137,7 +136,6 @@ import { JobsModule } from './jobs/jobs.module';
     SoundboardModule,
     GifsModule,
     WebhooksModule,
-    ...(process.env.ADMIN_DEBUG_PANEL === 'true' ? [DebugModule] : []),
     // Prometheus metrics (/api/metrics) — opt-in only; when disabled the
     // module isn't imported, so the endpoint does not exist.
     ...(process.env.METRICS_ENABLED === 'true' ? [MetricsModule] : []),

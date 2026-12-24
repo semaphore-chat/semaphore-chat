@@ -74,9 +74,6 @@ describe('chooseShell', () => {
   const paths = concretePaths(appRoutes());
   const routeOf = (pathname: string, fixtures = false) => chooseShell({ pathname, fixtures })?.route.path ?? null;
 
-  /** The pages shown without the shell: developers' and admins' debug pages. */
-  const DEBUG = /^\/(debug\/|admin\/debug$)/;
-
   /** The pages outside the app shell: routes.tsx gives them an `AuthRoute`, so `chooseShell` never sees them. */
   function authPaths(routes: RouteObject[] = appRoutes()): string[] {
     return routes.flatMap((route) => {
@@ -92,12 +89,11 @@ describe('chooseShell', () => {
     expect(paths.length).toBeGreaterThan(30);
   });
 
-  it('only a debug page shows without the shell (every route of routes.tsx)', () => {
+  it('no route of routes.tsx but the catch-all falls through to not-found', () => {
     const auth = authPaths().map((path) => path.replace(/:(\w+)/g, 'x-$1'));
     expect(auth).toContain('/login');
-    const bare = paths.filter((pathname) => !auth.includes(pathname) && routeOf(pathname) === null);
-    expect(bare.sort()).toEqual(['/admin/debug', '/debug/notifications', '/debug/pwa']);
-    for (const pathname of bare) expect(pathname).toMatch(DEBUG);
+    const unclaimed = paths.filter((pathname) => !auth.includes(pathname) && routeOf(pathname) === NOT_FOUND_PATH);
+    expect(unclaimed).toEqual([]);
   });
 
   it('every other signed-in route of routes.tsx has a screen of its own pattern', () => {
@@ -110,7 +106,7 @@ describe('chooseShell', () => {
     const auth = authPaths().map((path) => path.replace(/:(\w+)/g, 'x-$1'));
     const samples = [...paths, '/community/create', '/community/x/edit', '/community/x/settings/invites', '/community/x/channel/y'];
     let claimed = 0;
-    for (const pathname of samples.filter((path) => !auth.includes(path) && !DEBUG.test(path))) {
+    for (const pathname of samples.filter((path) => !auth.includes(path))) {
       const route = routeOf(pathname);
       if (route === NOT_FOUND_PATH) continue;
       claimed += 1;
@@ -135,6 +131,10 @@ describe('chooseShell', () => {
     ['/settings/voice', USER_SETTINGS_SECTION_PATH],
     ['/no/such/page', NOT_FOUND_PATH],
     ['/debug/design', NOT_FOUND_PATH],
+    // Old bookmarks of the removed debug pages.
+    ['/debug/pwa', NOT_FOUND_PATH],
+    ['/debug/notifications', NOT_FOUND_PATH],
+    ['/admin/debug', NOT_FOUND_PATH],
   ])('%s shows the screen of %s', (pathname, path) => {
     expect(routeOf(pathname)).toBe(path);
   });

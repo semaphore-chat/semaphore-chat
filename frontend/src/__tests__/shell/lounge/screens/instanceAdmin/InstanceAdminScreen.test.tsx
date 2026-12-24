@@ -43,23 +43,6 @@ describe('InstanceAdminScreen', () => {
     expect(screen.queryByRole('button', { name: 'Roles' })).toBeNull();
   });
 
-  it('links an admin to the Debug page, and nobody else', async () => {
-    access.mockReturnValue({ ...instanceAdminAccess(new Set(['READ_INSTANCE_INVITE'])), ready: true });
-    const { user, unmount } = render(
-      <>
-        <instanceAdminScreen.Nav params={{}} />
-        <LocationProbe />
-      </>,
-    );
-    await user.click(screen.getByRole('button', { name: 'Debug' }));
-    expect(screen.getByTestId('location')).toHaveTextContent('/admin/debug');
-    unmount();
-
-    access.mockReturnValue({ ...instanceAdminAccess(new Set()), ready: true });
-    render(<instanceAdminScreen.Nav params={{}} />);
-    expect(screen.queryByRole('button', { name: 'Debug' })).toBeNull();
-  });
-
   it('shows the dashboard only with its permission, and says so without it', () => {
     access.mockReturnValue({ ...instanceAdminAccess(new Set(['READ_INSTANCE_INVITE'])), ready: true });
     render(<instanceAdminScreen.Content params={{}} />);
