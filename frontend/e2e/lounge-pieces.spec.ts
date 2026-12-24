@@ -10,14 +10,10 @@
  *
  * Run: scripts/run-e2e.sh lounge-pieces
  */
-import type { APIRequestContext, BrowserContext, Locator, Page, Request, Response, TestInfo } from '@playwright/test';
+import type { APIRequestContext, BrowserContext, Locator, Page, Response, TestInfo } from '@playwright/test';
 import { test, expect, TEST_USER, API_BASE, openSession, shot, sendSpans, sendTestMessage, createTestCommunity, generateTestName, deleteWorlds } from './fixtures';
-import { loginViaApi } from './fixtures/auth.fixture';
 import {
   LOUNGE_WHERES,
-  NEW_SHELL_REQUEST,
-  fixturePath,
-  goTo,
   loungePath,
   loungeUrl,
   loungeWorld,
@@ -89,43 +85,11 @@ async function aroundCount(page: Page): Promise<number> {
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
 test.describe('The Lounge pieces on the community fixture', () => {
-  test("with the new design off the fixture is the old shell's Page not found, and nothing of the new shell loads", async ({
-    browser,
-    request,
-  }, testInfo) => {
-    const world = await loungeWorld(request);
-    const { context, page } = await openSession(browser, world.member, WIDE, 'off');
-    try {
-      const urls: string[] = [];
-      page.on('request', (req: Request) => urls.push(req.url()));
-      await page.goto('/#/');
-      await page.reload();
-      await expect(page.getByTestId('shortcut-announcer')).toBeAttached(EVENTUAL);
-
-      await page.goto(`/#${fixturePath(world.c1.id)}`);
-      await expect(page.getByText('Page not found')).toBeVisible(EVENTUAL);
-      await expect(page.getByTestId('shortcut-announcer')).toBeAttached();
-      await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0);
-      await shot(page, testInfo, 'p1-fixture-is-not-found-with-the-design-off');
-
-      expect(urls.length).toBeGreaterThan(0);
-      expect(urls.filter((url) => NEW_SHELL_REQUEST.test(url))).toEqual([]);
-    } finally {
-      await context.close();
-    }
-  });
-
   test('the dock and the All sheet list your real communities, the current one marked', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
-    // The positive control of P1: opening the fixture with the design on does load what NEW_SHELL_REQUEST matches
-    // (a renamed chunk or module path would otherwise let P1 pass without testing anything).
-    const urls: string[] = [];
-    const wide = await sessionOnFixture(browser, world.member, WIDE, world.c1.id, world.c1.name, {
-      onPage: (page) => page.on('request', (req: Request) => urls.push(req.url())),
-    });
+    const wide = await sessionOnFixture(browser, world.member, WIDE, world.c1.id, world.c1.name);
     try {
       const { page } = wide;
-      expect(urls.filter((url) => NEW_SHELL_REQUEST.test(url)).length, 'the fixture loads the new shell').toBeGreaterThan(0);
       const bar = dock(page);
       await expect(communityLink(bar, world.c1.name)).toBeVisible(EVENTUAL);
       await expect(communityLink(bar, world.c2.name)).toBeVisible();
@@ -462,19 +426,6 @@ test.describe('The Lounge pieces on the community fixture', () => {
     expect(refreshes.filter((status) => status < 400), 'no silent refresh succeeded after the reload').toEqual([]);
     await expect(page).toHaveURL(/#\/login/);
     await expect(page.getByLabel(/^Username/)).toBeVisible();
-
-    // Signing in again (same context) and opening the fixture path: the preview was forgotten. (The account's new
-    // design is turned off first, so only a preview could still show the fixture.)
-    const again = await loginViaApi(context.request, user);
-    const off = await context.request.patch(`${API_BASE}/appearance-settings`, {
-      headers: { Authorization: `Bearer ${again.accessToken}` },
-      data: { newDesign: false },
-    });
-    expect(off.ok(), `PATCH appearance-settings: ${off.status()}`).toBe(true);
-    await page.goto('/');
-    await goTo(page, fixturePath(world.c1.id));
-    await expect(page.getByText('Page not found')).toBeVisible(EVENTUAL);
-    await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0);
   }
 
   test('signing out from the user card ends the session', async ({ browser, request, playwright }, testInfo) => {
@@ -563,7 +514,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
 
       await context.setOffline(true);
       await expect(banner).toBeVisible(EVENTUAL);
-      // The old shell's chip is not drawn while the new shell is shown.
+      // No second offline chip beside the banner.
       await expect(page.locator('.MuiChip-root')).toHaveCount(0);
       await shot(page, testInfo, 'p10-offline');
 
@@ -577,9 +528,8 @@ test.describe('The Lounge pieces on the community fixture', () => {
 
   // ---- The real community home (PR 9b) -----------------------------------------------------------------------
 
-  // Since C3 the real home is the new shell's at 820 px too: its centre opens a text channel beside the list. With the
-  // design off it is still the old shell's touch layout.
-  test('at 820 px the real path is the new shell with the new design on (a channel beside the list), the old one without', async ({
+  // Since C3 the real home is the new shell's at 820 px too: its centre opens a text channel beside the list.
+  test('at 820 px the real path opens a text channel beside the list', async ({
     browser,
     request,
   }, testInfo) => {
@@ -593,12 +543,6 @@ test.describe('The Lounge pieces on the community fixture', () => {
       await expect(communityLink(leftIsland(page), 'lobby')).toBeVisible(EVENTUAL);
       await expect(page.getByRole('button', { name: 'Switch community' })).toHaveCount(0);
       await shot(page, testInfo, 'r1-real-path-820-lounge');
-
-      // The preview off for this tab: the old shell's touch layout, its community header and categorised channel list.
-      await page.goto(`/#/community/${world.c1.id}?design=classic`);
-      await expect(page.getByRole('button', { name: 'Switch community' })).toBeVisible(EVENTUAL);
-      await expect(page.getByRole('button', { name: 'lobby', exact: true })).toBeVisible(EVENTUAL);
-      await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0);
     } finally {
       await context.close();
     }
@@ -639,28 +583,6 @@ test.describe('The Lounge pieces on the community fixture', () => {
       await page.keyboard.press('Escape');
       await expect(sheet).toHaveCount(0);
       await expect(button).toBeFocused();
-    } finally {
-      await context.close();
-    }
-  });
-
-  test('the classic Home tab returns to the community last opened in the Lounge (390 px)', async ({ browser, request }, testInfo) => {
-    const world = await loungeWorld(request);
-    const { context, page } = await sessionOnFixture(browser, world.member, PHONE, world.c1.id, world.c1.name, { where: 'real' });
-    try {
-      // A cold deep link landed on the Lounge home; the dock moves to C2 inside it.
-      await communityLink(dock(page), world.c2.name).click();
-      await expect(page).toHaveURL(loungeUrl('real', world.c2.id), EVENTUAL);
-      await expect(header(page, world.c2.name)).toBeVisible(EVENTUAL);
-
-      // Only a debug page is still the old shell's, with its bottom nav.
-      await goTo(page, '/debug/notifications');
-      await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0, EVENTUAL);
-      await page.getByRole('button', { name: 'Home', exact: true }).click();
-      await expect(page).toHaveURL(loungeUrl('real', world.c2.id), EVENTUAL);
-      await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
-      await expect(header(page, world.c2.name)).toBeVisible(EVENTUAL);
-      await shot(page, testInfo, 'r4-home-tab-back-to-c2');
     } finally {
       await context.close();
     }

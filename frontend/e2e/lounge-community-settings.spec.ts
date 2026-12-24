@@ -163,7 +163,7 @@ test.describe('The Lounge community settings', () => {
     }
   });
 
-  test('Invites: the owner creates one with a use limit and deletes it', async ({ browser, request }, testInfo) => {
+  test('Invites: the owner creates one with a use limit and deletes it @smoke', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
     const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/invites`);
     try {

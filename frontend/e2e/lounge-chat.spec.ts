@@ -1,9 +1,9 @@
 /**
  * The Lounge chat (PR 10c-1 read side, PR 10c-2a write side) on real data at phone width, on the real channel route
- * `/community/:communityId/channel/:channelId` (PR 10c-2b, the new design on) and, where cheap, on the hidden chat
- * fixture `/__lounge/community/:communityId/channel/:channelId` too (`LOUNGE_WHERES`). The real route stays the old
- * shell's with the new design off, and its search does with it; a voice channel is the Lounge stage at every width
- * (V1d, checked here at 820 and on a phone, cold links included). Tablet and desktop widths: `lounge-wide.spec.ts`.
+ * `/community/:communityId/channel/:channelId` (PR 10c-2b) and, where cheap, on the hidden chat fixture
+ * `/__lounge/community/:communityId/channel/:channelId` too (`LOUNGE_WHERES`). A voice channel is the Lounge stage at
+ * every width (V1d, checked here at 820 and on a phone, cold links included). Tablet and desktop widths:
+ * `lounge-wide.spec.ts`.
  *
  * Each test builds its own world (`loungeWorld`): C1 with `lobby` (public) and `staff` (private, the owner's),
  * owned by the seeded `testuser`, and a fresh plain member N in no private channel.
@@ -12,7 +12,7 @@
  */
 import type { Page } from '@playwright/test';
 import { test, expect, TEST_USER, API_BASE, openSession, shot, sendTestMessage, deleteWorlds } from './fixtures';
-import { chatFixturePath, chatPath, goTo, LOUNGE_WHERES, loungePath, loungeWorld, openFixture, type LoungeWhere } from './fixtures/lounge';
+import { chatPath, LOUNGE_WHERES, loungePath, loungeWorld, openFixture, type LoungeWhere } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -161,6 +161,30 @@ test.describe('The Lounge chat (390 px)', () => {
     }
   });
 
+  test('an empty or blank message is not sent @smoke', async ({ browser, request }) => {
+    const world = await loungeWorld(request);
+    // A desktop window: Enter sends there (on a phone it is a new line).
+    const { context, page } = await openSession(browser, world.member);
+    try {
+      await openChat(page, world.c1.id, world.c1.lobbyId, '', 'real');
+      const field = page.getByRole('textbox', { name: 'Message #lobby' });
+      await field.press('Enter');
+      await field.fill('   ');
+      await field.press('Enter');
+      // A real message after them: once it is in the list, it is the only one there and on the server.
+      await field.fill('the only message');
+      await field.press('Enter');
+      await expect(row(page, 'the only message')).toBeVisible(EVENTUAL);
+      await expect(messages(page).getByRole('article')).toHaveCount(1);
+      const res = await request.get(`${API_BASE}/messages/channel/${world.c1.lobbyId}`, {
+        headers: { Authorization: `Bearer ${world.member.token}` },
+      });
+      expect(((await res.json()) as { messages: unknown[] }).messages).toHaveLength(1);
+    } finally {
+      await context.close();
+    }
+  });
+
   test('the write side: send (a second user sees it), reply, react, edit, delete, attach and mention @smoke', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
     await sendTestMessage(request, world.c1.lobbyId, 'who is around tonight?', world.owner.token);
@@ -245,89 +269,6 @@ test.describe('The Lounge chat (390 px)', () => {
     }
   });
 
-  for (const where of LOUNGE_WHERES) {
-  test(`a reader in the old shell sees the Lounge user’s message, edit, reaction and delete (${where})`, async ({ browser, request }) => {
-    const world = await loungeWorld(request);
-    const n = await openSession(browser, world.member, PHONE);
-    // The owner reads the same channel in the old shell (the real route).
-    const classic = await openSession(browser, TEST_USER, { width: 1280, height: 800 }, 'classic');
-    try {
-      if (where === 'real') {
-        // From the community home, as a user gets there.
-        await openFixture(n.page, world.c1.id, { communityName: world.c1.name, where });
-        await n.page.getByRole('navigation', { name: 'Community', exact: true }).getByRole('link', { name: /^lobby/ }).click();
-        await expect(chatHeading(n.page, 'lobby')).toBeVisible(EVENTUAL);
-      } else {
-        await openChat(n.page, world.c1.id, world.c1.lobbyId);
-      }
-      await classic.page.goto(`/#/community/${world.c1.id}/channel/${world.c1.lobbyId}`);
-      await expect(classic.page.getByRole('textbox', { name: /^Message #lobby/ }).or(classic.page.getByPlaceholder(/lobby/))).toBeVisible(EVENTUAL);
-      await expect(classic.page.locator('[data-shell="lounge"]')).toHaveCount(0);
-      const body = (text: string) => classic.page.getByTestId('message-body').filter({ hasText: text });
-
-      const page = n.page;
-      await page.getByRole('textbox', { name: 'Message #lobby' }).fill('hello from the new shell');
-      await page.getByRole('button', { name: 'Send message' }).click();
-      await expect(body('hello from the new shell')).toBeVisible(EVENTUAL);
-
-      const actionsOf = async (text: string) => {
-        await row(page, text).first().focus();
-        await page.keyboard.press('Enter');
-        const sheet = page.getByRole('dialog');
-        await expect(sheet).toBeVisible(EVENTUAL);
-        return sheet;
-      };
-      await (await actionsOf('hello from the new shell')).getByRole('button', { name: 'React with party' }).click();
-      await expect(classic.page.getByText('🎉 1')).toBeVisible(EVENTUAL);
-
-      await (await actionsOf('hello from the new shell')).getByRole('button', { name: 'Edit message' }).click();
-      const editor = page.getByRole('textbox', { name: 'Edit message' });
-      await editor.fill('hello, edited in the new shell');
-      await editor.press('Enter');
-      await expect(body('hello, edited in the new shell')).toBeVisible(EVENTUAL);
-
-      await (await actionsOf('hello, edited in the new shell')).getByRole('button', { name: 'Delete message' }).click();
-      const confirm = page.getByRole('dialog', { name: 'Delete this message?' }).or(page.getByRole('alertdialog', { name: 'Delete this message?' }));
-      await confirm.getByRole('button', { name: 'Delete message' }).click();
-      await expect(body('hello, edited in the new shell')).toHaveCount(0, EVENTUAL);
-      await expect(row(page, 'hello, edited in the new shell')).toHaveCount(0, EVENTUAL);
-
-      // Back to the community home, still the new shell.
-      await page.getByRole('button', { name: 'Back to the community' }).click();
-      await expect(page).toHaveURL(hashUrl(loungePath(where, world.c1.id)), EVENTUAL);
-      await expect(page.locator('[data-shell="lounge"]')).toBeAttached();
-    } finally {
-      await n.context.close();
-      await classic.context.close();
-    }
-  });
-  }
-
-  test('the real channel route is the old shell’s with the new design off; the account setting turns it on', async ({ browser, request }) => {
-    const world = await loungeWorld(request);
-    const { context, page } = await openSession(browser, world.member, PHONE, 'off');
-    const real = chatPath('real', world.c1.id, world.c1.lobbyId);
-    try {
-      await page.goto(`/#${real}`);
-      await expect(page.getByRole('textbox', { name: /^Message #lobby/ })).toBeVisible(EVENTUAL);
-      await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0);
-      await expect(chatHeading(page, 'lobby')).toHaveCount(0);
-
-      // The account's switch, no preview: a reload on the chat's URL is the new shell's chat.
-      const res = await request.patch(`${API_BASE}/appearance-settings`, {
-        headers: { Authorization: `Bearer ${world.member.token}` },
-        data: { newDesign: true },
-      });
-      expect(res.ok()).toBe(true);
-      await page.reload();
-      await expect(chatHeading(page, 'lobby')).toBeVisible(EVENTUAL);
-      await expect(page.locator('[data-shell="lounge"]')).toBeAttached();
-      await expect(page).toHaveURL(hashUrl(real));
-    } finally {
-      await context.close();
-    }
-  });
-
   // Since C3 the real route is the new shell's at 820 px too (lounge-wide.spec.ts covers it there); since V1d a voice
   // channel is the Lounge stage there too, and on a phone; since C4 its search is the Lounge's channel search too.
   test('at 820 px the real route is the Lounge chat; a voice channel is the Lounge stage, cold links included; its search is the Lounge search', async ({ browser, request }) => {
@@ -378,9 +319,7 @@ test.describe('The Lounge chat (390 px)', () => {
     }
   });
 
-  // Since C3 the chat is the new shell's on both sides of the phone boundary, so a resize no longer swaps shells (the
-  // old shell's 820 px chat is gone with the new design on). The URL and the draft are kept; wider resizes:
-  // lounge-wide.spec.ts.
+  // A resize across the phone boundary keeps the URL and the draft; wider resizes: lounge-wide.spec.ts.
   test('resizing across the phone boundary in the chat keeps the new shell, the URL and the draft', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     for (let i = 1; i <= 40; i += 1) await sendTestMessage(request, world.c1.lobbyId, `numbered message ${i}`, world.owner.token);
@@ -460,34 +399,6 @@ test.describe('The Lounge chat (390 px)', () => {
     }
   });
 
-  test('a cold link to a chat in another community makes it the last opened: the classic Home tab returns there', async ({ browser, request }) => {
-    const world = await loungeWorld(request);
-    const { context, page } = await openSession(browser, world.member, PHONE);
-    try {
-      await openChat(page, world.c2.id, world.c2.lobbyId, '', 'real');
-      await expect(chatHeading(page, 'lobby')).toBeVisible(EVENTUAL);
-      // Only a debug page is still the old shell's, with its bottom nav.
-      await goTo(page, '/debug/notifications');
-      await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0, EVENTUAL);
-      await page.getByRole('button', { name: 'Home', exact: true }).click();
-      await expect(page).toHaveURL(hashUrl(loungePath('real', world.c2.id)), EVENTUAL);
-      await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
-    } finally {
-      await context.close();
-    }
-  });
-
-  test("with the new design off the chat fixture is the old shell's Page not found", async ({ browser, request }) => {
-    const world = await loungeWorld(request);
-    const { context, page } = await openSession(browser, world.member, PHONE, 'off');
-    try {
-      await page.goto(`/#${chatFixturePath(world.c1.id, world.c1.lobbyId)}`);
-      await expect(page.getByText('Page not found')).toBeVisible(EVENTUAL);
-      await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0);
-    } finally {
-      await context.close();
-    }
-  });
 });
 
 test.describe('The Lounge chat: rich rows (390 px, real route)', () => {
@@ -558,11 +469,11 @@ test.describe('The Lounge chat: rich rows (390 px, real route)', () => {
 test.describe('The Lounge chat: threads and pinned messages (390 px, real route)', () => {
   const threadHeading = (page: Page) => page.getByRole('heading', { name: 'Thread', level: 1 });
 
-  test('a classic user’s thread: the Lounge reader opens it, replies, the classic user sees it; reload and Back', async ({ browser, request }) => {
+  test('another user’s thread: the reader opens it, replies, the other user sees it; reload and Back', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const parent = await sendTestMessage(request, world.c1.lobbyId, 'shall we start a thread?', world.owner.token);
     const started = await request.post(`${API_BASE}/threads/${parent.id}/replies`, {
-      data: { spans: [{ type: 'PLAINTEXT', text: 'first reply from classic' }], attachments: [] },
+      data: { spans: [{ type: 'PLAINTEXT', text: 'first reply from the owner' }], attachments: [] },
       headers: { Authorization: `Bearer ${world.owner.token}` },
     });
     expect(started.ok()).toBe(true);
@@ -577,7 +488,7 @@ test.describe('The Lounge chat: threads and pinned messages (390 px, real route)
       await replies.click();
       await expect(threadHeading(page)).toBeFocused(EVENTUAL);
       await expect(page).toHaveURL(new RegExp(`#${escapeRe(real)}\\?.*thread=${parent.id}`));
-      await expect(page.getByText('first reply from classic')).toBeVisible(EVENTUAL);
+      await expect(page.getByText('first reply from the owner')).toBeVisible(EVENTUAL);
 
       // A reply from the Lounge; it shows in the thread once the server has it.
       const field = page.getByRole('textbox', { name: 'Reply in thread' });
@@ -586,14 +497,14 @@ test.describe('The Lounge chat: threads and pinned messages (390 px, real route)
       await expect(page.getByRole('list', { name: 'Messages' }).getByText('a reply from the lounge')).toBeVisible(EVENTUAL);
       await expect(field).toHaveValue('');
 
-      // The classic user (1280 px, old shell) sees it in their thread panel.
-      const classic = await openSession(browser, { username: TEST_USER.username, password: TEST_USER.password }, { width: 1280, height: 800 }, 'classic');
+      // The owner, in a wide window, sees it in the thread island.
+      const owner = await openSession(browser, TEST_USER);
       try {
-        await classic.page.goto(`/#${real}`);
-        await classic.page.getByRole('button', { name: /2 replies/ }).click({ timeout: 20_000 });
-        await expect(classic.page.getByTestId('thread-panel').getByText('a reply from the lounge')).toBeVisible(EVENTUAL);
+        await owner.page.goto(`/#${real}`);
+        await row(owner.page, 'shall we start a thread?').getByRole('button', { name: '2 replies, open the thread' }).click(EVENTUAL);
+        await expect(owner.page.getByRole('complementary', { name: 'Thread', exact: true }).getByText('a reply from the lounge')).toBeVisible(EVENTUAL);
       } finally {
-        await classic.context.close();
+        await owner.context.close();
       }
 
       // A reload on ?thread= opens it again (the entry keeps its state, so Back still steps back one entry) and Back
