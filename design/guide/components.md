@@ -1686,7 +1686,7 @@ To edit a message in place, the `body` is a Composer with `inline` and
 |`failedReason`|text|none|Why it failed, shown in place of "Not sent".|
 |`retrying`|true, false|false|A retry is on its way: Retry is busy and ignores presses.|
 |`edited`, `pinned`|true, false|false|"(edited)" and the pin mark after the time.|
-|`tag`|text|none|A small neutral pill after the name ("APP"), so a post by an integration is not taken for a person's. Native only for now.|
+|`tag`|text|none|A small neutral pill after the name ("APP"), so a post by an integration is not taken for a person's. It is part of the row's name. A follow-on row draws no header, so no pill.|
 |`quote`, `body`, `attachments`, `reactions`, `footer`|kit pieces|none|The slots, in that order. Reactions wrap. `body` is a MessageText, or an inline Composer to edit.|
 |`actions`|IconButtons|none|The hover and focus toolbar (compact and wide; never on a device that cannot hover).|
 |`onOpenActions`|function of `{ via, x, y }` (`touch`, `pointer`) or `{ via }` (`keyboard`)|none|Long press, right-click or the context-menu key, and where.|
@@ -2387,8 +2387,9 @@ move inside it (and wrap at its ends, skipping an item that is disabled), and
 Enter chooses and closes. The menu opens with focus on the first item that is
 not disabled, which is the row's first item when the row comes first. A row
 never wraps: when it is wider than the menu would be, the menu grows. A row with
-no items draws nothing and is not a stop. Native only for now; the web gets the
-same entry in a follow-up.
+no items draws nothing and is not a stop. On a touch screen the web's squares
+are `layout.touchTarget`. The message menu (a pointer's; a phone's Sheet has
+its own) puts the quick reactions in a row on top.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -2405,7 +2406,9 @@ An item has an `id`, a `label` and an `onSelect` function, and optionally an
 to true.
 
 Stories: `kit-menu--open`, `kit-menu--placements`, `kit-menu--open-light`,
-`kit-menu--open-tinted`. Native, for the row: `kit-menu-reaction-row`,
+`kit-menu--open-tinted`, `kit-menu--reaction-row`, `kit-menu--reaction-row-light`,
+`kit-menu--reaction-row-unavailable`, `kit-menu--reaction-row-empty`. Native, for
+the row: `kit-menu-reaction-row`,
 `kit-menu-reaction-row-light`, `kit-menu-reaction-row-narrow`,
 `kit-menu-reaction-row-unavailable`, `kit-menu-reaction-row-empty`,
 `kit-menu-reaction-row-selected-focused`,

@@ -65,15 +65,15 @@ function RoleRowMenu({ role, items }: { role: RoleDto; items: MenuEntry[] }): JS
         label={label}
         placement="bottom-end"
         items={items.map((item) =>
-          'divider' in item
-            ? item
-            : {
+          'onSelect' in item
+            ? {
                 ...item,
                 onSelect: () => {
                   setOpen(false);
                   item.onSelect();
                 },
-              },
+              }
+            : item,
         )}
       />
     </>

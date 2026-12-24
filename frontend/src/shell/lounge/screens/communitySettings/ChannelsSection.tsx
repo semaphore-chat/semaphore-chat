@@ -68,15 +68,15 @@ function RowMenu({ channel, items }: { channel: Channel; items: MenuEntry[] }): 
         label={label}
         placement="bottom-end"
         items={items.map((item) =>
-          'divider' in item
-            ? item
-            : {
+          'onSelect' in item
+            ? {
                 ...item,
                 onSelect: () => {
                   setOpen(false);
                   item.onSelect();
                 },
-              },
+              }
+            : item,
         )}
       />
     </>

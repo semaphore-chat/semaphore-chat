@@ -155,7 +155,11 @@ describe('replaying recorded server payloads', () => {
         // A picture names its file in its label or alt text, not in visible words.
         expect(document.body.innerHTML).toContain(file.filename);
       }
-      if (message.webhook) expect(document.body.textContent).toContain(message.webhook.name);
+      if (message.webhook) {
+        expect(document.body.textContent).toContain(message.webhook.name);
+        // A webhook's post is tagged, so it is not taken for a person's.
+        expect(document.body.textContent).toContain('APP');
+      }
       unmount();
     }
     expect(screen.queryByText('undefined')).toBeNull();

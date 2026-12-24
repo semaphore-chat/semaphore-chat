@@ -311,15 +311,15 @@ function MemberRow({ communityId, member, rights, allowed, timedOut, onChangeRol
         label={`More for ${name}`}
         placement="bottom-end"
         items={items.map((item) =>
-          'divider' in item
-            ? item
-            : {
+          'onSelect' in item
+            ? {
                 ...item,
                 onSelect: () => {
                   setOpen(false);
                   item.onSelect();
                 },
-              },
+              }
+            : item,
         )}
       />
     </div>

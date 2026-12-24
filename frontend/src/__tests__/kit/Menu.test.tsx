@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { Button, Dialog, Menu, type MenuEntry, type MenuProps } from '../../kit';
+import { Button, Dialog, Menu, type MenuEntry, type MenuProps, type MenuRowItem } from '../../kit';
 import { renderWithKit } from '../test-utils/renderWithKit';
 
 let consoleError: MockInstance;
@@ -309,5 +309,100 @@ describe('Menu and the browser context menu', () => {
     expect(fireEvent.contextMenu(screen.getByRole('menuitem', { name: /Reply/ }))).toBe(false);
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+});
+
+describe('Menu row entry (#1356)', () => {
+  const rowItems = (select: (id: string) => void, disabled: string[] = []): MenuRowItem[] =>
+    ['one', 'two', 'three'].map((id) => ({
+      id,
+      glyph: id[0],
+      label: `React ${id}`,
+      selected: id === 'two',
+      disabled: disabled.includes(id),
+      onSelect: () => select(id),
+    }));
+  const entries = (select: (id: string) => void, disabled: string[] = [], onReply = () => {}): MenuEntry[] => [
+    { id: 'quick', label: 'Quick reactions', row: rowItems(select, disabled) },
+    { id: 'reply', label: 'Reply', onSelect: onReply },
+    { id: 'copy', label: 'Copy', onSelect: () => {} },
+  ];
+
+  function RowHarness({ items }: { items: MenuEntry[] }) {
+    const [open, setOpen] = useState(true);
+    return <Menu open={open} anchor={document.body} onClose={() => setOpen(false)} label="Actions" items={items} />;
+  }
+
+  const item = (name: string) => screen.getByRole('menuitemcheckbox', { name });
+  const reply = () => screen.getByRole('menuitem', { name: 'Reply' });
+
+  it('is a named group of toggles, focused at its first item', async () => {
+    renderWithKit(<RowHarness items={entries(() => {})} />);
+    expect(screen.getByRole('group', { name: 'Quick reactions' })).toBeInTheDocument();
+    expect(item('React two')).toHaveAttribute('aria-checked', 'true');
+    expect(item('React one')).toHaveAttribute('aria-checked', 'false');
+    await waitFor(() => expect(item('React one')).toHaveFocus());
+  });
+
+  it('is one stop for Up and Down, and Left and Right move inside it and wrap', async () => {
+    const { user } = renderWithKit(<RowHarness items={entries(() => {})} />);
+    await waitFor(() => expect(item('React one')).toHaveFocus());
+    await user.keyboard('{ArrowRight}');
+    expect(item('React two')).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(reply()).toHaveFocus();
+    // Back up into the row: the item it was left on.
+    await user.keyboard('{ArrowUp}');
+    expect(item('React two')).toHaveFocus();
+    await user.keyboard('{ArrowLeft}{ArrowLeft}');
+    expect(item('React three')).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(item('React one')).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByRole('menuitem', { name: 'Copy' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(item('React one')).toHaveFocus();
+  });
+
+  it('skips a disabled item', async () => {
+    const { user } = renderWithKit(<RowHarness items={entries(() => {}, ['one'])} />);
+    await waitFor(() => expect(item('React two')).toHaveFocus());
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    expect(item('React two')).toHaveFocus();
+  });
+
+  it('is not a stop with nothing to choose', async () => {
+    renderWithKit(<RowHarness items={entries(() => {}, ['one', 'two', 'three'])} />);
+    await waitFor(() => expect(reply()).toHaveFocus());
+  });
+
+  it('keeps focus on its item in a menu of the row alone', async () => {
+    const { user } = renderWithKit(<RowHarness items={[entries(() => {})[0]]} />);
+    await waitFor(() => expect(item('React one')).toHaveFocus());
+    await user.keyboard('{ArrowDown}');
+    await waitFor(() => expect(item('React one')).toHaveFocus());
+  });
+
+  it.each(['{Enter}', ' '])('%j chooses the focused item and closes', async (key) => {
+    const select = vi.fn();
+    const { user } = renderWithKit(<RowHarness items={entries(select)} />);
+    await waitFor(() => expect(item('React one')).toHaveFocus());
+    await user.keyboard('{ArrowRight}');
+    await user.keyboard(key);
+    expect(select).toHaveBeenCalledExactlyOnceWith('two');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+
+  it('a click chooses', async () => {
+    const select = vi.fn();
+    const { user } = renderWithKit(<RowHarness items={entries(select)} />);
+    await user.click(item('React three'));
+    expect(select).toHaveBeenCalledExactlyOnceWith('three');
+  });
+
+  it('draws nothing for an empty row', async () => {
+    renderWithKit(<RowHarness items={[{ id: 'quick', label: 'Quick reactions', row: [] }, ...entries(() => {}).slice(1)]} />);
+    expect(screen.queryByRole('group')).toBeNull();
+    await waitFor(() => expect(reply()).toHaveFocus());
   });
 });

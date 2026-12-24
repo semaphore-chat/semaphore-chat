@@ -1,4 +1,4 @@
-import { useRef, useState, type JSX, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type JSX, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import MuiMenu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
@@ -10,6 +10,8 @@ import { Icon } from '../display/Icon';
 import { KeyCap } from '../display/KeyCap';
 import type { IconName } from '../icons/generated';
 import { kitTheme } from '../theme/KitProvider';
+import { mix } from '../theme/mix';
+import { focusRing, interactiveStates } from '../theme/states';
 import { SurfaceContext } from '../theme/onSurface';
 import { transientProps } from '../theme/transientProps';
 import { useOverlayContainer } from './overlayContainer';
@@ -39,7 +41,27 @@ export type MenuEntry =
       checked?: boolean;
       onSelect: () => void;
     }
-  | { id: string; divider: true };
+  | { id: string; divider: true }
+  | {
+      id: string;
+      /** Names the group of items ("Quick reactions"). */
+      label: string;
+      /** A line of small square items side by side, one stop in the Up and Down order. */
+      row: MenuRowItem[];
+    };
+
+/** One square item of a row. */
+export interface MenuRowItem {
+  id: string;
+  /** What is drawn: an emoji. */
+  glyph: string;
+  /** Its accessible name ("React with thumbs up"). */
+  label: string;
+  /** Given (either way), the item is a toggle: a `menuitemcheckbox`, on with an accent border and tint. */
+  selected?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}
 
 export interface MenuProps {
   open: boolean;
@@ -90,6 +112,133 @@ function Divider(): JSX.Element {
   return <Line role="separator" />;
 }
 Divider.muiSkipListHighlight = true;
+
+const RowRoot = styled('li')({
+  display: 'flex',
+  gap: `${tokens.space['2xs']}px`,
+  listStyle: 'none',
+  outline: 'none',
+});
+
+const Square = styled('button', { shouldForwardProp: transientProps })<{ $on: boolean }>(({ theme, $on }) => {
+  const { palette } = kitTheme(theme);
+  const tint = $on ? mix(palette.accent, palette.surface, tokens.state.hoverOnFill) : palette.surface;
+  return {
+    boxSizing: 'border-box',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    width: `${tokens.control.sm}px`,
+    height: `${tokens.control.sm}px`,
+    padding: 0,
+    border: `${tokens.border.selected}px solid ${$on ? palette.accent : 'transparent'}`,
+    borderRadius: `${tokens.radius.md}px`,
+    background: tint,
+    color: palette.text,
+    fontSize: `${tokens.icon.lg}px`,
+    lineHeight: 1,
+    cursor: 'pointer',
+    ...interactiveStates({ palette, under: tint, hover: tokens.state.hover, pressed: tokens.state.pressed }),
+    '&:focus-visible': focusRing(palette, -tokens.border.focus),
+    '&:disabled': { opacity: tokens.state.disabled, cursor: 'default' },
+    // Items are side by side, so a finger's target is the square itself.
+    '@media (pointer: coarse)': {
+      width: `${tokens.layout.touchTarget}px`,
+      height: `${tokens.layout.touchTarget}px`,
+    },
+  };
+});
+
+interface RowProps {
+  label: string;
+  items: MenuRowItem[];
+  onPick: (item: MenuRowItem) => void;
+  /** MUI's MenuList reads it: a row with nothing to choose is not a stop. */
+  disabled: boolean;
+  /** Both injected by MUI's MenuList into the item that takes focus when the menu opens. */
+  autoFocus?: boolean;
+  tabIndex?: number;
+}
+
+/**
+ * A row entry. MUI's MenuList moves focus between its direct children, so the row is one of them (focusable, to be
+ * found) and hands focus on to one of its items. Left and Right move among them, wrapping and skipping the disabled.
+ */
+function Row({ label, items, onPick, disabled, autoFocus = false, tabIndex = -1 }: RowProps): JSX.Element {
+  const root = useRef<HTMLLIElement>(null);
+  const current = useRef(0);
+  // Set while the row takes focus itself, to hand Up and Down to the MenuList.
+  const leaving = useRef(false);
+  const buttons = () => Array.from(root.current?.querySelectorAll('button') ?? []);
+  const enter = () => {
+    const all = buttons();
+    const last = all[current.current];
+    (last !== undefined && !last.disabled ? last : all.find((button) => !button.disabled))?.focus();
+  };
+  useEffect(() => {
+    if (autoFocus) enter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as MenuItem: on the prop alone
+  }, [autoFocus]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      // The MenuList finds its next child from the focused one, so that must be the row.
+      leaving.current = true;
+      root.current?.focus();
+      leaving.current = false;
+      // A menu of this row alone comes back to it: then the item takes focus again.
+      queueMicrotask(() => {
+        if (document.activeElement === root.current) enter();
+      });
+      return;
+    }
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (step === 0) {
+      // Enter and Space are the button's own.
+      if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const enabled = buttons().filter((button) => !button.disabled);
+    const at = enabled.indexOf(document.activeElement as HTMLButtonElement);
+    enabled[(at + step + enabled.length) % enabled.length]?.focus();
+  };
+
+  return (
+    <RowRoot
+      ref={root}
+      role="group"
+      aria-label={label}
+      tabIndex={disabled ? undefined : tabIndex}
+      onKeyDown={onKeyDown}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) {
+          if (!leaving.current) enter();
+          return;
+        }
+        current.current = buttons().indexOf(event.target as EventTarget as HTMLButtonElement);
+      }}
+    >
+      {items.map((item) => (
+        <Square
+          key={item.id}
+          type="button"
+          role={item.selected === undefined ? 'menuitem' : 'menuitemcheckbox'}
+          aria-checked={item.selected}
+          aria-label={item.label}
+          tabIndex={-1}
+          disabled={item.disabled}
+          $on={item.selected === true}
+          onClick={() => onPick(item)}
+        >
+          {item.glyph}
+        </Square>
+      ))}
+    </RowRoot>
+  );
+}
 
 const paperSx = (theme: Theme) => ({
   ...overlaySurface(kitTheme(theme)),
@@ -162,7 +311,23 @@ export function Menu({ open, anchor, point, onClose, label, items, placement = '
         list: { 'aria-label': label, sx: listSx },
       }}
     >
-      {items.map((entry) => {
+      {items
+        .filter((entry) => !('row' in entry) || entry.row.length > 0)
+        .map((entry) => {
+        if ('row' in entry) {
+          return (
+            <Row
+              key={entry.id}
+              label={entry.label}
+              items={entry.row}
+              disabled={entry.row.every((item) => item.disabled)}
+              onPick={(item) => {
+                item.onSelect();
+                onClose();
+              }}
+            />
+          );
+        }
         if ('divider' in entry) {
           return <Divider key={entry.id} />;
         }

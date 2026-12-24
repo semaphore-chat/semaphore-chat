@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Menu, type MenuEntry, type MenuProps } from '../../kit';
+import { Button, Menu, type MenuEntry, type MenuProps, type MenuRowItem } from '../../kit';
 import type { IntensityName, ModeName } from '../../theme/derive/derivePalette';
 import { tokens } from '../../theme/generated/tokens';
 import { KitStage } from '../fixtures/kitStory';
@@ -85,4 +85,45 @@ export const Placements = () => (
       <OpenMenu placement="top-end" anchorAt="bottom-end" />
     </div>
   </KitStage>
+);
+
+const QUICK: MenuRowItem[] = [
+  { id: '👍', glyph: '👍', label: 'Remove your thumbs up reaction', selected: true, onSelect: noop },
+  { id: '❤️', glyph: '❤️', label: 'React with heart', selected: false, onSelect: noop },
+  { id: '😂', glyph: '😂', label: 'React with laughing', selected: false, onSelect: noop },
+  { id: '😮', glyph: '😮', label: 'React with surprised', selected: false, onSelect: noop },
+  { id: '😢', glyph: '😢', label: 'React with sad', selected: false, onSelect: noop },
+  { id: '🎉', glyph: '🎉', label: 'React with party', selected: false, onSelect: noop },
+];
+const withRow = (row: MenuRowItem[]): MenuEntry[] => [
+  { id: 'quick', label: 'Quick reactions', row },
+  { id: 'd0', divider: true },
+  ...ITEMS,
+];
+
+/** A row of quick reactions on top, one already used. Focus starts on its first item. */
+export const ReactionRow = () => (
+  <Page mode="dark">
+    <OpenMenu items={withRow(QUICK)} />
+  </Page>
+);
+
+export const ReactionRowLight = () => (
+  <Page mode="light">
+    <OpenMenu items={withRow(QUICK)} />
+  </Page>
+);
+
+/** An item that cannot be chosen is dimmed and skipped by Left and Right. */
+export const ReactionRowUnavailable = () => (
+  <Page mode="dark">
+    <OpenMenu items={withRow(QUICK.map((item, i) => (i === 1 || i === 5 ? { ...item, disabled: true } : item)))} />
+  </Page>
+);
+
+/** A row with no items draws nothing. */
+export const ReactionRowEmpty = () => (
+  <Page mode="dark">
+    <OpenMenu items={withRow([])} />
+  </Page>
 );

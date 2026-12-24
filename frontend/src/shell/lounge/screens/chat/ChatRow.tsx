@@ -683,6 +683,7 @@ function ChatRowBody({
       {showUnreadDivider && <ListSeparator variant="unread" label={UNREAD_LABEL} />}
       <MessageRow
         author={view.author}
+        tag={isWebhook ? 'APP' : undefined}
         authorColour={authorColour}
         avatarSrc={(loadRemote ? view.webhookAvatar : undefined) ?? avatar ?? undefined}
         // A person's colour from their id; a webhook keeps the neutral fill.

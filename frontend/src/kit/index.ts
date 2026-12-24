@@ -82,7 +82,7 @@ export type { PickerGridItem, PickerGridProps, PickerGridSection, PickerGridVari
 export { Table } from './lists/Table';
 export type { TableColumn, TableProps, TableRow } from './lists/Table';
 export { Menu } from './overlays/Menu';
-export type { MenuEntry, MenuProps } from './overlays/Menu';
+export type { MenuEntry, MenuRowItem, MenuProps } from './overlays/Menu';
 export { Popover } from './overlays/Popover';
 export type { PopoverProps } from './overlays/Popover';
 export { Tooltip } from './overlays/Tooltip';

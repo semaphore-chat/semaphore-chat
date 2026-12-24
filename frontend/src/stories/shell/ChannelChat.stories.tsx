@@ -714,6 +714,11 @@ const WEBHOOK_ROW = message('', at(0, 26), [text('Deployed v0.11.1 to staging.')
   webhook: { id: 'wh-story', name: 'Deploy bot', avatarUrl: 'https://bots.example/deploy.png' },
 });
 
+/** A webhook's post: the "APP" tag after its name. */
+export const WebhookMessage = story({
+  handlers: [http.get(messagesPath, () => HttpResponse.json({ messages: [...RICH, WEBHOOK_ROW].reverse(), continuationToken: undefined }))],
+});
+
 /** The reader turned "Load pictures and previews from other sites" off (the appearance settings say so). */
 const remoteOffHandler = http.get('/api/appearance-settings', () =>
   HttpResponse.json({
