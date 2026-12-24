@@ -517,7 +517,7 @@ impl CommunitiesPage {
                         div()
                             .id("admin-community-delete-error")
                             .test_support()
-                            .child(field_error(error.message.clone(), cx))
+                            .child(field_error(error.line().to_owned(), cx))
                     }))
                     .child(
                         div()
@@ -589,7 +589,7 @@ impl CommunitiesPage {
             Alert::new(
                 "admin-communities-alert-2",
                 Severity::Danger,
-                error.message.clone(),
+                error.line().to_owned(),
             )
         });
         view.phrase = Some(self.delete_phrase(name));

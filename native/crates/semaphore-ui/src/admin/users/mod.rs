@@ -244,14 +244,14 @@ impl UsersPage {
                 // this view: either is the same answer.
                 Outcome::Waiting => {
                     if let Some(error) = failure(&view.op, &pending.action) {
-                        self.error = Some(error.message.clone());
+                        self.error = Some(error.line().to_owned());
                         self.pending = None;
                     }
                 }
                 Outcome::Failed => {
                     self.error = Some(
                         failure(&view.op, &pending.action)
-                            .map(|error| error.message.clone())
+                            .map(|error| error.line().to_owned())
                             .unwrap_or_else(|| {
                                 "Something went wrong. Please try again.".to_owned()
                             }),
@@ -377,7 +377,7 @@ impl UsersPage {
     fn failure_for(&self, kind: AdminActionKind) -> Option<String> {
         let id = self.open_id.as_deref()?;
         let action = act(kind, Some(id));
-        failure(&self.user_op(), &action).map(|error| error.message.clone())
+        failure(&self.user_op(), &action).map(|error| error.line().to_owned())
     }
 
     /// Why the open dialog can't finish its change: the message its own pending change got, or the

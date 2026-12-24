@@ -731,7 +731,7 @@ impl RolesPanel {
             .flex_col()
             .gap(spacing(2.))
             .children(stale)
-            .children(error.map(|error| Alert::new("roles-editor-alert-1", Severity::Danger, error.message)))
+            .children(error.map(|error| Alert::new("roles-editor-alert-1", Severity::Danger, error.line().to_owned())))
             .children(read_only.clone().map(|reason| {
                 Alert::new("roles-editor-alert-2", 
                     Severity::Info,

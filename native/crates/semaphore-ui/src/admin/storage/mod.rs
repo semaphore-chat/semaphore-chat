@@ -116,14 +116,14 @@ impl StoragePage {
                 // this view: either is the same answer.
                 Outcome::Waiting => {
                     if let Some(error) = failure(&view.op, &pending.action) {
-                        self.error = Some(error.message.clone());
+                        self.error = Some(error.line().to_owned());
                         self.pending = None;
                     }
                 }
                 Outcome::Failed => {
                     self.error = Some(
                         failure(&view.op, &pending.action)
-                            .map(|error| error.message.clone())
+                            .map(|error| error.line().to_owned())
                             .unwrap_or_else(|| {
                                 "Something went wrong. Please try again.".to_owned()
                             }),
@@ -272,7 +272,7 @@ impl StoragePage {
         let refusal = self
             .error
             .clone()
-            .or_else(|| failure(&self.view.op, &action).map(|error| error.message.clone()));
+            .or_else(|| failure(&self.view.op, &action).map(|error| error.line().to_owned()));
         let sem = cx.sem().clone();
         Some(
             Dialog::new(

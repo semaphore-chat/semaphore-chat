@@ -444,7 +444,7 @@ impl RolesPanel {
             div().w_full().child(Alert::new(
                 "roles-list-alert-1",
                 Severity::Danger,
-                error.message,
+                error.line().to_owned(),
             ))
         });
         let base = row(
@@ -546,7 +546,7 @@ impl RolesPanel {
             Alert::new(
                 "roles-list-alert-4",
                 Severity::Danger,
-                error.message.clone(),
+                error.line().to_owned(),
             )
         })
         .collect();

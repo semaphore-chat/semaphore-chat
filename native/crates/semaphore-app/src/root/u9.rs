@@ -310,9 +310,7 @@ impl AppRoot {
             move |_, result, _, cx| {
                 let join = match result {
                     Ok(join) => InviteJoinState::Joined(join),
-                    Err(error) => InviteJoinState::Failed(
-                        error.line_or(semaphore_core::wording::SERVER_ERROR),
-                    ),
+                    Err(error) => InviteJoinState::Failed(error.line()),
                 };
                 screen.update(cx, |screen, cx| screen.set_join(join, cx));
             },
@@ -535,13 +533,7 @@ impl AppRoot {
                     async move { core.search_users(query, Some(SEARCH_LIMIT)).await },
                     move |_, result, _, cx| {
                         panel.update(cx, |panel, cx| {
-                            panel.set_add_results(
-                                &asked,
-                                result.map_err(|error| {
-                                    error.line_or(semaphore_core::wording::SERVER_ERROR)
-                                }),
-                                cx,
-                            )
+                            panel.set_add_results(&asked, result.map_err(|error| error.line()), cx)
                         });
                     },
                 );
@@ -650,12 +642,7 @@ impl AppRoot {
             async move { core.search_users(query, Some(SEARCH_LIMIT)).await },
             move |_, result, _, cx| {
                 picker.update(cx, |picker, cx| {
-                    picker.set_results(
-                        &asked,
-                        result
-                            .map_err(|error| error.line_or(semaphore_core::wording::SERVER_ERROR)),
-                        cx,
-                    )
+                    picker.set_results(&asked, result.map_err(|error| error.line()), cx)
                 });
             },
         );
@@ -695,7 +682,7 @@ impl AppRoot {
                     Err(error) => {
                         if let Some(add) = &mut this.u9.add_people {
                             add.busy = false;
-                            add.failed = Some(error.line_or(semaphore_core::wording::SERVER_ERROR));
+                            add.failed = Some(error.line());
                         }
                     }
                 }

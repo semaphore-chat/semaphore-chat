@@ -560,7 +560,7 @@ impl InstanceInvitesPage {
         let error = failure(&self.view.op, &action);
         let link = design_icon(LoungeIcon::Link, 20., sem.role.text_secondary);
         let chips = self.community_chips(invite, cx);
-        let error = error.map(|error| field_error(error.message.clone(), cx));
+        let error = error.map(|error| field_error(error.line().to_owned(), cx));
         let copy = action_icon(
             format!("admin-invites-copy-{code}"),
             if copied {
@@ -825,7 +825,7 @@ impl InstanceInvitesPage {
                     .flex()
                     .flex_col()
                     .gap(spacing(2.))
-                    .children(create_error.map(|error| Alert::new("admin-invites-alert", Severity::Danger, error.message)))
+                    .children(create_error.map(|error| Alert::new("admin-invites-alert", Severity::Danger, error.line().to_owned())))
                     .child(
                         text(
                             Variant::Body2,

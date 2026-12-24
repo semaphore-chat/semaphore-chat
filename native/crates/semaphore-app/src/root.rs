@@ -1415,7 +1415,7 @@ impl AppRoot {
                     exec.task(cx, async move {
                         core.leave_community(community_id)
                             .await
-                            .map_err(|error| error.line_or(semaphore_core::wording::SERVER_ERROR))
+                            .map_err(|error| error.line())
                     })
                 });
             slot

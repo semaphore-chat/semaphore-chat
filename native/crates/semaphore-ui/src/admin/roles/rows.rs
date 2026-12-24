@@ -113,7 +113,7 @@ impl InstanceRolesPage {
                     .then(|| failure(&self.view.op, &update_action(&id)))
                     .flatten()
             })
-            .map(|error| error.message.clone());
+            .map(|error| error.line().to_owned());
         let chip = if role.is_default {
             Pill::new("Default")
         } else {

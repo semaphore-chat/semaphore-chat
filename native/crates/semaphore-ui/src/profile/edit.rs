@@ -537,7 +537,7 @@ impl Render for ProfileEditForm {
                         .as_ref()
                         .is_some_and(|current| current.upload.failed.is_some());
                     let message = if upload_failed {
-                        format!("File upload failed: {}", error.message)
+                        format!("File upload failed: {}", error.line())
                     } else if error.message.is_empty() {
                         "Failed to update profile. Please try again.".to_owned()
                     } else {

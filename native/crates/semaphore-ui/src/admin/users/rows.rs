@@ -504,7 +504,7 @@ impl UsersPage {
         let refused = action
             .as_ref()
             .and_then(|action| failure(op, action))
-            .map(|error| format!("Last try failed: {}", error.message));
+            .map(|error| format!("Last try failed: {}", error.line()));
         let secondary = match (reason, busy, refused) {
             (Some(reason), _, _) => Some((not_allowed(reason).to_owned(), SecondaryTone::Muted)),
             (None, true, _) => Some(("In progress\u{2026}".to_owned(), SecondaryTone::Muted)),

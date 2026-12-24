@@ -142,7 +142,7 @@ impl ModerationDialog {
                 Outcome::Waiting => {}
                 Outcome::Failed => {
                     let message = failure(&op, &pending.action)
-                        .map(|error| error.message.clone())
+                        .map(|error| error.line().to_owned())
                         .unwrap_or_else(|| "Something went wrong. Please try again.".to_owned());
                     self.pending = None;
                     if let Some(open) = &mut self.open {

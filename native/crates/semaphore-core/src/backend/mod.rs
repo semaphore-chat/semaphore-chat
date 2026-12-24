@@ -147,13 +147,9 @@ impl BackendError {
         }
     }
 
+    /// As [`crate::platform::CoreError::view`] shows the same failure.
     pub fn view(&self) -> ErrorView {
-        ErrorView {
-            code: self.code.as_str().into_owned(),
-            message: self.message.clone(),
-            retryable: self.retryable,
-            retry_after_ms: self.retry_after_ms,
-        }
+        crate::resync::failed(self.clone()).view()
     }
 }
 
@@ -252,5 +248,44 @@ fn unsupported(what: &str) -> BackendError {
         message: format!("this backend can't do this: {what}"),
         retryable: false,
         retry_after_ms: None,
+    }
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+
+    fn error(status: u16, code: &str, message: &str) -> BackendError {
+        BackendError {
+            status,
+            code: ErrorCode::Unknown(code.into()),
+            message: message.into(),
+            retryable: false,
+            retry_after_ms: None,
+        }
+    }
+
+    #[test]
+    fn a_view_follows_the_same_rule_as_core_errors() {
+        for (status, code) in [(413, "UNKNOWN"), (500, "INTERNAL"), (0, "CLIENT_TLS")] {
+            let view = error(status, code, "<html></html>").view();
+            assert_eq!((view.code.as_str(), view.message.as_str()), (code, ""));
+        }
+        assert_eq!(error(403, "FORBIDDEN", "No").view().message, "No");
+    }
+
+    #[test]
+    fn cores_own_words_are_shown_whatever_the_answer_was() {
+        for (status, code, kept) in [
+            (502, "UNKNOWN", "FAILED"),
+            (500, "INTERNAL", "FAILED"),
+            (409, "CONFLICT", "CONFLICT"),
+        ] {
+            let mut answer = error(status, code, "<html></html>");
+            answer.say("Saved the channel, not permissions.".into());
+            let view = answer.view();
+            assert_eq!(view.code, kept);
+            assert_eq!(view.message, "Saved the channel, not permissions.");
+        }
     }
 }

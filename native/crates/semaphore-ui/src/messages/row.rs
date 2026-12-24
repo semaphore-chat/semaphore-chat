@@ -879,7 +879,7 @@ fn render_uploads(shared: &Rc<Shared>, row: &MessageRow, cx: &App) -> Vec<AnyEle
                 let retry_shared = shared.clone();
                 let retry_nonce = nonce.clone();
                 let upload_id = upload.id;
-                tile = tile.error(error.message.clone()).on_retry(move |_, cx| {
+                tile = tile.error(error.line().to_owned()).on_retry(move |_, cx| {
                     retry_shared.emit(
                         MessageListEvent::RetryUpload {
                             client_nonce: retry_nonce.clone(),

@@ -1203,12 +1203,7 @@ impl AppRoot {
                     move |_, result, _, cx| {
                         let picker = dialog.read(cx).picker().clone();
                         picker.update(cx, |picker, cx| {
-                            picker.set_results(
-                                &asked,
-                                result
-                                    .map_err(|e| e.line_or(semaphore_core::wording::SERVER_ERROR)),
-                                cx,
-                            )
+                            picker.set_results(&asked, result.map_err(|e| e.line()), cx)
                         });
                     },
                 );
@@ -1227,10 +1222,7 @@ impl AppRoot {
                         }
                         Err(error) => dialog.update(cx, |dialog, cx| {
                             dialog.set_busy(false, cx);
-                            dialog.set_failed(
-                                Some(error.line_or(semaphore_core::wording::SERVER_ERROR)),
-                                cx,
-                            );
+                            dialog.set_failed(Some(error.line()), cx);
                         }),
                     },
                 );
