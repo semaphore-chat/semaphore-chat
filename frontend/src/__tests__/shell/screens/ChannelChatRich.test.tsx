@@ -4,7 +4,7 @@
  * (from a chip and from the actions), and a failed send that names the reader's time-out.
  */
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { KitProvider } from '../../../kit';
 import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
@@ -23,6 +23,8 @@ import {
 import { createChannel, createMessage, createTestQueryClient, renderWithProviders } from '../../test-utils';
 import { SpanType, type Message } from '../../../types/message.type';
 import { formatClockTime } from '../../../utils/messageTime';
+import { server } from '../../msw/server';
+import { chatScreenHandlers } from '../../msw/chatScreenHandlers';
 
 // The API client against MSW (the channel list's pending and failed cases are served per test).
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
@@ -223,6 +225,8 @@ const file = (id: string, filename: string, mimeType: string, extra: Record<stri
   height: null,
   ...extra,
 });
+
+beforeEach(() => server.use(...chatScreenHandlers));
 
 describe('ChannelChat rich rows', () => {
   it('a link preview is a card: one link to the page, new tab, its pictures without a Referer', () => {

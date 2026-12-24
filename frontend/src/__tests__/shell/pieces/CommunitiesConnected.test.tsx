@@ -23,6 +23,7 @@ import { handleNewNotification } from '../../../socket-hub/handlers/notification
 import { handleMemberAddedToCommunity } from '../../../socket-hub/handlers/communityHandlers';
 import { userControllerGetProfileQueryKey } from '../../../api-client/@tanstack/react-query.gen';
 import { NotificationType } from '../../../types/notification.type';
+import type { UnreadCountResponseDto } from '../../../api-client/types.gen';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -80,6 +81,7 @@ function serve({
   instanceActions = true,
 }: { communities?: unknown[]; counts?: unknown[]; instanceActions?: boolean } = {}) {
   server.use(
+    http.get(`${BASE}/api/notifications/unread-count`, () => HttpResponse.json<UnreadCountResponseDto>({ count: 0 })),
     http.get(`${BASE}/api/community/mine`, () => HttpResponse.json(communities)),
     http.get(`${BASE}/api/read-receipts/unread-counts`, () => HttpResponse.json(counts)),
     http.get(`${BASE}/api/roles/my/instance`, () =>
