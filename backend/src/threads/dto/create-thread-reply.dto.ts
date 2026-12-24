@@ -9,7 +9,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { MAX_MESSAGE_SPANS } from '@semaphore-chat/shared';
 import { CreateMessageSpanDto } from '@/messages/dto/create-message.dto';
 
@@ -48,13 +48,3 @@ export class CreateThreadReplyDto {
   @ApiPropertyOptional({ type: String, nullable: true })
   clientNonce?: string | null;
 }
-
-/**
- * The REST body of `POST /threads/:parentMessageId/replies`: the parent message
- * comes from the path. A class, not `Omit<CreateThreadReplyDto, ...>`: the
- * ValidationPipe validates against the parameter's metatype, and a mapped type
- * erases it, which let an empty nonce and a non-array `attachments` through.
- */
-export class CreateThreadReplyBodyDto extends OmitType(CreateThreadReplyDto, [
-  'parentMessageId',
-] as const) {}

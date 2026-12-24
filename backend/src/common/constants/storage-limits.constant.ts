@@ -1,8 +1,4 @@
-/**
- * Storage limits enforced by both `PATCH /instance/settings` and
- * `PATCH /storage/settings`, so the two endpoints can't accept values the
- * other refuses.
- */
+/** Storage limits, enforced by `PATCH /instance/settings` and on uploads. */
 export const ONE_GIGABYTE = 1024 * 1024 * 1024;
 export const ONE_MEGABYTE = 1024 * 1024;
 

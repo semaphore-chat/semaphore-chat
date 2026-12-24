@@ -1,3 +1,5 @@
+import { FileUploadService } from '@/file-upload/file-upload.service';
+import { replyId, threadReply } from './helpers/thread-reply';
 import { randomUUID } from 'crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import * as path from 'path';
@@ -87,12 +89,12 @@ describe('Deleting messages and their files (e2e)', () => {
     parentId: string,
     attachments: string[] = [],
   ): Promise<string> {
-    const res = await http()
-      .post(`/api/threads/${parentId}/replies`)
-      .set('Authorization', auth())
-      .send({ spans: spans('reply'), attachments })
-      .expect(201);
-    return (res.body as { id: string }).id;
+    return replyId(
+      await threadReply(app, auth(), parentId, {
+        spans: spans('reply'),
+        attachments,
+      }),
+    );
   }
 
   async function upload(resourceType: string, resourceId: string) {
@@ -336,10 +338,7 @@ describe('Deleting messages and their files (e2e)', () => {
       const message = await send();
       const fileId = await attachedUpload(message);
       rmSync((await row(fileId))!.storagePath);
-      await http()
-        .delete(`/api/file-upload/${fileId}`)
-        .set('Authorization', auth())
-        .expect(200);
+      await app.get(FileUploadService).remove(fileId, id.author);
 
       await files.cleanupOldFiles();
 
@@ -735,7 +734,9 @@ describe('Deleting messages and their files (e2e)', () => {
     it.each(['channel', 'DM group', 'thread parent'])(
       'answers 404 to a send whose %s is deleted while it waits',
       async (what) => {
-        let attempt: () => ReturnType<typeof post>;
+        let attempt: () => Promise<unknown>;
+        // A thread reply has only the socket, which answers with an ack
+        let refusal: object = { status: 404 };
         let take: (tx: Tx) => Promise<unknown>;
         if (what === 'channel') {
           attempt = () => sendTo(channelId);
@@ -757,10 +758,8 @@ describe('Deleting messages and their files (e2e)', () => {
         } else {
           const parent = await send();
           attempt = () =>
-            post(`/api/threads/${parent}/replies`, {
-              spans: spans('x'),
-              attachments: [],
-            });
+            start(threadReply(app, auth(), parent, { spans: spans('x') }));
+          refusal = { ok: false, error: { errorCode: 'NOT_FOUND' } };
           take = (tx) => tx.message.delete({ where: { id: parent } });
         }
         const release = await hold(take);
@@ -768,7 +767,7 @@ describe('Deleting messages and their files (e2e)', () => {
         await waiting(1);
         await release();
 
-        expect(await statusOf(sending)).toBe(404);
+        expect(await sending).toMatchObject({ value: refusal });
       },
     );
 
@@ -791,15 +790,17 @@ describe('Deleting messages and their files (e2e)', () => {
         }),
       );
       await holding;
-      const replying = post(`/api/threads/${parent}/replies`, {
-        spans: spans('x'),
-        attachments: [fileId],
-      });
+      const replying = start(
+        threadReply(app, auth(), parent, {
+          spans: spans('x'),
+          attachments: [fileId],
+        }),
+      );
       await waiting(1);
       goOn();
 
       expect((await editing).ok).toBe(true);
-      expect(await statusOf(replying)).toBe(201);
+      expect(await replying).toMatchObject({ value: { ok: true } });
     });
 
     it('makes an upload wait for the message delete, then fail', async () => {
@@ -898,7 +899,7 @@ describe('Deleting messages and their files (e2e)', () => {
 
     const fileLists: [
       string,
-      (fileId: string) => Promise<() => request.Test>,
+      (fileId: string) => Promise<() => PromiseLike<unknown>>,
     ][] = [
       [
         'sending a message',
@@ -915,10 +916,10 @@ describe('Deleting messages and their files (e2e)', () => {
         async (fileId) => {
           const parent = await send();
           return () =>
-            http()
-              .post(`/api/threads/${parent}/replies`)
-              .set('Authorization', auth())
-              .send({ spans: spans('x'), attachments: [fileId] });
+            threadReply(app, auth(), parent, {
+              spans: spans('x'),
+              attachments: [fileId],
+            });
         },
       ],
       [
@@ -947,7 +948,7 @@ describe('Deleting messages and their files (e2e)', () => {
 
     it.each(fileLists)(
       'refuses a released file when %s overlaps its last message delete',
-      async (_name, prepare) => {
+      async (name, prepare) => {
         const message = await send();
         const fileId = await attachedUpload(message);
         const attaching = await prepare(fileId);
@@ -959,7 +960,12 @@ describe('Deleting messages and their files (e2e)', () => {
         await release();
 
         expect(await deleting).toMatchObject({ value: { status: 204 } });
-        expect(await attempt).toMatchObject({ value: { status: 403 } });
+        expect(await attempt).toMatchObject({
+          value:
+            name === 'replying in a thread'
+              ? { ok: false, error: { errorCode: 'FILE_NOT_OWNED' } }
+              : { status: 403 },
+        });
         expect(await db.messageAttachment.count({ where: { fileId } })).toBe(0);
         await expectReleased(fileId);
       },

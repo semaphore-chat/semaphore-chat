@@ -943,45 +943,6 @@ describe('ThreadsService', () => {
     });
   });
 
-  describe('getThreadSubscribers', () => {
-    const parentMessageId = 'parent-msg-123';
-
-    it('should return subscriber user IDs', async () => {
-      mockDatabase.threadSubscriber.findMany.mockResolvedValue([
-        { userId: 'user-1' },
-        { userId: 'user-2' },
-      ]);
-
-      const result = await service.getThreadSubscribers(parentMessageId);
-
-      expect(result).toEqual(['user-1', 'user-2']);
-    });
-
-    it('should exclude specified user', async () => {
-      mockDatabase.threadSubscriber.findMany.mockResolvedValue([
-        { userId: 'user-2' },
-      ]);
-
-      await service.getThreadSubscribers(parentMessageId, 'user-1');
-
-      expect(mockDatabase.threadSubscriber.findMany).toHaveBeenCalledWith({
-        where: {
-          parentMessageId,
-          userId: { not: 'user-1' },
-        },
-        select: { userId: true },
-      });
-    });
-
-    it('should return empty array when no subscribers', async () => {
-      mockDatabase.threadSubscriber.findMany.mockResolvedValue([]);
-
-      const result = await service.getThreadSubscribers(parentMessageId);
-
-      expect(result).toEqual([]);
-    });
-  });
-
   describe('isSubscribed', () => {
     it('should return true when subscribed', async () => {
       mockDatabase.threadSubscriber.findUnique.mockResolvedValue({

@@ -1,3 +1,4 @@
+import { replyId, threadReply } from './helpers/thread-reply';
 import * as request from 'supertest';
 import {
   buildPresetOverwrites,
@@ -324,13 +325,10 @@ describe('Channel permissions phase 2 (e2e)', () => {
         })
         .expect(201);
       const rootId = (root.body as { id: string }).id;
-      const reply = await as('member')
-        .post(`/api/threads/${rootId}/replies`, {
-          parentMessageId: rootId,
-          spans: [mention(secretId)],
-        })
-        .expect(201);
-      const spans = await spansOf((reply.body as { id: string }).id);
+      const reply = await threadReply(app, `Bearer ${token.member}`, rootId, {
+        spans: [mention(secretId)],
+      });
+      const spans = await spansOf(replyId(reply));
       expect(spans[0]).toMatchObject({
         type: 'PLAINTEXT',
         channelId: null,

@@ -44,44 +44,6 @@ export interface Notification {
   } | null;
 }
 
-export interface UserNotificationSettings {
-  id: string;
-  userId: string;
-  desktopEnabled: boolean;
-  playSound: boolean;
-  soundType: 'default' | 'mention' | 'dm';
-  doNotDisturb: boolean;
-  dndStartTime: string | null; // "22:00"
-  dndEndTime: string | null; // "08:00"
-  defaultChannelLevel: 'all' | 'mentions' | 'none';
-  dmNotifications: boolean;
-  /** Absent on a server without the setting. */
-  friendRequestNotifications?: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ChannelNotificationOverride {
-  id: string;
-  userId: string;
-  channelId: string;
-  level: 'all' | 'mentions' | 'none';
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface NotificationQueryParams {
-  limit?: number;
-  offset?: number;
-  unreadOnly?: boolean;
-}
-
-export interface NotificationListResponse {
-  notifications: Notification[];
-  total: number;
-  unreadCount: number;
-}
-
 export interface UpdateNotificationSettingsDto {
   desktopEnabled?: boolean;
   playSound?: boolean;
@@ -92,8 +54,4 @@ export interface UpdateNotificationSettingsDto {
   defaultChannelLevel?: 'all' | 'mentions' | 'none';
   dmNotifications?: boolean;
   friendRequestNotifications?: boolean;
-}
-
-export interface UpdateChannelOverrideDto {
-  level: 'all' | 'mentions' | 'none';
 }

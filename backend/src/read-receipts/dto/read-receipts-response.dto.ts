@@ -38,10 +38,6 @@ export class UnreadCountDto {
   lastReadAt?: Date;
 }
 
-export class LastReadResponseDto {
-  lastReadMessageId: string | null;
-}
-
 export class MessageReaderDto {
   userId: string;
   username: string;

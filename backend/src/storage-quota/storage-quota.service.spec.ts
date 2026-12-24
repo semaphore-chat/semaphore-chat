@@ -373,38 +373,6 @@ describe('StorageQuotaService', () => {
     });
   });
 
-  describe('updateStorageSettings', () => {
-    it('should update existing settings', async () => {
-      const existing = { id: 'settings-1' };
-      mockDatabase.instanceSettings.findFirst.mockResolvedValue(existing);
-      mockDatabase.instanceSettings.update.mockResolvedValue({});
-
-      await service.updateStorageSettings(1000000, 500000);
-
-      expect(mockDatabase.instanceSettings.update).toHaveBeenCalledWith({
-        where: { id: 'settings-1' },
-        data: {
-          defaultStorageQuotaBytes: 1000000,
-          maxFileSizeBytes: 500000,
-        },
-      });
-    });
-
-    it('should create settings when none exist', async () => {
-      mockDatabase.instanceSettings.findFirst.mockResolvedValue(null);
-      mockDatabase.instanceSettings.create.mockResolvedValue({});
-
-      await service.updateStorageSettings(1000000);
-
-      expect(mockDatabase.instanceSettings.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          name: 'Semaphore Chat',
-          defaultStorageQuotaBytes: 1000000,
-        }),
-      });
-    });
-  });
-
   describe('getUsersStorageList', () => {
     it('should return paginated user list sorted by usage', async () => {
       mockDatabase.user.findMany.mockResolvedValue([

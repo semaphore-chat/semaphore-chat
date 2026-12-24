@@ -273,28 +273,6 @@ export class StorageService {
   }
 
   /**
-   * Lists files in a segment directory
-   * @param relativeDir - Relative directory path (e.g., "sessionId/")
-   * @param options - List options
-   * @returns Array of filenames
-   */
-  async listSegmentFiles(
-    relativeDir: string,
-    options?: ListFilesOptions,
-  ): Promise<string[]> {
-    return this.listFilesWithPrefix(relativeDir, this.segmentsPrefix, options);
-  }
-
-  /**
-   * Reads a segment file
-   * @param relativePath - Relative file path (e.g., "sessionId/segment.ts")
-   * @returns File contents as Buffer
-   */
-  async readSegmentFile(relativePath: string): Promise<Buffer> {
-    return this.readFileWithPrefix(relativePath, this.segmentsPrefix);
-  }
-
-  /**
    * Deletes a segment directory
    * @param relativeDir - Relative directory path (e.g., "sessionId/")
    * @param options - Deletion options
@@ -308,24 +286,6 @@ export class StorageService {
       this.segmentsPrefix,
       options,
     );
-  }
-
-  /**
-   * Gets stats for a segment file
-   * @param relativePath - Relative file path (e.g., "sessionId/segment.ts")
-   * @returns File statistics
-   */
-  async getSegmentFileStats(relativePath: string): Promise<FileStats> {
-    return this.getFileStatsWithPrefix(relativePath, this.segmentsPrefix);
-  }
-
-  /**
-   * Checks if a segment directory exists
-   * @param relativeDir - Relative directory path (e.g., "sessionId/")
-   * @returns true if exists, false otherwise
-   */
-  async segmentDirectoryExists(relativeDir: string): Promise<boolean> {
-    return this.directoryExistsWithPrefix(relativeDir, this.segmentsPrefix);
   }
 
   /**

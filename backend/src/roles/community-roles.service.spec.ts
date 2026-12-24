@@ -259,36 +259,6 @@ describe('CommunityRolesService', () => {
     });
   });
 
-  describe('getCommunityAdminRole', () => {
-    it('should return admin role for community', async () => {
-      const communityId = 'community-123';
-      const adminRole = RoleFactory.buildAdmin({
-        name: 'Community Admin',
-        communityId,
-        isDefault: true,
-      });
-
-      mockDatabase.role.findFirst.mockResolvedValue(adminRole);
-
-      const result = await service.getCommunityAdminRole(communityId);
-
-      expect(result).toBeTruthy();
-      expect(result?.name).toBe('Community Admin');
-      expect(result?.isDefault).toBe(true);
-      expect(mockDatabase.role.findFirst).toHaveBeenCalledWith({
-        where: { name: 'Community Admin', communityId },
-      });
-    });
-
-    it('should return null when admin role not found', async () => {
-      mockDatabase.role.findFirst.mockResolvedValue(null);
-
-      const result = await service.getCommunityAdminRole('community-123');
-
-      expect(result).toBeNull();
-    });
-  });
-
   describe('createCommunityRole', () => {
     it('should create custom community role with auto-assigned position', async () => {
       const communityId = 'community-123';
@@ -1378,37 +1348,6 @@ describe('CommunityRolesService', () => {
       expect(result).toHaveLength(2);
       expect(result[0].username).toBe('user1');
       expect(result[1].username).toBe('user2');
-    });
-  });
-
-  describe('getCommunityModeratorRole', () => {
-    it('should return moderator role for community', async () => {
-      const communityId = 'community-123';
-      const modRole = RoleFactory.build({
-        name: 'Moderator',
-        communityId,
-        isDefault: true,
-        actions: [RbacActions.CREATE_MESSAGE, RbacActions.DELETE_MESSAGE],
-      });
-
-      mockDatabase.role.findFirst.mockResolvedValue(modRole);
-
-      const result = await service.getCommunityModeratorRole(communityId);
-
-      expect(result).toBeDefined();
-      expect(result?.name).toBe('Moderator');
-      expect(result?.isDefault).toBe(true);
-      expect(mockDatabase.role.findFirst).toHaveBeenCalledWith({
-        where: { name: 'Moderator', communityId },
-      });
-    });
-
-    it('should return null when moderator role not found', async () => {
-      mockDatabase.role.findFirst.mockResolvedValue(null);
-
-      const result = await service.getCommunityModeratorRole('community-456');
-
-      expect(result).toBeNull();
     });
   });
 

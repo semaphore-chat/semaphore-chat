@@ -1,3 +1,4 @@
+import { replyId, threadReply } from './helpers/thread-reply';
 import { randomUUID } from 'crypto';
 import { getQueueToken } from '@nestjs/bullmq';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -73,8 +74,8 @@ describe('Message effects by kind (e2e)', () => {
     post(who, '/api/messages', { channelId, spans });
   const inDm = (who: Who, spans = text()) =>
     post(who, '/api/messages/dm', { directMessageGroupId: group, spans });
-  const reply = (who: Who, parent: string, spans = text()) =>
-    post(who, `/api/threads/${parent}/replies`, { spans });
+  const reply = async (who: Who, parent: string, spans = text()) =>
+    replyId(await threadReply(app, auth(who), parent, { spans }));
 
   async function clip(destination: 'channel' | 'dm') {
     const file = await db.file.create({

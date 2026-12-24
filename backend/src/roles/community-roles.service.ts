@@ -647,40 +647,6 @@ export class CommunityRolesService {
   }
 
   /**
-   * Gets the admin role for a specific community
-   */
-  async getCommunityAdminRole(communityId: string): Promise<RoleDto | null> {
-    const role = await this.databaseService.role.findFirst({
-      where: {
-        name: DEFAULT_ADMIN_ROLE.name,
-        communityId,
-      },
-    });
-
-    if (!role) return null;
-
-    return toRoleDto(role);
-  }
-
-  /**
-   * Gets the moderator role for a specific community
-   */
-  async getCommunityModeratorRole(
-    communityId: string,
-  ): Promise<RoleDto | null> {
-    const role = await this.databaseService.role.findFirst({
-      where: {
-        name: 'Moderator',
-        communityId,
-      },
-    });
-
-    if (!role) return null;
-
-    return toRoleDto(role);
-  }
-
-  /**
    * Gets the member role for a specific community
    */
   async getCommunityMemberRole(communityId: string): Promise<RoleDto | null> {

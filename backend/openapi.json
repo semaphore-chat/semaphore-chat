@@ -1,37 +1,6 @@
 {
   "openapi": "3.0.0",
   "paths": {
-    "/api": {
-      "get": {
-        "operationId": "AppController_getHello",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "App"
-        ]
-      }
-    },
     "/api/auth/login": {
       "post": {
         "operationId": "AuthController_login",
@@ -570,52 +539,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UserEntity"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "User"
-        ]
-      },
-      "get": {
-        "operationId": "UserController_findAllUsers",
-        "parameters": [
-          {
-            "name": "limit",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "continuationToken",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserListResponseDto"
                 }
               }
             }
@@ -5032,82 +4955,6 @@
         ]
       }
     },
-    "/api/push/subscriptions": {
-      "get": {
-        "operationId": "PushNotificationsController_listSubscriptions",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PushSubscriptionInfoDto"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "The current user's push subscriptions, so they can see what still\nreceives their notifications.",
-        "tags": [
-          "PushNotifications"
-        ]
-      }
-    },
-    "/api/push/subscriptions/{id}": {
-      "delete": {
-        "operationId": "PushNotificationsController_revokeSubscription",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessMessageDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Revoke one of the current user's push subscriptions",
-        "tags": [
-          "PushNotifications"
-        ]
-      }
-    },
     "/api/push/test": {
       "post": {
         "operationId": "PushNotificationsController_sendTestPushToSelf",
@@ -5983,38 +5830,6 @@
         ]
       }
     },
-    "/api/storage/my-usage": {
-      "get": {
-        "operationId": "StorageQuotaController_getMyStorageStats",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserStorageStatsDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get current user's storage stats (for user settings)",
-        "tags": [
-          "StorageQuota"
-        ]
-      }
-    },
     "/api/storage/instance": {
       "get": {
         "operationId": "StorageQuotaController_getInstanceStorageStats",
@@ -6232,48 +6047,6 @@
           }
         },
         "summary": "Recalculate user's storage usage (admin only)",
-        "tags": [
-          "StorageQuota"
-        ]
-      }
-    },
-    "/api/storage/settings": {
-      "patch": {
-        "operationId": "StorageQuotaController_updateStorageSettings",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateStorageSettingsDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Update instance storage settings (admin only)",
         "tags": [
           "StorageQuota"
         ]
@@ -8414,104 +8187,6 @@
         ]
       }
     },
-    "/api/read-receipts/unread-count": {
-      "get": {
-        "operationId": "ReadReceiptsController_getUnreadCount",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "directMessageGroupId",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnreadCountDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get unread count for a specific channel or DM group\nGET /read-receipts/unread-count?channelId=xxx or ?directMessageGroupId=xxx",
-        "tags": [
-          "ReadReceipts"
-        ]
-      }
-    },
-    "/api/read-receipts/last-read": {
-      "get": {
-        "operationId": "ReadReceiptsController_getLastReadMessageId",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "directMessageGroupId",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LastReadResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get the last read message ID for a specific channel or DM group\nGET /read-receipts/last-read?channelId=xxx or ?directMessageGroupId=xxx",
-        "tags": [
-          "ReadReceipts"
-        ]
-      }
-    },
     "/api/read-receipts/dm-peer-reads/{directMessageGroupId}": {
       "get": {
         "operationId": "ReadReceiptsController_getDmPeerReads",
@@ -9330,46 +9005,6 @@
         ]
       }
     },
-    "/api/direct-messages/{id}/messages": {
-      "get": {
-        "operationId": "DirectMessagesController_getDmMessages",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaginatedMessagesResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "DirectMessages"
-        ]
-      }
-    },
     "/api/direct-messages/{id}/members": {
       "post": {
         "operationId": "DirectMessagesController_addMembers",
@@ -9469,46 +9104,6 @@
         },
         "responses": {
           "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FileUploadResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "FileUpload"
-        ]
-      }
-    },
-    "/api/file-upload/{id}": {
-      "delete": {
-        "operationId": "FileUploadController_remove",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
             "description": "",
             "content": {
               "application/json": {
@@ -10038,55 +9633,6 @@
       }
     },
     "/api/threads/{parentMessageId}/replies": {
-      "post": {
-        "operationId": "ThreadsController_createReply",
-        "parameters": [
-          {
-            "name": "parentMessageId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateThreadReplyBodyDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MessageDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Create a reply in a thread.\nPermission check: Uses message resource type to verify access to parent message context.",
-        "tags": [
-          "Threads"
-        ]
-      },
       "get": {
         "operationId": "ThreadsController_getReplies",
         "parameters": [
@@ -11647,23 +11193,6 @@
             "maxLength": 128
           }
         }
-      },
-      "UserListResponseDto": {
-        "type": "object",
-        "properties": {
-          "users": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/UserEntity"
-            }
-          },
-          "continuationToken": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "users"
-        ]
       },
       "BooleanString": {
         "type": "string",
@@ -14097,38 +13626,6 @@
           "enabled"
         ]
       },
-      "PushSubscriptionInfoDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "endpointHost": {
-            "type": "string",
-            "nullable": true,
-            "description": "Host of the push service; the full endpoint URL is never returned."
-          },
-          "userAgent": {
-            "type": "string",
-            "nullable": true
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "updatedAt": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "endpointHost",
-          "userAgent",
-          "createdAt",
-          "updatedAt"
-        ]
-      },
       "TestPushResponseDto": {
         "type": "object",
         "properties": {
@@ -14695,39 +14192,6 @@
           "event"
         ]
       },
-      "UserStorageStatsDto": {
-        "type": "object",
-        "properties": {
-          "usedBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "quotaBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "fileCount": {
-            "type": "integer"
-          },
-          "userId": {
-            "type": "string"
-          },
-          "username": {
-            "type": "string"
-          },
-          "percentUsed": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "usedBytes",
-          "quotaBytes",
-          "fileCount",
-          "userId",
-          "username",
-          "percentUsed"
-        ]
-      },
       "StorageDistributionDto": {
         "type": "object",
         "properties": {
@@ -14905,6 +14369,39 @@
           "server"
         ]
       },
+      "UserStorageStatsDto": {
+        "type": "object",
+        "properties": {
+          "usedBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "quotaBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "fileCount": {
+            "type": "integer"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "percentUsed": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "usedBytes",
+          "quotaBytes",
+          "fileCount",
+          "userId",
+          "username",
+          "percentUsed"
+        ]
+      },
       "UserStorageListResponseDto": {
         "type": "object",
         "properties": {
@@ -14935,22 +14432,6 @@
         "required": [
           "quotaBytes"
         ]
-      },
-      "UpdateStorageSettingsDto": {
-        "type": "object",
-        "properties": {
-          "defaultStorageQuotaBytes": {
-            "type": "integer",
-            "minimum": 1073741824,
-            "format": "int64"
-          },
-          "maxFileSizeBytes": {
-            "type": "integer",
-            "minimum": 1048576,
-            "maximum": 1073741824,
-            "format": "int64"
-          }
-        }
       },
       "SignedUrlResponseDto": {
         "type": "object",
@@ -16362,18 +15843,6 @@
           "mentionCount"
         ]
       },
-      "LastReadResponseDto": {
-        "type": "object",
-        "properties": {
-          "lastReadMessageId": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "lastReadMessageId"
-        ]
-      },
       "DmPeerReadDto": {
         "type": "object",
         "properties": {
@@ -17623,36 +17092,6 @@
           "userAId",
           "userBId",
           "createdAt"
-        ]
-      },
-      "CreateThreadReplyBodyDto": {
-        "type": "object",
-        "properties": {
-          "spans": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CreateMessageSpanDto"
-            }
-          },
-          "pendingAttachments": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "clientNonce": {
-            "type": "string",
-            "nullable": true,
-            "description": "The sender's id for this send (a UUID). Retrying with the same one returns\nthe same message instead of creating another.",
-            "format": "uuid"
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "spans"
         ]
       },
       "FileMetadataEntryDto": {

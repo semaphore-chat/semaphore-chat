@@ -1,3 +1,4 @@
+import { replyId, threadReply } from './helpers/thread-reply';
 import { randomUUID } from 'crypto';
 import { ClientEvents, ServerEvents } from '@semaphore-chat/shared';
 import type { Server } from 'http';
@@ -351,7 +352,7 @@ describe('Sending a message (e2e)', () => {
     });
   });
 
-  describe('POST /threads/:id/replies', () => {
+  describe('sendThreadReply', () => {
     async function parent() {
       const res = await restSend('sender', {
         channelId,
@@ -359,17 +360,17 @@ describe('Sending a message (e2e)', () => {
       }).expect(201);
       return (res.body as { id: string }).id;
     }
-    const restReply = (
+    const reply = (
       who: Who,
       parentMessageId: string,
       body: Record<string, unknown> = {},
     ) =>
-      http()
-        .post(`/api/threads/${parentMessageId}/replies`)
-        .set('Authorization', auth(who))
-        .send({ spans: spans(randomUUID()), attachments: [], ...body });
+      threadReply(app, auth(who), parentMessageId, {
+        spans: spans(randomUUID()),
+        ...body,
+      });
 
-    it('broadcasts the reply and the new count, like the socket', async () => {
+    it('broadcasts the reply and the new count', async () => {
       const parentMessageId = await parent();
       const reader = await subscribed('reader');
       const newReply = nextEvent<{
@@ -381,10 +382,10 @@ describe('Sending a message (e2e)', () => {
         ServerEvents.THREAD_REPLY_COUNT_UPDATED,
       );
 
-      const res = await restReply('sender', parentMessageId).expect(201);
+      const sent = replyId(await reply('sender', parentMessageId));
 
       const heard = await newReply;
-      expect(heard.reply.id).toBe((res.body as { id: string }).id);
+      expect(heard.reply.id).toBe(sent);
       expect(heard.parentMessageId).toBe(parentMessageId);
       expect(await count).toMatchObject({ parentMessageId, replyCount: 1 });
     });
@@ -392,12 +393,17 @@ describe('Sending a message (e2e)', () => {
     it('rejects a body that fails the DTO rules', async () => {
       const parentMessageId = await parent();
 
-      await restReply('sender', parentMessageId, { clientNonce: '' }).expect(
-        400,
-      );
-      await restReply('sender', parentMessageId, { attachments: 'abc' }).expect(
-        400,
-      );
+      const invalid = {
+        ok: false,
+        error: { errorCode: 'VALIDATION_FAILED' },
+      };
+
+      expect(
+        await reply('sender', parentMessageId, { clientNonce: '' }),
+      ).toMatchObject(invalid);
+      expect(
+        await reply('sender', parentMessageId, { attachments: 'abc' }),
+      ).toMatchObject(invalid);
     });
 
     it('refuses a DM thread reply from an instance owner not in the group', async () => {
@@ -407,9 +413,11 @@ describe('Sending a message (e2e)', () => {
       }).expect(201);
       const text = randomUUID();
 
-      await restReply('owner', (dm.body as { id: string }).id, {
-        spans: spans(text),
-      }).expect(403);
+      expect(
+        await reply('owner', (dm.body as { id: string }).id, {
+          spans: spans(text),
+        }),
+      ).toMatchObject({ ok: false, error: { errorCode: 'FORBIDDEN' } });
       expect(await db.message.count({ where: { searchText: text } })).toBe(0);
     });
 
@@ -424,12 +432,11 @@ describe('Sending a message (e2e)', () => {
         ServerEvents.NEW_THREAD_REPLY,
       );
 
-      const res = await restReply(
-        'sender',
-        (dm.body as { id: string }).id,
-      ).expect(201);
+      const sent = replyId(
+        await reply('sender', (dm.body as { id: string }).id),
+      );
 
-      expect((await newReply).reply.id).toBe((res.body as { id: string }).id);
+      expect((await newReply).reply.id).toBe(sent);
     });
 
     it('notifies the thread subscribers', async () => {
@@ -439,7 +446,7 @@ describe('Sending a message (e2e)', () => {
         .set('Authorization', auth('reader'))
         .expect((res) => expect(res.status).toBeLessThan(300));
 
-      await restReply('sender', parentMessageId).expect(201);
+      replyId(await reply('sender', parentMessageId));
 
       const notes = await eventually(
         () =>
@@ -459,10 +466,10 @@ describe('Sending a message (e2e)', () => {
       const clientNonce = randomUUID();
       const body = { spans: spans(randomUUID()), clientNonce };
 
-      await restReply('sender', parentMessageId, body).expect(201);
-      await restReply('sender', parentMessageId, body).expect(201);
+      replyId(await reply('sender', parentMessageId, body));
+      replyId(await reply('sender', parentMessageId, body));
       // A later reply proves the retry's broadcast, if any, had time to arrive.
-      await restReply('sender', parentMessageId).expect(201);
+      replyId(await reply('sender', parentMessageId));
 
       const received = await eventually(
         () => Promise.resolve(heard.length),
@@ -569,12 +576,10 @@ describe('Sending a message (e2e)', () => {
       const parentMessageId = (parent.body as { id: string }).id;
       const replies: string[] = [];
       for (let i = 0; i < count; i++) {
-        const reply = await http()
-          .post(`/api/threads/${parentMessageId}/replies`)
-          .set('Authorization', auth('sender'))
-          .send({ spans: spans(randomUUID()), attachments: [] })
-          .expect(201);
-        replies.push((reply.body as { id: string }).id);
+        const reply = await threadReply(app, auth('sender'), parentMessageId, {
+          spans: spans(randomUUID()),
+        });
+        replies.push(replyId(reply));
       }
       return { parentMessageId, replies };
     }

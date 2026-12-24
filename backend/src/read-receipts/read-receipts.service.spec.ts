@@ -808,158 +808,56 @@ describe('ReadReceiptsService', () => {
     });
   });
 
-  describe('getUnreadCount', () => {
+  describe('getUnreadCounts', () => {
     const userId = 'user-123';
-    const channelId = 'channel-123';
-    const dmGroupId = 'dm-group-123';
 
-    it('should return unread count for a channel with existing read receipt', async () => {
-      const lastReadMessageId = 'message-100';
-      const lastReadMessage = MessageFactory.build({
-        id: lastReadMessageId,
-        channelId,
-        sentAt: new Date('2024-01-01'),
-      });
-      const readReceipt = ReadReceiptFactory.buildForChannel({
-        userId,
-        channelId,
-        lastReadMessageId,
-      });
-
-      mockDatabase.readReceipt.findFirst.mockResolvedValue(readReceipt);
-      mockDatabase.message.findUnique.mockResolvedValue(lastReadMessage);
+    it('counts only unread-worthy messages after the read position, and unread mentions', async () => {
+      const sentAt = new Date('2024-01-01');
+      mockDatabase.readReceipt.findMany.mockResolvedValue([
+        ReadReceiptFactory.buildForChannel({
+          userId: 'user-123',
+          channelId: 'channel-1',
+          lastReadMessageId: 'message-100',
+        }),
+      ]);
+      mockDatabase.membership.findMany.mockResolvedValue([
+        { communityId: 'community-1' },
+      ]);
+      channelAccessService.visibleChannelIds.mockResolvedValue(['channel-1']);
+      mockDatabase.channel.findMany.mockResolvedValue([]);
+      mockDatabase.directMessageGroupMember.findMany.mockResolvedValue([]);
+      mockDatabase.notification.groupBy.mockResolvedValue([]);
+      mockDatabase.message.findMany.mockResolvedValue([
+        { id: 'message-100', sentAt },
+      ]);
       mockDatabase.message.count.mockResolvedValue(5);
-      mockDatabase.notification.count.mockResolvedValue(2);
 
-      const result = await service.getUnreadCount(userId, channelId);
+      await service.getUnreadCounts('user-123');
 
-      expect(result).toEqual({
-        channelId,
-        directMessageGroupId: undefined,
-        unreadCount: 5,
-        mentionCount: 2,
-        lastReadMessageId,
-        lastReadAt: readReceipt.lastReadAt,
+      // Thread replies are not unread messages
+      expect(countsAsUnread('user-123')).toMatchObject({
+        parentMessageId: null,
       });
       expect(mockDatabase.message.count).toHaveBeenCalledWith({
         where: {
-          channelId,
-          sentAt: { gt: lastReadMessage.sentAt },
+          channelId: 'channel-1',
+          sentAt: { gt: sentAt },
           ...countsAsUnread('user-123'),
         },
       });
-      expect(mockDatabase.notification.count).toHaveBeenCalledWith({
-        where: {
-          ...NOTIFICATION_MESSAGE_NOT_REMOVED,
-          userId,
-          read: false,
-          dismissed: false,
-          channelId,
-          type: { in: ['USER_MENTION', 'SPECIAL_MENTION'] },
-        },
-      });
-    });
-
-    it('should return unread count for a DM group with existing read receipt', async () => {
-      const lastReadMessageId = 'message-200';
-      const lastReadMessage = MessageFactory.buildDirectMessage({
-        id: lastReadMessageId,
-        directMessageGroupId: dmGroupId,
-        sentAt: new Date('2024-01-01'),
-      });
-      const readReceipt = ReadReceiptFactory.buildForDirectMessageGroup({
-        userId,
-        directMessageGroupId: dmGroupId,
-        lastReadMessageId,
-      });
-
-      mockDatabase.readReceipt.findFirst.mockResolvedValue(readReceipt);
-      mockDatabase.message.findUnique.mockResolvedValue(lastReadMessage);
-      mockDatabase.message.count.mockResolvedValue(3);
-      mockDatabase.notification.count.mockResolvedValue(1);
-
-      const result = await service.getUnreadCount(userId, undefined, dmGroupId);
-
-      expect(result).toEqual({
-        channelId: undefined,
-        directMessageGroupId: dmGroupId,
-        unreadCount: 3,
-        mentionCount: 1,
-        lastReadMessageId,
-        lastReadAt: readReceipt.lastReadAt,
-      });
-      expect(mockDatabase.notification.count).toHaveBeenCalledWith({
-        where: {
-          ...NOTIFICATION_MESSAGE_NOT_REMOVED,
-          userId,
-          read: false,
-          dismissed: false,
-          directMessageGroupId: dmGroupId,
-          type: { in: ['USER_MENTION', 'SPECIAL_MENTION', 'DIRECT_MESSAGE'] },
-        },
-      });
-    });
-
-    it('should return total message count when no read receipt exists', async () => {
-      mockDatabase.readReceipt.findFirst.mockResolvedValue(null);
-      mockDatabase.message.count.mockResolvedValue(10);
-      mockDatabase.notification.count.mockResolvedValue(0);
-
-      const result = await service.getUnreadCount(userId, channelId);
-
-      expect(result).toEqual({
-        channelId,
-        directMessageGroupId: undefined,
-        unreadCount: 10,
-        mentionCount: 0,
-      });
-      expect(mockDatabase.message.count).toHaveBeenCalledWith({
-        where: { channelId, ...countsAsUnread('user-123') },
-      });
-    });
-
-    it('should throw BadRequestException when neither channelId nor directMessageGroupId is provided', async () => {
-      await expect(service.getUnreadCount(userId)).rejects.toThrow(
-        BadRequestException,
+      expect(mockDatabase.notification.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            ...NOTIFICATION_MESSAGE_NOT_REMOVED,
+            userId: 'user-123',
+            read: false,
+            dismissed: false,
+            channelId: { in: ['channel-1'] },
+            type: { in: ['USER_MENTION', 'SPECIAL_MENTION'] },
+          },
+        }),
       );
     });
-
-    it('should throw BadRequestException when both channelId and directMessageGroupId are provided', async () => {
-      await expect(
-        service.getUnreadCount(userId, channelId, dmGroupId),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('should exclude thread replies from unread counts', async () => {
-      const lastReadMessageId = 'message-100';
-      const lastReadMessage = MessageFactory.build({
-        id: lastReadMessageId,
-        channelId,
-        sentAt: new Date('2024-01-01'),
-      });
-      const readReceipt = ReadReceiptFactory.buildForChannel({
-        userId,
-        channelId,
-        lastReadMessageId,
-      });
-
-      mockDatabase.readReceipt.findFirst.mockResolvedValue(readReceipt);
-      mockDatabase.message.findUnique.mockResolvedValue(lastReadMessage);
-      mockDatabase.message.count.mockResolvedValue(3);
-      mockDatabase.notification.count.mockResolvedValue(0);
-
-      await service.getUnreadCount(userId, channelId);
-
-      expect(mockDatabase.message.count).toHaveBeenCalledWith({
-        where: expect.objectContaining({
-          parentMessageId: null,
-        }),
-      });
-    });
-  });
-
-  describe('getUnreadCounts', () => {
-    const userId = 'user-123';
 
     it('should return unread counts for all channels and DM groups', async () => {
       const communityId = 'community-123';
@@ -1308,69 +1206,6 @@ describe('ReadReceiptsService', () => {
     });
   });
 
-  describe('getLastReadMessageId', () => {
-    const userId = 'user-123';
-    const channelId = 'channel-123';
-    const dmGroupId = 'dm-group-123';
-
-    it('should return last read message ID for a channel', async () => {
-      const lastReadMessageId = 'message-123';
-      const readReceipt = ReadReceiptFactory.buildForChannel({
-        userId,
-        channelId,
-        lastReadMessageId,
-      });
-
-      mockDatabase.readReceipt.findFirst.mockResolvedValue(readReceipt);
-
-      const result = await service.getLastReadMessageId(userId, channelId);
-
-      expect(result).toBe(lastReadMessageId);
-      expect(mockDatabase.readReceipt.findFirst).toHaveBeenCalledWith({
-        where: { userId, channelId },
-      });
-    });
-
-    it('should return last read message ID for a DM group', async () => {
-      const lastReadMessageId = 'message-456';
-      const readReceipt = ReadReceiptFactory.buildForDirectMessageGroup({
-        userId,
-        directMessageGroupId: dmGroupId,
-        lastReadMessageId,
-      });
-
-      mockDatabase.readReceipt.findFirst.mockResolvedValue(readReceipt);
-
-      const result = await service.getLastReadMessageId(
-        userId,
-        undefined,
-        dmGroupId,
-      );
-
-      expect(result).toBe(lastReadMessageId);
-    });
-
-    it('should return null when no read receipt exists', async () => {
-      mockDatabase.readReceipt.findFirst.mockResolvedValue(null);
-
-      const result = await service.getLastReadMessageId(userId, channelId);
-
-      expect(result).toBeNull();
-    });
-
-    it('should throw BadRequestException when neither channelId nor directMessageGroupId is provided', async () => {
-      await expect(service.getLastReadMessageId(userId)).rejects.toThrow(
-        BadRequestException,
-      );
-    });
-
-    it('should throw BadRequestException when both channelId and directMessageGroupId are provided', async () => {
-      await expect(
-        service.getLastReadMessageId(userId, channelId, dmGroupId),
-      ).rejects.toThrow(BadRequestException);
-    });
-  });
-
   describe('getDmPeerReads', () => {
     const userId = 'user-123';
     const dmGroupId = 'dm-group-123';
@@ -1593,19 +1428,6 @@ describe('ReadReceiptsService', () => {
         );
       });
 
-      it('getUnreadCount', async () => {
-        await expect(
-          service.getUnreadCount(userId, 'hidden-1'),
-        ).rejects.toBeInstanceOf(NotFoundException);
-      });
-
-      it('getLastReadMessageId', async () => {
-        await expect(
-          service.getLastReadMessageId(userId, 'hidden-1'),
-        ).rejects.toBeInstanceOf(NotFoundException);
-        expect(mockDatabase.readReceipt.findFirst).not.toHaveBeenCalled();
-      });
-
       it('getMessageReaders', async () => {
         await expect(
           service.getMessageReaders('msg-1', 'hidden-1', undefined, userId),
@@ -1627,14 +1449,6 @@ describe('ReadReceiptsService', () => {
               lastReadMessageId: 'msg-1',
               directMessageGroupId: 'dm-1',
             } as any),
-        ],
-        [
-          'getUnreadCount',
-          () => service.getUnreadCount(userId, undefined, 'dm-1'),
-        ],
-        [
-          'getLastReadMessageId',
-          () => service.getLastReadMessageId(userId, undefined, 'dm-1'),
         ],
         [
           'getMessageReaders',

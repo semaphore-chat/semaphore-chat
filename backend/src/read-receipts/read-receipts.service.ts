@@ -380,77 +380,6 @@ export class ReadReceiptsService {
   }
 
   /**
-   * Get the unread count for a specific channel or DM group
-   */
-  async getUnreadCount(
-    userId: string,
-    channelId?: string,
-    directMessageGroupId?: string,
-  ): Promise<UnreadCount> {
-    // Validate that exactly one is provided
-    if (
-      (!channelId && !directMessageGroupId) ||
-      (channelId && directMessageGroupId)
-    ) {
-      throw new BadRequestException(
-        'Must provide exactly one of channelId or directMessageGroupId',
-      );
-    }
-
-    await this.assertContextAccess(userId, channelId, directMessageGroupId);
-
-    // Find the read receipt
-    const readReceipt = await this.databaseService.readReceipt.findFirst({
-      where: channelId
-        ? { userId, channelId }
-        : { userId, directMessageGroupId },
-    });
-
-    // Build notification type filter for mention counts
-    const mentionTypes = directMessageGroupId
-      ? (['USER_MENTION', 'SPECIAL_MENTION', 'DIRECT_MESSAGE'] as const)
-      : (['USER_MENTION', 'SPECIAL_MENTION'] as const);
-
-    const notificationWhere = {
-      userId,
-      read: false,
-      dismissed: false,
-      ...(channelId ? { channelId } : { directMessageGroupId }),
-      type: { in: [...mentionTypes] },
-      ...NOTIFICATION_MESSAGE_NOT_REMOVED,
-    };
-
-    // Everything is unread until there is a position. A receipt can't outlive
-    // its message (cascade), and deleting one moves it first.
-    const lastReadMessage =
-      readReceipt &&
-      (await this.databaseService.message.findUnique({
-        where: { id: readReceipt.lastReadMessageId },
-        select: { sentAt: true },
-      }));
-
-    const [unreadCount, mentionCount] = await Promise.all([
-      this.databaseService.message.count({
-        where: {
-          ...(channelId ? { channelId } : { directMessageGroupId }),
-          ...(lastReadMessage && { sentAt: { gt: lastReadMessage.sentAt } }),
-          ...countsAsUnread(userId),
-        },
-      }),
-      this.databaseService.notification.count({ where: notificationWhere }),
-    ]);
-
-    return {
-      channelId,
-      directMessageGroupId,
-      unreadCount,
-      mentionCount,
-      lastReadMessageId: readReceipt?.lastReadMessageId,
-      lastReadAt: readReceipt?.lastReadAt,
-    };
-  }
-
-  /**
    * Get unread counts for all channels and DM groups the user has access to
    * Optimized to avoid N+1 queries by batching database operations
    */
@@ -695,34 +624,6 @@ export class ReadReceiptsService {
     );
 
     return unreadCounts;
-  }
-
-  /**
-   * Get the last read message ID for a specific channel or DM group
-   */
-  async getLastReadMessageId(
-    userId: string,
-    channelId?: string,
-    directMessageGroupId?: string,
-  ): Promise<string | null> {
-    if (
-      (!channelId && !directMessageGroupId) ||
-      (channelId && directMessageGroupId)
-    ) {
-      throw new BadRequestException(
-        'Must provide exactly one of channelId or directMessageGroupId',
-      );
-    }
-
-    await this.assertContextAccess(userId, channelId, directMessageGroupId);
-
-    const readReceipt = await this.databaseService.readReceipt.findFirst({
-      where: channelId
-        ? { userId, channelId }
-        : { userId, directMessageGroupId },
-    });
-
-    return readReceipt?.lastReadMessageId || null;
   }
 
   /**

@@ -1,3 +1,4 @@
+import { threadReply } from './helpers/thread-reply';
 import { Server } from 'http';
 import { AddressInfo } from 'net';
 import type { Server as IoServer } from 'socket.io';
@@ -306,6 +307,12 @@ describe('Channel role visibility (e2e)', () => {
       `/file/${file.id}/metadata`,
     ];
     expect(await receives('member', id)).toBe(true);
+    const unreadCounts = async () =>
+      JSON.stringify(
+        (await as('member').get('/read-receipts/unread-counts').expect(200))
+          .body,
+      );
+    expect(await unreadCounts()).toContain(id);
     for (const path of reads) await as('member').get(path).expect(200);
     expect(await listedIn('member', id)).toEqual(
       expect.arrayContaining([true]),
@@ -323,18 +330,15 @@ describe('Channel role visibility (e2e)', () => {
       expect([path, res.status]).toEqual([path, 403]);
     }
     expect(await listedIn('member', id)).toEqual(Array(6).fill(false));
-    await as('member')
-      .get(`/read-receipts/unread-count?channelId=${id}`)
-      .expect(404);
+    expect(await unreadCounts()).not.toContain(id);
     await as('member')
       .post('/messages/reactions', { messageId, emoji: '👍' })
       .expect(403);
-    await as('member')
-      .post(`/threads/${messageId}/replies`, {
+    expect(
+      await threadReply(f.app, f.bearer('member'), messageId, {
         spans: [{ type: 'PLAINTEXT', text: 'no' }],
-        attachments: [],
-      })
-      .expect(403);
+      }),
+    ).toMatchObject({ ok: false, error: { errorCode: 'FORBIDDEN' } });
     // Everyone else still has it
     expect(await receives('owner', id)).toBe(true);
     await as('boss').get(`/messages/channel/${id}`).expect(200);

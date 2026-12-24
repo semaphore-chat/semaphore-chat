@@ -855,46 +855,6 @@ describe('ModerationService', () => {
     });
   });
 
-  describe('isUserBanned', () => {
-    it('should return false when no ban exists', async () => {
-      mockDatabase.communityBan.findUnique.mockResolvedValue(null);
-
-      const result = await service.isUserBanned(communityId, userId);
-
-      expect(result).toBe(false);
-    });
-
-    it('should return true for active ban', async () => {
-      mockDatabase.communityBan.findUnique.mockResolvedValue({
-        id: 'ban-1',
-        active: true,
-        expiresAt: null,
-      } as any);
-
-      const result = await service.isUserBanned(communityId, userId);
-
-      expect(result).toBe(true);
-    });
-
-    it('should return false and auto-expire expired ban', async () => {
-      const expiredDate = new Date(Date.now() - 86400000); // yesterday
-      mockDatabase.communityBan.findUnique.mockResolvedValue({
-        id: 'ban-1',
-        active: true,
-        expiresAt: expiredDate,
-      } as any);
-      mockDatabase.communityBan.updateMany.mockResolvedValue({ count: 1 });
-
-      const result = await service.isUserBanned(communityId, userId);
-
-      expect(result).toBe(false);
-      expect(mockDatabase.communityBan.updateMany).toHaveBeenCalledWith({
-        where: { id: 'ban-1', expiresAt: { lt: expect.any(Date) } },
-        data: { active: false },
-      });
-    });
-  });
-
   describe('kickUser', () => {
     beforeEach(() => {
       // moderator position 10 < target position 100 → can moderate
@@ -1691,44 +1651,6 @@ describe('ModerationService', () => {
 
       await expect(
         service.getCommunityIdFromChannel(channelId),
-      ).rejects.toThrow(NotFoundException);
-    });
-  });
-
-  describe('getCommunityIdFromMessage', () => {
-    it('should return community ID for valid message', async () => {
-      const channel = ChannelFactory.build({ communityId });
-      const message = MessageFactory.build({ channelId: channel.id });
-      mockDatabase.message.findUnique.mockResolvedValue({
-        ...message,
-        channel,
-      } as any);
-
-      const result = await service.getCommunityIdFromMessage(messageId);
-
-      expect(result).toBe(communityId);
-    });
-
-    it('should throw NotFoundException when message not found', async () => {
-      mockDatabase.message.findUnique.mockResolvedValue(null);
-
-      await expect(
-        service.getCommunityIdFromMessage(messageId),
-      ).rejects.toThrow(NotFoundException);
-    });
-
-    it('should throw NotFoundException for direct messages', async () => {
-      const message = MessageFactory.build({
-        channelId: null,
-        directMessageGroupId: 'dm-123',
-      });
-      mockDatabase.message.findUnique.mockResolvedValue({
-        ...message,
-        channel: null,
-      } as any);
-
-      await expect(
-        service.getCommunityIdFromMessage(message.id),
       ).rejects.toThrow(NotFoundException);
     });
   });
