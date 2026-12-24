@@ -1,5 +1,7 @@
 # Contributing
 
+**The project doesn't generally take outside code right now: please open an issue first.**
+
 Thanks for your interest in contributing to Semaphore Chat! Whether it's a bug report, feature request, or code contribution, every bit helps.
 
 ## Ways to contribute
@@ -45,7 +47,7 @@ When reporting a bug, include:
 
 ## Legal
 
-By contributing to Semaphore Chat, you agree that your contribution may be included in both open-source (AGPLv3) and commercial distributions of Semaphore Chat.
+By contributing to Semaphore Chat, you agree that your contribution is licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only).
 
 ## Questions?
 

@@ -73,6 +73,4 @@ Semaphore Chat is an open-source communication platform that gives you full cont
 
 ## License
 
-Semaphore Chat is **dual-licensed** under the [AGPLv3](license.md) and a commercial license. Free for everyone — including commercial use — as long as you comply with AGPL terms. A commercial license is available for proprietary deployments.
-
-Contact: licensing {at} semaphorechat [dot] app
+Semaphore Chat is licensed under the [AGPL-3.0-only](license.md). It is free to use, including commercially, and you may charge for hosting it, as long as you follow the AGPL.

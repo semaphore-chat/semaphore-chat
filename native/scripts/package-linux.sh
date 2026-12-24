@@ -174,11 +174,9 @@ EOF
   local doc="$stage/usr/share/doc/$PACKAGE"
   install -d "$doc"
   install -m644 "$ROOT/LICENSE.md" "$doc/LICENSE.md"
-  install -m644 "$ROOT/LICENSE_COM.md" "$doc/LICENSE_COM.md"
   cat >"$doc/copyright" <<EOF
 Semaphore Chat is licensed under the GNU Affero General Public License, version 3 only
-(AGPL-3.0-only), with a commercial licence available as an alternative. See LICENSE.md and
-LICENSE_COM.md.
+(AGPL-3.0-only). See LICENSE.md.
 
 The binary and the assets compiled into it include third-party code and data under the
 licences listed in THIRD-PARTY-LICENCES.txt.
@@ -319,7 +317,7 @@ Semaphore Chat native client $version — third-party licences
 ==============================================================
 
 This file lists the third-party code and data compiled into or shipped with this package.
-The app itself is AGPL-3.0-only (see LICENSE.md and LICENSE_COM.md).
+The app itself is AGPL-3.0-only (see LICENSE.md).
 
 Rust crates linked into the Linux binary (name, version, SPDX licence, source)
 -----------------------------------------------------------------------------
@@ -463,7 +461,6 @@ cp -a %{stagedir}/. %{buildroot}/
 
 %files
 %license %{_datadir}/doc/$PACKAGE/LICENSE.md
-%license %{_datadir}/doc/$PACKAGE/LICENSE_COM.md
 %license %{_datadir}/doc/$PACKAGE/THIRD-PARTY-LICENCES.txt
 %license %{_datadir}/doc/$PACKAGE/copyright
 %{_bindir}/$BIN_NAME
