@@ -36,9 +36,9 @@ It is a small Go service, `cmd/recorder`. It takes its work from Redis, so any n
 | flags | u8 | Bit 0: keyframe (set on every audio frame). |
 | reserved | u16 | 0. |
 
-- **While a chunk is open,** its new frames are synced and then indexed every 2 s, so a record never points at bytes that haven't reached storage.
+- **While a chunk is open,** its new frames are synced and then indexed every 2 s, so a record never points at bytes that haven't reached storage. The index is synced after each append, so another host reading shared storage sees the new records without waiting for the operating system to write them out.
 - **A finished chunk's** index is completed before the `.mkv` gets its final name.
-- **It is best effort and never affects recording.** A chunk may have no index, or one that stops short of its end: when writing or syncing fails, when storage doesn't answer within 2 s as the chunk closes, or after a crash. A reader must drop a partial last record and any record that ends past the `.mkv`'s size, and should treat anything else that looks wrong (an unknown track, offsets or times going backwards within a track) as a reason to walk the chunk.
+- **The index is best effort and never affects recording,** with one exception: when syncing the chunk's media reports lost data (an I/O error, a full disk or quota), the chunk fails as it would for a failed write. A chunk may have no index, or one that stops short of its end: when writing or syncing fails, when storage doesn't answer within 2 s as the chunk closes, or after a crash. A reader must drop a partial last record and any record that ends past the `.mkv`'s size, and should treat anything else that looks wrong (an unknown track, offsets or times going backwards within a track) as a reason to walk the chunk.
 - **Names.** The index is `c-<seq>.idx` whether the chunk is `.mkv` or still `.mkv.part`, so recovering a chunk after a crash leaves it valid. An existing index is never overwritten while its chunk exists; one left without its chunk is replaced. A removed chunk's index is removed with it.
 
 The backend's test fixtures (`backend/test/fixtures/replay-chunks`) come from this writer: `recorder/scripts/fixtures.sh`.

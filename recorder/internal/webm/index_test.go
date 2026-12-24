@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -236,7 +236,7 @@ func (f fakeSync) Close() error {
 }
 
 type checkedFile struct {
-	io.WriteCloser
+	indexFile
 	write func([]byte) error
 }
 
@@ -244,13 +244,13 @@ func (c checkedFile) Write(p []byte) (int, error) {
 	if err := c.write(p); err != nil {
 		return 0, err
 	}
-	return c.WriteCloser.Write(p)
+	return c.indexFile.Write(p)
 }
 
 // wrapIndexWrites runs check on every write to an index; an error fails it.
 func wrapIndexWrites(t *testing.T, check func([]byte) error) {
 	create := createFile
-	createFile = func(path string) (io.WriteCloser, error) {
+	createFile = func(path string) (indexFile, error) {
 		f, err := create(path)
 		return checkedFile{f, check}, err
 	}
@@ -397,7 +397,7 @@ func TestIndexFailuresDoNotStopTheRecording(t *testing.T) {
 	full := errors.New("no space left on device")
 	for name, inject := range map[string]func(*testing.T){
 		"create": func(*testing.T) {
-			createFile = func(string) (io.WriteCloser, error) { return nil, full }
+			createFile = func(string) (indexFile, error) { return nil, full }
 		},
 		"header": func(t *testing.T) {
 			wrapIndexWrites(t, func([]byte) error { return full })
@@ -405,11 +405,9 @@ func TestIndexFailuresDoNotStopTheRecording(t *testing.T) {
 		"open for sync": func(*testing.T) {
 			openSync = func(string) (syncFile, error) { return nil, full }
 		},
-		"sync": func(*testing.T) {
-			openSync = func(string) (syncFile, error) {
-				return fakeSync{sync: func() error { return full }}, nil
-			}
-		},
+		// Sync errors that don't mean lost data
+		"sync unsupported": func(*testing.T) { failMediaSync(syscall.EINVAL) },
+		"sync missing":     func(*testing.T) { failMediaSync(syscall.ENOSYS) },
 		"append": func(t *testing.T) {
 			wrapIndexWrites(t, func(p []byte) error {
 				if len(p)%20 == 0 {
@@ -437,6 +435,131 @@ func TestIndexFailuresDoNotStopTheRecording(t *testing.T) {
 				t.Fatalf("%d warnings, %d slots held", logs.warnings(), len(indexSlots))
 			}
 		})
+	}
+}
+
+func failMediaSync(err error) {
+	openSync = func(path string) (syncFile, error) {
+		return fakeSync{sync: func() error { return &os.PathError{Op: "sync", Path: path, Err: err} }}, nil
+	}
+}
+
+// A sync of the chunk that reports lost data fails the chunk, whether it
+// happens while the chunk is open or as it closes.
+func TestLostWriteAtSyncFailsTheChunk(t *testing.T) {
+	for _, errno := range []syscall.Errno{syscall.EIO, syscall.ENOSPC, syscall.EDQUOT} {
+		for _, when := range []string{"open", "closing"} {
+			t.Run(fmt.Sprintf("%d %s", errno, when), func(t *testing.T) {
+				restore(t)
+				indexEvery = time.Hour
+				if when == "open" {
+					indexEvery = time.Millisecond
+				}
+				failMediaSync(errno)
+				// Not before the frames are written
+				written := make(chan struct{})
+				open := openSync
+				openSync = func(path string) (syncFile, error) {
+					f, err := open(path)
+					return fakeSync{sync: func() error { <-written; return f.Sync() }}, err
+				}
+				w, path, _ := newChunk(t)
+				write(t, w, 2)
+				close(written)
+				if when == "open" {
+					eventually(t, "the writer to fail", func() bool { return w.file.Err() != nil })
+					if err := w.WriteVideo(false, 3000, []byte{0, 0, 0, 1, 0x41}); !errors.Is(err, errno) {
+						t.Fatalf("write: %v", err)
+					}
+				}
+				if err := w.Close(); !errors.Is(err, errno) {
+					t.Fatalf("close: %v", err)
+				}
+				if size(path) != -1 || size(path+PartSuffix) <= 0 || len(indexSlots) != 0 {
+					t.Fatalf("chunk %d, part %d, slots %d", size(path), size(path+PartSuffix), len(indexSlots))
+				}
+			})
+		}
+	}
+}
+
+type syncedIndex struct {
+	indexFile
+	sync func() error
+}
+
+func (s syncedIndex) Sync() error { return s.sync() }
+
+// wrapIndexSync replaces the sync of every index with sync, given its path.
+func wrapIndexSync(sync func(string) error) {
+	create := createFile
+	createFile = func(path string) (indexFile, error) {
+		f, err := create(path)
+		return syncedIndex{f, func() error { return sync(path) }}, err
+	}
+}
+
+func TestAppendedRecordsAreSynced(t *testing.T) {
+	restore(t)
+	indexEvery = time.Millisecond
+	var synced atomic.Int64
+	wrapIndexSync(func(path string) error { synced.Store(size(path)); return nil })
+	w, path, _ := newChunk(t)
+	frames := write(t, w, 2)
+	eventually(t, "the records to be synced", func() bool { return synced.Load() >= int64(8+20*(frames-1)) })
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if synced.Load() != size(IndexPath(path)) {
+		t.Fatalf("%d bytes synced of %d", synced.Load(), size(IndexPath(path)))
+	}
+}
+
+// A failed sync of the index, even one reporting lost data, ends the index
+// and nothing else.
+func TestIndexSyncFailureDoesNotStopTheRecording(t *testing.T) {
+	restore(t)
+	indexEvery = time.Millisecond
+	wrapIndexSync(func(string) error { return syscall.EIO })
+	w, path, logs := newChunk(t)
+	write(t, w, 2)
+	eventually(t, "the index to fail", func() bool { return logs.warnings() == 1 })
+	write(t, w, 2)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if size(path) <= 0 || len(indexSlots) != 0 {
+		t.Fatalf("chunk %d bytes, %d slots held", size(path), len(indexSlots))
+	}
+}
+
+func TestAbortReleasesTheIndex(t *testing.T) {
+	restore(t)
+	indexEvery = time.Millisecond
+	var closed atomic.Int64
+	openSync = func(string) (syncFile, error) {
+		return fakeSync{sync: func() error { return nil }, close: func() { closed.Add(1) }}, nil
+	}
+	w, path, _ := newChunk(t)
+	write(t, w, 1)
+	w.Abort()
+	w.Abort()
+	if closed.Load() != 1 || len(indexSlots) != 0 || size(path) != -1 || size(path+PartSuffix) <= 0 {
+		t.Fatalf("closed %d, slots %d, chunk %d", closed.Load(), len(indexSlots), size(path))
+	}
+}
+
+// Every recording's open chunk gets an index, however many are configured.
+func TestIndexesAreSizedForTheSessions(t *testing.T) {
+	restore(t)
+	const sessions = 100
+	SizeIndexes(sessions)
+	for range sessions {
+		w, _, logs := newChunk(t)
+		defer func() { _ = w.Close() }()
+		if logs.warnings() != 0 {
+			t.Fatal("a session's chunk has no index")
+		}
 	}
 }
 

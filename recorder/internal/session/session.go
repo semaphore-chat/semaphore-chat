@@ -137,6 +137,7 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) (runEr
 		return err
 	}
 	sink := newChunkSink(store, spec, dir, log)
+	defer sink.release() // chunks still open after a panic
 	if err := sink.recover(); err != nil {
 		log.Warn("could not recover the previous owner's chunk", "err", err)
 	}

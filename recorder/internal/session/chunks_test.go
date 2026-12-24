@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -387,5 +388,41 @@ func TestRecoveryKeepsTheIndex(t *testing.T) {
 	}
 	if got := strings.Join(files(t, dir), " "); got != "c-000003.idx c-000003.mkv" {
 		t.Fatalf("files %v", got)
+	}
+}
+
+type panickingStore struct{ *fakeStore }
+
+func (panickingStore) SetOpenChunk(context.Context, string, control.OpenChunk) error { panic("boom") }
+
+// indexing reports whether an index's goroutine is running.
+func indexing() bool {
+	b := make([]byte, 1<<20)
+	return strings.Contains(string(b[:runtime.Stack(b, true)]), "webm.(*chunkIndex).run")
+}
+
+func TestReleaseAfterAPanicEndsTheIndex(t *testing.T) {
+	dir := t.TempDir()
+	sink := newChunkSink(panickingStore{newStore()}, testSpec(), dir, quiet())
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		defer sink.release() // as Run does
+		_ = record(sink, 90, nil)
+	}()
+	if recovered != "boom" {
+		t.Fatalf("panic %v", recovered)
+	}
+	// The goroutine closes its done channel just before it returns
+	for i := 0; indexing(); i++ {
+		if i == 5000 {
+			t.Fatal("the index is still running")
+		}
+		<-time.After(time.Millisecond)
+	}
+	for _, f := range files(t, dir) {
+		if strings.HasSuffix(f, ".mkv") {
+			t.Fatalf("renamed: %s", f)
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/at-wat/ebml-go/mkvcore"
 	"github.com/at-wat/ebml-go/webm"
@@ -41,6 +42,9 @@ type stickyFile struct {
 	f   *os.File
 	mu  sync.Mutex
 	err error
+	// A failed sync of the chunk (index.go). Not under mu: the index's
+	// goroutine must never wait for a write
+	syncErr atomic.Pointer[error]
 	// Sees every byte that was written
 	index *chunkIndex
 }
@@ -74,9 +78,14 @@ func (s *stickyFile) Close() error {
 	return nil
 }
 
+func (s *stickyFile) syncFailed(err error) { s.syncErr.CompareAndSwap(nil, &err) }
+
 func (s *stickyFile) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if p := s.syncErr.Load(); p != nil && s.err == nil {
+		s.err = *p
+	}
 	return s.err
 }
 
@@ -115,6 +124,7 @@ func create(path string, tracks []webm.TrackEntry, log *slog.Logger, opts ...mkv
 	}
 	idx := &chunkIndex{path: IndexPath(path), log: log}
 	sf := &stickyFile{f: f, index: idx}
+	idx.failMedia = sf.syncFailed
 	ws, err := webm.NewSimpleBlockWriter(sf, tracks, append([]mkvcore.BlockWriterOption{
 		// Frames arrive in order already: no reordering buffer
 		mkvcore.WithBlockInterceptor(nil),
@@ -158,6 +168,10 @@ func (w *Writer) WriteAudio(ms int64, data []byte) error {
 	return err
 }
 
+// Abort releases the index of a writer that will never be closed (after a
+// panic). The chunk keeps its .part name.
+func (w *Writer) Abort() { w.index.close(false) }
+
 // Close finishes the file and its index, and renames the file to its final
 // name.
 func (w *Writer) Close() error {
@@ -182,5 +196,9 @@ func (w *Writer) Close() error {
 	// Before the chunk gets its final name, so a finished chunk's index is
 	// complete
 	w.index.close(true)
+	// The last sync may be the one that learns of a lost write
+	if err := w.file.Err(); err != nil {
+		return fmt.Errorf("writing %s: %w", w.path, err)
+	}
 	return os.Rename(w.path+PartSuffix, w.path)
 }

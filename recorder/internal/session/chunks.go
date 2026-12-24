@@ -22,6 +22,7 @@ const maxSeqSkips = 1000
 type openChunk struct {
 	seq  int
 	file string
+	w    *webm.Writer
 }
 
 type pendingChunk struct {
@@ -112,7 +113,7 @@ func (s *chunkSink) open(c mux.Chunk) (mux.Writer, error) {
 		}
 		s.log.Warn("chunk file exists, skipping its number", "file", file)
 	}
-	s.chunks[c.Index] = openChunk{seq: seq, file: file}
+	s.chunks[c.Index] = openChunk{seq: seq, file: file, w: w}
 	rec := s.openRecord(c, seq, file)
 	s.current = &rec
 	if len(s.pending) == 0 {
@@ -212,6 +213,14 @@ func (s *chunkSink) flush() {
 	}
 	if err != nil {
 		s.log.Warn("could not update the open chunk", "err", err)
+	}
+}
+
+// release frees what chunks that were never closed hold (after a panic).
+// Their files stay as they are.
+func (s *chunkSink) release() {
+	for _, oc := range s.chunks {
+		oc.w.Abort()
 	}
 }
 

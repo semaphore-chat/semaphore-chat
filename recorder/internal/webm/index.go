@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -53,14 +54,14 @@ var (
 	indexEvery = 2 * time.Second
 	// How long Close waits for the last sync and records
 	indexCloseWait = 2 * time.Second
-	// Indexes alive at once. A sync that hangs keeps its goroutine and files,
-	// so this bounds what hanging storage can pile up; chunks beyond it are
-	// recorded without an index.
+	// Indexes alive at once (see SizeIndexes). A sync that hangs keeps its
+	// goroutine and files, so this bounds what hanging storage can pile up;
+	// chunks beyond it are recorded without an index.
 	indexSlots = make(chan struct{}, 64)
 	// The chunk, opened a second time to sync it: a sync that hangs then
 	// can't hold up the writer's own descriptor, or its Close
 	openSync   = func(path string) (syncFile, error) { return os.Open(path) }
-	createFile = func(path string) (io.WriteCloser, error) {
+	createFile = func(path string) (indexFile, error) {
 		return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o664)
 	}
 )
@@ -68,6 +69,26 @@ var (
 type syncFile interface {
 	Sync() error
 	Close() error
+}
+
+type indexFile interface {
+	syncFile
+	io.Writer
+}
+
+// Index slots beyond one for each recording's open chunk, for those still
+// waiting for storage.
+const indexSpare = 16
+
+// SizeIndexes sizes the limit on indexes for a process running at most
+// maxSessions recordings at once. Call it before the first chunk.
+func SizeIndexes(maxSessions int) { indexSlots = make(chan struct{}, maxSessions+indexSpare) }
+
+// lostWrite reports whether a failed sync of the chunk means its data didn't
+// reach storage. The sync consumes such an error (on NFS), so the writer's own
+// Close would not see it.
+func lostWrite(err error) bool {
+	return errors.Is(err, syscall.EIO) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
 }
 
 type record struct {
@@ -230,6 +251,8 @@ func (s *scanner) complete() []record {
 type chunkIndex struct {
 	path string
 	log  *slog.Logger
+	// Fails the chunk itself (a lostWrite); it must not block
+	failMedia func(error)
 
 	mu   sync.Mutex
 	scan scanner
@@ -300,7 +323,7 @@ func (x *chunkIndex) start(media string) {
 	<-slots
 }
 
-func (x *chunkIndex) run(media syncFile, out io.WriteCloser, slots chan struct{}, every time.Duration) {
+func (x *chunkIndex) run(media syncFile, out indexFile, slots chan struct{}, every time.Duration) {
 	defer close(x.done)
 	defer func() { <-slots }()
 	defer func() { _ = media.Close() }()
@@ -325,8 +348,8 @@ func (x *chunkIndex) run(media syncFile, out io.WriteCloser, slots chan struct{}
 }
 
 // flush syncs the chunk, then appends the records of what it held before the
-// sync.
-func (x *chunkIndex) flush(media syncFile, out io.Writer) error {
+// sync, and syncs the index, so that other hosts see them.
+func (x *chunkIndex) flush(media syncFile, out indexFile) error {
 	if x.quit.Load() {
 		return nil
 	}
@@ -335,6 +358,9 @@ func (x *chunkIndex) flush(media syncFile, out io.Writer) error {
 	x.mu.Unlock()
 	if len(records) > 0 {
 		if err := media.Sync(); err != nil {
+			if lostWrite(err) {
+				x.failMedia(err)
+			}
 			return err
 		}
 		if x.quit.Load() {
@@ -345,6 +371,9 @@ func (x *chunkIndex) flush(media syncFile, out io.Writer) error {
 			b = r.appendTo(b)
 		}
 		if _, err := out.Write(b); err != nil {
+			return err
+		}
+		if err := out.Sync(); err != nil {
 			return err
 		}
 	}
