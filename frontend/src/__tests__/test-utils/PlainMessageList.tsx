@@ -40,11 +40,14 @@ const PlainMessageList = forwardRef<MessageListCoreHandle, PlainMessageListProps
           />
         )}
         {ctx.showUnreadDivider && <div data-testid="unread-divider">{ctx.unreadCount} new messages</div>}
+        {/* The row's roving Tab stop, as a screen's row has it. */}
+        {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
         <div
           data-testid={`msg-${message.id}`}
           data-grouped={ctx.grouped ? 'true' : 'false'}
           data-day-shown-above={ctx.dayShownAbove ? 'true' : 'false'}
           data-row-focus-target="true"
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
           tabIndex={ctx.isRovingFocused ? 0 : -1}
           onKeyDown={(event) => {
             if (event.target === event.currentTarget) ctx.onRovingKeyDown(event, ctx.index);

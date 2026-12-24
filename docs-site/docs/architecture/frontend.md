@@ -124,7 +124,7 @@ React contexts provide cross-cutting state:
 
 **Messaging**: `useMessages`, `useSendMessage`, `useMentionAutocomplete`, `useMessagePermissions`, `useMessageVisibility`, `useMessageFileUpload`
 
-**Voice**: `useVoiceConnection`, `useRoom`, `useScreenShare` (the controls and the Electron picker), `useScreenShareSession` (what a share does to the call: the audio-failed notice, opening the video panel on your own share; mounted once per call by `VoiceSessionEffects`), `useLocalMediaState`, `useDeviceSettings`, `useDeviceTest`, `usePushToTalk`, `useSpeakingDetection`, `useVoiceParticipantCount`, `useVoicePresenceHeartbeat`, `useVoiceRecovery`, `useVoiceSettings`, `useParticipantTracks`, `useDeafenEffect`
+**Voice**: `useVoiceConnection`, `useRoom`, `useScreenShareSession` (what a share does to the call: the audio-failed notice, opening the video panel on your own share; mounted once per call by `VoiceSessionEffects`), `useLocalMediaState`, `usePushToTalk`, `useSpeakingDetection`, `useVoiceParticipantCount`, `useVoicePresenceHeartbeat`, `useVoiceRecovery`, `useVoiceSettings`, `useParticipantTracks`, `useDeafenEffect`
 
 **Real-time**: `useSocket`, `useTypingUsers`, `useTypingEmitter`, `useNotifications`, `useNotificationSideEffects`, `useAutoMarkNotificationsRead`, `useReadReceipts`
 
@@ -134,15 +134,15 @@ React contexts provide cross-cutting state:
 
 **UI**: `useResponsive`, `useSwipeGesture`, `useHapticFeedback`, `useDebounce`, `useThemeSync`, `usePWA`, `usePWAInstall`
 
-**Profile**: `useCurrentUser`, `useProfileForm`, `useCommunityForm`
+**Profile**: `useCurrentUser`, `useCommunityForm`
 
 ### The shell
 
-The web and desktop apps show the new design (`shell/lounge/`, built on `src/kit`). `shell/useShellChoice.ts` picks the screen for the route; the debug pages are the only signed-in routes shown without the shell around them. `main.tsx` starts fetching the shell's chunk before React renders. The old screens are still in the tree until they are deleted, but nothing in the app reaches them.
+The web and desktop apps show the new design (`shell/lounge/`, built on `src/kit`). `shell/useShellChoice.ts` picks the screen for the route; the debug pages are the only signed-in routes shown without the shell around them. `main.tsx` starts fetching the shell's chunk before React renders.
 
 ### The shared data layer (`src/data/`)
 
-Headless hooks that both the classic screens and the new design's shell read, so the two can never disagree: `useUnreadSummary` / `useChannelUnread` (unread per channel, per community, the inbox), `useCommunityChannels` (text and voice, in position order), `useVoiceRoomPeople` (LiveKit in your own room, server presence elsewhere) and `useJoinVoiceRoom`, `useCommunityMembers` (Hosts / Around / Away of the loaded pages; bulk presence), `useCallBarModel` and `useVoiceNotice` (the call bar and the voice notice), `useCommunityActions`. They read the same query keys the socket handlers keep live and never open their own socket subscription. `src/data` may not import MUI, the kit, components or pages: an ESLint block and `__tests__/shell/loungeImportBoundary.test.ts` (which also follows transitive imports) enforce it.
+Headless hooks that the shell's screens read, so they can never disagree: `useUnreadSummary` / `useChannelUnread` (unread per channel, per community, the inbox), `useCommunityChannels` (text and voice, in position order), `useVoiceRoomPeople` (LiveKit in your own room, server presence elsewhere) and `useJoinVoiceRoom`, `useCommunityMembers` (Hosts / Around / Away of the loaded pages; bulk presence), `useCallBarModel` and `useVoiceNotice` (the call bar and the voice notice), `useCommunityActions`. They read the same query keys the socket handlers keep live and never open their own socket subscription. `src/data` may not import MUI, the kit, components or pages: an ESLint block and `__tests__/shell/loungeImportBoundary.test.ts` (which also follows transitive imports) enforce it.
 
 ### Sending messages and attachments
 
@@ -162,4 +162,4 @@ Use the centralized platform utility for detection:
 import { isElectron, isWeb, hasElectronFeature } from './utils/platform';
 ```
 
-Platform differences are encapsulated in hooks (e.g., `useScreenShare()` handles Electron source picker vs browser native). Keep platform checks out of components. The Electron preload API (`window.electronAPI`) is read only by `utils/electronBridge.ts`: non-React code calls `getElectronAPI()`, components and hooks call `useElectronAPI()` (overridable with `<ElectronProvider>`), and tests fake it with `createFakeElectronAPI()`. See [Code Patterns](../contributing/code-patterns.md#the-electron-bridge).
+Platform differences are encapsulated in hooks (e.g., `useScreenShareSession()`). Keep platform checks out of components. The Electron preload API (`window.electronAPI`) is read only by `utils/electronBridge.ts`: non-React code calls `getElectronAPI()`, components and hooks call `useElectronAPI()` (overridable with `<ElectronProvider>`), and tests fake it with `createFakeElectronAPI()`. See [Code Patterns](../contributing/code-patterns.md#the-electron-bridge).

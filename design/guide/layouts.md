@@ -673,26 +673,21 @@ make up an answer on your own screen.
 
 ## Registering a screen
 
-The web app shows a screen in the new shell only where it is registered. A
-route that is not registered, and a registered route at a width it does not
-list, stays on the old shell exactly as before. Registering a screen takes two
+The web app's signed-in pages all show in the shell, at every width. The only
+pages shown without it are the debug pages. Registering a screen takes two
 things and nothing else:
 
 1. **One entry in `LOUNGE_ROUTES`** (`frontend/src/shell/loungeRoutes.ts`):
 
    ```ts
    {
-     path: '/community/:communityId',
-     widths: ['phone'],
+     path: COMMUNITY_HOME_PATH,   // '/community/:communityId'
      load: () => import('./lounge/screens/CommunityHomeScreen'),
    },
    ```
 
-   - `path` is the same pattern as in `routes.tsx`: the old screen still shows
-     it at the other widths, and for everyone with the new design off. The
-     registry test fails when the path is missing from `routes.tsx`.
-   - `widths` lists the width ranges where the screen is converted. List a
-     width only when the screen is finished there.
+   - `path` is the same pattern as in `routes.tsx`. The registry test fails
+     when the path is missing from `routes.tsx`.
    - `load` imports one module under `shell/lounge/screens/`, so each screen is
      its own lazy chunk.
 2. **A descriptor**, the module's default export (`shell/lounge/screen.ts`).
@@ -713,38 +708,18 @@ things and nothing else:
    Do not set `links` on a real screen. It is only for test fixtures (see
    below), and the registry test checks that.
 
-The real entries so far, both at phone width only:
+Rules that come with them:
 
-| Path | Screen | Notes |
-|---|---|---|
-| `/community/:communityId` (`COMMUNITY_HOME_PATH`) | `CommunityHomeScreen` | The community's channels and rooms (left pane). |
-| `/community/:communityId/channel/:channelId` (`CHANNEL_CHAT_PATH`) | `ChannelChatScreen` | A text channel's chat (centre pane). The chat fixture's descriptor without `links`. `.../search` stays the old shell's, and so does a voice channel's route (below). |
-| `/settings`, `/settings/:section` (`USER_SETTINGS_PATH`, `USER_SETTINGS_SECTION_PATH`) | `UserSettingsScreen` | The user's settings on the `settings` template, Voice & video (`/settings/voice`) included. |
-
-Four rules came with them:
-
-- **Never claim a static sibling.** A pattern such as `/community/:communityId`
-  also matches `/community/create`. `chooseShell` ranks the registered routes
-  together with the old shell's static siblings (`CLASSIC_STATIC_PATHS` in
-  `loungeRoutes.ts`) the way React Router ranks `routes.tsx`, so a static
-  segment wins and the old shell keeps it. The registry test walks every route
-  of `routes.tsx` and fails when the new shell would take a path the old router
-  gives to another route: add the sibling to `CLASSIC_STATIC_PATHS`.
-- **Real screens are web-only for now.** In the desktop app (`isElectron()`)
-  only the `/__lounge` fixtures can be the new shell; every real route stays on
-  the old shell at every width and zoom.
+- **Paths rank as React Router ranks them.** A pattern such as
+  `/community/:communityId` also matches `/community/create`; `chooseShell` ranks
+  the registered routes so that a static segment wins. A path of the app with no
+  screen here shows without the shell, and anything else is the not-found screen.
 - **One pattern, two kinds of channel.** `/community/:communityId/channel/:channelId`
-  is a text channel's chat and a voice channel's call view. The path cannot
-  tell them apart, so the community's left island notes the voice channels of
-  every list it loads (`shell/voiceChannelMemory.ts`), and `chooseShell` gives a
-  noted voice channel's route to the old shell (its call view, where the call
-  bar's "Open call view" leads). A cold link to a voice channel shows the new
-  shell until that list is in. The chat itself waits for the list too: skeleton
-  rows while it loads, "Couldn't load the channel" with Try again if it fails,
-  a plain "Voice channel" state with Back for a voice channel (it also notes the
-  id, so the shell flips), and a composer, reactions and message actions only
-  for a channel the list says is a text channel. The connected call's channel
-  is noted by the app shell, so "Open call view" never needs the list.
+  is a text channel's chat and a voice channel's room. The path cannot tell them
+  apart, so the screen (`ChannelChatScreen`) picks by the channel's type:
+  skeleton rows while the channel list loads, "Couldn't load the channel" with
+  Try again if it fails, and a composer, reactions and message actions only for a
+  channel the list says is a text channel.
 - **Right content needs a way in on a phone.** A phone screen whose descriptor
   has right content (the members) gives a control that opens it: the community
   header's "N online" (`useScreenChrome().setRightOpen(true)`), plain text only
@@ -772,7 +747,7 @@ on the web. The header's count reads "N online" and shows only when a source
 knows the whole community's number.
 
 **Test fixtures.** A path under `/__lounge` is a hidden fixture, never a real
-route: with the new design off it is the old shell's "Page not found". The
+route: without `?design=lounge` it is not found. The
 community fixture, `/__lounge/community/:communityId`, puts every piece of the
 shell on real data around a placeholder centre, so the end-to-end tests can
 check the pieces before a real screen is registered. The settings fixture
