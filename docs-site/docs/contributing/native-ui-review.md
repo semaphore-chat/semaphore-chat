@@ -108,8 +108,9 @@ the section you publish.
 
 ## In CI
 
-`.github/workflows/native-spike.yml` runs the tool in the Linux job for pull requests that touch
-`native/**`, against the PR's base, after the job's `verify.sh` (which already built `rig-shot`).
+`.github/workflows/native.yml` runs the tool in its own job, beside the checks, for pull requests
+that touch something the desktop app draws from (`native/scripts/ui-review-needed.sh`), against the
+PR's base.
 It uploads `native/.ui-review/out` as the `native-ui-review` artifact and writes the section into
 the job summary. It fails the job only when a story doesn't render.
 

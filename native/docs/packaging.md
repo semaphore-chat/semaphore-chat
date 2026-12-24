@@ -732,7 +732,7 @@ stock NSIS 3.08, `7z`) with no network:
   `update/installer.rs`.
 
 The updater's Windows-only code runs on a real Windows runner in the `windows-link` job of
-`native-spike.yml` ("Windows-only updater tests", the `windows_only_*` tests): the owner and
+`native.yml` ("Windows-only updater tests", the `windows_only_*` tests): the owner and
 access-list check on a new `%LOCALAPPDATA%` folder (plain and `\\?\` canonical paths) and its
 refusal of `C:\ProgramData` and `C:\Windows\Temp`; the installer lock (writing, renaming and
 deleting the checked file fail while its handle is held, and `CreateProcess` on it succeeds);
@@ -798,7 +798,7 @@ compile on both versions is the guard.
 - **linux-packages** (`ubuntu-latest`, 120 min): checkout, `scripts/package-linux.sh`,
   `scripts/test-packages.sh`, upload `native/dist-packages/*` as `native-linux-packages`.
 - **windows-portable** (`windows-latest`, 120 min): rustup from `rust-toolchain.toml`, the same
-  `fxc.exe` and vendored-renderer checks as `native-spike.yml`, `cargo build --locked --profile
+  `fxc.exe` and vendored-renderer checks as `native.yml`, `cargo build --locked --profile
   dist -p semaphore-app --features player` with `SEMAPHORE_PACKAGED=1`, `dumpbin /dependents` (fails if a
   non-system DLL is needed), and a zip with the exe, both licence files, the generated
   third-party list and a README, uploaded as `native-windows-portable`. Then it asserts

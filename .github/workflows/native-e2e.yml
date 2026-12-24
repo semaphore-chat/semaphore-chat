@@ -3,7 +3,7 @@ name: Native end to end
 # The headless end-to-end suite (`native/scripts/slice-e2e.sh`: the real app on lavapipe twice
 # against the fake server, every run compared shot for shot), and the media engine's video tests
 # against a real LiveKit. It takes about half an hour, which is too slow for every pull request, so
-# it runs nightly and on dispatch only. The pull request gates stay in native-spike.yml (build,
+# it runs nightly and on dispatch only. The pull request gates stay in native.yml (build,
 # policy, headless render).
 on:
   schedule:
@@ -35,7 +35,7 @@ jobs:
     # `semaphore-test`. The suite needs the image (Arch's glib2, lavapipe, clang/lld from the
     # pinned snapshot); on the bare runner the .cargo/config.toml link args find no glib and the
     # run is not the deterministic one the shot comparison expects. The cargo registry is restored
-    # from the copy native-spike.yml saves on main; the target directory is not cached.
+    # from the copy native.yml saves on main; the target directory is not cached.
     defaults:
       run:
         working-directory: native

@@ -32,6 +32,6 @@ check run "design tokens" design/tokens.json
 check run "design colour" design/colour.json
 check run "design icons" design/icons/add.svg
 check run "design fonts" design/fonts/Roboto.ttf
-check run "the workflow" .github/workflows/native-spike.yml
+check run "the workflow" .github/workflows/native.yml
 check run "scenarios" native/fixtures/scenarios/a.json
 exit "$fail"

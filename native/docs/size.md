@@ -2,7 +2,7 @@
 
 Measured 2026-11-11 on `native/size` (= `f22bf60f`), Linux x86_64, in the pinned build image
 (`scripts/in-image.sh`, Rust 1.99.1, clang/lld). Windows numbers come from the CI artifact of the
-latest successful "Native Spike" run on `main` (run 42988152950, commit `8e25bd6d`). MB = 10^6 bytes.
+latest successful "Native" (then "Native Spike") run on `main` (run 42988152950, commit `8e25bd6d`). MB = 10^6 bytes.
 
 **Measured** means a build or a file was measured as written here. **Estimate** means the number is
 derived from the link map or from proportions of measured builds, and is labelled as such.

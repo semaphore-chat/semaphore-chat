@@ -107,7 +107,7 @@ jobs:
           persist-credentials: false
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      # gpui-pre-windows compiles its D3D11 shaders with fxc in release, as in native-spike.yml.
+      # gpui-pre-windows compiles its D3D11 shaders with fxc in release, as in native.yml.
       - name: Check fxc.exe is available
         shell: pwsh
         run: |

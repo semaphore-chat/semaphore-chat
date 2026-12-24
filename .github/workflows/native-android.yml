@@ -25,6 +25,9 @@ on:
       - 'design/vectors/**'
       - 'design/tokens.json'
       - '.github/workflows/native-android.yml'
+      # Documents alone start nothing: nothing here reads them.
+      - '!native/docs/**'
+      - '!**/README.md'
   pull_request:
     paths:
       - 'native/**'
@@ -33,6 +36,9 @@ on:
       - 'design/vectors/**'
       - 'design/tokens.json'
       - '.github/workflows/native-android.yml'
+      # Documents alone start nothing: nothing here reads them.
+      - '!native/docs/**'
+      - '!**/README.md'
   workflow_dispatch:
 
 concurrency:

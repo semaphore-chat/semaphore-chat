@@ -67,7 +67,7 @@ profile whose patents have mostly expired, while HE-AAC's (2003) run longer (bel
 (`scripts/package-linux.sh`, `native-package.yml`'s Windows job), so the Linux packages, the
 Windows zip and the installer all decode AAC-LC. The player without AAC still exists for tests and
 is how the refusal paths are proven: `cargo test -p semaphore-player --no-default-features` (Linux
-in `scripts/verify.sh`, Windows in `native-spike.yml`). `player-aac` is gone.
+in `scripts/verify.sh`, Windows in `native.yml`; on pull requests neither runs it). `player-aac` is gone.
 
 **Where it is enforced** (four layers, so no path reaches the decoder unchecked):
 
