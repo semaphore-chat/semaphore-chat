@@ -25,7 +25,7 @@ doesn't carry the version (so a package built from another version can't slip in
 that isn't exactly one file of each kind. Run scripts/check-manifest.py on the result.
 
 A release of one app (`--parts desktop` or `--parts android`) takes only that app's files and
-needs `--previous <latest.json>`, the manifest of the newest release that shipped an app (verified
+needs `--previous <latest.json>`, the manifest of the newest release that shipped the other app (verified
 by scripts/previous-manifest.sh). The other app's entries are copied from it unchanged, so
 latest.json still lists all six packages; SHA256SUMS lists only the files. The top-level version
 and notes_url are the desktop's, so an Android-only release keeps the previous ones; a desktop-only

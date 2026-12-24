@@ -859,7 +859,7 @@ released must be 0.17.0 or later: an older one reads only the feed's top-level v
    section to `main`.
 
 What the workflows do: only that app is built. `previous_tag`, the newest earlier release that
-published an app, gives its `native-latest.json`, which `scripts/previous-manifest.sh` checks
+published the left-out app, gives its `native-latest.json`, which `scripts/previous-manifest.sh` checks
 against the committed public key (no secret, so dry runs do it too). The new manifest copies the
 other app's entries from it unchanged, so it still lists all six packages; a desktop-only one
 keeps the APK entry, and an Android-only one keeps the top-level version and notes link. The other
@@ -946,7 +946,9 @@ GH_REPO=semaphore-chat/semaphore-chat native/scripts/update-feed.sh \
 
 To move the feed *back* to an older release, the never-backwards rule refuses; delete the feed's
 `latest.json` asset first (`gh release delete-asset native-preview-feed latest.json`), then run
-the script. The feed is broken for the minute in between.
+the script. The feed is broken for the minute in between. The next release must then ship the app
+you backed out: a release that leaves it out carries its entries from the newest **published**
+release, not from the feed, and would offer the bad build again.
 
 Versions are plain `X.Y.Z` (the Windows package step takes no `-rc.1`), validated before anything
 builds; the packages are built as that version, assembly refuses a file whose name carries
@@ -993,6 +995,9 @@ jobs; never delete a published release.**
   job per concurrency group (`native-release-feed`); a third
   arrival cancels the pending one before it starts. Nothing is half-written; it only needs a
   re-run. If re-running isn't possible, use "Manual feed recovery" above.
+- `feed` failed with "one app is newer and the other would go back": an earlier release published
+  after this one was built, so this one carries the older build of the other app. The feed is
+  unchanged. Release the next version of this release's app: it carries the newer build.
 - A build job failed: a re-run fixes a passing fault. For a code fault, fix it on `main` and tag
   the **next** version (release tags can't be moved or deleted); for a failed hotfix, cherry-pick
   the fix onto its branch and tag the next version there. If the failed version had a

@@ -10,8 +10,8 @@
 # Prints key=value lines for $GITHUB_OUTPUT: server, desktop, android (true/false), apps
 # (desktop or android), partial, and server_tag, desktop_tag, android_tag: the release that holds
 # each part's current build (this one's tag if the part ships, else the newest lower v* tag that
-# shipped it). previous_tag, set only when exactly one of the apps ships: the newest lower v* tag
-# that shipped an app, whose update manifest the other app's entries are carried over from.
+# shipped it). previous_tag, set only when exactly one of the apps ships: the left-out app's tag,
+# whose update manifest its entries are carried over from.
 #
 # Any subset of Server, Desktop, Android, in any letter case. No section or no line means all
 # three, and nothing else is checked. A partial release is refused unless it is a patch release,
@@ -197,14 +197,12 @@ if [ "$partial" = true ]; then
   check="${RELEASE_PARTS_CHECK_PUBLISHED:-}"
   [ -z "$check" ] || [ -n "${GITHUB_REPOSITORY:-}" ] || die "GITHUB_REPOSITORY is not set"
 
-  # The parts to find an earlier release of: those left out, and both apps when only one ships.
+  # The parts to find an earlier release of: those left out, and Android for the message below.
   needed=()
   for part in "${PARTS[@]}"; do
-    if [ "${wanted[$part]}" = false ] \
-      || { [ "$part" != server ] && [ "${wanted[desktop]}" != "${wanted[android]}" ]; }; then
-      needed+=("$part")
-    fi
+    [ "${wanted[$part]}" = true ] || needed+=("$part")
   done
+  if [ "${wanted[desktop]}" = false ] && [ "${wanted[android]}" = true ]; then needed+=(android); fi
 
   # Newest first; each tag's own CHANGELOG section says what it was to ship.
   declare -A found unpublished
@@ -243,7 +241,7 @@ if [ "$partial" = true ]; then
     [ -n "$android" ] || die "no earlier release shipped android"
     ! older "${android#v}" "$ANDROID_OWN_VERSION_FROM" \
       || die "the last Android app released is ${android#v}, older than $ANDROID_OWN_VERSION_FROM: it would offer itself again after a desktop-only release. Ship Desktop and Android together"
-    previous_tag="$(printf '%s\n' "$android" "${found[desktop]:-}" | sort -V | tail -1)"
+    if [ "${wanted[desktop]}" = true ]; then previous_tag=${tag[android]}; else previous_tag=${tag[desktop]}; fi
   fi
 
   for part in "${PARTS[@]}"; do

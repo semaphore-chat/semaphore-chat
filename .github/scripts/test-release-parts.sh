@@ -285,6 +285,16 @@ for code in 500 403 000; do
 done
 newrepo; change native/x; section 0.17.1 "Parts: Desktop, Android"; answers "ghcr.io/token 403"
 refuses 0.17.1 "no pull token" "no ghcr.io pull token"
+# 0.17.1 (Android) is tagged but not yet published when 0.17.2 (desktop) is released without it.
+newrepo; git checkout -q -b android; change native/android/x; release 0.17.1 "Parts: Android"
+git checkout -q -b desktop v0.17.0; change native/crates/semaphore-app/a; section 0.17.2 "Parts: Desktop"
+answers "download/v0.17.1/ 404"
+expect 0.17.2 "an unpublished Android release is passed over" android_tag=v0.17.0 previous_tag=v0.17.0
+git tag v0.17.2
+# It publishes; the next desktop release carries its APK, not 0.17.2's copy of 0.17.0's.
+git checkout v0.17.1 -- native/android; change native/crates/semaphore-app/a
+section 0.17.3 "Parts: Desktop"; answers
+expect 0.17.3 "the APK comes from the left-out app's own release" android_tag=v0.17.1 previous_tag=v0.17.1
 export PATH="$real_path"
 unset RELEASE_PARTS_CHECK_PUBLISHED GITHUB_REPOSITORY
 for workflow in release docker-publish helm-publish; do

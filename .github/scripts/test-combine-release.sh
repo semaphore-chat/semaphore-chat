@@ -188,6 +188,7 @@ case "$1 $2" in
       cp "$a" "$FEED_DIR/"
     done ;;
   "release download")
+    [ -z "${FAIL_DOWNLOAD:-}" ] || { echo "HTTP 502" >&2; exit 1; }
     dir=""; patterns=()
     while [ $# -gt 0 ]; do
       case "$1" in --dir) dir="$2"; shift ;; --pattern) patterns+=("$2"); shift ;; esac; shift
@@ -271,8 +272,9 @@ while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done
 cp "$PUB/${url#*/releases/download/}" "$out"
 EOF
 chmod +x "$stub/curl"
-previous() {  # <tag> <out dir> [<public key>]
-  PATH="$stub:$PATH" PUB="$work/pub" native/scripts/previous-manifest.sh "$1" "$REPO" "$2" "${3:-$work/pub.pem}"
+previous() {  # <tag> <app> <out dir> [<public key>] [<repository>]
+  PATH="$stub:$PATH" PUB="$work/pub" native/scripts/previous-manifest.sh "$1" "$2" "${5:-$REPO}" "$3" \
+    "${4:-$work/pub.pem}"
 }
 apk_name() { echo "semaphore-chat-native-$1-android-arm64.apk"; }
 desktop_names() {
@@ -291,7 +293,9 @@ one_app() {
   fi
   if [[ "$parts" == *android* ]]; then random "$d/packages/$(apk_name "$version")"; fi
   if [ "$parts" != desktop,android ]; then
-    previous "v$from" "$d/previous" >/dev/null
+    local left_out=android
+    [ "$parts" = desktop ] || left_out=desktop
+    previous "v$from" "$left_out" "$d/previous" >/dev/null
     assemble=(--parts "$parts" --previous "$d/previous/native-latest.json")
     combine=(--parts "$parts" --carried "$d/carried")
     check=(--previous "$d/previous/native-latest.json")
@@ -351,15 +355,19 @@ assets_are "$work/99.1.0/assets" "${new_desktop[@]}" "$(apk_name 99.1.0)"
 ok "the full release after them: both versions match again"
 
 echo "== what a release of one app refuses"
-previous v99.0.2 "$work/prev" >/dev/null
+previous v99.0.2 desktop "$work/prev" >/dev/null
 ok "the previous manifest verifies"
-refuses "a previous manifest signed by another key" previous v99.0.2 "$work/x20" \
+refuses "a previous manifest signed by another key" previous v99.0.2 desktop "$work/x20" \
   native/packaging/update-signing-key.pub.pem
 cp -R "$work/pub/v99.0.2" "$work/pub/v99.0.3"
-refuses "another release's signed manifest" previous v99.0.3 "$work/x21"
-refuses "a tag that isn't vX.Y.Z" previous 'v99.0.2/../x' "$work/x22"
+refuses_for "is not 99.0.3" "another release's signed manifest" previous v99.0.3 desktop "$work/x21"
+refuses_for "is not 99.0.2" "a release that only carried the app over" previous v99.0.2 android "$work/x21a"
+refuses_for "is not desktop or android" "an app that isn't one" previous v99.0.2 server "$work/x21b"
+refuses_for "is not owner/name" "a repository that isn't owner/name" \
+  previous v99.0.2 desktop "$work/x21c" "" "$REPO/extra"
+refuses "a tag that isn't vX.Y.Z" previous 'v99.0.2/../x' desktop "$work/x22"
 sed -i 's/99\.0\.1/99.0.9/' "$work/pub/v99.0.3/native-latest.json"
-refuses "a tampered previous manifest" previous v99.0.3 "$work/x23"
+refuses "a tampered previous manifest" previous v99.0.3 desktop "$work/x23"
 grep -q 'NOT a signature' "$work/refused.log" || fail "refused for another reason than the signature"
 
 c="$work/99.0.1"
@@ -379,6 +387,16 @@ recarry; random "$work/carried/extra"
 refuses_for "unexpected carried files" "an extra carried file" again d
 refuses_for "such a release needs it" "one app with nothing carried" python3 \
   .github/scripts/combine-release.py --version 99.0.1 --native "$c/native" --parts android --out "$work/x25"
+refuses_for "is not desktop, android or both" "a part that isn't an app" python3 \
+  .github/scripts/combine-release.py --version 99.0.1 --native "$c/native" --parts android,server \
+  --carried "$c/carried" --out "$work/x27"
+refuses_for "such a release needs it" "a full release with carried files" combine --native "$native" \
+  --carried "$c/carried" --out "$work/x28"
+recarry; cp -R "$c/native" "$work/twice"
+jq '.artifacts += [.artifacts[] | select(.kind == "deb")]' "$c/native/latest.json" >"$work/twice/latest.json"
+refuses_for "has 2 entries for Semaphore-Chat-Linux.deb" "two entries for one carried package" \
+  python3 .github/scripts/combine-release.py --version 99.0.1 --native "$work/twice" --parts android \
+  --carried "$work/carried" --out "$work/x29"
 jq '.artifacts[0].size += 1' "$c/native/latest.json" >"$work/x26.json"
 refuses "a carried entry that isn't the previous one" python3 native/scripts/check-manifest.py \
   --previous "$c/previous/native-latest.json" "$work/x26.json" "$c"/packages/*
@@ -402,6 +420,12 @@ stays() {  # <at> <older release>
   grep -q 'release upload' "$work/gh.log" && fail "the feed at $1 was replaced by $2"
   grep -q 'would go back' "$work/feed.log" || fail "no warning"
 }
+mixed() {  # one app newer, the other older: the run fails and the feed stays
+  : >"$work/gh.log"
+  feed && fail "$1 passed"
+  grep -q 'release upload' "$work/gh.log" && fail "$1 replaced the feed"
+  grep -q 'the other would go back' "$work/feed.log" || { cat "$work/feed.log" >&2; fail "$1: wrong reason"; }
+}
 moves "$V" 99.0.1
 ok "the feed moves when only the APK is newer"
 moves 99.0.1 99.0.2
@@ -413,13 +437,39 @@ ok "the feed refuses to take the desktop back"
 # Desktop newer but Android older than the live feed, and the other way round.
 jq '.version = "99.0.5"' "$work/pub/v$V/native-latest.json" >"$work/mixed.json"
 manifest="$work/mixed.json" signature="$work/pub/v$V/native-latest.json.sig"
-feed_at 99.0.1; : >"$work/gh.log"; feed || fail "a mixed manifest failed the feed"
-grep -q 'release upload' "$work/gh.log" && fail "a newer desktop took the APK back"
+feed_at 99.0.1; mixed "a newer desktop with an older APK"
 jq '(.artifacts[] | select(.kind == "apk") | .version) = "99.0.5"' "$work/pub/v$V/native-latest.json" \
   >"$work/mixed.json"
-feed_at 99.0.2; : >"$work/gh.log"; feed || fail "a mixed manifest failed the feed"
-grep -q 'release upload' "$work/gh.log" && fail "a newer APK took the desktop back"
-ok "one app newer never takes the other back"
+feed_at 99.0.2; mixed "a newer APK with an older desktop"
+ok "one app newer and the other older fails, and the feed stays"
+
+# 99.1.1 (Android) is still unpublished when 99.1.2 (desktop) is built, so that carries 99.1.0's APK.
+one_app 99.1.1 android 99.1.0
+one_app 99.1.2 desktop 99.1.0
+one_app 99.1.3 desktop 99.1.1
+versions_are "$work/99.1.3/assets/native-latest.json" 99.1.3 99.1.1 || fail "99.1.3 doesn't carry APK 99.1.1"
+ok "the next desktop release carries the late release's APK"
+for order in "99.1.1 99.1.2" "99.1.2 99.1.1"; do
+  read -r first late <<<"$order"
+  moves 99.1.0 "$first"
+  manifest="$work/pub/v$late/native-latest.json" signature="$manifest.sig"
+  mixed "$late after $first"
+  manifest="$work/pub/v99.1.3/native-latest.json" signature="$manifest.sig"
+  : >"$work/gh.log"; feed || { cat "$work/feed.log" >&2; fail "99.1.3 after $first failed"; }
+  serves || fail "99.1.3 didn't move the feed after $first"
+  ok "published $first then $late: the second fails, and 99.1.3 moves the feed"
+done
+
+manifest="$work/pub/v99.0.2/native-latest.json" signature="$manifest.sig"
+feed_at 99.0.1; : >"$work/gh.log"
+FAIL_DOWNLOAD=1 feed && fail "a feed that can't be downloaded was replaced"
+grep -q 'release upload' "$work/gh.log" && fail "it was uploaded over unread"
+grep -q "can't be downloaded" "$work/feed.log" || { cat "$work/feed.log" >&2; fail "wrong reason"; }
+ok "a live latest.json that can't be downloaded fails the run"
+rm "$feeddir/latest.json"
+feed || { cat "$work/feed.log" >&2; fail "a feed with no latest.json wasn't filled"; }
+serves || fail "a feed with no latest.json doesn't serve the new pair"
+ok "a feed with no latest.json is filled"
 
 echo "== release notes of one app"
 DESKTOP_TAG=v99.0.0 ANDROID_TAG=v99.0.1 native/scripts/release-notes.sh --section 99.0.1 HEAD "$REPO" \

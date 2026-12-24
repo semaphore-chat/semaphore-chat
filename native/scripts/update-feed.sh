@@ -8,7 +8,8 @@
 # Run it LAST, after the versioned release is published and every file the manifest names is
 # checked to be there, so the feed never names a file that isn't. The desktop's version (the top
 # level) and Android's (the APK entry's) are compared separately, and neither ever goes back: if
-# one would, the feed is left alone, so re-running an old release changes nothing. Creates the feed
+# one would, the feed is left alone, so re-running an old release changes nothing. It fails when
+# one app is newer and the other older: that newer build doesn't reach anyone. Creates the feed
 # release (at <target-commit>) if it doesn't exist, and keeps its title and description current.
 #
 # Safe to re-run, and a failure never leaves a half-written feed behind for long:
@@ -89,11 +90,19 @@ if serves_new; then
   exit 0
 fi
 
-if gh release download "$FEED_TAG" --pattern latest.json --dir "$work/current" 2>/dev/null; then
+if ! gh release download "$FEED_TAG" --pattern latest.json --dir "$work/current" 2>/dev/null; then
+  # Nothing to compare with only if the feed really has none: otherwise it could go back.
+  live_id="$(asset_id latest.json)" || die "can't list the feed's assets: run this script again"
+  [ -z "$live_id" ] || die "the feed has a latest.json that can't be downloaded: run this script again"
+else
   if live="$(versions "$work/current/latest.json" 2>/dev/null)"; then
     read -r live_desktop live_android <<<"$live"
     if older "$desktop" "$live_desktop" || older "$android" "$live_android"; then
-      echo "::warning::the feed is at desktop $live_desktop, Android $live_android, and this is $version: one would go back, so it is left as it is"
+      at="the feed is at desktop $live_desktop, Android $live_android, and this is $version"
+      if older "$live_desktop" "$desktop" || older "$live_android" "$android"; then
+        die "$at: one app is newer and the other would go back, so the feed is left as it is (native/docs/packaging.md, \"If a release run fails\")"
+      fi
+      echo "::warning::$at: it would go back, so it is left as it is"
       exit 0
     fi
   fi

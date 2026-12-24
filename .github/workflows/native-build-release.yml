@@ -45,7 +45,7 @@ on:
         required: false
         default: true
       previous_tag:
-        description: 'When an app is left out: the newest earlier tag that shipped an app (vX.Y.Z)'
+        description: 'When an app is left out: the newest earlier tag that shipped that app (vX.Y.Z)'
         type: string
         required: false
         default: ''
@@ -182,15 +182,36 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Each by name: a `native-*` pattern would also match this job's own output from an earlier
+      # attempt ("Re-run all jobs") and mix its packages with the fresh ones.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.desktop
         with:
-          pattern: native-*
+          name: native-linux-packages
           path: built
-          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.desktop
+        with:
+          name: native-windows-portable
+          path: built
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.desktop
+        with:
+          name: native-windows-installer
+          path: built
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.android
+        with:
+          name: native-android-apk
+          path: built
       # Needs no secret, so a dry run does it too.
       - name: The previous release's manifest
         if: inputs.previous_tag != ''
-        run: native/scripts/previous-manifest.sh "$PREVIOUS_TAG" "$GITHUB_REPOSITORY" previous
+        run: |
+          set -euo pipefail
+          left_out=android
+          [ "$DESKTOP" = true ] || left_out=desktop
+          native/scripts/previous-manifest.sh "$PREVIOUS_TAG" "$left_out" "$GITHUB_REPOSITORY" previous
       - name: Assemble the release
         run: |
           set -euo pipefail

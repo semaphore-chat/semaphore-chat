@@ -15,7 +15,7 @@ name: Release
 #     sees a release with half its files, and both jobs are re-runnable on their own.
 #   - A native failure fails the release.
 #   - A release of one app builds only that one. The other's update-feed entries and fixed-name
-#     downloads are carried over from the newest release that shipped an app, checked by
+#     downloads are carried over from the newest release that shipped that app, checked by
 #     signature, size and SHA-256. Desktop only is titled `Desktop X.Y.Z`.
 #   - `prepare` reads which parts the release ships from the `Parts:` line of its CHANGELOG.md
 #     section (.github/scripts/release-parts.sh; no line: all of them), and fails on a wrong one.
@@ -255,7 +255,9 @@ jobs:
         if: needs.native.result == 'success' && needs.prepare.outputs.previous_tag != ''
         run: |
           set -euo pipefail
-          native/scripts/previous-manifest.sh "$PREVIOUS_TAG" "$GITHUB_REPOSITORY" previous
+          left_out=android
+          [ "$DESKTOP" = true ] || left_out=desktop
+          native/scripts/previous-manifest.sh "$PREVIOUS_TAG" "$left_out" "$GITHUB_REPOSITORY" previous
           manifest="$(find built/native -name latest.json)"
           releases="https://github.com/$GITHUB_REPOSITORY/releases/download"
           urls="$(jq -r '.artifacts[].url' "$manifest")"

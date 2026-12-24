@@ -34,6 +34,13 @@ refuses() {
   ok "$what is refused: $(tail -1 "$work/refused.log")"
 }
 
+# A refusal must be for the reason under test, not some other check.
+refuses_for() {
+  local why="$1" what="$2"; shift 2
+  refuses "$what" "$@"
+  grep -qF -- "$why" "$work/refused.log" || fail "$what was refused for another reason than '$why'"
+}
+
 echo "== fixture artifacts ($VERSION)"
 artifacts="$work/artifacts"
 mkdir -p "$artifacts"
@@ -156,15 +163,15 @@ apk="$artifacts/semaphore-chat-native-$VERSION-android-arm64.apk"
 assemble_one() {
   python3 "$SCRIPTS/assemble-release.py" --version "$VERSION" --tag "$TAG" --repo "$REPO" "$@"
 }
-refuses "one app without the previous manifest" assemble_one --parts android --out "$work/p1" "$apk"
-refuses "a previous manifest for a full release" assemble_one --previous "$release/latest.json" \
+refuses_for "such a release needs it" "one app without the previous manifest" assemble_one --parts android --out "$work/p1" "$apk"
+refuses_for "such a release needs it" "a previous manifest for a full release" assemble_one --previous "$release/latest.json" \
   --out "$work/p2" "${files[@]}"
-refuses "a file of the app that is left out" assemble_one --parts android \
+refuses_for "leaves desktop out" "a file of the app that is left out" assemble_one --parts android \
   --previous "$release/latest.json" --out "$work/p3" "${files[@]}"
-refuses "a part that isn't an app" assemble_one --parts server \
+refuses_for "is not desktop, android or both" "a part that isn't an app" assemble_one --parts android,server \
   --previous "$release/latest.json" --out "$work/p4" "$apk"
 printf '{"version": "0.9.0", "artifacts": []}\n' >"$work/empty.json"
-refuses "a previous manifest with nothing to carry" assemble_one --parts android \
+refuses_for "to carry over" "a previous manifest with nothing to carry" assemble_one --parts android \
   --previous "$work/empty.json" --out "$work/p5" "$apk"
 # A previous APK entry from before it had its own version.
 python3 - "$release/latest.json" "$work/old.json" <<'EOF'
@@ -184,7 +191,30 @@ EOF
 check_one() { python3 "$SCRIPTS/check-manifest.py" --previous "$work/old.json" "$@"; }
 check_one "$work/p6/latest.json" "$work"/p6/*.{AppImage,deb,rpm,zip,exe} >/dev/null
 ok "desktop only: the copied APK entry gets the previous version, and the manifest checks"
-refuses "a release with some desktop files missing" check_one "$work/p6/latest.json" "$work"/p6/*.deb
+refuses_for "some desktop files are missing" "a release with some desktop files missing" check_one "$work/p6/latest.json" "$work"/p6/*.deb
+
+assemble_one --parts android --previous "$release/latest.json" --out "$work/p7" "$apk" >/dev/null
+# `edited <python on the manifest m>`: the Android-only manifest, changed, in $work/edited.json.
+edited() {
+  python3 - "$work/p7/latest.json" "$work/edited.json" "$1" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+exec(sys.argv[3])
+json.dump(m, open(sys.argv[2], "w"), indent=2)
+EOF
+}
+check_android() {
+  python3 "$SCRIPTS/check-manifest.py" --previous "$release/latest.json" "$work/edited.json" "$work"/p7/*.apk
+}
+edited 'pass'
+check_android >/dev/null
+ok "Android only: the manifest checks"
+edited 'm["artifacts"] = [a for a in m["artifacts"] if a["kind"] != "windows-nsis"]'
+refuses_for "is not listed any more" "a manifest that drops a previous entry" check_android
+edited 'm["version"] = "99.0.0"'
+refuses_for "version is not the previous manifest's" "an Android-only release that moves the desktop's version" check_android
+edited 'm["notes_url"] += "x"'
+refuses_for "notes_url is not the previous manifest's" "an Android-only release that moves the desktop's notes" check_android
 
 echo "== sign with a throwaway key, verify"
 keys="$work/keys"
