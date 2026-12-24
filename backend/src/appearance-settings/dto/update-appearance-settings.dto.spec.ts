@@ -90,7 +90,6 @@ describe('UpdateAppearanceSettingsDto', () => {
       'intensity',
       'baseColor',
       'matchSystem',
-      'newDesign',
       'loadRemoteContent',
     ] as const;
 
@@ -104,22 +103,17 @@ describe('UpdateAppearanceSettingsDto', () => {
     }
   });
 
-  it('should accept boolean matchSystem, newDesign and loadRemoteContent', async () => {
+  it('should accept boolean matchSystem and loadRemoteContent', async () => {
     const dto = createDto({
       matchSystem: true,
-      newDesign: false,
       loadRemoteContent: false,
     });
     const errors = await validate(dto);
     expect(errors).toHaveLength(0);
   });
 
-  it('should reject non-boolean matchSystem and newDesign', async () => {
-    for (const property of [
-      'matchSystem',
-      'newDesign',
-      'loadRemoteContent',
-    ] as const) {
+  it('should reject non-boolean matchSystem and loadRemoteContent', async () => {
+    for (const property of ['matchSystem', 'loadRemoteContent'] as const) {
       for (const value of ['true', 1, 'yes']) {
         const dto = plainToInstance(UpdateAppearanceSettingsDto, {
           [property]: value,

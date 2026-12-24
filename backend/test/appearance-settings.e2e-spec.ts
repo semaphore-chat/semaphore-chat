@@ -52,7 +52,6 @@ describe('Appearance settings: loadRemoteContent (e2e)', () => {
       loadRemoteContent: false,
       themeMode: before.themeMode,
       baseColor: before.baseColor,
-      newDesign: before.newDesign,
     });
     expect((await get().expect(200)).body).toMatchObject({
       loadRemoteContent: false,
@@ -67,8 +66,11 @@ describe('Appearance settings: loadRemoteContent (e2e)', () => {
   });
 });
 
-/** The new design is the default: for an account with no row, and for one whose row was made without saying. */
-describe('Appearance settings: newDesign default (e2e)', () => {
+/**
+ * `newDesign` left the API in 0.16.0. Its column stays until 0.17.0 (`@ignore` in the Prisma schema), so
+ * rows must still be created and updated, and old clients that send it must not be refused.
+ */
+describe('Appearance settings: the retired newDesign column (e2e)', () => {
   let app: E2eApp;
   let token: string;
   let userId: string;
@@ -105,24 +107,70 @@ describe('Appearance settings: newDesign default (e2e)', () => {
     await rows().deleteMany({ where: { userId } });
   });
 
-  it('is on for an account with no row', async () => {
-    expect((await get().expect(200)).body).toMatchObject({ newDesign: true });
+  const column = async () =>
+    (
+      await app.get(DatabaseService).$queryRaw<{ newDesign: boolean }[]>`
+        SELECT "newDesign" FROM "UserAppearanceSettings" WHERE "userId" = ${userId}`
+    ).map((row) => row.newDesign);
+
+  it('creates a row on the first GET, the column at its default', async () => {
+    const res = await get().expect(200);
+    expect(res.body).not.toHaveProperty('newDesign');
+    expect(await column()).toEqual([true]);
   });
 
-  it('is on for a row a first PATCH of something else creates', async () => {
+  it('creates a row on a first PATCH, the column at its default', async () => {
     const res = await patch({ intensity: 'vibrant' }).expect(200);
-    expect(res.body).toMatchObject({ newDesign: true });
+    expect(res.body).toMatchObject({ intensity: 'vibrant' });
+    expect(res.body).not.toHaveProperty('newDesign');
+    expect(await column()).toEqual([true]);
   });
 
-  it('is on for a row inserted with the column left to its default', async () => {
+  it.each([
+    ['no row', false],
+    ['a row', true],
+  ])(
+    'ignores newDesign from an old client and saves the rest (%s)',
+    async (_, hasRow) => {
+      if (hasRow) await get().expect(200);
+
+      const res = await patch({
+        newDesign: false,
+        themeMode: 'light',
+        accentColor: 'rose',
+      }).expect(200);
+
+      expect(res.body).toMatchObject({
+        themeMode: 'light',
+        accentColor: 'rose',
+      });
+      expect(res.body).not.toHaveProperty('newDesign');
+      expect((await get().expect(200)).body).toMatchObject({
+        themeMode: 'light',
+        accentColor: 'rose',
+      });
+      expect(await column()).toEqual([true]);
+    },
+  );
+
+  it('accepts a PATCH of only newDesign and changes nothing', async () => {
+    const before = (await get().expect(200)).body as Record<string, unknown>;
+    const res = await patch({ newDesign: false }).expect(200);
+    expect(res.body).toEqual(before);
+    expect(await column()).toEqual([true]);
+  });
+
+  it('reads and updates a row that had it turned off, leaving the column alone', async () => {
     await app.get(DatabaseService).$executeRaw`
-      INSERT INTO "UserAppearanceSettings" ("id", "userId", "updatedAt")
-      VALUES ('nd-raw', ${userId}, NOW())`;
-    expect((await get().expect(200)).body).toMatchObject({ newDesign: true });
-  });
+      INSERT INTO "UserAppearanceSettings" ("id", "userId", "newDesign", "updatedAt")
+      VALUES ('nd-raw', ${userId}, false, NOW())`;
 
-  it('stays off once turned off', async () => {
-    await patch({ newDesign: false }).expect(200);
-    expect((await get().expect(200)).body).toMatchObject({ newDesign: false });
+    expect((await get().expect(200)).body).not.toHaveProperty('newDesign');
+    await patch({ matchSystem: true }).expect(200);
+    expect((await get().expect(200)).body).toMatchObject({
+      id: 'nd-raw',
+      matchSystem: true,
+    });
+    expect(await column()).toEqual([false]);
   });
 });
