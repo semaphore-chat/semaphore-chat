@@ -484,21 +484,23 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         if (voice.pressJoin(muted, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) askPermissions()
     }
     // A DM's call (its header, a ring's Join, a notification's Answer): no sheet, the mic asked on the press.
-    val joinDm: (String, String, Boolean, Boolean) -> Unit = { id, name, video, held ->
-        if (voice.pressDmJoin(id, name, video, context.voicePermissionState(), held) == VoiceJoinDecision.RequestPermissions) {
+    val joinDm: (String, String, Boolean, Boolean, Boolean) -> Unit = { id, name, video, held, isAnswer ->
+        val permissions = context.voicePermissionState()
+        if (voice.pressDmJoin(id, name, video, permissions, held, isAnswer) == VoiceJoinDecision.RequestPermissions) {
             askPermissions()
         }
     }
-    // A ring's Join is an answer, which goes through Telecom's controller when it holds the call;
-    // the controller then asks for the join below (`answer`).
+    // A ring's Join is an answer, as the notification's: it goes through the model, which then asks
+    // for the join below (`answer`).
     val onDmCall: (String, String, Boolean) -> Unit = { id, name, video ->
-        if (model.telecom != null && ring?.dmGroupId == id) model.answerRing(id, name, video) else joinDm(id, name, video, false)
+        val rings = ring?.takeIf { it.dmGroupId == id }
+        if (rings != null) model.answerRingingCall(rings, name, video) else joinDm(id, name, video, false, false)
     }
     LaunchedEffect(answer) {
         val request = answer ?: return@LaunchedEffect
         AppLog.i("SemaphoreRing", "answering")
         model.answerHandled()
-        joinDm(request.dmGroupId, request.name, request.video, request.held)
+        joinDm(request.dmGroupId, request.name, request.video, request.held, true)
     }
     // The mic button of a listen-only call asks for the microphone; otherwise it mutes.
     val onMute: () -> Unit = {

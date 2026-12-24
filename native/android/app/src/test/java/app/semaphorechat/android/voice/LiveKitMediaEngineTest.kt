@@ -389,7 +389,7 @@ class LiveKitMediaEngineTest {
         runCurrent()
         assertEquals(MediaStatus.Reconnecting(1u), core.reports.last().second.status)
 
-        // 500, then doubling, capped at 15 s; unbounded.
+        // 500, then doubling, capped at 15 s.
         val waits = listOf(500L, 1_000L, 2_000L, 4_000L, 8_000L, 15_000L, 15_000L)
         for ((index, wait) in waits.withIndex()) {
             advanceTimeBy(wait - 1)
@@ -403,6 +403,145 @@ class LiveKitMediaEngineTest {
         assertEquals("a fresh token for every attempt", waits.indices.map { "token-${it + 1}" }, core.tokens)
         assertEquals(core.tokens, gateway.connects.drop(1).map { it.second })
         assertEquals(MediaStatus.Reconnecting(8u), core.reports.last().second.status)
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.droppedCall(
+        gateway: FakeRoomGateway,
+        core: FakeCore,
+        network: kotlinx.coroutines.flow.MutableStateFlow<Boolean>,
+    ): LiveKitMediaEngine {
+        val engine = LiveKitMediaEngine(
+            gateway, core, backgroundScope, RecordingLog(),
+            clock = { testScheduler.currentTime }, networkUp = network,
+        )
+        runCurrent()
+        return engine
+    }
+
+    /** The waits of all twenty attempts: 0.5, 1, 2, 4, 8, then fifteen of 15 s. */
+    private val allWaits = 500L + 1_000 + 2_000 + 4_000 + 8_000 + 15 * 15_000
+
+    @Test
+    fun rejoinGivesUpAfterTheDesktopsAttempts() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = droppedCall(gateway, core, kotlinx.coroutines.flow.MutableStateFlow(true))
+        engine.connect("wss://livekit.example", "first", 4u)
+        gateway.failConnects = 100
+        gateway.drop()
+        runCurrent()
+
+        advanceTimeBy(allWaits - 1)
+        runCurrent()
+        assertEquals(MediaStatus.Reconnecting(20u), core.reports.last().second.status)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals("the join and twenty rejoins", 21, gateway.connects.size)
+        assertEquals("the room is let go", 1, gateway.disconnects)
+        assertEquals(MediaStatus.Disconnected("could not reconnect"), core.reports.last().second.status)
+
+        advanceTimeBy(600_000)
+        runCurrent()
+        assertEquals("and no more", 21, gateway.connects.size)
+    }
+
+    @Test
+    fun aLastRejoinThatFailsAfterAnotherCallWasJoinedLeavesThatCallAlone() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = droppedCall(gateway, core, kotlinx.coroutines.flow.MutableStateFlow(true))
+        engine.connect("wss://livekit.example", "first", 4u)
+        gateway.failConnects = 19
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(allWaits - 1)
+        runCurrent()
+        // The twentieth ends late, with an ordinary failure instead of the cancellation.
+        val late = kotlinx.coroutines.CompletableDeferred<Unit>()
+        gateway.duringConnect = {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { late.await() }
+            throw IllegalStateException("the room refused")
+        }
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(21, gateway.connects.size)
+        gateway.duringConnect = null
+        engine.disconnect()
+        engine.connect("wss://livekit.example", "second", 5u)
+        runCurrent()
+        val disconnects = gateway.disconnects
+
+        late.complete(Unit)
+        runCurrent()
+        assertEquals("the new call's room stays", disconnects, gateway.disconnects)
+        assertEquals(5uL, core.reports.last().first)
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+    }
+
+    @Test
+    fun rejoinWaitsForTheNetworkAndTriesAtOnceWhenItIsBack() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val network = kotlinx.coroutines.flow.MutableStateFlow(true)
+        val engine = droppedCall(gateway, core, network)
+        engine.connect("wss://livekit.example", "first", 4u)
+        engine.setDeafened(true)
+        runCurrent()
+        network.value = false
+        gateway.drop()
+        runCurrent()
+
+        advanceTimeBy(9 * 60_000L)
+        runCurrent()
+        assertEquals("no attempt is spent offline", 1, gateway.connects.size)
+        assertEquals(MediaStatus.Reconnecting(1u), core.reports.last().second.status)
+
+        network.value = true
+        runCurrent()
+        assertEquals(2, gateway.connects.size)
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+        assertEquals("still deafened", false, gateway.mic.last())
+    }
+
+    @Test
+    fun aNetworkThatReturnsDuringABackOffIsTriedAtOnce() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val network = kotlinx.coroutines.flow.MutableStateFlow(true)
+        val engine = droppedCall(gateway, core, network)
+        engine.connect("wss://livekit.example", "first", 4u)
+        gateway.failConnects = 5
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(500 + 1_000 + 2_000 + 4_000 + 8_000L)
+        runCurrent()
+        assertEquals(6, gateway.connects.size)
+
+        network.value = false
+        runCurrent()
+        network.value = true
+        runCurrent()
+        assertEquals("not after the 15 s", 7, gateway.connects.size)
+    }
+
+    @Test
+    fun aCallWithNoNetworkEndsAfterTheOfflineLimit() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val network = kotlinx.coroutines.flow.MutableStateFlow(true)
+        val engine = droppedCall(gateway, core, network)
+        engine.connect("wss://livekit.example", "first", 4u)
+        network.value = false
+        gateway.drop()
+        runCurrent()
+
+        advanceTimeBy(500 + 10 * 60_000L - 1)
+        runCurrent()
+        assertEquals(MediaStatus.Reconnecting(1u), core.reports.last().second.status)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(MediaStatus.Disconnected("could not reconnect"), core.reports.last().second.status)
+        assertEquals(1, gateway.connects.size)
     }
 
     @Test

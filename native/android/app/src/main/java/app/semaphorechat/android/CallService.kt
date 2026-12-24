@@ -63,8 +63,11 @@ interface CallControls {
 class CoreCallControls(
     private val core: () -> SemaphoreCore?,
     private val resume: () -> Unit = {},
+    /** The session's store leaves, giving up a join on its way; false when there is none. */
+    private val leaveStore: suspend () -> Boolean = { false },
 ) : CallControls {
     override suspend fun leave() {
+        if (leaveStore()) return
         core()?.let { runCatching { it.leaveVoice() } }
     }
 
@@ -140,6 +143,7 @@ open class CallService : Service() {
         controls = controlsForTest ?: CoreCallControls(
             core = { SemaphoreHost.current()?.host?.core() },
             resume = { SemaphoreHost.current()?.voice?.resumeHeld() },
+            leaveStore = { SemaphoreHost.current()?.voice?.let { it.leaveAndWait(); true } ?: false },
         )
     }
 
@@ -147,6 +151,12 @@ open class CallService : Service() {
         lastStartId = startId
         if (ending && intent?.action != null) {
             // For the call that is over: nothing to do but end.
+            end()
+            return START_NOT_STICKY
+        }
+        // A late tap on a notification of a service that has stopped: nothing left to act on, and
+        // this instance, made for the tap, must not stay.
+        if (!running && intent?.action in TAP_ACTIONS) {
             end()
             return START_NOT_STICKY
         }
@@ -231,6 +241,7 @@ open class CallService : Service() {
             AppLog.d(TAG, "call service stop reason=foreground_refused")
             startAnswered()
             end()
+            refusals.value += 1
             return START_NOT_STICKY
         }
         running = true
@@ -407,6 +418,9 @@ open class CallService : Service() {
         const val ACTION_STOP_SHARE = "app.semaphorechat.android.action.CALL_STOP_SHARE"
         const val ACTION_RESUME = "app.semaphorechat.android.action.CALL_RESUME"
 
+        /** The notification buttons that act on a running call. */
+        private val TAP_ACTIONS = setOf(ACTION_TOGGLE_MUTE, ACTION_RESUME, ACTION_CAMERA_OFF, ACTION_STOP_SHARE)
+
         const val EXTRA_ROOM = "room"
         const val EXTRA_MIC_ALLOWED = "mic_allowed"
         const val EXTRA_MUTED = "muted"
@@ -419,6 +433,10 @@ open class CallService : Service() {
          */
         private val downgraded = MutableStateFlow(false)
         val micDowngraded: StateFlow<Boolean> = downgraded.asStateFlow()
+
+        /** Counts the starts the system refused outright: the service did not take the call. */
+        private val refusals = MutableStateFlow(0)
+        val startsRefused: StateFlow<Int> = refusals.asStateFlow()
 
         /** Whether the service is started (read by the tests). */
         @Volatile

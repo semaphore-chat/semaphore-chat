@@ -104,6 +104,44 @@ data class Ring(
  */
 fun ringRemainingMs(expiresAtMs: Long, nowMs: Long): Long = (expiresAtMs - nowMs).coerceIn(0L, RING_MS)
 
+/**
+ * The DM calls a cancel push said are over, or taken elsewhere: an Answer tapped after one (before
+ * this process had a core to hear it) joins nothing. A cancel is about the call it names and those
+ * before it, never a later one: the caller may ring again at once, which the server doesn't push.
+ */
+object CancelledRings {
+    /** [startedAtMs]: the cancelled call's start; null from a server that doesn't say. */
+    private data class Cancelled(val startedAtMs: Long?, val atMs: Long)
+
+    private val byDm = java.util.concurrent.ConcurrentHashMap<String, Cancelled>()
+
+    fun add(dmGroupId: String, startedAtMs: Long?, nowMs: Long = System.currentTimeMillis()) {
+        byDm.compute(dmGroupId) { _, known ->
+            // A late cancel of an earlier call doesn't take a later one's place.
+            val later = known?.startedAtMs?.takeIf { startedAtMs != null && it > startedAtMs }
+            Cancelled(later ?: startedAtMs, nowMs)
+        }
+    }
+
+    /** A new ring was pushed: a cancel that named no call was about one before it. */
+    fun ringPushed(dmGroupId: String) {
+        byDm.computeIfPresent(dmGroupId) { _, known -> known.takeIf { it.startedAtMs != null } }
+    }
+
+    /**
+     * Whether [ring] was cancelled. [heldStartMs]: the start of the ring core holds for the DM now,
+     * if any, which may be later than the one tapped. A cancel that named no call yields to it, and
+     * lasts only as long as a ring can.
+     */
+    fun cancelled(ring: Ring, heldStartMs: Long?, nowMs: Long): Boolean {
+        val known = byDm[ring.dmGroupId] ?: return false
+        val start = known.startedAtMs ?: return heldStartMs == null && nowMs - known.atMs < RING_MS
+        return maxOf(ring.startedAtMs, heldStartMs ?: 0L) <= start
+    }
+
+    fun clear() = byDm.clear()
+}
+
 /** Where a ring shows: in the app while it is on screen, else as the call notification. */
 enum class RingPlace { None, InApp, Notification }
 
@@ -125,6 +163,9 @@ interface RingOutputs {
 
     fun stopRinger()
 }
+
+/** What [IncomingCallController] places: the ring, and where the app is. */
+data class RingNow(val ring: Ring?, val foreground: Boolean, val inCall: Boolean)
 
 /**
  * One ring at a time, in one place. Core decides whether a call rings (and stops it on decline,
@@ -158,8 +199,14 @@ class IncomingCallController(
     private var expiry: Pair<Long, Job>? = null
 
     /** The ring core holds now, whether the app is on screen, and whether another call is up. */
-    fun update(ring: Ring?, foreground: Boolean, inCall: Boolean) {
-        work.launch { apply(ring, foreground, inCall) }
+    fun update(ring: Ring?, foreground: Boolean, inCall: Boolean) = update { RingNow(ring, foreground, inCall) }
+
+    /**
+     * [read] runs here, in turn: state read on the caller's thread could be applied after a newer
+     * read of another thread's, leaving a ring that is over ringing.
+     */
+    fun update(read: () -> RingNow) {
+        work.launch { read().let { apply(it.ring, it.foreground, it.inCall) } }
     }
 
     private fun apply(ring: Ring?, foreground: Boolean, inCall: Boolean) {
@@ -375,7 +422,7 @@ class IncomingCalls(
         scope.launch {
             events.filterIsInstance<CoreEvent.ViewChanged>()
                 .filter { it.view == ViewKey.IncomingCall }
-                .collect { refresh() }
+                .collectMerged { refresh() }
         }
         scope.launch { calls.collect { refresh() } }
         if (rooms != null) scope.launch { rooms.collect { refresh() } }
@@ -387,12 +434,12 @@ class IncomingCalls(
         refresh()
     }
 
-    fun refresh() {
+    fun refresh() = controller.update {
         val view = runCatching { read() }.getOrNull()
         val ring = view?.let { Ring.of(it, RingTokens.get(it.dmGroupId)) }
         val room = callRoom()
         val inCall = room != null && room != DmCallRef(ring?.dmGroupId ?: "")
-        controller.update(ring?.takeUnless(answered), foreground, inCall)
         telecom?.push(ring)
+        RingNow(ring?.takeUnless(answered), foreground, inCall)
     }
 }
