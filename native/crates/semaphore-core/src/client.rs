@@ -603,6 +603,8 @@ struct Inner {
     state: Mutex<State>,
     /// Orders the user's mic presses with a join handing the engine what the call starts with.
     mic_order: Mutex<()>,
+    /// Orders what the engine is told about the network ([`Core::tell_media`]).
+    network_order: Mutex<()>,
     clock: Arc<dyn Clock>,
     events: Arc<dyn EventSink>,
     services: Option<Services>,
@@ -660,6 +662,7 @@ impl Core {
             inner: Arc::new(Inner {
                 state: Mutex::new(state),
                 mic_order: Mutex::default(),
+                network_order: Mutex::default(),
                 clock,
                 events,
                 services,
@@ -784,6 +787,12 @@ impl Core {
                 .map(|at| at.saturating_sub(now));
             queries.into_iter().chain(windows).min()
         })
+    }
+
+    /// Messages whose files are still held. For tests.
+    #[doc(hidden)]
+    pub fn held_upload_jobs(&self) -> usize {
+        self.read(|state| state.uploads.len())
     }
 
     /// Rows still shown as being sent, in any window, with no send behind them: nothing could
@@ -1133,14 +1142,13 @@ impl Core {
                 }
                 NetworkState::Unavailable => {
                     state.set_connection(ConnectionState::Offline);
-                    state.fail_parked_sends(now);
+                    state.fail_parked_sends();
                     false
                 }
             };
             ResyncPlan {
                 reconnect_socket,
                 refresh_token: token_needs_refresh(state, now),
-                stale_queries: Vec::new(),
             }
         });
         log::debug!(
@@ -1166,7 +1174,7 @@ impl Core {
                 | (ConnectionState::Offline, NetworkState::Unavailable) => ResyncPlan::default(),
                 (_, NetworkState::Unavailable) => {
                     state.set_connection(ConnectionState::Offline);
-                    state.fail_parked_sends(now);
+                    state.fail_parked_sends();
                     ResyncPlan::default()
                 }
                 (ConnectionState::Offline, NetworkState::Available) => {
@@ -1174,7 +1182,6 @@ impl Core {
                     ResyncPlan {
                         reconnect_socket: true,
                         refresh_token: token_needs_refresh(state, now),
-                        stale_queries: Vec::new(),
                     }
                 }
                 // Wi-Fi to cellular: the old socket may be dead with nothing to say so until a
@@ -1211,6 +1218,13 @@ impl Core {
     /// The media engine hears the network as core knows it: a rejoin waits while it's down and
     /// tries at once when it comes back (the web's rejoin listens to `online` and to waking).
     fn tell_media(&self) {
+        // Held from the read to the call: a wake and the platform's callback come on different
+        // threads, and the older word must not arrive last. The engine's call only takes note.
+        let _order = self
+            .inner
+            .network_order
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let available = self.read(|state| state.network == NetworkState::Available);
         if let Some(media) = self.services().and_then(|services| services.media.clone()) {
             media.connectivity_changed(available);

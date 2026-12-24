@@ -75,9 +75,10 @@ use crate::model::{
     ViewKey, VoiceView,
 };
 use crate::platform::{CoreError, CoreEvent};
-use crate::store::{Load, LoadTarget, Presence};
+use crate::store::{Load, LoadTarget, Presence, Window};
 use reading::OPEN_AT_UNREAD_FROM;
 use semaphore_wire::types as wire;
+use std::collections::hash_map::Entry;
 
 /// How many members a mention search asks for.
 const MENTION_SEARCH_LIMIT: i64 = 10;
@@ -715,7 +716,7 @@ impl State {
         self.hide_if_replaced(previous, conversation);
         self.use_counter += 1;
         let used = self.use_counter;
-        let window = self.windows.entry(conversation.clone()).or_default();
+        let window = self.window_entry(conversation);
         window.last_used = used;
         window.place = Presence::Shown;
         // A visit is a reason to try a failed catch-up again now.
@@ -723,6 +724,17 @@ impl State {
         window.catch_up.ended = false;
         self.trim_windows();
         was
+    }
+
+    /// The conversation's window, made and numbered if there's none.
+    fn window_entry(&mut self, conversation: &Conversation) -> &mut Window {
+        match self.windows.entry(conversation.clone()) {
+            Entry::Occupied(window) => window.into_mut(),
+            Entry::Vacant(free) => {
+                self.next_load += 1;
+                free.insert(Window::numbered(self.next_load))
+            }
+        }
     }
 
     /// The one decision every open and jump goes through.
@@ -947,9 +959,11 @@ impl State {
         visit: bool,
         mut hides_rows: bool,
     ) -> Step {
+        // The window first: one made here is numbered before this load, so it doesn't predate it.
+        self.window_entry(conversation);
         self.next_load += 1;
         let id = self.next_load;
-        let window = self.windows.entry(conversation.clone()).or_default();
+        let window = self.window_entry(conversation);
         if let Some(old) = window.load.take() {
             old.done.send_replace(Some(Ok(())));
             hides_rows |= old.hides_rows;

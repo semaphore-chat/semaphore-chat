@@ -128,7 +128,7 @@ interface VoiceCore {
     fun setVideoDemands(demands: List<VideoDemand>)
 
     /** The streams the user watches (Watch / Stop watching): only those cameras and screens are received. */
-    fun setWatchedStreams(watched: List<WatchedStream>) = Unit
+    fun setWatchedStreams(watched: List<WatchedStream>)
 
     suspend fun setCamera(on: Boolean)
 
@@ -138,40 +138,40 @@ interface VoiceCore {
     suspend fun refreshPresence()
 
     /** How loud someone plays here, 0 to 200 percent: core hands it to the engine at once. */
-    fun setParticipantVolume(identity: String, percent: Int) = Unit
+    fun setParticipantVolume(identity: String, percent: Int)
 
     /** The same for their screen share's audio. */
-    fun setScreenShareVolume(identity: String, percent: Int) = Unit
+    fun setScreenShareVolume(identity: String, percent: Int)
 
     /** "Mute soundboard" for one person, on this device. */
-    fun setSoundboardMuted(userId: String, muted: Boolean) = Unit
+    fun setSoundboardMuted(userId: String, muted: Boolean)
 
     /** Whose soundboard sounds are muted, as core holds it. */
-    fun soundboardMuted(): Set<String> = emptySet()
+    fun soundboardMuted(): Set<String>
 
     /** What we may do to others in this channel's call (core's `voice_moderation_caps`). */
-    fun moderation(channelId: String): CallModeration = CallModeration()
+    fun moderation(channelId: String): CallModeration
 
     /** Reads this channel's voice presence again, for who may be moderated. */
-    fun rereadPresence(channelId: String) = Unit
+    fun rereadPresence(channelId: String)
 
     /** A moderator's mute or unmute of someone in this channel call. */
-    suspend fun serverMute(identity: String, mute: Boolean) = Unit
+    suspend fun serverMute(identity: String, mute: Boolean)
 
     /** Takes someone out of this channel call only: they may join again. */
-    suspend fun removeFromCall(identity: String) = Unit
+    suspend fun removeFromCall(identity: String)
 
     /** Our user id while signed in: whose kept volumes are used. */
-    fun meId(): String? = null
+    fun meId(): String?
 
     /** Core's voice debug view (`voice_diagnostics`), for the call details sheet. */
-    fun diagnostics(): VoiceDiagnosticsView? = null
+    fun diagnostics(): VoiceDiagnosticsView?
 
     /** Core's "Copy report" text: no token, URL path, address or room id (core redacts it). */
-    fun diagnosticsReport(): String = ""
+    fun diagnosticsReport(): String
 
     /** Asks the media engine for its numbers now (`refresh_voice_diagnostics`). */
-    suspend fun refreshDiagnostics() = Unit
+    suspend fun refreshDiagnostics()
 }
 
 /** [VoiceCore] over the generated [SemaphoreCore]. */
@@ -1360,6 +1360,8 @@ class VoiceStore(
             mine.answering = true
             refresh()
             live = answerIsLive(answer, mine, muted, micAllowed)
+            // The app may have come on screen since the press put its service off.
+            if (live) ensureService(name, micAllowed)
             if (live && !serviceUp && !inForeground()) {
                 // No service took the press and the app is off screen: a call joined now would freeze.
                 live = false
@@ -1410,6 +1412,7 @@ class VoiceStore(
             stopService()
             return AnsweredJoin.Failed
         }
+        ensureService(name, micAllowed)
         // A video call: the camera once in, if it may be used (its button asks otherwise).
         if (dm?.video == true && cameraAllowed()) setCamera(true)
         onJoined(room)
@@ -1728,6 +1731,7 @@ class VoiceStore(
                 stopService()
                 return@launch
             }
+            ensureService(ended.model.roomName, lastMicAllowed)
             onJoined(ended.room)
         }
     }
@@ -1908,6 +1912,16 @@ class VoiceStore(
         )
         if (started) serviceUp = true
         return started
+    }
+
+    /**
+     * Starts the service of a call that has none, with the mute as it is now. [foregrounded] can
+     * have passed before the join showed a call, leaving the start it was to make.
+     */
+    private suspend fun ensureService(room: String, micAllowed: Boolean) {
+        if (serviceUp) return
+        val view = core.view()
+        startService(room, micAllowed, view.muted || view.deafened)
     }
 
     /** Whether the call [CallService] is starting for is on hold in Telecom now. */

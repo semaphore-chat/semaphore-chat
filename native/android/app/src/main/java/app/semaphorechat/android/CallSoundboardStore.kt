@@ -6,7 +6,6 @@ import app.semaphorechat.android.screens.CallSound
 import app.semaphorechat.android.screens.CallSoundboardModel
 import app.semaphorechat.android.screens.CallSoundboardText
 import app.semaphorechat.android.screens.Load
-import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,7 +72,7 @@ fun soundboardBlockText(blocked: SoundboardBlocked?): String? = when (blocked) {
 /** Core's soundboard view as the sheet's list. */
 fun callSounds(view: SoundboardView): Load<List<CallSound>> = when (val state = view.state) {
     LoadState.Ready -> Load.Ready(view.sounds.map { CallSound(it.id, it.name, it.emoji) })
-    is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+    is LoadState.Failed -> Load.Failed(viewErrorText(state.error))
     else -> Load.Loading
 }
 

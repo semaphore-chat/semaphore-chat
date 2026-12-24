@@ -307,6 +307,8 @@ impl State {
             SendOutcome::Failed(error) => self.fail_send(nonce, error),
             SendOutcome::DeletedWhileSending => {
                 self.sends.remove(nonce);
+                // Its files have nowhere to go.
+                self.uploads.remove(nonce);
                 if let Some(window) = self.windows.get_mut(&conversation) {
                     window.remove_optimistic(&client_id);
                 }
@@ -424,7 +426,7 @@ impl State {
     }
 
     /// The network is gone, so there's nothing to wait for.
-    pub fn fail_parked_sends(&mut self, _now: u64) {
+    pub fn fail_parked_sends(&mut self) {
         let parked: Vec<String> = self
             .sends
             .iter()

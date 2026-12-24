@@ -8598,6 +8598,22 @@ diff -ruN --unidirectional-new-file a/src/openh264.rs b/src/openh264.rs
 +        fn openh264_version() -> String;
 +    }
 +}
+diff -ruN --unidirectional-new-file a/src/peer_connection.cpp b/src/peer_connection.cpp
+--- a/src/peer_connection.cpp
++++ b/src/peer_connection.cpp
+@@ -86,6 +86,12 @@
+ 
+ PeerConnection::~PeerConnection() {
+   RTC_LOG(LS_VERBOSE) << "PeerConnection::~PeerConnection()";
++  // Semaphore patch: close the connection with its wrapper, so a call that ends
++  // while it is still connecting can no longer crash the app. Closing twice is
++  // a no-op.
++  if (peer_connection_) {
++    peer_connection_->Close();
++  }
+ }
+ 
+ bool PeerConnection::Initialize(
 diff -ruN --unidirectional-new-file a/src/peer_connection_factory.cpp b/src/peer_connection_factory.cpp
 --- a/src/peer_connection_factory.cpp
 +++ b/src/peer_connection_factory.cpp

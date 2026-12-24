@@ -725,17 +725,26 @@ impl Core {
             log::debug!("voice leave target={}", room_kind(room));
             log::info!(target: "voice", "leave target={}", room_kind(room));
         }
-        if let Some(media) = &services.media {
-            media.disconnect().await;
-        }
-        if let Some(channel_id) = channel_id {
-            services
-                .backend
-                .voice_presence_controller_leave_presence(channel_id)
-                .await
-                .map_err(|error| self.backend_failed(error))?;
-        }
-        Ok(())
+        // The server is told while the engine leaves, not after: a rejoin of this channel started
+        // meanwhile announces itself once it has connected, and this arriving behind that would
+        // take it off the roster until its next heartbeat.
+        let disconnect = async {
+            if let Some(media) = &services.media {
+                media.disconnect().await;
+            }
+        };
+        let tell = async {
+            match channel_id {
+                Some(channel_id) => services
+                    .backend
+                    .voice_presence_controller_leave_presence(channel_id)
+                    .await
+                    .map(|_| ()),
+                None => Ok(()),
+            }
+        };
+        let ((), told) = tokio::join!(disconnect, tell);
+        told.map_err(|error| self.backend_failed(error))
     }
 
     /// Refused while a moderator has me server-muted (W4): only they can lift it. Refused too while

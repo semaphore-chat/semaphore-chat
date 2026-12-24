@@ -365,7 +365,7 @@ export function RoleEditorDialog({ communityId, role, open, onClose, canAssign }
             Permissions
           </Text>
           <Text tone="secondary" as="p">
-            {actions.size} of {PERMISSION_ACTIONS.length} permissions
+            {PERMISSION_ACTIONS.filter((action) => actions.has(action)).length} of {PERMISSION_ACTIONS.length} permissions
           </Text>
           {actions.size === 0 && <Alert severity="warning">A role needs at least one permission.</Alert>}
           {groups.length === 0 ? (

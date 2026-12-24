@@ -24,17 +24,23 @@ enum class CameraFacing {
  */
 interface VoiceEngineControls {
     /** The push-to-talk button went down (true) or came up, was cancelled, or left the screen (false). */
-    fun setPushToTalkHeld(held: Boolean) {}
+    fun setPushToTalkHeld(held: Boolean)
 
     /** Switches to the other camera; the choice lasts for the call. */
-    fun switchCamera() {}
+    fun switchCamera()
 
     /** The mic could not be published, so it shows off; false again at the next mute or unmute. */
-    val micUnpublished: StateFlow<Boolean> get() = NEVER
+    val micUnpublished: StateFlow<Boolean>
 
     companion object {
         private val NEVER: StateFlow<Boolean> = MutableStateFlow(false)
-        val None = object : VoiceEngineControls {}
+        val None = object : VoiceEngineControls {
+            override fun setPushToTalkHeld(held: Boolean) = Unit
+
+            override fun switchCamera() = Unit
+
+            override val micUnpublished: StateFlow<Boolean> get() = NEVER
+        }
     }
 }
 
@@ -244,7 +250,7 @@ interface RoomGateway {
      * Whether the connection can carry a request now. False during a quick reconnect too, which
      * the room's state and events say nothing about.
      */
-    fun connectionUp(): Boolean = true
+    fun connectionUp(): Boolean
 
     /** Publishes or stops the mic. */
     suspend fun setMicrophoneEnabled(on: Boolean)
@@ -293,7 +299,7 @@ interface RoomGateway {
      * The mic's level (0..100) and gate state now, or null when no audio is being captured; the
      * engine's own speaking ring under push to talk follows its local level.
      */
-    fun micState(): MicState? = null
+    fun micState(): MicState?
 
     /** Both peer connections' WebRTC stats now, for the call details sheet. */
     data class Stats(val publisher: List<RtcStat>, val subscriber: List<RtcStat>)

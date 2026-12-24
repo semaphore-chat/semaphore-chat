@@ -18,7 +18,7 @@ use semaphore_core::model::{
 use semaphore_core::platform::MediaEngine;
 use semaphore_media_livekit::audio::virtual_io::VirtualIo;
 use semaphore_media_livekit::openh264;
-use semaphore_media_livekit::testing::{FakeSystemAudio, FakeVideoSources};
+use semaphore_media_livekit::testing::{FakeSystemAudio, FakeVideoSources, SpeakerTap};
 use semaphore_media_livekit::{
     EngineOptions, LiveKitEngine, MediaSnapshot, TestPoint, VideoFrameRef, VideoSink,
 };
@@ -28,6 +28,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(20);
+
+/// 100 ms of the speaker's samples.
+const HEARING_WINDOW: usize = 4800;
+/// The computer's sound in the test that listens to it.
+const COMPUTER_HZ: f64 = 880.0;
+const HEARD_RMS: f64 = 800.0;
+const SILENT_RMS: f64 = 80.0;
+/// A stopped share's sound is out of a viewer's speaker by then: what was on its way has played.
+const SOUND_GONE: Duration = Duration::from_secs(1);
 
 macro_rules! server {
     () => {
@@ -122,6 +131,8 @@ struct Peer {
     frames: Arc<Frames>,
     sources: Arc<FakeVideoSources>,
     audio: Arc<FakeSystemAudio>,
+    /// What this one's speaker plays: what the person hears.
+    speaker: SpeakerTap,
     identity: String,
 }
 
@@ -150,8 +161,12 @@ impl Peer {
         let frames = Arc::new(Frames::default());
         let video = Arc::new(FakeVideoSources::default());
         let audio = Arc::new(FakeSystemAudio::default());
+        let speaker = SpeakerTap::new(HEARING_WINDOW);
+        let io = VirtualIo::new();
+        let tap = speaker.clone();
+        io.set_speaker(Box::new(move |frame| tap.push(frame)));
         let engine = LiveKitEngine::new(EngineOptions {
-            audio_io: Arc::new(VirtualIo::new()),
+            audio_io: Arc::new(io),
             video_sources: video.clone(),
             system_audio: Some(audio.clone()),
             openh264_from_env,
@@ -168,6 +183,7 @@ impl Peer {
             frames,
             sources: video,
             audio,
+            speaker,
             identity: identity.to_owned(),
         }
     }
@@ -360,11 +376,27 @@ fn share(resolution: ShareResolution, fps: u32, audio: bool) -> ScreenShareReque
 /// The viewer decodes at least `frames` more of `sid`, at `size`.
 async fn decodes(viewer: &Peer, sid: &str, size: (u32, u32), frames: u64) {
     let start = viewer.frames.of(sid).0;
-    eventually(&format!("viewer decodes {sid} at {size:?}"), WAIT, || {
-        let (count, width, height) = viewer.frames.of(sid);
-        count >= start + frames && (width, height) == size
-    })
-    .await;
+    let started = Instant::now();
+    let mut last = (start, 0, 0);
+    while started.elapsed() < WAIT {
+        last = viewer.frames.of(sid);
+        if last.0 >= start + frames && (last.1, last.2) == size {
+            println!(
+                "viewer decodes {sid} at {size:?}: {} ms",
+                started.elapsed().as_millis()
+            );
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // None at all is a stream that never came; another size is a layer the server held back.
+    panic!(
+        "{sid} not decoded at {size:?} within {WAIT:?}: {} frames, the last one {}x{}; received {:?}",
+        last.0 - start,
+        last.1,
+        last.2,
+        viewer.engine.inbound_video().await.get(sid)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -574,11 +606,11 @@ async fn camera_is_off_saying(url: &str, room: &str, me: &Peer, why: &str) {
     let off = LocalShare::Failed {
         message: why.into(),
     };
-    eventually("our camera shows as off", WAIT, || {
-        me.snapshot().voice.local.camera == off
+    // Another report can say so a moment before the engine has let the device go.
+    eventually("our camera shows as off, and is", WAIT, || {
+        me.snapshot().voice.local.camera == off && me.sources.last_camera().unwrap().stopped()
     })
     .await;
-    assert!(me.sources.last_camera().unwrap().stopped());
     eventually("the server has no camera of ours", WAIT, || {
         me.me().camera.is_none() && server_api::track_sids(url, room, "sender", "CAMERA").is_empty()
     })
@@ -840,36 +872,124 @@ async fn a_rejoin_republishes_the_camera_and_the_screen() {
     .await;
 }
 
+/// Where a share's start is when it is stopped.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum StopAt {
+    /// Its sound is out, and heard.
+    Heard,
+    /// Its picture is about to be published.
+    PicturePublish,
+    /// Its picture is published; its sound hasn't started.
+    PicturePublished,
+    /// Its sound is captured, and about to be published.
+    BeforePublish,
+    /// The publish of its sound is under way.
+    DuringPublish,
+    /// Its sound is published, and the engine hasn't noted the track yet.
+    AfterPublish,
+}
+
+/// Stopping a share, wherever its start is, ends its sound for the people watching at once, and
+/// leaves no sound track behind.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_audio_track_that_arrives_after_its_share_stopped_is_taken_down() {
+async fn a_share_stopped_while_it_starts_is_not_heard() {
     let url = server!();
-    let room = room_name("lateaudio");
+    let room = room_name("stopaudio");
     let me = Peer::join(&url, &room, "sender").await;
-    me.engine
-        .start_screen_share(share(ShareResolution::P720, 15, true))
-        .await
-        .expect("the share starts");
-    // At once: the audio's publish is still on its way.
-    me.engine.stop_screen_share().await;
-    let audio = || server_api::track_sids(&url, &room, "sender", "SCREEN_SHARE_AUDIO");
-    // The late track is published for a moment before the engine takes it down, so "none
-    // published" must hold for a while, not just be seen once.
-    let started = Instant::now();
-    let mut clear_since = Instant::now();
-    let mut last = Vec::new();
-    while clear_since.elapsed() < Duration::from_millis(1500) {
-        let sids = audio();
-        if !sids.is_empty() {
-            clear_since = Instant::now();
-            last = sids;
+    let viewer = Peer::join(&url, &room, "viewer").await;
+    *me.audio.tone.lock().unwrap() = Some(COMPUTER_HZ);
+    // Watching already, so a share's sound plays as soon as it is published.
+    viewer.engine.set_watched_streams(vec![WatchedStream {
+        identity: "sender".into(),
+        kind: WatchKind::Screen,
+    }]);
+    let hears = || viewer.speaker.rms_at(COMPUTER_HZ);
+    let listed = || server_api::track_sids(&url, &room, "sender", "SCREEN_SHARE_AUDIO");
+
+    for at in [
+        StopAt::Heard,
+        StopAt::PicturePublish,
+        StopAt::PicturePublished,
+        StopAt::BeforePublish,
+        StopAt::DuringPublish,
+        StopAt::AfterPublish,
+    ] {
+        let point = match at {
+            StopAt::Heard => None,
+            StopAt::PicturePublish => Some(TestPoint::VideoPublish),
+            StopAt::PicturePublished => Some(TestPoint::VideoPublished),
+            StopAt::BeforePublish | StopAt::DuringPublish => Some(TestPoint::ShareAudioPublish),
+            StopAt::AfterPublish => Some(TestPoint::ShareAudioPublished),
+        };
+        let hold = point.map(|point| me.engine.hold_for_test(point));
+        let start = me
+            .engine
+            .start_screen_share(share(ShareResolution::P720, 15, true));
+        tokio::pin!(start);
+        let stop = me.engine.stop_screen_share();
+        tokio::pin!(stop);
+        let asked;
+        match (at, hold) {
+            (StopAt::PicturePublish | StopAt::PicturePublished, Some(hold)) => {
+                tokio::select! {
+                    _ = &mut start => panic!("{at:?}: the start answered"),
+                    entered = hold.entered => entered.expect("the start gets there"),
+                }
+                // The stop is asked for, and waits for the start.
+                asked = Instant::now();
+                let waited = tokio::time::timeout(Duration::from_millis(50), &mut stop).await;
+                assert!(waited.is_err(), "{at:?}: the stop didn't wait");
+                let _ = hold.release.send(());
+                let _ = tokio::join!(&mut start, &mut stop);
+            }
+            (_, Some(hold)) => {
+                (&mut start).await.expect("the share starts");
+                hold.entered.await.expect("its sound gets there");
+                if at == StopAt::DuringPublish {
+                    let _ = hold.release.send(());
+                    asked = Instant::now();
+                    (&mut stop).await;
+                } else {
+                    asked = Instant::now();
+                    (&mut stop).await;
+                    if at == StopAt::AfterPublish {
+                        // The room lists it after the stop: that alone is no sound.
+                        eventually("the late track is listed", WAIT, || !listed().is_empty()).await;
+                    }
+                    let _ = hold.release.send(());
+                }
+            }
+            (_, None) => {
+                (&mut start).await.expect("the share starts");
+                eventually("the viewer hears the computer", WAIT, || {
+                    hears() > HEARD_RMS
+                })
+                .await;
+                asked = Instant::now();
+                (&mut stop).await;
+            }
         }
-        assert!(
-            started.elapsed() < WAIT,
-            "a stale screen audio track: {last:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        // The viewer hears nothing more, and the track goes. The server may list a late one for a
+        // moment before the engine takes it down, so "none published" must hold for a while.
+        let mut gone_since = Instant::now();
+        while asked.elapsed() < SOUND_GONE * 2 || gone_since.elapsed() < Duration::from_millis(1500)
+        {
+            let since = asked.elapsed();
+            let heard = hears();
+            assert!(
+                since < SOUND_GONE || heard < SILENT_RMS,
+                "{at:?}: the viewer still hears the computer {since:?} after the stop: {heard}"
+            );
+            let sids = listed();
+            if !sids.is_empty() {
+                gone_since = Instant::now();
+            }
+            assert!(since < WAIT, "{at:?}: a stale screen audio track: {sids:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(me.snapshot().voice.local.screen_audio, LocalShare::Off);
     }
-    assert_eq!(me.snapshot().voice.local.screen_audio, LocalShare::Off);
 }
 
 /// The share's audio sid once it's out, from the sender's own report.
@@ -1068,14 +1188,15 @@ async fn screen_is_off_saying(url: &str, room: &str, me: &Peer, why: &str) {
     let off = LocalShare::Failed {
         message: why.into(),
     };
-    eventually("our screen shows as off", WAIT, || {
-        me.snapshot().voice.local.screen == off
+    // Another report can say so a moment before the engine has let the capture and the sound go.
+    eventually("our screen shows as off, and is", WAIT, || {
+        let local = me.snapshot().voice.local;
+        local.screen == off
+            && local.screen_audio == LocalShare::Off
+            && local.screen_tracks.is_none()
+            && me.sources.last_screen().unwrap().stopped()
     })
     .await;
-    assert!(me.sources.last_screen().unwrap().stopped());
-    let local = me.snapshot().voice.local;
-    assert_eq!(local.screen_audio, LocalShare::Off);
-    assert_eq!(local.screen_tracks, None);
     eventually("the server has nothing of our share", WAIT, || {
         ["SCREEN_SHARE", "SCREEN_SHARE_AUDIO"]
             .iter()

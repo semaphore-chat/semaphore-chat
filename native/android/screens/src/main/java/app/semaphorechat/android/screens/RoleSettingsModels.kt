@@ -336,96 +336,12 @@ object RoleText {
     fun permissions(count: Int) = if (count == 1) "1 permission" else "$count permissions"
     fun needs(action: String) = "You need the “${actionLabel(action)}” permission."
 
-    /** The web's `PERMISSION_GROUPS` names, by core's group id. */
-    fun groupLabel(id: String): String = when (id) {
-        "messages" -> "Messages"
-        "channels" -> "Channels"
-        "voice" -> "Voice"
-        "community" -> "Community"
-        "members" -> "Members"
-        "roles" -> "Roles"
-        "users" -> "Users"
-        "invites" -> "Invites"
-        "content" -> "Content"
-        "alias_groups" -> "Mention groups"
-        "moderation" -> "Moderation"
-        "soundboard" -> "Soundboard"
-        OTHER_GROUP -> "Other"
-        else -> id.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
-    }
+    /** Core's headings ([PERMISSION_GROUP_LABELS]), by its group id. */
+    fun groupLabel(id: String): String = PERMISSION_GROUP_LABELS[id]
+        ?: if (id == OTHER_GROUP) "Other" else id.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
 
-    /** The web's `ACTION_LABELS`; an action this build doesn't know shows by its wire name. */
-    fun actionLabel(action: String): String = ACTION_LABELS[action] ?: action
-
-    private val ACTION_LABELS = mapOf(
-        "CREATE_MESSAGE" to "Send messages",
-        "DELETE_MESSAGE" to "Delete messages",
-        "READ_MESSAGE" to "Read messages",
-        "CREATE_CHANNEL" to "Create channels",
-        "UPDATE_CHANNEL" to "Edit channels",
-        "DELETE_CHANNEL" to "Delete channels",
-        "READ_CHANNEL" to "View channels",
-        "JOIN_CHANNEL" to "Join channels",
-        "MANAGE_CHANNEL_PERMISSIONS" to "Manage channel permissions",
-        "MANAGE_WEBHOOKS" to "Manage webhooks",
-        "SPEAK" to "Speak in voice",
-        "VIDEO" to "Use video",
-        "SCREEN_SHARE" to "Share screen",
-        "CREATE_COMMUNITY" to "Create communities",
-        "UPDATE_COMMUNITY" to "Edit community",
-        "DELETE_COMMUNITY" to "Delete community",
-        "READ_COMMUNITY" to "View community",
-        "READ_ALL_COMMUNITIES" to "View all communities",
-        "CREATE_MEMBER" to "Add members",
-        "UPDATE_MEMBER" to "Edit members",
-        "DELETE_MEMBER" to "Remove members",
-        "READ_MEMBER" to "View members",
-        "CREATE_ROLE" to "Create roles",
-        "UPDATE_ROLE" to "Edit roles",
-        "DELETE_ROLE" to "Delete roles",
-        "READ_ROLE" to "View roles",
-        "UPDATE_USER" to "Edit users",
-        "DELETE_USER" to "Delete users",
-        "READ_USER" to "View users",
-        "CREATE_INVITE" to "Create invites",
-        "DELETE_INVITE" to "Delete invites",
-        "CREATE_INSTANCE_INVITE" to "Create instance invites",
-        "DELETE_INSTANCE_INVITE" to "Delete instance invites",
-        "READ_INSTANCE_INVITE" to "View invites",
-        "UPDATE_INSTANCE_INVITE" to "Update invites",
-        "CREATE_REACTION" to "Add reactions",
-        "DELETE_REACTION" to "Remove reactions",
-        "ATTACH_FILES" to "Attach files",
-        "CREATE_ATTACHMENT" to "Upload files",
-        "DELETE_ATTACHMENT" to "Delete files",
-        "MANAGE_EMOJIS" to "Manage custom emojis",
-        "CREATE_ALIAS_GROUP" to "Create mention groups",
-        "UPDATE_ALIAS_GROUP" to "Edit mention groups",
-        "DELETE_ALIAS_GROUP" to "Delete mention groups",
-        "READ_ALIAS_GROUP" to "View mention groups",
-        "CREATE_ALIAS_GROUP_MEMBER" to "Add to mention groups",
-        "DELETE_ALIAS_GROUP_MEMBER" to "Remove from mention groups",
-        "READ_ALIAS_GROUP_MEMBER" to "View mention group members",
-        "UPDATE_ALIAS_GROUP_MEMBER" to "Edit mention group members",
-        "BAN_USER" to "Ban users",
-        "UNBAN_USER" to "Unban users",
-        "KICK_USER" to "Kick users",
-        "TIMEOUT_USER" to "Timeout users",
-        "PIN_MESSAGE" to "Pin messages",
-        "UNPIN_MESSAGE" to "Unpin messages",
-        "DELETE_ANY_MESSAGE" to "Delete any message",
-        "VIEW_BAN_LIST" to "View ban list",
-        "VIEW_MODERATION_LOGS" to "View moderation logs",
-        "MUTE_PARTICIPANT" to "Mute voice participants",
-        "CAPTURE_REPLAY" to "Capture voice replays",
-        "READ_SOUNDBOARD_SOUND" to "View soundboard sounds",
-        "CREATE_SOUNDBOARD_SOUND" to "Add soundboard sounds",
-        "DELETE_SOUNDBOARD_SOUND" to "Delete soundboard sounds",
-        "READ_INSTANCE_SETTINGS" to "View instance settings",
-        "UPDATE_INSTANCE_SETTINGS" to "Edit instance settings",
-        "READ_INSTANCE_STATS" to "View instance stats",
-        "MANAGE_USER_STORAGE" to "Manage user storage",
-    )
+    /** Core's label; an action this build doesn't know shows by its wire name. */
+    fun actionLabel(action: String): String = PERMISSION_LABELS[action] ?: action
 }
 
 object RoleSettingsTags {

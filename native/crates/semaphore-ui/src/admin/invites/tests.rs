@@ -469,7 +469,7 @@ fn the_filters_narrow_the_list(cx: &mut TestAppContext) {
     for (status, want) in [
         ("Active", vec!["aB3x9Q", "fr33Pass"]),
         ("Expired", vec!["oldLink"]),
-        ("Max Uses Reached", vec!["fullUp"]),
+        ("Used up", vec!["fullUp"]),
         ("Disabled", vec!["paused"]),
     ] {
         pick(&rig, cx, false, status);
@@ -490,7 +490,7 @@ fn the_filters_narrow_the_list(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_filter_is_picked_from_the_keyboard(cx: &mut TestAppContext) {
-    // The list's rows in order: All, Active, Expired, Max Uses Reached, Disabled.
+    // The list's rows in order: All, Active, Expired, Used up, Disabled.
     for (downs, want) in [(2, "oldLink"), (3, "fullUp")] {
         let rig = lone_filter_rig(cx);
         rig.with(cx, |view, window, cx| {

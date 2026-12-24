@@ -7,19 +7,30 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.errorText
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.ErrorView
+import uniffi.semaphore.explainedError
+import uniffi.semaphore.shownFailure
 
 /**
- * A failed call's line: core's words, else [fallback]. A server refusal (`Refused`, the server's
- * sentence as it is) and a failure with a message (`Failed`) both show their message; anything
- * else, or a blank message, reads as the caller's own friendly line.
+ * A failed call's line: core's words, else [fallback]. A server refusal (`Refused`) shows the
+ * server's sentence; a failure (`Failed`) only what core's `shown_failure` lets through, never a
+ * raw "INTERNAL_SERVER_ERROR (500): ..."; anything else reads as the caller's own friendly line.
  */
 internal fun failureText(failure: CoreException, fallback: String): String {
     val message = when (failure) {
         is CoreException.Refused -> failure.refusalMessage
-        is CoreException.Failed -> failure.failureMessage
+        is CoreException.Failed -> shownFailure(failure.failureMessage)
         is CoreException.RoleChanged -> failure.changedMessage
         else -> null
     }
     return message?.takeIf { it.isNotBlank() } ?: fallback
 }
+
+/**
+ * A failed read's line: [errorText] on the server's code and words, which core's view carries
+ * together in one message ("FORBIDDEN (403): ...").
+ */
+internal fun viewErrorText(error: ErrorView): String =
+    explainedError(error).let { errorText(it.code, it.message) }

@@ -20,7 +20,6 @@ import app.semaphorechat.android.screens.MentionGroupRights
 import app.semaphorechat.android.screens.MentionGroupText
 import app.semaphorechat.android.screens.MentionGroupsPageModel
 import app.semaphorechat.android.screens.PersonRow
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.groupCandidates
 import app.semaphorechat.android.screens.mentionGroupNameError
 import kotlinx.coroutines.CoroutineScope
@@ -96,7 +95,7 @@ class CoreMembersAdmin(private val core: SemaphoreCoreInterface, private val me:
         val view = core.aliasGroup(groupId)
         return when (val state = view.state) {
             LoadState.Ready -> Load.Ready(MentionGroupDetail(view.groupId, view.name, view.members.map(::userPersonRow)))
-            is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+            is LoadState.Failed -> Load.Failed(viewErrorText(state.error))
             LoadState.Loading -> Load.Loading
         }
     }

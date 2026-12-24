@@ -157,20 +157,14 @@ pub trait Notifier: Send + Sync {
     fn notify(&self, title: String, body: String) -> Result<(), CoreError>;
 
     /// Shows a notification core decided on (`CoreEvent::Notify`), replacing any shown with the same
-    /// `tag`. A click should open `link` (and `parent_message_id`'s thread when set). The default
-    /// shows the text alone, with no click route or sound.
-    fn show(&self, notification: OsNotification) -> Result<(), CoreError> {
-        self.notify(notification.title, notification.body)
-    }
+    /// `tag`. A click should open `link` (and `parent_message_id`'s thread when set).
+    fn show(&self, notification: OsNotification) -> Result<(), CoreError>;
 
-    /// Shows a friend request alert, silent, under its tag. The default shows the text alone.
-    fn show_friend_request(&self, request: FriendRequestAlert) -> Result<(), CoreError> {
-        self.notify(request.title, request.body)
-    }
+    /// Shows a friend request alert, silent, under its tag.
+    fn show_friend_request(&self, request: FriendRequestAlert) -> Result<(), CoreError>;
 
-    /// Takes down what is shown under this tag (`CoreEvent::WithdrawNotifications`). Nothing to do
-    /// by default.
-    fn withdraw(&self, _tag: &str) {}
+    /// Takes down what is shown under this tag (`CoreEvent::WithdrawNotifications`).
+    fn withdraw(&self, tag: &str);
 }
 
 /// Desktop only in practice; mobile has no tray and simply never implements it.
@@ -272,39 +266,26 @@ pub trait MediaEngine: Send + Sync {
     fn set_deafened(&self, deafened: bool);
     /// Mutes for the room, not the user: a call retried after it ended muted by a moderator or by
     /// lost permission. Push-to-talk lifts it once the mic is published.
-    fn set_room_muted(&self) {
-        self.set_muted(true);
-    }
+    fn set_room_muted(&self);
     /// What the call about to `connect` (numbered `call`) starts its mic as. Called just before it,
     /// while the engine may still be in the call before: one that can hold this back until that
     /// call has ended does, so nothing opens there. The setters called meanwhile still count.
-    fn start_with(&self, _call: u64, start: MicStart) {
-        // Deafen first: undeafening restores a mute the next line then overrides.
-        self.set_deafened(start.deafened);
-        self.set_muted(start.muted);
-        if start.room_muted && !start.muted {
-            self.set_room_muted();
-        }
-    }
+    fn start_with(&self, call: u64, start: MicStart);
     /// Replaces what's on screen. An implementation whose SDK chooses layers by itself can use this
     /// for pausing alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>);
     /// Replaces the streams the user watches. Only a watched stream is received (its video, and a
     /// screen's audio with it); stopping a watch stops receiving it. See [`crate::reception`].
-    fn set_watched_streams(&self, _watched: Vec<WatchedStream>) {}
+    fn set_watched_streams(&self, watched: Vec<WatchedStream>);
 
     /// The network came or went, or the machine woke from sleep; `available` is the network as core
     /// knows it. An engine that is rejoining a dropped call waits for the network without using up
     /// attempts, and tries at once when it's back. Called whether or not a call is on.
-    fn connectivity_changed(&self, _available: bool) {}
+    fn connectivity_changed(&self, available: bool);
 
     /// Sends the camera, or stops it. Returns once it's published (or stopped). Only during a call:
     /// unlike the setters above, it isn't remembered for the next one. A rejoin republishes it.
-    async fn set_camera(&self, _on: bool) -> Result<(), CoreError> {
-        Err(CoreError::Unavailable {
-            what: "camera".into(),
-        })
-    }
+    async fn set_camera(&self, on: bool) -> Result<(), CoreError>;
 
     /// Starts sharing a screen or window, replacing any share. Returns once it's published, which
     /// with `PickerKind::System` is after the user has chosen; a cancelled picker is an error. A
@@ -312,36 +293,26 @@ pub trait MediaEngine: Send + Sync {
     /// that ends on its own (the window closed, the system's "stop sharing") reports `Off`.
     async fn start_screen_share(
         &self,
-        _request: ScreenShareRequest,
-    ) -> Result<ScreenShareStarted, CoreError> {
-        Err(CoreError::Unavailable {
-            what: "screen share".into(),
-        })
-    }
+        request: ScreenShareRequest,
+    ) -> Result<ScreenShareStarted, CoreError>;
 
     /// Stops the screen share and its audio, if one runs.
-    async fn stop_screen_share(&self) {}
+    async fn stop_screen_share(&self);
 
     /// W4: plays a soundboard sound into the call, on a track of its own named `soundboard` (as the
     /// web does, so the mic's mute and push to talk don't hold it back), and on our own speakers.
     /// `bytes` is the sound's file as uploaded (MP3, WAV, OGG, WebM or AAC, at most 1 MiB); the
     /// engine decodes it and may keep it by `sound_id`. A sound playing already stops. Returns once
     /// it has started. Only during a call.
-    async fn play_soundboard(&self, _sound_id: String, _bytes: Vec<u8>) -> Result<(), CoreError> {
-        Err(CoreError::Unavailable {
-            what: "soundboard".into(),
-        })
-    }
+    async fn play_soundboard(&self, sound_id: String, bytes: Vec<u8>) -> Result<(), CoreError>;
 
     /// W4: stops the soundboard sound playing, if any.
-    fn stop_soundboard(&self) {}
+    fn stop_soundboard(&self);
 
     /// Whether this engine can play soundboard sounds itself, from the server's events (#1309).
-    /// False by default: core then doesn't offer it when it asks for a call's token, and the
+    /// When false, core doesn't offer it when it asks for a call's token, and the
     /// server keeps the old way (`play_soundboard`'s track) for calls this client is in.
-    fn plays_sound_events(&self) -> bool {
-        false
-    }
+    fn plays_sound_events(&self) -> bool;
 
     /// Plays one sound of an event into our own speakers only, never into the call: deafen, the
     /// soundboard volume, `identity`'s voice volume and "Mute soundboard" apply to it, and change
@@ -351,45 +322,37 @@ pub trait MediaEngine: Send + Sync {
     /// within `start_within_ms` of this call. Ending the call stops it.
     async fn play_sound_event(
         &self,
-        _play_id: String,
-        _identity: String,
-        _file_id: String,
-        _bytes: Vec<u8>,
-        _start_within_ms: u64,
-    ) -> Result<Option<u32>, CoreError> {
-        Err(CoreError::Unavailable {
-            what: "soundboard".into(),
-        })
-    }
+        play_id: String,
+        identity: String,
+        file_id: String,
+        bytes: Vec<u8>,
+        start_within_ms: u64,
+    ) -> Result<Option<u32>, CoreError>;
 
     /// Stops the event sound `play_id`, started or starting.
-    fn stop_sound_event(&self, _play_id: String) {}
+    fn stop_sound_event(&self, play_id: String);
 
     /// The soundboard's overall volume, 0 to 100 (100 by default). Remembered across calls. Also
     /// for other people's `soundboard` tracks.
-    fn set_soundboard_volume(&self, _percent: u32) {}
+    fn set_soundboard_volume(&self, percent: u32);
 
     /// "Mute soundboard" for one person, by identity. Remembered across calls.
-    fn set_soundboard_muted(&self, _identity: String, _muted: bool) {}
+    fn set_soundboard_muted(&self, identity: String, muted: bool);
 
     /// Whether `play_soundboard` can send its track in the call right now (the room lets us
     /// publish it): sent with a press as `canSendTrack`.
-    fn can_send_soundboard_track(&self) -> bool {
-        false
-    }
+    fn can_send_soundboard_track(&self) -> bool;
 
     /// W4: how loud this participant plays here, 0 to 200 percent (100 is as sent). Remembered
     /// across calls, like the other setters.
-    fn set_participant_volume(&self, _identity: String, _percent: u32) {}
+    fn set_participant_volume(&self, identity: String, percent: u32);
 
     /// W4: the same for the audio of their screen share, which the web keeps apart from the mic's.
-    fn set_screen_share_volume(&self, _identity: String, _percent: u32) {}
+    fn set_screen_share_volume(&self, identity: String, percent: u32);
 
     /// W4: what the engine measures about the call now, for the debug panel. `None` outside a call
     /// or when it can't tell.
-    async fn diagnostics(&self) -> Option<MediaDiagnostics> {
-        None
-    }
+    async fn diagnostics(&self) -> Option<MediaDiagnostics>;
 }
 
 /// W4: keeps the system from sleeping during a call (not the display), as Electron's

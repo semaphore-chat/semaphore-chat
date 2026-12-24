@@ -1106,3 +1106,142 @@ async fn files_of_a_send_whose_ack_was_lost_upload_once_after_the_catch_up() {
     assert_eq!(rig.backend.attaches.lock().unwrap().len(), 1);
     assert_eq!(rig.ids(), ["m-0", "real"]);
 }
+
+fn attach_failed(status: u16, code: ErrorCode) -> BackendError {
+    BackendError {
+        status,
+        code,
+        message: "no".into(),
+        retryable: false,
+        retry_after_ms: None,
+    }
+}
+
+/// A message `real` with one file whose attach failed with `error`, and the upload's id.
+async fn attach_refused(error: BackendError) -> (Rig, String, u64) {
+    let (mut rig, nonce) = sent_with(&[("a.bin", 30)]).await;
+    *rig.backend.attach_error.lock().unwrap() = Some(error);
+    rig.realtime.ack_ok("real");
+    rig.settle().await;
+    let upload = rig.row("real").uploads[0].clone();
+    assert!(upload.failed.is_some());
+    (rig, nonce, upload.id)
+}
+
+fn attached_files(rig: &Rig) -> Vec<Option<String>> {
+    let attaches = rig.backend.attaches.lock().unwrap();
+    attaches.iter().map(|(_, file)| file.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_retry_after_a_failed_attach_reuses_the_upload() {
+    let (mut rig, nonce, upload) =
+        attach_refused(attach_failed(403, ErrorCode::AttachNotAllowed)).await;
+    rig.core.retry_upload(nonce, upload).await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.backend.uploads.lock().unwrap().len(), 1);
+    let files = attached_files(&rig);
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0], files[1]);
+    assert!(rig.row("real").uploads.is_empty());
+}
+
+#[tokio::test]
+async fn a_retry_after_a_lost_attach_answer_attaches_the_same_file() {
+    // The server attached it and the answer never came: a second upload would be a second copy.
+    let (mut rig, nonce, upload) =
+        attach_refused(attach_failed(0, ErrorCode::Unknown("TIMEOUT".into()))).await;
+    rig.core.retry_upload(nonce, upload).await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.backend.uploads.lock().unwrap().len(), 1);
+    let files = attached_files(&rig);
+    assert_eq!(files[0], files[1]);
+}
+
+#[tokio::test]
+async fn a_file_the_server_no_longer_has_is_uploaded_again() {
+    let (mut rig, nonce, upload) =
+        attach_refused(attach_failed(403, ErrorCode::FileNotOwned)).await;
+    rig.core.retry_upload(nonce, upload).await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.backend.uploads.lock().unwrap().len(), 2);
+    let files = attached_files(&rig);
+    assert_eq!(files.len(), 2);
+    assert_ne!(files[0], files[1]);
+    assert!(rig.row("real").uploads.is_empty());
+}
+
+#[tokio::test]
+async fn removing_a_file_whose_attach_failed_releases_its_slot() {
+    let (mut rig, nonce, upload) =
+        attach_refused(attach_failed(403, ErrorCode::AttachNotAllowed)).await;
+    rig.core.remove_upload(nonce, upload).await.unwrap();
+    rig.settle().await;
+    assert_eq!(attached_files(&rig).last(), Some(&None));
+    assert_eq!(rig.backend.uploads.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_files_tile_is_still_there_after_the_rows_are_read_again() {
+    let (mut rig, _, upload) =
+        attach_refused(attach_failed(403, ErrorCode::AttachNotAllowed)).await;
+    let mut rows = history("m", 100);
+    rows.insert(0, message("real", ME, "with files"));
+    rig.backend.set_messages(rows);
+    // A jump into history replaces the rows, and coming back reads them from the server.
+    let at = rig.core.open_conversation_at(channel(), "m-3".into()).await;
+    at.unwrap();
+    rig.settle().await;
+    assert!(!rig.ids().contains(&"real".to_owned()));
+    rig.core.jump_to_present(channel()).await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.ids().last().map(String::as_str), Some("real"));
+    assert_eq!(rig.row("real").uploads.first().map(|u| u.id), Some(upload));
+}
+
+#[tokio::test]
+async fn a_send_deleted_while_it_was_sending_drops_its_files() {
+    let (mut rig, _) = sent_with(&[("a.bin", 30)]).await;
+    assert_eq!(rig.core.held_upload_jobs(), 1);
+    rig.realtime
+        .ack(Ack::Now(Ok(vec![json!({ "ok": false, "error": {
+        "errorCode": "MESSAGE_DELETED", "message": "deleted", "retryable": false,
+    } })])));
+    rig.settle().await;
+    assert_eq!(rig.core.held_upload_jobs(), 0);
+    assert!(rig.backend.uploads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_empty_message_is_not_deleted_by_the_next_session() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let nonce = rig
+        .core
+        .send_message(channel(), draft_with_text("", &[("only.txt", 10)]))
+        .await
+        .unwrap();
+    rig.sync();
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    server_has(&rig, message("real", ME, ""));
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+    // Held as it reads the message, before it deletes it.
+    let release = rig.backend.hold_next_action();
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    wait_until(|| rig.backend.action_calls().contains(&"find_one real".into())).await;
+
+    rig.someone_else().await;
+    release.send(()).unwrap();
+    driver.await.unwrap();
+    rig.core.run_until_idle().await;
+
+    assert_eq!(deletes(&rig), 0);
+    assert!(rig.backend.attaches.lock().unwrap().is_empty());
+}

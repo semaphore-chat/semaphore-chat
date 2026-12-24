@@ -54,6 +54,8 @@ mod rtc_session;
 #[cfg(feature = "semaphore-test-hooks")]
 pub use peer_transport::munge_senders_start_bitrate;
 #[cfg(feature = "semaphore-test-hooks")]
+pub use rtc_session::negotiation_gap;
+#[cfg(feature = "semaphore-test-hooks")]
 pub use rtc_session::receive_codec_filter;
 
 // Re-exported to preserve the public `rtc_engine::RECONNECT_*` paths.

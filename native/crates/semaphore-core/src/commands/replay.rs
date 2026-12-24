@@ -650,6 +650,7 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("capturing a replay"))?;
         let body = self.capture_body(&request)?;
+        let session = self.read(|state| state.session_epoch);
         let with_snapshot = body.snapshot_id.is_some();
         let job = match services
             .backend
@@ -674,7 +675,11 @@ impl Core {
             }
             Err(error) => return Err(self.backend_failed(error)),
         };
-        self.write(|state, _| state.w4_clip_queued(&job.job_id));
+        self.write(|state, _| {
+            if state.session_epoch == session {
+                state.w4_clip_queued(&job.job_id);
+            }
+        });
         Ok(QueuedCapture::Queued { job_id: job.job_id })
     }
 
@@ -755,6 +760,7 @@ impl Core {
         clip_id: &str,
         call: impl std::future::Future<Output = Result<T, crate::backend::BackendError>>,
     ) -> Result<T, CoreError> {
+        let session = self.read(|state| state.session_epoch);
         self.write(|state, _| {
             state.w4.clips_busy.push(clip_id.to_owned());
             state.w4.clips_error = None;
@@ -762,6 +768,9 @@ impl Core {
         });
         let result = call.await.map_err(|error| self.backend_failed(error));
         self.write(|state, _| {
+            if state.session_epoch != session {
+                return;
+            }
             state.w4.clips_busy.retain(|busy| busy != clip_id);
             if let Err(error) = &result {
                 state.w4.clips_error = Some(ErrorView {
