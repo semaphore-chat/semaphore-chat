@@ -90,4 +90,8 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-mu
 # which the app does in `services::start` and no test process does. ring is what net picks.
 # Linux only: ring needs MSVC headers, which the Windows checks in `verify.sh` don't have.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# Input for tests/idle_linux.rs: XTEST on Xvfb, a virtual pointer on headless sway. Both crates are
+# already in the tree.
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+x11rb = { version = "0.13", features = ["xtest"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }

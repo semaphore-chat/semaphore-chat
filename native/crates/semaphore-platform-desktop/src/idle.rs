@@ -13,16 +13,18 @@
 //! - **Anything else, or nothing of the above:** nothing to report, and the app counts only its
 //!   own window.
 //!
-//! [`SystemIdle::read`] never blocks. On Linux a thread of this module's own samples every
-//! [`SAMPLE_EVERY`] (zbus with async-io, never on a Tokio worker); a sample older than
-//! [`STALE_AFTER`] is not used, so a hung bus or compositor can't keep anyone "active".
+//! [`SystemIdle::read`] never blocks. A thread of this module's own samples every
+//! [`SAMPLE_EVERY`] (on Linux, zbus with async-io, never on a Tokio worker); a sample older than
+//! [`STALE_AFTER`] is not used, so a hung bus or compositor can't keep anyone "active". On Linux
+//! a D-Bus call that goes unanswered is given up after 2 s, and a source that is missing or breaks
+//! is tried again every minute.
 
 use semaphore_core::platform::{IdleReading, SystemIdle};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// How often Linux is asked.
+/// How often the computer is asked.
 pub const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 /// A sample older than this is not used.
 pub const STALE_AFTER: Duration = Duration::from_secs(30);
@@ -84,7 +86,7 @@ impl SystemIdle for Sampled {
 
 /// This computer's [`SystemIdle`].
 pub struct DesktopIdle {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     sampled: Sampled,
 }
 
@@ -99,16 +101,16 @@ impl DesktopIdle {
         Self {
             #[cfg(target_os = "linux")]
             sampled: Sampled::start(linux::connect, SAMPLE_EVERY),
+            #[cfg(windows)]
+            sampled: Sampled::start(windows::connect, SAMPLE_EVERY),
         }
     }
 }
 
 impl SystemIdle for DesktopIdle {
     fn read(&self) -> Option<IdleReading> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         return self.sampled.read();
-        #[cfg(windows)]
-        return Some(windows::read());
         #[cfg(not(any(target_os = "linux", windows)))]
         None
     }
@@ -134,9 +136,16 @@ pub fn session(wayland_display: bool, session_type: Option<&str>, x_display: boo
     }
 }
 
-/// Milliseconds since `last`, both from `GetTickCount`, which wraps every 49.7 days.
+/// Milliseconds since `last`, both from `GetTickCount`, which wraps every 49.7 days. `last` can be
+/// slightly ahead of `now` (injected input carries its own tick count), so a difference above
+/// `i32::MAX` counts as 0.
 pub fn ticks_since(now: u32, last: u32) -> u64 {
-    u64::from(now.wrapping_sub(last))
+    let since = now.wrapping_sub(last);
+    if since > i32::MAX as u32 {
+        0
+    } else {
+        u64::from(since)
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -144,7 +153,7 @@ pub mod linux;
 
 #[cfg(windows)]
 mod windows {
-    use super::ticks_since;
+    use super::{Probe, ticks_since};
     use semaphore_core::platform::IdleReading;
     use windows_sys::Win32::System::RemoteDesktop::{
         WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTSFreeMemory,
@@ -153,11 +162,21 @@ mod windows {
     use windows_sys::Win32::System::SystemInformation::GetTickCount;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
-    pub fn read() -> IdleReading {
-        IdleReading {
-            idle_ms: idle_ms(),
-            locked: locked(),
+    /// Asked on the sampler's thread: the lock query goes to the Remote Desktop service, which
+    /// can be slow to answer.
+    struct WindowsProbe;
+
+    impl Probe for WindowsProbe {
+        fn sample(&mut self) -> IdleReading {
+            IdleReading {
+                idle_ms: idle_ms(),
+                locked: locked(),
+            }
         }
+    }
+
+    pub fn connect() -> Option<Box<dyn Probe>> {
+        Some(Box::new(WindowsProbe))
     }
 
     fn idle_ms() -> Option<u64> {
@@ -220,6 +239,13 @@ mod tests {
     fn the_windows_tick_count_may_wrap() {
         assert_eq!(ticks_since(5_000, 2_000), 3_000);
         assert_eq!(ticks_since(1_000, u32::MAX - 999), 2_000);
+    }
+
+    #[test]
+    fn input_ticked_ahead_of_the_clock_is_not_49_days_idle() {
+        assert_eq!(ticks_since(2_000, 2_001), 0);
+        assert_eq!(ticks_since(u32::MAX, 500), 0);
+        assert_eq!(ticks_since(i32::MAX as u32, 0), i32::MAX as u64);
     }
 
     struct Fake(Arc<Mutex<IdleReading>>);

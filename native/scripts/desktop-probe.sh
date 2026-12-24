@@ -11,7 +11,8 @@
 #   token, closed cleanup, withdraw). Plain `cargo test` skips both because the build image can't
 #   start a bus.
 # - The computer's idle time (tests/idle_linux.rs): X11 on Xvfb, ext-idle-notify on sway, and
-#   fake GNOME idle monitor and logind session on a private dbus-daemon.
+#   fake and unanswering GNOME idle monitor and logind session on private dbus-daemons, and coming
+#   back from idle on input (XTEST, a virtual pointer).
 # - A live-region announcement out of a real window: on a private session bus, the AT-SPI bus
 #   launcher and an accessibility bus, rig-announce opens the message list scrolled away from the
 #   bottom and inserts one message from another user and one of its own. dbus-monitor must see
