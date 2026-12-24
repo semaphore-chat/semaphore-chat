@@ -88,7 +88,9 @@ Go to GitHub Actions, select the workflow, click "Run workflow", optionally spec
 
 A release can build the desktop app from a different branch than the one you tag. Everything else (server, web, native, release notes) still comes from the tag.
 
-- **To set it:** put a branch, tag or commit SHA in `ELECTRON_SOURCE_REF` at the top of `.github/workflows/release.yml`, and commit that before tagging. Empty (the default) builds Electron from the tagged commit.
+Since 0.16.0 releases build the Electron app from the `electron-classic` branch. It keeps the old web design and gets fixes and security updates only. Send a fix for the Electron app as a PR to that branch.
+
+- **To set it:** put a branch, tag or commit SHA in `ELECTRON_SOURCE_REF` at the top of `.github/workflows/release.yml`, and commit that before tagging. It is `electron-classic` now. Empty builds Electron from the tagged commit.
 - **To try a ref without committing:** `gh workflow run release.yml -f version=X.Y.Z -f electron_source_ref=<ref>`. This is a dry run and publishes nothing.
 - **Version:** the app, `latest.yml`, `latest-linux.yml` and the file names take the release's version, whatever that branch's `package.json` says.
 - **What the branch must keep:** the `frontend/package.json` build scripts, the artifact names in `frontend/electron-builder.yml` (the release refuses any other set of files) and the `ELECTRON_SMOKE_OK` smoke marker. The workflow steps and Node version come from the tagged commit.

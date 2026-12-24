@@ -73,7 +73,7 @@ permissions:
 env:
   # The branch, tag or commit SHA the Electron app is built from; everything else, the version
   # included, comes from the released commit. Empty: Electron is built from that commit too.
-  ELECTRON_SOURCE_REF: ''
+  ELECTRON_SOURCE_REF: electron-classic
 
 jobs:
   prepare:
