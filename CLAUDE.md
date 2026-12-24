@@ -482,6 +482,7 @@ When implementing a feature, fixing a bug, or modifying behavior in either the b
 - Test files live in `frontend/src/__tests__/` organized by type: `components/`, `hooks/`, `features/`
 - Run: `docker compose run --rm frontend pnpm run test` (or `pnpm run test:cov` for coverage) in the main checkout; in a worktree `scripts/test-stack.sh <ticket> run-frontend pnpm run test`
 - CI runs automatically on PRs touching `frontend/**` or `shared/**`
+- A request with no MSW handler fails the test that sent it: add one with `server.use(...)`, typed with the generated response type
 
 **Test infrastructure** (in `frontend/src/__tests__/test-utils/`):
 - `renderWithProviders()` — wraps components with QueryClient, MemoryRouter, ThemeProvider, SocketContext, NotificationProvider. Returns `{ user, queryClient, ...renderResult }` where `user` is a `userEvent` instance for realistic interaction simulation.
@@ -508,7 +509,7 @@ When implementing a feature, fixing a bug, or modifying behavior in either the b
 
 ### Patched Dependencies
 
-- We carry one pnpm patch, `livekit-client@2.22.3` (see `patches/README.md`): without it a full voice reconnect loses `TrackSubscribed`, so users stay connected but hear nobody. `frontend/src/__tests__/features/livekitClientPatch.test.ts` fails without it; on a livekit-client bump, port or drop it as the README says. The electron-updater patch added in 0.4.2 misread the .deb `pkexec exited with code 127` error and itself broke .deb/.rpm auto-update in 0.4.2 and 0.4.3, so it was removed. `frontend/src/__tests__/electron/linuxUpdaterInstall.node.test.ts` runs electron-updater's real Linux install path and must keep passing.
+- We carry one pnpm patch, `livekit-client@2.22.3` (see `patches/README.md`): without it a full voice reconnect loses `TrackSubscribed`, so users stay connected but hear nobody. `frontend/src/__tests__/features/livekitClientPatch.test.ts` fails without it; on a livekit-client bump, port or drop it as the README says. The electron-updater patch added in 0.4.2 misread the .deb `pkexec exited with code 127` error and itself broke .deb/.rpm auto-update in 0.4.2 and 0.4.3, so it was removed.
 - The native Android client carries one Gradle-side patch of two livekit-android 2.31.0 source files, swapped in by an artifact transform: `PeerConnectionTransport` (livekit/client-sdk-android#1091; a native crash when a call ends mid-negotiation, #1258; and livekit/client-sdk-android#1097; an offer set but never sent, so nothing the user publishes arrives, #1303. Do not move to livekit-android 2.32.0 without that fix: it does not have it, and its single peer connection default also stops the user receiving others) and `LocalParticipant` (a track's id read on the RTC thread; a native crash when a room closes mid-publish, #1296). `LiveKitPatchTest` and `LocalParticipantPatchTest` fail without it (`-Psemaphore.livekitPatch=off`), and a livekit-android bump fails the build until each file is ported or dropped: `native/android/README.md`, "LiveKit patch".
 - Before adding a patch, reproduce the bug against the unpatched package and add a test that fails without the patch.
 - `allowUnusedPatches` is off on purpose: a version bump that no longer matches a patch fails `pnpm install` with `ERR_PNPM_UNUSED_PATCH` (e.g. on a Dependabot PR). Port the patch (`pnpm patch <pkg>@<new>`, re-apply, `pnpm patch-commit`, delete the old file and entry) and rerun its test, or drop it only if upstream fixed the bug and the test passes without it. Never turn `allowUnusedPatches` back on.
@@ -565,7 +566,7 @@ The design guide is in `design/guide/` (published on the docs site as "Design gu
 
 ## Cutting a release
 
-Releases are cut from `main` by pushing an annotated `vX.Y.Z` tag; CI builds and publishes everything from the tag. Follow these steps in order, and confirm the version and the tag push with Mike (it publishes images, the desktop release and the chart).
+Releases are cut from `main` by pushing an annotated `vX.Y.Z` tag; CI builds and publishes everything from the tag. Follow these steps in order, and confirm the version and the tag push with Mike (it publishes images, the native apps and the chart).
 
 **1. Pick the version.** Semver on 0.x: a minor bump (`0.6.0`) for new features, database migrations or anything in "Breaking changes / upgrade checklist"; a patch bump (`0.5.1`) only for fixes with no migrations or upgrade steps.
 
@@ -577,7 +578,7 @@ Releases are cut from `main` by pushing an annotated `vX.Y.Z` tag; CI builds and
 | Full E2E incl. real-LiveKit voice | `gh workflow run e2e-tests.yml --ref main`, then `gh run watch <id> --exit-status`. The voice job only runs on dispatch or the nightly. Jobs that end "cancelled" after exactly 15 min with no steps never got a runner: `gh run rerun <id>` |
 | Release smoke E2E | `scripts/run-e2e.sh release-` (`frontend/e2e/release-*.spec.ts`: landing, error pages, permission presets, hidden private channels, side panel, thread links, mentions, message authz) |
 | Upgrade from the previous release | Only when there are new migrations (`git diff --name-only vPREV..HEAD -- backend/prisma/migrations`). On a per-ticket stack: apply `vPREV`'s migrations from a `vPREV` worktree, seed realistic data (custom roles with odd permission sets, private channels, sessions, spans), snapshot, run `main`'s migrations on the same DB, then verify row counts are unchanged, data/backfill migrations did exactly what they say, `prisma migrate status` is clean, and `main`'s backend boots and serves `/api/health` on the upgraded DB. A spelled-out task for DeepSeek |
-| Packaged Electron app | Built from the `electron-classic` branch (frozen: fixes and security updates only; `ELECTRON_SOURCE_REF` in `release.yml`). In a worktree of that branch: `scripts/run-electron-smoke.sh <ticket> --build`, then the same build against `main`'s backend (`--app DIR` from a `main` checkout). Check it for security updates too: Dependabot and the weekly audit watch only `main`. In the main checkout, regenerate the gitignored API client first (`frontend/src/api-client/` goes stale; see OpenAPI SDK Client Regeneration) or the build fails with `MISSING_EXPORT` |
+| Desktop app | Every native workflow on `main` is green (CI on main, above). `release.yml`'s dry run (below) builds the packages it will publish |
 | Things only a human can judge | Ask Mike: real voice and screen-share quality between two machines, the desktop app on his Linux desktop, and a database backup before deploying migrations |
 
 **3. Changelog PR.** In `CHANGELOG.md` (Keep a Changelog), turn `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` and leave an empty `## [Unreleased]` above it. Sections in this order: `### ⚠️ Breaking changes / upgrade checklist` (migrations, required versions, new env vars, behaviour admins must know), `### Security`, `### Added`, `### Changed`, `### Fixed`, `### Upgrade notes` (what to do for each checklist item). Every PR in `git log --oneline vPREV..HEAD` must be referenced at least once (dependency bumps can share one line). Write from the PR descriptions (`gh pr view <n>`), in user-facing words. Merge it like any PR.
@@ -595,19 +596,19 @@ git push origin vX.Y.Z
 | Workflow | Publishes |
 |---|---|
 | `docker-publish.yml` | `ghcr.io/semaphore-chat/semaphore-chat-backend` and `-frontend` (and `-recorder`), tagged `X.Y.Z`, `X.Y` and `X`. The Trivy scan blocks on HIGH/CRITICAL: fix new CVEs (apk floors in the Dockerfiles, `pnpm.overrides`) before tagging |
-| `release.yml` | The GitHub Release `vX.Y.Z`, titled `Semaphore Chat X.Y.Z`: the Electron Windows installer and Linux AppImage, .deb and .rpm (with `latest.yml`, `latest-linux.yml`), the native Linux packages, Windows zip and installer and signed Android APK, `native-latest.json` and its `.sig`, and one `SHA256SUMS`. Body: the CHANGELOG section, downloads, and "Desktop and Android apps". Created as a draft, published as Latest once every file is up, then the native update feed (`native-preview-feed`) moves. A native build failure fails the release. `latest.json` is signed with the `NATIVE_UPDATE_SIGNING_KEY` secret (Ed25519); never print it |
+| `release.yml` | The GitHub Release `vX.Y.Z`, titled `Semaphore Chat X.Y.Z`: the native Linux packages, Windows zip and installer and signed Android APK, `native-latest.json` and its `.sig`, copies of five of them under names without a version, and one `SHA256SUMS` (never a `latest*.yml`: the old Electron app reads those). Body: the CHANGELOG section, downloads, and "Desktop and Android apps". Created as a draft, published as Latest once every file is up, then the native update feed (`native-preview-feed`) moves. A native build failure fails the release. `latest.json` is signed with the `NATIVE_UPDATE_SIGNING_KEY` secret (Ed25519); never print it |
 | `helm-publish.yml` | The Helm chart, version `X.Y.Z`, to GHCR |
 
 Tags are plain `vX.Y.Z`: a pre-release tag (`vX.Y.Z-rc.1`) would publish images and the chart
 but no GitHub release, because `release.yml` refuses it. If a release run fails, re-run the failed
 jobs (`publish` and `feed` are re-runnable); never delete a published release
 (`native/docs/packaging.md`, "If a release run fails").
-Single-artifact re-releases use `docker-vX.Y.Z`, `electron-vX.Y.Z` or `helm-vX.Y.Z` tags. Before
+Single-artifact re-releases use `docker-vX.Y.Z` or `helm-vX.Y.Z` tags. Before
 tagging, dry-run the GitHub release: `gh workflow run release.yml -f version=X.Y.Z`, then check the
 `release-X.Y.Z` artifact (no secret, no tag, no release). Native details:
 `native/docs/packaging.md`, "Releasing".
 
-**6. Verify.** Watch the three runs (`gh run list --event push --limit 5`, `gh run watch <id> --exit-status`), check `gh release view vX.Y.Z` lists every artifact (Electron's and native's), that `curl -sL https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json` shows `X.Y.Z`, and that `docker manifest inspect ghcr.io/semaphore-chat/semaphore-chat-backend:X.Y.Z` resolves. The body already carries the changelog section when `CHANGELOG.md` has one for the version; if you edit it, keep the "Desktop and Android apps" section.
+**6. Verify.** Watch the three runs (`gh run list --event push --limit 5`, `gh run watch <id> --exit-status`), check `gh release view vX.Y.Z` lists every artifact, that `curl -sL https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json` shows `X.Y.Z`, and that `docker manifest inspect ghcr.io/semaphore-chat/semaphore-chat-backend:X.Y.Z` resolves. The body already carries the changelog section when `CHANGELOG.md` has one for the version; if you edit it, keep the "Desktop and Android apps" section.
 
 ## Sensitive User Fields Policy
 

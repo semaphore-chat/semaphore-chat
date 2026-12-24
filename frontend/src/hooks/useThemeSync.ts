@@ -26,6 +26,7 @@ import type {
   AppearanceSettingsResponseDto,
   UpdateAppearanceSettingsDto,
 } from '../api-client/types.gen';
+import { byOperation } from '../utils/operationKey';
 
 /**
  * The server's row as local settings, one field at a time: a value the server
@@ -109,7 +110,7 @@ export function useThemeSync(): void {
   const { data: serverSettings, isSuccess } = useQuery(appearanceSettingsControllerGetSettingsOptions());
   const { mutateAsync: updateSettings } = useMutation({
     ...appearanceSettingsControllerUpdateSettingsMutation(),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [{ _id: 'appearanceSettingsControllerGetSettings' }] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: byOperation('appearanceSettingsControllerGetSettings') }),
   });
   const hasAppliedServerSettings = useRef(false);
   // The settings the server acknowledged: changes are sent as a diff against it,

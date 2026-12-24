@@ -16,6 +16,7 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 import { notificationsControllerGetChannelOverrides } from '../api-client';
 import type { ChannelNotificationOverrideDto } from '../api-client';
+import { byOperation } from '../utils/operationKey';
 
 export type ChannelLevel = 'all' | 'mentions' | 'none';
 export type ChannelLevelChoice = ChannelLevel | 'default';
@@ -83,7 +84,7 @@ export function useChannelNotifications(channelId: string, enabled = true): Chan
   const invalidate = useCallback(
     () =>
       Promise.all([
-        queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetChannelOverride' }] }),
+        queryClient.invalidateQueries({ queryKey: byOperation('notificationsControllerGetChannelOverride') }),
         queryClient.invalidateQueries({ queryKey: notificationsControllerGetChannelOverridesQueryKey() }),
       ]),
     [queryClient],

@@ -3,7 +3,6 @@
 **/dist-worker
 **/node_modules
 **/build
-!frontend/build/
 frontend/build-ladle/
 **/*.tsbuildinfo
 

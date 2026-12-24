@@ -28,6 +28,7 @@ import {
 import { clearComposerDrafts } from '../../../hooks/useComposerDraft';
 import { createChannel, createMessage, createTestQueryClient, renderWithProviders, resetFactoryCounter } from '../../test-utils';
 import { SpanType, type Message } from '../../../types/message.type';
+import { chatScreenHandlers } from '../../msw/chatScreenHandlers';
 
 // The API client against MSW (the channel list's pending and failed cases are served per test).
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
@@ -242,6 +243,8 @@ beforeEach(() => {
     // no storage
   }
 });
+
+beforeEach(() => server.use(...chatScreenHandlers));
 
 describe('ChannelChat composer extras', () => {
   it('the emoji picker inserts at the caret, closes and gives the field its focus back', async () => {

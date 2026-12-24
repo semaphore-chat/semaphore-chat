@@ -1,23 +1,22 @@
 #!/usr/bin/env bash
 # Write the body of a full vX.Y.Z GitHub release to stdout: one body for the server, the web
-# app, the Electron desktop app and the native clients.
+# app and the native clients.
 #
-#   .github/scripts/release-notes.sh <version> <owner/repo> <changes-file> [<native-section-file>]
+#   .github/scripts/release-notes.sh <version> <owner/repo> <changes-file> <native-section-file>
 #
 # 1. What changed: the `## [X.Y.Z]` section of CHANGELOG.md when there is one (the release
 #    procedure writes it before tagging), else <changes-file> (release.yml passes GitHub's
 #    generated notes when it publishes, a commit list in a dry run).
-# 2. The native apps (native/scripts/release-notes.sh --section), when the release ships them.
+# 2. The native apps (native/scripts/release-notes.sh --section).
 # 3. The container images and the Helm chart.
-# 4. The older Electron app's files.
 # Run from the repository root.
 set -euo pipefail
 
 die() { echo "release-notes: $*" >&2; exit 1; }
-[ $# -eq 3 ] || [ $# -eq 4 ] || die "usage: $0 <version> <owner/repo> <changes-file> [<native-section-file>]"
-version="$1" repo="$2" changes="$3" native="${4:-}"
+[ $# -eq 4 ] || die "usage: $0 <version> <owner/repo> <changes-file> <native-section-file>"
+version="$1" repo="$2" changes="$3" native="$4"
 [ -f "$changes" ] || die "no changes file at $changes"
-[ -z "$native" ] || [ -s "$native" ] || die "no native section at $native"
+[ -s "$native" ] || die "no native section at $native"
 [ -f CHANGELOG.md ] || die "run from the repository root (no CHANGELOG.md)"
 image="ghcr.io/${repo,,}"
 
@@ -35,10 +34,8 @@ else
   cat "$changes"
 fi
 
-if [ -n "$native" ]; then
-  echo
-  cat "$native"
-fi
+echo
+cat "$native"
 
 cat <<EOF
 
@@ -46,15 +43,4 @@ cat <<EOF
 
 - Images, tagged \`$version\`: \`$image-backend\`, \`$image-frontend\` and \`$image-recorder\`
 - Helm chart: \`oci://ghcr.io/${repo,,}/charts/semaphore-chat\`, version \`$version\`
-
-## Older desktop app (Electron)
-
-| Platform | Download |
-|---|---|
-| Windows 10/11 x64 | \`Semaphore-Chat-Setup-$version.exe\` |
-| Linux, any distribution | \`Semaphore-Chat-$version.AppImage\` |
-| Debian, Ubuntu | \`semaphore-chat_${version}_amd64.deb\` |
-| Fedora, openSUSE | \`semaphore-chat-$version.x86_64.rpm\` |
-
-Installed copies update themselves (\`latest.yml\`, \`latest-linux.yml\`).
 EOF

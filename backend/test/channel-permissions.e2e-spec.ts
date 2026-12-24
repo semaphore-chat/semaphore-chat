@@ -1,3 +1,4 @@
+import { threadReply } from './helpers/thread-reply';
 import { randomUUID } from 'crypto';
 import type Redis from 'ioredis';
 import * as request from 'supertest';
@@ -553,13 +554,15 @@ describe('Channel permissions (e2e)', () => {
     it('blocks attaching in thread replies', async () => {
       const parent = await post('owner', generalId, 'thread root').expect(201);
       const parentId = (parent.body as { id: string }).id;
-      await as('member')
-        .post(`/api/threads/${parentId}/replies`, {
-          parentMessageId: parentId,
+      expect(
+        await threadReply(app, `Bearer ${token.member}`, parentId, {
           spans: text('reply'),
           pendingAttachments: 1,
-        })
-        .expect(403);
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: { errorCode: 'ATTACH_NOT_ALLOWED' },
+      });
     });
 
     it('the owner bypasses it', async () => {
@@ -594,12 +597,11 @@ describe('Channel permissions (e2e)', () => {
       await as('member')
         .post('/api/messages/reactions', { messageId, emoji: '😀' })
         .expect(403);
-      await as('member')
-        .post(`/api/threads/${messageId}/replies`, {
-          parentMessageId: messageId,
+      expect(
+        await threadReply(app, `Bearer ${token.member}`, messageId, {
           spans: text('spam reply'),
-        })
-        .expect(403);
+        }),
+      ).toMatchObject({ ok: false, error: { errorCode: 'FORBIDDEN' } });
     });
 
     it('still lets them read, connect and listen', async () => {
@@ -958,14 +960,24 @@ describe('Channel permissions (e2e)', () => {
   });
 
   describe('security review regressions', () => {
+    const listed = async (who: keyof typeof users) =>
+      JSON.stringify(
+        (await as(who).get('/api/read-receipts/unread-counts').expect(200))
+          .body,
+      );
+
     it('read receipts: a non-viewer gets nothing about a hidden channel (was 200)', async () => {
+      // There is something to report: the owner, who can see it, is told
+      await as('owner')
+        .post('/api/read-receipts/mark-read', {
+          channelId: secretId,
+          lastReadMessageId: secretMessageId,
+        })
+        .expect(200);
+      expect(await listed('owner')).toContain(secretId);
+
       for (const who of ['member', 'outsider'] as const) {
-        await as(who)
-          .get(`/api/read-receipts/unread-count?channelId=${secretId}`)
-          .expect(404);
-        await as(who)
-          .get(`/api/read-receipts/last-read?channelId=${secretId}`)
-          .expect(404);
+        expect(await listed(who)).not.toContain(secretId);
         await as(who)
           .get(
             `/api/read-receipts/message/${secretMessageId}/readers?channelId=${secretId}`,
@@ -978,20 +990,19 @@ describe('Channel permissions (e2e)', () => {
           })
           .expect(404);
       }
-      // The owner, who can see it, still can
-      await as('owner')
-        .get(`/api/read-receipts/unread-count?channelId=${secretId}`)
-        .expect(200);
     });
 
     it('read receipts: hidden and missing channels answer identically', async () => {
       const missing = '00000000-0000-4000-8000-000000000000';
-      const hidden = await as('member')
-        .get(`/api/read-receipts/unread-count?channelId=${secretId}`)
-        .expect(404);
-      const gone = await as('member')
-        .get(`/api/read-receipts/unread-count?channelId=${missing}`)
-        .expect(404);
+      const markRead = (channelId: string) =>
+        as('member')
+          .post('/api/read-receipts/mark-read', {
+            channelId,
+            lastReadMessageId: secretMessageId,
+          })
+          .expect(404);
+      const hidden = await markRead(secretId);
+      const gone = await markRead(missing);
       expect(hidden.body).toEqual(gone.body);
     });
 
@@ -1015,8 +1026,14 @@ describe('Channel permissions (e2e)', () => {
         )
         .expect(403);
       await as('member')
-        .get(`/api/read-receipts/unread-count?directMessageGroupId=${dm.id}`)
+        .post('/api/read-receipts/mark-read', {
+          directMessageGroupId: dm.id,
+          lastReadMessageId: msg.id,
+        })
         .expect(403);
+      // The list: the member it was sent to is told, the outsider is not
+      expect(await listed('mod')).toContain(dm.id);
+      expect(await listed('member')).not.toContain(dm.id);
     });
 
     it('unread counts drop receipts of channels the user can no longer see', async () => {

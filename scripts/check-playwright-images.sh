@@ -3,7 +3,7 @@
 # playwright-core@X.Y.Z driver pin installed into one, must match the
 # @playwright/test version in pnpm-lock.yaml. The package and the image ship
 # matching browser builds; when Dependabot bumps the package alone, the
-# Dockerised E2E, voice E2E, UI review and Electron smoke fail with
+# Dockerised E2E, voice E2E, UI review fail with
 # "Executable doesn't exist at /ms-playwright/...".
 #
 #   scripts/check-playwright-images.sh        (run from anywhere; CI runs it)

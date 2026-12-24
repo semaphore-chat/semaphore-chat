@@ -6,6 +6,7 @@
  */
 
 import { APIRequestContext } from '@playwright/test';
+import { io } from 'socket.io-client';
 
 const API_BASE = '/api';
 
@@ -89,6 +90,35 @@ export async function createTestChannel(
   }
 
   return response.json();
+}
+
+/**
+ * Reply in a thread and return the reply's id. A reply has no REST route, so
+ * this sends it as the app does, over a socket of its own (through the dev
+ * server's /socket.io proxy).
+ */
+export async function sendThreadReply(parentMessageId: string, content: string, token: string): Promise<string> {
+  const socket = io(process.env.E2E_BASE_URL || 'http://localhost:5173', {
+    transports: ['websocket'],
+    reconnection: false,
+    // protocol 2: the ack says whether it was accepted
+    auth: { token, protocol: 2 },
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', () => resolve());
+      socket.once('connect_error', reject);
+    });
+    const ack = (await socket.timeout(10_000).emitWithAck('sendThreadReply', {
+      parentMessageId,
+      spans: [{ type: 'PLAINTEXT', text: content }],
+      attachments: [],
+    })) as { ok: true; messageId: string } | { ok: false; error: { message: string } };
+    if (!ack.ok) throw new Error(`Failed to send thread reply: ${ack.error.message}`);
+    return ack.messageId;
+  } finally {
+    socket.close();
+  }
 }
 
 /**

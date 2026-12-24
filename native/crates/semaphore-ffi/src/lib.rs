@@ -1721,6 +1721,16 @@ mod tests {
     }
 
     #[test]
+    fn dm_presence_and_mentions_pass_core_through() {
+        let core = SemaphoreCore::new(Arc::new(FixedClock), Arc::new(Listener::default()));
+        assert_eq!(core.dm_presence("dm".into()), None, "no list has it");
+        assert!(
+            core.dm_mention_candidates("dm".into(), "a".into())
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn with_no_services_a_read_is_empty() {
         let core = SemaphoreCore::new(Arc::new(FixedClock), Arc::new(Listener::default()));
         assert!(core.communities().is_empty());

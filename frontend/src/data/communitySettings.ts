@@ -30,6 +30,7 @@ import { mentionGroupRights, type MentionGroupRights } from './communityMentionG
 import { moderationAdminRights, type ModerationRights } from './communityModeration';
 import { memberAdminRights, roleAdminRights, type MemberAdminRights, type RoleAdminRights } from './communityPeople';
 import { soundboardAdminRights, type SoundboardRights } from './communitySoundboard';
+import { byOperation } from '../utils/operationKey';
 
 /** Every section of a community's settings. */
 export type CommunitySectionId =
@@ -323,7 +324,7 @@ export function useLeaveCommunity(communityId: string): { leave(): Promise<void>
   const { mutateAsync } = useMutation({
     ...membershipControllerLeaveCommunityMutation(),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
+      void queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindAllMine') });
     },
   });
   const leave = useCallback(async () => {
@@ -344,8 +345,8 @@ export function useDeleteCommunity(communityId: string): { remove(): Promise<voi
     ...communityControllerRemoveMutation(),
     // Only the lists: the deleted community's own query is not fetched again (a 404) while its screen goes away.
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
-      void queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAll' }] });
+      void queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindAllMine') });
+      void queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindAll') });
     },
   });
   const { mutateAsync } = mutation;
@@ -364,8 +365,8 @@ export function useDeleteCommunity(communityId: string): { remove(): Promise<voi
           .catch(() => null);
         if (mine === null || mine.some((community) => community.id === communityId)) throw error;
       }
-      void queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
-      void queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAll' }] });
+      void queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindAllMine') });
+      void queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindAll') });
     }
   }, [communityId, mutateAsync, queryClient]);
   return { remove, removing: mutation.isPending };

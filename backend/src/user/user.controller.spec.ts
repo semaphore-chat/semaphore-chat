@@ -263,54 +263,6 @@ describe('UserController', () => {
     });
   });
 
-  describe('findAllUsers', () => {
-    it('should return paginated users with default limit', async () => {
-      const mockResponse = {
-        users: [
-          new UserEntity(UserFactory.build()),
-          new UserEntity(UserFactory.build()),
-        ],
-        continuationToken: 'token-123',
-      };
-
-      service.findAll.mockResolvedValue(mockResponse);
-
-      const result = await controller.findAllUsers();
-
-      expect(service.findAll).toHaveBeenCalledWith(undefined, undefined);
-      expect(result).toEqual(mockResponse);
-    });
-
-    it('should return paginated users with custom limit', async () => {
-      const limit = 25;
-      const mockResponse = {
-        users: [new UserEntity(UserFactory.build())],
-        continuationToken: undefined,
-      };
-
-      service.findAll.mockResolvedValue(mockResponse);
-
-      const result = await controller.findAllUsers(limit);
-
-      expect(service.findAll).toHaveBeenCalledWith(25, undefined);
-      expect(result.users.length).toBe(1);
-    });
-
-    it('should support pagination with continuation token', async () => {
-      const limit = 50;
-      const continuationToken = 'token-abc';
-
-      service.findAll.mockResolvedValue({
-        users: [],
-        continuationToken: undefined,
-      });
-
-      await controller.findAllUsers(limit, continuationToken);
-
-      expect(service.findAll).toHaveBeenCalledWith(50, 'token-abc');
-    });
-  });
-
   describe('setUserPassword', () => {
     it('should delegate to the service with the acting user id', async () => {
       const target = new AdminUserEntity(UserFactory.build());

@@ -134,7 +134,6 @@ describe('PresenceGateway', () => {
           status: 'online',
         },
       );
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
     });
 
     it('broadcasts userOnline with status idle when the status flips to idle', async () => {
@@ -190,7 +189,6 @@ describe('PresenceGateway', () => {
 
       expect(result).toBe('ACK');
       expect(presenceService.updateStatus).toHaveBeenCalledWith('user-456');
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
       expect(websocketService.sendToRooms).not.toHaveBeenCalled();
     });
 
@@ -216,7 +214,6 @@ describe('PresenceGateway', () => {
       await gateway.handleMessage(mockClient);
 
       expect(websocketService.sendToRooms).not.toHaveBeenCalled();
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
     });
 
     it('should call setConnectionIdle with true when idle flag is true', async () => {
@@ -359,7 +356,6 @@ describe('PresenceGateway', () => {
         'socket-789',
       );
       expect(presenceService.updateStatus).not.toHaveBeenCalled();
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
       expect(websocketService.sendToRooms).toHaveBeenCalledWith(
         ['community:c1'],
         ServerEvents.USER_OFFLINE,
@@ -430,7 +426,6 @@ describe('PresenceGateway', () => {
 
       await gateway.handleDisconnect(mockClient);
 
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
       expect(websocketService.sendToRooms).not.toHaveBeenCalled();
       expect(presenceService.touchLastActive).not.toHaveBeenCalled();
     });
@@ -490,7 +485,6 @@ describe('PresenceGateway', () => {
       await gateway.handleDisconnect(mockClient);
 
       expect(presenceService.removeConnection).not.toHaveBeenCalled();
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
     });
 
     it('should handle disconnect with partial user data', async () => {
@@ -504,7 +498,6 @@ describe('PresenceGateway', () => {
       await gateway.handleDisconnect(mockClient);
 
       expect(presenceService.removeConnection).not.toHaveBeenCalled();
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
     });
   });
 });

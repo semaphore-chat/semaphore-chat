@@ -28,7 +28,6 @@ import { OptionalParseUUIDPipe } from '@/common/pipes/optional-parse-uuid.pipe';
 import {
   ReadReceiptDto,
   UnreadCountDto,
-  LastReadResponseDto,
   MessageReaderDto,
   DmPeerReadDto,
   ChannelReadPositionDto,
@@ -93,49 +92,6 @@ export class ReadReceiptsController {
     @Req() req: AuthenticatedRequest,
   ): Promise<UnreadCountDto[]> {
     return this.readReceiptsService.getUnreadCounts(req.user.id);
-  }
-
-  /**
-   * Get unread count for a specific channel or DM group
-   * GET /read-receipts/unread-count?channelId=xxx or ?directMessageGroupId=xxx
-   */
-  @Get('unread-count')
-  @ApiOkResponse({ type: UnreadCountDto })
-  @CheckedElsewhere('the service checks access to the channel or DM')
-  async getUnreadCount(
-    @Req() req: AuthenticatedRequest,
-    @Query('channelId', OptionalParseUUIDPipe) channelId?: string,
-    @Query('directMessageGroupId', OptionalParseUUIDPipe)
-    directMessageGroupId?: string,
-  ): Promise<UnreadCountDto> {
-    return this.readReceiptsService.getUnreadCount(
-      req.user.id,
-      channelId,
-      directMessageGroupId,
-    );
-  }
-
-  /**
-   * Get the last read message ID for a specific channel or DM group
-   * GET /read-receipts/last-read?channelId=xxx or ?directMessageGroupId=xxx
-   */
-  @Get('last-read')
-  @ApiOkResponse({ type: LastReadResponseDto })
-  @CheckedElsewhere('the service checks access to the channel or DM')
-  async getLastReadMessageId(
-    @Req() req: AuthenticatedRequest,
-    @Query('channelId', OptionalParseUUIDPipe) channelId?: string,
-    @Query('directMessageGroupId', OptionalParseUUIDPipe)
-    directMessageGroupId?: string,
-  ): Promise<LastReadResponseDto> {
-    const lastReadMessageId =
-      await this.readReceiptsService.getLastReadMessageId(
-        req.user.id,
-        channelId,
-        directMessageGroupId,
-      );
-
-    return { lastReadMessageId };
   }
 
   /**

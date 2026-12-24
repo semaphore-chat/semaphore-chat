@@ -3,7 +3,6 @@ import {
   Inject,
   Injectable,
   Logger,
-  NotFoundException,
   OnModuleInit,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -454,39 +453,6 @@ export class PushNotificationsService implements OnModuleInit {
     return this.databaseService.pushSubscription.findMany({
       where: { userId },
     });
-  }
-
-  /**
-   * The user's subscriptions as they may see them. The full endpoint URL is a
-   * delivery capability, so only its host goes out.
-   */
-  async listUserSubscriptions(userId: string): Promise<
-    {
-      id: string;
-      endpointHost: string | null;
-      userAgent: string | null;
-      createdAt: Date;
-      updatedAt: Date;
-    }[]
-  > {
-    const subscriptions = await this.getUserSubscriptions(userId);
-    return subscriptions.map((subscription) => ({
-      id: subscription.id,
-      endpointHost: parsePushEndpoint(subscription.endpoint)?.host ?? null,
-      userAgent: subscription.userAgent,
-      createdAt: subscription.createdAt,
-      updatedAt: subscription.updatedAt,
-    }));
-  }
-
-  /** Revoke one of the user's own subscriptions. */
-  async revokeSubscription(userId: string, id: string): Promise<void> {
-    const { count } = await this.databaseService.pushSubscription.deleteMany({
-      where: { id, userId },
-    });
-    if (count === 0) {
-      throw new NotFoundException('Push subscription not found');
-    }
   }
 
   /**

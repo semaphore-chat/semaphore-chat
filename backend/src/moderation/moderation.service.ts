@@ -384,24 +384,6 @@ export class ModerationService {
     );
   }
 
-  async isUserBanned(communityId: string, userId: string): Promise<boolean> {
-    const ban = await this.databaseService.communityBan.findUnique({
-      where: { communityId_userId: { communityId, userId } },
-    });
-
-    if (!ban || !ban.active) {
-      return false;
-    }
-
-    // Check if ban has expired
-    if (ban.expiresAt && ban.expiresAt < new Date()) {
-      await this.deactivateExpiredBan(ban.id);
-      return false;
-    }
-
-    return true;
-  }
-
   /**
    * Deactivate a ban only if it is still expired: a moderator may have renewed
    * it meanwhile (same row).
@@ -1208,21 +1190,5 @@ export class ModerationService {
     }
 
     return channel.communityId;
-  }
-
-  /**
-   * Get community ID from message ID (for controllers)
-   */
-  async getCommunityIdFromMessage(messageId: string): Promise<string> {
-    const message = await this.databaseService.message.findUnique({
-      where: { id: messageId },
-      include: { channel: true },
-    });
-
-    if (!message || !message.channel) {
-      throw new NotFoundException('Message not found or is a direct message');
-    }
-
-    return message.channel.communityId;
   }
 }

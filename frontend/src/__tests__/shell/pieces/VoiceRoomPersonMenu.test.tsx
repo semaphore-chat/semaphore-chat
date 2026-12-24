@@ -14,6 +14,7 @@ import { ModerationHost } from '../../../shell/lounge/pieces/moderation/Moderati
 import { VoiceRoomCardConnected } from '../../../shell/lounge/pieces/community/VoiceRoomCard';
 import type { Channel } from '../../../types/channel.type';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
+import type { CommunityResponseDto } from '../../../api-client/types.gen';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -58,6 +59,9 @@ beforeEach(() => {
   actions = ['KICK_USER', 'TIMEOUT_USER', 'BAN_USER'];
   mockViewport(WIDTH.wide);
   server.use(
+    http.get(`${API}/community/c-1`, () =>
+      HttpResponse.json<CommunityResponseDto>({ id: 'c-1', name: 'Couch Co-op', description: null, avatar: null, banner: null, createdAt: '2025-01-01T00:00:00Z' }),
+    ),
     http.get(`${API}/users/profile`, () => HttpResponse.json({ id: 'me', username: 'mel', role: 'USER' })),
     http.get(`${API}/roles/my/community/c-1`, () => HttpResponse.json({ roles: [role(1, actions)] })),
     http.get(`${API}/membership/community/c-1/user/u-bo`, () => HttpResponse.json({ userId: 'u-bo', roles: [role(100, [])] })),

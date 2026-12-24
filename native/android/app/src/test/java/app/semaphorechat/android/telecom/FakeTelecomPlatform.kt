@@ -99,6 +99,13 @@ class FakeTelecomHandle(
     /** Telecom never answers setActive(). */
     var hangSetActive: Boolean = false
 
+    /** Telecom has dropped the call without a word (its answer took too long to come back). */
+    var dropped: Boolean = false
+
+    /** How often it was asked whether it still has the call. */
+    var stillHeldCount: Int = 0
+        private set
+
     var answerResult: Boolean = true
     var setActiveResult: Boolean = true
     var setInactiveResult: Boolean = true
@@ -138,6 +145,15 @@ class FakeTelecomHandle(
         setInactiveCount++
         log += "setInactive:$dmGroupId"
         return setInactiveResult
+    }
+
+    /** Telecom replies to [stillHeld] only once this completes. */
+    var stillHeldGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun stillHeld(): Boolean {
+        stillHeldCount++
+        stillHeldGate?.await()
+        return !dropped
     }
 
     override suspend fun disconnect(cause: EndCause) {

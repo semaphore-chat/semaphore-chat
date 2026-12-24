@@ -1,7 +1,7 @@
 # Semaphore native client
 
-The desktop client for Semaphore Chat, written in Rust with no webview. It is being built to
-full parity with the Electron app, which keeps shipping until this one can replace it. Linux and
+The desktop client for Semaphore Chat, written in Rust with no webview. It replaces
+the Electron app, which was last built for 0.16.0. Linux and
 Windows are the targets today; the core is kept free of UI and desktop code so that Android and
 iOS apps can reuse it later. The web client stays TypeScript and React.
 

@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
 import { invalidateAliasGroupQueries } from '../../utils/queryInvalidation';
+import { byOperation } from '../../utils/operationKey';
 
 // =============================================================================
 // Custom Emoji
@@ -22,9 +23,7 @@ export const handleCustomEmojiDeleted: SocketEventHandler<
 /** The emoji picker and the community's emoji admin list share this query. */
 function invalidateEmojiQueries(queryClient: QueryClient, communityId: string) {
   queryClient.invalidateQueries({
-    queryKey: [
-      { _id: 'customEmojiControllerListCommunityEmojis', path: { communityId } },
-    ],
+    queryKey: byOperation('customEmojiControllerListCommunityEmojis', { path: { communityId } }),
   });
 }
 
@@ -50,12 +49,7 @@ function invalidateSoundboardQueries(
   communityId: string,
 ) {
   queryClient.invalidateQueries({
-    queryKey: [
-      {
-        _id: 'soundboardControllerListCommunitySounds',
-        path: { communityId },
-      },
-    ],
+    queryKey: byOperation('soundboardControllerListCommunitySounds', { path: { communityId } }),
   });
 }
 
@@ -93,8 +87,6 @@ function invalidateWebhookQueries(
   channelId: string,
 ) {
   queryClient.invalidateQueries({
-    queryKey: [
-      { _id: 'webhooksControllerFindAllForChannel', path: { channelId } },
-    ],
+    queryKey: byOperation('webhooksControllerFindAllForChannel', { path: { channelId } }),
   });
 }

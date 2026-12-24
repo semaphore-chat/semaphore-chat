@@ -39,7 +39,6 @@ vi.mock('../../contexts/NotificationContext', () => ({ NotificationProvider: ({ 
 vi.mock('../../contexts/VoiceProvider', () => ({ VoiceProvider: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('../../contexts/RoomContext', () => ({ RoomProvider: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('../../contexts/SpeakingContext', () => ({ SpeakingProvider: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
-vi.mock('../../components/Electron/SecureStorageWarning', () => ({ SecureStorageWarning: () => null }));
 vi.mock('../../hooks/useVoiceConnection', () => ({
   useVoiceConnection: () => ({
     state: { isConnected: false, isConnecting: false },

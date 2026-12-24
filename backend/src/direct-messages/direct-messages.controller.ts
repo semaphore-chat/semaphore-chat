@@ -10,7 +10,6 @@ import {
   Req,
   ParseUUIDPipe,
 } from '@nestjs/common';
-import { ApiOkResponse } from '@nestjs/swagger';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { RbacGuard } from '@/auth/rbac.guard';
 import { RequiredActions } from '@/auth/rbac-action.decorator';
@@ -24,17 +23,12 @@ import { DirectMessagesService } from './direct-messages.service';
 import { CreateDmGroupDto } from './dto/create-dm-group.dto';
 import { AddMembersDto } from './dto/add-members.dto';
 import { DmGroupResponseDto } from './dto/dm-group-response.dto';
-import { MessagesService } from '@/messages/messages.service';
-import { PaginatedMessagesResponseDto } from '@/messages/dto/message-response.dto';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('direct-messages')
 @UseGuards(JwtAuthGuard, RbacGuard)
 export class DirectMessagesController {
-  constructor(
-    private readonly directMessagesService: DirectMessagesService,
-    private readonly messagesService: MessagesService,
-  ) {}
+  constructor(private readonly directMessagesService: DirectMessagesService) {}
 
   @Get()
   @CheckedElsewhere('own memberships only')
@@ -70,25 +64,6 @@ export class DirectMessagesController {
     @Req() req: { user: { id: string } },
   ): Promise<DmGroupResponseDto> {
     return this.directMessagesService.findDmGroup(id, req.user.id);
-  }
-
-  @Get(':id/messages')
-  @RequiredActions(RbacActions.READ_MESSAGE)
-  @RbacResource({
-    type: RbacResourceType.DM_GROUP,
-    idKey: 'id',
-    source: ResourceIdSource.PARAM,
-  })
-  @ApiOkResponse({ type: PaginatedMessagesResponseDto })
-  async getDmMessages(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Req() req: { user: { id: string } },
-  ): Promise<PaginatedMessagesResponseDto> {
-    // First verify user is a member of this DM group
-    await this.directMessagesService.findDmGroup(id, req.user.id);
-
-    // Then get the messages
-    return this.messagesService.findAllForDirectMessageGroup(id);
   }
 
   @Post(':id/members')

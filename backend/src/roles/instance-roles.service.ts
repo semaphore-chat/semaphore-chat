@@ -26,8 +26,6 @@ import { UpdateRoleDto } from './dto/update-role.dto';
 import {
   DEFAULT_INSTANCE_ADMIN_ROLE,
   DEFAULT_COMMUNITY_CREATOR_ROLE,
-  DEFAULT_USER_MANAGER_ROLE,
-  DEFAULT_INVITE_MANAGER_ROLE,
   getInstanceAdminActions,
   getCommunityCreatorActions,
   getDefaultInstanceRoles,
@@ -627,19 +625,6 @@ export class InstanceRolesService implements OnModuleInit {
   }
 
   /**
-   * Get the Community Creator role
-   */
-  async getCommunityCreatorRole(): Promise<RoleDto | null> {
-    const role = await this.databaseService.role.findFirst({
-      where: { name: DEFAULT_COMMUNITY_CREATOR_ROLE.name, communityId: null },
-    });
-
-    if (!role) return null;
-
-    return toRoleDto(role);
-  }
-
-  /**
    * Get all valid community creator actions
    */
   getCommunityCreatorActions(): RbacActions[] {
@@ -705,31 +690,5 @@ export class InstanceRolesService implements OnModuleInit {
       }
       throw error;
     }
-  }
-
-  /**
-   * Get the User Manager role
-   */
-  async getUserManagerRole(): Promise<RoleDto | null> {
-    const role = await this.databaseService.role.findFirst({
-      where: { name: DEFAULT_USER_MANAGER_ROLE.name, communityId: null },
-    });
-
-    if (!role) return null;
-
-    return toRoleDto(role);
-  }
-
-  /**
-   * Get the Invite Manager role
-   */
-  async getInviteManagerRole(): Promise<RoleDto | null> {
-    const role = await this.databaseService.role.findFirst({
-      where: { name: DEFAULT_INVITE_MANAGER_ROLE.name, communityId: null },
-    });
-
-    if (!role) return null;
-
-    return toRoleDto(role);
   }
 }

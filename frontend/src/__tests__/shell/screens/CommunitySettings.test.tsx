@@ -23,6 +23,7 @@ import { communityControllerFindOneQueryKey } from '../../../api-client/@tanstac
 import { forgetSettingsReturn } from '../../../shell/settingsReturn';
 import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
+import type { CustomEmojiDto } from '../../../api-client/types.gen';
 
 // jsdom can't decode a picture: each pick is taken as a moving one, uploaded as picked (the crop has its own tests).
 vi.mock('../../../kit/fields/openPicture', () => ({ openPicture: vi.fn(async (file: File) => file) }));
@@ -118,6 +119,7 @@ beforeEach(() => {
   forgetSettingsReturn();
   mockViewport(WIDTH.wide);
   server.use(
+    http.get(`${API}/custom-emoji/community/c-1`, () => HttpResponse.json<CustomEmojiDto[]>([])),
     http.get(`${API}/users/profile`, () => HttpResponse.json({ id: ME, username: 'alexk', role: owner ? 'OWNER' : 'USER' })),
     http.get(`${API}/roles/my/community/:id`, () => HttpResponse.json(rolesOf(communityActions))),
     http.get(`${API}/roles/my/instance`, () => HttpResponse.json(rolesOf(instanceActions))),

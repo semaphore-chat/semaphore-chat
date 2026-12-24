@@ -18,14 +18,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import app.semaphorechat.android.kit.layout.LocalDetailBeside
@@ -52,17 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.activity.compose.BackHandler
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -93,32 +80,19 @@ import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
-import app.semaphorechat.android.kit.chat.ComposerBanner
-import app.semaphorechat.android.kit.chat.ComposerField
-import app.semaphorechat.android.kit.chat.ComposerNotice
-import app.semaphorechat.android.kit.chat.ComposerNoticeAction
-import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.kit.chat.DayDivider
 import app.semaphorechat.android.kit.chat.ListSeparator
 import app.semaphorechat.android.kit.chat.ListSeparatorVariant
 import app.semaphorechat.android.kit.chat.UnreadBar
 import app.semaphorechat.android.kit.chat.SeenLine
 import androidx.compose.runtime.DisposableEffect
-import app.semaphorechat.android.kit.Tabs
-import app.semaphorechat.android.kit.TabItem
-import app.semaphorechat.android.kit.TabsVariant
 import app.semaphorechat.android.kit.chat.GifItem
 import app.semaphorechat.android.kit.chat.GifPanel
-import app.semaphorechat.android.kit.chat.GifPicker
 import app.semaphorechat.android.kit.chat.GifPickerText
 import app.semaphorechat.android.kit.chat.EmojiData
 import app.semaphorechat.android.kit.chat.EmojiPicker
 import app.semaphorechat.android.kit.chat.EmojiPickerText
-import app.semaphorechat.android.kit.chat.insertText
 import app.semaphorechat.android.kit.chat.reactionKey
-import app.semaphorechat.android.kit.chat.SuggestionItem
-import app.semaphorechat.android.kit.chat.SuggestionList
-import app.semaphorechat.android.kit.chat.SuggestionLook
 import app.semaphorechat.android.kit.chat.JumpToLatest
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.MessageQuoteItem
@@ -127,18 +101,9 @@ import app.semaphorechat.android.kit.chat.ReactionChip
 import app.semaphorechat.android.kit.chat.ReactionRow
 import app.semaphorechat.android.kit.chat.RowState
 import app.semaphorechat.android.kit.chat.TypingLine
-import app.semaphorechat.android.kit.chat.AudioPhase
 import app.semaphorechat.android.kit.chat.AudioPlayback
-import app.semaphorechat.android.kit.chat.AudioTile
-import app.semaphorechat.android.kit.chat.FileTile
-import app.semaphorechat.android.kit.chat.MediaTile
-import app.semaphorechat.android.kit.chat.UploadTile
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.Sheet
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.width
 import kotlinx.coroutines.launch
 
 /** The chat screen's texts, shared with the tests. */
@@ -232,15 +197,6 @@ internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md, max:
         )
     }
 }
-
-/** A picked file's tile in the composer's tray. */
-private val TRAY_TILE = 220.dp
-
-/** The composer's emoji panel: the keyboard's height, or this share of the screen before one is seen. */
-private val EMOJI_PANEL_FRACTION = 0.4f
-private val EMOJI_PANEL_MAX = 320.dp
-/** The least a panel keeps over the keyboard: the search field and two full rows of emoji. */
-private val EMOJI_PANEL_MIN = 180.dp
 
 /** Rows from the oldest loaded at which older ones are fetched, and from the newest for newer. */
 private const val PAGE_AHEAD = 10
@@ -648,266 +604,6 @@ internal fun AttachSheet(open: Boolean, onClose: () -> Unit, actions: ChatAction
 }
 
 @Composable
-internal fun ComposerArea(
-    channel: String,
-    draft: TextFieldValue,
-    composer: ComposerModel,
-    actions: ChatActions,
-    ready: Boolean,
-    onAttach: () -> Unit,
-    emoji: EmojiData?,
-    emojiOpen: Boolean,
-    onEmojiOpenChange: (Boolean) -> Unit,
-    /** The field's placeholder, when it isn't the channel's. */
-    placeholder: String? = null,
-    /** The panel's GIF tab; null: emoji only. */
-    gifs: GifTab? = null,
-    initialGifTab: Boolean = false,
-    onSend: () -> Unit,
-) {
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focus = LocalFocusManager.current
-    val density = LocalDensity.current
-    val ime = WindowInsets.ime
-    // The keyboard's last height: an open panel takes the keyboard's place, so it is that size.
-    // Zero until a keyboard has been seen (a story, or a phone with a hardware keyboard).
-    var keyboardDp by rememberSaveable { mutableStateOf(0f) }
-    LaunchedEffect(ime, density) {
-        snapshotFlow { ime.getBottom(density) }.collect { px ->
-            if (px > 0) keyboardDp = with(density) { px.toDp().value }
-        }
-    }
-    val fieldFocus = remember { FocusRequester() }
-    val panelFocus = remember { FocusRequester() }
-    // Whether the panel was open, and whether the field's own focus closed it (then focus is
-    // already where the reader put it).
-    var panelWasOpen by remember { mutableStateOf(false) }
-    var closedByField by remember { mutableStateOf(false) }
-    LaunchedEffect(emojiOpen) {
-        if (emojiOpen) {
-            panelWasOpen = true
-            closedByField = false
-            // The search takes the keyboard; the panel sizes itself around it.
-            panelFocus.requestFocus()
-        } else if (panelWasOpen) {
-            panelWasOpen = false
-            val restore = !closedByField
-            closedByField = false
-            if (restore) fieldFocus.requestFocus()
-        }
-    }
-    val mode = composer.mode
-    // A reply or edit just started (not one kept from before): the field takes focus, keyboard up.
-    var lastMode by remember { mutableStateOf(mode) }
-    LaunchedEffect(mode) {
-        if (mode != lastMode && mode != ComposerMode.Normal && composer.access == ComposerAccess.Open) {
-            runCatching { fieldFocus.requestFocus() }
-            keyboard?.show()
-        }
-        lastMode = mode
-    }
-    // Back: a sheet first (composed after this), then the emoji panel, then the reply or edit,
-    // then the screen. Handlers registered later win, so the mode's goes in before the panel's.
-    BackHandler(enabled = mode != ComposerMode.Normal && composer.access == ComposerAccess.Open) { actions.onCancelMode() }
-    BackHandler(enabled = emojiOpen) { onEmojiOpenChange(false) }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = Tokens.Space.Sm, end = Tokens.Space.Sm, bottom = Tokens.Space.Sm)
-            // Escape: the emoji panel first, then the reply or edit. Here, not on the field: the
-            // panel's search has the focus while it is open, and the field closes the panel when it
-            // takes focus, so the field never sees Escape with the panel up.
-            .onPreviewKeyEvent { event ->
-                if (event.key != Key.Escape || event.type != KeyEventType.KeyDown) {
-                    false
-                } else {
-                    when {
-                        emojiOpen -> { onEmojiOpenChange(false); true }
-                        mode != ComposerMode.Normal -> { actions.onCancelMode(); true }
-                        else -> false
-                    }
-                }
-            },
-        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
-    ) {
-        when (val access = composer.access) {
-            is ComposerAccess.Blocked -> ComposerNotice(
-                access.text,
-                when (access.kind) {
-                    BlockedKind.NoPermission, is BlockedKind.BlockedUser -> Icons.Lock
-                    BlockedKind.ReadOnly -> Icons.Megaphone
-                    BlockedKind.TimedOut -> Icons.Info
-                },
-                reason = access.reason,
-                action = (access.kind as? BlockedKind.BlockedUser)?.let { blocked ->
-                    ComposerNoticeAction(BlockedDmText.UNBLOCK, { actions.onUnblock(blocked.userId) }, busy = blocked.busy, icon = Icons.LockOpen)
-                },
-            )
-            ComposerAccess.Open -> {
-                val suggestions = composer.suggestions
-                SuggestionList(
-                    heading = suggestionHeading(suggestions),
-                    items = suggestions.map { suggestion ->
-                        SuggestionItem(
-                            label = suggestion.label,
-                            detail = suggestion.insertText.takeIf { suggestion.kind == SuggestionKind.User },
-                            look = when (suggestion.kind) {
-                                SuggestionKind.User -> SuggestionLook.Person(suggestion.id, suggestion.avatarFileId)
-                                SuggestionKind.Channel -> SuggestionLook.Channel
-                                else -> SuggestionLook.Group
-                            },
-                        )
-                    },
-                    shown = ComposerCaps.SUGGESTIONS_SHOWN,
-                    onPick = { index -> suggestions.getOrNull(index)?.let(actions.onPickMention) },
-                    // Measured after the field: with the keyboard up the list gets only what is
-                    // left, and never squeezes the field and Send.
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (composer.files.isNotEmpty()) {
-                    // A row that scrolls sideways: ten files never push the field off the screen.
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
-                    ) {
-                        composer.files.forEachIndexed { index, file ->
-                            UploadTile(file.name, fileSizeText(file.sizeBytes), Modifier.width(TRAY_TILE), onRemove = { actions.onRemoveFile(index) })
-                        }
-                    }
-                }
-                composer.preparing?.let {
-                    ComposerBanner(
-                        Icons.Paperclip,
-                        PreparingText.title(it),
-                        PreparingText.detail(it),
-                        PreparingText.CANCEL,
-                        onCancel = actions.onCancelPreparing,
-                    )
-                }
-                when (mode) {
-                    is ComposerMode.Replying -> ComposerBanner(
-                        Icons.Reply,
-                        ComposerText.replyingTo(mode.author),
-                        mode.line,
-                        ComposerText.CANCEL_REPLY,
-                        onCancel = actions.onCancelMode,
-                    )
-                    is ComposerMode.Editing -> ComposerBanner(
-                        Icons.Pencil,
-                        ComposerText.EDITING,
-                        null,
-                        ComposerText.CANCEL_EDIT,
-                        onCancel = actions.onCancelMode,
-                    )
-                    ComposerMode.Normal -> Unit
-                }
-                composer.fileProblem?.let {
-                    Text(it, variant = TextVariant.Small, tone = TextTone.Danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                }
-                ComposerField(
-                    value = draft,
-                    onValueChange = actions.onDraftChange,
-                    onShown = actions.onDraftShown,
-                    placeholder = when {
-                        mode is ComposerMode.Editing -> ComposerText.EDIT_PLACEHOLDER
-                        placeholder != null -> placeholder
-                        else -> ComposerText.placeholder(channel)
-                    },
-                    // The keyboard is up when it takes room at the bottom (`isImeVisible` reads true
-                    // where no insets are dispatched at all, as under Robolectric).
-                    maxLines = if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) ComposerCaps.KEYBOARD_ROWS else ComposerCaps.PHONE_ROWS,
-                    counter = composer.counter,
-                    canSend = ready && !composer.overLimit && when (mode) {
-                        is ComposerMode.Editing -> draft.text.isNotBlank() || mode.allowBlank
-                        else -> composer.preparing == null && (draft.text.isNotBlank() || composer.files.isNotEmpty())
-                    },
-                    onSend = onSend,
-                    // An edit can't add files.
-                    onAttach = onAttach.takeIf { composer.canAttach && mode !is ComposerMode.Editing },
-                    onEmoji = emoji?.let {
-                        {
-                            if (!emojiOpen) {
-                                // The panel takes the keyboard's place, with the field still in view.
-                                keyboard?.hide()
-                                focus.clearFocus()
-                            }
-                            onEmojiOpenChange(!emojiOpen)
-                        }
-                    },
-                    emojiOpen = emojiOpen,
-                    focusRequester = fieldFocus,
-                    sendIcon = if (mode is ComposerMode.Editing) Icons.Check else Icons.Send,
-                    sendLabel = if (mode is ComposerMode.Editing) ComposerText.SAVE else ComposerText.SEND,
-                    // Tapping the field swaps the panel for the keyboard.
-                    onFocusChanged = { focused ->
-                        if (focused) {
-                            closedByField = true
-                            onEmojiOpenChange(false)
-                        }
-                    },
-                )
-                if (emoji != null && emojiOpen) {
-                    // Discord's composer panel: it stays open while emoji are picked, each going in at
-                    // the caret; Back, or the button again, closes it. It is the keyboard's size; while
-                    // its own search has the keyboard up it keeps about two rows and the grid shrinks.
-                    val screen = LocalConfiguration.current.screenHeightDp
-                    val target = if (keyboardDp > 0f) keyboardDp.dp else minOf((screen * EMOJI_PANEL_FRACTION).dp, EMOJI_PANEL_MAX)
-                    val imeDp = with(density) { ime.getBottom(density).toDp() }
-                    val panel = if (imeDp > 0.dp) (target - imeDp).coerceAtLeast(EMOJI_PANEL_MIN) else target
-                    // An edit can't send a GIF: the tab is offered for a new message (or a reply) only.
-                    val gifTab = gifs.takeIf { mode !is ComposerMode.Editing }
-                    // Each opening starts on Emoji, as Discord's does (a story may start on GIFs).
-                    var tab by rememberSaveable { mutableStateOf(if (initialGifTab) ExpressionText.GIF_TAB else ExpressionText.EMOJI_TAB) }
-                    val showingGifs = gifTab != null && tab == ExpressionText.GIF_TAB
-                    DisposableEffect(showingGifs) {
-                        actions.onGifShown(showingGifs)
-                        onDispose { if (showingGifs) actions.onGifShown(false) }
-                    }
-                    Column(
-                        Modifier.fillMaxWidth().height(panel).testTag(EmojiPickerText.PANEL_TAG),
-                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
-                    ) {
-                        if (gifTab != null) {
-                            Tabs(
-                                tabs = listOf(TabItem(ExpressionText.EMOJI_TAB, ExpressionText.EMOJI), TabItem(ExpressionText.GIF_TAB, ExpressionText.GIFS)),
-                                value = tab,
-                                onChange = { tab = it },
-                                label = ExpressionText.TABS,
-                                variant = TabsVariant.Segmented,
-                                fullWidth = true,
-                            )
-                        }
-                        if (showingGifs) {
-                            GifPicker(
-                                panel = gifTab?.panel ?: GifPanel.Loading,
-                                query = gifTab?.query.orEmpty(),
-                                onQueryChange = actions.onGifQuery,
-                                onPick = { item ->
-                                    // Sent at once, as its own message; the panel closes (Discord's).
-                                    actions.onGifPick(item)
-                                    onEmojiOpenChange(false)
-                                },
-                                onLoadMore = actions.onGifMore,
-                                onRetry = actions.onGifRetry,
-                                onAllow = actions.onGifAllow,
-                                modifier = Modifier.fillMaxWidth().weight(1f).testTag(GifPickerText.PANEL_TAG),
-                            )
-                        } else {
-                            EmojiPicker(
-                                emoji,
-                                onPick = { cell -> actions.onDraftChange(insertAtCaret(draft, cell.insertText())) },
-                                modifier = Modifier.fillMaxWidth().weight(1f),
-                                focusRequester = panelFocus,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions, callsBlocked: Boolean = false) {
     val onBack = actions.onBack
     Row(
@@ -1309,56 +1005,6 @@ internal fun ActionProblem(text: String, onDismiss: () -> Unit) {
         Icon(Icons.CircleAlert, size = IconSize.Sm, colour = app.semaphorechat.android.kit.Kit.palette.danger)
         Box(Modifier.weight(1f)) { Text(text, variant = TextVariant.Small, tone = TextTone.Danger) }
         IconButton(Icons.X, label = MessageActionText.DISMISS, onClick = onDismiss, size = ButtonSize.Sm)
-    }
-}
-
-/** A message's files: what was sent, then what is still on its way, each with its own actions. */
-@Composable
-private fun Attachments(message: ChatMessage, actions: ChatActions, audio: AudioPlayback) {
-    val media = message.attachments.filter { it.look != AttachmentLook.File }
-    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-        message.attachments.forEach { file ->
-            val viewer = actions.onOpenMedia
-            val open = {
-                val at = media.indexOf(file)
-                if (viewer != null && at >= 0) viewer(media, at) else actions.onOpenAttachment(file)
-            }
-            val size = fileSizeText(file.sizeBytes)
-            when {
-                // A sound plays in the row (the app's one player); it is not handed to another app.
-                file.look == AttachmentLook.File && file.mimeType.startsWith("audio/") -> AudioTile(
-                    name = file.name,
-                    size = size,
-                    state = if (audio.fileId == file.fileId) audio else AudioPlayback(fileId = file.fileId, phase = AudioPhase.Idle),
-                    onPlayPause = { actions.onAudioPlayPause(file.fileId) },
-                    onSeek = { actions.onAudioSeek(file.fileId, it) },
-                )
-                file.look == AttachmentLook.File -> FileTile(file.name, size, Icons.Paperclip, open)
-                else -> MediaTile(
-                    file.fileId,
-                    file.name,
-                    size,
-                    file.boxWidth.dp,
-                    file.boxHeight.dp,
-                    video = file.look == AttachmentLook.Video,
-                    // The row draws the small copy when there is one; opening fetches the file.
-                    thumbnail = file.thumbnail,
-                    onOpen = open,
-                    sizeBytes = file.sizeBytes,
-                )
-            }
-        }
-        val nonce = message.clientNonce
-        message.uploads.forEach { upload ->
-            UploadTile(
-                upload.name,
-                fileSizeText(upload.sizeBytes),
-                progress = if (upload.sizeBytes > 0) upload.sentBytes.toFloat() / upload.sizeBytes else 0f,
-                failed = upload.failed,
-                onRetry = nonce?.let { { actions.onRetryUpload(it, upload.id) } },
-                onRemove = nonce?.let { { actions.onRemoveUpload(it, upload.id) } },
-            )
-        }
     }
 }
 

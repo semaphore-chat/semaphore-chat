@@ -1,7 +1,6 @@
 import { TestBed } from '@suites/unit';
 import {
   PresenceService,
-  computePresenceStatus,
   IDLE_DISPLAY_GRACE_MS,
   STALE_AFTER_MS,
 } from './presence.service';
@@ -578,136 +577,6 @@ describe('PresenceService', () => {
     });
   });
 
-  describe('computePresenceStatus (pure)', () => {
-    const now = 1_000_000_000;
-    const grace = 300_000;
-
-    it('is offline with no live connections', () => {
-      expect(computePresenceStatus([], {}, now, grace)).toBe('offline');
-    });
-
-    it('keeps a user online when one live connection is active and another idle', () => {
-      expect(
-        computePresenceStatus(
-          ['active', 'idle'],
-          { idle: String(now - grace - 1) },
-          now,
-          grace,
-        ),
-      ).toBe('online');
-    });
-
-    it('keeps a user online while every idle connection is under the grace', () => {
-      expect(
-        computePresenceStatus(
-          ['conn-1', 'conn-2'],
-          {
-            'conn-1': String(now - grace - 1),
-            'conn-2': String(now - grace + 1),
-          },
-          now,
-          grace,
-        ),
-      ).toBe('online');
-    });
-
-    it('is idle once every idle connection is at or past the grace', () => {
-      expect(
-        computePresenceStatus(
-          ['conn-1', 'conn-2'],
-          { 'conn-1': String(now - grace - 1), 'conn-2': String(now - grace) },
-          now,
-          grace,
-        ),
-      ).toBe('idle');
-    });
-
-    it('uses the latest idle start time', () => {
-      const later = now - grace - 1_000;
-      expect(
-        computePresenceStatus(
-          ['old', 'new'],
-          { old: String(now - grace * 2), new: String(later) },
-          now,
-          grace,
-        ),
-      ).toBe('idle');
-    });
-
-    it('treats a legacy "1" idle value as idle since now', () => {
-      expect(
-        computePresenceStatus(['conn-1'], { 'conn-1': '1' }, now, grace),
-      ).toBe('online');
-    });
-
-    it('only considers the live connections it is given (a stale one is ignored)', () => {
-      expect(
-        computePresenceStatus(
-          ['live-idle'],
-          { 'live-idle': String(now - grace), stale: undefined },
-          now,
-          grace,
-        ),
-      ).toBe('idle');
-    });
-  });
-
-  describe('computeStatus', () => {
-    function mockMulti(live: string[], idle: Record<string, string>) {
-      const chain = {
-        zrangebyscore: jest.fn().mockReturnThis(),
-        hgetall: jest.fn().mockReturnThis(),
-        exec: jest.fn().mockResolvedValue([
-          [null, live],
-          [null, idle],
-        ]),
-      };
-      mockRedis.multi.mockReturnValue(chain);
-      return chain;
-    }
-
-    afterEach(() => {
-      delete process.env.PRESENCE_IDLE_GRACE_MS;
-    });
-
-    it('reads live connections and idle times in one MULTI round trip', async () => {
-      const now = 1_000_000_000;
-      const chain = mockMulti(['conn-1'], { 'conn-1': String(now - 1000) });
-
-      const status = await service.computeStatus('user-1', now);
-
-      expect(status).toBe('online');
-      expect(mockRedis.multi).toHaveBeenCalledTimes(1);
-      expect(chain.zrangebyscore).toHaveBeenCalledWith(
-        'presence:seen:user-1',
-        now - STALE_AFTER_MS,
-        '+inf',
-      );
-      expect(chain.hgetall).toHaveBeenCalledWith('presence:idle:user-1');
-      expect(chain.exec).toHaveBeenCalledTimes(1);
-    });
-
-    it('uses PRESENCE_IDLE_GRACE_MS when valid', async () => {
-      process.env.PRESENCE_IDLE_GRACE_MS = '1000';
-      const now = 1_000_000_000;
-      mockMulti(['conn-1'], { 'conn-1': String(now - 1500) });
-
-      await expect(service.computeStatus('user-1', now)).resolves.toBe('idle');
-    });
-
-    it('falls back to five minutes for an invalid grace', async () => {
-      process.env.PRESENCE_IDLE_GRACE_MS = 'nope';
-      const now = 1_000_000_000;
-      mockMulti(['conn-1'], {
-        'conn-1': String(now - IDLE_DISPLAY_GRACE_MS + 1000),
-      });
-
-      await expect(service.computeStatus('user-1', now)).resolves.toBe(
-        'online',
-      );
-    });
-  });
-
   describe('updateStatus', () => {
     afterEach(() => {
       delete process.env.PRESENCE_IDLE_GRACE_MS;
@@ -732,6 +601,17 @@ describe('PresenceService', () => {
         '60',
       );
       expect(mockRedis.multi).not.toHaveBeenCalled();
+    });
+
+    it('falls back to five minutes for an invalid grace', async () => {
+      process.env.PRESENCE_IDLE_GRACE_MS = 'nope';
+      mockRedis.eval.mockResolvedValue(['online', 'online']);
+
+      await service.updateStatus('user-1', 1_000_000);
+
+      expect(mockRedis.eval.mock.calls[0]).toContain(
+        String(IDLE_DISPLAY_GRACE_MS),
+      );
     });
 
     it('reports unchanged when the previous status equals the new one', async () => {

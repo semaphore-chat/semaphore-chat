@@ -689,9 +689,8 @@ make up an answer on your own screen.
 
 ## Registering a screen
 
-The web app's signed-in pages all show in the shell, at every width. The only
-pages shown without it are the debug pages. Registering a screen takes two
-things and nothing else:
+The web app's signed-in pages all show in the shell, at every width.
+Registering a screen takes two things and nothing else:
 
 1. **One entry in `LOUNGE_ROUTES`** (`frontend/src/shell/loungeRoutes.ts`):
 

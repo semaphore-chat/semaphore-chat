@@ -22,6 +22,7 @@ import type {
 import { NotificationType } from '../../types/notification.type';
 import type { SocketEventHandler } from './types';
 import { scheduleNotificationsRefetch } from './notificationsRefetch';
+import { byOperation } from '../../utils/operationKey';
 
 export const handleNewNotification: SocketEventHandler<typeof ServerEvents.NEW_NOTIFICATION> = (
   payload: NewNotificationPayload,
@@ -261,7 +262,7 @@ export const handleNotificationDismissed: SocketEventHandler<
 export const handleChannelNotificationLevelUpdated: SocketEventHandler<
   typeof ServerEvents.CHANNEL_NOTIFICATION_LEVEL_UPDATED
 > = (_payload, queryClient: QueryClient) => {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetChannelOverride' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('notificationsControllerGetChannelOverride') });
   queryClient.invalidateQueries({ queryKey: notificationsControllerGetChannelOverridesQueryKey() });
 };
 
@@ -269,5 +270,5 @@ export const handleChannelNotificationLevelUpdated: SocketEventHandler<
 export const handleNotificationSettingsUpdated: SocketEventHandler<
   typeof ServerEvents.NOTIFICATION_SETTINGS_UPDATED
 > = (_payload, queryClient: QueryClient) => {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetSettings' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('notificationsControllerGetSettings') });
 };

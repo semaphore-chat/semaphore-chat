@@ -360,21 +360,4 @@ export class FriendsService {
         friendship.status === FriendshipStatus.PENDING ? direction : null,
     };
   }
-
-  /**
-   * Check if two users are friends
-   */
-  async areFriends(userA: string, userB: string): Promise<boolean> {
-    const friendship = await this.databaseService.friendship.findFirst({
-      where: {
-        status: FriendshipStatus.ACCEPTED,
-        OR: [
-          { userAId: userA, userBId: userB },
-          { userAId: userB, userBId: userA },
-        ],
-      },
-    });
-
-    return !!friendship;
-  }
 }

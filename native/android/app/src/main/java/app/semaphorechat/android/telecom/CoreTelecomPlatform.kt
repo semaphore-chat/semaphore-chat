@@ -15,6 +15,7 @@ import androidx.core.telecom.CallAttributesCompat
 import androidx.core.telecom.CallControlResult
 import androidx.core.telecom.CallControlScope
 import androidx.core.telecom.CallEndpointCompat
+import androidx.core.telecom.CallException
 import androidx.core.telecom.CallsManager
 import app.semaphorechat.android.AppLog
 import app.semaphorechat.android.voice.AudioOutput
@@ -168,6 +169,15 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
 
         override suspend fun setInactive(): Boolean = ok { control.setInactive() }
 
+        override suspend fun stillHeld(): Boolean = try {
+            stillTracked { control.setActive() }
+        } catch (failed: CancellationException) {
+            throw failed
+        } catch (failed: Exception) {
+            AppLog.w(TAG, "telecom would not say whether it has a call: ${failed.javaClass.simpleName}")
+            true
+        }
+
         override suspend fun disconnect(cause: EndCause) {
             disconnectCall(code(cause), { control.tryDisconnect(it) }, abandon)
         }
@@ -205,6 +215,20 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
         } catch (failed: Exception) {
             AppLog.w(TAG, "telecom call change failed: ${failed.javaClass.simpleName}")
             false
+        }
+
+        /**
+         * Whether Telecom still has a call, by what it says to [setActive]. An active call refuses
+         * that, or takes it as no change; only one Telecom lost is "not tracked". A question that
+         * was waiting when Telecom dropped the call is refused with another error, though (1,
+         * unknown, on Android 14): so a refusal is asked about once more, and that reply counts.
+         */
+        internal suspend fun stillTracked(setActive: suspend () -> CallControlResult): Boolean {
+            fun lost(result: CallControlResult) =
+                result is CallControlResult.Error && result.errorCode == CallException.ERROR_CALL_IS_NOT_BEING_TRACKED
+            val first = setActive()
+            if (first is CallControlResult.Success) return true
+            return !lost(first) && !lost(setActive())
         }
 
         private suspend fun CallControlScope.tryDisconnect(code: Int): Boolean =

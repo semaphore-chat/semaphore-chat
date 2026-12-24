@@ -11,6 +11,7 @@ import {
   storageQuotaControllerRecalculateUserStorageMutation,
 } from '../api-client/@tanstack/react-query.gen';
 import type { ErrorResponseDto, UserStorageListResponseDto, UserStorageStatsDto } from '../api-client/types.gen';
+import { byOperation } from '../utils/operationKey';
 
 export interface StoragePageInput {
   page: number;
@@ -55,8 +56,8 @@ export function useRecalculateStorage(): { recalculate(userId: string): Promise<
   const mutation = useMutation({
     ...storageQuotaControllerRecalculateUserStorageMutation(),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: [{ _id: 'storageQuotaControllerGetUsersStorageList' }] });
-      void queryClient.invalidateQueries({ queryKey: [{ _id: 'storageQuotaControllerGetUserStorageStats' }] });
+      void queryClient.invalidateQueries({ queryKey: byOperation('storageQuotaControllerGetUsersStorageList') });
+      void queryClient.invalidateQueries({ queryKey: byOperation('storageQuotaControllerGetUserStorageStats') });
     },
   });
   const { mutateAsync } = mutation;

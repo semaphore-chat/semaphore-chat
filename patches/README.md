@@ -32,8 +32,8 @@ since livekit-client went from 2.17.1 to 2.22.3.
 The patch keeps `waitForRestarted()` waiting for the real `Restarted` event
 while a reconnect attempt is running (`pcState === Connected &&
 !attemptingReconnect`, the test RTCEngine already uses for "really
-connected" elsewhere). Only the ESM build (what Vite, Vitest and the
-Electron renderer load) and the shipped TS source are patched, not the
+connected" elsewhere). Only the ESM build (what Vite and Vitest
+load) and the shipped TS source are patched, not the
 one-line minified UMD/CJS build, which nothing here loads.
 `frontend/src/__tests__/features/livekitClientPatch.test.ts` drives the real
 RTCEngine and fails without the patch. Upstream `main` still has the
@@ -95,9 +95,8 @@ Drop it when upstream lets `rtcConfig.iceTransportPolicy` win over
   reached bash literally. They don't: `spawnSyncLog` spawns through `/bin/sh`
   (`shell: true`), which strips them. The patch made bash run `dpkg` with no
   arguments, so .deb and .rpm auto-update in 0.4.2 and 0.4.3 failed on every
-  pkexec/sudo install. `frontend/src/__tests__/electron/linuxUpdaterInstall.node.test.ts`
-  now runs that install path and fails if the package manager doesn't get the
-  package path.
+  pkexec/sudo install. A test that ran that install path
+  went with the Electron app; it is on the `electron-classic` branch.
 - **Leave `allowUnusedPatches` off.** With it on, a patch keyed to a version
   that's no longer installed (a Dependabot bump) is skipped without a word.
   Off, the lockfile refresh fails with `ERR_PNPM_UNUSED_PATCH`, and someone

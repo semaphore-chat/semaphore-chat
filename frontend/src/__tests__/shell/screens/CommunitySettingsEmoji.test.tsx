@@ -18,6 +18,7 @@ import { forgetSettingsReturn } from '../../../shell/settingsReturn';
 import { forgetRouteMemory } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 import { FileUploadError } from '../../../hooks/useFileUpload';
+import type { InviteResponseDto } from '../../../api-client/types.gen';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -81,6 +82,8 @@ beforeEach(() => {
   forgetSettingsReturn();
   mockViewport(WIDTH.wide);
   server.use(
+    // Where the path falls back to when the section is not allowed.
+    http.get(`${API}/invite`, () => HttpResponse.json<InviteResponseDto[]>([])),
     http.get(`${API}/users/profile`, () => HttpResponse.json({ id: 'u-me', username: 'alexk', role: 'USER' })),
     http.get(`${API}/roles/my/community/:id`, () =>
       HttpResponse.json({ userId: 'u-me', resourceId: 'c-1', resourceType: 'COMMUNITY', roles: [{ id: 'r-1', name: 'Role', actions: communityActions }] }),

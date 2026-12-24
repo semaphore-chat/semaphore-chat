@@ -144,6 +144,10 @@ describe('CaptureDialog', () => {
         await delay('infinite');
         return HttpResponse.json({});
       }),
+      http.post(`${API}/livekit/replay/preview/snapshot`, async () => {
+        await delay('infinite');
+        return new HttpResponse(null);
+      }),
     );
     const { user } = open();
     await user.click(screen.getByRole('button', { name: 'Custom Trim' }));

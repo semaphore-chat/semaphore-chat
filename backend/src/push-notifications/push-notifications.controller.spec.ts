@@ -2,7 +2,7 @@ import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { PushNotificationsController } from './push-notifications.controller';
 import { PushNotificationsService } from './push-notifications.service';
-import { NotFoundException, ForbiddenException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import { InstanceRole } from '@prisma/client';
 
 describe('PushNotificationsController', () => {
@@ -176,36 +176,6 @@ describe('PushNotificationsController', () => {
 
       expect(result.success).toBe(false);
       expect(result.sent).toBe(0);
-    });
-  });
-
-  // =========================================================================
-  // sendTestPush (debug, admin-only)
-  // =========================================================================
-
-  describe('sendTestPush (debug)', () => {
-    it('throws ForbiddenException for regular USER role', async () => {
-      await expect(
-        controller.sendTestPush(makeReq({ role: InstanceRole.USER })),
-      ).rejects.toThrow(ForbiddenException);
-    });
-
-    it('allows OWNER users to send debug test push', async () => {
-      service.sendToUser = jest.fn().mockResolvedValue({ sent: 1, failed: 0 });
-
-      const result = await controller.sendTestPush(
-        makeReq({ role: InstanceRole.OWNER }),
-      );
-
-      expect(result.success).toBe(true);
-    });
-
-    it('throws NotFoundException when push is not enabled (even for OWNER)', async () => {
-      service.isEnabled = jest.fn().mockReturnValue(false);
-
-      await expect(
-        controller.sendTestPush(makeReq({ role: InstanceRole.OWNER })),
-      ).rejects.toThrow(NotFoundException);
     });
   });
 });

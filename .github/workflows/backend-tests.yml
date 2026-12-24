@@ -15,7 +15,13 @@ on:
     paths:
       - 'backend/**'
       - 'shared/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
+      - '.npmrc'
+      - 'patches/**'
       - '.github/workflows/backend-tests.yml'
+      - '.github/actions/setup-ffmpeg/**'
 
 # PRs: a newer push cancels the superseded run. Pushes to main get a unique
 # group (run_id), so they are never cancelled, queued or replaced — every main
@@ -48,6 +54,11 @@ jobs:
             backend:
               - 'backend/**'
               - 'shared/**'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - 'package.json'
+              - '.npmrc'
+              - 'patches/**'
               - '.github/workflows/backend-tests.yml'
               - '.github/actions/setup-ffmpeg/**'
 

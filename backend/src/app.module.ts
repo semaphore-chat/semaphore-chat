@@ -1,8 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { validateEnv } from './config/env.validation';
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
 import { UserModule } from './user/user.module';
 import { AuthModule } from './auth/auth.module';
 import { DatabaseModule } from './database/database.module';
@@ -52,7 +50,6 @@ import { CustomEmojiModule } from './custom-emoji/custom-emoji.module';
 import { SoundboardModule } from './soundboard/soundboard.module';
 import { GifsModule } from './gifs/gifs.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
-import { DebugModule } from './debug/debug.module';
 import { MetricsModule } from './metrics/metrics.module';
 import { HttpThrottlerGuard } from './throttler/http-throttler.guard';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
@@ -137,18 +134,15 @@ import { JobsModule } from './jobs/jobs.module';
     SoundboardModule,
     GifsModule,
     WebhooksModule,
-    ...(process.env.ADMIN_DEBUG_PANEL === 'true' ? [DebugModule] : []),
     // Prometheus metrics (/api/metrics) — opt-in only; when disabled the
     // module isn't imported, so the endpoint does not exist.
     ...(process.env.METRICS_ENABLED === 'true' ? [MetricsModule] : []),
   ],
-  controllers: [AppController],
   providers: [
     {
       provide: APP_FILTER,
       useClass: ApiExceptionFilter,
     },
-    AppService,
     {
       // Per-reader #channel mention redaction on every REST response
       provide: APP_INTERCEPTOR,

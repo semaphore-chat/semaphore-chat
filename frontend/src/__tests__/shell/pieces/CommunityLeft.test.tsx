@@ -94,6 +94,7 @@ import { ChannelSection } from '../../../shell/lounge/pieces/community/ChannelSe
 import { callFromModel, callState } from '../../../shell/lounge/pieces/community/lines';
 import { aroundLine } from '../../../shell/lounge/pieces/community/lines';
 import { setPendingVoiceJoin } from '../../../data/voiceJoin';
+import type { UserPresenceResponseDto } from '../../../api-client/types.gen';
 
 /** A load face for a view (the connected pieces get theirs from useQueryLoadState). */
 function loadController(status: 'pending' | 'error' | 'success', empty: boolean, retry: () => void) {
@@ -213,6 +214,12 @@ beforeEach(() => {
   act(() => setPendingVoiceJoin(null));
   location = '';
   navigationType = '';
+  // The user card reads your own presence.
+  server.use(
+    http.get(`${BASE}/api/presence/user/u-alexk`, () =>
+      HttpResponse.json<UserPresenceResponseDto>({ userId: 'u-alexk', isOnline: true, status: 'online' }),
+    ),
+  );
 });
 
 afterEach(() => {

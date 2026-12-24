@@ -1,6 +1,6 @@
 # Branding: the app icon's one source
 
-Every icon in the repository is rendered from this folder: the web app, the PWA, Electron, and the
+Every icon in the repository is rendered from this folder: the web app, the PWA, and the
 native desktop and Android clients. So is the brand background colour wherever it is written as
 text (the PWA manifest's `theme_color` and `background_color` in `frontend/vite.config.ts` and
 `vite.config.e2e.ts`, and `index.html`'s `theme-color` and `msapplication-TileColor`). None of
@@ -64,7 +64,6 @@ size, so **the padding inside `mark.svg` is the padding everywhere**. Draw it fo
 | Linux packages | `native/packaging/linux/icons/<size>.png` (hicolor 16 to 512) |
 | Windows | `native/packaging/windows/semaphore-chat.ico` (16/20/24/32/40/48/64/256): the exe's embedded icon (`semaphore-app/build.rs`) and the NSIS installer's |
 | Android | `native/android/app/src/main/res/mipmap-*/ic_launcher_{foreground,monochrome}.png`, `mipmap-anydpi-v26/ic_launcher{,_round}.xml`, `drawable-*/ic_stat_semaphore.png`, `values/brand_colors.xml` |
-| Electron | `frontend/build/icon.{png,ico,icns}` |
 | Web app colours | `frontend/vite.config.ts`, `frontend/vite.config.e2e.ts` (manifest `theme_color`, `background_color`), `frontend/index.html` (`theme-color`, `msapplication-TileColor`): only those values are rewritten |
 | Web app and PWA | `frontend/public/`: `favicon.ico`, `favicon-{16x16,32x32}.png`, `apple-touch-icon.png`, `pwa-{192x192,512x512}{,-maskable}.png`, `shortcut-*-96.png`, `apple-splash-*.png`, `Semaphore S.png` (2000 px) |
 

@@ -4,7 +4,7 @@
 #   scripts/release-notes.sh --section <version> <ref> <repo>
 #
 # .github/scripts/release-notes.sh puts the section into the combined body, above the
-# server and the Electron app: downloads, Obtainium, and how the update feed works. No change list
+# server: downloads, Obtainium, and how the update feed works. No change list
 # (the combined body has one). There is no native-only body: the native-only release path is
 # retired, and every native release is a vX.Y.Z release.
 set -euo pipefail
@@ -17,13 +17,16 @@ version="$1" ref="$2" repo="$3"
 git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || die "no commit $ref"
 
 heading="## Desktop and Android apps"
-intro="The Semaphore Chat apps for Linux, Windows and Android. They replace the older Electron desktop app,
-listed at the end."
+intro="The Semaphore Chat apps for Linux, Windows and Android."
+# The importer: native/crates/semaphore-app/src/electron_import.rs. No session is carried over.
+electron="The old Electron app is no longer built; 0.16.0 was its last version. Install the app below: on its first start it can take over your server address and some settings from the old one. You sign in again."
 
 cat <<EOF
 $heading
 
 $intro
+
+$electron
 
 | Platform | Download |
 |---|---|

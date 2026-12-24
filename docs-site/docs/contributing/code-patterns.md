@@ -131,7 +131,7 @@ The preload script exposes the Electron API as `window.electronAPI`. Only `src/u
 
 ```typescript
 // A component or hook that uses useElectronAPI(): give its tree a fake.
-renderWithProviders(<AutoUpdater />, {
+renderWithProviders(<MyComponent />, {
   electronAPI: createFakeElectronAPI({ onUpdateAvailable: emitOnSubscribe({ version: '1.4.0' }) }),
 });
 // renderHook: { wrapper: createElectronWrapper(fake) }; a web browser: electronAPI: null

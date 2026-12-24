@@ -17,6 +17,7 @@ import type { PinnedMessageDto } from '../../api-client/types.gen';
 import { RBAC_ACTIONS } from '../../constants/rbacActions';
 import { useCanPerformAction } from '../../features/roles/useUserPermissions';
 import { logger } from '../../utils/logger';
+import { byOperation } from '../../utils/operationKey';
 
 /**
  * Where jumping to a pin goes: the message itself, or for a thread reply its parent (`highlight`) with the thread
@@ -39,7 +40,7 @@ export function usePinnedList(channelId: string, communityId: string) {
   const { data: pins, isLoading, error, refetch } = useQuery(moderationControllerGetPinnedMessagesOptions({ path: { channelId } }));
   const { mutateAsync: unpinMessage } = useMutation({
     ...moderationControllerUnpinMessageMutation(),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [{ _id: 'moderationControllerGetPinnedMessages' }] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: byOperation('moderationControllerGetPinnedMessages') }),
   });
   const canUnpin = useCanPerformAction('COMMUNITY', communityId, RBAC_ACTIONS.UNPIN_MESSAGE);
 

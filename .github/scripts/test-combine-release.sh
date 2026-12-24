@@ -2,7 +2,7 @@
 # Tests the combined vX.Y.Z release plumbing with fixture files, no network and no secret:
 # native/scripts/assemble-release.py with a v tag, .github/scripts/combine-release.py (the asset
 # set, the renames, the one SHA256SUMS, and what it refuses), .github/scripts/release-notes.sh
-# (CHANGELOG section or change list, downloads, native section) and native/scripts/update-feed.sh
+# (CHANGELOG section or change list, native section, server) and native/scripts/update-feed.sh
 # (against a stub gh: the feed never moves backwards, and is retitled).
 #
 #   .github/scripts/test-combine-release.sh
@@ -32,16 +32,6 @@ refuses() {
 random() { head -c "$((2048 + RANDOM))" /dev/urandom >"$1"; }
 
 echo "== fixtures ($V)"
-electron="$work/electron"
-mkdir -p "$electron/a" "$electron/b"
-for name in "Semaphore-Chat-Setup-$V.exe" "Semaphore-Chat-Setup-$V.exe.blockmap" \
-            "Semaphore-Chat-$V.AppImage" "semaphore-chat_${V}_amd64.deb"; do
-  random "$electron/a/$name"
-done
-random "$electron/b/semaphore-chat-$V.x86_64.rpm"
-printf 'version: %s\nfiles:\n  - url: Semaphore-Chat-Setup-%s.exe\n' "$V" "$V" >"$electron/a/latest.yml"
-printf 'version: %s\nfiles:\n  - url: Semaphore-Chat-%s.AppImage\n' "$V" "$V" >"$electron/b/latest-linux.yml"
-
 packages="$work/packages"
 mkdir -p "$packages"
 for name in "Semaphore-Chat-Native-$V-x86_64.AppImage" "semaphore-chat-native_${V}_amd64.deb" \
@@ -68,27 +58,31 @@ echo "## Desktop and Android apps" >"$native/notes.md"
 
 echo "== combine-release.py"
 combine() { python3 .github/scripts/combine-release.py --version "$V" "$@"; }
+good="$native/release"
+# A refusal must be for the reason under test, not some other check.
+refuses_for() {
+  local why="$1" what="$2"; shift 2
+  refuses "$what" "$@"
+  grep -qF -- "$why" "$work/refused.log" || fail "$what was refused for another reason than '$why'"
+}
+# A fresh copy of the good native folder, to break in one way.
+broken() { rm -rf "$work/broken"; cp -R "$good" "$work/broken"; }
+
 out="$work/out1"
-combine --electron "$electron" --native "$native" --out "$out" >/dev/null
-expected="$(printf '%s\n' "Semaphore-Chat-Setup-$V.exe" "Semaphore-Chat-Setup-$V.exe.blockmap" \
-  latest.yml "Semaphore-Chat-$V.AppImage" "semaphore-chat_${V}_amd64.deb" \
-  "semaphore-chat-$V.x86_64.rpm" latest-linux.yml "Semaphore-Chat-Native-$V-x86_64.AppImage" \
+combine --native "$native" --out "$out" >/dev/null
+expected="$(printf '%s\n' "Semaphore-Chat-Native-$V-x86_64.AppImage" \
   "semaphore-chat-native_${V}_amd64.deb" "semaphore-chat-native-$V-1.x86_64.rpm" \
   "semaphore-chat-native-$V-windows-x86_64.zip" "Semaphore-Chat-Native-Setup-$V-x64.exe" \
   "semaphore-chat-native-$V-android-arm64.apk" native-latest.json SHA256SUMS \
   Semaphore-Chat-Windows.exe Semaphore-Chat-Linux.AppImage Semaphore-Chat-Linux.deb \
   Semaphore-Chat-Linux.rpm Semaphore-Chat-Android.apk | sort)"
 [ "$(ls "$out" | sort)" = "$expected" ] || { diff <(echo "$expected") <(ls "$out" | sort); fail "the asset set"; }
-ok "20 assets: Electron's 7, native's 6, native-latest.json, 5 stable copies, SHA256SUMS"
-[ ! -e "$out/latest.json" ] || fail "a bare latest.json next to latest.yml"
-cmp -s "$out/latest.yml" "$electron/a/latest.yml" && cmp -s "$out/latest-linux.yml" "$electron/b/latest-linux.yml" \
-  || fail "Electron's update manifests were changed"
-cmp -s "$out/native-latest.json" "$native/release/latest.json" || fail "native-latest.json isn't the signed bytes"
-ok "Electron's manifests untouched; native's renamed byte for byte"
-[ "$(wc -l <"$out/SHA256SUMS")" -eq 19 ] || fail "SHA256SUMS should list 19 files"
+ok "13 assets: native's 6, native-latest.json, 5 stable copies, SHA256SUMS"
+cmp -s "$out/native-latest.json" "$good/latest.json" || fail "native-latest.json isn't the signed bytes"
+ok "native's manifest renamed byte for byte, no bare latest.json or notes.md"
+[ "$(wc -l <"$out/SHA256SUMS")" -eq 12 ] || fail "SHA256SUMS should list 12 files"
 ( cd "$out" && sha256sum --quiet -c SHA256SUMS ) || fail "SHA256SUMS doesn't match"
-grep -q "  latest.yml$" "$out/SHA256SUMS" || fail "SHA256SUMS leaves out Electron"
-ok "one SHA256SUMS over every asset, Electron's included"
+ok "one SHA256SUMS over every asset"
 while read -r copy versioned; do
   cmp -s "$out/$copy" "$out/$versioned" || fail "$copy isn't a copy of $versioned"
   grep -q "  $copy$" "$out/SHA256SUMS" || fail "SHA256SUMS leaves out $copy"
@@ -103,43 +97,43 @@ EOF
 jq -r '.artifacts[].url' "$out/native-latest.json" | grep -qE '/Semaphore-Chat-(Windows|Linux|Android)\.' \
   && fail "the signed manifest names a stable copy"
 ok "the stable copies are the versioned native files, summed, and no updater names them"
-ls "$out" | grep -v -i native | grep -q -i native && fail "unreachable"
-for name in $(ls "$out" | grep -i native); do
-  case "$name" in latest*.yml) fail "$name would be read by electron-updater" ;; esac
+for name in "$out"/*; do
+  case "${name##*/}" in latest*.yml) fail "$name would be read by the old Electron app" ;; esac
 done
-ok "no native asset matches latest*.yml, which electron-updater reads"
+ok "no asset matches latest*.yml, which the old Electron app reads"
 
 cp -r "$native" "$work/signed"
 echo "c2lnbmF0dXJl" >"$work/signed/release/latest.json.sig"
-combine --electron "$electron" --native "$work/signed" --require-signature --out "$work/out2" >/dev/null
+combine --native "$work/signed" --require-signature --out "$work/out2" >/dev/null
 [ -f "$work/out2/native-latest.json.sig" ] || fail "no native-latest.json.sig"
 ok "a signed release carries native-latest.json.sig"
-refuses "a publishing run without the signature" combine --electron "$electron" --native "$native" \
+refuses_for "latest.json.sig" "a publishing run without the signature" combine --native "$native" \
   --require-signature --out "$work/out3"
-combine --electron "$electron" --out "$work/out4" >/dev/null
-[ "$(ls "$work/out4" | wc -l)" -eq 8 ] || fail "Electron only should be 7 files and SHA256SUMS"
-ok "include_native=false: Electron's 7 files and SHA256SUMS"
 
-mv "$electron/b/latest-linux.yml" "$work/held"
-refuses "a missing Electron file" combine --electron "$electron" --native "$native" --out "$work/r1"
-mv "$work/held" "$electron/b/latest-linux.yml"
-sed 's/^version: .*/version: 0.11.0/' "$electron/a/latest.yml" >"$work/held" && cp "$electron/a/latest.yml" "$work/good.yml"
-cp "$work/held" "$electron/a/latest.yml"
-refuses "an Electron manifest of another version" combine --electron "$electron" --out "$work/r2"
-cp "$work/good.yml" "$electron/a/latest.yml"
-cp "$electron/a/latest.yml" "$native/release/latest.yml"
-refuses "an Electron-named file among the native ones" combine --electron "$electron" --native "$native" --out "$work/r3"
-rm "$native/release/latest.yml"
-random "$electron/a/semaphore-chat-native-extra.zip"
-refuses "an extra file among the Electron ones" combine --electron "$electron" --out "$work/r4"
-rm "$electron/a/semaphore-chat-native-extra.zip"
-cp "$native/release/semaphore-chat-native_${V}_amd64.deb" "$work/held"
-random "$native/release/semaphore-chat-native_${V}_amd64.deb"
-refuses "a native package that doesn't match its SHA256SUMS" combine --electron "$electron" --native "$native" --out "$work/r5"
-cp "$work/held" "$native/release/semaphore-chat-native_${V}_amd64.deb"
-refuses "a version with a 'v'" combine --version "v$V" --electron "$electron" --out "$work/r6"
-mkdir -p "$work/r7" && touch "$work/r7/stale"
-refuses "an output folder that isn't empty" combine --electron "$electron" --out "$work/r7"
+for manifest_name in latest.yml latest-linux.yml latest-mac.yml Latest.yml; do
+  broken; echo "version: $V" >"$work/broken/$manifest_name"
+  refuses_for "old Electron app" "a $manifest_name in the build" combine --native "$work/broken" --out "$work/r1"
+done
+broken; rm "$work/broken/semaphore-chat-native_${V}_amd64.deb"
+refuses_for "missing ['semaphore-chat-native_${V}_amd64.deb']" "a missing package" combine --native "$work/broken" --out "$work/r2"
+broken; random "$work/broken/Semaphore-Chat-Setup-$V.exe"
+refuses_for "unexpected ['Semaphore-Chat-Setup-$V.exe']" "an extra file (an Electron installer)" combine --native "$work/broken" --out "$work/r3"
+broken; mv "$work/broken/semaphore-chat-native_${V}_amd64.deb" "$work/broken/semaphore-chat-native_98.0.0_amd64.deb"
+refuses_for "semaphore-chat-native_98.0.0_amd64.deb" "a package of another version" combine --native "$work/broken" --out "$work/r4"
+broken; : >"$work/broken/latest.json"
+refuses_for "latest.json is empty" "an empty file" combine --native "$work/broken" --out "$work/r5"
+broken; random "$work/broken/semaphore-chat-native_${V}_amd64.deb"
+refuses_for "doesn't match native SHA256SUMS" "a package that doesn't match its SHA256SUMS" combine --native "$work/broken" --out "$work/r6"
+broken; sed -i '/\.deb$/d' "$work/broken/SHA256SUMS"
+refuses_for "not the six packages" "a SHA256SUMS that leaves a package out" combine --native "$work/broken" --out "$work/r7"
+broken; mkdir "$work/broken/nested"; cp "$good/latest.json" "$work/broken/nested/"
+refuses_for "two files called latest.json" "two files of one name" combine --native "$work/broken" --out "$work/r8"
+refuses_for "plain semantic version" "a version with a 'v'" python3 .github/scripts/combine-release.py \
+  --version "v$V" --native "$native" --out "$work/r9"
+refuses_for "plain semantic version" "a pre-release version" python3 .github/scripts/combine-release.py \
+  --version "$V-rc.1" --native "$native" --out "$work/r10"
+mkdir -p "$work/r11" && touch "$work/r11/stale"
+refuses_for "is not empty" "an output folder that isn't empty" combine --native "$native" --out "$work/r11"
 
 echo "== release notes"
 native/scripts/release-notes.sh --section "$V" HEAD "$REPO" >"$work/native.md"
@@ -154,14 +148,17 @@ refuses "a native-only notes body (retired)" native/scripts/release-notes.sh "$V
 printf '## What'"'"'s changed\n\n- fixture change (abc1234)\n' >"$work/changes.md"
 .github/scripts/release-notes.sh "$V" "$REPO" "$work/changes.md" "$work/native.md" >"$work/notes.md"
 grep -q 'fixture change' "$work/notes.md" || fail "the change list is missing"
-grep -q "^| Windows 10/11 x64 | \`Semaphore-Chat-Setup-$V.exe\` |$" "$work/notes.md" || fail "no Electron download"
 grep -q "ghcr.io/semaphore-chat/semaphore-chat-backend" "$work/notes.md" || fail "no server images"
 grep -q "oci://ghcr.io/semaphore-chat/semaphore-chat/charts/semaphore-chat" "$work/notes.md" || fail "no Helm chart"
 grep -q '^## Desktop and Android apps$' "$work/notes.md" || fail "no native section"
-ok "combined body: changes, Electron, server, native"
-.github/scripts/release-notes.sh "$V" "$REPO" "$work/changes.md" >"$work/notes-electron.md"
-grep -q '^## Desktop and Android apps$' "$work/notes-electron.md" && fail "an Electron-only body names native"
-ok "an Electron-only body has no native section"
+ok "combined body: changes, server, native"
+[ "$(grep -c 'Electron' "$work/notes.md")" -eq 1 ] || fail "Electron should be named in one line only"
+grep -q '^The old Electron app is no longer built; 0.16.0 was its last version\.' "$work/notes.md" \
+  || fail "no line for people still on the Electron app"
+grep -qE 'Older desktop app|Semaphore-Chat-Setup-|latest(-linux)?\.yml' "$work/notes.md" \
+  && fail "the body still offers Electron files"
+ok "one line about the old Electron app, none of its files"
+refuses "a body without the native section" .github/scripts/release-notes.sh "$V" "$REPO" "$work/changes.md"
 .github/scripts/release-notes.sh 0.11.0 "$REPO" "$work/changes.md" "$work/native.md" >"$work/notes-cl.md"
 grep -q 'fixture change' "$work/notes-cl.md" && fail "the CHANGELOG section should win over the change list"
 grep -q '^### ' "$work/notes-cl.md" || fail "the CHANGELOG section is missing"
