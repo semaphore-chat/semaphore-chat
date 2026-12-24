@@ -188,11 +188,14 @@ function Handles() {
   return null;
 }
 
-/** AppShell's switch, reduced: the shell for a registered path, a stand-in for a bare page otherwise. */
+/** A path of this test's own where no shell is on screen, as on the sign-in pages (outside AppShell). */
+const OUTSIDE = '/fx/outside';
+
+/** AppShell, reduced: the shell for the path, a stand-in at OUTSIDE. */
 function Switch({ routes }: { routes: LoungeRoute[] }) {
   const { pathname } = useLocation();
   const choice = useMemo(() => chooseShell({ pathname, fixtures: true, routes }), [pathname, routes]);
-  return choice ? <LoungeRoot choice={choice} /> : <div data-testid="classic-shell" />;
+  return pathname === OUTSIDE ? <div data-testid="outside-shell" /> : <LoungeRoot choice={choice} />;
 }
 
 /** The app theme asking for its theme-color, as ThemeContext does. */
@@ -451,10 +454,10 @@ describe('route focus', () => {
     await waitFor(() => expect(politeRegion()).toHaveTextContent('Channel ch-random'));
   });
 
-  it('on entry from the old shell, focus goes to the row the user last activated on that route', async () => {
+  it('on entry from a page without the shell, focus goes to the row the user last activated on that route', async () => {
     rememberActivatedRow('/fx/community/c-1', 'ch-random');
-    renderFrame('/debug/notifications');
-    expect(screen.getByTestId('classic-shell')).toBeInTheDocument();
+    renderFrame(OUTSIDE);
+    expect(screen.getByTestId('outside-shell')).toBeInTheDocument();
 
     await go('/fx/community/c-1');
     await screen.findByRole('heading', { name: 'Home of c-1' });
@@ -482,7 +485,7 @@ describe('route focus', () => {
   });
 
   it('on entry with nothing remembered, focus goes to the heading (the marker)', async () => {
-    renderFrame('/debug/notifications');
+    renderFrame(OUTSIDE);
     await go('/__lounge');
     const heading = await screen.findByRole('heading', { name: 'New design preview' });
     await waitFor(() => expect(heading).toHaveFocus());
@@ -493,7 +496,7 @@ describe('route focus', () => {
 describe('theme-color', () => {
   it("paints the ground while the new shell is shown, survives a change of the old palette, and gives the old colour back", async () => {
     const ground = derivePalette('#0d9488', 'light', 'vibrant').ground;
-    const view = renderFrame('/debug/notifications', { themeColor: '#101010' });
+    const view = renderFrame(OUTSIDE, { themeColor: '#101010' });
     expect(themeColor()).toBe('#101010');
 
     await go('/__lounge');
@@ -504,8 +507,8 @@ describe('theme-color', () => {
     view.setThemeColor('#202020');
     expect(themeColor()).toBe(ground);
 
-    await go('/debug/notifications');
-    expect(screen.getByTestId('classic-shell')).toBeInTheDocument();
+    await go(OUTSIDE);
+    expect(screen.getByTestId('outside-shell')).toBeInTheDocument();
     expect(themeColor()).toBe('#202020');
   });
 });
@@ -542,7 +545,7 @@ describe('the global chrome while the new shell is shown', () => {
     // Once on screen (the toast host also reads it out through the live region, which is not a view).
     expect(screen.getAllByText('Profile saved').filter((el) => el.closest('[data-kit-live-slot]') === null)).toHaveLength(1);
 
-    await go('/debug/notifications');
+    await go(OUTSIDE);
     act(() => handles.show!('Asked for without a shell', 'info'));
     expect(screen.queryByText('Asked for without a shell')).toBeNull();
     await go('/__lounge');
@@ -556,7 +559,7 @@ describe('the global chrome while the new shell is shown', () => {
       Object.fromEntries(
         [...new Set(socket.on.mock.calls.map(([event]) => event))].map((event) => [event, socket.getHandlers(event).length]),
       );
-    renderFrame('/debug/notifications', { socket });
+    renderFrame(OUTSIDE, { socket });
     const bare = counts();
 
     await go('/fx/community/c-1');
@@ -772,7 +775,6 @@ describe('the call across the templates (the real LoungeRoot)', () => {
       if (path.endsWith('/vc-2')) await screen.findByTestId('lounge-room-prejoin');
       if (inStage) await screen.findByTestId('lounge-room-controls');
       else await waitFor(() => expect(screen.getByTestId('lounge-call-bar'), step).toBeInTheDocument());
-      if (path.includes('/debug/notifications')) await screen.findByText('Back to the app');
       if (path.endsWith('/notifications')) await screen.findByRole('switch', { name: /Mention sounds/ });
       expectCallControls(`${step} at ${width}px`, inStage);
       if (path.endsWith('/vc-2')) expect(screen.getByText(/Joining moves you from/)).toBeInTheDocument();

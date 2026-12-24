@@ -962,6 +962,55 @@ fn the_menu_leads_with_quick_reactions_that_toggle_and_close(cx: &mut TestAppCon
     assert_eq!(view.read_with(cx, |view, _| view.menu_open()), None);
 }
 
+fn reacted(events: &Rc<RefCell<Vec<MessageListEvent>>>) -> bool {
+    events
+        .borrow()
+        .iter()
+        .any(|event| matches!(event, MessageListEvent::ToggleReaction { .. }))
+}
+
+/// The Enter that follows a right-click by reflex must not post a reaction: it is Reply's.
+#[gpui_kit::test]
+fn enter_right_after_the_menu_opens_replies_and_reacts_to_nothing(cx: &mut TestAppContext) {
+    let (view, cx, events) = open(cx);
+    open_menu_at(&view, 1, cx);
+    cx.update(|window, _| window.activate_window());
+    cx.update(|window, cx| window.press("enter", cx));
+    draw(cx);
+    assert!(!reacted(&events), "{:?}", events.borrow());
+    assert!(events.borrow().contains(&MessageListEvent::Reply {
+        message_id: self::id(1),
+    }));
+}
+
+/// Enter still down as the menu appears: its repeats and release choose nothing.
+#[gpui_kit::test]
+fn a_held_enter_chooses_nothing_in_the_message_menu(cx: &mut TestAppContext) {
+    let (view, cx, events) = open(cx);
+    open_menu_at(&view, 1, cx);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let keystroke = Keystroke::parse("enter").unwrap();
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: true,
+                prefer_character_input: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    draw(cx);
+    cx.update(|window, cx| {
+        window.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    draw(cx);
+    assert!(events.borrow().is_empty(), "{:?}", events.borrow());
+    assert_eq!(view.read_with(cx, |view, _| view.menu_open()), Some(1));
+}
+
 #[gpui_kit::test]
 fn a_reaction_i_already_used_reads_as_removable(cx: &mut TestAppContext) {
     let mut rows = rows();

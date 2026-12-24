@@ -5,13 +5,10 @@ import { ErrorBoundary } from './ErrorBoundary';
 
 interface RouteErrorBoundaryProps {
   children: ReactNode;
-  /** Shown above the buttons: what Reload would cost (a call). */
-  warning?: string;
 }
 
 interface RouteErrorFallbackProps {
   reset: () => void;
-  warning?: string;
 }
 
 /**
@@ -24,7 +21,7 @@ interface RouteErrorFallbackProps {
  * (healthy) operation: navigating between healthy routes never mounts this
  * component and never touches `useLocation` here at all.
  */
-const RouteErrorFallback: React.FC<RouteErrorFallbackProps> = ({ reset, warning }) => {
+const RouteErrorFallback: React.FC<RouteErrorFallbackProps> = ({ reset }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const crashedPathnameRef = useRef(location.pathname);
@@ -51,11 +48,6 @@ const RouteErrorFallback: React.FC<RouteErrorFallbackProps> = ({ reset, warning 
       <Typography variant="body1" color="text.primary" gutterBottom>
         Something went wrong loading this page
       </Typography>
-      {warning && (
-        <Typography variant="body2" color="text.secondary">
-          {warning}
-        </Typography>
-      )}
       {/* Try again cannot bring back a chunk that failed to load (React keeps the failure): the other two can. */}
       <Box sx={{ display: 'flex', gap: 1, mt: 1, flexWrap: 'wrap', justifyContent: 'center' }}>
         <Button variant="outlined" color="primary" onClick={reset}>
@@ -85,9 +77,9 @@ const RouteErrorFallback: React.FC<RouteErrorFallbackProps> = ({ reset, warning 
  * Reset-on-navigation only happens while errored, via the `RouteErrorFallback`
  * above, which is the only place that reads `location`.
  */
-export const RouteErrorBoundary: React.FC<RouteErrorBoundaryProps> = ({ children, warning }) => {
+export const RouteErrorBoundary: React.FC<RouteErrorBoundaryProps> = ({ children }) => {
   return (
-    <ErrorBoundary fallback={(_error, reset) => <RouteErrorFallback reset={reset} warning={warning} />}>
+    <ErrorBoundary fallback={(_error, reset) => <RouteErrorFallback reset={reset} />}>
       {children}
     </ErrorBoundary>
   );
