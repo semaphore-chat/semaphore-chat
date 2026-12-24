@@ -13262,6 +13262,25 @@
           "url"
         ]
       },
+      "WebhookInfoDto": {
+        "type": "object",
+        "properties": {
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
       "SpanDto": {
         "type": "object",
         "properties": {
@@ -13339,6 +13358,16 @@
             "nullable": true,
             "format": "date-time"
           },
+          "webhook": {
+            "nullable": true,
+            "description": "The webhook the quoted post came through; null when a person wrote it.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WebhookInfoDto"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -13359,25 +13388,6 @@
           "id",
           "authorId",
           "spans"
-        ]
-      },
-      "WebhookInfoDto": {
-        "type": "object",
-        "properties": {
-          "avatarUrl": {
-            "type": "string",
-            "nullable": true
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name"
         ]
       },
       "FileType": {

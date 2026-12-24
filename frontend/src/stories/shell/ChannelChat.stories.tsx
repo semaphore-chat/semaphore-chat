@@ -353,6 +353,19 @@ const privateHandlers: HttpHandler[] = [
 
 export const PrivateChannel = story({ handlers: privateHandlers });
 
+/** A reply to a webhook's post: the quote has no author and reads the webhook's name (a long one, cut). */
+const webhook = { id: 'wh-ci', name: 'Continuous integration bot for the release branch', avatarUrl: null };
+const HOOKED = [
+  message('', at(0, 1), [text('Build 42 failed on main')], { id: 'm-hook', authorId: null, webhook }),
+  message('u-aiko', at(0, 2), [text('looking')], {
+    replyToId: 'm-hook',
+    replyTo: { id: 'm-hook', authorId: null, webhook, sentAt: at(0, 1), deletedAt: null, spans: [text('Build 42 failed on main')] },
+  }),
+];
+export const WebhookQuote = story({
+  handlers: [http.get(messagesPath, () => HttpResponse.json({ messages: [...HOOKED].reverse(), continuationToken: undefined }))],
+});
+
 /** No messages yet. */
 export const Empty = story({ handlers: [http.get(messagesPath, () => HttpResponse.json({ messages: [], continuationToken: undefined }))] });
 
