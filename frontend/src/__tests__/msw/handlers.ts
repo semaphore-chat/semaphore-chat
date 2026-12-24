@@ -354,10 +354,6 @@ export const handlers = [
     return HttpResponse.json<PaginatedMessagesResponseDto>(channelMessagesResponse);
   }),
 
-  http.get(`${BASE_URL}/api/direct-messages/:id/messages`, () => {
-    return HttpResponse.json<PaginatedMessagesResponseDto>(dmMessagesResponse);
-  }),
-
   http.get(`${BASE_URL}/api/messages/group/:groupId`, () => {
     return HttpResponse.json<PaginatedMessagesResponseDto>(dmMessagesResponse);
   }),

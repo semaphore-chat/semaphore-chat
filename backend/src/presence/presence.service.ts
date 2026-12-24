@@ -21,7 +21,7 @@ const DEFAULT_TTL_SECONDS = 60; // 1 minute, can be adjusted
 
 /**
  * Atomically compute the presence status from the live connections and idle
- * hash, then swap it into the status key. Mirrors computePresenceStatus.
+ * hash, then swap it into the status key.
  *
  * KEYS: seen, idle, status
  * ARGV: now, staleAfterMs, graceMs, ttlSeconds
@@ -102,37 +102,6 @@ export const IDLE_DISPLAY_GRACE_MS = 5 * 60_000;
 
 /** A connection is live if it was seen within three heartbeats. */
 export const STALE_AFTER_MS = 90_000;
-
-/**
- * Decide a user's presence from their live connections and the idle start
- * time of each connection. Pure so the rules can be tested directly.
- *
- * - no live connection: offline
- * - every live connection is idle and the latest of them started idling at
- *   least `graceMs` ago: idle (one active device keeps the user online)
- * - otherwise: online
- */
-export function computePresenceStatus(
-  liveConnections: string[],
-  idleSinceByConnection: Record<string, string | undefined>,
-  now: number,
-  graceMs: number = IDLE_DISPLAY_GRACE_MS,
-): PresenceStatus {
-  if (liveConnections.length === 0) return 'offline';
-
-  let latestIdleSince: number | null = null;
-  for (const connectionId of liveConnections) {
-    const raw = idleSinceByConnection[connectionId];
-    if (raw === undefined) return 'online';
-    // Legacy idle values were '1' (idle since unknown): treat them as now.
-    const parsed = raw === '1' ? NaN : Number(raw);
-    const idleSince = Number.isFinite(parsed) ? parsed : now;
-    if (latestIdleSince === null || idleSince > latestIdleSince) {
-      latestIdleSince = idleSince;
-    }
-  }
-  return now - (latestIdleSince ?? now) >= graceMs ? 'idle' : 'online';
-}
 
 @Injectable()
 export class PresenceService {
@@ -433,30 +402,6 @@ export class PresenceService {
     await this.redis.zadd(seenKey, now, connectionId);
     await this.redis.zremrangebyscore(seenKey, '-inf', now - STALE_AFTER_MS);
     await this.redis.expire(seenKey, ttlSeconds);
-  }
-
-  /**
-   * Compute a user's presence status from their live connections and idle
-   * start times in one MULTI round trip.
-   */
-  async computeStatus(
-    userId: string,
-    now: number = Date.now(),
-  ): Promise<PresenceStatus> {
-    const results = await this.redis
-      .multi()
-      .zrangebyscore(
-        USER_SEEN_KEY_PREFIX + userId,
-        now - STALE_AFTER_MS,
-        '+inf',
-      )
-      .hgetall(USER_IDLE_KEY_PREFIX + userId)
-      .exec();
-
-    const live = (results?.[0]?.[1] as string[] | undefined) ?? [];
-    const idle =
-      (results?.[1]?.[1] as Record<string, string> | undefined) ?? {};
-    return computePresenceStatus(live, idle, now, this.idleGraceMs());
   }
 
   /**

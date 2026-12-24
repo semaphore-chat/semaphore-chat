@@ -22,6 +22,7 @@ export {
   createTestCommunity,
   createTestChannel,
   sendTestMessage,
+  sendThreadReply,
   createCommunityInvite,
   getUserCommunities,
   deleteCommunity,

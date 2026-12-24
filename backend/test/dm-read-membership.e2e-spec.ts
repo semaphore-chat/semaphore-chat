@@ -110,10 +110,6 @@ describe('Reading a DM takes membership, instance owners included (e2e)', () => 
     ],
     ['GET /direct-messages/:id', () => `/api/direct-messages/${groupId}`],
     [
-      'GET /direct-messages/:id/messages',
-      () => `/api/direct-messages/${groupId}/messages`,
-    ],
-    [
       'GET /file/:id/metadata (a DM attachment)',
       () => `/api/file/${dmFileId}/metadata`,
     ],

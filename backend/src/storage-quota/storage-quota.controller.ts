@@ -7,7 +7,6 @@ import {
   Body,
   Query,
   UseGuards,
-  Req,
   DefaultValuePipe,
   ParseIntPipe,
   ParseUUIDPipe,
@@ -19,33 +18,17 @@ import { RbacGuard } from '@/auth/rbac.guard';
 import { RequiredActions } from '@/auth/rbac-action.decorator';
 import { RbacResource, RbacResourceType } from '@/auth/rbac-resource.decorator';
 import { RbacActions } from '@prisma/client';
-import { AuthenticatedRequest } from '@/types';
-import { SuccessResponseDto } from '@/common/dto/common-response.dto';
 import {
   UpdateUserQuotaDto,
-  UpdateStorageSettingsDto,
   UserStorageStatsDto,
   UserStorageListResponseDto,
   InstanceStorageStatsDto,
 } from './dto/storage-stats.dto';
-import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('storage')
 @UseGuards(JwtAuthGuard, RbacGuard)
 export class StorageQuotaController {
   constructor(private readonly storageQuotaService: StorageQuotaService) {}
-
-  /**
-   * Get current user's storage stats (for user settings)
-   */
-  @Get('my-usage')
-  @ApiOkResponse({ type: UserStorageStatsDto })
-  @CheckedElsewhere('own user id only')
-  async getMyStorageStats(
-    @Req() req: AuthenticatedRequest,
-  ): Promise<UserStorageStatsDto> {
-    return this.storageQuotaService.getUserStorageStats(req.user.id);
-  }
 
   /**
    * Get instance-wide storage statistics (admin only)
@@ -119,22 +102,5 @@ export class StorageQuotaController {
     @Param('userId', ParseUUIDPipe) userId: string,
   ): Promise<UserStorageStatsDto> {
     return this.storageQuotaService.recalculateUserStorage(userId);
-  }
-
-  /**
-   * Update instance storage settings (admin only)
-   */
-  @Patch('settings')
-  @RequiredActions(RbacActions.UPDATE_INSTANCE_SETTINGS)
-  @RbacResource({ type: RbacResourceType.INSTANCE })
-  @ApiOkResponse({ type: SuccessResponseDto })
-  async updateStorageSettings(
-    @Body() dto: UpdateStorageSettingsDto,
-  ): Promise<{ success: boolean }> {
-    await this.storageQuotaService.updateStorageSettings(
-      dto.defaultStorageQuotaBytes,
-      dto.maxFileSizeBytes,
-    );
-    return { success: true };
   }
 }

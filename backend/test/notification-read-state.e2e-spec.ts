@@ -113,15 +113,11 @@ describe('Notification read state (e2e)', () => {
         mentionCount: number;
       }[]
     ).find((c) => c.channelId === channelId);
-    const single = await http()
-      .get(`/api/read-receipts/unread-count?channelId=${channelId}`)
-      .set('Authorization', auth('reader'))
-      .expect(200);
-    const one = single.body as { unreadCount: number; mentionCount: number };
-    // The list and the single count agree (a channel with nothing is left out)
-    expect(one.unreadCount).toBe(entry?.unreadCount ?? 0);
-    expect(one.mentionCount).toBe(entry?.mentionCount ?? 0);
-    return { unread: one.unreadCount, mentions: one.mentionCount };
+    // A channel with nothing unread is left out
+    return {
+      unread: entry?.unreadCount ?? 0,
+      mentions: entry?.mentionCount ?? 0,
+    };
   }
 
   beforeAll(async () => {

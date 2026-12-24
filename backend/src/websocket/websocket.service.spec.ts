@@ -7,7 +7,7 @@ import { ServerEvents } from '@semaphore-chat/shared';
 
 describe('WebsocketService', () => {
   let service: WebsocketService;
-  // sendToRoom/sendToAll are now generically typed to the real
+  // sendToRoom is now generically typed to the real
   // ServerToClientEvents contract (Task 3, commit 3). These tests
   // deliberately exercise the generic wrapper mechanism itself (routing,
   // error handling, arg pass-through) with made-up event names, agnostic
@@ -16,7 +16,6 @@ describe('WebsocketService', () => {
   let looseService: {
     setServer: (server: unknown) => void;
     sendToRoom: (room: string, event: string, payload: unknown) => boolean;
-    sendToAll: (event: string, payload: unknown) => boolean;
     sendToRooms: (rooms: string[], event: string, payload: unknown) => boolean;
     joinSocketsToRoom: (source: string, rooms: string | string[]) => void;
     removeSocketsFromRoom: (source: string, rooms: string | string[]) => void;
@@ -43,26 +42,26 @@ describe('WebsocketService', () => {
 
       service.setServer(mockServer);
 
-      // Verify server was set by checking sendToAll returns true
+      // Verify server was set by checking a send reaches it
       const mockEmit = jest.fn();
-      service.setServer({ emit: mockEmit } as any);
-      looseService.sendToAll('test-event', {});
+      service.setServer({ to: () => ({ emit: mockEmit }) } as any);
+      looseService.sendToRoom('room', 'test-event', {});
 
       expect(mockEmit).toHaveBeenCalled();
     });
 
     it('should allow changing the server instance', () => {
-      const mockServer1 = { emit: jest.fn() } as any;
-      const mockServer2 = { emit: jest.fn() } as any;
+      const emit1 = jest.fn();
+      const emit2 = jest.fn();
 
-      service.setServer(mockServer1);
-      looseService.sendToAll('event1', {});
+      service.setServer({ to: () => ({ emit: emit1 }) } as any);
+      looseService.sendToRoom('room', 'event1', {});
 
-      service.setServer(mockServer2);
-      looseService.sendToAll('event2', {});
+      service.setServer({ to: () => ({ emit: emit2 }) } as any);
+      looseService.sendToRoom('room', 'event2', {});
 
-      expect(mockServer1.emit).toHaveBeenCalledWith('event1', {});
-      expect(mockServer2.emit).toHaveBeenCalledWith('event2', {});
+      expect(emit1).toHaveBeenCalledWith('event1', {});
+      expect(emit2).toHaveBeenCalledWith('event2', {});
     });
   });
 
@@ -172,148 +171,14 @@ describe('WebsocketService', () => {
     });
   });
 
-  describe('sendToAll', () => {
-    it('should broadcast event to all clients successfully', () => {
-      const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
-
-      service.setServer(mockServer);
-      const result = looseService.sendToAll('broadcast-event', {
-        data: 'test',
-      });
-
-      expect(result).toBe(true);
-      expect(mockEmit).toHaveBeenCalledWith('broadcast-event', {
-        data: 'test',
-      });
-    });
-
-    it('should emit event with payload to all clients', () => {
-      const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
-
-      service.setServer(mockServer);
-
-      const payload = { announcement: 'Server maintenance in 5 minutes' };
-      looseService.sendToAll('server-announcement', payload);
-
-      expect(mockEmit).toHaveBeenCalledWith('server-announcement', payload);
-    });
-
-    it('should return false when server is not initialized', () => {
-      const result = looseService.sendToAll('test-event', {});
-
-      expect(result).toBe(false);
-    });
-
-    it('should return false on error', () => {
-      const mockEmit = jest.fn().mockImplementation(() => {
-        throw new Error('Broadcast error');
-      });
-      const mockServer = { emit: mockEmit } as any;
-
-      service.setServer(mockServer);
-      const result = looseService.sendToAll('error-event', {});
-
-      expect(result).toBe(false);
-    });
-
-    it('should broadcast multiple different events', () => {
-      const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
-
-      service.setServer(mockServer);
-
-      looseService.sendToAll('user-online', { userId: 'user-1' });
-      looseService.sendToAll('user-offline', { userId: 'user-2' });
-      looseService.sendToAll('system-update', { version: '1.0.0' });
-
-      expect(mockEmit).toHaveBeenCalledTimes(3);
-      expect(mockEmit).toHaveBeenCalledWith('user-online', {
-        userId: 'user-1',
-      });
-      expect(mockEmit).toHaveBeenCalledWith('user-offline', {
-        userId: 'user-2',
-      });
-      expect(mockEmit).toHaveBeenCalledWith('system-update', {
-        version: '1.0.0',
-      });
-    });
-
-    it('should handle null payload', () => {
-      const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
-
-      service.setServer(mockServer);
-      const result = looseService.sendToAll('null-event', null);
-
-      expect(result).toBe(true);
-      expect(mockEmit).toHaveBeenCalledWith('null-event', null);
-    });
-
-    it('should handle undefined payload', () => {
-      const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
-
-      service.setServer(mockServer);
-      const result = looseService.sendToAll('undefined-event', undefined);
-
-      expect(result).toBe(true);
-      expect(mockEmit).toHaveBeenCalledWith('undefined-event', undefined);
-    });
-
-    it('should normalize nested Dates to ISO strings (JSON wire form), not pass the raw Date through', () => {
-      // Fixes #440: prior to the toWirePayload() normalization, this
-      // asserted the raw Date object was passed straight to `.emit()`,
-      // which is exactly the bug — the Redis adapter's notepack encoding
-      // has no Date codec, so cross-replica clients received `{}` for
-      // `lastSeen`. Same-node clients already got the ISO string below via
-      // socket.io's own JSON encoding, so this is now what both paths agree on.
-      const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
-
-      service.setServer(mockServer);
-
-      const complexPayload = {
-        user: {
-          id: 'user-123',
-          name: 'Test User',
-          metadata: {
-            lastSeen: new Date('2024-01-01'),
-            roles: ['admin', 'moderator'],
-          },
-        },
-        action: 'login',
-        timestamp: Date.now(),
-      };
-
-      const result = looseService.sendToAll('complex-event', complexPayload);
-
-      expect(result).toBe(true);
-      expect(mockEmit).toHaveBeenCalledWith('complex-event', {
-        ...complexPayload,
-        user: {
-          ...complexPayload.user,
-          metadata: {
-            ...complexPayload.user.metadata,
-            lastSeen: complexPayload.user.metadata.lastSeen.toISOString(),
-          },
-        },
-      });
-      // The original object is untouched — normalization returns a new
-      // object via JSON roundtrip rather than mutating the input in place.
-      expect(complexPayload.user.metadata.lastSeen).toBeInstanceOf(Date);
-    });
-  });
-
   describe('toWirePayload normalization (fixes #440)', () => {
     it('converts a top-level Date field to an ISO string', () => {
       const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
+      const mockServer = { to: () => ({ emit: mockEmit }) } as any;
       service.setServer(mockServer);
 
       const sentAt = new Date('2024-06-15T12:00:00.000Z');
-      looseService.sendToAll('event', { sentAt });
+      looseService.sendToRoom('room', 'event', { sentAt });
 
       expect(mockEmit).toHaveBeenCalledWith('event', {
         sentAt: sentAt.toISOString(),
@@ -322,7 +187,7 @@ describe('WebsocketService', () => {
 
     it('converts Dates nested inside an array element (e.g. a replyTo-like nested message)', () => {
       const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
+      const mockServer = { to: () => ({ emit: mockEmit }) } as any;
       service.setServer(mockServer);
 
       const sentAt = new Date('2024-06-15T12:00:00.000Z');
@@ -339,7 +204,7 @@ describe('WebsocketService', () => {
         },
       };
 
-      looseService.sendToAll('event', payload);
+      looseService.sendToRoom('room', 'event', payload);
 
       expect(mockEmit).toHaveBeenCalledWith('event', {
         message: {
@@ -356,20 +221,20 @@ describe('WebsocketService', () => {
 
     it('preserves null', () => {
       const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
+      const mockServer = { to: () => ({ emit: mockEmit }) } as any;
       service.setServer(mockServer);
 
-      looseService.sendToAll('event', null);
+      looseService.sendToRoom('room', 'event', null);
 
       expect(mockEmit).toHaveBeenCalledWith('event', null);
     });
 
     it('drops undefined object fields (JSON semantics)', () => {
       const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
+      const mockServer = { to: () => ({ emit: mockEmit }) } as any;
       service.setServer(mockServer);
 
-      looseService.sendToAll('event', {
+      looseService.sendToRoom('room', 'event', {
         id: 'x',
         channelId: undefined,
         directMessageGroupId: 'dm-1',
@@ -387,23 +252,23 @@ describe('WebsocketService', () => {
 
     it('passes non-object payloads through unchanged', () => {
       const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
+      const mockServer = { to: () => ({ emit: mockEmit }) } as any;
       service.setServer(mockServer);
 
-      looseService.sendToAll('event', 'plain-string-payload');
+      looseService.sendToRoom('room', 'event', 'plain-string-payload');
 
       expect(mockEmit).toHaveBeenCalledWith('event', 'plain-string-payload');
     });
 
     it('does not mutate the original payload object (returns a new object)', () => {
       const mockEmit = jest.fn();
-      const mockServer = { emit: mockEmit } as any;
+      const mockServer = { to: () => ({ emit: mockEmit }) } as any;
       service.setServer(mockServer);
 
       const sentAt = new Date('2024-06-15T12:00:00.000Z');
       const payload = { id: 'msg-1', sentAt };
 
-      looseService.sendToAll('event', payload);
+      looseService.sendToRoom('room', 'event', payload);
 
       expect(payload.sentAt).toBeInstanceOf(Date);
       expect(payload.sentAt).toBe(sentAt);
@@ -412,7 +277,7 @@ describe('WebsocketService', () => {
       expect(sentPayload).not.toBe(payload);
     });
 
-    it('normalizes payloads for sendToRoom the same way as sendToAll', () => {
+    it('normalizes payloads sent to one room', () => {
       const mockEmit = jest.fn();
       const mockTo = jest.fn().mockReturnValue({ emit: mockEmit });
       const mockServer = { to: mockTo } as any;
@@ -446,13 +311,13 @@ describe('WebsocketService', () => {
         );
       });
 
-      it('sendToAll fails closed on a binary payload: no emit, error logged, returns false', () => {
+      it('fails closed on a binary payload: no emit, error logged, returns false', () => {
         const mockEmit = jest.fn();
-        const mockServer = { emit: mockEmit } as any;
+        const mockServer = { to: () => ({ emit: mockEmit }) } as any;
         service.setServer(mockServer);
         const errorSpy = jest.spyOn(service['logger'], 'error');
 
-        const result = looseService.sendToAll('event', {
+        const result = looseService.sendToRoom('room', 'event', {
           data: Buffer.from([1, 2, 3]),
         });
 

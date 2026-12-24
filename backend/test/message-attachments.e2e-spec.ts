@@ -280,18 +280,6 @@ describe('Message attachments (e2e)', () => {
       expect(result.ack).toBeUndefined();
     });
 
-    it('thread reply, REST', async () => {
-      const { fileId, filename } = await dmFile();
-      const parent = await ownMessage();
-      const res = await http()
-        .post(`/api/threads/${parent}/replies`)
-        .set('Authorization', auth('sender'))
-        .send({ spans: spans(), attachments: [fileId] });
-      expect(JSON.stringify(res.body)).not.toContain(filename);
-      expect(await links(fileId)).toBe(1);
-      expect(res.status).toBe(403);
-    });
-
     it('thread reply, socket', async () => {
       const { fileId } = await dmFile();
       const parentMessageId = await ownMessage();

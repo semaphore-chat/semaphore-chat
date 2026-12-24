@@ -1,8 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { validateEnv } from './config/env.validation';
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
 import { UserModule } from './user/user.module';
 import { AuthModule } from './auth/auth.module';
 import { DatabaseModule } from './database/database.module';
@@ -140,13 +138,11 @@ import { JobsModule } from './jobs/jobs.module';
     // module isn't imported, so the endpoint does not exist.
     ...(process.env.METRICS_ENABLED === 'true' ? [MetricsModule] : []),
   ],
-  controllers: [AppController],
   providers: [
     {
       provide: APP_FILTER,
       useClass: ApiExceptionFilter,
     },
-    AppService,
     {
       // Per-reader #channel mention redaction on every REST response
       provide: APP_INTERCEPTOR,

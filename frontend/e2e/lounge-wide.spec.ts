@@ -17,7 +17,7 @@
  * Run: scripts/run-e2e.sh lounge-wide
  */
 import type { Page } from '@playwright/test';
-import { test, expect, API_BASE, openSession, shot, sendTestMessage, deleteWorlds, createTestChannel } from './fixtures';
+import { test, expect, API_BASE, openSession, shot, sendTestMessage, sendThreadReply, deleteWorlds, createTestChannel } from './fixtures';
 import { chatPath, goTo, loungeWorld } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
@@ -110,11 +110,7 @@ test.describe('The Lounge chat at tablet and desktop (real routes)', () => {
     }, testInfo) => {
       const world = await loungeWorld(request);
       const parent = await sendTestMessage(request, world.c1.lobbyId, 'a thread for the wide layout', world.owner.token);
-      const started = await request.post(`${API_BASE}/threads/${parent.id}/replies`, {
-        data: { spans: [{ type: 'PLAINTEXT', text: 'the first reply' }], attachments: [] },
-        headers: { Authorization: `Bearer ${world.owner.token}` },
-      });
-      expect(started.ok()).toBe(true);
+      await sendThreadReply(parent.id, 'the first reply', world.owner.token);
       const real = chatPath('real', world.c1.id, world.c1.lobbyId);
       const { context, page } = await openSession(browser, world.member, viewport);
       try {

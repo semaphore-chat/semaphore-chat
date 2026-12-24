@@ -5,7 +5,7 @@
  * Run: scripts/run-e2e.sh release-panel
  */
 import type { Page } from '@playwright/test';
-import { test, expect, API_BASE, openSession, sendTestMessage, deleteWorlds, shot } from './fixtures';
+import { test, expect, API_BASE, openSession, sendTestMessage, sendThreadReply, deleteWorlds, shot } from './fixtures';
 import { chatPath, loungeWorld } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
@@ -30,11 +30,7 @@ test.describe('Release smoke: side panel', () => {
     const auth = { Authorization: `Bearer ${world.owner.token}` };
     const pinned = await request.post(`${API_BASE}/moderation/pin/${parent.id}`, { data: {}, headers: auth });
     expect(pinned.ok()).toBe(true);
-    const reply = await request.post(`${API_BASE}/threads/${parent.id}/replies`, {
-      data: { spans: [{ type: 'PLAINTEXT', text: 'a first reply' }], attachments: [] },
-      headers: auth,
-    });
-    expect(reply.ok()).toBe(true);
+    await sendThreadReply(parent.id, 'a first reply', world.owner.token);
     const { context, page } = await openSession(browser, world.member, { width: 1440, height: 900 });
     try {
       await page.goto(`/#${chatPath('real', world.c1.id, world.c1.lobbyId)}`);
