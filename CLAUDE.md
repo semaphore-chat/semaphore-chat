@@ -445,7 +445,9 @@ The design guide is in `design/guide/` (published on the docs site as "Design gu
 
 Releases are cut from `main` by pushing an annotated `vX.Y.Z` tag; CI builds and publishes everything from the tag. Follow these steps in order, and confirm the version and the tag push with Mike (it publishes images, the native apps and the chart).
 
-**1. Pick the version.** Semver on 0.x: a minor bump (`0.6.0`) for new features, database migrations or anything in "Breaking changes / upgrade checklist"; a patch bump (`0.5.1`) only for fixes with no migrations or upgrade steps.
+**1. Pick the version.** Semver on 0.x: a minor bump (`0.6.0`) for new features, database migrations or anything in "Breaking changes / upgrade checklist"; a patch bump (`0.5.1`) only for fixes with no migrations or upgrade steps. A patch release may ship only some parts (below); every number is used once, so gaps in one part's versions are fine.
+
+**Releasing only the server or only the apps.** Put a `Parts:` line in the version's changelog section: `Parts: Server`, or `Parts: Desktop, Android` (those two go together for now). No line, or all three, ships everything. Parts are Server (backend, web app, recorder images and the chart), Desktop (Linux, Windows) and Android. CI refuses, before publishing anything: a wrong line; a partial release that isn't a patch release or isn't newer than every other `v*` tag; a left-out part with changed files since the release that last shipped it (there is no override: ship it too, or release from a branch without the change). A full release is required for every `X.Y.0`, when both sides changed, and for a fix to an older line. For a hotfix: merge the fix to `main`, `git switch -c hotfix/X.Y.Z <newest v* tag>`, cherry-pick, add the changelog section (listing only what it ships), push the branch, dry-run `gh workflow run release.yml --ref hotfix/X.Y.Z -f version=X.Y.Z`, then tag that branch in step 4 and copy the section to `main`. The next full release has no `Parts:` line and its section doesn't repeat PRs already listed in a hotfix. If a tag's run fails for a code reason, use the next number and list in it every part the failed one listed (CI reads the failed tag as shipped). A server-only release is titled `Server X.Y.Z`, has no files, is not "Latest" and doesn't move the update feed; the Docker and Helm runs of an apps-only release show their publish jobs skipped.
 
 **2. Test main** (all green before the changelog PR):
 
@@ -468,7 +470,7 @@ git tag -a vX.Y.Z -m "vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-**5. What the tag publishes:**
+**5. What the tag publishes** (without the parts a `Parts:` line leaves out):
 
 | Workflow | Publishes |
 |---|---|
@@ -476,16 +478,16 @@ git push origin vX.Y.Z
 | `release.yml` | The GitHub Release `vX.Y.Z`, titled `Semaphore Chat X.Y.Z`: the native Linux packages, Windows zip and installer and signed Android APK, `native-latest.json` and its `.sig`, copies of five of them under names without a version, and one `SHA256SUMS` (never a `latest*.yml`: the old Electron app reads those). Body: the CHANGELOG section, downloads, and "Desktop and Android apps". Created as a draft, published as Latest once every file is up, then the native update feed (`native-preview-feed`) moves. A native build failure fails the release. `latest.json` is signed with the `NATIVE_UPDATE_SIGNING_KEY` secret (Ed25519); never print it |
 | `helm-publish.yml` | The Helm chart, version `X.Y.Z`, to GHCR |
 
-Tags are plain `vX.Y.Z`: a pre-release tag (`vX.Y.Z-rc.1`) would publish images and the chart
-but no GitHub release, because `release.yml` refuses it. If a release run fails, re-run the failed
+Tags are plain `vX.Y.Z`: the workflows refuse a pre-release tag (`vX.Y.Z-rc.1`) and publish
+nothing. If a release run fails, re-run the failed
 jobs (`publish` and `feed` are re-runnable); never delete a published release
 (`native/docs/packaging.md`, "If a release run fails").
-Single-artifact re-releases use `docker-vX.Y.Z` or `helm-vX.Y.Z` tags. Before
+Before
 tagging, dry-run the GitHub release: `gh workflow run release.yml -f version=X.Y.Z`, then check the
 `release-X.Y.Z` artifact (no secret, no tag, no release). Native details:
 `native/docs/packaging.md`, "Releasing".
 
-**6. Verify.** Watch the three runs (`gh run list --event push --limit 5`, `gh run watch <id> --exit-status`), check `gh release view vX.Y.Z` lists every artifact, that `curl -sL https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json` shows `X.Y.Z`, and that `docker manifest inspect ghcr.io/semaphore-chat/semaphore-chat-backend:X.Y.Z` resolves. The body already carries the changelog section when `CHANGELOG.md` has one for the version; if you edit it, keep the "Desktop and Android apps" section.
+**6. Verify** (for a partial release, only what it ships; for a server-only one also that the feed still shows the previous version). Watch the three runs (`gh run list --event push --limit 5`, `gh run watch <id> --exit-status`), check `gh release view vX.Y.Z` lists every artifact, that `curl -sL https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json` shows `X.Y.Z`, and that `docker manifest inspect ghcr.io/semaphore-chat/semaphore-chat-backend:X.Y.Z` resolves. The body already carries the changelog section when `CHANGELOG.md` has one for the version; if you edit it, keep the "Desktop and Android apps" section.
 
 ## Sensitive User Fields Policy
 

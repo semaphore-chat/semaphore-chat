@@ -20,8 +20,7 @@ on:
       - '!.github/**'
       - '.github/workflows/docker-publish.yml'
     tags:
-      - 'v*.*.*'        # Full release
-      - 'docker-v*.*.*' # Docker-only release
+      - 'v*.*.*' # A release; its CHANGELOG `Parts:` line may leave the server out
   # Every PR to main starts this workflow, so the image checks are always
   # reported and can be required checks in the main ruleset (a workflow-level
   # `paths` filter would skip the whole workflow, and a required check that

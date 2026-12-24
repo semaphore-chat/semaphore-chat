@@ -820,7 +820,7 @@ runs the same release path with a throwaway key on every pull request that touch
 such a break shows before a tag. See "Releasing".
 
 Triggers: `workflow_dispatch` (optional `version` input) and pull requests whose paths match the
-packaging scripts, the package Dockerfiles, the NSIS script and its icon, this document, the app
+packaging scripts, the package Dockerfiles, the NSIS script and its icon, the app
 crate, the workspace manifests, the app's `semaphore://` registration or the workflow itself.
 There is no `push`/tag trigger. Workflow permissions are `contents: read`, and the jobs only
 upload artifacts: no release, tag, registry push or publish step. Actions are pinned to full
@@ -834,11 +834,18 @@ From 0.12.0 on, the native clients ship in **the** release: a `vX.Y.Z` tag build
 goes 1001 → 12000). Docker images and the Helm chart come from the same tag through
 `docker-publish.yml` and `helm-publish.yml`, which never touch the GitHub release.
 
+A patch release can leave out the server or the apps, with a `Parts:` line in its `CHANGELOG.md`
+section (CLAUDE.md, "Cutting a release"; `.github/scripts/release-parts.sh`). Desktop and Android
+always ship together for now. Without the server, the native release is made as below and no
+images or chart are published. With `Parts: Server`, nothing native is built: the release is
+`Server X.Y.Z` with notes only, it is not "Latest" (so the stable links keep working) and the feed
+doesn't move. A version the apps skipped is never built for them later.
+
 ### How the release is built
 
-`release.yml`, on a `v*.*.*` tag:
+`release.yml`, on a `v*.*.*` tag that ships the apps:
 
-1. `prepare` resolves the version (plain `X.Y.Z`), refuses a version that
+1. `prepare` resolves the version (plain `X.Y.Z`), reads which parts ship, refuses a version that
    a retired `native-v*` tag already used (the old `native-v0.1.0` and `native-v0.1.1`
    pre-releases still exist), and finds the previous `v*` tag (named explicitly for GitHub's
    generated notes, which could otherwise pick one of those pre-releases).
@@ -862,10 +869,8 @@ goes 1001 → 12000). Docker images and the Helm chart come from the same tag th
 
 A dispatch is always a dry run, and runs from a branch only.
 
-**Tags are plain `vX.Y.Z`.** A pre-release tag such as `v1.0.0-rc.1` still matches
-`docker-publish.yml` and `helm-publish.yml`, so it publishes images and the chart, but
-`release.yml` refuses it: no GitHub release, no native files. Don't push one; dry-run
-instead.
+**Tags are plain `vX.Y.Z`.** A pre-release tag such as `v1.0.0-rc.1` still starts the three
+workflows, and each refuses it: nothing is published. Don't push one; dry-run instead.
 
 ### Stable download links
 
@@ -935,7 +940,8 @@ The release steps are the repository's (CLAUDE.md, "Cutting a release"); for nat
    `native-latest.json.sig` and `SHA256SUMS`, and
    `curl -sL https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json`
    shows the new version; an installed older native copy offers the update within an hour (or
-   at once from Settings > Desktop app > Check for updates).
+   at once from Settings > Desktop app > Check for updates). A release with `Parts: Server` has
+   none of the native files and leaves the feed at the previous version.
 
 ### If a release run fails
 
@@ -951,8 +957,10 @@ jobs; never delete a published release.**
   job per concurrency group (`native-release-feed`); a third
   arrival cancels the pending one before it starts. Nothing is half-written; it only needs a
   re-run. If re-running isn't possible, use "Manual feed recovery" above.
-- A build job failed: fix it on `main`, delete the tag, and tag the fixed commit (nothing was
-  published yet).
+- A build job failed: a re-run fixes a passing fault. For a code fault, fix it on `main` and tag
+  the **next** version (release tags can't be moved or deleted). If the failed version had a
+  `Parts:` line or was a full release, the next one must list at least the same parts: CI reads
+  the failed tag as having shipped them.
 
 If a published native build turns out bad, stop further uptake by moving the feed back to the
 previous release (above; copies already updated don't go back), and fix forward with a patch

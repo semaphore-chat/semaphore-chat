@@ -1,14 +1,12 @@
 # Release Process
 
-Semaphore Chat uses a tag-based release workflow with support for full releases, component hotfixes, and manual builds.
+Semaphore Chat releases from `vX.Y.Z` tags: full releases, and patch releases of only the server or only the apps.
 
 ## Tag Patterns
 
 | Tag Pattern | What it Triggers |
 |-------------|------------------|
-| `v*.*.*` | Full release: Docker + Helm + native apps + GitHub Release |
-| `docker-v*.*.*` | Docker images to GHCR only |
-| `helm-v*.*.*` | Helm chart to GHCR only |
+| `v*.*.*` | A release: Docker + Helm + native apps + GitHub Release, or the parts its changelog section lists (see [Releasing only some parts](#releasing-only-some-parts)) |
 
 ## Creating a Release
 
@@ -30,7 +28,7 @@ docker compose run --rm -v "$PWD:/workspace" backend \
   sh -c 'cd /workspace && pnpm install --lockfile-only'
 ```
 
-Then rebuild images (`docker compose build`), re-run the test suites, and re-scan before proceeding. This keeps the release atomic — otherwise a failed image publish requires a `docker-v*` hotfix tag from a later commit, and the `latest` tag must be repointed manually (component tags don't apply it).
+Then rebuild images (`docker compose build`), re-run the test suites, and re-scan before proceeding. This keeps the release atomic: release tags can't be moved or deleted, so a failed image publish costs the next version number.
 
 Also confirm that every pnpm patch (root `package.json`, `pnpm.patchedDependencies`) still applies:
 
@@ -63,17 +61,51 @@ This triggers:
 - Native apps built for Windows, Linux and Android
 - One GitHub Release with the native apps, their update manifest and `SHA256SUMS`, after which the native update feed moves
 
-A pre-release tag (`v1.0.0-rc.1`) publishes images and the chart, but no GitHub release.
+Tags are plain `vX.Y.Z`: the workflows refuse a pre-release tag (`v1.0.0-rc.1`) and publish nothing.
 
-### Component Hotfixes
+### Releasing only some parts
+
+A version's `CHANGELOG.md` section may list what it ships:
+
+```markdown
+## [1.0.1] - 2026-12-28
+
+Parts: Server
+
+### Fixed
+- ...
+```
+
+| Line | Publishes |
+|------|-----------|
+| none, or `Parts: Server, Desktop, Android` | Everything |
+| `Parts: Server` | Images and chart, and a GitHub release titled `Server X.Y.Z` with notes only. It isn't "Latest" and the apps' update feed doesn't move |
+| `Parts: Desktop, Android` | The native apps, with their release and update feed. No images, no chart |
+
+Desktop and Android can't be released separately yet. A release that leaves a part out is required to:
+
+- be a patch release (`X.Y.0` always ships everything);
+- be newer than every other `v*` tag;
+- leave out only parts with no changed files since the release that last shipped them.
+
+A full release is required when both the server and the apps changed, for every minor or major version, and for a fix to an older line. A version number is used once: after a server-only `1.0.1` there are no `1.0.1` apps.
+
+The workflows refuse an unknown word, an empty or repeated line, or a near miss such as `Part:`, before publishing anything. A dry run of the Release workflow shows the refusal before the tag.
+
+For a hotfix, merge the fix to `main` first, then branch from the newest tag:
 
 ```bash
-# Docker images only
-git tag docker-v1.0.1 && git push origin docker-v1.0.1
-
-# Helm chart only
-git tag helm-v1.0.1 && git push origin helm-v1.0.1
+git fetch origin --tags
+git switch -c hotfix/1.0.1 v1.0.0
+git cherry-pick <fix commit>
+# add the CHANGELOG section with its Parts line, commit, push the branch
+gh workflow run release.yml --ref hotfix/1.0.1 -f version=1.0.1   # dry run
+git tag -a v1.0.1 -m "v1.0.1" && git push origin v1.0.1
 ```
+
+Afterwards copy the changelog section to `main`. The next full release has no `Parts:` line.
+
+If a tag's run fails for a code reason, use the next number, and list in it every part the failed version listed (or ship everything): the workflows read a tag's changelog to learn what it shipped, and can't know that the run failed.
 
 ### Manual Build
 

@@ -5,8 +5,7 @@ on:
     branches:
       - main
     tags:
-      - 'v*.*.*'       # Full release
-      - 'helm-v*.*.*'  # Helm-only release
+      - 'v*.*.*' # A release; its CHANGELOG `Parts:` line may leave the server out
     paths:
       - 'helm/**'
       - '.github/workflows/helm-publish.yml'
