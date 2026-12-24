@@ -23,6 +23,13 @@ release's assets apart from the signature:
 Refuses a version that isn't X.Y.Z, a tag that isn't v<version>, a file whose name
 doesn't carry the version (so a package built from another version can't slip in), and a set
 that isn't exactly one file of each kind. Run scripts/check-manifest.py on the result.
+
+A release of one app (`--parts desktop` or `--parts android`) takes only that app's files and
+needs `--previous <latest.json>`, the manifest of the newest release that shipped an app (verified
+by scripts/previous-manifest.sh). The other app's entries are copied from it unchanged, so
+latest.json still lists all six packages; SHA256SUMS lists only the files. The top-level version
+and notes_url are the desktop's, so an Android-only release keeps the previous ones; a desktop-only
+one gives the copied APK entry the previous top-level pair if it has none of its own.
 Standard library only.
 """
 import argparse
@@ -57,6 +64,13 @@ SUFFIXES = {
 }
 
 
+PARTS = ("desktop", "android")
+
+
+def part_of(kind):
+    return "android" if kind == "apk" else "desktop"
+
+
 def fail(message):
     sys.exit(f"assemble-release: {message}")
 
@@ -82,6 +96,8 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--repo", required=True, help="owner/name on github.com")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--parts", default=",".join(PARTS), help="the apps this release ships")
+    parser.add_argument("--previous", help="the previous release's latest.json, when an app is left out")
     parser.add_argument("files", nargs="+")
     args = parser.parse_args()
 
@@ -96,11 +112,31 @@ def main():
     if not re.match(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$", args.repo):
         fail(f"repository {args.repo!r} is not owner/name")
 
+    parts = args.parts.split(",")
+    if not set(parts) <= set(PARTS) or len(parts) != len(set(parts)):
+        fail(f"--parts {args.parts!r} is not desktop, android or both")
+    left_out = [kind for kind in KINDS if part_of(kind) not in parts]
+    if bool(left_out) != bool(args.previous):
+        fail("--previous is for a release that leaves an app out, and such a release needs it")
+    previous = {}
+    carried = {}
+    if args.previous:
+        with open(args.previous, encoding="utf-8") as handle:
+            previous = json.load(handle)
+        for entry in previous["artifacts"]:
+            if entry.get("kind") in left_out:
+                carried[entry["kind"]] = dict(entry)
+        absent = [KINDS[kind][1] for kind in left_out if kind not in carried]
+        if absent:
+            fail(f"the previous manifest has no {', '.join(absent)} to carry over")
+
     by_kind = {}
     for path in args.files:
         if not os.path.isfile(path):
             fail(f"no file at {path}")
         kind = kind_of(path)
+        if kind in left_out:
+            fail(f"{path}: this release leaves {part_of(kind)} out")
         if kind in by_kind:
             fail(f"two {KINDS[kind][1]} files: {by_kind[kind]} and {path}")
         expected = KINDS[kind][0].format(v=version)
@@ -112,7 +148,7 @@ def main():
         if os.path.getsize(path) == 0:
             fail(f"{path} is empty")
         by_kind[kind] = path
-    missing = [KINDS[kind][1] for kind in KINDS if kind not in by_kind]
+    missing = [KINDS[kind][1] for kind in KINDS if kind not in by_kind and kind not in left_out]
     if missing:
         fail(f"no {', '.join(missing)} among the files")
 
@@ -124,6 +160,16 @@ def main():
     artifacts = []
     sums = []
     for kind in KINDS:
+        if kind in carried:
+            entry = carried[kind]
+            # An APK entry from before it had its own version: the top level was its.
+            if kind == "apk" and entry.get("version") is None:
+                entry["version"] = previous["version"]
+                if previous.get("notes_url") is not None:
+                    entry["notes_url"] = previous["notes_url"]
+            artifacts.append(entry)
+            print(f"  {kind:<13} carried over: {entry['url']}")
+            continue
         source = by_kind[kind]
         name = os.path.basename(source)
         target = os.path.join(args.out, name)
@@ -139,11 +185,10 @@ def main():
             artifact["notes_url"] = notes_url
         artifacts.append(artifact)
 
-    manifest = {
-        "version": version,
-        "notes_url": notes_url,
-        "artifacts": artifacts,
-    }
+    top = {"version": version, "notes_url": notes_url}
+    if "desktop" not in parts:
+        top = {key: previous[key] for key in ("version", "notes_url") if previous.get(key) is not None}
+    manifest = {**top, "artifacts": artifacts}
     # These bytes are what gets signed: written once, never reformatted afterwards.
     with open(os.path.join(args.out, "latest.json"), "w", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(manifest, indent=2) + "\n")

@@ -151,6 +151,41 @@ apk_field notes_url "\"https://github.com/$REPO/releases/tag/v0.9.0\""
 refuses "an APK entry linking another release's notes" python3 "$SCRIPTS/check-manifest.py" \
   --notes-url "https://github.com/$REPO/releases/tag/$TAG" "$work/edited.json" "${assembled[@]}"
 
+echo "== a release of one app"
+apk="$artifacts/semaphore-chat-native-$VERSION-android-arm64.apk"
+assemble_one() {
+  python3 "$SCRIPTS/assemble-release.py" --version "$VERSION" --tag "$TAG" --repo "$REPO" "$@"
+}
+refuses "one app without the previous manifest" assemble_one --parts android --out "$work/p1" "$apk"
+refuses "a previous manifest for a full release" assemble_one --previous "$release/latest.json" \
+  --out "$work/p2" "${files[@]}"
+refuses "a file of the app that is left out" assemble_one --parts android \
+  --previous "$release/latest.json" --out "$work/p3" "${files[@]}"
+refuses "a part that isn't an app" assemble_one --parts server \
+  --previous "$release/latest.json" --out "$work/p4" "$apk"
+printf '{"version": "0.9.0", "artifacts": []}\n' >"$work/empty.json"
+refuses "a previous manifest with nothing to carry" assemble_one --parts android \
+  --previous "$work/empty.json" --out "$work/p5" "$apk"
+# A previous APK entry from before it had its own version.
+python3 - "$release/latest.json" "$work/old.json" <<'EOF'
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+[apk] = [a for a in manifest["artifacts"] if a["kind"] == "apk"]
+del apk["version"], apk["notes_url"]
+json.dump(manifest, open(sys.argv[2], "w"), indent=2)
+EOF
+desktop_files=("$artifacts"/*.AppImage "$artifacts"/*.deb "$artifacts"/*.rpm "$artifacts"/*.zip "$artifacts"/*.exe)
+assemble_one --parts desktop --previous "$work/old.json" --out "$work/p6" "${desktop_files[@]}" >/dev/null
+python3 - "$work/p6/latest.json" "$VERSION" <<'EOF' || fail "the copied APK entry should get the previous top-level version"
+import json, sys
+[apk] = [a for a in json.load(open(sys.argv[1]))["artifacts"] if a["kind"] == "apk"]
+assert apk["version"] == sys.argv[2] and apk["notes_url"].endswith("v" + sys.argv[2]), apk
+EOF
+check_one() { python3 "$SCRIPTS/check-manifest.py" --previous "$work/old.json" "$@"; }
+check_one "$work/p6/latest.json" "$work"/p6/*.{AppImage,deb,rpm,zip,exe} >/dev/null
+ok "desktop only: the copied APK entry gets the previous version, and the manifest checks"
+refuses "a release with some desktop files missing" check_one "$work/p6/latest.json" "$work"/p6/*.deb
+
 echo "== sign with a throwaway key, verify"
 keys="$work/keys"
 mkdir -m 700 "$keys"

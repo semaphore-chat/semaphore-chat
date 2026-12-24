@@ -6,8 +6,9 @@
 # Puts the two files, as latest.json and latest.json.sig, on the fixed pre-release
 # native-preview-feed (FEED_TAG), whose asset URL installed desktop copies have compiled in.
 # Run it LAST, after the versioned release is published and every file the manifest names is
-# checked to be there, so the feed never names a file that isn't. An older version never
-# replaces a newer one: re-running an old release leaves the feed alone. Creates the feed
+# checked to be there, so the feed never names a file that isn't. The desktop's version (the top
+# level) and Android's (the APK entry's) are compared separately, and neither ever goes back: if
+# one would, the feed is left alone, so re-running an old release changes nothing. Creates the feed
 # release (at <target-commit>) if it doesn't exist, and keeps its title and description current.
 #
 # Safe to re-run, and a failure never leaves a half-written feed behind for long:
@@ -34,7 +35,17 @@ NOTES="The update feed of the native desktop client: latest.json and its Ed25519
 
 [ -s "$manifest" ] || die "no manifest at $manifest"
 [ -s "$signature" ] || die "no signature at $signature"
-version="$(jq -er .version "$manifest")" || die "$manifest has no version"
+jq -er .version "$manifest" >/dev/null || die "$manifest has no version"
+# "<desktop version> <Android version>" of a manifest.
+versions() {
+  jq -er '"\(.version) \(([.artifacts[]? | select(.kind == "apk") | .version] | first) // .version)"' "$1"
+}
+both="$(versions "$manifest")" || die "can't read the versions of $manifest"
+read -r desktop android <<<"$both"
+version="desktop $desktop, Android $android"
+
+# older A B: is version A lower than B?
+older() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -79,11 +90,10 @@ if serves_new; then
 fi
 
 if gh release download "$FEED_TAG" --pattern latest.json --dir "$work/current" 2>/dev/null; then
-  current="$(jq -r .version "$work/current/latest.json" 2>/dev/null || echo unknown)"
-  if [ "$current" != unknown ] && [ "$current" != "$version" ]; then
-    newest="$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)"
-    if [ "$newest" = "$current" ]; then
-      echo "::warning::the feed is at $current, newer than $version: left as it is"
+  if live="$(versions "$work/current/latest.json" 2>/dev/null)"; then
+    read -r live_desktop live_android <<<"$live"
+    if older "$desktop" "$live_desktop" || older "$android" "$live_android"; then
+      echo "::warning::the feed is at desktop $live_desktop, Android $live_android, and this is $version: one would go back, so it is left as it is"
       exit 0
     fi
   fi

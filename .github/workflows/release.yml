@@ -14,6 +14,9 @@ name: Release
 #     `feed` job moves the native update feed (native-preview-feed). Nobody, human or updater,
 #     sees a release with half its files, and both jobs are re-runnable on their own.
 #   - A native failure fails the release.
+#   - A release of one app builds only that one. The other's update-feed entries and fixed-name
+#     downloads are carried over from the newest release that shipped an app, checked by
+#     signature, size and SHA-256. Desktop only is titled `Desktop X.Y.Z`.
 #   - `prepare` reads which parts the release ships from the `Parts:` line of its CHANGELOG.md
 #     section (.github/scripts/release-parts.sh; no line: all of them), and fails on a wrong one.
 #     Without the server this workflow runs as usual (docker-publish.yml and helm-publish.yml
@@ -60,6 +63,7 @@ on:
       - '.github/workflows/native-package.yml'
       - 'native/scripts/manifest-signature.sh'
       - 'native/scripts/check-manifest.py'
+      - 'native/scripts/previous-manifest.sh'
       - 'native/scripts/android.sh'
       - 'native/scripts/android-version-code.sh'
       - 'native/packaging/**'
@@ -84,6 +88,9 @@ jobs:
       publish: ${{ steps.meta.outputs.publish }}
       previous: ${{ steps.meta.outputs.previous }}
       apps: ${{ steps.parts.outputs.apps }}
+      desktop: ${{ steps.parts.outputs.desktop }}
+      android: ${{ steps.parts.outputs.android }}
+      previous_tag: ${{ steps.parts.outputs.previous_tag }}
       server_tag: ${{ steps.parts.outputs.server_tag }}
       desktop_tag: ${{ steps.parts.outputs.desktop_tag }}
       android_tag: ${{ steps.parts.outputs.android_tag }}
@@ -194,6 +201,9 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       tag: ${{ needs.prepare.outputs.tag }}
       sign: ${{ needs.prepare.outputs.publish == 'true' }}
+      desktop: ${{ needs.prepare.outputs.desktop == 'true' }}
+      android: ${{ needs.prepare.outputs.android == 'true' }}
+      previous_tag: ${{ needs.prepare.outputs.previous_tag }}
     # Only a publishing run gets the keys; a dry run gets none.
     secrets:
       NATIVE_UPDATE_SIGNING_KEY: ${{ needs.prepare.outputs.publish == 'true' && secrets.NATIVE_UPDATE_SIGNING_KEY || '' }}
@@ -222,6 +232,9 @@ jobs:
       PREVIOUS: ${{ needs.prepare.outputs.previous }}
       PUBLISH: ${{ needs.prepare.outputs.publish }}
       APPS: ${{ needs.prepare.outputs.apps }}
+      DESKTOP: ${{ needs.prepare.outputs.desktop }}
+      ANDROID: ${{ needs.prepare.outputs.android }}
+      PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
       SERVER_TAG: ${{ needs.prepare.outputs.server_tag }}
       DESKTOP_TAG: ${{ needs.prepare.outputs.desktop_tag }}
       ANDROID_TAG: ${{ needs.prepare.outputs.android_tag }}
@@ -236,26 +249,63 @@ jobs:
         with:
           name: native-release-${{ needs.prepare.outputs.version }}
           path: built/native
+      # A release of one app: the other's fixed-name downloads, from the releases latest.json names.
+      # combine-release.py checks their size and SHA-256.
+      - name: Download the carried-over packages
+        if: needs.native.result == 'success' && needs.prepare.outputs.previous_tag != ''
+        run: |
+          set -euo pipefail
+          native/scripts/previous-manifest.sh "$PREVIOUS_TAG" "$GITHUB_REPOSITORY" previous
+          manifest="$(find built/native -name latest.json)"
+          releases="https://github.com/$GITHUB_REPOSITORY/releases/download"
+          urls="$(jq -r '.artifacts[].url' "$manifest")"
+          mkdir -p carried
+          while IFS= read -r url; do
+            # This release's own files, and the zip, which has no fixed name.
+            [[ "$url" != "$releases/$TAG/"* && "$url" != *.zip ]] || continue
+            [[ "$url" == "$releases/"* && "${url#"$releases/"}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+/[A-Za-z0-9._-]+$ ]] \
+              || { echo "::error::$url is not a release asset of this repository"; exit 1; }
+            curl -fsSL --proto '=https' --connect-timeout 10 --max-time 600 --retry 3 \
+              -o "carried/${url##*/}" "$url"
+          done <<<"$urls"
       - name: Combine the assets
         if: needs.native.result == 'success'
         run: |
           set -euo pipefail
-          signature=()
-          [ "$PUBLISH" = true ] && signature=(--require-signature)
+          options=()
+          [ "$PUBLISH" = true ] && options=(--require-signature)
+          if [ -n "$PREVIOUS_TAG" ]; then
+            parts=desktop
+            [ "$DESKTOP" = true ] || parts=android
+            options+=(--parts "$parts" --carried carried)
+          fi
           python3 .github/scripts/combine-release.py --version "$VERSION" \
-            --native built/native "${signature[@]}" --out release/assets
-      - name: Check native-latest.json names only this release's files
+            --native built/native "${options[@]}" --out release/assets
+      # Each entry is a file of this release or, for an app it leaves out, the previous entry.
+      - name: Check native-latest.json names this release's files and carried entries
         if: needs.native.result == 'success'
         run: |
           set -euo pipefail
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-          [ "$(jq -r .notes_url release/assets/native-latest.json)" = "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" ] \
-            || { echo "::error::notes_url is not this release's page"; exit 1; }
-          for url in $(jq -r '.artifacts[].url' release/assets/native-latest.json); do
+          manifest=release/assets/native-latest.json
+          files=()
+          urls="$(jq -r '.artifacts[].url' "$manifest")"
+          while IFS= read -r url; do
             name="${url##*/}"
-            [ "$url" = "$base/$name" ] || { echo "::error::$url is not an asset URL of $TAG"; exit 1; }
+            [ "$url" = "$base/$name" ] || continue
             [ -f "release/assets/$name" ] || { echo "::error::$name is not among the assets"; exit 1; }
-          done
+            files+=("release/assets/$name")
+          done <<<"$urls"
+          expected=0
+          [ "$DESKTOP" != true ] || expected=5
+          [ "$ANDROID" != true ] || expected=$((expected + 1))
+          [ "${#files[@]}" -eq "$expected" ] \
+            || { echo "::error::${#files[@]} entries point at $TAG, not $expected"; exit 1; }
+          previous=()
+          [ -z "$PREVIOUS_TAG" ] || previous=(--previous previous/native-latest.json)
+          python3 native/scripts/check-manifest.py "${previous[@]}" --base-url "$base" \
+            --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+            "$manifest" "${files[@]}"
       - name: Release notes
         run: |
           set -euo pipefail
@@ -268,14 +318,9 @@ jobs:
             echo
             git log --first-parent --no-merges --max-count=300 --format='- %s (%h)' "$range"
           } > release/notes/changes.md
-          # The build leaves its notes section; without a build, write it here (release-notes.sh
-          # ignores it when no app is in the release).
-          if [ -f built/native/notes.md ]; then
-            cp built/native/notes.md release/notes/native.md
-          else
-            native/scripts/release-notes.sh --section "$VERSION" HEAD "$GITHUB_REPOSITORY" \
-              > release/notes/native.md
-          fi
+          # The apps' section (release-notes.sh below ignores it when no app is in the release).
+          native/scripts/release-notes.sh --section "$VERSION" HEAD "$GITHUB_REPOSITORY" \
+            > release/notes/native.md
           .github/scripts/release-notes.sh "$VERSION" "$GITHUB_REPOSITORY" \
             release/notes/changes.md release/notes/native.md > release/notes.md
           cat release/notes.md >> "$GITHUB_STEP_SUMMARY"
@@ -305,6 +350,7 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       PREVIOUS: ${{ needs.prepare.outputs.previous }}
       APPS: ${{ needs.prepare.outputs.apps }}
+      ANDROID: ${{ needs.prepare.outputs.android }}
       SERVER_TAG: ${{ needs.prepare.outputs.server_tag }}
       DESKTOP_TAG: ${{ needs.prepare.outputs.desktop_tag }}
       ANDROID_TAG: ${{ needs.prepare.outputs.android_tag }}
@@ -327,8 +373,10 @@ jobs:
       # download links follow) where it is.
       - name: Title, files and Latest
         run: |
+          # Obtainium is told to look for "Semaphore Chat ...": only a release with a new APK.
           if [ "$APPS" = true ]; then
-            echo "TITLE=Semaphore Chat $VERSION" >> "$GITHUB_ENV"
+            if [ "$ANDROID" = true ]; then title="Semaphore Chat $VERSION"; else title="Desktop $VERSION"; fi
+            echo "TITLE=$title" >> "$GITHUB_ENV"
             echo "LATEST=true" >> "$GITHUB_ENV"
           else
             echo "TITLE=Server $VERSION" >> "$GITHUB_ENV"

@@ -135,11 +135,28 @@ refuses 1.0 "a version that isn't X.Y.Z" "is not X.Y.Z"
 
 echo "== one app only"
 newrepo; change native/android/x; section 0.17.1 "Parts: Android"
-refuses 0.17.1 "Android alone" "can't be released separately yet"
-newrepo; section 0.17.1 "Parts: Server, Desktop"
-refuses 0.17.1 "Desktop without Android" "can't be released separately yet"
+expect 0.17.1 "Android alone" server=false desktop=false android=true apps=true partial=true \
+  server_tag=v0.17.0 desktop_tag=v0.17.0 android_tag=v0.17.1 previous_tag=v0.17.0
+newrepo; change native/crates/semaphore-app/a backend/a; section 0.17.1 "Parts: Server, Desktop"
+expect 0.17.1 "Desktop without Android" desktop_tag=v0.17.1 android_tag=v0.17.0 previous_tag=v0.17.0
+newrepo; change native/android/x; release 0.17.1 "Parts: Android"
+change native/crates/semaphore-app/a; section 0.17.2 "Parts: Desktop"
+expect 0.17.2 "desktop only after Android only carries from the newest app release" \
+  android_tag=v0.17.1 previous_tag=v0.17.1
+git tag v0.17.2
+change native/android/x; section 0.17.3 "Parts: Android"
+expect 0.17.3 "Android only after desktop only" desktop_tag=v0.17.2 previous_tag=v0.17.2
+git tag v0.17.3
+change backend/a; section 0.17.4 "Parts: Server"
+expect 0.17.4 "server only needs no previous manifest" desktop_tag=v0.17.2 android_tag=v0.17.3 previous_tag=
+newrepo; change native/crates/semaphore-core/a; section 0.17.1 "Parts: Android"
+refuses 0.17.1 "Android alone with the shared core changed" "desktop is left out"
+newrepo; change native/android/x; section 0.17.1 "Parts: Desktop"
+refuses 0.17.1 "Desktop alone with the Android app changed" "android is left out"
 newrepo 0.16.1; section 0.16.2 "Parts: Desktop"
 refuses 0.16.2 "Desktop alone after an Android app older than 0.17.0" "older than 0.17.0"
+newrepo 0.16.1; section 0.16.2 "Parts: Android"
+refuses 0.16.2 "Android alone after an Android app older than 0.17.0" "older than 0.17.0"
 
 echo "== left-out parts must not have changed"
 # left_out <Parts line> <path> yes|no: is a release with that line refused after <path> changed?

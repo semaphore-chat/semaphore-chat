@@ -2,8 +2,12 @@ name: Native release build
 
 # Builds, assembles, validates and (optionally) signs one native release, and uploads it as the
 # workflow artifact `native-release-<version>`: the Linux packages, the Windows zip and installer,
-# the signed Android APK, SHA256SUMS, latest.json and (when signed) latest.json.sig, plus the
-# native notes section in notes.md. It never writes to the repository: no release, no tag.
+# the signed Android APK, SHA256SUMS, latest.json and (when signed) latest.json.sig.
+# It never writes to the repository: no release, no tag.
+#
+# With desktop=false or android=false only the other app is built, and latest.json carries this
+# one's entries over from previous_tag's release, whose manifest is verified first
+# (native/scripts/previous-manifest.sh).
 #
 # Callers:
 #   - release.yml, for a `vX.Y.Z` tag (the server and native release), or its dry runs.
@@ -30,6 +34,21 @@ on:
         description: 'Sign with the release keys (a publishing run); false signs with throwaway keys'
         type: boolean
         required: true
+      desktop:
+        description: 'Build the desktop packages'
+        type: boolean
+        required: false
+        default: true
+      android:
+        description: 'Build the Android APK'
+        type: boolean
+        required: false
+        default: true
+      previous_tag:
+        description: 'When an app is left out: the newest earlier tag that shipped an app (vX.Y.Z)'
+        type: string
+        required: false
+        default: ''
     secrets:
       NATIVE_UPDATE_SIGNING_KEY:
         required: false
@@ -62,6 +81,9 @@ jobs:
           REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
           TAG: ${{ inputs.tag }}
+          DESKTOP: ${{ inputs.desktop }}
+          ANDROID: ${{ inputs.android }}
+          PREVIOUS_TAG: ${{ inputs.previous_tag }}
         run: |
           set -euo pipefail
           if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
@@ -69,11 +91,22 @@ jobs:
           fi
           [ "$TAG" = "v$VERSION" ] \
             || { echo "::error::tag '$TAG' does not name version $VERSION"; exit 1; }
+          case "$DESKTOP $ANDROID" in
+            "true true")
+              [ -z "$PREVIOUS_TAG" ] || { echo "::error::previous_tag is for a release of one app"; exit 1; }
+              ;;
+            "true false" | "false true")
+              [[ "$PREVIOUS_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+                || { echo "::error::a release of one app needs previous_tag, vX.Y.Z"; exit 1; }
+              ;;
+            *) echo "::error::nothing to build"; exit 1 ;;
+          esac
           echo "url=https://github.com/$REPO/releases/download/$FEED_TAG/latest.json" >> "$GITHUB_OUTPUT"
 
   packages:
     name: Packages
     needs: feed
+    if: inputs.desktop
     permissions:
       contents: read
     uses: ./.github/workflows/native-package.yml
@@ -90,6 +123,7 @@ jobs:
   android:
     name: Android release APK (arm64)
     needs: feed
+    if: inputs.android
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -127,7 +161,12 @@ jobs:
   # Has the signing key and only a read token. No job that can write ever sees the key.
   assemble:
     name: Assemble, validate and sign
-    needs: [packages, android]
+    needs: [feed, packages, android]
+    # Every wanted build succeeded and every other one was skipped.
+    if: >-
+      !cancelled() && needs.feed.result == 'success' &&
+      needs.packages.result == (inputs.desktop && 'success' || 'skipped') &&
+      needs.android.result == (inputs.android && 'success' || 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -135,6 +174,9 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       TAG: ${{ inputs.tag }}
+      DESKTOP: ${{ inputs.desktop }}
+      ANDROID: ${{ inputs.android }}
+      PREVIOUS_TAG: ${{ inputs.previous_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -145,29 +187,36 @@ jobs:
           pattern: native-*
           path: built
           merge-multiple: true
+      # Needs no secret, so a dry run does it too.
+      - name: The previous release's manifest
+        if: inputs.previous_tag != ''
+        run: native/scripts/previous-manifest.sh "$PREVIOUS_TAG" "$GITHUB_REPOSITORY" previous
       - name: Assemble the release
         run: |
           set -euo pipefail
           ls -l built
           shopt -s nullglob
           files=(built/*.AppImage built/*.deb built/*.rpm built/*.zip built/*.exe built/*.apk)
+          only=()
+          if [ -n "$PREVIOUS_TAG" ]; then
+            parts=desktop
+            [ "$DESKTOP" = true ] || parts=android
+            only=(--parts "$parts" --previous previous/native-latest.json)
+          fi
           python3 native/scripts/assemble-release.py --version "$VERSION" --tag "$TAG" \
-            --repo "$GITHUB_REPOSITORY" --out release "${files[@]}"
+            --repo "$GITHUB_REPOSITORY" --out release "${only[@]}" "${files[@]}"
       - name: Validate latest.json against the files
         run: |
           set -euo pipefail
-          python3 native/scripts/check-manifest.py \
+          shopt -s nullglob
+          previous=()
+          [ -z "$PREVIOUS_TAG" ] || previous=(--previous previous/native-latest.json)
+          python3 native/scripts/check-manifest.py "${previous[@]}" \
             --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
             --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
             release/latest.json \
             release/*.AppImage release/*.deb release/*.rpm release/*.zip release/*.exe release/*.apk
           ( cd release && sha256sum -c SHA256SUMS )
-      - name: Release notes
-        run: |
-          set -euo pipefail
-          # release.yml puts this section into the combined release's body.
-          native/scripts/release-notes.sh --section "$VERSION" "$GITHUB_SHA" "$GITHUB_REPOSITORY" > notes.md
-          cat notes.md >> "$GITHUB_STEP_SUMMARY"
       # An unsigned run proves the signing commands on this runner's OpenSSL with a key made here
       # and thrown away; the signature is deleted, so nothing it signed can be mistaken for a
       # release.
@@ -208,8 +257,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: native-release-${{ inputs.version }}
-          path: |
-            release/*
-            notes.md
+          path: release/*
           if-no-files-found: error
           retention-days: 14

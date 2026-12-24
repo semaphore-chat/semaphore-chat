@@ -245,7 +245,8 @@ next to the packages it built, which `scripts/test-packages.sh` checks:
 - **The top-level `version` and `notes_url` are the desktop's.** An artifact may have its own
   `version` and `notes_url`, under the same rules (a bad one rejects the whole manifest), and the
   release writes both on the `apk` entry. Android compares that version, takes its notes link only from there, and
-  uses the top-level pair only when the entry has no `version`. Desktop ignores them.
+  uses the top-level pair only when the entry has no `version`. Desktop ignores them. After a
+  release of one app (below, "Releasing one app") the two versions differ.
 - `kind` is `appimage`, `deb`, `rpm`, `windows-zip`, `windows-nsis` (the installer, which an
   installer-installed copy downloads and runs; the portable zip is only announced) or `apk` (the
   Android release APK, `arch: arm64`). A kind this build doesn't know, or another
@@ -835,11 +836,40 @@ goes 1001 → 12000). Docker images and the Helm chart come from the same tag th
 `docker-publish.yml` and `helm-publish.yml`, which never touch the GitHub release.
 
 A patch release can leave out the server or the apps, with a `Parts:` line in its `CHANGELOG.md`
-section (CLAUDE.md, "Cutting a release"; `.github/scripts/release-parts.sh`). Desktop and Android
-always ship together for now. Without the server, the native release is made as below and no
+section (CLAUDE.md, "Cutting a release"; `.github/scripts/release-parts.sh`), and can ship only one
+of the apps (below). Without the server, the native release is made as below and no
 images or chart are published. With `Parts: Server`, nothing native is built: the release is
 `Server X.Y.Z` with notes only, it is not "Latest" (so the stable links keep working) and the feed
 doesn't move. A version the apps skipped is never built for them later.
+
+### Releasing one app
+
+An Android-only or desktop-only hotfix is the normal hotfix (CLAUDE.md, "Cutting a release"), with
+`Parts: Android` or `Parts: Desktop` in the version's changelog section. The last Android app
+released must be 0.17.0 or later: an older one reads only the feed's top-level version.
+
+1. Fix it on `main`, then `git fetch origin --tags && git switch -c hotfix/X.Y.Z <newest v* tag>`
+   and cherry-pick the fix. A change to the shared core changes both apps: ship both.
+2. Add the changelog section with its `Parts:` line, commit and push the branch.
+3. Dry run: `gh workflow run release.yml --ref hotfix/X.Y.Z -f version=X.Y.Z`. In the artifact
+   `release-X.Y.Z`: the new files of that app only, the five fixed names, and in
+   `native-latest.json` two different versions (top level: desktop; the `apk` entry: Android).
+4. Tag it on the hotfix branch (step 3 of "Procedure", below), then check the feed, that the
+   released app offers the update and that the other says it is up to date. Copy the changelog
+   section to `main`.
+
+What the workflows do: only that app is built. `previous_tag`, the newest earlier release that
+published an app, gives its `native-latest.json`, which `scripts/previous-manifest.sh` checks
+against the committed public key (no secret, so dry runs do it too). The new manifest copies the
+other app's entries from it unchanged, so it still lists all six packages; a desktop-only one
+keeps the APK entry, and an Android-only one keeps the top-level version and notes link. The other
+app's fixed-name downloads are fetched from the releases those entries name, checked by size and
+SHA-256, and put on the new release, which is "Latest". It is titled `Semaphore Chat X.Y.Z` with a
+new APK, else `Desktop X.Y.Z` (so Obtainium's title filter passes it over). `SHA256SUMS` covers
+every asset. The feed compares both versions and doesn't move if either would go back.
+
+If the update signing key was replaced since the previous release, its manifest doesn't verify:
+ship both apps.
 
 ### How the release is built
 
@@ -853,8 +883,8 @@ doesn't move. A version the apps skipped is never built for them later.
    the `assemble` job, which signs `latest.json` with `NATIVE_UPDATE_SIGNING_KEY` (read-only
    token; the key in a mode-600 file, removed in an `always()` step) and verifies it with
    `packaging/update-signing-key.pub.pem`. **A native failure fails the release.**
-3. `assemble` (read-only) runs `.github/scripts/combine-release.py`: exactly native's six
-   packages, its manifest renamed `native-latest.json` (+ `.sig`), five copies of packages under
+3. `assemble` (read-only) runs `.github/scripts/combine-release.py`: exactly native's packages
+   (all six; see "Releasing one app"), its manifest renamed `native-latest.json` (+ `.sig`), five copies of packages under
    stable names (below), and one `SHA256SUMS` over every asset. It refuses a missing, extra or
    wrongly versioned file, two files of one name, and any `latest*.yml`: the old Electron app
    (last built for 0.16.1) reads those from the Latest release. The body is
@@ -893,7 +923,8 @@ versioned release. The tag keeps its name: every installed copy has that URL com
 **Why not `releases/latest/download/latest.json`.** "Latest" can be any release,
 including one without native files (every installed copy would show an update error), it loses the never-backwards rule, and the manifest and its signature are
 fetched separately, so "Latest" could move between the two. The feed release has none of these.
-The feed never moves backwards: re-running an older release leaves a newer feed alone.
+The feed never moves backwards, for either app: it compares the top-level (desktop) version and the
+APK entry's separately, so re-running an older release leaves a newer feed alone.
 `update-feed.sh` never leaves a half-written feed: it uploads the pair under temporary names
 (`latest.json.new`, `latest.json.sig.new`), so a failed upload leaves the live pair untouched,
 then swaps them in, the signature first (delete the live file, rename the new one), then
