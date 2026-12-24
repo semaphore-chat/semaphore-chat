@@ -4,7 +4,7 @@
  * theme-color, the banner row, the notification sink, the shown-shell store and the socket.
  *
  * Real: LoungeRoot, the frame, the kit (KitProvider, AppFrame, ThreeIslands, the behaviour host),
- * NotificationProvider (renderWithProviders), ConnectionStatusBanner, IncomingCallProvider,
+ * NotificationProvider (renderWithProviders), IncomingCallProvider,
  * VoiceProvider. Fake: the user's appearance, the current user, the pieces (mount counters), the socket.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -16,19 +16,16 @@ import { createMockSocket } from '../test-utils/mockSocket';
 import { VoiceProvider } from '../../contexts/VoiceProvider';
 import { RoomContext } from '../../contexts/RoomContextDef';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
-import { BottomChromeProvider } from '../../contexts/BottomChromeContext';
 import { useNotification } from '../../contexts/NotificationContext';
 import { VoiceActionType, useVoiceDispatch } from '../../contexts/VoiceContext';
 import { SecureStorageWarning } from '../../components/Electron/SecureStorageWarning';
 import { createFakeElectronAPI, emitOnSubscribe } from '../test-utils/fakeElectronAPI';
 import { connectAppUpdates } from '../../data/appUpdate';
 import { forgetAllAnnouncements } from '../../shell/bannerMemory';
-import { ConnectionStatusBanner } from '../../components/ConnectionStatusBanner';
 import { useThemeColorMeta } from '../../hooks/useThemeColorMeta';
 import { derivePalette } from '../../theme/derive/derivePalette';
 import { chooseShell } from '../../shell/chooseShell';
 import { LOUNGE_ROUTES, type LoungeRoute } from '../../shell/loungeRoutes';
-import { readShownShellKind } from '../../shell/shownShellKind';
 import { useScreenChrome, type LoungeScreenProps, type StageScreen, type ThreeIslandsScreen } from '../../shell/lounge/screen';
 import { forgetRouteMemory, rememberActivatedRow } from '../../shell/routeMemory';
 import LoungeRoot from '../../shell/lounge/LoungeRoot';
@@ -209,20 +206,17 @@ function renderFrame(
 ) {
   const wrap = (node: ReactNode) => (options.strict ? <StrictMode>{node}</StrictMode> : <>{node}</>);
   const tree = (themeColor: string) => wrap(
-    <BottomChromeProvider>
-      <VoiceProvider>
-        <RoomContext.Provider value={{ room: null, setRoom: () => undefined, getRoom: () => null }}>
-          <IncomingCallProvider>
-            <Handles />
-            <ClassicThemeColor color={themeColor} />
-            {/* AuthGate's old-look chip, above AppShell in the app. */}
-            <ConnectionStatusBanner />
-            {options.extra}
-            <Switch routes={options.routes ?? ROUTES} />
-          </IncomingCallProvider>
-        </RoomContext.Provider>
-      </VoiceProvider>
-    </BottomChromeProvider>,
+    <VoiceProvider>
+      <RoomContext.Provider value={{ room: null, setRoom: () => undefined, getRoom: () => null }}>
+        <IncomingCallProvider>
+          <Handles />
+          <ClassicThemeColor color={themeColor} />
+          {/* AuthGate's old-look chip, above AppShell in the app. */}
+          {options.extra}
+          <Switch routes={options.routes ?? ROUTES} />
+        </IncomingCallProvider>
+      </RoomContext.Provider>
+    </VoiceProvider>,
   );
   const socket = options.socket ?? createMockSocket();
   const view = renderWithProviders(tree(options.themeColor ?? '#101010'), {
@@ -303,13 +297,9 @@ afterEach(() => {
 });
 
 describe('descriptors', () => {
-  it('a bare descriptor (the marker) renders its body in the frame, and the shell says it is shown', async () => {
-    expect(readShownShellKind()).toBe('classic');
-    const { unmount } = renderFrame('/__lounge');
+  it('a bare descriptor (the marker) renders its body in the frame', async () => {
+    renderFrame('/__lounge');
     expect(await screen.findByRole('heading', { name: 'New design preview' })).toBeInTheDocument();
-    expect(readShownShellKind()).toBe('lounge');
-    unmount();
-    expect(readShownShellKind()).toBe('classic');
   });
 
   it('a three-islands descriptor renders the template: the left nav, the centre main with its title, the members aside', async () => {
@@ -530,14 +520,8 @@ describe('the global chrome while the new shell is shown', () => {
     }
   });
 
-  it('offline at an old-shell route: the old chip, as before', () => {
-    renderFrame('/debug/notifications', { connected: false });
-    expect(screen.getByText('Reconnecting...')).toBeInTheDocument();
-    expect(screen.queryByText("You're offline. Reconnecting…")).toBeNull();
-  });
-
-  it('showNotification lands in the kit toast region and nowhere else, then in the old snackbar again', async () => {
-    const { container } = renderFrame('/__lounge');
+  it('showNotification lands in the kit toast region; one asked for on a page without the shell waits for it', async () => {
+    renderFrame('/__lounge');
     await screen.findByRole('heading', { name: 'New design preview' });
 
     act(() => handles.show!('Profile saved', 'success'));
@@ -545,63 +529,30 @@ describe('the global chrome while the new shell is shown', () => {
     expect(toast.closest('[data-kit-toast-region]')).not.toBeNull();
     // Once on screen (the toast host also reads it out through the live region, which is not a view).
     expect(screen.getAllByText('Profile saved').filter((el) => el.closest('[data-kit-live-slot]') === null)).toHaveLength(1);
-    expect(document.querySelector('[class*="MuiSnackbar"]')).toBeNull();
 
     await go('/debug/notifications');
-    act(() => handles.show!('Back in the old design', 'info'));
-    const old = await screen.findByText('Back in the old design');
-    expect(old.closest('[class*="MuiSnackbar"]')).not.toBeNull();
-    expect(container.querySelector('[data-kit-toast-region]')).toBeNull();
+    act(() => handles.show!('Asked for without a shell', 'info'));
+    expect(screen.queryByText('Asked for without a shell')).toBeNull();
+    await go('/__lounge');
+    const held = await screen.findByText('Asked for without a shell', { selector: '[data-kit-toast-region] *' });
+    expect(held).toBeInTheDocument();
   });
 
-  it('adds no listener to the socket: the counts per event are the same as with the old shell', async () => {
+  it('adds no listener to the socket: the counts per event are the same as on a page without the shell', async () => {
     const socket = createMockSocket();
     const counts = () =>
       Object.fromEntries(
         [...new Set(socket.on.mock.calls.map(([event]) => event))].map((event) => [event, socket.getHandlers(event).length]),
       );
     renderFrame('/debug/notifications', { socket });
-    const classic = counts();
+    const bare = counts();
 
     await go('/fx/community/c-1');
     await screen.findByRole('heading', { name: 'Home of c-1' });
-    expect(counts()).toEqual(classic);
+    expect(counts()).toEqual(bare);
     await go('/__lounge');
     await screen.findByRole('heading', { name: 'New design preview' });
-    expect(counts()).toEqual(classic);
-  });
-});
-
-describe('the shown shell', () => {
-  it('is published after the commit that shows the new shell, and is classic again when it goes', async () => {
-    const seen: string[] = [];
-    function Watch() {
-      const { pathname } = useLocation();
-      useEffect(() => {
-        seen.push(`${pathname}:${readShownShellKind()}`);
-      });
-      return null;
-    }
-    renderWithProviders(
-      <RoomContext.Provider value={{ room: null, setRoom: () => undefined, getRoom: () => null }}>
-        <VoiceProvider>
-          <IncomingCallProvider>
-            <Handles />
-            <Switch routes={ROUTES} />
-            <Watch />
-          </IncomingCallProvider>
-        </VoiceProvider>
-      </RoomContext.Provider>,
-      { routerProps: { initialEntries: ['/debug/notifications'] } },
-    );
-    expect(readShownShellKind()).toBe('classic');
-    await go('/__lounge');
-    await screen.findByRole('heading', { name: 'New design preview' });
-    expect(readShownShellKind()).toBe('lounge');
-    await go('/debug/notifications');
-    expect(readShownShellKind()).toBe('classic');
-    expect(seen).toContain('/__lounge:lounge');
-    expect(seen[seen.length - 1]).toBe('/debug/notifications:classic');
+    expect(counts()).toEqual(bare);
   });
 });
 
@@ -690,7 +641,6 @@ describe('the banner row does not re-render the screen (I6)', () => {
     const before = centreRenders.count;
     const leftBefore = pieces.leftProps.length;
 
-    act(() => handles.voice!({ type: VoiceActionType.SetShowVideoTiles, payload: true }));
     act(() => handles.voice!({ type: VoiceActionType.SetDeafened, payload: true }));
     for (const percent of [10, 20, 30]) {
       act(() => progress({ percent, bytesPerSecond: 1, transferred: percent, total: 100 }));
@@ -702,15 +652,12 @@ describe('the banner row does not re-render the screen (I6)', () => {
 });
 
 describe('under StrictMode', () => {
-  it('the shell is shown once mounted and classic after, and a notice still becomes one toast', async () => {
-    const { unmount } = renderFrame('/__lounge', { strict: true });
+  it('a notice still becomes one toast', async () => {
+    renderFrame('/__lounge', { strict: true });
     await screen.findByRole('heading', { name: 'New design preview' });
-    expect(readShownShellKind()).toBe('lounge');
     act(() => handles.show!('Saved', 'success'));
     await screen.findByText('Saved', { selector: '[data-kit-toast-region] *' });
     expect(screen.getAllByText('Saved').filter((el) => el.closest('[data-kit-live-slot]') === null)).toHaveLength(1);
-    unmount();
-    expect(readShownShellKind()).toBe('classic');
   });
 });
 

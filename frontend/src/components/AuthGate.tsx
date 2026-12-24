@@ -22,10 +22,8 @@ import { SecureStorageWarning } from "./Electron/SecureStorageWarning";
 import { takeStashedDeepLinkRoute } from "../utils/deepLinkStash";
 import { mapDeepLinkRouteToPath } from "../utils/deepLinkRoute";
 import { VoiceProvider } from "../contexts/VoiceProvider";
-import { ConnectionStatusBanner } from "./ConnectionStatusBanner";
 import { RoomProvider } from "../contexts/RoomContext";
 import { SpeakingProvider } from "../contexts/SpeakingContext";
-import { UserProfileProvider } from "../contexts/UserProfileProvider";
 import { logger } from "../utils/logger";
 import { removeUnobservedQueries } from "../utils/clearSessionCaches";
 import { endLocalSession } from "../utils/endLocalSession";
@@ -308,12 +306,9 @@ export function AuthGate() {
         <NotificationProvider>
           <SecureStorageWarning />
           <VoiceProvider>
-            <ConnectionStatusBanner />
             <RoomProvider>
               <SpeakingProvider>
-                <UserProfileProvider>
-                  <Outlet />
-                </UserProfileProvider>
+                <Outlet />
               </SpeakingProvider>
             </RoomProvider>
           </VoiceProvider>

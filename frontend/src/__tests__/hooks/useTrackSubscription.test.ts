@@ -92,8 +92,6 @@ vi.mock('../../contexts/VoiceContext', () => ({
     StopWatchingCamera2: 'STOP_WATCHING_CAMERA',
     WatchScreenShare: 'WATCH_SCREEN_SHARE',
     StopWatchingScreenShare2: 'STOP_WATCHING_SCREEN_SHARE',
-    SetShowVideoTiles: 'SET_SHOW_VIDEO_TILES',
-    SetPipCollapsed: 'SET_PIP_COLLAPSED',
   },
 }));
 

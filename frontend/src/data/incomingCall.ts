@@ -1,6 +1,6 @@
 /**
- * The ringing direct-message call, with what answering and declining it do. Headless: the old
- * shell's IncomingCallBanner and the new shell's banner both render from it.
+ * The ringing direct-message call, with what answering and declining it do. Headless: the shell's
+ * banner and a DM conversation's prompt render from it.
  */
 import { useIncomingCall } from '../contexts/IncomingCallContext';
 import { useVoiceConnection, type DmVoiceJoinOutcome } from '../hooks/useVoiceConnection';
@@ -12,8 +12,6 @@ export interface IncomingCallPrompt {
   /** The DM group the call rings for. */
   dmGroupId: string;
   callerName: string;
-  /** The caller's avatar file id (an authenticated file), or null. */
-  callerAvatarFileId: string | null;
   groupName: string;
   /**
    * Joins the call, then stops the ringing when the join landed. A failed join is logged
@@ -34,7 +32,6 @@ export function useIncomingCallPrompt(): IncomingCallPrompt | null {
   return {
     dmGroupId: incomingCall.dmGroupId,
     callerName: incomingCall.callerName,
-    callerAvatarFileId: incomingCall.callerAvatar,
     groupName: incomingCall.dmGroupName,
     accept: async () => {
       try {

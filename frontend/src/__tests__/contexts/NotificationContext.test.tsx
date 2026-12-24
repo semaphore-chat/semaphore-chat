@@ -1,110 +1,62 @@
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { ThemeProvider } from '@mui/material/styles';
-import { generateTheme } from '../../theme/themeConfig';
+import { act, render, renderHook } from '@testing-library/react';
 import {
   NotificationProvider,
   useNotification,
 } from '../../contexts/NotificationContext';
-import { showNotice } from '../../contexts/noticeChannel';
+import { dismissNotice, readNotice, showNotice } from '../../contexts/noticeChannel';
 
-const theme = generateTheme('dark', 'blue', 'balanced');
-
-function TestConsumer() {
-  const { showNotification } = useNotification();
-  return (
-    <div>
-      <button onClick={() => showNotification('Test message')}>
-        Show Info
-      </button>
-      <button onClick={() => showNotification('Error occurred', 'error')}>
-        Show Error
-      </button>
-    </div>
-  );
-}
-
-function renderWithTheme(ui: React.ReactElement) {
-  const user = userEvent.setup();
-  const result = render(
-    <ThemeProvider theme={theme}>{ui}</ThemeProvider>,
-  );
-  return { user, ...result };
-}
+const renderNotification = () => renderHook(() => useNotification(), { wrapper: NotificationProvider });
 
 describe('NotificationContext', () => {
-  it('showNotification renders Snackbar with message text', async () => {
-    const { user } = renderWithTheme(
-      <NotificationProvider>
-        <TestConsumer />
-      </NotificationProvider>,
-    );
+  it('showNotification publishes the notice, info by default', () => {
+    const { result } = renderNotification();
 
-    await user.click(screen.getByText('Show Info'));
+    act(() => result.current.showNotification('Test message'));
+    expect(readNotice()).toMatchObject({ message: 'Test message', severity: 'info' });
 
-    expect(screen.getByText('Test message')).toBeInTheDocument();
+    act(() => result.current.showNotification('Error occurred', 'error'));
+    expect(readNotice()).toMatchObject({ message: 'Error occurred', severity: 'error' });
   });
 
-  it('severity prop controls Alert type', async () => {
-    const { user } = renderWithTheme(
-      <NotificationProvider>
-        <TestConsumer />
-      </NotificationProvider>,
-    );
-
-    await user.click(screen.getByText('Show Error'));
-
-    const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('Error occurred');
-  });
-
-  it('shows a notice requested from outside React', async () => {
-    renderWithTheme(
+  it('publishes a notice requested from outside React', () => {
+    render(
       <NotificationProvider>
         <span />
       </NotificationProvider>,
     );
     act(() => showNotice('Microphone unavailable', 'error'));
 
-    expect(await screen.findByText('Microphone unavailable')).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('Microphone unavailable');
+    expect(readNotice()).toMatchObject({ message: 'Microphone unavailable', severity: 'error' });
+  });
+
+  it('a dismissal puts the notice away, but not a newer one', () => {
+    const { result } = renderNotification();
+    act(() => result.current.showNotification('First'));
+    const first = readNotice()!.key;
+    act(() => result.current.showNotification('Second'));
+
+    act(() => dismissNotice(first));
+    expect(readNotice()?.message).toBe('Second');
+
+    act(() => dismissNotice(readNotice()!.key));
+    expect(readNotice()).toBeNull();
+  });
+
+  it('has no notice once the provider is gone', () => {
+    const { result, unmount } = renderNotification();
+    act(() => result.current.showNotification('Test message'));
+    unmount();
+    expect(readNotice()).toBeNull();
   });
 
   it('throws when useNotification is used outside provider', () => {
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    expect(() =>
-      render(
-        <ThemeProvider theme={theme}>
-          <TestConsumer />
-        </ThemeProvider>,
-      ),
-    ).toThrow('useNotification must be used within a NotificationProvider');
-
-    consoleSpy.mockRestore();
-  });
-
-  it('close button hides notification', async () => {
-    const user = userEvent.setup();
-    render(
-      <ThemeProvider theme={theme}>
-        <NotificationProvider>
-          <TestConsumer />
-        </NotificationProvider>
-      </ThemeProvider>,
+    expect(() => renderHook(() => useNotification())).toThrow(
+      'useNotification must be used within a NotificationProvider',
     );
 
-    await user.click(screen.getByText('Show Info'));
-    expect(screen.getByText('Test message')).toBeInTheDocument();
-
-    // MUI Alert renders a close button with title="Close"
-    const closeButton = screen.getByTitle('Close');
-    await user.click(closeButton);
-
-    await waitFor(() => {
-      expect(screen.queryByText('Test message')).not.toBeInTheDocument();
-    });
+    consoleSpy.mockRestore();
   });
 });

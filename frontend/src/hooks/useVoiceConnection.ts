@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useVoice, useVoiceDispatch, VoiceSessionType, VoiceActionType, type VoiceEndReason } from "../contexts/VoiceContext";
+import { useVoice, useVoiceDispatch, VoiceSessionType, type VoiceEndReason } from "../contexts/VoiceContext";
 import { useRoom } from "./useRoom";
 import { useQuery } from "@tanstack/react-query";
 import { livekitControllerGetConnectionInfoOptions } from "../api-client/@tanstack/react-query.gen";
@@ -245,28 +245,6 @@ export const useVoiceConnection = () => {
     await toggleDeafenUnified(getDeps());
   }, [getDeps]);
 
-  const handleSetShowVideoTiles = useCallback(
-    (show: boolean) => {
-      dispatch({ type: VoiceActionType.SetShowVideoTiles, payload: show });
-    },
-    [dispatch]
-  );
-
-  const handleSetPipCollapsed = useCallback(
-    (collapsed: boolean) => {
-      dispatch({ type: VoiceActionType.SetPipCollapsed, payload: collapsed });
-    },
-    [dispatch]
-  );
-
-  // Reveal the video panel expanded — used by every "show video tiles"
-  // call site so a screen-share auto-show (or any other reveal) can't leave
-  // the user looking at a pill instead of the panel they expected to see.
-  const handleRevealVideoTiles = useCallback(() => {
-    dispatch({ type: VoiceActionType.SetShowVideoTiles, payload: true });
-    dispatch({ type: VoiceActionType.SetPipCollapsed, payload: false });
-  }, [dispatch]);
-
   const handleSwitchAudioInputDevice = useCallback(
     async (deviceId: string) => {
       await switchAudioInputDevice(deviceId, getDeps());
@@ -317,9 +295,6 @@ export const useVoiceConnection = () => {
       toggleScreenShare: handleToggleScreenShare,
       toggleMute: handleToggleMute,
       toggleDeafen: handleToggleDeafen,
-      setShowVideoTiles: handleSetShowVideoTiles,
-      setPipCollapsed: handleSetPipCollapsed,
-      revealVideoTiles: handleRevealVideoTiles,
       switchAudioInputDevice: handleSwitchAudioInputDevice,
       switchAudioOutputDevice: handleSwitchAudioOutputDevice,
       switchVideoInputDevice: handleSwitchVideoInputDevice,

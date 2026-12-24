@@ -378,9 +378,6 @@ export function channelVoiceState(
 ): Partial<VoiceState> {
   return {
     isConnected: true,
-    // Pin the float card's collapsed state (otherwise lazily restored from
-    // localStorage, i.e. whatever the last story/drag left behind).
-    pipCollapsed: false,
     contextType: VoiceSessionType.Channel,
     currentChannelId: channel.id,
     channelName: channel.name,
@@ -395,7 +392,6 @@ export function channelVoiceState(
 export function dmVoiceState(dmGroupId: string, dmGroupName: string, extra: Partial<VoiceState> = {}): Partial<VoiceState> {
   return {
     isConnected: true,
-    pipCollapsed: false,
     contextType: VoiceSessionType.Dm,
     currentDmGroupId: dmGroupId,
     dmGroupName,

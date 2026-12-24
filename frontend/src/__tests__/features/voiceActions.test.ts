@@ -239,8 +239,6 @@ function createMockDeps(overrides: Partial<{
       dmGroupName: null,
       isDeafened: overrides.isDeafened ?? false,
       isServerMuted: overrides.isServerMuted ?? false,
-      showVideoTiles: false,
-      pipCollapsed: false,
       screenShareAudioFailed: false,
       selectedAudioInputId: 'selectedAudioInputId' in overrides ? (overrides.selectedAudioInputId ?? null) : null,
       selectedAudioOutputId: null,

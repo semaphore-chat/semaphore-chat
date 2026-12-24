@@ -40,7 +40,7 @@ function preloadVoiceRoom(): void {
 export function ShellCall(): JSX.Element | null {
   const range = useWidthRange();
   const touch = useTouchFirst(range);
-  const model = useCallBarModel(touch, { shell: 'lounge' });
+  const model = useCallBarModel(touch);
   const notice = useVoiceNotice();
   const video = useCallVideo();
   const inCall = model !== null;

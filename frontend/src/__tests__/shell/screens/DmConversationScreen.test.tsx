@@ -545,7 +545,7 @@ describe('DmConversation', () => {
     const decline = vi.fn();
     setCall({
       mode: 'ringing',
-      prompt: { dmGroupId: 'dm-a', callerName: 'Aiko', callerAvatarFileId: null, groupName: 'Aiko', accept, decline },
+      prompt: { dmGroupId: 'dm-a', callerName: 'Aiko', groupName: 'Aiko', accept, decline },
     });
     const { user } = setup();
     expect(screen.getByText('Aiko is calling…')).toBeInTheDocument();
@@ -562,7 +562,7 @@ describe('DmConversation', () => {
     const accept = vi.fn().mockResolvedValue('busy');
     setCall({
       mode: 'ringing',
-      prompt: { dmGroupId: 'dm-a', callerName: 'Aiko', callerAvatarFileId: null, groupName: 'Aiko', accept, decline: vi.fn() },
+      prompt: { dmGroupId: 'dm-a', callerName: 'Aiko', groupName: 'Aiko', accept, decline: vi.fn() },
     });
     const { user } = setup();
     const joins = screen.getAllByRole('button', { name: 'Join call' });

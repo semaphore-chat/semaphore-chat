@@ -59,8 +59,6 @@ function createVoiceState(overrides: Partial<VoiceState> = {}): VoiceState {
     currentDmGroupId: null,
     dmGroupName: null,
     isDeafened: false,
-    showVideoTiles: false,
-    pipCollapsed: false,
     screenShareAudioFailed: false,
     selectedAudioInputId: null,
     selectedAudioOutputId: null,

@@ -8,12 +8,10 @@
  * `.tsx` files.
  *
  * What's here and why:
- *  - `edgeScreen()` — `defineScreen()` plus the app-level chrome the real
- *    app mounts around every authenticated screen but `StoryRoutes` doesn't
- *    (`OfflineBanner`, `UpdateToast`, `PWAInstallPrompt` from `App.tsx`;
- *    `ConnectionStatusBanner` from `AuthGate.tsx`), a socket-connected
- *    toggle, an optional "connected to voice" state (same fake-Room setup as
- *    `fixtures/fakeRoom.ts`), and an optional per-story theme.
+ *  - `edgeScreen()` — `defineScreen()` plus a socket-connected toggle, an
+ *    optional "connected to voice" state (same fake-Room setup as
+ *    `fixtures/fakeRoom.ts`), the browser-level states below, and an optional
+ *    per-story theme.
  *  - Per-story theme: Ladle's global `Provider` (`.ladle/components.tsx`)
  *    forces the app theme's *mode* to Ladle's own light/dark toggle, so a
  *    story can't choose its own mode through it. `edgeScreen({ theme })`
@@ -23,11 +21,11 @@
  *    `shell/AppShell.tsx`) then applies them exactly as it does on a real login
  *    ("server wins"). Nothing about the theme is hard-coded in the story.
  *  - Effects that drive browser-level state: being offline
- *    (`navigator.onLine`, which `OfflineBanner` reads on mount),
+ *    (`navigator.onLine`, which the banner row reads on mount),
  *    a waiting service-worker update (`swUpdate.setUpdateAvailable`, what
  *    `main.tsx`'s `registerSW({ onNeedRefresh })` calls), and a captured
  *    `beforeinstallprompt` on an Android user agent (the only case
- *    `PWAInstallPrompt` shows — it's suppressed on desktop browsers).
+ *    the install offer shows — it's suppressed on desktop browsers).
  */
 import React, { useEffect, useState } from 'react';
 import { createElement as h, Fragment, type ReactNode } from 'react';
@@ -38,8 +36,6 @@ import { ACCENT_PRIMARY } from '@semaphore-chat/shared';
 import type { AppearanceSettingsResponseDto } from '../../../api-client/types.gen';
 import { ThemeProvider } from '../../../contexts/ThemeContext';
 import { VoiceSessionType, type VoiceState } from '../../../contexts/VoiceContext';
-import { ConnectionStatusBanner } from '../../../components/ConnectionStatusBanner';
-import { AppChrome } from '../../../components/PWA/AppChrome';
 import { setUpdateAvailable, setUpdateHeld } from '../../../utils/swUpdate';
 import { SandboxShell } from '../SandboxShell';
 import { StoryRoutes } from '../StoryRoutes';
@@ -86,9 +82,9 @@ function appearanceHandler(scenario: Scenario, theme: StoryTheme): HttpHandler {
 // ── Effect components (render nothing) ───────────────────────────────────
 
 /**
- * Report the browser as offline from the first render. `OfflineBanner`
- * reads `navigator.onLine` for its initial state, so it opens straight away
- * (this component renders before it — see `edgeScreen`).
+ * Report the browser as offline from the first render: the banner row reads
+ * `navigator.onLine` for its initial state, so it shows straight away
+ * (render this component before it).
  *
  * Deliberately NOT dispatching the window `offline` event: TanStack Query's
  * `onlineManager` listens to it and would pause the screen's own fixture
@@ -135,9 +131,9 @@ const ANDROID_PLATFORM = 'Linux armv7l';
 /**
  * Pretend to be Chrome on Android and fire a (fake, never-actually-prompting)
  * `beforeinstallprompt` — `utils/installPrompt.ts` captures it exactly as it
- * would a real one. `PWAInstallPrompt` is deliberately hidden on desktop
+ * would a real one. The install offer is deliberately hidden on desktop
  * browsers (`isDesktopBrowser()` is UA-based), so the UA spoof is what makes
- * it eligible; without it no viewport would ever show the snackbar.
+ * it eligible; without it no viewport would ever show the banner.
  */
 export const FireInstallPrompt: React.FC = () => {
   useEffect(() => {
@@ -161,7 +157,7 @@ export interface EdgeScreenOptions {
   extraHandlers?: HttpHandler[];
   /** Extra overlay nodes (e.g. `ClickOnMount`s). */
   overlay?: ReactNode;
-  /** Fake `SocketContext.isConnected` — `false` shows `ConnectionStatusBanner`. */
+  /** Fake `SocketContext.isConnected` — `false` shows the connection banner. */
   isSocketConnected?: boolean;
   /** Connect "me" to the first community's first voice channel (voice bar showing). */
   voice?: boolean;
@@ -208,13 +204,8 @@ export function edgeScreen(scenario: Scenario, path: string, options: EdgeScreen
       overlay: h(
         Fragment,
         null,
-        // App.tsx / AuthGate.tsx chrome, always mounted like in the real app.
-        // (StartOffline must render before OfflineBanner reads navigator.onLine.)
+        // (StartOffline must render before the shell reads navigator.onLine.)
         options.offline ? h(StartOffline) : null,
-        h(ConnectionStatusBanner),
-        // PWAInstallPrompt + UpdateToast + OfflineBanner, each behind its own
-        // silent ErrorBoundary, exactly as App.tsx mounts them.
-        h(AppChrome),
         options.updateAvailable ? h(SignalUpdateAvailable, { held: options.updateHeld }) : null,
         options.installPrompt ? h(FireInstallPrompt) : null,
         options.overlay ?? null,

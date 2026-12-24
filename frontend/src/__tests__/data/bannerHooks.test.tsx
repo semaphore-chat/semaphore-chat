@@ -82,7 +82,6 @@ describe('useIncomingCallPrompt', () => {
       dmGroupId: 'dm-1',
       callerName: 'pri',
       groupName: 'Hangout',
-      callerAvatarFileId: 'f-1',
     });
     let outcome: string | undefined;
     await act(async () => {
@@ -120,6 +119,14 @@ describe('useIncomingCallPrompt', () => {
     expect(call.dismissCall).toHaveBeenCalledTimes(1);
     expect(call.playSound).toHaveBeenCalledWith('callEnded');
     expect(call.decline).toHaveBeenCalledWith({ path: { dmGroupId: 'dm-1' }, throwOnError: true });
+  });
+
+  it('decline stops ringing even when the server refuses it', async () => {
+    call.incoming = { dmGroupId: 'dm-1', dmGroupName: 'Hangout', callerName: 'pri', callerAvatar: null, startedAt: 1 };
+    call.decline.mockRejectedValueOnce(new Error('refused'));
+    const { result } = renderHook(() => useIncomingCallPrompt());
+    await act(async () => result.current!.decline());
+    expect(call.dismissCall).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -25,8 +25,6 @@ const initialState: VoiceState = {
   currentDmGroupId: null,
   dmGroupName: null,
   isDeafened: false,
-  showVideoTiles: false,
-  pipCollapsed: false,
   screenShareAudioFailed: false,
   selectedAudioInputId: null,
   selectedAudioOutputId: null,
@@ -118,8 +116,6 @@ function voiceReducer(state: VoiceState, action: VoiceAction): VoiceState {
       // showVideoTiles and pipCollapsed survive a hang-up.
       return {
         ...initialState,
-        showVideoTiles: state.showVideoTiles,
-        pipCollapsed: state.pipCollapsed,
         lastEnded: action.payload
           ? {
               reason: action.payload.reason,
@@ -148,10 +144,6 @@ function voiceReducer(state: VoiceState, action: VoiceAction): VoiceState {
       };
     case VoiceActionType.SetDeafened:
       return { ...state, isDeafened: action.payload };
-    case VoiceActionType.SetShowVideoTiles:
-      return { ...state, showVideoTiles: action.payload };
-    case VoiceActionType.SetPipCollapsed:
-      return { ...state, pipCollapsed: action.payload };
     case VoiceActionType.SetScreenShareAudioFailed:
       return { ...state, screenShareAudioFailed: action.payload };
     case VoiceActionType.SetSelectedAudioInputId:

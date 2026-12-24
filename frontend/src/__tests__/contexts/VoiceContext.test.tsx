@@ -10,14 +10,12 @@ import { VoiceProvider } from '../../contexts/VoiceProvider';
 import { VideoLayoutMode } from '../../types/videoLayout';
 
 function TestConsumer() {
-  const { stageMounted, showVideoTiles, pipCollapsed, isConnected, layoutMode, pinnedTileId, spotlightTileId } = useVoice();
+  const { stageMounted, isConnected, layoutMode, pinnedTileId, spotlightTileId } = useVoice();
   const { dispatch } = useVoiceDispatch();
 
   return (
     <div>
       <span data-testid="stage-mounted">{String(stageMounted)}</span>
-      <span data-testid="show-video-tiles">{String(showVideoTiles)}</span>
-      <span data-testid="pip-collapsed">{String(pipCollapsed)}</span>
       <span data-testid="is-connected">{String(isConnected)}</span>
       <span data-testid="layout-mode">{layoutMode}</span>
       <span data-testid="pinned-tile-id">{String(pinnedTileId)}</span>
@@ -31,15 +29,6 @@ function TestConsumer() {
         onClick={() => dispatch({ type: VoiceActionType.SetStageMounted, payload: false })}
       >
         Unmount Stage
-      </button>
-      <button onClick={() => dispatch({ type: VoiceActionType.SetShowVideoTiles, payload: true })}>
-        Show Video Tiles
-      </button>
-      <button onClick={() => dispatch({ type: VoiceActionType.SetPipCollapsed, payload: true })}>
-        Collapse Pip
-      </button>
-      <button onClick={() => dispatch({ type: VoiceActionType.SetPipCollapsed, payload: false })}>
-        Expand Pip
       </button>
       <button onClick={() => dispatch({ type: VoiceActionType.SetDisconnected })}>
         Disconnect
@@ -126,69 +115,6 @@ describe('VoiceContext reducer', () => {
     await user.click(screen.getByText('Disconnect'));
 
     expect(screen.getByTestId('stage-mounted')).toHaveTextContent('false');
-  });
-
-  it('SetDisconnected resets stageMounted to false while preserving showVideoTiles', async () => {
-    const user = userEvent.setup();
-    render(
-      <VoiceProvider>
-        <TestConsumer />
-      </VoiceProvider>,
-    );
-
-    await user.click(screen.getByText('Mount Stage'));
-    await user.click(screen.getByText('Show Video Tiles'));
-    expect(screen.getByTestId('show-video-tiles')).toHaveTextContent('true');
-
-    await user.click(screen.getByText('Disconnect'));
-
-    expect(screen.getByTestId('stage-mounted')).toHaveTextContent('false');
-    expect(screen.getByTestId('show-video-tiles')).toHaveTextContent('true');
-    expect(screen.getByTestId('is-connected')).toHaveTextContent('false');
-  });
-
-  it('pipCollapsed defaults to false', () => {
-    render(
-      <VoiceProvider>
-        <TestConsumer />
-      </VoiceProvider>,
-    );
-
-    expect(screen.getByTestId('pip-collapsed')).toHaveTextContent('false');
-  });
-
-  it('SetPipCollapsed(true) sets pipCollapsed to true, SetPipCollapsed(false) sets it back', async () => {
-    const user = userEvent.setup();
-    render(
-      <VoiceProvider>
-        <TestConsumer />
-      </VoiceProvider>,
-    );
-
-    await user.click(screen.getByText('Collapse Pip'));
-    expect(screen.getByTestId('pip-collapsed')).toHaveTextContent('true');
-
-    await user.click(screen.getByText('Expand Pip'));
-    expect(screen.getByTestId('pip-collapsed')).toHaveTextContent('false');
-  });
-
-  it('SetDisconnected preserves pipCollapsed alongside showVideoTiles', async () => {
-    const user = userEvent.setup();
-    render(
-      <VoiceProvider>
-        <TestConsumer />
-      </VoiceProvider>,
-    );
-
-    await user.click(screen.getByText('Show Video Tiles'));
-    await user.click(screen.getByText('Collapse Pip'));
-    expect(screen.getByTestId('pip-collapsed')).toHaveTextContent('true');
-
-    await user.click(screen.getByText('Disconnect'));
-
-    expect(screen.getByTestId('is-connected')).toHaveTextContent('false');
-    expect(screen.getByTestId('show-video-tiles')).toHaveTextContent('true');
-    expect(screen.getByTestId('pip-collapsed')).toHaveTextContent('true');
   });
 
   it('layoutMode/pinnedTileId/spotlightTileId default to Grid/null/null', () => {

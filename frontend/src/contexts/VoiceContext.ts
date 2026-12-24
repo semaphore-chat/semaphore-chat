@@ -115,8 +115,6 @@ export interface VoiceState {
   currentDmGroupId: string | null;
   dmGroupName: string | null;
   isDeafened: boolean;
-  showVideoTiles: boolean;
-  pipCollapsed: boolean;
   screenShareAudioFailed: boolean;
   selectedAudioInputId: string | null;
   selectedAudioOutputId: string | null;
@@ -145,8 +143,6 @@ export enum VoiceActionType {
   SetDisconnected = 'SET_DISCONNECTED',
   SetConnectionError = 'SET_CONNECTION_ERROR',
   SetDeafened = 'SET_DEAFENED',
-  SetShowVideoTiles = 'SET_SHOW_VIDEO_TILES',
-  SetPipCollapsed = 'SET_PIP_COLLAPSED',
   SetScreenShareAudioFailed = 'SET_SCREEN_SHARE_AUDIO_FAILED',
   SetSelectedAudioInputId = 'SET_SELECTED_AUDIO_INPUT_ID',
   SetSelectedAudioOutputId = 'SET_SELECTED_AUDIO_OUTPUT_ID',
@@ -176,8 +172,6 @@ export type VoiceAction =
   | { type: VoiceActionType.SetDisconnected; payload?: { reason: VoiceEndReason; error?: string | null; startMuted?: boolean } }
   | { type: VoiceActionType.SetConnectionError; payload: string }
   | { type: VoiceActionType.SetDeafened; payload: boolean }
-  | { type: VoiceActionType.SetShowVideoTiles; payload: boolean }
-  | { type: VoiceActionType.SetPipCollapsed; payload: boolean }
   | { type: VoiceActionType.SetScreenShareAudioFailed; payload: boolean }
   | { type: VoiceActionType.SetSelectedAudioInputId; payload: string | null }
   | { type: VoiceActionType.SetSelectedAudioOutputId; payload: string | null }

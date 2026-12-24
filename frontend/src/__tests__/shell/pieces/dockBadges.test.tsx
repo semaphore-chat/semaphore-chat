@@ -11,7 +11,6 @@ import { createTestQueryClient, renderWithProviders } from '../../test-utils';
 import { AppFrame, KitProvider } from '../../../kit';
 import { VoiceProvider } from '../../../contexts/VoiceProvider';
 import { RoomContext } from '../../../contexts/RoomContextDef';
-import { BottomChromeProvider } from '../../../contexts/BottomChromeContext';
 import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
 import { ShellDockConnected } from '../../../shell/lounge/pieces/ShellDock';
 import { handleNewMessage, handleReadReceiptUpdated } from '../../../socket-hub/handlers/messageHandlers';
@@ -56,17 +55,15 @@ function renderDock() {
   queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: 'me', username: 'alexk' } as never);
   return renderWithProviders(
     <FileCacheProvider>
-    <BottomChromeProvider>
-      <VoiceProvider>
-        <RoomContext.Provider value={{ room: null, setRoom: () => undefined, getRoom: () => null }}>
-          <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
-            <AppFrame>
-              <ShellDockConnected current={{ kind: 'community', id: 'c-1' }} onOpenAll={() => undefined} />
-            </AppFrame>
-          </KitProvider>
-        </RoomContext.Provider>
-      </VoiceProvider>
-    </BottomChromeProvider>
+    <VoiceProvider>
+      <RoomContext.Provider value={{ room: null, setRoom: () => undefined, getRoom: () => null }}>
+        <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+          <AppFrame>
+            <ShellDockConnected current={{ kind: 'community', id: 'c-1' }} onOpenAll={() => undefined} />
+          </AppFrame>
+        </KitProvider>
+      </RoomContext.Provider>
+    </VoiceProvider>
     </FileCacheProvider>,
     { queryClient, routerProps: { initialEntries: ['/'] } },
   );
