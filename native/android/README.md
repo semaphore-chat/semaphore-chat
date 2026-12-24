@@ -474,7 +474,10 @@ How the patch is built:
     patched counterpart, such as `LocalParticipant$PublishListener$DefaultImpls`, which other SDK
     classes call (a compiler that stopped generating `DefaultImpls` would drop it);
   - a named class the name rule takes for a patched file's was compiled from another source
-    file, or the module compiles a class of no patched file.
+    file, or the module compiles a class of no patched file;
+  - anything in the rebuilt jar uses a class, field or method of a patched file that is not there,
+    `$default` methods and inline functions' anonymous objects included (`LiveKitReferences`, which
+    names each one; `./gradlew :app:testLiveKitReferenceCheck` tests it and runs with every build).
 - `app/src/test/.../io/livekit/android/room/LiveKitPatchTest.kt`, ported from #1091's
   `PeerConnectionTransportCloseRaceTest`, closes a transport while a held remote description is
   being applied, on the SDK class the build ships. Without the patch each of those cases fails (1,
