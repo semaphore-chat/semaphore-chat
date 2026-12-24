@@ -27,6 +27,7 @@ import { useChannelComposer } from '../../../data/chat/useChannelComposer';
 import { useMessageActions } from '../../../data/chat/useMessageActions';
 import type { ChatTarget } from '../../../data/chat/chatTarget';
 import type { NotificationDto } from '../../../api-client/types.gen';
+import type { BlockedStatusResponseDto } from '../../../api-client/types.gen';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -110,6 +111,9 @@ beforeEach(() => {
   };
   server.events.on('request:start', onRequestStart);
 
+  server.use(
+    http.get(`${BASE}/api/users/blocked/other-user-1`, () => HttpResponse.json<BlockedStatusResponseDto>({ blocked: false })),
+  );
   // The conversation reads notifications (and marks the DM's unread ones read): none by default.
   server.use(http.get(`${BASE}/api/notifications`, () => HttpResponse.json({ notifications: [], total: 0, unreadCount: 0 })));
 });

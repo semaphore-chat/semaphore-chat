@@ -2,7 +2,7 @@
  * The inbox screen (C4 I1a): its quiet centre, and the old `?group=` deep link replaced by the conversation's own
  * route.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import { useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
@@ -10,6 +10,7 @@ import { server } from '../../msw/server';
 import { KitProvider } from '../../../kit';
 import inboxScreen, { InboxHome, mentionsScreen } from '../../../shell/lounge/screens/InboxScreen';
 import { renderWithProviders } from '../../test-utils';
+import type { CommunityResponseDto, UserRolesResponseDto } from '../../../api-client/types.gen';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -31,6 +32,21 @@ function serve({ communities = [] as unknown[], dms = [] as unknown[], actions =
     ),
   );
 }
+
+// The screen asks for these whatever a test is about; `serve()` answers them its own way. In a community, so the
+// centre is the everyday one (with none, the first step replaces it once the list arrives).
+beforeEach(() => {
+  server.use(
+    http.get(`${API}/community/mine`, () =>
+      HttpResponse.json<CommunityResponseDto[]>([
+        { id: 'c-1', name: 'Couch', description: null, avatar: null, banner: null, createdAt: '2025-01-01T00:00:00Z' },
+      ]),
+    ),
+    http.get(`${API}/roles/my/instance`, () =>
+      HttpResponse.json<UserRolesResponseDto>({ userId: 'u-me', resourceId: null, resourceType: null, roles: [] }),
+    ),
+  );
+});
 
 const FIRST_STEP = "You're not in any communities yet";
 

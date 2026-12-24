@@ -15,6 +15,7 @@ import { ChatComposer } from '../../../shell/lounge/screens/chat/ChatComposer';
 import { clearComposerDrafts } from '../../../hooks/useComposerDraft';
 import { createMessage, renderWithProviders } from '../../test-utils';
 import type { Message } from '../../../types/message.type';
+import type { UserEntity } from '../../../api-client/types.gen';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -48,6 +49,9 @@ beforeEach(() => {
   blocked = new Set(['u-troll']);
   unblocks = [];
   server.use(
+    http.get(`${API}/users/u-troll`, () =>
+      HttpResponse.json<UserEntity>({ id: 'u-troll', username: 'troll', displayName: null, role: 'USER', avatarUrl: null, bannerUrl: null, lastSeen: null, bio: null, status: null }),
+    ),
     http.get(`${API}/direct-messages/:id`, ({ params }) => HttpResponse.json(GROUPS[String(params.id)])),
     http.get(`${API}/users/blocked/:userId`, ({ params }) => HttpResponse.json({ blocked: blocked.has(String(params.userId)) })),
     http.get(`${API}/users/blocked`, () => HttpResponse.json([])),

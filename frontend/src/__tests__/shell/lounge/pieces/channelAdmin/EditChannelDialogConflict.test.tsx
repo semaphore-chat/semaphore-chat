@@ -13,6 +13,7 @@ import { createChannel } from '../../../../test-utils/factories';
 import { KitProvider } from '../../../../../kit';
 import { useChannelDialogs } from '../../../../../shell/lounge/pieces/channelAdmin/useChannelDialogs';
 import { invalidateChannelPermissionQueries } from '../../../../../socket-hub/handlers/communityHandlers';
+import type { ChannelMembershipResponseDto } from '../../../../../api-client/types.gen';
 
 vi.mock('../../../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../../../api-client/client');
@@ -45,6 +46,7 @@ const roleRow = (roleId: string, allow: string[], deny: string[] = []) => ({ tar
 function serve(first: object) {
   const db = { stored: { ...first, revision: 'r1' } as Record<string, unknown>, roles: ROLES, puts: [] as Record<string, unknown>[] };
   server.use(
+    http.get(`${BASE}/api/channel-membership/channel/:id`, () => HttpResponse.json<ChannelMembershipResponseDto[]>([])),
     http.get(`${BASE}/api/users/profile`, () => HttpResponse.json({ id: 'current-user-1', username: 'me', role: 'OWNER' })),
     http.get(`${BASE}/api/roles/community/:c`, () => HttpResponse.json({ communityId: 'c-1', roles: db.roles })),
     http.get(`${BASE}/api/roles/my/community/:c`, () =>

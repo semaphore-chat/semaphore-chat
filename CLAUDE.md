@@ -482,6 +482,7 @@ When implementing a feature, fixing a bug, or modifying behavior in either the b
 - Test files live in `frontend/src/__tests__/` organized by type: `components/`, `hooks/`, `features/`
 - Run: `docker compose run --rm frontend pnpm run test` (or `pnpm run test:cov` for coverage) in the main checkout; in a worktree `scripts/test-stack.sh <ticket> run-frontend pnpm run test`
 - CI runs automatically on PRs touching `frontend/**` or `shared/**`
+- A request with no MSW handler fails the test that sent it: add one with `server.use(...)`, typed with the generated response type
 
 **Test infrastructure** (in `frontend/src/__tests__/test-utils/`):
 - `renderWithProviders()` — wraps components with QueryClient, MemoryRouter, ThemeProvider, SocketContext, NotificationProvider. Returns `{ user, queryClient, ...renderResult }` where `user` is a `userEvent` instance for realistic interaction simulation.
