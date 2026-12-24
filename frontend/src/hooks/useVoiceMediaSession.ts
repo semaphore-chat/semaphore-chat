@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { isElectron } from '../utils/platform';
 import { logger } from '../utils/logger';
 
 // 'hangup' / 'togglemicrophone' are in the Media Session spec (video
@@ -22,9 +21,6 @@ interface UseVoiceMediaSessionOptions {
  * hangup/mic actions and — critically for #350 — raises the tab's process
  * priority so the call is less likely to be starved while the app is
  * backgrounded or the screen is locked.
- *
- * Web only: Electron uses powerSaveBlocker instead, and an OS media overlay
- * for a voice call would be surprising on desktop.
  */
 export function useVoiceMediaSession({
   isConnected,
@@ -34,7 +30,7 @@ export function useVoiceMediaSession({
   onToggleMic,
 }: UseVoiceMediaSessionOptions): void {
   useEffect(() => {
-    if (!isConnected || isElectron() || !('mediaSession' in navigator)) {
+    if (!isConnected || !('mediaSession' in navigator)) {
       return;
     }
 
@@ -73,7 +69,7 @@ export function useVoiceMediaSession({
   // Mirror the mic state into the call notification's mic indicator.
   // setMicrophoneActive is Chromium-only and recent — feature-detected.
   useEffect(() => {
-    if (!isConnected || isElectron() || !('mediaSession' in navigator)) {
+    if (!isConnected || !('mediaSession' in navigator)) {
       return;
     }
     const mediaSession = navigator.mediaSession as MediaSession & {

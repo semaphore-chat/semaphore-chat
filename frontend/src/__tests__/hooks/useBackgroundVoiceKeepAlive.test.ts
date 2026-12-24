@@ -1,11 +1,8 @@
-import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useBackgroundVoiceKeepAlive } from '../../hooks/useBackgroundVoiceKeepAlive';
-import { createElectronWrapper, createFakeElectronAPI } from '../test-utils';
 
 // Track mock state
-let mockRequestPowerSaveBlock: Mock<() => Promise<number>>;
-let mockReleasePowerSaveBlock: Mock<(id: number) => Promise<void>>;
 let lockRequestSpy: ReturnType<typeof vi.fn>;
 let lockResolvers: Array<(value: void) => void> = [];
 
@@ -16,8 +13,6 @@ describe('useBackgroundVoiceKeepAlive', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     lockResolvers = [];
-    mockRequestPowerSaveBlock = vi.fn<() => Promise<number>>().mockResolvedValue(42);
-    mockReleasePowerSaveBlock = vi.fn<(id: number) => Promise<void>>().mockResolvedValue(undefined);
 
     // Setup navigator.locks mock
     lockRequestSpy = vi.fn((_name: string, _opts: unknown, cb: () => Promise<void>) => {
@@ -84,75 +79,5 @@ describe('useBackgroundVoiceKeepAlive', () => {
 
     rerender({ isConnected: false });
     // Cleanup runs, no errors
-  });
-
-  it('should request power save block in Electron when connected', async () => {
-    const wrapper = createElectronWrapper(
-      createFakeElectronAPI({
-        requestPowerSaveBlock: mockRequestPowerSaveBlock,
-        releasePowerSaveBlock: mockReleasePowerSaveBlock,
-      }),
-    );
-
-    renderHook(() => useBackgroundVoiceKeepAlive({ isConnected: true }), { wrapper });
-
-    // Let the promise resolve
-    await vi.waitFor(() => {
-      expect(mockRequestPowerSaveBlock).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it('should release power save block in Electron on unmount', async () => {
-    const wrapper = createElectronWrapper(
-      createFakeElectronAPI({
-        requestPowerSaveBlock: mockRequestPowerSaveBlock,
-        releasePowerSaveBlock: mockReleasePowerSaveBlock,
-      }),
-    );
-
-    const { unmount } = renderHook(
-      () => useBackgroundVoiceKeepAlive({ isConnected: true }),
-      { wrapper },
-    );
-
-    // Let the power save request resolve
-    await vi.waitFor(() => {
-      expect(mockRequestPowerSaveBlock).toHaveBeenCalledTimes(1);
-    });
-
-    unmount();
-
-    expect(mockReleasePowerSaveBlock).toHaveBeenCalledWith(42);
-  });
-
-  it('releases the power save block as soon as it arrives if already disconnected', async () => {
-    let resolveRequest: (id: number) => void = () => {};
-    mockRequestPowerSaveBlock.mockReturnValue(new Promise<number>((resolve) => { resolveRequest = resolve; }));
-    const wrapper = createElectronWrapper(
-      createFakeElectronAPI({
-        requestPowerSaveBlock: mockRequestPowerSaveBlock,
-        releasePowerSaveBlock: mockReleasePowerSaveBlock,
-      }),
-    );
-
-    const { unmount } = renderHook(
-      () => useBackgroundVoiceKeepAlive({ isConnected: true }),
-      { wrapper },
-    );
-    unmount();
-    expect(mockReleasePowerSaveBlock).not.toHaveBeenCalled();
-
-    resolveRequest(7);
-    await vi.waitFor(() => {
-      expect(mockReleasePowerSaveBlock).toHaveBeenCalledWith(7);
-    });
-  });
-
-  it('should not request power save block in web browser', () => {
-    renderHook(() => useBackgroundVoiceKeepAlive({ isConnected: true }), {
-      wrapper: createElectronWrapper(null),
-    });
-
-    expect(mockRequestPowerSaveBlock).not.toHaveBeenCalled();
   });
 });

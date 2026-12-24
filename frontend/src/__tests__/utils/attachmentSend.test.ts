@@ -46,7 +46,6 @@ import {
   type AttachmentSendRuntime,
 } from '../../utils/attachmentSend';
 import { getPendingUpload, listPendingUploads, resetPendingUploadsForTests } from '../../utils/pendingUploadStore';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
 import { clearSessionCaches } from '../../utils/clearSessionCaches';
 import { uploadFileWithProgress, UploadHttpError } from '../../utils/uploadFileWithProgress';
 import { shouldShowUpdate, setUpdateAvailable, _resetSwUpdateForTests } from '../../utils/swUpdate';
@@ -60,7 +59,6 @@ import {
   createInfiniteData,
   createMessage,
   createFileMetadata,
-  createFakeElectronAPI,
 } from '../test-utils';
 import type { Message } from '../../types/message.type';
 import type { NewMessagePayload, SendMessageResult } from '../../hooks/useSendMessage';
@@ -467,15 +465,6 @@ describe('leaving while files upload', () => {
     await flush();
     expect(leaveWarns()).toBe(false);
     expect(shouldShowUpdate()).toBe(true);
-  });
-
-  it('on desktop, where the warning would silently block quitting, only holds the web update', async () => {
-    setElectronAPIOverride(createFakeElectronAPI());
-    _resetSwUpdateForTests();
-    setUpdateAvailable(true);
-    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(), files: files(), send: ack('msg-1') });
-    expect(leaveWarns()).toBe(false);
-    expect(shouldShowUpdate()).toBe(false);
   });
 
   it('does not warn for files of a send that failed', async () => {

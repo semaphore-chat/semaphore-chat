@@ -13,8 +13,8 @@ export function configureMockAuth(): void {
   if (configured) return;
   configured = true;
   try {
-    // Skip the Electron "secure storage unavailable" one-time warning banner —
-    // irrelevant in a browser sandbox.
+    // Keeps the token service's one-time "secure storage unavailable" notice out
+    // of the sandbox.
     localStorage.setItem('semaphore:secureStorageWarningShown', 'true');
   } catch {
     // Storage may be unavailable (rare); harmless to skip.

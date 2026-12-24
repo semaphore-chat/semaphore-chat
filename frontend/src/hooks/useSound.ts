@@ -5,7 +5,7 @@
  * Provides a `playSound()` function that:
  *   - Resets currentTime to allow rapid re-triggers
  *   - Catches and swallows autoplay errors (browser restriction)
- *   - Works on both web and Electron
+ *   - Works in every browser
  */
 
 import { useCallback } from 'react';

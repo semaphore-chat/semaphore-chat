@@ -1,11 +1,10 @@
 /**
- * The banner hooks in src/data (connection, incomingCall, appUpdate, signInNotice): headless state the
+ * The banner hooks in src/data (connection, incomingCall, signInNotice): headless state the
  * banner row reads.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { createFakeElectronAPI, emitOnSubscribe } from '../test-utils/fakeElectronAPI';
 import { SocketContext } from '../../utils/SocketContext';
 
 vi.mock('../../utils/logger', () => ({
@@ -32,7 +31,6 @@ vi.mock('../../api-client/sdk.gen', async (importOriginal) => ({
 
 import { forgetConnectionHistory, useConnectionState, useRecordConnectionHistory } from '../../data/connection';
 import { useIncomingCallPrompt } from '../../data/incomingCall';
-import { connectAppUpdates, useAppUpdate } from '../../data/appUpdate';
 import { dismissDesktopSignInNotice, showDesktopSignInNotice, useDesktopSignInBanner } from '../../data/signInNotice';
 
 beforeEach(() => {
@@ -127,53 +125,6 @@ describe('useIncomingCallPrompt', () => {
     const { result } = renderHook(() => useIncomingCallPrompt());
     await act(async () => result.current!.decline());
     expect(call.dismissCall).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('useAppUpdate', () => {
-  it('goes none → downloading → ready from the updater, installs, and starts fresh for the next subscriber', () => {
-    let progress: (p: { percent: number; bytesPerSecond: number; transferred: number; total: number }) => void = () => undefined;
-    let downloaded: (info: { version: string }) => void = () => undefined;
-    const quitAndInstall = vi.fn();
-    const api = createFakeElectronAPI({
-      onUpdateAvailable: emitOnSubscribe({ version: '1.4.0' }),
-      onDownloadProgress: (cb: typeof progress) => {
-        progress = cb;
-        return () => undefined;
-      },
-      onUpdateDownloaded: (cb: typeof downloaded) => {
-        downloaded = cb;
-        return () => undefined;
-      },
-      quitAndInstall,
-    });
-    const { result } = renderHook(() => useAppUpdate());
-    expect(result.current.state).toBe('none');
-    let disconnect = () => undefined as void;
-    act(() => {
-      disconnect = connectAppUpdates(api);
-    });
-    expect(result.current).toMatchObject({ state: 'downloading', version: '1.4.0' });
-    act(() => progress({ percent: 40, bytesPerSecond: 1, transferred: 4, total: 10 }));
-    expect(result.current.progress).toBe(40);
-    act(() => downloaded({ version: '1.4.0' }));
-    expect(result.current).toMatchObject({ state: 'ready', downloading: false, ready: true });
-    result.current.install();
-    expect(quitAndInstall).toHaveBeenCalledTimes(1);
-    act(() => disconnect());
-    expect(result.current.state).toBe('none');
-  });
-
-  it('an error is shown until dismissed', () => {
-    const { result } = renderHook(() => useAppUpdate());
-    let disconnect = () => undefined as void;
-    act(() => {
-      disconnect = connectAppUpdates(createFakeElectronAPI({ onUpdateError: emitOnSubscribe(new Error('Cannot download')) }));
-    });
-    expect(result.current).toMatchObject({ state: 'error', errorMessage: 'Cannot download' });
-    act(() => result.current.dismissError());
-    expect(result.current.state).toBe('none');
-    act(() => disconnect());
   });
 });
 

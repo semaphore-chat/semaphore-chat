@@ -10,7 +10,7 @@ import { useDmCallRingFeed } from "../data/dmCallRing";
 
 /** Inner component that uses hooks requiring SocketHubProvider context */
 const LayoutHooksBridge: React.FC = () => {
-  // Notification side effects (sounds, desktop notifications, Electron click)
+  // Notification side effects (sounds, desktop notifications)
   useNotificationSideEffects({
     showDesktopNotifications: true,
     playSound: true,

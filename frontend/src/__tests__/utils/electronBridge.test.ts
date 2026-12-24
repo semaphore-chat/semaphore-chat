@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { asElectronAPI, getElectronAPI, setElectronAPIOverride } from '../../utils/electronBridge';
+import { getElectronAPI, setElectronAPIOverride } from '../../utils/electronBridge';
 import { isElectron } from '../../utils/platform';
 import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 
 // The one test (with electronBridge.ts itself) that touches window.electronAPI:
 // it checks the adapter reads the real preload bridge. Everything else fakes
-// the bridge with setElectronAPIOverride() or <ElectronProvider>.
+// the bridge with setElectronAPIOverride().
 describe('electronBridge', () => {
   beforeEach(() => {
     delete window.electronAPI;
@@ -63,33 +63,19 @@ describe('electronBridge', () => {
     });
   });
 
-  describe('asElectronAPI', () => {
-    it('keeps an Electron bridge and maps anything else to null', () => {
-      const api = createFakeElectronAPI();
-      expect(asElectronAPI(api)).toBe(api);
-      expect(asElectronAPI({ isElectron: false })).toBeNull();
-      expect(asElectronAPI(null)).toBeNull();
-      expect(asElectronAPI(undefined)).toBeNull();
-    });
-  });
-
   describe('createFakeElectronAPI', () => {
     it('implements every bridge method with harmless defaults', async () => {
       const api = createFakeElectronAPI();
       expect(api.isElectron).toBe(true);
-      expect(api.platform).toBe('linux');
-      expect(api.onUpdateAvailable(() => {})).toBeTypeOf('function');
-      expect(api.onDeepLink(() => {})).toBeTypeOf('function');
-      await expect(api.getDesktopSources(['screen'])).resolves.toEqual([]);
       await expect(api.getRefreshToken()).resolves.toBeNull();
       await expect(api.storeRefreshToken('t')).resolves.toEqual({ stored: true, availability: 'available' });
-      expect(() => api.quitAndInstall()).not.toThrow();
+      await expect(api.deleteRefreshToken()).resolves.toBeUndefined();
+      await expect(api.cancelBrowserLogin()).resolves.toBeUndefined();
     });
 
     it('applies overrides', () => {
-      const api = createFakeElectronAPI({ platform: 'win32', isWayland: true });
-      expect(api.platform).toBe('win32');
-      expect(api.isWayland).toBe(true);
+      const getRefreshToken = () => Promise.resolve('rt');
+      expect(createFakeElectronAPI({ getRefreshToken }).getRefreshToken).toBe(getRefreshToken);
     });
   });
 });

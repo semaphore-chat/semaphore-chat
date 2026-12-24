@@ -18,7 +18,6 @@ import {
   MAX_SESSION_REFRESH_ATTEMPTS,
   PAGE_LOAD_REFRESH_ROUNDS,
 } from '../../utils/sessionRefreshPolicy';
-import { stashDeepLinkRoute, takeStashedDeepLinkRoute } from '../../utils/deepLinkStash';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { readDesktopSignInNotice, showDesktopSignInNotice } from '../../data/signInNotice';
 
@@ -157,7 +156,6 @@ describe('AuthGate', () => {
     mockSigningOut = false;
     sessionStorage.clear();
     mockDisconnectSocket.mockReset();
-    takeStashedDeepLinkRoute(); // discard any leftover stash from a prior test
     // tokenService is shared by every test: no pause left by a failed one
     endRefreshCooldown();
     // No session to refresh unless a test says otherwise (the server's
@@ -1043,69 +1041,6 @@ describe('AuthGate', () => {
 
       await waitFor(() => {
         expect(screen.queryByTestId('socket-provider')).not.toBeInTheDocument();
-      });
-    });
-  });
-
-  // ─── Deep Link Flush (useDeepLinks integration) ────────────────
-  // useDeepLinks (mounted in App.tsx) stashes routes that need auth via
-  // utils/deepLinkStash when the user isn't signed in yet. AuthGate is
-  // responsible for flushing that stash once its own state reaches
-  // Authenticated, regardless of how auth was reached (see AuthGate.tsx).
-
-  describe('deep link stash flush', () => {
-    it('navigates to a stashed route once authentication completes', async () => {
-      stashDeepLinkRoute({ type: 'channel', communityId: 'commA', channelId: 'chanA' });
-      setAccessToken(validToken());
-      mockOnboardingOk();
-
-      renderAuthGate();
-
-      await waitFor(() => {
-        expect(screen.getByTestId('channel')).toBeInTheDocument();
-      });
-    });
-
-    it('clears the stash after flushing so it is not replayed', async () => {
-      stashDeepLinkRoute({ type: 'channel', communityId: 'commA', channelId: 'chanA' });
-      setAccessToken(validToken());
-      mockOnboardingOk();
-
-      renderAuthGate();
-
-      await waitFor(() => {
-        expect(screen.getByTestId('channel')).toBeInTheDocument();
-      });
-      expect(takeStashedDeepLinkRoute()).toBeNull();
-    });
-
-    it('does not navigate anywhere when nothing is stashed', async () => {
-      setAccessToken(validToken());
-      mockOnboardingOk();
-
-      renderAuthGate();
-
-      await waitFor(() => {
-        expect(screen.getByTestId('home')).toBeInTheDocument();
-      });
-      expect(screen.queryByTestId('channel')).not.toBeInTheDocument();
-    });
-
-    it('does not flush a stashed route while still unauthenticated', async () => {
-      stashDeepLinkRoute({ type: 'channel', communityId: 'commA', channelId: 'chanA' });
-      mockOnboardingOk();
-
-      renderAuthGate();
-
-      await waitFor(() => {
-        expect(screen.getByTestId('login')).toBeInTheDocument();
-      });
-      // Stash survives the (failed) auth attempt — still there for the
-      // eventual sign-in.
-      expect(takeStashedDeepLinkRoute()).toEqual({
-        type: 'channel',
-        communityId: 'commA',
-        channelId: 'chanA',
       });
     });
   });

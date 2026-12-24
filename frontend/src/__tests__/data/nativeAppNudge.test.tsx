@@ -1,11 +1,9 @@
 /**
- * data/nativeAppNudge.ts: when the web app offers the native app (never in Electron, never during a call or without a
+ * data/nativeAppNudge.ts: when the web app offers the native app (never during a call or without a
  * server, 30 days off after "Not now"), and the settings' download.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
-import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 
 const m = vi.hoisted(() => ({
   voice: { isConnected: false, isConnecting: false },
@@ -69,12 +67,6 @@ describe('useNativeAppNudge', () => {
     }));
     expect(nudge().result.current).not.toBeNull();
     vi.unstubAllGlobals();
-  });
-
-  it('never in Electron', () => {
-    setElectronAPIOverride(createFakeElectronAPI());
-    expect(nudge().result.current).toBeNull();
-    expect(renderHook(() => useNativeAppDownload()).result.current).toBeNull();
   });
 
   it('not on a device with no native app', () => {

@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 
-vi.mock('../../utils/platform', () => ({ isElectron: () => false, isDesktopBrowser: () => false }));
+vi.mock('../../utils/platform', () => ({ isDesktopBrowser: () => false }));
 
 import { useInstallPrompt } from '../../hooks/useInstallPrompt';
 import { _resetInstallPromptForTests } from '../../utils/installPrompt';

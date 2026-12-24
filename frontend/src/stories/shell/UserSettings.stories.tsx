@@ -3,7 +3,6 @@
  * the real Lounge frame (#848 C4, U1a): Notifications, Appearance, Privacy and Sessions on the `settings` template,
  * each with its loading, error and edge states, in and out of a call.
  */
-import { asElectron } from '../fixtures/electron';
 import { useRef, type JSX, type ReactNode } from 'react';
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
@@ -364,14 +363,3 @@ export const AppLinuxLight = onDevice(settingsStory('app', { mode: 'light' }), '
 
 /** A phone's list with the Get the app row. */
 export const AppList = onDevice(settingsStory(null), 'android');
-
-const moveOffered = { getNativeMove: () => Promise.resolve({ package: 'deb' as const, moved: false }) };
-const moveDone = { getNativeMove: () => Promise.resolve({ package: 'appimage' as const, moved: true }) };
-
-/** The desktop app: the permanent way to the move's dialog. */
-export const AppDesktopMove = asElectron(settingsStory('app'), moveOffered);
-AppDesktopMove.meta = { viewports: ['tablet', 'desktop'] };
-
-/** The desktop app once the new one has signed in. */
-export const AppDesktopMoved = asElectron(settingsStory('app', { mode: 'light' }), moveDone);
-AppDesktopMoved.meta = { viewports: ['tablet', 'desktop'] };

@@ -4,8 +4,8 @@
  * the browser afterwards.
  *
  * - The desktop app listens on the loopback interface
- *   (frontend/electron/browser-login.ts, semaphore-platform-desktop): the page
- *   only ever redirects to `http://127.0.0.1:<port>/callback`.
+ *   (semaphore-platform-desktop): the page only ever redirects to
+ *   `http://127.0.0.1:<port>/callback`.
  * - The Android app (`return=android`) can't count on a listener while the
  *   browser is in front, so the page hands the code to it in an `intent:` URL
  *   pinned to its package ([ANDROID_APP_PACKAGE]), which opens

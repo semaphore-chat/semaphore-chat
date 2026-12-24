@@ -2,10 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 
 // Control platform detection (real store, mocked platform).
-const isElectron = vi.fn(() => false);
 const isDesktopBrowser = vi.fn(() => false);
 vi.mock('../../utils/platform', () => ({
-  isElectron: () => isElectron(),
   isDesktopBrowser: () => isDesktopBrowser(),
 }));
 
@@ -31,7 +29,6 @@ describe('useInstallPrompt (consolidated)', () => {
   beforeEach(() => {
     _resetInstallPromptForTests();
     localStorage.clear();
-    isElectron.mockReturnValue(false);
     isDesktopBrowser.mockReturnValue(false);
     // Non-iOS user agent by default.
     Object.defineProperty(navigator, 'userAgent', {
@@ -117,14 +114,5 @@ describe('useInstallPrompt (consolidated)', () => {
     });
     expect(result.current.isInstallable).toBe(false);
     expect(result.current.canInstall).toBe(true);
-  });
-
-  it('is not installable in Electron', () => {
-    isElectron.mockReturnValue(true);
-    const { result } = renderHook(() => useInstallPrompt());
-    act(() => {
-      fireBeforeInstallPrompt();
-    });
-    expect(result.current.canInstall).toBe(false);
   });
 });

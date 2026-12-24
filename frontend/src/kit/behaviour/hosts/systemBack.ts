@@ -314,7 +314,7 @@ export function createSystemBack({ win, overlay, back }: SystemBackOptions): Sys
 }
 
 /**
- * Turns the system Back on for the stack of this host (the Lounge: a touch device, not Electron).
+ * Turns the system Back on for the stack of this host (the Lounge: a touch device).
  * `locationKey` is the router's location key: a route change (a replace rewrites the current entry)
  * is checked against the rule too. Returns `afterEntries` (see `SystemBack`): a navigation from inside a
  * closing layer goes through it.

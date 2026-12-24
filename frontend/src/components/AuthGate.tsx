@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, type RefObject } from "react";
-import { Outlet, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Outlet, Navigate, useLocation } from "react-router-dom";
 import { DESKTOP_LOGIN_PATH } from "../utils/desktopLogin";
 import { Box, CircularProgress, Typography } from "@mui/material";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,8 +18,6 @@ import { userControllerGetProfile } from "../api-client/sdk.gen";
 import { SocketProvider } from "../utils/SocketProvider";
 import { AvatarCacheProvider } from "../contexts/AvatarCacheContext";
 import { NotificationProvider } from "../contexts/NotificationContext";
-import { takeStashedDeepLinkRoute } from "../utils/deepLinkStash";
-import { mapDeepLinkRouteToPath } from "../utils/deepLinkRoute";
 import { VoiceProvider } from "../contexts/VoiceProvider";
 import { RoomProvider } from "../contexts/RoomContext";
 import { SpeakingProvider } from "../contexts/SpeakingContext";
@@ -85,7 +83,6 @@ export function AuthGate() {
   const [authState, setAuthState] = useState<AuthState>(AuthState.Loading);
   // Why the server signed us out, for the login page to explain
   const [signOutReason, setSignOutReason] = useState<SignOutReason | null>(null);
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const location = useLocation();
   // Ends a session refresh still waiting for the server when AuthGate unmounts
@@ -222,19 +219,6 @@ export function AuthGate() {
       setTimeout(() => removeUnobservedQueries(queryClient), 0);
     };
   }, [authState, queryClient]);
-
-  // Flush any deep link stashed by useDeepLinks (mounted in App.tsx, alive
-  // even while unauthenticated) once sign-in completes. AuthGate is the one
-  // place every sign-in path — LoginPage, RegisterPage, JoinInvitePage,
-  // onboarding completion, and silent refresh — funnels through and
-  // observes Authenticated, so it's the right place to own the flush.
-  useEffect(() => {
-    if (authState !== AuthState.Authenticated) return;
-    const pending = takeStashedDeepLinkRoute();
-    if (!pending) return;
-    const path = mapDeepLinkRouteToPath(pending);
-    if (path) navigate(path);
-  }, [authState, navigate]);
 
   /** "Try again": a new attempt now, without waiting out a pause. */
   function retryAfterUnavailable() {

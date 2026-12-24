@@ -1,9 +1,6 @@
 import { Suspense } from "react";
 import CssBaseline from "@mui/material/CssBaseline";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import { useDeepLinks } from "./hooks/useDeepLinks";
-import { useNativeHandover } from "./hooks/useNativeHandover";
-import { useBlockWindowDrops } from "./hooks/useBlockWindowDrops";
 import { useFixtureParam } from "./shell/fixtureAccess";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AppErrorFallback, AppLoadingFallback } from "./components/AppErrorFallback";
@@ -11,14 +8,6 @@ import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import { AppRoutes } from "./routes";
 
 function App() {
-  // Deep link (semaphore://) listener — mounted unconditionally (not inside
-  // AuthGate/Layout) so it's alive on public routes and before a server is
-  // configured too. See hooks/useDeepLinks.ts for the full seam rationale.
-  useDeepLinks();
-  // Desktop: keep what the native app takes over up to date
-  useNativeHandover();
-  // Desktop: a file dropped outside the message box must not open in the window
-  useBlockWindowDrops();
   // `?design=lounge` opens the shell's test fixtures for this tab (shell/fixtureAccess.ts).
   // Here, above the sign-in gate, so it survives the login redirect.
   useFixtureParam();

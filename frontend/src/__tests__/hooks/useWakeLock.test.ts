@@ -2,12 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { useWakeLock } from '../../hooks/useWakeLock';
 
-let mockIsElectron = false;
-
-vi.mock('../../utils/platform', () => ({
-  isElectron: vi.fn(() => mockIsElectron),
-}));
-
 vi.mock('../../utils/logger', () => ({
   logger: { dev: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -58,7 +52,6 @@ function removeWakeLock() {
 describe('useWakeLock', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockIsElectron = false;
     installWakeLock();
   });
 
@@ -123,11 +116,5 @@ describe('useWakeLock', () => {
   it('no-ops when the Wake Lock API is unsupported', () => {
     removeWakeLock();
     expect(() => renderHook(() => useWakeLock(true))).not.toThrow();
-  });
-
-  it('no-ops in Electron', () => {
-    mockIsElectron = true;
-    renderHook(() => useWakeLock(true));
-    expect(requestSpy).not.toHaveBeenCalled();
   });
 });

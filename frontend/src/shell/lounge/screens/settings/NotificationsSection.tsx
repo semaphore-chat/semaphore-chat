@@ -10,7 +10,6 @@ import { useNotificationPermission } from '../../../../hooks/useNotificationPerm
 import { usePushNotifications } from '../../../../hooks/usePushNotifications';
 import { playSound, Sounds, type SoundName } from '../../../../hooks/useSound';
 import { showNotification } from '../../../../utils/notifications';
-import { isElectron } from '../../../../utils/platform';
 import { logger } from '../../../../utils/logger';
 import { useSettingsChrome, useSettingsFooter } from '../../screen';
 import { SectionHeading, SectionSkeleton, SettingsGroup } from './parts';
@@ -99,7 +98,7 @@ export function NotificationsSection(): JSX.Element {
       </Stack>
     );
 
-  const showPush = !isElectron() && push.isSupported && push.isServerEnabled;
+  const showPush = push.isSupported && push.isServerEnabled;
   const requestPermission = async () => {
     if ((await permission.requestPermission()) === 'granted') change('desktopEnabled', true);
   };

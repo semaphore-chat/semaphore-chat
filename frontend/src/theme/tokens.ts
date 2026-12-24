@@ -4,13 +4,13 @@
  * FONT
  * ----
  * The UI font is Roboto, self-hosted through `@fontsource/roboto` (imported
- * in `themeConfig.ts`, so it loads wherever the theme does: app, Electron and
+ * in `themeConfig.ts`, so it loads wherever the theme does: app and
  * Ladle). Why Roboto and why self-hosted:
  *   - MUI's metrics, component heights and every layout in this app were tuned
  *     against Roboto. Before this change the theme *named* Roboto but never
  *     loaded it, so users got whatever Helvetica/Arial/Liberation Sans their OS
  *     had, with different widths on every platform.
- *   - Self-hosting keeps it working offline (Electron `file://`, installed PWA)
+ *   - Self-hosting keeps it working offline (installed PWA)
  *     and avoids a third-party font CDN request.
  *   - Only the weights we use are loaded: 400, 500, 600, 700. Each weight's CSS
  *     splits the font by `unicode-range`, so browsers only fetch the subsets a

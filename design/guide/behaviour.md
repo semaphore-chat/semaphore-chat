@@ -230,7 +230,7 @@ it does what the effect's description says to do instead.
   no longer open (left under a route an action pushed before its layer closed,
   or from before a reload) are stepped over in the direction the user went, so
   neither Back nor Forward lands on a dead entry. On
-  the web it is on for a touch pointer only, never in Electron: with a mouse,
+  the web it is on for a touch pointer only: with a mouse,
   the browser's Back keeps its plain meaning. The open thread is not a layer: it
   has its own route entry (`?thread=`), so Back already closes it.
 - **The opener when nothing had focus.** Some platforms do not focus a button

@@ -6,7 +6,6 @@ import { useIncomingCall } from "../../contexts/IncomingCallContext";
 import { useVoiceConnection } from "../../hooks/useVoiceConnection";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { showNotification } from "../../utils/notifications";
-import { getElectronAPI } from "../../utils/electronBridge";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   directMessagesControllerFindUserDmGroupsQueryKey,
@@ -44,7 +43,6 @@ export const IncomingCallListener: React.FC = () => {
     if (!alert || (dmGroupId && alert.dmGroupId !== dmGroupId)) return;
     alertRef.current = null;
     void Promise.resolve(alert.shown).then((notification) => notification?.close());
-    getElectronAPI()?.clearNotifications?.(`${DM_CALL_ALERT_TAG_PREFIX}${alert.dmGroupId}`);
   }, []);
   // Every way a ring ends (answer, decline, hang-up, timeout, answered elsewhere) changes `incomingCall`.
   const ringingDmId = incomingCall?.dmGroupId;

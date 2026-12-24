@@ -103,8 +103,6 @@ import { setPendingVoiceJoin } from '../../../data/voiceJoin';
 import { NO_STAGE_CHROME, StageChromeContext } from '../../../shell/lounge/screen';
 import VoiceRoom from '../../../shell/lounge/screens/room/VoiceRoom';
 import { fakeCallBarModel, fakeTile } from '../../../stories/fixtures/callBarFixtures';
-import { createFakeElectronAPI } from '../../test-utils/fakeElectronAPI';
-import { setElectronAPIOverride } from '../../../utils/electronBridge';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 
 const PARAMS = { communityId: 'c-1', channelId: 'vc-1' };
@@ -482,13 +480,6 @@ describe('in the call', () => {
       await second.user.click(screen.getByRole('button', { name: 'Leave call' }));
       expect(cancel).toHaveBeenCalledTimes(1);
       expect(leave).toHaveBeenCalledTimes(1);
-    });
-
-    it('hides Share in the desktop app on X11/macOS/Windows, whose source picker is classic', () => {
-      setElectronAPIOverride(createFakeElectronAPI({ getDesktopSources: vi.fn() }));
-      renderRoom();
-      expect(screen.queryByRole('button', { name: /Share your screen|Stop sharing/ })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Turn camera on' })).toBeInTheDocument();
     });
 
     it('hides Share without getDisplayMedia', () => {

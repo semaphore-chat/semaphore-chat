@@ -1,12 +1,8 @@
 /**
- * The touch-first rule of the Lounge call bar: never in Electron;
- * otherwise a touch device, or a width below wide.
+ * The touch-first rule of the Lounge call bar: a touch device, or a width below wide.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { renderHook } from '@testing-library/react';
-
-const platform = vi.hoisted(() => ({ electron: false }));
-vi.mock('../../utils/platform', () => ({ isElectron: () => platform.electron }));
 
 import { useTouchFirst } from '../../data/touchFirst';
 
@@ -20,7 +16,6 @@ function touchDevice(on: boolean) {
   })) as unknown as typeof window.matchMedia;
 }
 beforeEach(() => {
-  platform.electron = false;
   touchDevice(false);
 });
 afterEach(() => {
@@ -29,15 +24,12 @@ afterEach(() => {
 
 describe('useTouchFirst', () => {
   it.each([
-    ['phone, mouse', 'phone', false, false, true],
-    ['compact, mouse', 'compact', false, false, true],
-    ['wide, mouse', 'wide', false, false, false],
-    ['wide, touch device', 'wide', true, false, true],
-    ['phone width in Electron', 'phone', false, true, false],
-    ['touch device in Electron', 'wide', true, true, false],
-  ] as const)('%s', (_name, range, touch, electron, expected) => {
+    ['phone, mouse', 'phone', false, true],
+    ['compact, mouse', 'compact', false, true],
+    ['wide, mouse', 'wide', false, false],
+    ['wide, touch device', 'wide', true, true],
+  ] as const)('%s', (_name, range, touch, expected) => {
     touchDevice(touch);
-    platform.electron = electron;
     expect(renderHook(() => useTouchFirst(range)).result.current).toBe(expected);
   });
 });

@@ -1,12 +1,11 @@
 /**
  * Whether the system Back closes the Lounge's top layer (kit `useSystemBack`): on a touch device (Android's Back
- * gesture or button, a tablet's too, as on Discord), never in Electron, and not with a mouse, where a browser's
+ * gesture or button, a tablet's too, as on Discord), and not with a mouse, where a browser's
  * Back should keep its plain meaning and history stays free of layer entries.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
 import { useSyncExternalStore } from 'react';
-import { isElectron } from '../utils/platform';
 
 export const SYSTEM_BACK_QUERY = '(pointer: coarse)';
 
@@ -41,5 +40,5 @@ export function navigateAfterLayers(run: () => void): void {
 
 export function useSystemBackEnabled(): boolean {
   const coarse = useSyncExternalStore(subscribe, readCoarse, () => false);
-  return coarse && !isElectron();
+  return coarse;
 }
