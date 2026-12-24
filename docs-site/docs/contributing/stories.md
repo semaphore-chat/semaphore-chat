@@ -335,7 +335,8 @@ LongNamesNarrow320.meta = { viewports: ['phone'] };
 
 Ladle reads it statically, so it has to be a top-level statement with an
 object literal (no variables, no `as const`). The names are `phone`,
-`phone-short`, `tablet` and `desktop`, plus three opt-in desktop widths,
+`phone-short`, `tablet` and `desktop`, plus two opt-in phone sizes,
+`phone-small` (375×550) and `phone-landscape` (844×390), and three opt-in desktop widths,
 `desktop-1280` (1280×800), `desktop-1920` (1920×1080) and `desktop-2560`
 (2560×1440): only stories that
 list them are captured there, for layouts that change across the desktop range

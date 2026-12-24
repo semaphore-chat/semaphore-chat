@@ -24,6 +24,8 @@ import { forgetSettingsReturn } from '../../../shell/settingsReturn';
 import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 
+// jsdom can't decode a picture: each pick is taken as a moving one, uploaded as picked (the crop has its own tests).
+vi.mock('../../../kit/fields/openPicture', () => ({ openPicture: vi.fn(async (file: File) => file) }));
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
   return {
@@ -300,7 +302,7 @@ describe('Community settings: Overview', () => {
     const { user } = renderAt('/community/c-1/settings/overview');
     await screen.findByRole('textbox', { name: /Community name/ });
     const file = new File(['png'], 'cat.png', { type: 'image/png' });
-    await user.upload(screen.getByTestId('avatar-file'), file);
+    await user.upload(screen.getByLabelText('Choose a new picture'), file);
     await user.clear(screen.getByRole('textbox', { name: /Description/ }));
     expect(await screen.findByText('2 unsaved changes')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -313,7 +315,7 @@ describe('Community settings: Overview', () => {
     mocks.upload.mockResolvedValue({ id: 'f-banner' });
     const { user, queryClient } = renderAt('/community/c-1/settings/overview');
     await screen.findByRole('textbox', { name: /Community name/ });
-    await user.upload(screen.getByTestId('banner-file'), new File(['png'], 'wide.png', { type: 'image/png' }));
+    await user.upload(screen.getByLabelText('Choose a new banner'), new File(['png'], 'wide.png', { type: 'image/png' }));
     expect(await screen.findByText('1 unsaved change')).toBeInTheDocument();
     act(() => {
       queryClient.setQueryData(communityControllerFindOneQueryKey({ path: { id: 'c-1' } }), community({ name: 'Renamed elsewhere' }));
@@ -330,7 +332,7 @@ describe('Community settings: Overview', () => {
     failPatch = true;
     const { user } = renderAt('/community/c-1/settings/overview');
     await screen.findByRole('textbox', { name: /Community name/ });
-    await user.upload(screen.getByTestId('avatar-file'), new File(['png'], 'cat.png', { type: 'image/png' }));
+    await user.upload(screen.getByLabelText('Choose a new picture'), new File(['png'], 'cat.png', { type: 'image/png' }));
     await user.click(await screen.findByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText("Couldn't save. Try again.")).toBeInTheDocument();
     expect(mocks.upload).toHaveBeenCalledTimes(1);
@@ -356,7 +358,7 @@ describe('Community settings: Overview', () => {
     mocks.upload.mockRejectedValue(new Error('too big'));
     const { user } = renderAt('/community/c-1/settings/overview');
     await screen.findByRole('textbox', { name: /Community name/ });
-    await user.upload(screen.getByTestId('banner-file'), new File(['png'], 'wide.png', { type: 'image/png' }));
+    await user.upload(screen.getByLabelText('Choose a new banner'), new File(['png'], 'wide.png', { type: 'image/png' }));
     await user.click(await screen.findByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText("Couldn't upload the banner. Try again.")).toBeInTheDocument();
     expect(requests).toEqual([]);
