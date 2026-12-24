@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.dmTrailingLabel
+import app.semaphorechat.android.screens.InboxModel
 import app.semaphorechat.android.screens.DmPerson
 import app.semaphorechat.android.screens.Load
 import org.junit.Assert.assertEquals
@@ -125,5 +127,15 @@ class InboxMappingTest {
         assertEquals(Load.Loading, inboxDms(DmList(LoadState.Loading, emptyList()), "me"))
         assertTrue(inboxDms(DmList(LoadState.Loading, listOf(row)), "me") is Load.Ready)
         assertEquals(Load.Ready(emptyList<Any>()), inboxDms(DmList(LoadState.Ready, emptyList()), "me"))
+    }
+
+    @Test
+    fun theConversationWhoseCallYouAreInIsMarked() {
+        val items = listOf(dmItem(dm("dm-a", false, listOf(ava)), "u-me"), dmItem(dm("dm-b", false, listOf(ava)), "u-me"))
+        val inbox = InboxModel(dms = Load.Ready(items))
+        val marked = (markingCall(inbox, "dm-b").dms as Load.Ready).value
+        assertEquals(listOf(false, true), marked.map { it.inCall })
+        assertTrue(dmTrailingLabel(marked[1])!!.startsWith("in call"))
+        assertEquals(inbox, markingCall(inbox, null))
     }
 }

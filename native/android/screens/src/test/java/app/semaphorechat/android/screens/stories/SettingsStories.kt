@@ -135,6 +135,9 @@ private fun Profile(form: Load<ProfileForm>) = ProfileScreen(form, ProfileAction
 
 val SETTINGS_STORIES: List<Story> = listOf(
     // The list beside the open section at foldable, tablet and tablet-landscape sizes; a phone shows the section alone.
+    Story("screen-settings-list-status") {
+        SettingsListScreen(ACCOUNT.copy(status = "Shooting on Friday, back on Monday with the rest of the edit"), none, {}, none, onOpenProfile = none)
+    },
     Story("screen-settings-wide", ALL_STORY_SIZES) {
         WithImages {
             WideSettings(

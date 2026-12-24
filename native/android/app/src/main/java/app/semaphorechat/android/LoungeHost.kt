@@ -244,7 +244,7 @@ internal fun LoungeLeft(
                 )
             }
             InboxLeft(
-                inbox = inbox,
+                inbox = markingCall(inbox, (calls.callRoom as? DmCallRef)?.dmGroupId),
                 format = format,
                 actions = actions,
                 friends = (friends.data as? Load.Ready)?.value?.summary ?: FriendsSummary(),

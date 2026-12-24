@@ -410,9 +410,12 @@ class CoreStore(
         return state
     }
 
-    /** The profile sheet closed: [userId]'s profile is no longer read again (open it to watch it anew). */
+    /**
+     * A watcher of [userId]'s profile closed (the sheet, Settings' account card): once the last
+     * has, it is no longer read again (watch it to read it anew).
+     */
     fun forgetProfile(userId: String) {
-        profileStates.remove(userId)
+        if (profileWatchers.computeIfPresent(userId) { _, count -> (count - 1).takeIf { it > 0 } } == null) profileStates.remove(userId)
     }
 
     /**

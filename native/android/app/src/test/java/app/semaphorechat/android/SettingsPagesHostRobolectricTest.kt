@@ -194,6 +194,19 @@ class SettingsPagesHostRobolectricTest {
     private fun flagged() = rule.onNodeWithText(SettingsText.CAREFUL).assertExists()
 
     @Test
+    fun theAccountCardOpensYourOwnProfile() {
+        show()
+        model.openSettings()
+        rule.waitForIdle()
+        val me = (model.store.session.value as uniffi.semaphore.SessionState.SignedIn).me.username
+        // The open page beside the list may name you too: the card is the one that takes a press.
+        rule.onNode(androidx.compose.ui.test.hasText("@$me") and androidx.compose.ui.test.hasClickAction()).performClick()
+        until("the profile sheet") {
+            runCatching { rule.onNodeWithText(app.semaphorechat.android.screens.ProfileText.EDIT).assertExists() }.isSuccess
+        }
+    }
+
+    @Test
     fun aDirtyNotificationsPageWithPushSetupOverItIsNotLeftByATapInTheList() {
         show()
         val notifications = model.store.settings.notifications

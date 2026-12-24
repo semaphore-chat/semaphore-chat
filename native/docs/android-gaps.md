@@ -50,7 +50,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | All communities sheet with find | done (its foot has "Add a community"; it lacks the web's Notifications and Your profile rows: #1157) | `screens/LoungeScreens.kt:402` | |
 | Communities | Community icons and avatars as pictures | done: avatars and community icons load through core's file cache | `kit/kit/Avatar.kt:106` (#1197) | |
 | Communities | Channel list with unread and mention marks | done | `screens/LoungeScreens.kt:305` | |
-| Communities | Voice room cards with who's in and who's talking | done | `screens/LoungeScreens.kt:331` | |
+| Communities | Voice room cards with who's in and who's talking | done: everyone is listed by name with muted, moderator-muted and deafened marks (muted only in the room you are in); a press opens their profile, on someone live their share (long press: profile) | `screens/LoungeScreens.kt:331` | |
 | Communities | Private channels (shown to members, lock icon) | done | `screens/ChatScreen.kt:649` | |
 | Communities | Composer gates: read-only, slowmode, timeout | partial: no slow-mode countdown, so a message sent too early fails (read-only and timeout are done) | `app/Composer.kt:320` | |
 | Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
@@ -106,9 +106,9 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
-| DMs | DM and group list in the inbox | done | `screens/InboxScreen.kt:185` | |
+| DMs | DM and group list in the inbox | done; the conversation whose call you are in is marked | `screens/InboxScreen.kt:185` | |
 | DMs | DM conversation | done | `screens/ChatScreen.kt:268` | |
-| DMs | New DM / group (people picker) | done | `screens/PeopleSheets.kt:84`, `app/PeopleStore.kt:52` | |
+| DMs | New DM / group (people picker) | done; a new group can be named, and its details list who is online and offline | `screens/PeopleSheets.kt:84`, `app/PeopleStore.kt:52` | |
 | DMs | Group details: members, add people, leave | done | `screens/PeopleSheets.kt:224` | |
 | DMs | DM unread counts (dock badge) | done | `screens/LoungeScreens.kt:353` | |
 | DMs | Friends: list, requests, add, remove | done (the inbox's Friends entry with a requests badge; Online / All / Pending / Blocked; Add friend by username; Remove on the profile. A request from another person raises one silent alert, with Accept and Decline, that opens Friends > Pending and goes when the request ends; a switch turns it off: #1251) | `screens/FriendsScreen.kt`, `app/FriendsStore.kt`, `app/FriendsHosts.kt` | #1174 |
@@ -175,7 +175,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
-| Settings | Edit profile: name, status, about, avatar, banner | done | `screens/SettingsScreens.kt:807` | |
+| Settings | Edit profile: name, status, about, avatar, banner | done; the card in the settings list shows your status and opens your profile | `screens/SettingsScreens.kt:807` | |
 | Settings | Profile of another user | done (the profile sheet) | `screens/ProfileSheet.kt` | #1157 |
 | Settings | Notifications, Voice & video, Appearance, Privacy, Sessions, Updates | done | `screens/SettingsModels.kt:20` | |
 | Settings | Self-update from the signed feed | done (Android only) | `app/UpdateController.kt:42` | |

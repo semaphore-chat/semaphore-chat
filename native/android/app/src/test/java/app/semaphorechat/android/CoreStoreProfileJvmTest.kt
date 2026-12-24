@@ -139,6 +139,9 @@ class CoreStoreProfileJvmTest {
         try {
             store.watchProfile("u-ann")
             val watchedBo = store.watchProfile("u-bo")
+            // A second watcher of Bo (Settings' card beside the sheet) leaving keeps Bo watched.
+            store.watchProfile("u-bo")
+            store.forgetProfile("u-bo")
             until("both read on the collector") { (reads["u-ann"]?.get() ?: 0) >= 2 && (reads["u-bo"]?.get() ?: 0) >= 2 }
             store.forgetProfile("u-ann")
             // The start's burst may still be reading Ann. Bo's first change can show in that same
