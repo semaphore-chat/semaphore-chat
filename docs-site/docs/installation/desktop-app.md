@@ -19,7 +19,14 @@ Every file, with its version in the name, is on the [latest release page](https:
 
 === "Windows"
 
-    Run `Semaphore-Chat-Windows.exe`. The installer is not code-signed yet, so Windows may warn you before it starts.
+    Run `Semaphore-Chat-Windows.exe`. The app is not code-signed yet, so Windows may show "Windows protected your PC".
+    Choose **More info**, then **Run anyway**. You don't need to turn off Windows Defender.
+
+    !!! warning "If Smart App Control blocks it"
+        Some Windows 11 computers have **Smart App Control** turned on. It blocks apps that are not code-signed, and
+        Windows has no way to allow just one. Use Semaphore Chat in your browser instead: Chrome and Edge can install it
+        as an app from the address bar. Turning Smart App Control off would let the app run, but Windows then stops
+        blocking other unrecognised programs too.
 
 === "Linux (AppImage)"
 
@@ -57,10 +64,33 @@ To sign in with your browser's password manager instead of typing your password,
 
 ## Coming from the Electron app
 
-The older Electron desktop app is no longer built; 0.16.0 was its last version. It gets no more updates, and its update
-check reports an error. Install the app above. On its first start it can take over your server address and some settings
-(close to tray, the volume you set per person, and voice settings) from an Electron app that was at least 0.15.0 and had
-been run on the same computer. You sign in again. Then uninstall the old app.
+The older Electron desktop app is no longer built; 0.16.1 was its last version, and it gets no more updates. Install the
+app above. On its first start it can take over your server address and some settings (close to tray, the volume you set
+per person, and voice settings) from an Electron app that was at least 0.15.0 and had been run on the same computer. You
+sign in again. Once the new app opens, uninstall the old one.
+
+On Windows both apps are listed as "Semaphore Chat" under **Settings > Apps**, so go by the folder instead:
+
+1. Make sure the new app is version 0.15 or later. Earlier versions of it shared the old app's folder and uninstaller name.
+2. Open `%LOCALAPPDATA%\Programs\Semaphore Chat`, or `C:\Program Files\Semaphore Chat` if the old app was installed for
+   all users.
+3. If there is a `semaphore-app.exe` in it, stop: that is the new app. Update it first, which moves it to its own folder.
+4. Run `Uninstall Semaphore Chat.exe`.
+
+### If Windows blocks the old app's uninstaller
+
+Smart App Control can block the uninstaller too. You can then remove the old app by hand:
+
+1. Quit it: right-click its tray icon and choose **Quit**, or end `Semaphore Chat.exe` in Task Manager.
+2. Delete the `Semaphore Chat` folder from the steps above, after the same check: no `semaphore-app.exe` in it.
+3. Delete its shortcuts on the desktop and in the Start menu. The new app's shortcut has the same name, so look at
+   **Properties > Target** first and delete only the ones that end in `Semaphore Chat.exe`.
+4. To remove it from the list of installed apps, open Registry Editor and go to
+   `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall` (`HKEY_LOCAL_MACHINE` if it was installed for
+   all users). Delete the entry whose `UninstallString` names `Uninstall Semaphore Chat.exe`, and no other.
+
+Keep `%APPDATA%\Semaphore Chat` until the new app has started once, because it reads your old settings from there. Leave
+folders named `semaphorechat` and `Programs\Semaphore` alone: they belong to the new app.
 
 ## Deep links
 
