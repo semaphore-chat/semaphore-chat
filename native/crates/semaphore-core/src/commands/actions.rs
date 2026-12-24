@@ -1140,6 +1140,7 @@ impl Core {
         if is_optimistic_id(&message_id) {
             return Err(failed("this message hasn't been sent yet"));
         }
+        let session = self.read(|state| state.session_epoch);
         let (dto, mine) = self.read(|state| {
             let dto = state.find_message(&message_id);
             let mine = dto
@@ -1155,6 +1156,9 @@ impl Core {
                 .await
                 .map_err(|error| self.backend_failed(error))?;
             self.write(|state, _| {
+                if state.session_epoch != session {
+                    return;
+                }
                 let payload = wire::DeleteMessagePayloadDto {
                     channel_id: dto.channel_id.clone(),
                     direct_message_group_id: dto.direct_message_group_id.clone(),
@@ -1185,6 +1189,9 @@ impl Core {
             .await
             .map_err(|error| self.backend_failed(error))?;
         self.write(|state, now| {
+            if state.session_epoch != session {
+                return;
+            }
             let me = state.me_id().to_owned();
             let at = timestamp(now);
             state.edit_everywhere(&message_id, |dto| {
@@ -1241,12 +1248,17 @@ impl Core {
             return Ok(moderation);
         }
         let services = self.services().ok_or_else(|| unavailable("roles"))?;
+        let session = self.read(|state| state.session_epoch);
         let roles = services
             .backend
             .roles_controller_get_my_roles_for_channel(channel_id.to_owned())
             .await
             .map_err(|error| self.backend_failed(error))?;
-        Ok(self.write(|state, now| {
+        self.write(|state, now| {
+            // Another user's by now: not cached, and nothing is done on the strength of them.
+            if state.session_epoch != session {
+                return Err(unavailable("roles read before signing out"));
+            }
             let key = keys::scoped(keys::CHANNEL_ROLES, channel_id);
             state.cache.set(
                 key.clone(),
@@ -1254,8 +1266,8 @@ impl Core {
                 now,
             );
             state.query_changed(&key);
-            state.moderation_of(channel_id).unwrap_or_default()
-        }))
+            Ok(state.moderation_of(channel_id).unwrap_or_default())
+        })
     }
 
     /// What this user may do to others' messages in a channel. `Loading` until their roles there

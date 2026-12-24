@@ -541,6 +541,7 @@ impl Core {
         let services = self
             .services()
             .ok_or_else(|| crate::resync::unavailable("leaving a community"))?;
+        let session = self.read(|state| state.session_epoch);
         match services
             .backend
             .membership_controller_leave_community(community_id.clone())
@@ -550,7 +551,11 @@ impl Core {
             Err(error) if error.status == 404 => {}
             Err(error) => return Err(self.backend_refused(error)),
         }
-        self.write(|state, _| state.w5b_removed(&community_id, RemovalCause::Left));
+        self.write(|state, _| {
+            if state.session_epoch == session {
+                state.w5b_removed(&community_id, RemovalCause::Left);
+            }
+        });
         Ok(())
     }
 
