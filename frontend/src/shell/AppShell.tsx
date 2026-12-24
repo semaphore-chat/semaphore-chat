@@ -142,7 +142,7 @@ const AppShell: React.FC = () => {
   return (
     <LayoutProviders>
       <DesktopSignInNotice />
-      {/* The call's audio, subscriptions and behaviour, above the shell and
+      {/* The call's audio, subscriptions and behaviour, above the
           shell: what is below swaps with the route, never these. */}
       <VoiceSessionLayer>
         {choice === null ? <BarePage /> : <LoungeShell choice={choice} />}

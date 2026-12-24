@@ -48,7 +48,7 @@ export default function LoungeRoot({ choice }: LoungeRootProps): JSX.Element {
       <SystemBack />
       {/* `display: contents`: a marker for tests and the bundle check, with no box of its own. */}
       <div ref={root} data-shell="lounge" data-lounge-root={LOUNGE_ROOT_MARKER} style={{ display: 'contents' }}>
-        {/* Profiles open as the kit's Sheet here, (#848 C4, U2). */}
+        {/* Profiles open as the kit's Sheet here (#848 C4, U2). */}
         <LoungeProfileProvider>
           <LoungeFrame choice={choice} rootRef={root} />
         </LoungeProfileProvider>
