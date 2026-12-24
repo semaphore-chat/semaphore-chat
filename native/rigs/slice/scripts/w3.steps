@@ -232,7 +232,7 @@ wait core no-element home-invite-notice
 expect core element home-invite-code
 # W19: an invite still on its way when I sign out (and back in) belongs to the old session: the new
 # Home shows no code and no notice when its answer lands.
-server delay_route "{\"operationId\": \"InviteController_createInvite\", \"ms\": 3000}"
+server hold_route "{\"operationId\": \"InviteController_createInvite\"}"
 click home-invite-quick
 click user-card-menu
 wait core label "Sign out"
@@ -252,9 +252,9 @@ wait idle
 navigate /
 wait core route home
 wait core element home-invite
+server hold_route "{\"operationId\": \"InviteController_createInvite\", \"on\": false}"
 wait core requests InviteController_createInvite >= 2
 server idle
-server delay_route "{\"operationId\": \"InviteController_createInvite\", \"ms\": 0}"
 wait idle
 expect core no-element home-invite-code
 expect core no-element home-invite-notice

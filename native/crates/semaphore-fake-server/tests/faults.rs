@@ -183,3 +183,79 @@ async fn fail_next_send_also_answers_rest() {
     let (status, _) = post(&client, &base, "/api/messages", message("rest works")).await;
     assert_eq!(status, 201, "the fault is one-shot");
 }
+
+const HELD: &str = "MessagesController_findAllForChannel";
+const HELD_PATH: &str = "/api/messages/channel/channel-13";
+/// Long enough for a request that isn't held to be answered.
+const STILL_HELD: Duration = Duration::from_millis(300);
+
+async fn control(base: &str, name: &str, body: Value) {
+    let (status, answer) = post(&http(), base, &format!("/__control/{name}"), body).await;
+    assert_eq!(status, 200, "{name}: {answer}");
+}
+
+fn read(base: &str) -> tokio::task::JoinHandle<u16> {
+    let base = base.to_owned();
+    tokio::spawn(async move { get(&http(), &base, HELD_PATH).await.0 })
+}
+
+/// The held request's status, once it is let go.
+async fn answered(request: tokio::task::JoinHandle<u16>) -> u16 {
+    tokio::time::timeout(WAIT, request)
+        .await
+        .expect("the request was let go")
+        .expect("the request ran")
+}
+
+#[tokio::test]
+async fn a_held_route_waits_until_released_and_is_then_free() {
+    let server = start("big-community").await;
+    let base = server.base_url();
+    control(&base, "hold_route", json!({ "operationId": HELD })).await;
+
+    let mut first = read(&base);
+    let mut second = read(&base);
+    assert!(tokio::time::timeout(STILL_HELD, &mut first).await.is_err());
+    assert!(tokio::time::timeout(STILL_HELD, &mut second).await.is_err());
+
+    control(
+        &base,
+        "hold_route",
+        json!({ "operationId": HELD, "on": false }),
+    )
+    .await;
+    assert_eq!(answered(first).await, 200);
+    assert_eq!(answered(second).await, 200);
+    assert_eq!(answered(read(&base)).await, 200, "the hold is off");
+}
+
+#[tokio::test]
+async fn reset_releases_a_held_route() {
+    let server = start("big-community").await;
+    let base = server.base_url();
+    control(&base, "hold_route", json!({ "operationId": HELD })).await;
+
+    let mut held = read(&base);
+    assert!(tokio::time::timeout(STILL_HELD, &mut held).await.is_err());
+
+    control(&base, "reset", json!({})).await;
+    assert_eq!(answered(held).await, 200);
+    assert_eq!(answered(read(&base)).await, 200, "the hold is gone");
+}
+
+#[tokio::test]
+async fn a_forgotten_hold_ends_at_its_limit() {
+    let server = start("big-community").await;
+    let base = server.base_url();
+    let limit = Duration::from_secs(1);
+    let started = std::time::Instant::now();
+    control(
+        &base,
+        "hold_route",
+        json!({ "operationId": HELD, "limitMs": limit.as_millis() as u64 }),
+    )
+    .await;
+
+    assert_eq!(answered(read(&base)).await, 200);
+    assert!(started.elapsed() >= limit, "it waited for the limit");
+}

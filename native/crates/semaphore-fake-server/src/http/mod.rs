@@ -245,6 +245,7 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
     if let Some(delay) = inner.route_delay(operation) {
         tokio::time::sleep(delay).await;
     }
+    inner.wait_for_release(operation).await;
 
     // The idle control waits for every request to finish; the control request
     // itself must not count, or it would wait for itself.
@@ -873,6 +874,23 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
                 lock(&inner.faults).delay_routes.remove(operation);
             } else {
                 inner.delay_route(operation, std::time::Duration::from_millis(millis));
+            }
+        }
+        // `{ "operationId": string, "on"?: bool, "limitMs"?: number }`: the operation's requests
+        // wait, before their handler, until `"on": false` (or `reset`) releases them all. The
+        // hold ends by itself after `limitMs` (a minute), so a forgotten one can't hang a run.
+        "hold_route" => {
+            let Some(operation) = request.get("operationId").and_then(Value::as_str) else {
+                return invalid("operationId is required");
+            };
+            if request.get("on").and_then(Value::as_bool).unwrap_or(true) {
+                let limit = request
+                    .get("limitMs")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(60_000);
+                inner.hold_route(operation, std::time::Duration::from_millis(limit));
+            } else {
+                inner.release_route(operation);
             }
         }
         // D8: a real Web Push message for a stored subscription, for a client or device test.
