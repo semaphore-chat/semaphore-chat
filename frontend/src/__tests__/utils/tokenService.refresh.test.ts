@@ -1,7 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AxiosError, type AxiosResponse } from 'axios';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
-import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 
 vi.mock('../../utils/logger', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), dev: vi.fn(), info: vi.fn(), debug: vi.fn() },
@@ -40,7 +38,6 @@ function httpError(status: number): AxiosError {
 
 describe('tokenService refresh outcome', () => {
   beforeEach(() => {
-    setElectronAPIOverride(null);
     clearTokens();
     localStorage.clear();
     mockPost.mockReset();
@@ -77,30 +74,13 @@ describe('tokenService refresh outcome', () => {
 
     clearTokens();
     markServerSignOutOwed();
-    answer({ data: { accessToken: 'old-session', refreshToken: 'rt' } });
+    answer({ data: { accessToken: 'old-session' } });
 
     await expect(running).resolves.toEqual({ status: 'unavailable' });
     stop();
     expect(getAccessToken()).toBeNull();
     expect(isServerSignOutOwed()).toBe(true);
-    expect(localStorage.getItem('refreshToken')).toBeNull();
     expect(listener).not.toHaveBeenCalled();
-  });
-
-  it('electron: a sign-out while the rotated token is being stored leaves none stored', async () => {
-    const api = createFakeElectronAPI({
-      getRefreshToken: vi.fn().mockResolvedValue('rt'),
-      storeRefreshToken: vi.fn(async () => {
-        clearTokens();
-        return { stored: false, availability: 'unavailable' as const };
-      }),
-    });
-    setElectronAPIOverride(api);
-    mockPost.mockResolvedValue({ data: { accessToken: 'old-session', refreshToken: 'rotated' } });
-
-    await expect(refreshSession()).resolves.toEqual({ status: 'unavailable' });
-    expect(getAccessToken()).toBeNull();
-    expect(localStorage.getItem('refreshToken')).toBeNull();
   });
 
   it('returns the new token', async () => {
@@ -132,39 +112,6 @@ describe('tokenService refresh outcome', () => {
     mockPost.mockRejectedValue(new AxiosError('Network Error', AxiosError.ERR_NETWORK));
 
     await expect(refreshSession()).resolves.toEqual({ status: 'unavailable' });
-  });
-
-  it('is rejected when Electron has no refresh token to send', async () => {
-    setElectronAPIOverride(createFakeElectronAPI({ getRefreshToken: vi.fn().mockResolvedValue(null) }));
-
-    await expect(refreshSession()).resolves.toEqual({ status: 'rejected' });
-    expect(mockPost).not.toHaveBeenCalled();
-  });
-
-  // #549: an install that ran on Chromium's plain-text `basic` store kept its
-  // refresh token in localStorage. Once safeStorage becomes available (e.g. the
-  // app now picks gnome-libsecret), the next refresh must still find that token
-  // (no sign-out) and move the rotated one into encrypted storage.
-  it('migrates a plain-text localStorage refresh token to secure storage on refresh', async () => {
-    localStorage.setItem('refreshToken', 'plain-rt');
-    const api = createFakeElectronAPI({
-      getRefreshToken: vi.fn().mockResolvedValue(null), // nothing in secure-tokens/ yet
-      storeRefreshToken: vi.fn().mockResolvedValue({ stored: true, availability: 'available' }),
-    });
-    setElectronAPIOverride(api);
-    mockPost.mockResolvedValue({ data: { accessToken: 'fresh', refreshToken: 'rotated-rt' } });
-
-    await expect(refreshSession()).resolves.toEqual({ status: 'refreshed', token: 'fresh' });
-
-    expect(mockPost).toHaveBeenCalledWith(
-      expect.stringContaining('/auth/refresh'),
-      { refreshToken: 'plain-rt' },
-      expect.anything(),
-    );
-    expect(api.storeRefreshToken).toHaveBeenCalledTimes(1);
-    const stored = vi.mocked(api.storeRefreshToken!).mock.calls[0][0];
-    expect((JSON.parse(stored) as { token: string }).token).toBe('rotated-rt');
-    expect(localStorage.getItem('refreshToken')).toBeNull();
   });
 
   it('shares one request between concurrent callers', async () => {

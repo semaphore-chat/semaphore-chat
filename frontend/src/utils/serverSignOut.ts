@@ -1,9 +1,9 @@
 /**
  * The server half of signing out: the logout call (with a timeout, so local
- * sign-out never waits on a stalled server), and on the web the retry of a
+ * sign-out never waits on a stalled server), and the retry of a
  * logout that never reached the server.
  *
- * Why the retry: on the web the refresh token is an httpOnly cookie that only
+ * Why the retry: the refresh token is an httpOnly cookie that only
  * the server's logout response can delete. When that call fails, signOutSession
  * marks a server sign-out as owed (tokenService SERVER_SIGN_OUT_OWED_KEY);
  * while the flag is set no refresh is sent, so the cookie cannot silently sign
@@ -25,13 +25,9 @@ type LogoutOutcome = "confirmed" | "unauthorized" | "failed";
 /**
  * Call the logout endpoint, giving up (and aborting the request) after
  * LOGOUT_REQUEST_TIMEOUT_MS. Never throws.
- * @param refreshToken - Electron's refresh token (the web sends the cookie)
  * @param accessToken - Authenticates the call when no access token is in memory
  */
-async function callLogout(
-  refreshToken?: string,
-  accessToken?: string,
-): Promise<LogoutOutcome> {
+async function callLogout(accessToken?: string): Promise<LogoutOutcome> {
   const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<"failed">((resolve) => {
@@ -41,7 +37,8 @@ async function callLogout(
     }, LOGOUT_REQUEST_TIMEOUT_MS);
   });
   const call = authControllerLogout({
-    body: { refreshToken },
+    // Empty: the refresh token is in the cookie
+    body: {},
     signal: abort.signal,
     ...(accessToken ? { headers: { Authorization: `Bearer ${accessToken}` } } : {}),
   }).then(
@@ -61,12 +58,12 @@ async function callLogout(
 
 /**
  * The logout call of a user-initiated sign-out.
- * With the sign-out marked owed (web), an expired access token doesn't stop
+ * With the sign-out marked owed, an expired access token doesn't stop
  * it: settleOwedServerSignOut gets one for the logout.
  * @returns Whether the server confirmed the sign-out
  */
-export async function requestServerLogout(refreshToken?: string): Promise<boolean> {
-  const outcome = await callLogout(refreshToken);
+export async function requestServerLogout(): Promise<boolean> {
+  const outcome = await callLogout();
   if (outcome === "unauthorized" && isServerSignOutOwed()) return settleOwedServerSignOut();
   return outcome === "confirmed";
 }
@@ -98,7 +95,7 @@ async function settle(): Promise<boolean> {
     // has expired: get one with the refresh cookie (no session -> done)
     const token = await accessTokenForLogout();
     if (token === "none") outcome = "confirmed";
-    else if (token !== "failed" && isServerSignOutOwed()) outcome = await callLogout(undefined, token);
+    else if (token !== "failed" && isServerSignOutOwed()) outcome = await callLogout(token);
   }
   if (outcome === "confirmed") {
     clearServerSignOutOwed();

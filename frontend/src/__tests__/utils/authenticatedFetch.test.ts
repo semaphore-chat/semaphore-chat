@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fetchWithSession } from '../../utils/authenticatedFetch';
 import { clearTokens, onAuthFailure, refreshSessionWithRetry } from '../../utils/tokenService';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
-import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 import {
   expiringServer,
   refreshIsRefused,
@@ -89,14 +87,6 @@ describe('fetchWithSession', () => {
     // Let the shared refresh end, so it isn't left for the next test
     refresh.finish();
     await refreshSessionWithRetry();
-  });
-
-  it('refreshes with the stored refresh token in Electron', async () => {
-    setElectronAPIOverride(createFakeElectronAPI({ getRefreshToken: vi.fn().mockResolvedValue('stored') }));
-    expiringServer();
-    const post = refreshSucceeds();
-    expect((await fetchWithSession(URL_)).status).toBe(200);
-    expect(post.mock.calls[0][1]).toEqual({ refreshToken: 'stored' });
   });
 
   it('does not refresh after a sign-out', async () => {

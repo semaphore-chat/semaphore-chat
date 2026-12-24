@@ -10,10 +10,8 @@ import { isPushSupported } from "./pushSubscription";
 import {
   clearServerSignOutOwed,
   getAccessTokenUserId,
-  getElectronRefreshToken,
   markServerSignOutOwed,
 } from "./tokenService";
-import { isElectron } from "./platform";
 import { endLocalSession } from "./endLocalSession";
 import { requestServerLogout } from "./serverSignOut";
 import type { LoginLocationState } from "../data/auth";
@@ -78,23 +76,20 @@ async function run({
   // session to sign back in. It also stops refreshes, so if the access token
   // has expired the push removal below is lost (the logout itself gets a token
   // of its own, see requestServerLogout).
-  if (!isElectron()) markServerSignOutOwed();
+  markServerSignOutOwed();
   // Needs the session, so before the logout call
   if (isPushSupported()) await releasePushSubscription({ tellServer: true, userId });
   let confirmed = false;
   try {
-    // Electron clients must send refresh token in body since cookies don't work cross-origin
-    const refreshToken = isElectron() ? (await getElectronRefreshToken()) ?? undefined : undefined;
-    confirmed = await requestServerLogout(refreshToken);
+    confirmed = await requestServerLogout();
   } catch {
-    // Reading the Electron refresh token failed: nothing was sent
+    // Best effort: unconfirmed, so the sign-out stays owed
   } finally {
-    // On the web only the server can delete the httpOnly refresh cookie:
-    // until it confirms, the cookie must not sign anyone back in. (Electron
-    // deletes its stored refresh token in clearTokens.)
+    // Only the server can delete the httpOnly refresh cookie:
+    // until it confirms, the cookie must not sign anyone back in.
     // (Marked again: a refresh already under way may have cleared it.)
     if (confirmed) clearServerSignOutOwed();
-    else if (!isElectron()) markServerSignOutOwed();
+    else markServerSignOutOwed();
     endLocalSession(queryClient, { signedOut: true, userId });
     if (loginState) navigate("/login", { state: loginState });
     else navigate("/login");
@@ -104,10 +99,10 @@ async function run({
 /**
  * The one user-initiated sign-out sequence (useLogout, behind every sign-out
  * control): leave voice (best effort), cancel a join still connecting, forget
- * the saved voice connection, drop the socket and the push subscription, call the logout endpoint (at most LOGOUT_REQUEST_TIMEOUT_MS,
- * with the Electron refresh token in the body), then always run the shared
+ * the saved voice connection, drop the socket and the push subscription, call the logout endpoint (at most
+ * LOGOUT_REQUEST_TIMEOUT_MS), then always run the shared
  * local teardown (endLocalSession) and navigate to /login. Local sign-out
- * completes promptly even if the server can't be reached; on the web the
+ * completes promptly even if the server can't be reached; the
  * server sign-out is then owed (see serverSignOut.ts).
  *
  * A call while one is running returns the running one: a second click does

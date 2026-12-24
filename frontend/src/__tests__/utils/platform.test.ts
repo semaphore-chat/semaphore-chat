@@ -1,36 +1,18 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import {
-  isElectron,
   isMobile,
   isDesktopBrowser,
   supportsMediaDevices,
   isSecureContext,
 } from '../../utils/platform';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
 
 describe('platform utilities', () => {
   const originalUserAgent = navigator.userAgent;
-
-  beforeEach(() => {
-    // A web browser unless a test installs a bridge (setup.ts clears it after each test).
-    setElectronAPIOverride(null);
-  });
 
   afterEach(() => {
     Object.defineProperty(navigator, 'userAgent', {
       value: originalUserAgent,
       configurable: true,
-    });
-  });
-
-  describe('isElectron', () => {
-    it('returns true when the Electron bridge is present', () => {
-      setElectronAPIOverride({ isElectron: true });
-      expect(isElectron()).toBe(true);
-    });
-
-    it('returns false when electronAPI is undefined', () => {
-      expect(isElectron()).toBe(false);
     });
   });
 

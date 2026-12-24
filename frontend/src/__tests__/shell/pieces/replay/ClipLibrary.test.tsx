@@ -18,12 +18,11 @@ vi.mock('../../../../api-client/client.gen', async (importOriginal) => {
     client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
   };
 });
-const videoUrls = vi.hoisted(() => ({ asked: [] as string[], fails: false, refresh: vi.fn() }));
+const videoUrls = vi.hoisted(() => ({ asked: [] as string[] }));
 vi.mock('../../../../hooks/useVideoUrl', () => ({
   useVideoUrl: (fileId: string | null) => {
     if (fileId) videoUrls.asked.push(fileId);
-    const url = fileId && !videoUrls.fails ? `blob:http://localhost/${fileId}` : null;
-    return { url, isLoading: false, refresh: videoUrls.refresh };
+    return fileId ? `blob:http://localhost/${fileId}` : null;
   },
 }));
 
@@ -44,8 +43,6 @@ const serveOwn = (clips: ClipResponseDto[]) => server.use(http.get(`${API}/livek
 
 beforeEach(() => {
   videoUrls.asked = [];
-  videoUrls.fails = false;
-  videoUrls.refresh.mockClear();
   // The share dialog lists the user's communities.
   server.use(http.get(`${API}/community/mine`, () => HttpResponse.json<CommunityResponseDto[]>([])));
 });
@@ -81,18 +78,6 @@ describe('ClipLibrary (new design)', () => {
     expect(container.querySelector('video')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Play video raid-boss.mp4' }));
     expect(container.querySelector('video')?.getAttribute('src')).toBe('blob:http://localhost/file-1');
-  });
-
-  it('a video whose address could not be had is pressable again, and a press asks again', async () => {
-    videoUrls.fails = true;
-    serveOwn([clip()]);
-    const { user } = renderInKit(<ClipLibrary userId="me" own />);
-    const play = await screen.findByRole('button', { name: 'Play video raid-boss.mp4' });
-    await user.click(play);
-    expect(play).not.toHaveAttribute('aria-busy');
-    expect(videoUrls.refresh).not.toHaveBeenCalled();
-    await user.click(play);
-    expect(videoUrls.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("another person's clips are play and download only", async () => {

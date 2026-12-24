@@ -136,10 +136,6 @@ vi.mock('../../features/voice/screenSharePublish', () => ({
   publishScreenShare: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('../../utils/platform', () => ({
-  isElectron: vi.fn().mockReturnValue(false),
-}));
-
 vi.mock('../../hooks/useSound', () => ({
   playSound: vi.fn(),
   Sounds: {

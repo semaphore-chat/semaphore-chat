@@ -4,16 +4,6 @@
  * Centralized browser and device checks.
  */
 
-import { getElectronAPI } from './electronBridge';
-
-/**
- * Check if running in the old Electron desktop app (the preload script's bridge
- * is present, or a test override is set). Only sign-in and token code asks.
- */
-export const isElectron = (): boolean => {
-  return getElectronAPI() !== null;
-};
-
 /**
  * Check if running on macOS.
  * Decides Cmd versus Ctrl for keyboard shortcuts and their labels.

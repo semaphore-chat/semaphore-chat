@@ -84,21 +84,6 @@ function toWarnOnly(rules) {
   )
 }
 
-// The Electron bridge selectors (see the config object that uses them below).
-const electronBridgeSelectors = [
-  {
-    selector: "MemberExpression[property.name='electronAPI']",
-    message:
-      'Use getElectronAPI() (utils/electronBridge) instead of reading window.electronAPI; in tests, setElectronAPIOverride() with createFakeElectronAPI().',
-  },
-  {
-    selector:
-      "VariableDeclarator[init.name=/^(window|globalThis|self)$/] > ObjectPattern > Property[key.name='electronAPI']",
-    message:
-      'Use getElectronAPI() (utils/electronBridge) instead of destructuring electronAPI from window.',
-  },
-]
-
 // usePushToTalk is the push-to-talk engine (key listeners, mode switches) and
 // runs once per call, in components/Voice/VoiceSessionEffects.tsx. A second
 // caller would add a second set of key listeners and share one held flag in
@@ -153,39 +138,33 @@ export default tseslint.config(
       '@typescript-eslint/explicit-function-return-type': 'off',
     },
   },
-  // The old Electron app's bridge (`window.electronAPI`) is read in ONE place,
-  // src/utils/electronBridge.ts, so tests can fake it through one seam. Only
-  // sign-in and token code still uses it.
-  //
-  // The same rule also keeps the push-to-talk engine to its one call site
+  // The push-to-talk engine keeps to its one call site
   // (pushToTalkEngineSelector above) and `_id` to utils/operationKey
   // (operationKeySelector). A config object replaces a rule's options instead of
   // merging them, so each later object restates what still applies to its files.
   // Tests may write raw keys.
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/utils/electronBridge.ts', 'src/__tests__/utils/electronBridge.test.ts'],
     rules: {
-      'no-restricted-syntax': ['error', ...electronBridgeSelectors, pushToTalkEngineSelector, operationKeySelector],
+      'no-restricted-syntax': ['error', pushToTalkEngineSelector, operationKeySelector],
     },
   },
   {
     files: PUSH_TO_TALK_ENGINE_FILES,
     rules: {
-      'no-restricted-syntax': ['error', ...electronBridgeSelectors, operationKeySelector],
+      'no-restricted-syntax': ['error', operationKeySelector],
     },
   },
   {
     files: ['src/__tests__/**'],
-    ignores: ['src/__tests__/utils/electronBridge.test.ts'],
     rules: {
-      'no-restricted-syntax': ['error', ...electronBridgeSelectors],
+      'no-restricted-syntax': 'off',
     },
   },
   {
     files: [OPERATION_KEY_FILE],
     rules: {
-      'no-restricted-syntax': ['error', ...electronBridgeSelectors, pushToTalkEngineSelector],
+      'no-restricted-syntax': ['error', pushToTalkEngineSelector],
     },
   },
   // MUI is the kit's implementation detail: src/kit builds the Lounge design
@@ -196,8 +175,8 @@ export default tseslint.config(
   // exempt: they build the old themes and renderWithProviders.
   //
   // Use no-restricted-imports, not no-restricted-syntax: a second
-  // no-restricted-syntax config object would replace the Electron selectors
-  // above for every file it matches.
+  // no-restricted-syntax config object would replace the selectors above for
+  // every file it matches.
   {
     files: ['src/**/*.{ts,tsx}'],
     ignores: ['src/kit/**', 'src/__tests__/**', ...muiAllowlist.files],
