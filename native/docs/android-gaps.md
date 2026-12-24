@@ -226,6 +226,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Platform | `semaphore://` links open the app | done: community, channel, DM list, DM, invite and reset-password (signed out); after sign-in when signed out; a place this account can't see says so; a link never joins, sends or calls | `app/src/main/AndroidManifest.xml`, `app/SemaphoreHost.kt` (`openAppLink`), `app/AppModel.kt` | #1177 |
 | Platform | Invite links open the join flow | done: `semaphore://join/CODE` opens the invite's check (after sign-in when signed out; Create an account gets the code); https links can't be App Links on self-hosted servers, so they are pasted | `app/src/main/AndroidManifest.xml`, `app/AppModel.kt` (`openInviteLink`) | |
 | Platform | Share target (receive from other apps) | done: `SEND`/`SEND_MULTIPLE` for text, images, video, audio and `application/*` (no `*/*`); `ShareActivity` checks the share (no `file:`, none of the app's own providers, at most 10 files) and hands it to `MainActivity` with the grant; files copied into the cache at once (the server's limit a file, 1 GB in all, free-space margin, 30 s stall), as picked files are, and uploads stream from the copy (#1222), held through a sign-in, dropped at sign-out; direct-share shortcuts for recent conversations | `app/ShareActivity.kt`, `app/ShareIntake.kt`, `app/ShareCopier.kt`, `app/ShareStore.kt`, `res/xml/shortcuts.xml` | #1178 |
+| Platform | Finish an upload after leaving the app | done: core stays connected while something sent is unfinished, push mode included; files upload under a `dataSync` foreground service with progress and Cancel, and a file that can't be sent leaves a notification; missing: an upload lost with a killed process isn't cleared up or said (#1622) | `app/UploadService.kt`, `app/UploadWatch.kt`, `app/UploadNotification.kt` | #1622 |
 | Platform | Tablet, foldable and landscape layouts | done: the list beside the chat, and the section list beside the open page in settings, community settings and the instance admin; rotating or folding without the activity restarting (a change of screen density still restarts it) (`MainActivity` configChanges; `DeviceUnfoldTest` on an emulator checks the same activity, typed text and focus; open menus, the draft and a zoomed picture are checked in unit tests); missing: the right panel (#1378) | `screens/Panes.kt`, `app/LoungeHost.kt`, `app/SettingsPagesHost.kt` | #1192 |
 | Platform | Single instance, tray, app menu, window state | n/a (desktop only) | — | |
 
@@ -245,8 +246,8 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 7 | 0 | 0 | 0 | 1 |
-| Platform | 6 | 0 | 1 | 0 | 1 |
-| **Total** | **134** | **0** | **6** | **0** | **8** |
+| Platform | 7 | 0 | 1 | 0 | 1 |
+| **Total** | **135** | **0** | **6** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 

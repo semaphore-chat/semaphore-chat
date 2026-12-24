@@ -255,4 +255,48 @@ class HostLifecycleTest {
         state.ended()
         assertFalse("no session, nothing idle", state.idle)
     }
+
+    @Test
+    fun somethingSendingKeepsCoreConnectedInTheBackgroundUntilItSettles() {
+        state.started()
+        assertEquals(Action.None, state.sending(true))
+        assertEquals(Action.None, state.backgrounded())
+        assertTrue(state.idle)
+        assertEquals(Action.Suspend, state.sending(false))
+        assertEquals("already suspended", Action.None, state.sending(false))
+        assertEquals("a retry after giving up", Action.Resume, state.sending(true))
+    }
+
+    @Test
+    fun sendingAndEachOtherReasonHoldCoreTogether() {
+        val reasons = listOf<Pair<String, (Boolean) -> Action>>(
+            "service" to state::keepConnected,
+            "call" to state::inCall,
+            "action" to state::notificationAction,
+        )
+        state.started()
+        for ((name, reason) in reasons) {
+            state.foregrounded()
+            state.sending(true)
+            reason(true)
+            assertEquals(name, Action.None, state.backgrounded())
+            assertEquals("$name ends while sending", Action.None, reason(false))
+            assertEquals(name, Action.Suspend, state.sending(false))
+            state.foregrounded()
+            state.sending(true)
+            reason(true)
+            state.backgrounded()
+            assertEquals("sending ends during a $name", Action.None, state.sending(false))
+            assertEquals(name, Action.Suspend, reason(false))
+        }
+    }
+
+    @Test
+    fun aSessionThatEndedKeepsNothingSending() {
+        state.started()
+        state.sending(true)
+        state.ended()
+        state.started()
+        assertEquals(Action.Suspend, state.backgrounded())
+    }
 }

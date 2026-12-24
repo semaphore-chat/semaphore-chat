@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -90,6 +92,8 @@ object SemaphoreHost {
         private val cues: CallCues,
         /** Telecom for DM rings, or null where it is off. */
         private val telecom: TelecomSession? = null,
+        /** What is still sending, and what that keeps running (#1622). */
+        val uploads: UploadWatch,
     ) {
         /**
          * How many remote audio tracks of [identity] the room has subscribed (the engine's own
@@ -135,6 +139,7 @@ object SemaphoreHost {
         internal fun close() {
             network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
             runCatching { gateway.disconnect() }
+            uploads.close()
             telecom?.close()
             gateway.release()
             cues.close()
@@ -315,6 +320,7 @@ object SemaphoreHost {
         session?.voice?.foregrounded()
         // A ring moves from the notification into the app.
         session?.incoming?.setForeground(true)
+        session?.uploads?.returned()
         // An unreachable restore tries again now that the app is on screen.
         session?.model?.appForegrounded()
         if (started == null) return
@@ -337,6 +343,9 @@ object SemaphoreHost {
     fun backgroundedNow(window: Any, recreating: Boolean) {
         if (!windows.stopped(window, recreating)) return
         AppLog.d(TAG, "app background")
+        // Before the suspend decision: what is still sending keeps core connected, and the upload
+        // service can only be started while the app is leaving the screen.
+        session?.uploads?.left()
         var suspend = false
         var idle = false
         val started = synchronized(lifecycle) {
@@ -353,7 +362,7 @@ object SemaphoreHost {
         started.voice?.backgrounded()
         // No conversation is on screen now, so its messages notify again.
         core.setFocused(false)
-        // While ConnectionService runs or a call does, the socket stays open and core's
+        // While ConnectionService runs, a call does or something is still sending, the socket stays open and core's
         // notifications arrive. Core connected in the background is idle (a call does not stop it).
         when {
             suspend -> core.suspend()
@@ -375,6 +384,9 @@ object SemaphoreHost {
      * while the socket was closed resumes it.
      */
     fun inCall(on: Boolean) = applyLifecycle { state.inCall(on) }
+
+    /** Something sent is unfinished, or no longer is ([UploadWatch]): like [inCall]. */
+    fun sending(on: Boolean) = applyLifecycle { state.sending(on) }
 
     /**
      * A notification's Reply or Mark as read started or ended ([NotificationActionService]):
@@ -478,9 +490,18 @@ object SemaphoreHost {
             small = AttachmentLoader(fetchAvatar, modelScope, maxSide = { avatarSide(app, Tokens.Avatar.Md) }, budgetBytes = smallAvatarCacheBytes(), cover = true),
             large = AttachmentLoader(fetchAvatar, modelScope, maxSide = { avatarSide(app, Tokens.Avatar.Xl) }, budgetBytes = largeAvatarCacheBytes(), cover = true),
         )
+        // On the main thread, as the other lifecycle changes are, so none overtakes another.
+        val mainScope = CoroutineScope(modelScope.coroutineContext + Dispatchers.Main.immediate)
+        val uploads = UploadWatch(
+            AndroidUploadHost(app, core, mainScope),
+            mainScope,
+            online = connectivity?.activeNetwork != null,
+            away = !inForeground,
+            size = UploadNotification.size(app),
+        )
         // The network back: pictures that failed while it was gone, and still on screen, try again.
         val network = connectivity?.let {
-            watchNetwork(it, core) {
+            watchNetwork(it, core, onChanged = { up -> mainScope.launch { uploads.network(up) } }) {
                 images.retryFailed()
                 avatars.retryFailed()
             }
@@ -632,7 +653,7 @@ object SemaphoreHost {
         telecom?.started(model)
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues, telecom)
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues, telecom, uploads)
         var tapped: NotificationTap? = null
         var friends: FriendsTap? = null
         var call: CallTap? = null
@@ -661,6 +682,12 @@ object SemaphoreHost {
         when {
             suspend -> core.suspend()
             idle -> idleSender.sync { core.setIdle(it) }
+        }
+        // Once the session is published: what the watch keeps connected applies to it.
+        mainScope.launch {
+            // As the app is now: it may have left or come back during the start.
+            if (inForeground) uploads.returned() else uploads.left()
+            events.outgoing.collect { uploads.changed() }
         }
         // Before the taps: they open over it.
         model.restorePlace(place)
@@ -693,18 +720,21 @@ object SemaphoreHost {
     private fun watchNetwork(
         connectivity: ConnectivityManager,
         core: SemaphoreCore,
+        onChanged: (up: Boolean) -> Unit,
         onAvailable: () -> Unit,
     ): ConnectivityManager.NetworkCallback {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 AppLog.d(TAG, "network available")
                 core.networkChanged(NetworkState.AVAILABLE)
+                onChanged(true)
                 onAvailable()
             }
 
             override fun onLost(network: Network) {
                 AppLog.d(TAG, "network lost")
                 core.networkChanged(NetworkState.UNAVAILABLE)
+                onChanged(false)
             }
         }
         connectivity.registerDefaultNetworkCallback(callback)
@@ -739,6 +769,36 @@ object SemaphoreHost {
         runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }
             .getOrNull()
             ?: "0.0.0"
+}
+
+/** [UploadWatch]'s way to the app. */
+private class AndroidUploadHost(
+    private val app: Context,
+    private val core: SemaphoreCore,
+    private val scope: CoroutineScope,
+) : UploadHost {
+    override fun outgoing() = core.outgoing()
+
+    override fun sending(on: Boolean) = SemaphoreHost.sending(on)
+
+    override fun startService() = UploadService.start(app)
+
+    override fun alert(notice: UploadNotice?) {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        if (notice == null) {
+            manager.cancel(UploadNotification.ALERT_ID)
+        } else {
+            AndroidNotifier.createChannels(app)
+            manager.notify(UploadNotification.ALERT_ID, UploadNotification.build(app, notice))
+        }
+    }
+
+    override fun cancelUploads() {
+        scope.launch {
+            runCatching { core.cancelUploads() }
+                .onFailure { AppLog.w(TAG, "cancel failed: ${it.javaClass.simpleName}") }
+        }
+    }
 }
 
 /**

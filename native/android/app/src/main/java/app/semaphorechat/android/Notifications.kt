@@ -177,6 +177,7 @@ object NotifyChannels {
     const val MENTIONS = "mentions_replies_v2"
     const val CHANNEL_MESSAGES = "channel_messages_v2"
     const val CONNECTION = "connection"
+    const val UPLOADS = "uploads"
     const val CALLS = "voice_calls"
 
     /** Incoming friend requests: never a sound; it vibrates as the ringer mode says. */
@@ -785,6 +786,8 @@ class AndroidNotifier(
                 it.tag?.startsWith(FRIEND_REQUEST_TAG_PREFIX) == true
         }
         posted.keys.toList().forEach(::cancel)
+        // A failed upload's notice names the session's files.
+        manager.cancel(UploadNotification.ALERT_ID)
         // One posted a moment ago may not be listed yet.
         FriendRequestLedger.all(context).forEach(::cancel)
         active.forEach {
@@ -869,7 +872,7 @@ class AndroidNotifier(
         }
 
         /**
-         * The eight channels (API 26+ always has them): the message ones by [MessageChannels], the
+         * The nine channels (API 26+ always has them): the message ones by [MessageChannels], the
          * rest here. Idempotent: the system keeps the user's changes,
          * and a renamed channel (names live in strings.xml) keeps its ID, so those changes survive.
          */
@@ -881,6 +884,10 @@ class AndroidNotifier(
                 listOf(
                     NotificationChannel(NotifyChannels.CONNECTION, context.getString(R.string.channel_connection), NotificationManager.IMPORTANCE_LOW).apply {
                         description = context.getString(R.string.channel_connection_description)
+                        setShowBadge(false)
+                    },
+                    NotificationChannel(NotifyChannels.UPLOADS, context.getString(R.string.channel_uploads), NotificationManager.IMPORTANCE_LOW).apply {
+                        description = context.getString(R.string.channel_uploads_description)
                         setShowBadge(false)
                     },
                     // A call in progress: visible, never a sound or a buzz of its own.

@@ -24,6 +24,8 @@ import app.semaphorechat.android.screens.ProfileState
 import app.semaphorechat.android.screens.TextChannelItem
 import app.semaphorechat.android.screens.VoiceRoomItem
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -79,9 +81,15 @@ class EventPipe : CoreListener {
     )
     val observed: SharedFlow<CoreEvent> = broadcast.asSharedFlow()
 
+    private val outgoingCount = MutableStateFlow(0L)
+
+    /** Counts `ViewKey.Outgoing`: a state, so the last change is never dropped. */
+    val outgoing: StateFlow<Long> = outgoingCount.asStateFlow()
+
     override fun onEvent(event: CoreEvent) {
         channel.trySend(event)
         broadcast.tryEmit(event)
+        if (event is CoreEvent.ViewChanged && event.view == ViewKey.Outgoing) outgoingCount.update { it + 1 }
     }
 
     fun close() {
