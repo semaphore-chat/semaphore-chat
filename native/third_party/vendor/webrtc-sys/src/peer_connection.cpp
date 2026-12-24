@@ -86,6 +86,12 @@ PeerConnection::PeerConnection(
 
 PeerConnection::~PeerConnection() {
   RTC_LOG(LS_VERBOSE) << "PeerConnection::~PeerConnection()";
+  // Semaphore patch: close the connection with its wrapper, so a call that ends
+  // while it is still connecting can no longer crash the app. Closing twice is
+  // a no-op.
+  if (peer_connection_) {
+    peer_connection_->Close();
+  }
 }
 
 bool PeerConnection::Initialize(
