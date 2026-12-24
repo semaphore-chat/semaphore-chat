@@ -157,6 +157,7 @@ jobs:
         id: parts
         env:
           VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_PARTS_CHECK_PUBLISHED: '1'
         run: |
           set -euo pipefail
           parts="$(.github/scripts/release-parts.sh "$VERSION")"

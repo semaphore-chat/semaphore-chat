@@ -17,6 +17,7 @@ passed=0
 ok() { passed=$((passed + 1)); echo "ok   $*"; }
 fail() { echo "FAIL $*" >&2; exit 1; }
 
+unset RELEASE_PARTS_CHECK_PUBLISHED
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
@@ -171,6 +172,84 @@ newrepo
 change native/x; release 0.17.1 "Parts: Sever"
 change backend/a; section 0.17.2 "Parts: Server"
 refuses 0.17.2 "leaving out an app fix whose only tag was refused" "desktop is left out"
+
+echo "== only what was published counts"
+# A stand-in for curl: every HEAD answers 200 unless $STUB/answers has a "<part of URL> <code>"
+# line for it (code 000: no connection). Each URL asked for goes to $STUB/calls.
+export STUB="$work/stub"
+mkdir -p "$STUB/bin"
+cat >"$STUB/bin/curl" <<'SH'
+#!/usr/bin/env bash
+url="${!#}"
+echo "$url" >>"$STUB/calls"
+code=200
+while read -r match answer; do
+  if [[ "$url" == *"$match"* ]]; then code="$answer"; break; fi
+done <"$STUB/answers"
+if [[ "$url" == *ghcr.io/token* ]]; then
+  [ "$code" = 200 ] || exit 22
+  echo '{"token":"t"}'
+  exit 0
+fi
+printf '%s' "$code"
+[ "$code" != 000 ] || exit 7
+SH
+chmod +x "$STUB/bin/curl"
+real_path="$PATH"
+export PATH="$STUB/bin:$PATH" RELEASE_PARTS_CHECK_PUBLISHED=1 GITHUB_REPOSITORY=Own/Repo
+# answers <"part of URL> <code>">...
+answers() { : >"$STUB/calls"; : >"$STUB/answers"; [ $# -eq 0 ] || printf '%s\n' "$@" >"$STUB/answers"; }
+asked() { grep -qxF "$1" "$STUB/calls" || { cat "$STUB/calls" >&2; fail "not asked: $1"; }; }
+stub_says() { grep -qF -- "$1" "$work/err" || { cat "$work/err" >&2; fail "the message lacks '$1'"; }; }
+
+newrepo; change backend/a; section 0.17.1 ""; answers
+expect 0.17.1 "a full release" partial=false
+[ ! -s "$STUB/calls" ] || fail "a full release asked what was published"
+ok "a full release asks nothing"
+
+newrepo; change backend/a; section 0.17.1 "Parts: Server"; answers
+expect 0.17.1 "the first server-only release after a full one" desktop_tag=v0.17.0 android_tag=v0.17.0
+asked https://github.com/Own/Repo/releases/download/v0.17.0/native-latest.json
+grep -q ghcr "$STUB/calls" && fail "asked about the part that ships"
+newrepo; change native/x; section 0.17.1 "Parts: Desktop, Android"; answers
+expect 0.17.1 "the first apps-only release after a full one" server_tag=v0.17.0
+for image in repo-backend repo-frontend repo-recorder repo/charts/semaphore-chat; do
+  asked "https://ghcr.io/v2/own/$image/manifests/0.17.0"
+done
+ok "it asks for the three images and the chart"
+
+# 0.17.1 lists the apps (and changes nothing in them) but published nothing.
+newrepo; release 0.17.1 "Parts: Desktop, Android"; change backend/a; section 0.17.2 "Parts: Server"
+answers "download/v0.17.1/ 404"
+expect 0.17.2 "an unpublished tag is passed over" desktop_tag=v0.17.0 android_tag=v0.17.0
+newrepo; change native/x; release 0.17.1 "Parts: Desktop, Android"
+change backend/a; section 0.17.2 "Parts: Server"; answers "download/v0.17.1/ 404"
+refuses 0.17.2 "leaving out an app fix that was never published" "changed since v0.17.0"
+stub_says "v0.17.1 lists desktop but hasn't published it"
+for missing in own/repo-recorder/manifests own/repo/charts/semaphore-chat/manifests; do
+  newrepo; change backend/a; release 0.17.1 "Parts: Server"
+  change native/x; section 0.17.2 "Parts: Desktop, Android"; answers "$missing/0.17.1 404"
+  refuses 0.17.2 "leaving out a server fix with ${missing%/manifests} unpublished" "changed since v0.17.0"
+  stub_says "v0.17.1 lists server but hasn't published it"
+done
+newrepo; change backend/a; section 0.17.1 "Parts: Server"; answers "download/v0.17.0/ 404"
+refuses 0.17.1 "an unpublished full release before" "no earlier release published desktop"
+stub_says "re-run its failed jobs"
+
+newrepo; change backend/a; section 0.17.1 "Parts: Server"
+for code in 500 403 000; do
+  answers "native-latest.json $code"
+  refuses 0.17.1 "an answer of $code" "can't tell what was published"
+done
+newrepo; change native/x; section 0.17.1 "Parts: Desktop, Android"; answers "ghcr.io/token 403"
+refuses 0.17.1 "no pull token" "no ghcr.io pull token"
+export PATH="$real_path"
+unset RELEASE_PARTS_CHECK_PUBLISHED GITHUB_REPOSITORY
+for workflow in release docker-publish helm-publish; do
+  grep -qF "RELEASE_PARTS_CHECK_PUBLISHED: '1'" "$ROOT/.github/workflows/$workflow.yml" \
+    || fail "$workflow.yml doesn't check what was published"
+done
+ok "all three workflows check what was published"
 
 echo "== release notes of a partial release"
 # The backticks in its patterns are Markdown.

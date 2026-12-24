@@ -44,6 +44,7 @@ jobs:
         id: parts
         env:
           REF_NAME: ${{ github.ref_name }}
+          RELEASE_PARTS_CHECK_PUBLISHED: '1'
         run: |
           set -euo pipefail
           parts="$(.github/scripts/release-parts.sh "${REF_NAME#v}")"

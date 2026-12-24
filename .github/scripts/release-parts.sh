@@ -16,6 +16,9 @@
 # three, and nothing else is checked. A partial release is refused unless it is a patch release,
 # is newer than every other v* tag, and each part it leaves out has no changed files since its
 # tag. release.yml, docker-publish.yml and helm-publish.yml run this before they publish anything.
+# With RELEASE_PARTS_CHECK_PUBLISHED set (all three set it), a partial release counts an older tag
+# for a part only if that part was published, which it asks GitHub and ghcr.io anonymously (needs
+# curl and GITHUB_REPOSITORY).
 # Tested by .github/scripts/test-release-parts.sh.
 set -euo pipefail
 
@@ -99,6 +102,38 @@ changes_part() {
   [ "$only" = both ] || [ "$only" = "$part" ]
 }
 
+CURL=(curl -sS --connect-timeout 10 --max-time 20 --retry 3 --retry-all-errors --retry-max-time 60)
+
+# head_says <URL> [curl options]: 0 if it answers 200, 1 if 404. Anything else stops the script:
+# guessing either way could ship the wrong set of parts.
+head_says() {
+  local url="$1" code; shift
+  code="$("${CURL[@]}" -IL -o /dev/null -w '%{http_code}' "$@" "$url")" || code="${code:-000} (curl failed)"
+  case "$code" in
+    200) return 0 ;;
+    404) return 1 ;;
+    *) die "can't tell what was published: $url answered $code. Re-run this job" ;;
+  esac
+}
+
+# published <part> <X.Y.Z>: is that part of that release there to download?
+published() {
+  local repo="${GITHUB_REPOSITORY,,}" name token
+  if [ "$1" != server ]; then
+    head_says "https://github.com/$GITHUB_REPOSITORY/releases/download/v$2/native-latest.json"
+    return
+  fi
+  for name in "$repo-backend" "$repo-frontend" "$repo-recorder" "$repo/charts/semaphore-chat"; do
+    token="$("${CURL[@]}" -f "https://ghcr.io/token?scope=repository:$name:pull")" \
+      || die "can't tell what was published: no ghcr.io pull token for $name. Re-run this job"
+    token="$(sed -n 's/.*"token":"\([^"]*\)".*/\1/p' <<<"$token")"
+    [ -n "$token" ] || die "can't tell what was published: ghcr.io sent no pull token for $name"
+    head_says "https://ghcr.io/v2/$name/manifests/$2" -H "Authorization: Bearer $token" \
+      -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+      || return 1
+  done
+}
+
 # older A B: is version A lower than B?
 older() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
 
@@ -131,21 +166,45 @@ if [ "$partial" = true ]; then
   done <<<"$tags"
   [ ${#lower[@]} -gt 0 ] || die "no earlier v* tag to take the left-out parts from"
 
-  # Newest first; each tag's own CHANGELOG section says what it shipped.
-  declare -A found
+  check="${RELEASE_PARTS_CHECK_PUBLISHED:-}"
+  [ -z "$check" ] || [ -n "${GITHUB_REPOSITORY:-}" ] || die "GITHUB_REPOSITORY is not set"
+
+  # The parts to find an earlier release of: those left out, and Android for the message below.
+  needed=()
+  for part in "${PARTS[@]}"; do
+    [ "${wanted[$part]}" = true ] || needed+=("$part")
+  done
+  if [ "${wanted[desktop]}" = false ] && [ "${wanted[android]}" = true ]; then needed+=(android); fi
+
+  # Newest first; each tag's own CHANGELOG section says what it was to ship.
+  declare -A found unpublished
   while IFS= read -r other; do
     changelog="$(git show "v$other:CHANGELOG.md" 2>/dev/null || true)"
     # A tag with a bad Parts line was refused by every workflow, so it shipped nothing.
     parse_parts "$(section_of "$other" <<<"$changelog")" || continue
-    for part in "${PARTS[@]}"; do
-      if [ "${ships[$part]}" = true ] && [ -z "${found[$part]:-}" ]; then found[$part]="v$other"; fi
+    missing=false
+    for part in "${needed[@]}"; do
+      [ -z "${found[$part]:-}" ] || continue
+      if [ "${ships[$part]}" = true ]; then
+        if [ -z "$check" ] || published "$part" "$other"; then
+          found[$part]="v$other"
+          continue
+        fi
+        [ -n "${unpublished[$part]:-}" ] || unpublished[$part]="v$other"
+      fi
+      missing=true
     done
-    [ ${#found[@]} -lt ${#PARTS[@]} ] || break
+    [ "$missing" = true ] || break
   done < <(printf '%s\n' "${lower[@]}" | sort -rV)
+
+  # What to do when a tag that lists a part has not published it.
+  advice() {
+    [ -z "${unpublished[$1]:-}" ] || printf '%s' ". ${unpublished[$1]} lists $1 but hasn't published it: if its run is still going or failed, wait for it or re-run its failed jobs, then re-run this one. Otherwise add $1 to the Parts line"
+  }
 
   for part in "${PARTS[@]}"; do
     [ "${wanted[$part]}" = false ] || continue
-    [ -n "${found[$part]:-}" ] || die "no earlier release shipped $part"
+    [ -n "${found[$part]:-}" ] || die "no earlier release published $part$(advice "$part")"
     tag[$part]=${found[$part]}
   done
 
@@ -170,7 +229,7 @@ if [ "$partial" = true ]; then
     rm -f "$diff"
     if [ ${#changed[@]} -gt 0 ]; then
       printf '  %s\n' "${changed[@]}" >&2
-      die "$part is left out, but the files above changed since $since. Add it to the Parts line, or release from a branch without them"
+      die "$part is left out, but the files above changed since $since. Add it to the Parts line, or release from a branch without them$(advice "$part")"
     fi
   done
 fi
