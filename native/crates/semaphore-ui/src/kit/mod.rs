@@ -118,12 +118,12 @@ pub use media::{
     watch_tile_breakpoints,
 };
 pub use media_viewer::{MediaViewer, MediaViewerCloseReason, MediaViewerItem};
-pub(crate) use overlays::type_text;
 pub use overlays::{
     ANCHOR_GAP, Dialog, DialogCloseReason, DialogSize, Menu, MenuCloseReason, MenuEntry, MenuItem,
     MenuTone, Paper, Placement, Popover, PopoverPadding, PopoverPanel, SecondaryTone, Tip,
     tipped_mark, with_tip,
 };
+pub(crate) use overlays::{ignore_held_activation, type_text};
 pub use sheet::{Drawer, Sheet, SheetCloseReason, SheetSize, sheet_is_bottom};
 pub use split::{SplitHandle, split_key};
 pub use surface::{Surface, SurfaceScope};
