@@ -13,7 +13,7 @@ use crate::model::{Conversation, ErrorView};
 /// What core knows about one channel's wait.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SlowmodeMark {
-    /// When the last message sent from here was delivered.
+    /// When the newest message sent from here was sent, by this device's clock.
     sent_at: Option<u64>,
     /// Until when the server said to wait.
     told_until: Option<u64>,
@@ -27,16 +27,25 @@ impl State {
         match conversation {
             Conversation::Channel { id } => Some(id.clone()),
             Conversation::DirectMessage { .. } => None,
-            Conversation::Thread { parent_message_id } => {
-                self.find_message(parent_message_id)?.channel_id
-            }
+            // A thread opened without its parent loaded: its replies say the channel too.
+            Conversation::Thread { parent_message_id } => self
+                .find_message(parent_message_id)
+                .and_then(|parent| parent.channel_id)
+                .or_else(|| {
+                    self.windows
+                        .get(conversation)?
+                        .rows()
+                        .find_map(|row| row.message.dto.channel_id.clone())
+                }),
         }
     }
 
-    pub(crate) fn slowmode_delivered(&mut self, channel_id: Option<&str>, now: u64) {
+    pub(crate) fn slowmode_delivered(&mut self, channel_id: Option<&str>, sent_at: u64) {
         if let Some(channel_id) = channel_id {
             let mark = self.slowmode.entry(channel_id.to_owned()).or_default();
-            mark.sent_at = Some(now);
+            mark.sent_at = mark.sent_at.max(Some(sent_at));
+            // The delivery is newer word than an earlier refusal.
+            mark.told_until = None;
         }
     }
 
@@ -71,7 +80,10 @@ impl State {
         let after_send = mark
             .sent_at
             .map_or(0, |sent| sent.saturating_add(gap).saturating_sub(now));
-        let told = mark.told_until.map_or(0, |until| until.saturating_sub(now));
+        // Capped: the limit may have been lowered since the server said.
+        let told = mark
+            .told_until
+            .map_or(0, |until| until.saturating_sub(now).min(gap));
         after_send.max(told).max(if pending { gap } else { 0 })
     }
 }

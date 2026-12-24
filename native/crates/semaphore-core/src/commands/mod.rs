@@ -331,6 +331,7 @@ impl State {
             self.ended_sends.pop_front();
         }
         self.typing.clear();
+        self.slowmode.clear();
         self.mention_notifications.clear();
         // Dropping each upload's cancel sender stops a running upload too.
         self.uploads.clear();
