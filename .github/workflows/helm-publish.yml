@@ -5,8 +5,7 @@ on:
     branches:
       - main
     tags:
-      - 'v*.*.*'       # Full release
-      - 'helm-v*.*.*'  # Helm-only release
+      - 'v*.*.*' # A release; its CHANGELOG `Parts:` line may leave the server out
     paths:
       - 'helm/**'
       - '.github/workflows/helm-publish.yml'
@@ -25,8 +24,36 @@ permissions:
   contents: read
 
 jobs:
+  # A release can leave the server out (the `Parts:` line of its CHANGELOG.md section). A wrong
+  # line fails this job, and then nothing is published. Tags only, pushed or run by hand.
+  parts:
+    name: Release parts
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      server: ${{ steps.parts.outputs.server }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Which parts this release ships
+        id: parts
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          RELEASE_PARTS_CHECK_PUBLISHED: '1'
+        run: |
+          set -euo pipefail
+          parts="$(.github/scripts/release-parts.sh "${REF_NAME#v}")"
+          echo "$parts" | tee -a "$GITHUB_OUTPUT"
+
   publish-helm-chart:
     name: Publish Helm Chart to GHCR
+    needs: parts
+    if: ${{ !cancelled() && (needs.parts.result == 'skipped' || (needs.parts.result == 'success' && needs.parts.outputs.server == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -40,21 +67,11 @@ jobs:
 
       - name: Extract version from tag
         id: version
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG_NAME="${{ github.ref_name }}"
-            # Remove prefix (v, helm-v, etc.)
-            VERSION="${TAG_NAME#helm-}"
-            VERSION="${VERSION#v}"
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-            echo "is_release=true" >> $GITHUB_OUTPUT
-          elif [[ -n "${{ inputs.version }}" ]]; then
-            echo "version=${{ inputs.version }}" >> $GITHUB_OUTPUT
-            echo "is_release=false" >> $GITHUB_OUTPUT
-          else
-            echo "version=" >> $GITHUB_OUTPUT
-            echo "is_release=false" >> $GITHUB_OUTPUT
-          fi
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: .github/scripts/release-version.sh >> "$GITHUB_OUTPUT"
 
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
@@ -62,66 +79,73 @@ jobs:
           version: 'v3.14.0'
 
       - name: Log in to GitHub Container Registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ${{ env.REGISTRY }} --username ${{ github.actor }} --password-stdin
+          echo "$TOKEN" | helm registry login "$REGISTRY" --username "$ACTOR" --password-stdin
 
       - name: Update Chart.yaml with repository info
         run: |
           # Update the home and sources URLs in Chart.yaml
-          sed -i "s|home: .*|home: https://github.com/${{ github.repository }}|g" helm/${{ env.CHART_NAME }}/Chart.yaml
-          sed -i "s|sources:.*|sources:\n  - https://github.com/${{ github.repository }}|g" helm/${{ env.CHART_NAME }}/Chart.yaml
+          sed -i "s|home: .*|home: https://github.com/$GITHUB_REPOSITORY|g" "helm/$CHART_NAME/Chart.yaml"
+          sed -i "s|sources:.*|sources:\n  - https://github.com/$GITHUB_REPOSITORY|g" "helm/$CHART_NAME/Chart.yaml"
 
       - name: Set chart version from tag
         if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           echo "Setting Chart version to: $VERSION"
-          sed -i "s/^version:.*/version: $VERSION/" helm/${{ env.CHART_NAME }}/Chart.yaml
-          sed -i "s/^appVersion:.*/appVersion: \"$VERSION\"/" helm/${{ env.CHART_NAME }}/Chart.yaml
+          sed -i "s/^version:.*/version: $VERSION/" "helm/$CHART_NAME/Chart.yaml"
+          sed -i "s/^appVersion:.*/appVersion: \"$VERSION\"/" "helm/$CHART_NAME/Chart.yaml"
 
       - name: Package Helm chart
         run: |
           # Update dependencies (PostgreSQL and Redis subcharts)
-          helm dependency update helm/${{ env.CHART_NAME }}
+          helm dependency update "helm/$CHART_NAME"
 
           # Package the chart
-          helm package helm/${{ env.CHART_NAME }}
+          helm package "helm/$CHART_NAME"
 
       - name: Get chart version
         id: chart_version
         run: |
-          VERSION=$(helm show chart helm/${{ env.CHART_NAME }} | grep '^version:' | awk '{print $2}')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          VERSION=$(helm show chart "helm/$CHART_NAME" | grep '^version:' | awk '{print $2}')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Chart version: $VERSION"
 
       - name: Push Helm chart to GHCR
+        env:
+          CHART_VERSION: ${{ steps.chart_version.outputs.version }}
         run: |
-          CHART_VERSION=${{ steps.chart_version.outputs.version }}
-          CHART_PACKAGE="${{ env.CHART_NAME }}-${CHART_VERSION}.tgz"
+          CHART_PACKAGE="$CHART_NAME-$CHART_VERSION.tgz"
 
           # Push to GHCR as OCI artifact (using repository path)
           # Convert repository to lowercase as GHCR requires lowercase
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          helm push "${CHART_PACKAGE}" oci://${{ env.REGISTRY }}/${REPO_LOWER}/charts
+          REPO_LOWER=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          helm push "${CHART_PACKAGE}" "oci://$REGISTRY/${REPO_LOWER}/charts"
 
-          echo "Chart pushed to: oci://${{ env.REGISTRY }}/${REPO_LOWER}/charts/${{ env.CHART_NAME }}:${CHART_VERSION}"
+          echo "Chart pushed to: oci://$REGISTRY/${REPO_LOWER}/charts/$CHART_NAME:${CHART_VERSION}"
 
       - name: Generate summary
+        env:
+          CHART_VERSION: ${{ steps.chart_version.outputs.version }}
         run: |
-          CHART_VERSION=${{ steps.chart_version.outputs.version }}
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          REPO_LOWER=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
 
-          echo "## Helm Chart Published" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Chart:** \`${{ env.CHART_NAME }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "**Version:** \`${CHART_VERSION}\`" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Installation Command" >> $GITHUB_STEP_SUMMARY
-          echo '```bash' >> $GITHUB_STEP_SUMMARY
-          echo "helm install my-semaphore oci://${{ env.REGISTRY }}/${REPO_LOWER}/charts/${{ env.CHART_NAME }} --version ${CHART_VERSION}" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-
-          if [ "${{ github.ref_type }}" == "tag" ]; then
-            echo "**Release Tag:** \`${{ github.ref_name }}\`" >> $GITHUB_STEP_SUMMARY
-          fi
+          {
+            echo "## Helm Chart Published"
+            echo ""
+            echo "**Chart:** \`$CHART_NAME\`"
+            echo "**Version:** \`${CHART_VERSION}\`"
+            echo ""
+            echo "### Installation Command"
+            echo '```bash'
+            echo "helm install my-semaphore oci://$REGISTRY/${REPO_LOWER}/charts/$CHART_NAME --version ${CHART_VERSION}"
+            echo '```'
+            echo ""
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "**Release Tag:** \`$GITHUB_REF_NAME\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

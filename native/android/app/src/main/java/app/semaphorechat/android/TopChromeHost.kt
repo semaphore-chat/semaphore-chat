@@ -12,19 +12,20 @@ import app.semaphorechat.android.screens.JoinFailureNotice
 import app.semaphorechat.android.screens.selfQuality
 import app.semaphorechat.android.screens.JoinFailureAlert
 import app.semaphorechat.android.screens.pushToTalkButtonEnabled
-import android.provider.Settings
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import app.semaphorechat.android.screens.NewSignInNotice
+import app.semaphorechat.android.screens.ShellConnectionLine
+import app.semaphorechat.android.screens.SignInNotSavedNotice
+import app.semaphorechat.android.screens.TopChromeLayout
+import app.semaphorechat.android.screens.settledConnection
+import app.semaphorechat.android.screens.shellConnection
+import app.semaphorechat.android.screens.updateRowShown
+import uniffi.semaphore.SessionState
+import uniffi.semaphore.newSignInWarning
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.collectOnMain
@@ -39,7 +40,6 @@ import app.semaphorechat.android.screens.busy
 import app.semaphorechat.android.screens.callBarStatus
 import app.semaphorechat.android.screens.micOff
 import app.semaphorechat.android.screens.VoiceCallModel
-import androidx.compose.foundation.layout.BoxScope
 
 /** The call bar: in the top overlay on a phone (and outside the Lounge), under the list at Compact and Wide. */
 @Composable
@@ -67,9 +67,12 @@ internal fun CallBarRow(current: VoiceCallModel, model: AppModel, voice: VoiceSt
     )
 }
 
-/** What lies over the top of every screen: the call bar on a phone, the update row, a ringing call and notices. */
+/**
+ * The page ([content]) under what is app-wide: a ringing call, a join error, the call bar on a
+ * phone, the update row, the connection line and notices; [sheets] go over all of it.
+ */
 @Composable
-internal fun BoxScope.TopChromeHost(
+internal fun TopChromeHost(
     model: AppModel,
     voice: VoiceStore,
     route: Route,
@@ -84,38 +87,54 @@ internal fun BoxScope.TopChromeHost(
     onCloseNotice: () -> Unit,
     onMute: () -> Unit,
     onDmCall: (String, String, Boolean) -> Unit,
+    sheets: @Composable () -> Unit,
+    accountNotices: AccountNoticeStore? = SemaphoreHost.current()?.accountNotices,
+    content: @Composable () -> Unit,
 ) {
     val ended by voice.ended.collectOnMain()
     val downgraded by voice.micDowngraded.collectOnMain()
     val micUnpublished by voice.micUnpublished.collectOnMain()
     val updateState by updates.state.collectOnMain()
+    val dismissedUpdate by updates.dismissed.collectOnMain()
+    val connection by model.store.connection.collectOnMain()
     val activity = LocalContext.current.findActivity()
     val updateRetry: () -> Unit = {
         val waiting = (updates.state.value as? UpdateState.Failed)?.update
         if (waiting != null) activity?.let { updates.beginInstall(it, waiting) } else updates.checkNow()
     }
-    Column(
-        // At Compact and Wide the Lounge's centre island starts after its left column: the
-        // notices sit over the centre, not over the list and its call bar.
-        modifier = Modifier.fillMaxWidth().safeDrawingPadding()
-            .then(if (callInSlot) Modifier.padding(start = Tokens.Layout.Gutter + Tokens.Layout.LeftColumn + Tokens.Layout.Gutter) else Modifier)
-            .padding(Tokens.Space.Md).align(Alignment.TopCenter),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
-    ) {
+    val chrome: @Composable () -> Unit = {
         val current = call
         if (!callInSlot && callBarVisible(route, current) && current != null) {
             CallBarRow(current, model, voice, onMute)
         }
+        ShellConnectionLine(shellConnection(route, settledConnection(connection.toChat())))
         // A newer release from the signed feed: a non-blocking row, on every screen but the
         // Updates section that has the same controls.
-        if (!(route is Route.Settings && route.section == SettingsSection.Updates)) {
+        if (!(route is Route.Settings && route.section == SettingsSection.Updates) &&
+            updateRowShown(updateState, dismissedUpdate, inCall = current != null)
+        ) {
             UpdateBanner(
                 state = updateState,
                 onInstall = { update -> activity?.let { updates.beginInstall(it, update) } },
                 onOpenSettings = { activity?.let(updates::requestInstallPermission) },
                 onRetry = updateRetry,
+                onClose = updates::dismiss,
             )
         }
+        accountNotices?.let { AccountNotices(model, it, route) }
+        // The mic foreground type was refused after the service started, or the mic could not be
+        // published: the call listens.
+        if (current != null && (downgraded || micUnpublished)) {
+            Alert(AlertSeverity.Warning, "The microphone isn't available, so you're listening only.")
+        }
+        if (route !is Route.Voice && route !is Route.DmCall) {
+            ended?.let { CallEndedNotice(it.model, onRetry = voice::retry, onDismiss = voice::dismissEnded) }
+        }
+        notice?.let { Alert(AlertSeverity.Warning, it, onClose = onCloseNotice) }
+    }
+    // What still shows over a fullscreen share or the media viewer.
+    val urgent: @Composable () -> Unit = {
+        val current = call
         // A DM call ringing while the app is open: on every screen but its DM (whose header
         // prompt has it) and a call screen.
         ring?.let { ringing ->
@@ -130,15 +149,6 @@ internal fun BoxScope.TopChromeHost(
                 )
             }
         }
-        // The mic foreground type was refused after the service started, or the mic could not be
-        // published: the call listens.
-        if (current != null && (downgraded || micUnpublished)) {
-            Alert(AlertSeverity.Warning, "The microphone isn't available, so you're listening only.")
-        }
-        if (route !is Route.Voice && route !is Route.DmCall) {
-            ended?.let { CallEndedNotice(it.model, onRetry = voice::retry, onDismiss = voice::dismissEnded) }
-        }
-        notice?.let { Alert(AlertSeverity.Warning, it, onClose = onCloseNotice) }
         // A join without the pre-join sheet (a DM call, a ring's Answer) fails here; one from the
         // sheet shows in the sheet.
         if (prejoin == null) {
@@ -146,5 +156,32 @@ internal fun BoxScope.TopChromeHost(
                 JoinFailureAlert(it, onRetry = voice::retryJoin, onDetails = voice::openDetails, onDismiss = voice::dismissJoinError)
             }
         }
+    }
+    TopChromeLayout(chrome, urgent, over = sheets, content = content)
+}
+
+@Composable
+private fun AccountNotices(model: AppModel, notices: AccountNoticeStore, route: Route) {
+    val signIns by notices.newSignIns.collectOnMain()
+    val notSaved by notices.signInNotSaved.collectOnMain()
+    val session by model.store.session.collectOnMain()
+    val userId = (session as? SessionState.SignedIn)?.me?.id
+    signIns[userId]?.let { signIn ->
+        NewSignInNotice(
+            message = remember(signIn) { newSignInWarning(signIn.ipAddress) },
+            onReview = {
+                notices.dismissSignIn(signIn.userId)
+                model.openSettings()
+                model.openSettingsSection(SettingsSection.Sessions)
+            },
+            onDismiss = { notices.dismissSignIn(signIn.userId) },
+        )
+    }
+    val onSignInScreen = route == Route.Connect || route == Route.SignIn
+    val unreadable = remember(route) { onSignInScreen && notices.storeUnavailable() }
+    if (unreadable) {
+        SignInNotSavedNotice()
+    } else if (notSaved) {
+        SignInNotSavedNotice(onClose = notices::dismissNotSaved)
     }
 }

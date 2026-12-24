@@ -14,14 +14,21 @@ name: Release
 #     `feed` job moves the native update feed (native-preview-feed). Nobody, human or updater,
 #     sees a release with half its files, and both jobs are re-runnable on their own.
 #   - A native failure fails the release.
+#   - `prepare` reads which parts the release ships from the `Parts:` line of its CHANGELOG.md
+#     section (.github/scripts/release-parts.sh; no line: all of them), and fails on a wrong one.
+#     Without the server this workflow runs as usual (docker-publish.yml and helm-publish.yml
+#     publish nothing). Server only: nothing native is built, the release has notes and no files,
+#     is titled `Server X.Y.Z`, stays off "Latest", and the feed doesn't move.
 #
 # Dry runs: a pull request that touches the release plumbing, and every manual dispatch, build
-# everything, sign with throwaway keys, use no secret, create no tag or release, and upload the
-# whole release (its assets and notes.md) as the workflow artifact `release-<version>`. A pull
-# request builds the next minor version after the newest v* tag. Publishing is by tag push only:
+# what the release would ship, sign with throwaway keys, use no secret, create no tag or release,
+# and upload the whole release (its assets and notes.md) as the workflow artifact
+# `release-<version>`. A pull request builds the next minor version after the newest v* tag; one
+# that changes only the notes, parts or feed scripts builds no app
+# (.github/scripts/release-needs-build.sh). Publishing is by tag push only:
 # a tag pushed by this workflow's token wouldn't start docker-publish.yml and helm-publish.yml.
-# Tags are plain vX.Y.Z: a pre-release tag (v1.0.0-rc.1) still gets images and the chart from
-# docker-publish.yml and helm-publish.yml, but this workflow refuses it, so no GitHub release.
+# Tags are plain vX.Y.Z: this workflow, docker-publish.yml and helm-publish.yml each refuse a
+# pre-release tag (v1.0.0-rc.1).
 # See CLAUDE.md, "Cutting a release", and native/docs/packaging.md, "Releasing".
 
 on:
@@ -41,6 +48,10 @@ on:
       - '.github/scripts/combine-release.py'
       - '.github/scripts/release-notes.sh'
       - '.github/scripts/test-combine-release.sh'
+      - '.github/scripts/release-parts.sh'
+      - '.github/scripts/release-version.sh'
+      - '.github/scripts/release-needs-build.sh'
+      - '.github/scripts/test-release-parts.sh'
       - 'native/scripts/assemble-release.py'
       - 'native/scripts/release-notes.sh'
       - 'native/scripts/update-feed.sh'
@@ -72,13 +83,22 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       publish: ${{ steps.meta.outputs.publish }}
       previous: ${{ steps.meta.outputs.previous }}
+      apps: ${{ steps.parts.outputs.apps }}
+      server_tag: ${{ steps.parts.outputs.server_tag }}
+      desktop_tag: ${{ steps.parts.outputs.desktop_tag }}
+      android_tag: ${{ steps.parts.outputs.android_tag }}
+      build: ${{ steps.build.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Not on the tag: a test fault must not stop a release that passed them before.
       - name: Test the release scripts
-        run: .github/scripts/test-combine-release.sh
+        if: github.event_name != 'push'
+        run: |
+          .github/scripts/test-combine-release.sh
+          .github/scripts/test-release-parts.sh
       - name: Resolve the version, the tag and whether this publishes
         id: meta
         env:
@@ -135,10 +155,38 @@ jobs:
             echo "- tag: \`$tag\` (previous: \`${previous:-none}\`)"
             echo "- publishes: **$publish**"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Which parts this release ships
+        id: parts
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_PARTS_CHECK_PUBLISHED: '1'
+        run: |
+          set -euo pipefail
+          parts="$(.github/scripts/release-parts.sh "$VERSION")"
+          echo "$parts" >> "$GITHUB_OUTPUT"
+          {
+            echo '```'
+            echo "$parts"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Whether a dry run needs to build the apps
+        id: build
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          build=true
+          if [ "$EVENT" = pull_request ]; then
+            # HEAD is the PR's merge commit, HEAD^1 its base.
+            changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
+            build="$(.github/scripts/release-needs-build.sh <<<"$changed")"
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
   native:
     name: Native
     needs: prepare
+    if: needs.prepare.outputs.apps == 'true' && needs.prepare.outputs.build == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/native-build-release.yml
@@ -154,11 +202,16 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
       ANDROID_KEY_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
 
-  # Read-only: turns the native build into exactly the release's assets and its body. No `if`,
-  # so it runs only when both jobs it needs succeeded.
+  # Read-only: turns the native build into exactly the release's assets and its body. It runs when
+  # the native build succeeded, or was skipped on purpose (no app in this release, or a dry run of
+  # a script-only change). A failed or cancelled native build never gets here.
   assemble:
     name: Assemble the release
     needs: [prepare, native]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.native.result == 'success' || (needs.native.result == 'skipped' &&
+      (needs.prepare.outputs.apps == 'false' || needs.prepare.outputs.build == 'false')))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -168,17 +221,23 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       PREVIOUS: ${{ needs.prepare.outputs.previous }}
       PUBLISH: ${{ needs.prepare.outputs.publish }}
+      APPS: ${{ needs.prepare.outputs.apps }}
+      SERVER_TAG: ${{ needs.prepare.outputs.server_tag }}
+      DESKTOP_TAG: ${{ needs.prepare.outputs.desktop_tag }}
+      ANDROID_TAG: ${{ needs.prepare.outputs.android_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Download the native release
+        if: needs.native.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: native-release-${{ needs.prepare.outputs.version }}
           path: built/native
       - name: Combine the assets
+        if: needs.native.result == 'success'
         run: |
           set -euo pipefail
           signature=()
@@ -186,6 +245,7 @@ jobs:
           python3 .github/scripts/combine-release.py --version "$VERSION" \
             --native built/native "${signature[@]}" --out release/assets
       - name: Check native-latest.json names only this release's files
+        if: needs.native.result == 'success'
         run: |
           set -euo pipefail
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
@@ -208,11 +268,20 @@ jobs:
             echo
             git log --first-parent --no-merges --max-count=300 --format='- %s (%h)' "$range"
           } > release/notes/changes.md
-          cp built/native/notes.md release/notes/native.md
+          # The build leaves its notes section; without a build, write it here (release-notes.sh
+          # ignores it when no app is in the release).
+          if [ -f built/native/notes.md ]; then
+            cp built/native/notes.md release/notes/native.md
+          else
+            native/scripts/release-notes.sh --section "$VERSION" HEAD "$GITHUB_REPOSITORY" \
+              > release/notes/native.md
+          fi
           .github/scripts/release-notes.sh "$VERSION" "$GITHUB_REPOSITORY" \
             release/notes/changes.md release/notes/native.md > release/notes.md
           cat release/notes.md >> "$GITHUB_STEP_SUMMARY"
-          ( cd release/assets && ls -l && sha256sum --quiet -c SHA256SUMS )
+          if [ -d release/assets ]; then
+            ( cd release/assets && ls -l && sha256sum --quiet -c SHA256SUMS )
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-${{ needs.prepare.outputs.version }}
@@ -226,7 +295,7 @@ jobs:
   publish:
     name: Publish the release
     needs: [prepare, assemble]
-    if: needs.prepare.outputs.publish == 'true' && needs.assemble.result == 'success'
+    if: ${{ !cancelled() && needs.prepare.outputs.publish == 'true' && needs.assemble.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -235,6 +304,10 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ needs.prepare.outputs.tag }}
       PREVIOUS: ${{ needs.prepare.outputs.previous }}
+      APPS: ${{ needs.prepare.outputs.apps }}
+      SERVER_TAG: ${{ needs.prepare.outputs.server_tag }}
+      DESKTOP_TAG: ${{ needs.prepare.outputs.desktop_tag }}
+      ANDROID_TAG: ${{ needs.prepare.outputs.android_tag }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -246,9 +319,21 @@ jobs:
           name: release-${{ needs.prepare.outputs.version }}
           path: out
       - name: Verify the native signature again
+        if: env.APPS == 'true'
         run: |
           native/scripts/manifest-signature.sh verify \
             native/packaging/update-signing-key.pub.pem out/assets/native-latest.json
+      # A server-only release has no files, its own title, and leaves "Latest" (which the app
+      # download links follow) where it is.
+      - name: Title, files and Latest
+        run: |
+          if [ "$APPS" = true ]; then
+            echo "TITLE=Semaphore Chat $VERSION" >> "$GITHUB_ENV"
+            echo "LATEST=true" >> "$GITHUB_ENV"
+          else
+            echo "TITLE=Server $VERSION" >> "$GITHUB_ENV"
+            echo "LATEST=false" >> "$GITHUB_ENV"
+          fi
       - name: What an earlier attempt left
         id: state
         run: |
@@ -270,28 +355,36 @@ jobs:
       - name: Create the release as a draft, with every asset
         if: steps.state.outputs.state == 'none'
         run: |
-          gh release create "$TAG" --verify-tag --draft --title "Semaphore Chat $VERSION" \
-            --notes-file notes.md out/assets/*
+          set -euo pipefail
+          assets=()
+          [ "$APPS" = true ] && assets=(out/assets/*)
+          gh release create "$TAG" --verify-tag --draft --title "$TITLE" \
+            --notes-file notes.md "${assets[@]}"
       # A draft from an earlier attempt: (re)upload every asset (an interrupted upload may have
       # left one half there) and refresh the notes.
       - name: Complete the draft from an earlier attempt
         if: steps.state.outputs.state == 'draft'
         run: |
           set -euo pipefail
-          gh release upload "$TAG" out/assets/* --clobber
-          gh release edit "$TAG" --title "Semaphore Chat $VERSION" --notes-file notes.md
+          if [ "$APPS" = true ]; then
+            gh release upload "$TAG" out/assets/* --clobber
+          fi
+          gh release edit "$TAG" --title "$TITLE" --notes-file notes.md
       # Also the gate for a published release from an earlier attempt: it must hold exactly
       # these assets, or nothing more is done.
       - name: Check every asset is on the release
         run: |
           set -euo pipefail
           published="$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)"
-          expected="$(find out/assets -maxdepth 1 -type f -printf '%f\n' | sort)"
+          expected=""
+          if [ "$APPS" = true ]; then
+            expected="$(find out/assets -maxdepth 1 -type f -printf '%f\n' | sort)"
+          fi
           [ "$published" = "$expected" ] \
             || { echo "::error::the release's assets differ:"; diff <(echo "$expected") <(echo "$published"); exit 1; }
-      - name: Publish as the Latest release
+      - name: Publish the draft
         if: steps.state.outputs.state != 'published'
-        run: gh release edit "$TAG" --draft=false --prerelease=false --latest
+        run: gh release edit "$TAG" --draft=false --prerelease=false --latest="$LATEST"
 
   # Last, so the feed never names a file that isn't published; its own job, so it can be re-run
   # alone.
@@ -300,7 +393,7 @@ jobs:
   feed:
     name: Move the native update feed
     needs: [prepare, publish]
-    if: needs.publish.result == 'success'
+    if: ${{ !cancelled() && needs.prepare.outputs.apps == 'true' && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

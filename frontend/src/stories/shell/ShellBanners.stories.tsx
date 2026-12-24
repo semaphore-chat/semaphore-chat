@@ -16,7 +16,7 @@ const noop = () => undefined;
 
 const incomingCall: ShellBannersModel['incomingCall'] = { callerName: 'pri', groupName: 'pri', onJoin: noop, onDecline: noop };
 const signIn: ShellBannersModel['signIn'] = {
-  message: "A desktop app just signed in to your account. If this wasn't you, change your password.",
+  message: "Your account was signed in to on another device. If this wasn't you, change your password.",
   onDismiss: noop,
 };
 const webUpdate: ShellBannersModel['webUpdate'] = { onReload: noop };
@@ -64,7 +64,7 @@ export const Connecting = () => <Row mode="dark" model={{ connection: 'connectin
 /** The server unreachable, light. */
 export const ConnectionLight = () => <Row mode="light" model={{ connection: 'unreachable' }} />;
 
-/** A desktop app signed in to the account: stays until dismissed. */
+/** The account was signed in to on another device: stays until dismissed. */
 export const SignIn = () => <Row mode="dark" model={{ signIn }} />;
 
 /** Two at once: the call above the connection notice. */

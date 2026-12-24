@@ -11,13 +11,7 @@ pub const SEEK_STEP: Duration = Duration::from_secs(5);
 /// Up and down change the volume this much.
 pub const VOLUME_STEP: f32 = 0.1;
 
-/// The speeds the players offer, as recorded first being 1.0.
-pub const SPEEDS: [f32; 5] = [0.5, 1., 1.25, 1.5, 2.];
-
-/// "1x", "1.25x".
-pub fn speed_label(speed: f32) -> String {
-    format!("{speed}x")
-}
+pub use semaphore_core::wording::{PLAYBACK_SPEEDS as SPEEDS, speed_label};
 
 /// The web's video box: 100% wide up to the row's width, at most 400 px tall, the whole frame.
 pub const VIDEO_MAX_WIDTH: f32 = 480.;

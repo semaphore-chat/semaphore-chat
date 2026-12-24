@@ -154,7 +154,7 @@ participant with video: `native/scripts/slice-e2e.sh --voice`'s publisher line, 
 - [ ] Sign out, then: Forgot password? (with a server that has password reset), Register here, an
   invite link (`xdg-open 'semaphore://join/CODE'`) that registers, and Sign in with browser: the
   browser opens the instance's page; approving there signs the app in.
-- [ ] Signed in on another device with the browser flow: the "A desktop app signed in" banner here,
+- [ ] Signed in on another device with the browser flow: the "Your account was signed in to on another device" banner here,
   until dismissed; Review sessions opens the list.
 - [ ] Create a community from the rail's "+" (and from Home with none): it opens.
 

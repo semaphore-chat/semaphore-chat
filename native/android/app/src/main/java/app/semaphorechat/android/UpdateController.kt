@@ -26,6 +26,7 @@ import app.semaphorechat.android.screens.UPDATE_CHECK_INTERVAL_MS
 import app.semaphorechat.android.screens.UpdateInfo
 import app.semaphorechat.android.screens.UpdateMachine
 import app.semaphorechat.android.screens.UpdateState
+import app.semaphorechat.android.screens.offered
 import app.semaphorechat.android.screens.updateCheckDue
 import uniffi.semaphore_mobile.checkForUpdate
 
@@ -57,6 +58,30 @@ class UpdateController(
 
     private val _automatic = MutableStateFlow(storage.automatic)
     val automatic: StateFlow<Boolean> = _automatic.asStateFlow()
+
+    private val _dismissed = MutableStateFlow(storage.dismissedVersion)
+
+    /** The version whose row was closed: Settings > Updates still offers it. */
+    val dismissed: StateFlow<String?> = _dismissed.asStateFlow()
+
+    /** The row's close button. A failed check names no version, so it is just cleared. */
+    fun dismiss() {
+        val version = machine.state.offered?.version
+        if (version == null) {
+            machine.idle()
+            publish()
+        } else {
+            rememberDismissed(version)
+            // Else checks stay blocked, and a grant given later installs the closed version.
+            machine.stopWaiting()
+            publish()
+        }
+    }
+
+    private fun rememberDismissed(version: String?) {
+        storage.dismissedVersion = version
+        _dismissed.value = version
+    }
 
     /** One install at a time: the session's broadcast receiver lives here. */
     private var installer: UpdateInstaller? = null
@@ -109,7 +134,7 @@ class UpdateController(
             result.onSuccess { update ->
                 machine.checked(update)
             }.onFailure { failure ->
-                machine.failed(null, failure.message ?: "The update check failed.")
+                machine.checkFailed(failure.message ?: "The update check failed.")
             }
             publish()
         }
@@ -128,6 +153,8 @@ class UpdateController(
      */
     fun beginInstall(activity: Activity, update: UpdateInfo) {
         if (download?.isActive == true) return
+        // Asked for from Settings after the row was closed: the row follows it again.
+        rememberDismissed(null)
         if (!UpdateInstaller.canInstall(context)) {
             machine.needsPermission(update)
             publish()

@@ -1197,6 +1197,7 @@ impl State {
             // "Your account signed in on a desktop app": a warning, and a new row in the sessions.
             ServerEvent::DesktopSignIn(event) => {
                 self.push_event(crate::platform::CoreEvent::DesktopSignedIn {
+                    user_id: self.me_id().to_owned(),
                     ip_address: event.ip_address.clone().filter(|ip| !ip.is_empty()),
                     at_ms: event.signed_in_at.as_millisecond(),
                 });

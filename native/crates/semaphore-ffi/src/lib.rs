@@ -945,6 +945,7 @@ pub enum CoreEvent {
         read: Option<ReadMark>,
     },
     DesktopSignedIn {
+        user_id: String,
         ip_address: Option<String>,
         at_ms: i64,
     },
