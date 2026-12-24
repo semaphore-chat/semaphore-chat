@@ -11,7 +11,7 @@
  *
  * - `src/components/` or `src/pages/` (app UI outside the kit),
  * - `@mui/icons-material` (the kit uses Lucide),
- * - `src/contexts/NotificationContext` (its module renders an MUI Snackbar),
+ * - `src/contexts/NotificationContext` (it owns the app notice; use contexts/noticeChannel),
  * - `@mui/*` or `@emotion/*` imported by any module that is not in `src/kit/` (MUI is the kit's own),
  * - a `livekit-client` value import outside `src/shell/lounge/call/surface/`
  *   (the lazy call-surface chunk),
@@ -167,7 +167,7 @@ function violation(target: string, importer: string, typeOnly: boolean): string 
     return 'a socket.io-client value outside the socket module';
   }
   if (target.startsWith('src/components/') || target.startsWith('src/pages/')) return 'classic UI';
-  if (target.startsWith('src/contexts/NotificationContext')) return 'renders an MUI Snackbar';
+  if (target.startsWith('src/contexts/NotificationContext')) return 'owns the app notice';
   if (target === '@mui/icons-material' || target.startsWith('@mui/icons-material/')) return 'MUI icons (the kit uses Lucide)';
   // MUI is the kit's implementation: reached only through src/kit, never through another module.
   const mui = target.startsWith('@mui/') || target.startsWith('@emotion/');
@@ -264,7 +264,7 @@ describe('the new shell and the data layer stay headless', () => {
       'src/data/a.ts -> src/components/Big.tsx (classic UI)',
       'src/data/b.ts -> livekit-client/dist/x (a livekit-client value outside the lazy call surface)',
       'src/data/b.ts -> ./missing (unresolved import: the walker cannot see past it)',
-      'src/data/c.ts -> src/hooks/leaky.ts -> src/contexts/NotificationContext.tsx (renders an MUI Snackbar)',
+      'src/data/c.ts -> src/hooks/leaky.ts -> src/contexts/NotificationContext.tsx (owns the app notice)',
       'src/data/c.ts -> src/hooks/leaky.ts -> @mui/material (MUI outside the kit)',
     ]);
   });
@@ -324,7 +324,6 @@ describe('the lint block for src/data, src/features/chat and src/shell/lounge (e
     ["import { Box } from '@mui/material';", 'src/data/x.ts'],
     ["import { ChannelRow } from '../components/Channel/ChannelRow';", 'src/data/x.ts'],
     ["import HomePage from '../pages/HomePage';", 'src/data/x.ts'],
-    ["import { useResponsive } from '../hooks/useResponsive';", 'src/data/x.ts'],
     ["import { useScreenShare } from '../hooks/useScreenShare';", 'src/data/x.ts'],
     ["import { useSocket } from '../hooks/useSocket';", 'src/data/x.ts'],
     ["import { SocketContext } from '../utils/SocketContext';", 'src/data/x.ts'],

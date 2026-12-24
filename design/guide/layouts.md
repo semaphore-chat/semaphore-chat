@@ -44,6 +44,10 @@ first connect, a short drop) never shows. It sits inside the safe area, takes it
 template below fills what is left, so no island is pushed off the screen. With
 no banner there is no row and no gap.
 
+A screen that does not build its own frame's `banner`, such as a sign-in screen,
+can be given one from above with `FrameBannerProvider` (web): every `AppFrame`
+inside it shows that row, unless the frame has a `banner` of its own.
+
 **The on-screen keyboard (phones).** While the keyboard is up, the frame ends
 where the keyboard starts, and it gives up the home-indicator padding, because
 the bottom of the screen is now the keyboard. A template that has a dock bar
