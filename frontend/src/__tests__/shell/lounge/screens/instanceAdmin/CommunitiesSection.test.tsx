@@ -58,8 +58,7 @@ describe('CommunitiesSection', () => {
     const confirm = within(dialog).getByRole('button', { name: 'Delete community' });
     const name = within(dialog).getByRole('textbox', { name: /Community name/ });
     await user.type(name, 'Couch');
-    await user.click(confirm);
-    expect(m.remove).not.toHaveBeenCalled();
+    expect(confirm).toBeDisabled();
     await user.type(name, ' Co-op');
     await user.click(confirm);
     expect(m.remove).toHaveBeenCalledWith('c-1');
