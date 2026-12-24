@@ -16,4 +16,8 @@ object KitText {
     const val DISMISS = "Dismiss"
     const val BACK = "Back"
     const val CLOSE = "Close"
+
+    /** A push-to-talk button's double tap, with a screen reader: "Double-tap to start talking". */
+    const val START_TALKING = "start talking"
+    const val STOP_TALKING = "stop talking"
 }
