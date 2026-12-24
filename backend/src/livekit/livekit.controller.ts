@@ -77,6 +77,7 @@ import { extractAccessToken } from '@/auth/access-token-extractor';
 import type { AccessTokenClaims } from '@/auth/token-blacklist.service';
 import { STORED_FILE_CSP } from '@/file/file-disposition';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
+import { sendPreview } from './replay-preview-response';
 
 @Controller('livekit')
 @UseGuards(JwtAuthGuard, RbacGuard)
@@ -445,9 +446,9 @@ export class LivekitController {
   }
 
   /**
-   * Snapshot the replay buffer into one MP4 for the trim preview (stream
-   * copy, no encode). Each copies the whole buffer: 10 a minute, one at a
-   * time per user (429).
+   * Snapshot the replay buffer for the trim preview: an MP4 index over the
+   * recorded chunks, no copy and no encode. 10 a minute, one at a time per
+   * user (429 when another takes more than 10 s).
    */
   @Post('replay/preview/snapshot')
   @Throttle({
@@ -463,6 +464,12 @@ export class LivekitController {
 
   /** A preview snapshot, with range requests: MP4 (H.264/AAC). */
   @Get('replay/preview/snapshot/:snapshotId')
+  // A player asks in many ranges; the global limits would cut a few seeks off
+  @Throttle({
+    short: { limit: 100, ttl: 1000 },
+    medium: { limit: 600, ttl: 10000 },
+    long: { limit: 3000, ttl: 60000 },
+  })
   @ApiOkResponse({
     description: 'Preview snapshot (MP4)',
     content: {
@@ -475,22 +482,25 @@ export class LivekitController {
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ): Promise<void> {
-    const snapshot = await this.livekitReplayService.getPreviewSnapshotPath(
-      req.user.id,
-      snapshotId,
-    );
-    const snapshotPath = snapshot.path;
-    res.setHeader('Content-Type', snapshot.contentType);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', STORED_FILE_CSP);
-    res.setHeader('Cache-Control', 'private, max-age=3600'); // immutable while it exists
-    res.sendFile(snapshotPath, (err) => {
-      void snapshot.release();
-      if (err && !res.headersSent) {
-        this.logger.error(`Error serving snapshot ${snapshotId}:`, err);
-        res.status(404).send('Snapshot not found');
+    const { release, ...file } =
+      await this.livekitReplayService.getPreviewSnapshot(
+        req.user.id,
+        snapshotId,
+      );
+    try {
+      await sendPreview(req, res, file);
+    } catch (error) {
+      // Nothing sent yet: the usual error answer. Later: the connection
+      // is closed already
+      if (!res.headersSent) throw error;
+      if (
+        (error as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE'
+      ) {
+        this.logger.error(`Error serving snapshot ${snapshotId}:`, error);
       }
-    });
+    } finally {
+      await release();
+    }
   }
 
   /**

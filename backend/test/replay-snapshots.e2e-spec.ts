@@ -292,7 +292,18 @@ describe('Replay snapshots (e2e)', () => {
     it('after the reader goes away half-way', async () => {
       const a = await make();
       // More than the sockets buffer, so it is still being sent
-      await fs.writeFile(a.path, Buffer.alloc(64 * 1024 * 1024));
+      const length = 64 * 1024 * 1024;
+      const headLength = (await fs.stat(a.path)).size;
+      await fs.writeFile(path.join(a.dir, 'big'), Buffer.alloc(length));
+      await fs.writeFile(
+        path.join(a.dir, 'preview.json'),
+        JSON.stringify([{ at: headLength, length, file: 'big', from: 0 }]),
+      );
+      await redis().set(
+        key(a),
+        JSON.stringify({ ...a, previewSize: headLength + length }),
+        'KEEPTTL',
+      );
       const server = f.app.getHttpServer() as unknown as Server;
       if (!server.listening) {
         await new Promise<void>((resolve) => server.listen(0, resolve));

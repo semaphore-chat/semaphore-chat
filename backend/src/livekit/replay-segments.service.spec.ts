@@ -422,6 +422,21 @@ describe('ReplaySegmentsService', () => {
       ]);
     });
 
+    it('deletes an index half-stored before the oldest kept chunk', async () => {
+      await chunks(60);
+      const tmp = (seq: number) =>
+        `${name(seq).replace('.mkv', '.idx')}.0f8b2a4e-1c6d-4f2a-9b3e-5a7d8c9e0f11.tmp`;
+      for (const seq of [2, 50]) {
+        await fs.writeFile(path.join(sessionDir, tmp(seq)), 'x');
+      }
+
+      await service.trimActiveSessions();
+
+      const left = await onDisk();
+      expect(left).not.toContain(tmp(2));
+      expect(left).toContain(tmp(50));
+    });
+
     it('trims even when the rows of ended sessions cannot be deleted', async () => {
       await chunks(60);
       databaseService.replayChunk.deleteMany.mockImplementation(((args: {

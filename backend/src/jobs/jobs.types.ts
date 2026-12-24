@@ -50,6 +50,17 @@ export interface TimeoutExpiryJobData {
 export interface ReplayClipSource {
   /** ffconcat list of the chunks (absolute paths on the replay volume) */
   concat: string;
+  /**
+   * The plan's chunks: the copy makes its own list from these, filling in
+   * silence. Absent on a job queued before an upgrade, which has `concat`.
+   */
+  entries?: {
+    seq: number;
+    path: string;
+    durationSeconds: number;
+    segment: number;
+    needsSilence: boolean;
+  }[];
   durationSeconds: number;
   hasAudio: boolean;
   /** The largest picture of the chunks */

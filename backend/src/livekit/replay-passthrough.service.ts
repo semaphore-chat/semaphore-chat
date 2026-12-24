@@ -14,8 +14,14 @@ import { Cron } from '@nestjs/schedule';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Job, Queue, QueueEvents } from 'bullmq';
 import { randomUUID } from 'crypto';
-import { Dirent, promises as fs } from 'fs';
+import {
+  createReadStream,
+  createWriteStream,
+  Dirent,
+  promises as fs,
+} from 'fs';
 import * as path from 'path';
+import { pipeline } from 'stream/promises';
 import type { Redis } from 'ioredis';
 import { EgressSession } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
@@ -39,9 +45,16 @@ import {
   clipCopyArgs,
   concatList,
   silenceArgs,
-  snapshotArgs,
 } from './replay-media';
-import { probeVideo, runFfmpeg } from './ffmpeg-exec';
+import { runFfmpeg } from './ffmpeg-exec';
+import {
+  ChunkIndex,
+  chunkDurationSeconds,
+  chunkIndexPath,
+  readChunkIndex,
+  readChunkIndexes,
+} from './replay-chunk-index';
+import { buildVirtualMp4 } from './replay-virtual-mp4';
 import {
   RECORDER_EVENTS_GROUP,
   RECORDER_LEASE_ENDED,
@@ -64,9 +77,10 @@ const SNAPSHOT_TTL_SECONDS = 3600;
  * Snapshots and clip copies work in `<REPLAY_SEGMENTS_PATH>/_replay-work`,
  * outside the session directories, so ending a share (which deletes its
  * directory) doesn't pull files from under a queued or running clip:
- * - `snapshots/<session>/<snapshot>/`: links to the chunks, silent fills,
- *   the open chunk's copy, the concat list and the preview;
- * - `clips/<job>.mp4`: the copy's output, moved away by the finalize.
+ * - `snapshots/<session>/<snapshot>/`: links to the chunks (copies where the
+ *   storage has no hard links) and, for a preview, its MP4 head and layout;
+ * - `clips/<job>.mp4`: the copy's output, moved away by the finalize (and,
+ *   while it is made, its concat list and silent fills).
  * The orphan sweep (ReplaySegmentsService) leaves this directory alone;
  * sweepWork tidies it.
  */
@@ -89,13 +103,12 @@ const IN_USE_REFRESH_MS = 30_000;
 const CLIP_OUTPUT_MAX_AGE_MS = 24 * 3600 * 1000;
 /**
  * A snapshot's files: its last use (mtime; marked while it is built), its
- * concat list (mtime: when it was made), its preview, and its references.
+ * preview's head and layout (mtime: when it was made), and its references.
  * One per queued clip cut from it, and a live one per download copying it,
  * request reading it or run of a clip job: marked while that goes on, and
  * stale SNAPSHOT_IDLE_MS after it stopped.
  */
 const SNAPSHOT_USED_FILE = '.used';
-const SNAPSHOT_PLAN_FILE = 'plan.ffconcat';
 const CLIP_REF_PREFIX = 'ref-';
 const LIVE_REF_PREFIX = `${CLIP_REF_PREFIX}live-`;
 /**
@@ -111,6 +124,12 @@ const CLIP_OUTCOME_TTL_SECONDS = 24 * 3600;
 const CLIP_LATE_WAIT_MS = 2 * 60 * 1000;
 /** One preview snapshot per user at a time (the lock's longest life). */
 const SNAPSHOT_LOCK_MS = 5 * 60 * 1000;
+/** How long a preview waits for the user's other one. */
+const SNAPSHOT_LOCK_WAIT_MS = 10_000;
+/** A read gives a preview's record its full life again when less is left. */
+const SNAPSHOT_RENEW_SECONDS = 1800;
+/** Clip entries this close to the range get their silence filled in too. */
+const SILENCE_MARGIN_SECONDS = 1;
 /**
  * One user's start holds the others back with a short lock, renewed while it
  * runs. They wait longer than the lock lasts, so a start whose process died
@@ -147,10 +166,12 @@ export interface ReplaySnapshot {
   sessionId: string;
   /** Absolute path of the snapshot's directory (outside the session's) */
   dir: string;
-  /** Absolute path of the preview (MP4) */
+  /** Absolute path of the preview's head (the MP4 up to its media data) */
   path: string;
+  /** Length of the preview; absent when the snapshot has none */
+  previewSize?: number;
   plan: RecordingPlan;
-  /** The plan's ffconcat list (absolute paths in the snapshot's directory) */
+  /** The plan's ffconcat list, without silent fills (see copyClip) */
   concat: string;
   /** Wall-clock time of the snapshot's 0, in ms since the epoch */
   startWallMs: number;
@@ -188,7 +209,8 @@ interface OpenChunk {
  *   removes it to stop. The recorder reports finished chunks on its events
  *   stream (ReplayRecorderEventsService), which become ReplayChunk rows.
  * - Preview: a snapshot, the finished chunks plus what the recorder has
- *   written of the open one, stream-copied into one MP4.
+ *   indexed of the open one, behind an MP4 index that points into them
+ *   (replay-virtual-mp4.ts): no media is copied.
  * - Clips: the chunks are stream-copied into an MP4 in the API, in a
  *   `replay-clip` job (ReplayClipCopyProcessor) that then finalizes it, or
  *   inline for a download.
@@ -198,6 +220,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   private readonly logger = new Logger(ReplayPassthroughService.name);
   private readonly chunkSeconds: number;
   private readonly queueEvents = new Map<string, QueueEvents>();
+  private warnedCopies = false;
   private readonly copySlots = new ProcessSlots(
     COPY_DOWNLOAD_SLOTS,
     COPY_SLOT_WAIT_MS,
@@ -429,9 +452,9 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   // ---------------------------------------------------------------------------
 
   /**
-   * Snapshot the buffer (its last SNAPSHOT_MAX_SECONDS) into one WebM or
-   * MP4: the finished chunks and what the recorder has written of the open
-   * one.
+   * Snapshot the buffer (its last SNAPSHOT_MAX_SECONDS): the finished chunks
+   * and what the recorder has indexed of the open one, and, for a preview,
+   * the MP4 head and layout that play them as one file.
    */
   async createSnapshot(
     userId: string,
@@ -444,6 +467,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     await this.storageService.ensureDirectory(dir);
     const used = path.join(dir, SNAPSHOT_USED_FILE);
     let stopMarking: (() => void) | undefined;
+    const steps = stepTimer();
     try {
       // In use from here until it is made: the prune leaves it alone
       await fs.writeFile(used, '');
@@ -459,6 +483,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
         orderBy: { seq: 'desc' },
         take: SNAPSHOT_MAX_CHUNKS,
       });
+      steps.add('state');
       return await this.buildSnapshot({
         userId,
         session,
@@ -470,6 +495,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
         ),
         open,
         preview,
+        steps,
       });
     } catch (error) {
       await fs.rm(dir, { recursive: true, force: true });
@@ -542,8 +568,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   }
 
   /**
-   * Run `make` (a preview snapshot) unless one of the user's is being made
-   * already (429): each copies the whole buffer, so they don't pile up.
+   * Run `make` (a preview snapshot) after any other one of the same user is
+   * done; 429 if that takes more than SNAPSHOT_LOCK_WAIT_MS.
    */
   async withSnapshotLock<T>(
     userId: string,
@@ -551,18 +577,17 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   ): Promise<T> {
     const key = `replay:snapshot-lock:${userId}`;
     const token = randomUUID();
-    const locked = await this.redis.set(
-      key,
-      token,
-      'PX',
-      SNAPSHOT_LOCK_MS,
-      'NX',
-    );
-    if (locked !== 'OK') {
-      throw new HttpException(
-        'A replay preview is already being made. Wait for it to finish.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+    const deadline = Date.now() + SNAPSHOT_LOCK_WAIT_MS;
+    while (
+      (await this.redis.set(key, token, 'PX', SNAPSHOT_LOCK_MS, 'NX')) !== 'OK'
+    ) {
+      if (Date.now() >= deadline) {
+        throw new HttpException(
+          'A replay preview is already being made. Wait for it to finish.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
     try {
       return await make();
@@ -579,9 +604,9 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     chunks: RecorderChunk[];
     open: OpenChunk | null;
     preview: boolean;
+    steps: StepTimer;
   }): Promise<ReplaySnapshot> {
-    const { userId, session, snapshotId, dir } = params;
-    const sessionDir = this.sessionDir(session);
+    const { userId, session, snapshotId, dir, steps } = params;
     // Replay is H.264 only. The newest chunk decides, not the codec LiveKit
     // listed at start (which may have been unknown then).
     const codec = params.open
@@ -589,69 +614,43 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       : (params.chunks.at(-1)?.codec ??
         (session.videoCodec ? videoCodecOf(session.videoCodec) : undefined));
     if (codec) assertH264Codec(codec);
-    const chunks: PlanChunk[] = [];
-    for (const row of params.chunks) {
-      if (row.codec !== codec) continue;
-      const source = path.join(sessionDir, row.filename);
-      try {
-        // The snapshot keeps its own link to each chunk: the session's end
-        // removes its directory, and a trim or a queued clip can outlast it.
-        const file = await keepFile(source, dir);
-        const durationSeconds =
-          row.durationSeconds ?? (await probeVideo(file)).durationSeconds;
-        chunks.push({
-          seq: row.seq,
-          path: file,
-          startSeconds: row.startSeconds,
-          durationSeconds,
-          recovered: row.recovered,
-          width: row.width,
-          height: row.height,
-          hasAudio: row.hasAudio,
-          sync: row.sync,
-          epochSync: row.epochSync,
-          recorder: row.recorder,
-        });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          this.logger.warn(
-            `Skipping unreadable chunk ${source}: ${getErrorMessage(error)}`,
-          );
-        }
-        // ENOENT: removed by the segment cleanup (older than the buffer)
-      }
-    }
     const open = await this.openChunk(
       session,
       dir,
       params.open,
       params.chunks.at(-1)?.seq ?? -1,
     );
-    if (open) chunks.push(open);
+    steps.add('open chunk');
+    const finished = await this.finishedChunks(
+      session,
+      dir,
+      params.chunks.filter((row) => row.codec === codec),
+      SNAPSHOT_MAX_SECONDS - (open?.chunk.durationSeconds ?? 0),
+      steps,
+    );
+    const chunks = open ? [...finished, open] : finished;
     if (chunks.length === 0) throw warmingUp();
 
-    const plan = buildRecordingPlan(chunks, SNAPSHOT_MAX_SECONDS);
-    for (const entry of plan.entries) {
-      if (!entry.needsSilence) continue;
-      const filled = path.join(
-        dir,
-        `silent-${entry.seq}${path.extname(entry.path)}`,
-      );
-      await runFfmpeg(silenceArgs(entry.path, entry.durationSeconds, filled), {
-        timeoutMs: 60_000,
-      });
-      entry.path = filled;
-    }
-    const concat = concatList(plan);
-    const concatPath = path.join(dir, SNAPSHOT_PLAN_FILE);
-    const output = path.join(dir, SNAPSHOT_PREVIEW.file);
-    await fs.writeFile(concatPath, concat);
-    // The MP4 copy of the whole buffer is only for watching: a clip or a
-    // download reads the chunks by the plan
+    const plan = buildRecordingPlan(
+      chunks.map((c) => c.chunk),
+      SNAPSHOT_MAX_SECONDS,
+    );
+    const indexes = new Map(chunks.map((c) => [c.chunk.seq, c.index]));
+    const planIndexes = plan.entries.map((entry) => indexes.get(entry.seq)!);
+    const output = path.join(dir, SNAPSHOT_PREVIEW.head);
+    let previewSize: number | undefined;
+    // The head is only for watching: a clip or a download reads the chunks
+    // by the plan
     if (params.preview) {
-      await runFfmpeg(snapshotArgs(plan, concatPath, output), {
-        timeoutMs: 120_000,
-      });
+      const mp4 = buildVirtualMp4(plan, planIndexes);
+      steps.add('mp4');
+      await fs.writeFile(output, mp4.head);
+      await fs.writeFile(
+        path.join(dir, SNAPSHOT_PREVIEW.layout),
+        JSON.stringify(mp4.layout),
+      );
+      previewSize = mp4.size;
+      steps.add('write');
     }
 
     const snapshot: ReplaySnapshot = {
@@ -660,8 +659,9 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       sessionId: session.id,
       dir,
       path: output,
+      previewSize,
       plan,
-      concat,
+      concat: concatList(plan),
       startWallMs: await this.startWallMs(session, plan),
     };
     // Its last use is now, from the moment it can be asked for
@@ -673,10 +673,144 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       SNAPSHOT_TTL_SECONDS,
     );
     if (params.preview) await this.tidySnapshots(path.dirname(dir), dir);
+    steps.add('publish');
+    const walked = planIndexes.filter((index) => index.walked).length;
+    const copied = chunks.filter((c) => c.copied).length;
     this.logger.log(
-      `Snapshot ${snapshotId} of ${session.id} (${codec}): ${plan.durationSeconds.toFixed(1)}s from ${plan.entries.length} chunks in ${plan.segments} segment(s)${open ? ' (with the open chunk)' : ''}`,
+      `Snapshot ${snapshotId} of ${session.id} (${codec}): ${plan.durationSeconds.toFixed(1)}s from ${plan.entries.length} chunks in ${plan.segments} segment(s)${open ? ' (with the open chunk)' : ''}; ${walked} walked; ${copied ? `${copied} copied` : 'linked'}; ${steps.summary()}`,
     );
     return snapshot;
+  }
+
+  /**
+   * The newest finished chunks covering `seconds`, linked into `dir`, with
+   * their indexes, oldest first. One that can't be read is left out, so the
+   * preview and the clips agree on the times.
+   */
+  private async finishedChunks(
+    session: EgressSession,
+    dir: string,
+    rows: RecorderChunk[],
+    seconds: number,
+    steps: StepTimer,
+  ): Promise<SnapshotChunk[]> {
+    const sessionDir = this.sessionDir(session);
+    const found: SnapshotChunk[] = [];
+    let total = 0;
+    let next = rows.length;
+    while (next > 0 && total < seconds) {
+      // As many as the reported lengths say are still needed
+      let from = next;
+      for (let expected = total; from > 0 && expected < seconds;) {
+        expected += rows[--from].durationSeconds ?? this.chunkSeconds;
+      }
+      const kept: {
+        row: RecorderChunk;
+        source: string;
+        file: string;
+        copied: boolean;
+      }[] = [];
+      for (const row of rows.slice(from, next)) {
+        const source = path.join(sessionDir, row.filename);
+        try {
+          if (path.basename(row.filename) !== row.filename) {
+            throw new Error('not a chunk file name');
+          }
+          // The snapshot keeps its own link to each chunk: the session's end
+          // removes its directory, and a trim or a queued clip can outlast it.
+          kept.push({ row, source, ...(await this.keepFile(source, dir)) });
+        } catch (error) {
+          // ENOENT: removed by the segment cleanup (older than the buffer)
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            this.logger.warn(
+              `Skipping unreadable chunk ${source}: ${getErrorMessage(error)}`,
+            );
+          }
+        }
+      }
+      steps.add('link');
+      const indexes = await readChunkIndexes(
+        kept.map(({ file, source }) => ({
+          file,
+          indexPath: chunkIndexPath(source),
+        })),
+      );
+      const batch: SnapshotChunk[] = [];
+      for (const [i, result] of indexes.entries()) {
+        const { row, source, file, copied } = kept[i];
+        if (result.status === 'rejected') {
+          this.logger.warn(
+            `Skipping unreadable chunk ${source}: ${getErrorMessage(result.reason)}`,
+          );
+          await fs.rm(file, { force: true });
+          continue;
+        }
+        const index = result.value;
+        const durationSeconds =
+          row.durationSeconds ?? chunkDurationSeconds(index);
+        batch.push({
+          index,
+          copied,
+          chunk: {
+            seq: row.seq,
+            path: file,
+            startSeconds: row.startSeconds,
+            durationSeconds,
+            recovered: row.recovered,
+            width: row.width,
+            height: row.height,
+            hasAudio: row.hasAudio,
+            sync: row.sync,
+            epochSync: row.epochSync,
+            recorder: row.recorder,
+          },
+        });
+        total += Math.max(0, durationSeconds);
+      }
+      steps.add('index');
+      found.unshift(...batch);
+      next = from;
+    }
+    // A length of 0 is left out of the plan, and so of the indexes
+    return found.filter((c) => c.chunk.durationSeconds > 0);
+  }
+
+  /**
+   * A hard link to `file` in `dir`, so the file outlives its deletion from
+   * where it was. Where the storage has no links, a copy (of its first
+   * `length()` bytes, when given): as slow as the file is big.
+   */
+  private async keepFile(
+    file: string,
+    dir: string,
+    length?: () => Promise<number>,
+  ): Promise<{ file: string; copied: boolean }> {
+    const target = path.join(dir, path.basename(file));
+    try {
+      await fs.link(file, target);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') throw error;
+      if (code !== 'EEXIST') {
+        if (!this.warnedCopies) {
+          this.warnedCopies = true;
+          this.logger.warn(
+            `The replay folder's storage refused a hard link (${code}): snapshots copy their chunks, which makes them slow`,
+          );
+        }
+        if (length) {
+          const end = (await length()) - 1;
+          await pipeline(
+            createReadStream(file, { start: 0, end }),
+            createWriteStream(target),
+          );
+        } else {
+          await fs.copyFile(file, target);
+        }
+        return { file: target, copied: true };
+      }
+    }
+    return { file: target, copied: false };
   }
 
   /** The recorder's open chunk record and its lease holder; null when none. */
@@ -768,16 +902,16 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   }
 
   /**
-   * What the recorder has written of the chunk it is recording (newer than
-   * `afterSeq`), remuxed into `dir` up to its last complete block; null when
-   * there is none or it can't be read yet.
+   * What the recorder has indexed of the chunk it is recording (newer than
+   * `afterSeq`), linked into `dir`; null when there is none or it can't be
+   * read yet.
    */
   private async openChunk(
     session: EgressSession,
     dir: string,
     open: OpenChunk | null,
     afterSeq: number,
-  ): Promise<PlanChunk | null> {
+  ): Promise<SnapshotChunk | null> {
     if (
       !open ||
       open.seq <= afterSeq ||
@@ -786,36 +920,50 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     ) {
       return null;
     }
-    const part = path.join(this.sessionDir(session), open.file + PART_SUFFIX);
-    const copy = path.join(dir, `open-${open.file}`);
-    try {
-      await runFfmpeg(
-        ['-v', 'error', '-y', '-i', part, '-c', 'copy', '-f', 'matroska', copy],
-        { timeoutMs: 60_000 },
-      );
-      const { durationSeconds } = await probeVideo(copy);
-      if (!(durationSeconds > 0)) return null;
-      return {
-        seq: open.seq,
-        path: copy,
-        startSeconds: open.startSeconds,
-        durationSeconds,
-        width: open.width,
-        height: open.height,
-        hasAudio: open.hasAudio,
-        sync: open.sync,
-        epochSync: open.epochSync,
-        recorder: open.recorder ?? null,
-      };
-    } catch (error) {
-      // Closed and renamed meanwhile (then reported soon), or nothing
-      // readable written yet
-      this.logger.debug(
-        `Open chunk ${part} not included: ${getErrorMessage(error)}`,
-      );
-      await fs.rm(copy, { force: true });
-      return null;
+    const final = path.join(this.sessionDir(session), open.file);
+    const indexPath = chunkIndexPath(final);
+    // Gone as `.part`: just closed, and renamed
+    for (const stillOpen of [true, false]) {
+      const source = stillOpen ? final + PART_SUFFIX : final;
+      const options = { open: stillOpen, indexPath };
+      try {
+        const { file, copied } = await this.keepFile(
+          source,
+          dir,
+          stillOpen
+            ? async () => (await readChunkIndex(source, options)).size
+            : undefined,
+        );
+        const index = await readChunkIndex(file, options);
+        return {
+          index,
+          copied,
+          chunk: {
+            seq: open.seq,
+            path: file,
+            startSeconds: open.startSeconds,
+            durationSeconds: chunkDurationSeconds(index),
+            width: open.width,
+            height: open.height,
+            hasAudio: open.hasAudio,
+            sync: open.sync,
+            epochSync: open.epochSync,
+            recorder: open.recorder ?? null,
+          },
+        };
+      } catch (error) {
+        await fs.rm(path.join(dir, path.basename(source)), { force: true });
+        if (stillOpen && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+          continue;
+        }
+        // Nothing indexed yet, or gone
+        this.logger.debug(
+          `Open chunk ${source} not included: ${getErrorMessage(error)}`,
+        );
+        break;
+      }
     }
+    return null;
   }
 
   /**
@@ -971,6 +1119,16 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   ): Promise<{ snapshot: ReplaySnapshot; release: () => Promise<void> }> {
     const snapshot = await this.getSnapshot(userId, snapshotId);
     const end = await this.holdWhileRunning(snapshot);
+    try {
+      // A long watch doesn't expire half-way
+      const key = snapshotKey(snapshotId);
+      if ((await this.redis.ttl(key)) < SNAPSHOT_RENEW_SECONDS) {
+        await this.redis.expire(key, SNAPSHOT_TTL_SECONDS);
+      }
+    } catch (error) {
+      await end();
+      throw error;
+    }
     return {
       snapshot,
       release: async () => {
@@ -1027,6 +1185,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     return {
       source: {
         concat: snapshot.concat,
+        entries: snapshot.plan.entries,
         durationSeconds: snapshot.plan.durationSeconds,
         hasAudio: snapshot.plan.hasAudio,
         width: snapshot.plan.width,
@@ -1089,13 +1248,20 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   ): Promise<ReplayClipCopyResult> {
     const { source, startSeconds, endSeconds, outputPath } = data;
     const concatPath = `${outputPath}.ffconcat`;
+    const temporary = [concatPath];
     const started = Date.now();
     // The job may run on another replica than the one that queued it. On a
     // shared NFS volume that replica's client can still cache the work folder
     // as missing; creating it here asks the server and clears that.
     await this.storageService.ensureDirectory(path.dirname(outputPath));
-    await fs.writeFile(concatPath, source.concat);
     try {
+      // A job queued before an upgrade has only its list
+      const concat = source.entries
+        ? concatList({
+            entries: await this.withSilence(data, temporary),
+          } as RecordingPlan)
+        : source.concat;
+      await fs.writeFile(concatPath, concat);
       await runFfmpeg(
         clipCopyArgs({
           plan: source,
@@ -1110,12 +1276,48 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       await fs.rm(outputPath, { force: true });
       throw error;
     } finally {
-      await fs.rm(concatPath, { force: true });
+      for (const file of temporary) await fs.rm(file, { force: true });
     }
     this.logger.log(
       `Copied clip ${clipId} (${(endSeconds - startSeconds).toFixed(1)}s, no encode) in ${((Date.now() - started) / 1000).toFixed(1)}s`,
     );
     return { outputPath };
+  }
+
+  /**
+   * A clip's plan entries, with a silent track made for those without audio
+   * that it reads: the ones in its range, and the first of the list, which
+   * gives FFmpeg its streams. The fills are named after the clip.
+   */
+  private async withSilence(
+    { source, startSeconds, endSeconds, outputPath }: ReplayClipCopyInput,
+    temporary: string[],
+  ): Promise<RecordingPlan['entries']> {
+    const entries: RecordingPlan['entries'] = [];
+    let at = 0;
+    for (const [i, entry] of source.entries!.entries()) {
+      const read =
+        i === 0 ||
+        (at < endSeconds + SILENCE_MARGIN_SECONDS &&
+          at + entry.durationSeconds > startSeconds - SILENCE_MARGIN_SECONDS);
+      at += entry.durationSeconds;
+      // (A snapshot from before an upgrade names its fills already)
+      if (
+        !read ||
+        !entry.needsSilence ||
+        path.basename(entry.path).startsWith('silent-')
+      ) {
+        entries.push(entry);
+        continue;
+      }
+      const filled = `${outputPath}.silent-${entry.seq}.mkv`;
+      temporary.push(filled);
+      await runFfmpeg(silenceArgs(entry.path, entry.durationSeconds, filled), {
+        timeoutMs: 60_000,
+      });
+      entries.push({ ...entry, path: filled });
+    }
+    return entries;
   }
 
   /**
@@ -1192,7 +1394,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       .rm(path.join(dir, `${CLIP_REF_PREFIX}${jobId}`), { force: true })
       .catch(() => undefined);
     // Made for this clip alone: nobody was given it
-    if (await fileExists(path.join(dir, SNAPSHOT_PREVIEW.file))) {
+    if (await fileExists(path.join(dir, SNAPSHOT_PREVIEW.head))) {
       await this.tidySnapshots(path.dirname(dir));
     } else {
       await this.removeSnapshot(dir);
@@ -1305,12 +1507,12 @@ export class ReplayPassthroughService implements OnModuleDestroy {
           const files = await fs.readdir(dir).catch(() => null);
           if (!files) return null;
           const published =
-            files.includes(SNAPSHOT_PREVIEW.file) &&
+            files.includes(SNAPSHOT_PREVIEW.head) &&
             (await this.redis.exists(snapshotKey(entry.name))) === 1;
           // After the record: publishing marks the use first. Never 0: a
           // snapshot whose marker isn't written yet is brand new
           const madeAt =
-            (await mtimeMs(path.join(dir, SNAPSHOT_PLAN_FILE))) ?? 0;
+            (await mtimeMs(path.join(dir, SNAPSHOT_PREVIEW.layout))) ?? 0;
           const usedAt =
             (await mtimeMs(path.join(dir, SNAPSHOT_USED_FILE))) ??
             (await mtimeMs(dir)) ??
@@ -1404,21 +1606,29 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   }
 }
 
-/**
- * A hard link to `file` in `dir` (a copy where links aren't supported), so
- * the file outlives its deletion from where it was. Returns the new path.
- */
-async function keepFile(file: string, dir: string): Promise<string> {
-  const target = path.join(dir, path.basename(file));
-  try {
-    await fs.link(file, target);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') throw error;
-    if (code !== 'EEXIST') await fs.copyFile(file, target);
-  }
-  return target;
+/** A chunk a snapshot covers: its plan entry's source and its index. */
+interface SnapshotChunk {
+  chunk: PlanChunk;
+  index: ChunkIndex;
+  /** Copied: the storage had no hard link */
+  copied: boolean;
 }
+
+/** The time each step of a snapshot took, for its log line. */
+function stepTimer() {
+  const taken = new Map<string, number>();
+  let last = performance.now();
+  return {
+    add(step: string) {
+      const now = performance.now();
+      taken.set(step, (taken.get(step) ?? 0) + now - last);
+      last = now;
+    },
+    summary: () =>
+      [...taken].map(([step, ms]) => `${step} ${Math.round(ms)}ms`).join(', '),
+  };
+}
+type StepTimer = ReturnType<typeof stepTimer>;
 
 function warmingUp(): BadRequestException {
   return new BadRequestException(

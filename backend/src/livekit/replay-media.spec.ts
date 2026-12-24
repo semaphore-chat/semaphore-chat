@@ -6,7 +6,6 @@ import {
   clipCopyArgs,
   SNAPSHOT_PREVIEW,
   silenceArgs,
-  snapshotArgs,
 } from './replay-media';
 
 /** A chunk as the recorder reports it: 30 s, on the sender's clock. */
@@ -168,7 +167,7 @@ describe('buildRecordingPlan', () => {
   });
 });
 
-describe('silenceArgs and snapshotArgs', () => {
+describe('silenceArgs', () => {
   it('copies the video and adds 48 kHz stereo AAC-LC silence in Matroska', () => {
     const args = silenceArgs('/r/c-0.mkv', 30, '/s/silent-0.mkv');
     expect(args.join(' ')).toBe(
@@ -178,21 +177,12 @@ describe('silenceArgs and snapshotArgs', () => {
     expect(args.slice(-3, -1)).toEqual(['-f', 'matroska']);
   });
 
-  it('stream-copies the list into an MP4 preview, with the audio only when the plan has it', () => {
-    const plan = { hasAudio: false, width: 1920, height: 1080 };
-    const args = snapshotArgs(plan, '/s/plan', '/s/p.mp4');
-    expect(args.join(' ')).toBe(
-      '-v error -y -f concat -safe 0 -i /s/plan -map 0:v:0 -c copy -f mp4 /s/p.mp4',
-    );
-    expect(args.slice(-3, -1)).toEqual(['-f', 'mp4']);
+  it('names the preview files', () => {
     expect(SNAPSHOT_PREVIEW).toEqual({
-      file: 'preview.mp4',
-      format: 'mp4',
+      head: 'preview.head',
+      layout: 'preview.json',
       contentType: 'video/mp4',
     });
-    expect(
-      snapshotArgs({ ...plan, hasAudio: true }, '/s/plan', '/s/p.mp4'),
-    ).toEqual(expect.arrayContaining(['-map', '0:a:0']));
   });
 });
 
