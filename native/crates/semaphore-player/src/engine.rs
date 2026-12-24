@@ -357,6 +357,7 @@ struct Context {
 }
 
 fn player_error(error: Error, source: &BufferedReport) -> PlayerError {
+    log::warn!("player: decoding stopped: {error:?}");
     // A refused source reads as whatever the demuxer makes of a failed read.
     if source.is_refused() {
         return PlayerError::NoPartialDownloads;
@@ -372,7 +373,12 @@ fn player_error(error: Error, source: &BufferedReport) -> PlayerError {
     }
 }
 
+/// A seek or first frame slower than this is logged.
+const SLOW_SEEK: Duration = Duration::from_secs(1);
+
 fn run(context: Context, commands: mpsc::Receiver<Command>) {
+    let started = Instant::now();
+    let id = context.id;
     let sink = context.sink.clone();
     let buffered = BufferedReport::new(context.events.clone());
     let opened =
@@ -394,8 +400,12 @@ fn run(context: Context, commands: mpsc::Receiver<Command>) {
             .map_err(|error| player_error(error, &buffered))
         });
     match opened {
-        Ok(media) => Engine::new(context, media, buffered).run(&commands),
+        Ok(media) => Engine::new(context, media, buffered, started).run(&commands),
         Err(error) => {
+            log::warn!(
+                "player {id}: cannot open after {:?}: {error:?}",
+                started.elapsed()
+            );
             let mut machine = Machine::new();
             for effect in machine.handle(Input::Failed(error)) {
                 if let Effect::Emit(event) = effect {
@@ -439,6 +449,8 @@ struct SeekPending {
     target: Duration,
     generation: u64,
     landed: bool,
+    /// When it was asked for; for the first, when the open started.
+    asked: Instant,
     /// The seek's first frame, the keyframe it decodes from, has come.
     started: bool,
 }
@@ -494,7 +506,7 @@ fn pts(us: Option<i64>) -> Option<Duration> {
 }
 
 impl Engine {
-    fn new(context: Context, mut media: Media, buffered: BufferedReport) -> Self {
+    fn new(context: Context, mut media: Media, buffered: BufferedReport, started: Instant) -> Self {
         let streams = media.streams();
         let mut video = None;
         let mut audio = None;
@@ -523,6 +535,13 @@ impl Engine {
             width: size.0,
             height: size.1,
         };
+        log::info!(
+            "player {}: metadata after {:?}: {duration:?} long, {}x{}",
+            context.id,
+            started.elapsed(),
+            size.0,
+            size.1
+        );
         let mut engine = Self {
             buffered,
             context,
@@ -572,6 +591,7 @@ impl Engine {
                 target: initial,
                 generation: 0,
                 landed: false,
+                asked: started,
                 started: false,
             });
             (engine.context.events)(PlayerEvent::Seeking(true));
@@ -681,7 +701,14 @@ impl Engine {
 
     fn effect(&mut self, effect: Effect) {
         match effect {
-            Effect::Emit(event) => (self.context.events)(event),
+            Effect::Emit(event) => {
+                if let PlayerEvent::State(semaphore_core::player::PlaybackState::Failed(error)) =
+                    &event
+                {
+                    log::warn!("player {}: failed: {error:?}", self.context.id);
+                }
+                (self.context.events)(event)
+            }
             Effect::StartOutput => self.start(),
             Effect::StopOutput => self.stop(),
             Effect::SeekTo {
@@ -815,6 +842,7 @@ impl Engine {
             target: position,
             generation,
             landed: false,
+            asked: Instant::now(),
             started: false,
         });
     }
@@ -1066,6 +1094,12 @@ impl Engine {
         };
         seek.landed = true;
         let generation = seek.generation;
+        let took = seek.asked.elapsed();
+        if generation == 0 {
+            log::info!("player {}: first frame after {took:?}", self.context.id);
+        } else if took >= SLOW_SEEK {
+            log::warn!("player {}: a seek took {took:?}", self.context.id);
+        }
         if generation > 0 {
             self.input(Input::SeekLanded(generation));
         }

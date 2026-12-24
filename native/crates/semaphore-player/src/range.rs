@@ -606,11 +606,37 @@ async fn fetch_with_retries(
                 // A bounded retry's backoff, not a wait for something to happen.
                 let asked = error.retry_after.unwrap_or_default();
                 let backoff = BACKOFF * 2u32.pow(attempt);
-                tokio::time::sleep(asked.min(MAX_RETRY_AFTER).max(backoff)).await;
+                let wait = asked.min(MAX_RETRY_AFTER).max(backoff);
+                log::warn!(
+                    "player: a range request failed ({}); trying again in {wait:?}",
+                    loggable(&error.message)
+                );
+                tokio::time::sleep(wait).await;
                 attempt += 1;
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                if !cancel.is_cancelled() {
+                    log::warn!(
+                        "player: a range request failed for good ({})",
+                        loggable(&error.message)
+                    );
+                }
+                return Err(error);
+            }
         }
+    }
+}
+
+/// What of a [`FetchError::message`] goes in the log: the status, or our own words. A network
+/// error's text can name the server and the file's address.
+fn loggable(message: &str) -> &str {
+    let status = message.split(' ').next().unwrap_or_default();
+    if message == NO_PARTIAL || message.starts_with("a short range") {
+        message
+    } else if status.parse::<u16>().is_ok_and(|status| status > 0) {
+        status
+    } else {
+        "no answer"
     }
 }
 
@@ -719,7 +745,10 @@ pub fn http_opener(backend: HttpBackend, cache: Arc<BlockCache>, runtime: Handle
             )
             .map(|range| Opened::Bytes(Box::new(range.with_buffered(buffered.clone()))))
             .map_err(|error| {
-                log::warn!("player: cannot open {key}: {error}");
+                log::warn!(
+                    "player: cannot open {key}: {}",
+                    loggable(&error.to_string())
+                );
                 if error.to_string() == NO_PARTIAL {
                     PlayerError::NoPartialDownloads
                 } else {
@@ -733,6 +762,20 @@ pub fn http_opener(backend: HttpBackend, cache: Arc<BlockCache>, runtime: Handle
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_gets_a_status_and_never_an_address() {
+        assert_eq!(loggable("429 ThrottlerException: Too Many Requests"), "429");
+        assert_eq!(
+            loggable("0 error sending request for url (https://chat.example/api/file/x)"),
+            "no answer"
+        );
+        assert_eq!(
+            loggable("the server didn't say the file's size"),
+            "no answer"
+        );
+        assert_eq!(loggable(NO_PARTIAL), NO_PARTIAL);
+    }
 
     #[test]
     fn requests_wait_for_the_window_to_move() {

@@ -697,14 +697,28 @@ impl Core {
         let services = self
             .services()
             .ok_or_else(|| unavailable("the replay preview"))?;
-        let snapshot = match self
+        let started = std::time::Instant::now();
+        let answer = self
             .replay_request(wait, || {
                 services
                     .backend
                     .livekit_controller_create_preview_snapshot()
             })
-            .await
-        {
+            .await;
+        match &answer {
+            Ok(snapshot) => log::info!(
+                "replay snapshot: {}s of video, made in {:?}",
+                snapshot.duration_seconds.floor(),
+                started.elapsed()
+            ),
+            Err(ReplayFailure::Request(error)) => log::warn!(
+                "replay snapshot failed after {:?}: status {}",
+                started.elapsed(),
+                error.status
+            ),
+            Err(ReplayFailure::Cancelled) => {}
+        }
+        let snapshot = match answer {
             Ok(snapshot) => snapshot,
             Err(ReplayFailure::Cancelled) => {
                 return Err(CoreError::Cancelled {
