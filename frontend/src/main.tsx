@@ -11,6 +11,7 @@ import { isElectron } from "./utils/platform";
 import { queryClient } from "./queryClient";
 import { pathLinkToHash } from "./utils/pathLinkToHash";
 import { preloadLoungeRoot } from "./shell/preloadLoungeRoot";
+import { installFirstPopState } from "./utils/firstPopState";
 
 // Configure the generated API client (auth interceptors, base URL)
 configureApiClient();
@@ -46,6 +47,9 @@ if (hashUrl) {
 
 // The new design's shell: fetch it now rather than after sign-in.
 preloadLoungeRoot(window.location.hash);
+
+// Before the router adds its own popstate listener: the system Back must hear each one first.
+installFirstPopState();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
