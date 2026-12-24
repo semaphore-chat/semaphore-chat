@@ -176,7 +176,11 @@ class VoiceStoreTest {
             leaveGate?.await()
         }
 
+        /** A mute that suspends, as the real one does: what was posted meanwhile runs first. */
+        var muteSuspends = false
+
         override suspend fun setMuted(muted: Boolean) {
+            if (muteSuspends) kotlinx.coroutines.yield()
             mutes += muted
             view = view.copy(muted = muted)
         }
@@ -508,6 +512,104 @@ class VoiceStoreTest {
         assertEquals(1, core.dmJoins.size)
         assertEquals(CallStatus.Connected, voice.call.value?.status)
         assertEquals(0, platform.stops)
+    }
+
+    @Test
+    fun theAppCountingAsOnScreenJustAfterTheAnswerStillStartsTheService() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply { muteSuspends = true }
+        val platform = FakePlatform(core.log)
+        var visible = false
+        lateinit var voice: VoiceStore
+        voice = voice(core, platform, inForeground = {
+            // onStart comes right after the join has read "not on screen", before it shows a call.
+            visible.also { if (!it) { visible = true; voice.foregrounded() } }
+        })
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(1, core.dmJoins.size)
+        assertEquals("its service started", listOf(Triple("Priya", true, false)), platform.starts)
+        assertTrue("before the connect", core.log.indexOf("start") < core.log.indexOf("joinDm"))
+    }
+
+    @Test
+    fun aServicePutOffTakesTheMuteMadeWhileTheServerIsAsked() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val core = FakeVoiceCore(view = disconnected()).apply { presenceGate = gate }
+        val platform = FakePlatform()
+        var visible = false
+        val voice = voice(core, platform, inForeground = { visible })
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        visible = true
+        voice.toggleMute()
+        runCurrent()
+        assertTrue(platform.starts.isEmpty())
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(Triple("Priya", true, true)), platform.starts)
+    }
+
+    @Test
+    fun anAppOffScreenAgainWhenTheServerConfirmsIsStillRefused() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val core = FakeVoiceCore(view = disconnected()).apply { presenceGate = gate }
+        val platform = FakePlatform()
+        var visible = false
+        val voice = voice(core, platform, inForeground = { visible })
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        visible = true
+        visible = false
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(platform.starts.isEmpty())
+        assertTrue(core.dmJoins.isEmpty())
+        assertEquals(SERVICE_REFUSED, voice.joinError.value?.message)
+    }
+
+    @Test
+    fun anAnswerLeftWhileTheServerIsAskedStartsNoServicePutOff() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val core = FakeVoiceCore(view = disconnected()).apply { presenceGate = gate }
+        val platform = FakePlatform()
+        var visible = false
+        val voice = voice(core, platform, inForeground = { visible })
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        visible = true
+        voice.leave()
+        gate.complete(Unit)
+        runCurrent()
+        voice.foregrounded()
+        runCurrent()
+        assertTrue(platform.starts.isEmpty())
+        assertTrue(core.dmJoins.isEmpty())
+    }
+
+    @Test
+    fun aChannelJoinWhoseServiceWasPutOffStartsItOnce() = runTest {
+        val platform = FakePlatform()
+        var looks = 0
+        // Off screen at the join's look, on screen ever after.
+        val voice = voice(platform = platform, inForeground = { looks++ > 0 })
+        joinSquad(voice)
+        assertEquals(listOf(Triple("Squad Up", true, false)), platform.starts)
+        voice.foregrounded()
+        runCurrent()
+        assertEquals(1, platform.starts.size)
+    }
+
+    @Test
+    fun aJoinWithItsServiceUpStartsNoOther() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        voice.foregrounded()
+        runCurrent()
+        assertEquals(1, core.dmJoins.size)
+        assertEquals(1, platform.starts.size)
     }
 
     @Test
@@ -1599,6 +1701,24 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals(2, platform.starts.size)
         assertEquals(Triple("Squad Up", true, false), platform.starts.last())
+    }
+
+    @Test
+    fun aRetryWhoseServiceWasPutOffStartsItOnceTheJoinIsIn() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        var offScreenLooks = 0
+        val voice = voice(core, platform, inForeground = { offScreenLooks-- <= 0 })
+        joinSquad(voice)
+        val options = VoiceJoinOptions(muted = false, deafened = false)
+        core.view = disconnected(ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), VoiceEndReason.OTHER, false, "dropped", options))
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+
+        offScreenLooks = 1
+        voice.retry()
+        runCurrent()
+        assertEquals(2, platform.starts.size)
     }
 
     @Test
