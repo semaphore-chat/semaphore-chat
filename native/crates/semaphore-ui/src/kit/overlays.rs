@@ -834,7 +834,8 @@ impl RenderOnce for Menu {
             found
         });
         // The first enabled ordinary item. Without one, the menu's own handle, which the list
-        // then tracks.
+        // then tracks, and goes on tracking while it has the focus: items that come on while
+        // the menu is open do not take it.
         let start = self.entries.iter().find_map(|entry| match entry {
             MenuEntry::Item(item) if !item.disabled => handles
                 .iter()
@@ -842,7 +843,8 @@ impl RenderOnce for Menu {
                 .map(|(_, handle)| handle.clone()),
             _ => None,
         });
-        let own = start.is_none().then(|| keys.read(cx).own.clone());
+        let own_handle = keys.read(cx).own.clone();
+        let own = (start.is_none() || own_handle.is_focused(window)).then_some(own_handle);
         let start = start.or_else(|| own.clone());
         let on_close = self.on_close.clone();
         // A layer of the window's overlay stack, opened before focus moves into the menu, so the

@@ -4,9 +4,9 @@
 use super::lists::{LineTone, RowPaint, line_tone, row_name};
 use super::overlays::{MenuKey, menu_key, state_over};
 use super::{
-    Button, Dialog, DialogCloseReason, Drawer, IconButton, ListRow, Menu, MenuCloseReason,
-    MenuEntry, MenuItem, Pill, PillButton, Placement, Popover, PopoverPadding, PopoverPanel, Sheet,
-    Table, TableColumn, TableRow, with_tip,
+    BehaviourRoot, Button, Dialog, DialogCloseReason, Drawer, IconButton, ListRow, Menu,
+    MenuCloseReason, MenuEntry, MenuItem, Pill, PillButton, Placement, Popover, PopoverPadding,
+    PopoverPanel, Sheet, Table, TableColumn, TableRow, with_tip,
 };
 use crate::dms::rig::{Rig, rig};
 use crate::theme::color::hsla_of;
@@ -618,6 +618,72 @@ fn focus_goes_back_to_the_menus_button_after_a_choice(cx: &mut TestAppContext) {
     assert_eq!(*log.borrow(), ["copy", "opener"]);
 }
 
+/// As the app draws a floating menu, under a behaviour host: a menu with only a reaction row
+/// takes Escape while it holds the focus itself, and the focus goes back to its button.
+#[gpui_kit::test]
+fn escape_on_a_hosted_menu_with_only_a_row_returns_focus_to_its_button(cx: &mut TestAppContext) {
+    let (rig, log) = host_in(cx, |log, window, cx| {
+        let open = window
+            .use_keyed_state("row-only-open", cx, |_, _| false)
+            .clone();
+        let opener = window
+            .use_keyed_state("opener", cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let focused_once = window.use_keyed_state("opener-focused", cx, |_, _| false);
+        if !*focused_once.read(cx) {
+            focused_once.update(cx, |done, _| *done = true);
+            window.focus(&opener, cx);
+        }
+        let shown = *open.read(cx);
+        let close = open.clone();
+        let menu_log = log.clone();
+        let entries = vec![react_row(log, &[])];
+        let page = div()
+            .child(
+                gpui_kit::base::Button::new("opener")
+                    .track_focus(&opener)
+                    .on_click({
+                        let log = log.clone();
+                        let open = open.clone();
+                        move |_, _, cx| {
+                            log.borrow_mut().push("opener".into());
+                            open.update(cx, |open, cx| {
+                                *open = true;
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .child("More"),
+            )
+            .when(shown, |column| {
+                column.child(Menu::new("Message options", entries).on_close(
+                    move |reason, _, cx| {
+                        menu_log.borrow_mut().push(format!("close {reason:?}"));
+                        close.update(cx, |open, cx| {
+                            *open = false;
+                            cx.notify();
+                        })
+                    },
+                ))
+            });
+        BehaviourRoot::new(page).into_any_element()
+    });
+    press(&rig, cx, "enter");
+    assert!(rig.has(cx, "react"), "open");
+    press(&rig, cx, "enter");
+    assert_eq!(
+        *log.borrow(),
+        ["opener"],
+        "the menu has the focus, not the button"
+    );
+    press(&rig, cx, "escape");
+    assert_eq!(*log.borrow(), ["opener", "close Escape"]);
+    assert!(!rig.has(cx, "react"), "closed");
+    press(&rig, cx, "enter");
+    assert_eq!(*log.borrow(), ["opener", "close Escape", "opener"]);
+}
+
 #[gpui_kit::test]
 fn a_press_on_the_scrim_asks_to_close(cx: &mut TestAppContext) {
     let (rig, log) = host(cx, dialog);
@@ -1170,7 +1236,7 @@ fn a_press_held_on_an_item_chooses_it_once_on_release(cx: &mut TestAppContext) {
     assert_eq!(*log.borrow(), ["reply", "close Selected"]);
 }
 
-/// A menu with nothing but a row and a disabled item: focus is the menu's own.
+/// A menu with nothing but rows and a disabled item: focus is the menu's own.
 fn row_only_menu(log: &Log) -> AnyElement {
     let close = log.clone();
     let entries: Vec<MenuEntry> = vec![
@@ -1179,6 +1245,11 @@ fn row_only_menu(log: &Log) -> AnyElement {
         MenuItem::new("pin", "Pin message", record(log, "pin"))
             .disabled(true)
             .into(),
+        MenuEntry::row(
+            "more",
+            "More reactions",
+            vec![MenuItem::new("last", "last", record(log, "last")).glyph("x")],
+        ),
     ];
     Menu::new("Message options", entries)
         .on_close(move |reason, _, _| close.borrow_mut().push(format!("close {reason:?}")))
@@ -1187,7 +1258,12 @@ fn row_only_menu(log: &Log) -> AnyElement {
 
 #[gpui_kit::test]
 fn with_no_ordinary_item_enter_does_nothing_and_the_arrows_lead_in(cx: &mut TestAppContext) {
-    let keys: [(&str, &str); 4] = [("down", "up"), ("home", "up"), ("up", "up"), ("end", "up")];
+    let keys: [(&str, &str); 4] = [
+        ("down", "up"),
+        ("home", "up"),
+        ("up", "last"),
+        ("end", "last"),
+    ];
     for (key, reaction) in keys {
         let (rig, log) = host(cx, row_only_menu);
         press(&rig, cx, "enter");
@@ -1208,6 +1284,43 @@ fn escape_closes_a_menu_that_focus_never_left(cx: &mut TestAppContext) {
     let (rig, log) = host(cx, row_only_menu);
     press(&rig, cx, "escape");
     assert_eq!(*log.borrow(), ["close Escape"]);
+}
+
+/// A menu that opens with every item off, as the channel menu before its level is read: when
+/// one comes on while it is open, the menu keeps the focus and the arrows lead to it.
+#[gpui_kit::test]
+fn a_menu_whose_items_come_on_while_it_is_open_keeps_its_keys(cx: &mut TestAppContext) {
+    for hosted in [false, true] {
+        let ready = Rc::new(Cell::new(false));
+        let flag = ready.clone();
+        let (rig, log) = host(cx, move |log| {
+            let close = log.clone();
+            let entries = vec![
+                MenuItem::new("read", "Mark as read", record(log, "read")).disabled(true),
+                MenuItem::new("all", "All messages", record(log, "all")).disabled(!flag.get()),
+            ];
+            let menu = Menu::new("Channel menu", entries)
+                .on_close(move |reason, _, _| close.borrow_mut().push(format!("close {reason:?}")));
+            if hosted {
+                BehaviourRoot::new(menu).into_any_element()
+            } else {
+                menu.into_any_element()
+            }
+        });
+        press(&rig, cx, "down");
+        ready.set(true);
+        redraw(&rig, cx);
+        redraw(&rig, cx);
+        press(&rig, cx, "enter");
+        assert!(
+            log.borrow().is_empty(),
+            "hosted {hosted}: focus is not moved by itself: {:?}",
+            log.borrow()
+        );
+        press(&rig, cx, "down");
+        press(&rig, cx, "enter");
+        assert_eq!(*log.borrow(), ["all", "close Selected"], "hosted {hosted}");
+    }
 }
 
 /// A row of named items, with any named in `off` disabled.
