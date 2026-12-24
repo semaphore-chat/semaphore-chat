@@ -4457,3 +4457,22 @@ async fn a_reconnect_during_a_deafen_request_sends_it_again() {
     rig.settle().await;
     assert_eq!(deafen_told(&rig), [true, true]);
 }
+
+#[tokio::test]
+async fn rejoining_at_once_is_not_undone_by_the_slow_leave() {
+    let mut rig = in_channel_call(&[]).await;
+    rig.backend.voice_calls.lock().unwrap().clear();
+    let (release, hold) = tokio::sync::oneshot::channel();
+    *rig.media.hold_disconnect.lock().unwrap() = Some(hold);
+    let core = rig.core.clone();
+    let leaving = tokio::spawn(async move { core.leave_voice().await });
+    while !media_calls(&rig).iter().any(|call| call == "disconnect") {
+        tokio::task::yield_now().await;
+    }
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    release.send(()).unwrap();
+    leaving.await.unwrap().unwrap();
+    rig.settle().await;
+    // The last word the server has is that we're in.
+    assert_eq!(voice_calls(&rig), ["leave", "join"]);
+}

@@ -258,6 +258,15 @@ impl State {
     /// at the first of them, as a visit does, if enough are unread. `after` is the newest row
     /// from before the gap, which the divider follows when the message last read isn't loaded.
     pub(crate) fn land_after_gap(&mut self, conversation: &Conversation, after: Option<String>) {
+        // Already past unread messages they haven't seen: a divider at this gap's would take
+        // those for read once the reader reached it.
+        if self
+            .windows
+            .get(conversation)
+            .is_some_and(|window| window.passed_unread)
+        {
+            return self.land(conversation, Landing::Kept);
+        }
         let counted = self.counted_snapshot(conversation).flatten();
         let unread = match conversation {
             Conversation::Channel { id } | Conversation::DirectMessage { id } => {

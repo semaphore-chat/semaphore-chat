@@ -2535,6 +2535,54 @@ fn marked_read(rig: &Rig) -> Vec<String> {
         .collect()
 }
 
+/// A reset past the first unread marks nothing. A later gap must not give the reader a divider
+/// among what came after, and take everything before it for read.
+#[tokio::test]
+async fn a_second_long_gap_marks_nothing_over_what_a_reset_passed() {
+    let mut rig = channel_of(100).await;
+    let report = |rig: &Rig, events: &[CoreEvent], at: bool| {
+        if let Some(landing) = landing_of(events) {
+            rig.core.set_at_newest(channel(), landing, at);
+        }
+        landing_of(events)
+    };
+    unread(&rig, "m-99", 150);
+    // The read around the first unread fails for good, so the reset shows the newest.
+    *rig.backend.around_error.lock().unwrap() = Some(unparsed_error(400, "no"));
+    gap(&rig, 250);
+    let events = rig.settle().await;
+    report(&rig, &events, true).expect("the reset lands");
+    assert!(rig.ids().contains(&"m-249".to_owned()));
+    rig.settle().await;
+    let before = marked_read(&rig);
+    assert!(before.iter().all(|id| id == "m-99"), "{before:?}");
+
+    unread(&rig, "m-99", 180);
+    gap(&rig, 280);
+    let events = rig.settle().await;
+    let landing = report(&rig, &events, false).expect("the new rows land");
+    rig.settle().await;
+    rig.core.set_at_newest(channel(), landing, true);
+    rig.settle().await;
+    assert_eq!(marked_read(&rig), before);
+}
+
+#[tokio::test]
+async fn a_read_mark_lost_with_the_socket_is_sent_again() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.set_messages(history("m", 3));
+    rig.core.open_conversation(channel()).await.unwrap();
+    let landing = landing_of(&rig.settle().await).expect("lands");
+    rig.core.set_at_newest(channel(), landing, true);
+    rig.settle().await;
+    assert_eq!(marked_read(&rig), ["m-2"]);
+
+    // Emitted into a socket that was already dead: nothing new arrives in the gap.
+    gap(&rig, 3);
+    rig.settle().await;
+    assert_eq!(marked_read(&rig), ["m-2", "m-2"]);
+}
+
 #[tokio::test]
 async fn a_failed_catch_up_is_tried_again_and_the_missed_rows_appear() {
     let mut rig = behind(unavailable_error()).await;

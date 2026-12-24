@@ -786,6 +786,12 @@ impl Core {
         })
     }
 
+    /// Messages whose files are still held. For tests.
+    #[doc(hidden)]
+    pub fn held_upload_jobs(&self) -> usize {
+        self.read(|state| state.uploads.len())
+    }
+
     /// Rows still shown as being sent, in any window, with no send behind them: nothing could
     /// ever settle one. For tests.
     #[doc(hidden)]
@@ -1133,14 +1139,13 @@ impl Core {
                 }
                 NetworkState::Unavailable => {
                     state.set_connection(ConnectionState::Offline);
-                    state.fail_parked_sends(now);
+                    state.fail_parked_sends();
                     false
                 }
             };
             ResyncPlan {
                 reconnect_socket,
                 refresh_token: token_needs_refresh(state, now),
-                stale_queries: Vec::new(),
             }
         });
         log::debug!(
@@ -1166,7 +1171,7 @@ impl Core {
                 | (ConnectionState::Offline, NetworkState::Unavailable) => ResyncPlan::default(),
                 (_, NetworkState::Unavailable) => {
                     state.set_connection(ConnectionState::Offline);
-                    state.fail_parked_sends(now);
+                    state.fail_parked_sends();
                     ResyncPlan::default()
                 }
                 (ConnectionState::Offline, NetworkState::Available) => {
@@ -1174,7 +1179,6 @@ impl Core {
                     ResyncPlan {
                         reconnect_socket: true,
                         refresh_token: token_needs_refresh(state, now),
-                        stale_queries: Vec::new(),
                     }
                 }
                 // Wi-Fi to cellular: the old socket may be dead with nothing to say so until a
