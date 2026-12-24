@@ -101,7 +101,7 @@ const withRow = (row: MenuRowItem[]): MenuEntry[] => [
   ...ITEMS,
 ];
 
-/** A row of quick reactions on top, one already used. Focus starts on its first item. */
+/** A row of quick reactions on top, one already used. Focus starts below it, on the first ordinary item. */
 export const ReactionRow = () => (
   <Page mode="dark">
     <OpenMenu items={withRow(QUICK)} />
@@ -118,6 +118,13 @@ export const ReactionRowLight = () => (
 export const ReactionRowUnavailable = () => (
   <Page mode="dark">
     <OpenMenu items={withRow(QUICK.map((item, i) => (i === 1 || i === 5 ? { ...item, disabled: true } : item)))} />
+  </Page>
+);
+
+/** No ordinary item can be chosen: focus starts on the menu itself, never on the row. */
+export const ReactionRowOthersUnavailable = () => (
+  <Page mode="dark">
+    <OpenMenu items={withRow(QUICK).map((entry) => ('row' in entry || 'divider' in entry ? entry : { ...entry, disabled: true }))} />
   </Page>
 );
 

@@ -105,6 +105,7 @@ const SettingsBody = memo(function SettingsBody({
             nav={<Nav params={params} />}
             navLabel={screen.navLabel ?? 'Settings sections'}
             phonePane={screen.phonePane}
+            width={screen.contentWidth}
             onBack={onBack}
             footer={footerShown ? <div ref={setFooterTarget} style={{ display: 'contents' }} /> : undefined}
             dock={

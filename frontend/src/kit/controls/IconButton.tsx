@@ -24,6 +24,7 @@ import { focusRing, interactiveStates } from '../theme/states';
 import { standOutFill, useSurface, type Surface } from '../theme/onSurface';
 import { useRowTabIndex } from '../chat/rowTabScope';
 import { buttonLook, type ButtonVariant } from './buttonLook';
+import { touchOutset } from './hitArea';
 import { Spinner } from '../display/Spinner';
 import { Badge } from '../display/Badge';
 import { countWords, drawnCount, type CountMeaning } from '../display/countWords';
@@ -95,9 +96,6 @@ export interface IconButtonProps {
 }
 
 const ICON_SIZE = { sm: 'sm', md: 'md', lg: 'lg' } as const;
-
-/** Half of what a control lacks to reach the touch minimum, on each side (nothing for one that reaches it). */
-const touchOutset = (size: IconButtonSize) => Math.max(0, (tokens.layout.touchTarget - tokens.control[size]) / 2);
 
 /** The current ring: as DockItem's, a surface gap then `border.selected` of accent, drawn outside the button. */
 const RING = tokens.border.selected;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX, type KeyboardEvent, type MouseEvent } from 'react';
+import { useRef, useState, type JSX, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import MuiMenu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
@@ -156,16 +156,13 @@ interface RowProps {
   onPick: (item: MenuRowItem) => void;
   /** MUI's MenuList reads it: a row with nothing to choose is not a stop. */
   disabled: boolean;
-  /** Both injected by MUI's MenuList into the item that takes focus when the menu opens. */
-  autoFocus?: boolean;
-  tabIndex?: number;
 }
 
 /**
  * A row entry. MUI's MenuList moves focus between its direct children, so the row is one of them (focusable, to be
  * found) and hands focus on to one of its items. Left and Right move among them, wrapping and skipping the disabled.
  */
-function Row({ label, items, onPick, disabled, autoFocus = false, tabIndex = -1 }: RowProps): JSX.Element {
+function Row({ label, items, onPick, disabled }: RowProps): JSX.Element {
   const root = useRef<HTMLLIElement>(null);
   const current = useRef(0);
   // Set while the row takes focus itself, to hand Up and Down to the MenuList.
@@ -176,11 +173,6 @@ function Row({ label, items, onPick, disabled, autoFocus = false, tabIndex = -1 
     const last = all[current.current];
     (last !== undefined && !last.disabled ? last : all.find((button) => !button.disabled))?.focus();
   };
-  useEffect(() => {
-    if (autoFocus) enter();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- as MenuItem: on the prop alone
-  }, [autoFocus]);
-
   const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       // The MenuList finds its next child from the focused one, so that must be the row.
@@ -211,7 +203,7 @@ function Row({ label, items, onPick, disabled, autoFocus = false, tabIndex = -1 
       ref={root}
       role="group"
       aria-label={label}
-      tabIndex={disabled ? undefined : tabIndex}
+      tabIndex={disabled ? undefined : -1}
       onKeyDown={onKeyDown}
       onFocus={(event) => {
         if (event.target === event.currentTarget) {
@@ -240,6 +232,17 @@ function Row({ label, items, onPick, disabled, autoFocus = false, tabIndex = -1 
   );
 }
 
+/** A menu never opens with focus in a row: its items act at once, and a stray Enter must not choose one. */
+Row.muiSkipListHighlight = true;
+
+/** A held key chooses nothing: the Enter that opened the menu goes on repeating on whatever now has focus. */
+function ignoreRepeat(event: KeyboardEvent<HTMLElement>): void {
+  if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}
+
 const paperSx = (theme: Theme) => ({
   ...overlaySurface(kitTheme(theme)),
   ...reducedMotion,
@@ -252,8 +255,8 @@ const listSx = { padding: `${tokens.space.xs}px` };
  * The stack decides when it closes (Escape, a press outside, Tab) and where
  * focus goes after (back to whatever had it when the menu opened). MUI's Menu
  * draws it, keeps the press outside from reaching the page (its invisible
- * backdrop), and supplies the list keys: focus moves to the first item, the
- * arrows, Home, End and typing a letter move it, a disabled item is skipped.
+ * backdrop), and supplies the list keys: focus moves to the first item that is
+ * not a row (a row above it is one Up away), the arrows, Home, End and typing a letter move it, a disabled item is skipped.
  * Choosing an item calls `onSelect`, then `onClose`.
  */
 export function Menu({ open, anchor, point, onClose, label, items, placement = 'bottom-start' }: MenuProps): JSX.Element {
@@ -273,6 +276,8 @@ export function Menu({ open, anchor, point, onClose, label, items, placement = '
     onRequestClose: () => onClose(),
   });
   const shown = open && !forcedClosed;
+  // With no ordinary item to start on, focus goes to the menu itself: the arrows lead into it.
+  const noStart = items.every((entry) => 'row' in entry || 'divider' in entry || entry.disabled === true);
   return (
     // A portal: reset to the menu's own layer, whatever it was opened from.
     <SurfaceContext value="surface">
@@ -308,7 +313,12 @@ export function Menu({ open, anchor, point, onClose, label, items, placement = '
           },
         },
         paper: { sx: [paperSx, { marginTop: `${point === undefined ? gap : 0}px` }], ref: paper },
-        list: { 'aria-label': label, sx: listSx },
+        list: {
+          'aria-label': label,
+          sx: listSx,
+          onKeyDownCapture: ignoreRepeat,
+          ...(noStart && { autoFocus: true }),
+        },
       }}
     >
       {items

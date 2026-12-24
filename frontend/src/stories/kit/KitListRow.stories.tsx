@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Avatar, Badge, Icon, IconButton, Island, ListRow, Menu, Pill, Table, Text, useRoleColour, type RowActionsRequest } from '../../kit';
+import { Avatar, Badge, Button, Icon, IconButton, Island, ListRow, Menu, Pill, Table, Text, useRoleColour, type RowActionsRequest } from '../../kit';
 import { KitStage, Row } from '../fixtures/kitStory';
 
 const noop = () => undefined;
@@ -322,6 +322,45 @@ export const Wrapping = () => (
       />
       <ListRow wrap primary={LONG} secondary="Active 3 days ago" trailing={<Pill size="sm" tone="accent">This device</Pill>} />
       <ListRow primary={LONG} secondary="Without wrap, the same words are cut" />
+    </Island></div>
+  </KitStage>
+);
+
+/**
+ * Rows stacked with nothing between them, each with controls: on a touch screen no row's touch area may reach over the
+ * edge of a control in the row above or below. A `md` row with a control grows to the touch minimum; a `sm` one keeps
+ * its height. The third row mixes sizes.
+ */
+export const StackedActions = () => (
+  <KitStage mode="dark">
+    <div style={{ width: 358, maxWidth: '100%' }}><Island padding="md">
+      {(['general', 'memes', 'clips'] as const).map((name) => (
+        <ListRow
+          key={name}
+          size="sm"
+          primary={name}
+          leading={hash}
+          onClick={() => undefined}
+          trailing={<IconButton size="sm" icon="Settings" label={`Edit ${name}`} />}
+        />
+      ))}
+      {(['Mondays', 'Fridays'] as const).map((name) => (
+        <ListRow
+          key={name}
+          primary={name}
+          leading={hash}
+          trailing={
+            <>
+              <IconButton icon="Play" label={`Play ${name}`} />
+              <IconButton size="sm" icon="Pencil" label={`Rename ${name}`} />
+              <IconButton size="sm" icon="Trash2" label={`Delete ${name}`} />
+            </>
+          }
+        />
+      ))}
+      {(['Invite', 'Request'] as const).map((name) => (
+        <ListRow key={name} size="sm" primary={name} trailing={<Button size="sm">{`Accept ${name}`}</Button>} />
+      ))}
     </Island></div>
   </KitStage>
 );

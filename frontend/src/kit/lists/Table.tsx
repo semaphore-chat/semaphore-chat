@@ -1,6 +1,7 @@
 import type { JSX, ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
+import { hitSpacing } from '../controls/hitArea';
 import { kitTheme } from '../theme/KitProvider';
 import { visuallyHidden } from '../theme/a11y';
 import { focusRing } from '../theme/states';
@@ -59,10 +60,7 @@ const Cell = styled('td', { shouldForwardProp: transientProps })<{ $align: 'star
       fontWeight: type.weight,
       color: palette.text,
       // Icon buttons side by side in a cell have no gap of their own: room for both touch areas (IconButton).
-      '@media (pointer: coarse)': {
-        '& [data-kit-hit="sm"] ~ [data-kit-hit="sm"]': { marginInlineStart: `${tokens.space.md}px` },
-        '& [data-kit-hit="md"] ~ [data-kit-hit="md"]': { marginInlineStart: `${tokens.space.xs}px` },
-      },
+      '@media (pointer: coarse)': hitSpacing(0),
     };
   },
 );

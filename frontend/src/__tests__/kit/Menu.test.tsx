@@ -336,17 +336,34 @@ describe('Menu row entry (#1356)', () => {
   const item = (name: string) => screen.getByRole('menuitemcheckbox', { name });
   const reply = () => screen.getByRole('menuitem', { name: 'Reply' });
 
-  it('is a named group of toggles, focused at its first item', async () => {
+  /** Opens on Reply, then one Up into the row. */
+  async function intoRow(user: ReturnType<typeof renderWithKit>['user']) {
+    await waitFor(() => expect(reply()).toHaveFocus());
+    await user.keyboard('{ArrowUp}');
+  }
+
+  it('is a named group of toggles; focus starts below it, on the first ordinary item', async () => {
     renderWithKit(<RowHarness items={entries(() => {})} />);
     expect(screen.getByRole('group', { name: 'Quick reactions' })).toBeInTheDocument();
     expect(item('React two')).toHaveAttribute('aria-checked', 'true');
     expect(item('React one')).toHaveAttribute('aria-checked', 'false');
-    await waitFor(() => expect(item('React one')).toHaveFocus());
+    await waitFor(() => expect(reply()).toHaveFocus());
+  });
+
+  it('Enter right after opening chooses the ordinary item, not a row item', async () => {
+    const select = vi.fn();
+    const onReply = vi.fn();
+    const { user } = renderWithKit(<RowHarness items={entries(select, [], onReply)} />);
+    await waitFor(() => expect(reply()).toHaveFocus());
+    await user.keyboard('{Enter}');
+    expect(onReply).toHaveBeenCalledTimes(1);
+    expect(select).not.toHaveBeenCalled();
   });
 
   it('is one stop for Up and Down, and Left and Right move inside it and wrap', async () => {
     const { user } = renderWithKit(<RowHarness items={entries(() => {})} />);
-    await waitFor(() => expect(item('React one')).toHaveFocus());
+    await intoRow(user);
+    expect(item('React one')).toHaveFocus();
     await user.keyboard('{ArrowRight}');
     expect(item('React two')).toHaveFocus();
     await user.keyboard('{ArrowDown}');
@@ -364,29 +381,59 @@ describe('Menu row entry (#1356)', () => {
     expect(item('React one')).toHaveFocus();
   });
 
+  it('Home goes to the row', async () => {
+    const { user } = renderWithKit(<RowHarness items={entries(() => {})} />);
+    await waitFor(() => expect(reply()).toHaveFocus());
+    await user.keyboard('{Home}');
+    expect(item('React one')).toHaveFocus();
+  });
+
   it('skips a disabled item', async () => {
     const { user } = renderWithKit(<RowHarness items={entries(() => {}, ['one'])} />);
-    await waitFor(() => expect(item('React two')).toHaveFocus());
+    await intoRow(user);
+    expect(item('React two')).toHaveFocus();
     await user.keyboard('{ArrowRight}{ArrowRight}');
     expect(item('React two')).toHaveFocus();
   });
 
   it('is not a stop with nothing to choose', async () => {
-    renderWithKit(<RowHarness items={entries(() => {}, ['one', 'two', 'three'])} />);
-    await waitFor(() => expect(reply()).toHaveFocus());
+    const { user } = renderWithKit(<RowHarness items={entries(() => {}, ['one', 'two', 'three'])} />);
+    await intoRow(user);
+    expect(screen.getByRole('menuitem', { name: 'Copy' })).toHaveFocus();
   });
 
-  it('keeps focus on its item in a menu of the row alone', async () => {
-    const { user } = renderWithKit(<RowHarness items={[entries(() => {})[0]]} />);
-    await waitFor(() => expect(item('React one')).toHaveFocus());
+  it.each([
+    ['the row alone', () => [entries(() => {})[0]]],
+    ['every ordinary item disabled', () => entries(() => {}).map((entry) => ('row' in entry ? entry : { ...entry, disabled: true }))],
+  ])('with %s, focus starts on the menu itself and Down leads into the row', async (_name, build) => {
+    const { user } = renderWithKit(<RowHarness items={build() as MenuEntry[]} />);
+    await waitFor(() => expect(screen.getByRole('menu')).toHaveFocus());
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    await user.keyboard('{ArrowDown}');
+    expect(item('React one')).toHaveFocus();
     await user.keyboard('{ArrowDown}');
     await waitFor(() => expect(item('React one')).toHaveFocus());
+  });
+
+  it('a repeated (held) Enter or Space chooses nothing, on a row item or an ordinary one', async () => {
+    const select = vi.fn();
+    const onReply = vi.fn();
+    const { user } = renderWithKit(<RowHarness items={entries(select, [], onReply)} />);
+    await waitFor(() => expect(reply()).toHaveFocus());
+    expect(fireEvent.keyDown(reply(), { key: 'Enter', repeat: true })).toBe(false);
+    expect(onReply).not.toHaveBeenCalled();
+    await user.keyboard('{ArrowUp}');
+    // False: the default (the button's click) is prevented.
+    expect(fireEvent.keyDown(item('React one'), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(item('React one'), { key: ' ', repeat: true })).toBe(false);
+    expect(select).not.toHaveBeenCalled();
   });
 
   it.each(['{Enter}', ' '])('%j chooses the focused item and closes', async (key) => {
     const select = vi.fn();
     const { user } = renderWithKit(<RowHarness items={entries(select)} />);
-    await waitFor(() => expect(item('React one')).toHaveFocus());
+    await intoRow(user);
     await user.keyboard('{ArrowRight}');
     await user.keyboard(key);
     expect(select).toHaveBeenCalledExactlyOnceWith('two');

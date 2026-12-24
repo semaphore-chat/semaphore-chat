@@ -55,6 +55,52 @@ for (const story of [
   });
 }
 
+/**
+ * A press just inside every button's drawn edge is that button's: no other control's touch area reaches over it (rows
+ * stacked 32 or 40 apart, where the later row would win). Returns "button: edge -> what takes the press".
+ */
+async function stolenEdges(page: Page) {
+  return page.evaluate(() => {
+    const stolen: string[] = [];
+    let checked = 0;
+    const name = (el: Element | null) => el?.closest('button, a')?.getAttribute('aria-label') ?? el?.closest('button, a')?.textContent ?? el?.tagName ?? 'nothing';
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('#ladle-root [data-kit-hit], #ladle-root [data-kit-button]'))) {
+      el.scrollIntoView({ block: 'center', inline: 'center' });
+      const box = el.getBoundingClientRect();
+      if (box.width === 0 || getComputedStyle(el).visibility === 'hidden') continue;
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      // Only what can be pressed at all (not under a bar pinned over the page, or in a hidden pane).
+      if (!el.contains(document.elementFromPoint(x, y))) continue;
+      checked++;
+      const edges = { top: [x, box.top + 1], bottom: [x, box.bottom - 1], left: [box.left + 1, y], right: [box.right - 1, y] } as const;
+      for (const [edge, [px, py]] of Object.entries(edges)) {
+        const hit = document.elementFromPoint(px, py);
+        if (!el.contains(hit)) stolen.push(`${name(el)}: ${edge} -> ${name(hit)}`);
+      }
+    }
+    return { checked, stolen };
+  });
+}
+
+for (const [story, width] of [
+  ['kit-list-row--stacked-actions', 390],
+  ['community-settings--channels', 390],
+  ['community-settings--soundboard', 390],
+  ['channel-chat--phone', 820],
+  ['channel-chat--phone', 1180],
+] as const) {
+  test(`${story} at ${width}: the edge of every button is its own`, async ({ page }) => {
+    await openStory(page, story, { width, height: 900 });
+    await expect(page.locator('#ladle-root [data-kit-hit]').first()).toBeVisible();
+    // Loaded: nothing still says it is loading.
+    await expect(page.locator('#ladle-root [role="status"][aria-label^="Loading"]')).toHaveCount(0);
+    const { checked, stolen } = await stolenEdges(page);
+    expect(checked).toBeGreaterThan(1);
+    expect(stolen).toEqual([]);
+  });
+}
+
 test('the drawn size is unchanged: a small button is still control.sm tall', async ({ page }) => {
   await openStory(page, 'kit-list-row--small-actions', { width: 390, height: 900 });
   const areas = await hitAreas(page);
@@ -83,3 +129,14 @@ test('the settings content is a centred column in a wide window', async ({ page 
   expect(Math.round(widths.content)).toBe(820 - 2 * 24);
   expect(widths.left).toBeCloseTo(widths.right, 0);
 });
+
+for (const story of ['instance-admin--invites', 'instance-admin--communities']) {
+  test(`${story}: a table section takes the island's width, so no column needs a sideways scroll`, async ({ page }) => {
+    await openStory(page, story, { width: 1600, height: 900 });
+    const table = page.getByRole('region', { name: /invites|communities/i });
+    await expect(table).toBeVisible();
+    const sizes = await table.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    expect(sizes.scroll).toBeLessThanOrEqual(sizes.client);
+    expect(sizes.client).toBeGreaterThan(820);
+  });
+}

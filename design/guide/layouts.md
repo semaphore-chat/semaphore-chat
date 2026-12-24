@@ -464,6 +464,13 @@ wide).
 line up with it. A narrower island gives it all its width. The desktop client's
 settings use the same width.
 
+A section made of a wide table opts out with `width="full"` (the web kit's
+`SettingsLayout`; a screen descriptor's `contentWidth: 'full'`): the column
+would push its last columns into a sideways scroll while the island has room.
+Its heading and filters take the same width, so they line up with the table.
+The instance admin's Users, Communities, Invites and Storage pages do. Forms
+and lists keep the column.
+
 **How the phone panes behave.** The screen chooses which pane a phone shows:
 the nav (the default) or the content. The content pane gets a header with a
 Back button, which calls the screen's `onBack` (every screen must supply it: a

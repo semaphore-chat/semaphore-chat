@@ -1,6 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, type JSX, type MouseEvent, type PointerEvent, type ReactNode, type Ref } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
+import { hitSpacing, touchOutset } from '../controls/hitArea';
 import { kitTheme } from '../theme/KitProvider';
 import { TooltipDescriptionContext } from '../overlays/tooltipDescription';
 import { reducedMotion } from '../overlays/surface';
@@ -109,6 +110,9 @@ export interface ListRowProps {
   focus?: RowFocus;
 }
 
+/** Marks the trailing slot, whose controls' touch areas stay inside the row. */
+const SLOT_ATTRIBUTE = 'data-row-slot';
+
 /** Marks the hover-only controls (`hoverTrailing`). */
 const HOVER_ATTRIBUTE = 'data-row-hover';
 
@@ -122,6 +126,34 @@ interface LookProps {
   $disabled: boolean;
   $on: Surface;
   $actions?: boolean;
+  /** Has `trailing`: with a control in it, a `md` row is the touch minimum high on a coarse pointer. */
+  $trailing?: boolean;
+}
+
+/**
+ * On a coarse pointer a control in the slot takes presses past its drawn edge only as far as the row reaches: further,
+ * and it would take the presses on the edge of the control in the row above or below (the later row wins).
+ */
+function slotTouch($size: 'sm' | 'md' | 'lg', $trailing: boolean) {
+  // What the row is at least high, on a coarse pointer.
+  const tall = $size === 'lg' ? LG_ROW_HEIGHT : $size === 'sm' ? tokens.control.sm : $trailing ? tokens.layout.touchTarget : tokens.control.md;
+  const limit = (drawn: number, outset: number) => {
+    const within = `${-Math.max(0, Math.min(outset, (tall - drawn) / 2))}px`;
+    return { top: within, bottom: within };
+  };
+  return {
+    // Not for hover-only controls: a channel or voice room row keeps its height.
+    ...($size === 'md' &&
+      $trailing && {
+        [`&:has([${SLOT_ATTRIBUTE}] :is(button, input, a):not([${HOVER_ATTRIBUTE}] *))`]: {
+          minHeight: `${tokens.layout.touchTarget}px`,
+        },
+      }),
+    [`& [${SLOT_ATTRIBUTE}] [data-kit-hit="sm"]::after`]: limit(tokens.control.sm, touchOutset('sm')),
+    [`& [${SLOT_ATTRIBUTE}] [data-kit-hit="md"]::after`]: limit(tokens.control.md, touchOutset('md')),
+    // A small Button's own outset (Button.tsx).
+    [`& [${SLOT_ATTRIBUTE}] [data-kit-button="sm"]::after`]: limit(tokens.control.sm, (tokens.control.md - tokens.control.sm) / 2),
+  };
 }
 
 /**
@@ -130,7 +162,7 @@ interface LookProps {
  * text yet above this background.
  */
 const Wrapper = styled('div', { shouldForwardProp: transientProps })<LookProps>(
-  ({ theme, $size, $selected, $interactive, $disabled, $on, $actions }) => {
+  ({ theme, $size, $selected, $interactive, $disabled, $on, $actions, $trailing = false }) => {
     const { palette } = kitTheme(theme);
     const under = $selected ? palette.accent : tintBase(palette, $on);
     return {
@@ -153,7 +185,12 @@ const Wrapper = styled('div', { shouldForwardProp: transientProps })<LookProps>(
       // pressing a trailing control must not show the row as pressed.
       ...($disabled && { opacity: tokens.state.disabled }),
       // A long press is the row's: no callout for the link, and no text selection under a finger.
-      ...($actions && { WebkitTouchCallout: 'none', '@media (pointer: coarse)': { userSelect: 'none' } }),
+      ...($actions && { WebkitTouchCallout: 'none' }),
+      '@media (pointer: coarse)': {
+        ...slotTouch($size, $trailing),
+        // A long press is the row's: no text selection under a finger.
+        ...($actions && { userSelect: 'none' }),
+      },
       // The hover-only controls: shown while the row is hovered or holds focus; always on a device without hover.
       [`&:hover [${HOVER_ATTRIBUTE}], &:focus-within [${HOVER_ATTRIBUTE}]`]: { opacity: 1 },
       '@media (hover: hover)': {
@@ -223,11 +260,8 @@ const HoverSlot = styled('span')({
   alignItems: 'center',
   gap: `${tokens.space['2xs']}px`,
   '@media (hover: hover)': { opacity: 0 },
-  // As the trailing slot's, over its narrower gap (and `md` buttons need their two outsets too).
-  '@media (pointer: coarse)': {
-    '& [data-kit-hit="sm"] ~ [data-kit-hit="sm"]': { marginInlineStart: `${tokens.space.md}px` },
-    '& [data-kit-hit="md"] ~ [data-kit-hit="md"]': { marginInlineStart: `${tokens.space['2xs']}px` },
-  },
+  // As the trailing slot's, over its narrower gap.
+  '@media (pointer: coarse)': hitSpacing(tokens.space['2xs']),
 });
 
 const mainStyle = (theme: Parameters<typeof kitTheme>[0], interactive: boolean, on: Surface) => {
@@ -308,10 +342,8 @@ const Trailing = styled('span')({
   maxWidth: '50%',
   gap: `${tokens.space.xs}px`,
   '& > *': { minWidth: 0 },
-  // Small icon buttons side by side: room for both touch areas (IconButton).
-  '@media (pointer: coarse)': {
-    '& [data-kit-hit="sm"] ~ [data-kit-hit="sm"]': { marginInlineStart: `${tokens.space.sm}px` },
-  },
+  // Icon buttons side by side: room for both touch areas (IconButton).
+  '@media (pointer: coarse)': hitSpacing(tokens.space.xs),
 });
 
 /** Words for the accessible name only (the row's state, the trailing slot's meaning). */
@@ -565,6 +597,7 @@ export function ListRow({
       $disabled={disabled}
       $on={on}
       $actions={actionable}
+      $trailing={trailing !== undefined}
       {...(roving !== undefined && { [ROW_ATTRIBUTE]: '' })}
       {...actions}
       {...(hoverReplaces && coverProps)}
@@ -575,7 +608,7 @@ export function ListRow({
         {hasTrailing && (
           // A Tooltip around the row describes its link or button, not a control in the slot.
           <TooltipDescriptionContext value={null}>
-            <Trailing ref={trailingRef} {...(roving !== undefined && { [TRAILING_ATTRIBUTE]: '' })}>
+            <Trailing ref={trailingRef} {...{ [SLOT_ATTRIBUTE]: '' }} {...(roving !== undefined && { [TRAILING_ATTRIBUTE]: '' })}>
               {hoverReplaces && trailing !== undefined && hoverTrailing !== undefined ? (
                 <Swap>
                   <Rest {...{ [REST_ATTRIBUTE]: '' }}>{trailing}</Rest>

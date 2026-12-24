@@ -206,8 +206,15 @@ such as a toolbar or a row of actions.
 On a touch screen (a coarse pointer) the web's `sm` and `md` buttons keep their
 look and take a press over `layout.touchTarget` (44) each way. Two of them side
 by side need room for both areas: twice the reach, 12 between two `sm` and 4
-between two `md`. ListRow's and Table's slots leave it; a screen that lines
-buttons up itself uses a `Stack` gap that does.
+between two `md`, 8 between one of each. ListRow's and Table's slots leave it;
+a screen that lines buttons up itself uses a `Stack` gap that does.
+
+Rows are stacked with little or nothing between them, so in a ListRow's
+`trailing` and `hoverTrailing` slots the area goes up and down only as far as
+the row does: the edge of a button you can see is always its own. A `md` row
+with a control in `trailing` is `layout.touchTarget` high on a touch screen; a
+`sm` row (a channel) keeps its height, and a small button in it takes presses
+over 32 up and down.
 
 It always needs a `label`. The label is not drawn. It names the button for
 screen readers, so write it to read well as a tooltip too: sentence case, what a
@@ -2384,8 +2391,14 @@ row may be `selected` ("Remove your thumbs up reaction"): it is drawn with the
 accent border and tint and announced as on, and choosing it does what its
 `onSelect` says. The row is one stop in the Up and Down order, Left and Right
 move inside it (and wrap at its ends, skipping an item that is disabled), and
-Enter chooses and closes. The menu opens with focus on the first item that is
-not disabled, which is the row's first item when the row comes first. A row
+Enter chooses and closes. **A menu never opens with focus in a row**: on the
+web focus starts on the first ordinary item that is not disabled (Reply in the
+message menu), so a row on top is one Up away, and Home goes to it. A row's
+items act at once, and the Enter that follows a right-click, or a held Enter
+that opened the menu, must not post a reaction. With no ordinary item to start
+on, focus goes to the menu itself and the arrows lead into it. A held Enter or
+Space chooses nothing anywhere in the menu. The native kit still opens on the
+row and follows later. A row
 never wraps: when it is wider than the menu would be, the menu grows. A row with
 no items draws nothing and is not a stop. On a touch screen the web's squares
 are `layout.touchTarget`. The message menu (a pointer's; a phone's Sheet has
@@ -2407,7 +2420,8 @@ to true.
 
 Stories: `kit-menu--open`, `kit-menu--placements`, `kit-menu--open-light`,
 `kit-menu--open-tinted`, `kit-menu--reaction-row`, `kit-menu--reaction-row-light`,
-`kit-menu--reaction-row-unavailable`, `kit-menu--reaction-row-empty`. Native, for
+`kit-menu--reaction-row-unavailable`, `kit-menu--reaction-row-empty`,
+`kit-menu--reaction-row-others-unavailable`. Native, for
 the row: `kit-menu-reaction-row`,
 `kit-menu-reaction-row-light`, `kit-menu-reaction-row-narrow`,
 `kit-menu-reaction-row-unavailable`, `kit-menu-reaction-row-empty`,
