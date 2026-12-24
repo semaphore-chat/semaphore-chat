@@ -215,6 +215,11 @@ pub(crate) struct State {
     /// Files on their way to messages this client sent, by the send's nonce.
     pub uploads: HashMap<String, crate::uploads::UploadJob>,
     pub next_upload_id: u64,
+    /// What `ViewKey::Outgoing` last announced.
+    outgoing: crate::model::OutgoingView,
+    /// Counts the network coming back or changing: an upload that got no answer on an earlier
+    /// one is tried again.
+    pub(crate) network_epoch: u64,
     pub typing: HashMap<Conversation, Vec<(String, u64)>>,
     /// Unread mention notifications, so one being read can take its count back off.
     pub mention_notifications: HashMap<String, Conversation>,
@@ -325,6 +330,8 @@ impl State {
             ended_sends: Default::default(),
             uploads: HashMap::new(),
             next_upload_id: 0,
+            outgoing: Default::default(),
+            network_epoch: 0,
             typing: HashMap::new(),
             mention_notifications: HashMap::new(),
             actions: Default::default(),
@@ -535,6 +542,12 @@ impl State {
             self.outbox.push(CoreEvent::QueriesInvalidated {
                 keys: std::mem::take(&mut self.invalidated),
             });
+        }
+        // Compared here, so no path that changes a send or an upload can forget to say so.
+        let outgoing = self.outgoing_view();
+        if outgoing != self.outgoing {
+            self.outgoing = outgoing;
+            self.view_changed(ViewKey::Outgoing);
         }
         for view in std::mem::take(&mut self.views) {
             self.outbox.push(CoreEvent::ViewChanged { view });
@@ -1158,6 +1171,7 @@ impl Core {
                     false
                 }
             };
+            state.retry_unanswered_uploads();
             ResyncPlan {
                 reconnect_socket,
                 refresh_token: token_needs_refresh(state, now),
@@ -1181,7 +1195,10 @@ impl Core {
         let mut nudge = false;
         let plan = self.write(|state, now| {
             state.network = network;
-            match (state.connection, network) {
+            if network == NetworkState::Available {
+                state.network_epoch += 1;
+            }
+            let plan = match (state.connection, network) {
                 (ConnectionState::Suspended, _)
                 | (ConnectionState::Offline, NetworkState::Unavailable) => ResyncPlan::default(),
                 (_, NetworkState::Unavailable) => {
@@ -1207,7 +1224,9 @@ impl Core {
                     nudge = true;
                     ResyncPlan::default()
                 }
-            }
+            };
+            state.retry_unanswered_uploads();
+            plan
         });
         log::debug!(
             "network changed available={} reconnect_socket={} restart={restart} nudge={nudge}",

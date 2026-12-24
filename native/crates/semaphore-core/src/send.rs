@@ -507,6 +507,7 @@ impl Core {
             if file_count > 0 {
                 let job = crate::uploads::UploadJob::new(
                     conversation.clone(),
+                    state.thread_home(&conversation),
                     client_id.clone(),
                     files,
                     crate::uploads::has_text(&dto),

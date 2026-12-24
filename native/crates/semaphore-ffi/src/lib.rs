@@ -37,11 +37,11 @@ use semaphore_core::model::{
     DraftFile, DraftLength, DraftMention, EmojiView, ErrorView, FileBody, FileRange, Landing,
     LinkPreviewView, ListOp, LoadState, LocalMediaView, LocalShare, MemberList, MemberView,
     MentionCandidate, MentionKind, MessageDraft, MessageLink, MessageRow, OutgoingFile,
-    ParticipantView, PinnedList, PinnedRow, RailCounts, ReactionUsers, ReactionView, ReplyToView,
-    SearchHit, SearchScope, SegKind, SendState, SessionState, ShareVideoCodec, ShareVideoFormat,
-    ShareVp8Reason, TextSeg, TextStyle, ThreadInfo, UnreadMarker, UploadView, UserView,
-    VideoDemand, VideoTrackView, ViewKey, VoiceEndReason, VoiceEnded, VoiceJoinOptions,
-    VoiceStatus, VoiceView, WebhookView,
+    OutgoingFileView, OutgoingState, OutgoingView, ParticipantView, PinnedList, PinnedRow,
+    RailCounts, ReactionUsers, ReactionView, ReplyToView, SearchHit, SearchScope, SegKind,
+    SendState, SessionState, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, TextSeg, TextStyle,
+    ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand, VideoTrackView, ViewKey,
+    VoiceEndReason, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
 use semaphore_core::model::{
@@ -333,6 +333,32 @@ uniffi::custom_type!(PathBuf, String, {
 });
 
 #[uniffi::remote(Record)]
+pub struct OutgoingView {
+    pub pending_sends: u32,
+    pub files: Vec<OutgoingFileView>,
+}
+
+#[uniffi::remote(Record)]
+pub struct OutgoingFileView {
+    pub client_nonce: String,
+    pub upload_id: u64,
+    pub link: MessageLink,
+    pub parent_message_id: Option<String>,
+    pub name: String,
+    pub size_bytes: u64,
+    pub sent_bytes: u64,
+    pub state: OutgoingState,
+}
+
+#[uniffi::remote(Enum)]
+pub enum OutgoingState {
+    Waiting,
+    Sending,
+    Attaching,
+    Failed { error: ErrorView },
+}
+
+#[uniffi::remote(Record)]
 pub struct OutgoingFile {
     pub name: String,
     pub mime_type: String,
@@ -600,6 +626,7 @@ pub enum ViewKey {
     },
     Rail,
     Voice,
+    Outgoing,
     Typing {
         conversation: Conversation,
     },
@@ -1465,6 +1492,16 @@ impl SemaphoreCore {
         upload_id: u64,
     ) -> Result<(), CoreError> {
         self.run(move |core| async move { core.remove_upload(client_nonce, upload_id).await })
+            .await
+    }
+
+    /// Unfinished sends and uploads, in every conversation: `ViewKey::Outgoing`.
+    pub fn outgoing(&self) -> OutgoingView {
+        self.sync(move |core| core.outgoing())
+    }
+
+    pub async fn cancel_uploads(&self) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.cancel_uploads().await })
             .await
     }
 
