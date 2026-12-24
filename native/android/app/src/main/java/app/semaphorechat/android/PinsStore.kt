@@ -53,12 +53,11 @@ data class PinsState(
 fun pinItem(pin: PinnedRow, plainText: PlainText = NativePlainText): PinItem? {
     val row = pin.row
     val id = row.id ?: return null
-    val author = row.webhook?.name ?: row.author.displayName?.takeIf { it.isNotBlank() } ?: row.author.username
     return PinItem(
         messageId = id,
         parentMessageId = pin.parentMessageId,
         authorId = row.webhook?.id ?: row.author.id,
-        author = author,
+        author = row.authorName,
         authorAvatarFileId = row.author.avatarFileId.takeIf { row.webhook == null },
         sentAtMs = row.sentAtMs,
         text = if (row.removed) "" else previewLine(plainText(row.display, row.segs)),

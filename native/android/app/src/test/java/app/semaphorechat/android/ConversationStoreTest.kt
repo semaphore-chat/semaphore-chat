@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android
 
+import java.time.ZoneId
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.PieceKind
 import app.semaphorechat.android.screens.AttachmentLook
@@ -19,6 +20,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.RowStamp
 import uniffi.semaphore.AttachmentKind
 import uniffi.semaphore.AttachmentView
 import uniffi.semaphore.ErrorView
@@ -54,6 +56,7 @@ class ConversationStoreTest {
         override fun typing(names: List<String>) = names.joinToString()
         override fun jump(newCount: Int) = JumpLabel("$newCount", "$newCount", newCount > 0)
         override fun imageBox(width: UInt?, height: UInt?) = (width?.toFloat() ?: 240f) to (height?.toFloat() ?: 160f)
+        override fun continuations(rows: List<RowStamp>) = List(rows.size) { false }
     }
 
     private fun user(id: String, name: String? = null) = UserView(id, id, name, null)
@@ -68,13 +71,15 @@ class ConversationStoreTest {
         revision: ULong = 0u,
         reactions: List<ReactionView> = emptyList(),
         pinned: Boolean = false,
+        authorName: String = author,
+        mentionsMe: Boolean = false,
     ) = MessageRow(
         seq = seq, id = "id$seq", clientNonce = null, author = user(author), sentAtMs = seq * 1000,
         edited = false, mine = mine, editPending = false, removed = false, removedBy = null, removedReason = null,
         display = display, segs = segs, attachments = emptyList(), reactions = reactions, replyCount = 0u,
         lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null, pinned = pinned,
         pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = sendState, pendingAttachments = 0u,
-        uploads = emptyList(), revision = revision,
+        uploads = emptyList(), revision = revision, authorName = authorName, mentionsMe = mentionsMe,
     )
 
     private fun seqs(rows: List<MessageRow>) = rows.map { it.seq }
@@ -183,6 +188,8 @@ class ConversationStoreTest {
         val message = chatMessage(
             row(7, display = display, segs = segs).copy(
                 author = UserView("u-p", "priya", "Priya Raman", null),
+                authorName = "Priya Raman",
+                mentionsMe = true,
                 replyTo = ReplyToView("m1", UserView("u-s", "sam", " ", null), "sam", "", "earlier", false),
                 replyCount = 2u,
                 attachments = listOf(
@@ -224,11 +231,27 @@ class ConversationStoreTest {
     }
 
     @Test
-    fun aMentionInTheReadersOwnMessageIsNoMentionOfThem() {
-        val segs = listOf(TextSeg(3u, SegKind.UserMention("u-me"), plain))
-        assertFalse(chatMessage(row(1, display = "@me", segs = segs, mine = true), "u-me", FakeRules).mentionsMe)
-        assertTrue(chatMessage(row(1, display = "@me", segs = segs), "u-me", FakeRules).mentionsMe)
-        assertFalse(chatMessage(row(1, display = "@me", segs = segs), "u-other", FakeRules).mentionsMe)
+    fun theNameAndWhetherItMentionsTheReaderAreCores() {
+        val message = chatMessage(row(1, authorName = "[Deleted User]", mentionsMe = true), "u-me", FakeRules)
+        assertEquals("[Deleted User]", message.author)
+        assertTrue(message.mentionsMe)
+    }
+
+    @Test
+    fun eachRowTakesFromCoreWhetherItContinuesTheOneBefore() {
+        val asked = mutableListOf<List<RowStamp>>()
+        var answer = listOf(false, true)
+        val rules = object : ChatRules by FakeRules {
+            override fun continuations(rows: List<RowStamp>) = answer.also { asked += rows }
+        }
+        val mapper = RowMapper(rules, zone = { ZoneId.of("Asia/Kolkata") })
+        val quote = ReplyToView("m1", UserView("u-s", "sam", null, null), "sam", "", "earlier", false)
+        val rows = listOf(row(1), row(2).copy(replyTo = quote, replyCount = 2u))
+        assertEquals(listOf(false, true), mapper.map(rows, null).map { it.continues })
+        assertEquals(RowStamp("u-a", null, 2_000, 19_800, true, 2u), asked.single()[1])
+        // The same rows, a new answer (a neighbour changed): the cached row takes it.
+        answer = listOf(false, false)
+        assertEquals(listOf(false, false), mapper.map(rows, null).map { it.continues })
     }
 
     @Test
@@ -238,7 +261,7 @@ class ConversationStoreTest {
         assertEquals(MessageState.Failed("Slow down."), failed.state)
         val opaque = chatMessage(row(1, sendState = SendState.Failed(ErrorView("CLIENT_HTTP", "<html>502</html>", true, null))), null, FakeRules)
         assertEquals("a reason with nothing to say reads \"Not sent\"", MessageState.Failed(ChatKitText.NOT_SENT), opaque.state)
-        val hook = chatMessage(row(1).copy(webhook = WebhookView("w1", "Deploy bot", null)), null, FakeRules)
+        val hook = chatMessage(row(1, authorName = "Deploy bot").copy(webhook = WebhookView("w1", "Deploy bot", null)), null, FakeRules)
         assertEquals("Deploy bot", hook.author)
         assertEquals("w1", hook.authorId)
     }

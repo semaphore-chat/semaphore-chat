@@ -154,6 +154,8 @@ tasks.named("preBuild") { dependsOn(openSourceLicences) }
 // against semaphore-fake-server. native/scripts/android.sh passes where both are; without them the
 // test is skipped, and android.sh fails a run that skipped it.
 android.testOptions.unitTests.all { test ->
+    // Core's grouping cases (RowFactsJvmTest).
+    test.systemProperty("semaphore.rowVectors", layout.projectDirectory.file("../../fixtures/rows/grouping.json").asFile.absolutePath)
     for (name in listOf("hostLibDir", "fakeServer", "channelId", "authorId")) {
         providers.gradleProperty("semaphore.$name").orNull?.let {
             test.systemProperty("semaphore.$name", it)

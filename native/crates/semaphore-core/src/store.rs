@@ -1579,6 +1579,9 @@ pub fn project(
         crate::text::gif::lone_gif_url(&display)
     };
     MessageRow {
+        author_name: crate::model::author_name(webhook.as_ref(), &author),
+        // Which mention groups the reader is in isn't read by core yet.
+        mentions_me: crate::model::mentions_user(&segs, me_id, &[]),
         seq: row.seq,
         id: (!message.is_placeholder()).then(|| dto.id.clone()),
         client_nonce: dto.client_nonce.clone(),

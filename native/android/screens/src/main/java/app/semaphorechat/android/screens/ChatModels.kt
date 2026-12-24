@@ -84,6 +84,8 @@ data class ChatMessage(
     val reactions: List<ReactionModel> = emptyList(),
     /** The author's avatar file id; null for none, and for a webhook (its avatar is another site's). */
     val authorAvatarFileId: String? = null,
+    /** It continues the row before it in its list (core's `continuations`): no avatar or name of its own. */
+    val continues: Boolean = false,
 )
 
 /**

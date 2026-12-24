@@ -14,6 +14,7 @@ import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.RowStamp
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreException
@@ -40,7 +41,7 @@ internal fun testRow(seq: Long) = MessageRow(
     display = "m$seq", segs = listOf(TextSeg(2u, SegKind.Text, TextStyle(false, false, false, false))), attachments = emptyList(),
     reactions = emptyList(), replyCount = 0u, lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null,
     pinned = false, pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = SendState.Sent, pendingAttachments = 0u,
-    uploads = emptyList(), revision = 0u,
+    uploads = emptyList(), revision = 0u, authorName = "x", mentionsMe = false,
 )
 
 /**
@@ -64,6 +65,7 @@ class ConversationVisitTest {
         override fun typing(names: List<String>) = names.joinToString()
         override fun jump(newCount: Int) = JumpLabel("$newCount", "$newCount", newCount > 0)
         override fun imageBox(width: UInt?, height: UInt?) = 240f to 160f
+        override fun continuations(rows: List<RowStamp>) = List(rows.size) { false }
     }
 
     /** Records what the store asks of core; each open waits for [answers] in turn. */

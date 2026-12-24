@@ -75,12 +75,13 @@ private fun message(
     minutesAgo: Long,
     pieces: List<ChatPiece>,
     state: MessageState = MessageState.Sent,
-) = ChatMessage(key, "m$key", authorId, author, NOW - minutesAgo * MINUTE, pieces, state = state)
+    continues: Boolean = false,
+) = ChatMessage(key, "m$key", authorId, author, NOW - minutesAgo * MINUTE, pieces, state = state, continues = continues)
 
 /** A day ago and today, grouped and not, with every kind of row the read side draws. */
 private val CONVERSATION: List<ChatMessage> = listOf(
     message(1, "Sam", "u-sam", DAY / MINUTE + 30, text("Kick-off notes are in the doc.")),
-    message(2, "Sam", "u-sam", DAY / MINUTE + 29, text("Shout if anything is missing.")),
+    message(2, "Sam", "u-sam", DAY / MINUTE + 29, text("Shout if anything is missing."), continues = true),
     message(3, "Priya Raman", "u-priya", 42, text("Morning! Has anyone looked at the new brief yet?")).copy(replyCount = 2),
     message(4, "Priya Raman", "u-priya", 41, text("It's in the shared folder.")),
     message(
@@ -167,7 +168,7 @@ private val WITH_FILES: List<ChatMessage> = listOf(
     message(31, "Sam", "u-sam", 20, emptyList()).copy(
         attachments = listOf(AttachmentModel("img-v", "walkthrough.mp4", "video/mp4", 8_800_000, AttachmentLook.Video, 320f, 180f, thumbnail = true)),
     ),
-    message(32, "Sam", "u-sam", 19, text("And the brief")).copy(
+    message(32, "Sam", "u-sam", 19, text("And the brief"), continues = true).copy(
         attachments = listOf(
             AttachmentModel("f-1", "Brief — final v3.pdf", "application/pdf", 1_250_000, AttachmentLook.File),
             AttachmentModel("f-2", "theme.ogg", "audio/ogg", 640_000, AttachmentLook.File),
@@ -193,7 +194,7 @@ private fun suggestion(kind: SuggestionKind, id: String, label: String, insert: 
 
 /** Forty rows, three authors, a few minutes apart. */
 private val LONG: List<ChatMessage> = (1L..40L).map { n ->
-    message(n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 200 - n * 4, text("Message number $n in a long conversation"))
+    message(n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 200 - n * 4, text("Message number $n in a long conversation"), continues = n % 3 == 2L)
 }
 
 private fun ready(messages: List<ChatMessage>, atStart: Boolean = false) =
@@ -273,7 +274,7 @@ val CHAT_STORIES: List<Story> = listOf(
             ready(
                 CONVERSATION.take(4) + listOf(
                     message(20, "You", "u-me", 1, text("This one is on its way"), MessageState.Pending).copy(clientNonce = "n20"),
-                    message(21, "You", "u-me", 0, text("This one didn't make it"), MessageState.Failed("You are sending messages too quickly.")).copy(clientNonce = "n21"),
+                    message(21, "You", "u-me", 0, text("This one didn't make it"), MessageState.Failed("You are sending messages too quickly."), continues = true).copy(clientNonce = "n21"),
                 ),
             ),
         )
@@ -362,7 +363,7 @@ val CHAT_STORIES: List<Story> = listOf(
         Chat(dm(SEEN_GROUP.copy(readers = listOf(SAM, NOOR), count = 2), rows), header = DM_GROUP)
     },
     Story("screen-chat-dm-seen-sending") {
-        val rows = DM_ROWS + message(35, "You", "u-me", 0, text("And the captions too"), MessageState.Pending).copy(mine = true, clientNonce = "n35")
+        val rows = DM_ROWS + message(35, "You", "u-me", 0, text("And the captions too"), MessageState.Pending, continues = true).copy(mine = true, clientNonce = "n35")
         Chat(dm(SEEN_ONE, rows), header = DM_ONE)
     },
     Story("screen-chat-dm-seen-sheet") {
@@ -378,7 +379,7 @@ val CHAT_STORIES: List<Story> = listOf(
         Chat(
             ready(
                 (1L..40L).map { n ->
-                    message(n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 200 - n * 4, text("Message number $n in a long conversation"))
+                    message(n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 200 - n * 4, text("Message number $n in a long conversation"), continues = n % 3 == 2L)
                 },
             ),
             long,

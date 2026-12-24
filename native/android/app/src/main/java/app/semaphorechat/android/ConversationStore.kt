@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import java.time.Instant
+import java.time.ZoneId
 import uniffi.semaphore.LinkPreviewView
 import app.semaphorechat.android.screens.LinkCardModel
 import androidx.compose.foundation.lazy.LazyListState
@@ -57,6 +59,7 @@ import uniffi.semaphore.ListOp
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MessagePiece
 import uniffi.semaphore.MessageRow
+import uniffi.semaphore.RowStamp
 import uniffi.semaphore.ReactionView
 import uniffi.semaphore.SegKind
 import uniffi.semaphore.SemaphoreCoreInterface
@@ -81,6 +84,8 @@ interface ChatRules {
     fun jump(newCount: Int): JumpLabel
     /** The dp box an image is drawn in (`image_box`). */
     fun imageBox(width: UInt?, height: UInt?): Pair<Float, Float>
+    /** For each row, oldest first, whether it continues the one before it (`message_continuations`). */
+    fun continuations(rows: List<RowStamp>): List<Boolean>
 
     /** `semaphore_design::chat` and `semaphore_core::links`, through the FFI. */
     object Native : ChatRules {
@@ -90,14 +95,25 @@ interface ChatRules {
         override fun jump(newCount: Int): JumpLabel =
             uniffi.semaphore.jumpText(newCount.coerceAtLeast(0).toUInt()).let { JumpLabel(it.text, it.name, it.counted) }
         override fun imageBox(width: UInt?, height: UInt?) = uniffi.semaphore.imageBox(width, height).let { it.width to it.height }
+        override fun continuations(rows: List<RowStamp>) = uniffi.semaphore.messageContinuations(rows)
     }
 }
 
 /** How often the typing line is re-read while someone types: core expires names without an event. */
 const val TYPING_RECHECK_MS = 1_000L
 
-/** The special mentions that reach everyone, the reader included. */
+/** The special mentions whose chip is drawn as the reader's own. */
 private val EVERYONE = setOf("here", "channel", "everyone")
+
+/** What core's grouping reads of a row, its day counted in [zone]. */
+fun rowStamp(row: MessageRow, zone: ZoneId): RowStamp = RowStamp(
+    authorId = row.author.id,
+    webhook = row.webhook,
+    sentAtMs = row.sentAtMs,
+    utcOffsetSecs = zone.rules.getOffset(Instant.ofEpochMilli(row.sentAtMs)).totalSeconds,
+    reply = row.replyTo != null,
+    replyCount = row.replyCount,
+)
 
 /**
  * Applies core's list changes, in order, to [rows]. Returns how many rows by others landed at the
@@ -176,18 +192,11 @@ fun chatMessage(
     reactionLabel: (String) -> String = { it },
     customEmoji: (String) -> CustomEmojiRef? = { null },
 ): ChatMessage {
-    val mentionsMe = !row.mine && row.segs.any { seg ->
-        when (val kind = seg.kind) {
-            is SegKind.UserMention -> kind.userId == meId
-            is SegKind.SpecialMention -> kind.kind in EVERYONE
-            else -> false
-        }
-    }
     return ChatMessage(
         key = row.seq,
         id = row.id,
         authorId = row.webhook?.id ?: row.author.id,
-        author = row.webhook?.name ?: nameOf(row.author),
+        author = row.authorName,
         sentAtMs = row.sentAtMs,
         pieces = rules.pieces(row.display, row.segs).map { chatPiece(it, meId, customEmoji) },
         edited = row.edited,
@@ -200,7 +209,7 @@ fun chatMessage(
                 viewErrorText(state.error).takeUnless { it == SERVER_ERROR_FALLBACK } ?: ChatKitText.NOT_SENT,
             )
         },
-        mentionsMe = mentionsMe,
+        mentionsMe = row.mentionsMe,
         replyTo = row.replyTo?.let { QuoteItem(it.authorName, it.text, it.deleted, authorId = it.author.id, mark = it.authorMark) },
         replyCount = row.replyCount.toInt(),
         attachments = row.attachments.map { attachmentModel(it, rules) },
@@ -275,6 +284,7 @@ class RowMapper(
     private val rules: ChatRules,
     private val reactionLabel: (String) -> String = { it },
     private val customEmoji: (String) -> CustomEmojiRef? = { null },
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
     private val cache = HashMap<Long, Pair<MessageRow, ChatMessage>>()
 
@@ -290,14 +300,15 @@ class RowMapper(
 
     fun map(rows: List<MessageRow>, meId: String?): List<ChatMessage> {
         val seen = HashSet<Long>(rows.size)
-        val mapped = rows.map { row ->
+        val zone = zone()
+        val continued = rules.continuations(rows.map { rowStamp(it, zone) })
+        val mapped = rows.mapIndexed { index, row ->
             seen += row.seq
-            val cached = cache[row.seq]
-            if (cached != null && cached.first == row) {
-                cached.second
-            } else {
-                chatMessage(row, meId, rules, reactionLabel, customEmoji).also { cache[row.seq] = row to it }
-            }
+            val cached = cache[row.seq]?.takeIf { it.first == row }?.second
+            val message = cached ?: chatMessage(row, meId, rules, reactionLabel, customEmoji)
+            // The one thing a row takes from its neighbour, so it is set apart from the cached rest.
+            val result = if (message.continues == continued[index]) message else message.copy(continues = continued[index])
+            result.also { cache[row.seq] = row to it }
         }
         cache.keys.retainAll(seen)
         return mapped

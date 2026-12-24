@@ -52,7 +52,7 @@ fun searchItem(hit: SearchHit, withChannel: Boolean, plainText: PlainText = Nati
         messageId = id,
         parentMessageId = hit.parentMessageId,
         authorId = row.webhook?.id ?: row.author.id,
-        author = row.webhook?.name ?: row.author.displayName?.takeIf { it.isNotBlank() } ?: row.author.username,
+        author = row.authorName,
         authorAvatarFileId = row.author.avatarFileId.takeIf { row.webhook == null },
         sentAtMs = row.sentAtMs,
         text = if (row.removed) "" else previewLine(plainText(row.display, row.segs)),

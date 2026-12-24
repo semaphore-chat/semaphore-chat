@@ -73,7 +73,7 @@ class SearchStoreTest {
         display = display, segs = segs, attachments = emptyList(), reactions = emptyList(), replyCount = 0u,
         lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null, pinned = false,
         pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = SendState.Sent, pendingAttachments = 0u,
-        uploads = emptyList(), revision = 0u,
+        uploads = emptyList(), revision = 0u, authorName = "user$id", mentionsMe = false,
     )
 
     private fun hit(id: String?, channelName: String? = "general", parent: String? = null) =
