@@ -42,7 +42,7 @@ import { ErrorCode } from "@semaphore-chat/shared";
 import { getSoundboardVolume } from "./soundboardVolume";
 import { isVoiceTestHookEnabled, type VoiceTestHookWindow } from "./voiceTestHooks.types";
 
-// Storage key must match useDeviceSettings.ts
+// Storage key must match data/callDevices.ts
 const DEVICE_PREFERENCES_KEY = 'semaphore_device_preferences';
 // Storage key must match useVoiceSettings.ts
 const VOICE_SETTINGS_KEY = 'semaphore_voice_settings';

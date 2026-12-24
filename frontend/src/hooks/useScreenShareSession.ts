@@ -8,9 +8,8 @@
  *   TrackPublished handler);
  * - the Electron source selection is cleared when sharing stops.
  *
- * Mounted once per call by VoiceSessionEffects. These used to run inside
- * useScreenShare, i.e. only while the classic voice bar was mounted; the
- * picker and the share controls stay in useScreenShare.
+ * Mounted once per call by VoiceSessionEffects. The picker and the share
+ * controls belong to the call bar.
  */
 import { useEffect, useRef } from 'react';
 import { useVoiceConnection } from './useVoiceConnection';

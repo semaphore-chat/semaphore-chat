@@ -4,8 +4,8 @@ import { CONNECTION_ERROR_REASON } from './livekitEvents';
 /**
  * Classifies a failed voice join, and the copy the voice notice shows for it.
  *
- * No livekit-client runtime import: VoiceNotice is rendered by the
- * always-mounted VoiceBottomBar shell (see livekitEvents.ts).
+ * No livekit-client runtime import: the voice notice is rendered by the
+ * always-mounted app shell (see livekitEvents.ts).
  */
 
 export interface VoiceFailureCopy {

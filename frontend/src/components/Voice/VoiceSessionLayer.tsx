@@ -3,7 +3,7 @@ import { TrackSubscriptionProvider } from "./TrackSubscriptionProvider";
 import { VoiceEventLogProvider } from "../../hooks/useVoiceEventLog";
 import { VoiceTestHooks } from "../../features/voice/VoiceTestHooks";
 // Direct imports, not the `./index` barrel: it re-exports components with
-// runtime livekit-client imports (see DesktopLayout's note, PR-11).
+// runtime livekit-client imports (livekit-client stays out of the first load).
 import { AudioRenderer } from "./AudioRenderer";
 import { useVoiceConnection } from "../../hooks/useVoiceConnection";
 import { logger } from "../../utils/logger";
@@ -42,8 +42,7 @@ class VoiceSessionEffectsBoundary extends React.Component<
 
 /**
  * Mounts the call's behaviour (VoiceSessionEffects): deafen and volume from
- * the moment a Room exists, the rest while a call is active (the condition
- * VoiceBottomBar uses for its content).
+ * the moment a Room exists, the rest while a call is active.
  */
 const VoiceSessionEffectsGate: React.FC = () => {
   const { state } = useVoiceConnection();
@@ -78,7 +77,7 @@ const VoiceSessionEffectsGate: React.FC = () => {
     }
   };
 
-  // Warm the chunk as soon as a join starts, as VoiceBottomBar does.
+  // Warm the chunk as soon as a join starts.
   useEffect(() => {
     if (state.isConnecting) {
       void voiceSessionEffectsChunk.load().catch(() => {});

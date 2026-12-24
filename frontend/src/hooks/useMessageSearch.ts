@@ -1,6 +1,5 @@
 /**
- * Message search query shared by the desktop `MessageSearch` popover and the
- * phone `MobileSearchScreen`: searches this channel or the whole community.
+ * Searches this channel or the whole community.
  */
 import { useQuery } from "@tanstack/react-query";
 import {
