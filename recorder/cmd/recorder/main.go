@@ -75,7 +75,7 @@ func loadConfig() (config, error) {
 		TrackWait:  20 * time.Second,
 		FFmpeg:     env("RECORDER_FFMPEG", "/ffmpeg"),
 	}
-	keyEvery, err := strconv.ParseFloat(env("RECORDER_KEYFRAME_SECONDS", "10"), 64)
+	keyEvery, err := strconv.ParseFloat(env("RECORDER_KEYFRAME_SECONDS", "4"), 64)
 	if err != nil || keyEvery < 0 {
 		return c, fmt.Errorf("RECORDER_KEYFRAME_SECONDS: want a number of seconds (0: off)")
 	}

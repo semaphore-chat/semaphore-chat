@@ -133,7 +133,7 @@ func DefaultConfig(chunk time.Duration) Config {
 		ReportWait:    15 * time.Second,
 		StaleTrack:    time.Second,
 		MaxQueue:      3 * time.Second,
-		KeyframeEvery: 10 * time.Second,
+		KeyframeEvery: 4 * time.Second,
 		TopLayerGrace: 15 * time.Second,
 	}
 }

@@ -13,7 +13,7 @@ It is a small Go service, `cmd/recorder`. It takes its work from Redis, so any n
 - **H.264 only.** The recorder records H.264 shares; any other video codec, or non-Opus audio, ends the recording with a `failed` event, `code=unsupported_codec`. The chunks are made to be joined and copied into an MP4 without re-encoding:
   - A chunk also rolls over on a keyframe with other parameter sets, so each chunk has one decoder configuration. A keyframe must carry its own SPS and PPS: the SFU can splice simulcast layers, whose parameter sets share ids, so a bare IDR is dropped and a keyframe asked for.
   - Only the top simulcast layer is recorded. A keyframe of at most half the area of the chunk's picture (before the first chunk: of the size the track was published with) and the same shape is a lower layer: video is left out until the top layer is back (audio goes on), and a PLI is sent every 2 s meanwhile. If it stays smaller for 15 s, or its shape changes, the share itself changed size and a new chunk starts.
-  - A PLI is sent when no keyframe has come for `RECORDER_KEYFRAME_SECONDS`, so a clip cut by copying starts within that of where it was asked for.
+  - A PLI is sent when no keyframe has come for `RECORDER_KEYFRAME_SECONDS`, so a clip cut by copying starts within that of where it was asked for, and a player has little to decode before the first picture. The keyframe is in the sharer's own stream, so live viewers of that layer receive it too: at a fixed bitrate it costs a little picture quality, and a still screen uses more data (about 1.6 Mbit/s instead of 0.6 at 10 s, for still text at 3440x1440).
   - Audio is transcoded live to AAC-LC (160 kbit/s) by an FFmpeg child process per share (`RECORDER_FFMPEG`; the image ships a minimal static LGPL build with its source under `/licenses/ffmpeg`). Its input is made continuous (lost packets and DTX are filled with silent Opus frames), so each AAC frame's RTP time follows from its index, and the encoder's delay (64 samples) is subtracted. Gaps in a chunk's audio (a muted track) are filled with silent AAC frames, so the audio covers the chunk. If the encoder fails it is restarted after 1 s, doubling up to 30 s while it keeps failing, and the audio is dropped meanwhile (the chunk's is filled with silence). Gaps of up to 60 s are filled with silence in the encoder's input; after a longer one it restarts. The recorder logs a warning at start if it can't run the encoder, and H.264 shares then record without audio.
 - **Failures.** A panic in a recording's own code fails that recording (a `failed` event; retried like any failure), not the recorder.
 
@@ -63,7 +63,7 @@ Every event also carries `sessionId` and `recorder`. When a recorder shuts down 
 | `RECORDER_ID` | hostname | |
 | `RECORDER_HTTP_PORT` | 8090 | `/healthz`, `/readyz` (Redis reachable), `/metrics` (Prometheus, `recorder_*`). |
 | `RECORDER_REPORT_WAIT_SECONDS` | 15 | How long to wait for a first sender report before mapping by arrival time. |
-| `RECORDER_KEYFRAME_SECONDS` | 10 | Ask for a keyframe when none has come for this long (0: off). |
+| `RECORDER_KEYFRAME_SECONDS` | 4 | Ask for a keyframe when none has come for this long (0: off). |
 | `RECORDER_FFMPEG` | `/ffmpeg` | The FFmpeg binary for the live AAC encoder. |
 | `LOG_LEVEL` | info | JSON logs on stdout. |
 
