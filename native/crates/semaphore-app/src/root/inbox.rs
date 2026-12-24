@@ -13,7 +13,9 @@
 //!   with its sound, and its link is kept by tag; a click (`open_notification`) marks it read on
 //!   the server and opens that link. `WithdrawNotifications` takes it down.
 //! - **Deep links** route at once, or after sign-in when they arrive before it.
-//! - **Idle** (`Core::set_idle`): 5 minutes with no input, or the window hidden, as the web does.
+//! - **Idle** (`Core::set_idle`, rule `user_is_idle`): the whole computer idle for 5 minutes, or
+//!   its screen locked. Where the OS can't say (`AppConfig::system_idle`): 5 minutes with no input
+//!   here, or the window hidden, as the web does.
 
 use super::AppRoot;
 use super::account::ProfileFrom;
@@ -22,6 +24,7 @@ use crate::sounds::Sounds;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
+use semaphore_core::commands::social::user_is_idle;
 #[cfg(test)]
 use semaphore_core::model::ErrorView;
 use semaphore_core::model::{
@@ -48,10 +51,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// No input for this long is idle, as the web's `useIdleDetection`.
-pub const IDLE_AFTER: Duration = Duration::from_secs(5 * 60);
-/// How often idle is looked at between inputs.
-const IDLE_CHECK_EVERY: Duration = Duration::from_secs(30);
+/// How often idle is looked at between inputs. Short, so coming back to the computer (in another
+/// program) shows soon.
+const IDLE_CHECK_EVERY: Duration = Duration::from_secs(5);
 
 /// What "Send Test Notification" shows, in the web's words.
 const TEST_TITLE: &str = "Test Notification";
@@ -247,6 +249,15 @@ impl AppRoot {
         let Some(core) = self.core() else {
             return;
         };
+        let idle = self.idle_now(cx);
+        if idle != self.inbox.idle {
+            self.inbox.idle = idle;
+            core.set_idle(idle);
+        }
+    }
+
+    /// Whether the user counts as idle right now (core's `user_is_idle`).
+    fn idle_now(&self, cx: &App) -> bool {
         let now = cx.background_executor().now();
         let hidden = cx
             .try_global::<crate::desktop::DesktopShell>()
@@ -255,12 +266,13 @@ impl AppRoot {
             .inbox
             .last_input
             .get()
-            .is_some_and(|last| now.saturating_duration_since(last) >= IDLE_AFTER);
-        let idle = hidden || quiet;
-        if idle != self.inbox.idle {
-            self.inbox.idle = idle;
-            core.set_idle(idle);
-        }
+            .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
+        let system = self
+            .config
+            .system_idle
+            .as_ref()
+            .and_then(|system| system.read());
+        user_is_idle(system, quiet.as_millis() as u64, hidden)
     }
 
     /// Whether core was last told the user is idle.
@@ -1387,7 +1399,7 @@ pub(super) mod tests {
         VoiceView,
     };
     use semaphore_core::model::{ParticipantView, VoiceModerationCaps};
-    use semaphore_core::platform::{Clock, Notifier, SecretStore};
+    use semaphore_core::platform::{Clock, IdleReading, Notifier, SecretStore, SystemIdle};
     use semaphore_ui::Shell;
     use semaphore_ui::shell::{Load, MemberRow, RailCounts, ShellSource};
     use semaphore_ui::voice::{
@@ -1557,6 +1569,7 @@ pub(super) mod tests {
             update: crate::update::UpdateStart::Off(crate::update::WhyNoUpdates::NoFeed),
             restart: None,
             keep_awake: None,
+            system_idle: None,
             media_allow_private: false,
             crash_report: None,
         }
@@ -1687,6 +1700,50 @@ pub(super) mod tests {
             root,
             notifier,
         }
+    }
+
+    /// What a test says the computer reports.
+    #[derive(Default)]
+    struct FakeSystemIdle(std::sync::Mutex<Option<IdleReading>>);
+
+    impl SystemIdle for FakeSystemIdle {
+        fn read(&self) -> Option<IdleReading> {
+            *self.0.lock().unwrap()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn idle_follows_the_computer_and_not_just_this_window(cx: &mut TestAppContext) {
+        let system = Arc::new(FakeSystemIdle::default());
+        let rig = app_rig(cx, false);
+        rig.root.update(cx, |root, cx| {
+            let mut config = test_config(rig.notifier.clone() as Arc<dyn Notifier>);
+            config.system_idle = Some(system.clone());
+            root.config = Rc::new(config);
+            root.inbox
+                .last_input
+                .set(Some(cx.background_executor().now()));
+        });
+        let say = |idle_ms: u64, locked: bool| {
+            *system.0.lock().unwrap() = Some(IdleReading {
+                idle_ms: Some(idle_ms),
+                locked,
+            });
+        };
+        let idle = |cx: &mut TestAppContext| rig.root.update(cx, |root, cx| root.idle_now(cx));
+        cx.executor().advance_clock(Duration::from_secs(10 * 60));
+
+        // Nothing from the computer: ten quiet minutes here are idle, as before.
+        assert!(idle(cx));
+        // Busy in another program.
+        say(1_000, false);
+        assert!(!idle(cx));
+        // The whole computer left alone.
+        say(5 * 60 * 1000, false);
+        assert!(idle(cx));
+        // Locked.
+        say(0, true);
+        assert!(idle(cx));
     }
 
     fn channel_link() -> MessageLink {

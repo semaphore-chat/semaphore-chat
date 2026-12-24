@@ -8471,8 +8471,11 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "url",
+ "wayland-client",
+ "wayland-protocols",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "x11rb",
  "zbus 5.19.0",
 ]
 

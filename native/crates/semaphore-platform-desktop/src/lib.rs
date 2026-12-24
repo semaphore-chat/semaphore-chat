@@ -1,11 +1,12 @@
 //! Desktop OS services: the clock, app directories, the system keyring, notifications
 //! ([`notify`]), the OS's sleep and network events ([`lifecycle`]), `semaphore://` links
-//! ([`links`]), one running app per user ([`instance`]), the tray ([`tray`]) and auto-update
-//! ([`update`]).
+//! ([`links`]), one running app per user ([`instance`]), the tray ([`tray`]), auto-update
+//! ([`update`]) and how long the computer has been idle ([`idle`]).
 
 pub mod download_mark;
 pub mod icon;
 pub mod identity;
+pub mod idle;
 pub mod instance;
 pub mod keep_awake;
 pub mod lifecycle;

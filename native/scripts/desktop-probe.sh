@@ -10,6 +10,8 @@
 #   org.freedesktop.Notifications (tests/notify_linux.rs: replace by tag, click with its activation
 #   token, closed cleanup, withdraw). Plain `cargo test` skips both because the build image can't
 #   start a bus.
+# - The computer's idle time (tests/idle_linux.rs): X11 on Xvfb, ext-idle-notify on sway, and
+#   fake GNOME idle monitor and logind session on a private dbus-daemon.
 # - A live-region announcement out of a real window: on a private session bus, the AT-SPI bus
 #   launcher and an accessibility bus, rig-announce opens the message list scrolled away from the
 #   bottom and inserts one message from another user and one of its own. dbus-monitor must see
@@ -67,6 +69,9 @@ echo "=== X11 (Xvfb)"
 Xvfb :98 -screen 0 1280x720x24 -nolisten tcp >"$LOGS/xvfb.log" 2>&1 & pids+=($!)
 wait_for Xvfb test -S /tmp/.X11-unix/X98
 env -u WAYLAND_DISPLAY DISPLAY=:98 timeout 60 "$RIG" | tee /dev/stderr | grep -q "WINDOW_HIDE result=pass" || status=1
+echo "=== idle time: X11 screensaver extension"
+env -u WAYLAND_DISPLAY DISPLAY=:98 SEMAPHORE_IDLE_PROBE=x11 nice -n 10 \
+  cargo test --locked -q -p semaphore-platform-desktop --test idle_linux x11 || status=1
 
 if command -v weston >/dev/null; then
   echo "=== Wayland (weston, headless)"
@@ -97,6 +102,10 @@ if command -v sway >/dev/null; then
   if wait_for sway sway_up; then
     sock="$(compgen -G "$SWAY_RUNTIME/sway-ipc.*.sock" | head -1)"
     display="$(basename "$(compgen -G "$SWAY_RUNTIME/wayland-[0-9]" | head -1)")"
+    echo "=== idle time: ext-idle-notify on sway"
+    env -u DISPLAY XDG_RUNTIME_DIR="$SWAY_RUNTIME" WAYLAND_DISPLAY="$display" \
+      SEMAPHORE_IDLE_PROBE=wayland nice -n 10 \
+      cargo test --locked -q -p semaphore-platform-desktop --test idle_linux wayland || status=1
     close_cmd="swaymsg -s '$sock' '[app_id=\"^app\\.semaphorechat\\.rig-window-hide$\"] kill'"
     for on_close in hide quit; do
       if ! env -u DISPLAY XDG_RUNTIME_DIR="$SWAY_RUNTIME" WAYLAND_DISPLAY="$display" \
@@ -117,6 +126,8 @@ fi
 echo "=== tray and notifications on private session buses"
 SEMAPHORE_REQUIRE_DBUS=1 nice -n 10 cargo test --locked -q -p semaphore-platform-desktop \
   --test tray_linux --test notify_linux || status=1
+SEMAPHORE_REQUIRE_DBUS=1 nice -n 10 cargo test --locked -q -p semaphore-platform-desktop \
+  --test idle_linux gnome || status=1
 
 echo "=== a live-region announcement reaches the accessibility bus"
 nice -n 10 cargo build --locked -q -p rig-announce || status=1

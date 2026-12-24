@@ -401,6 +401,23 @@ pub trait KeepAwake: Send + Sync {
     fn set(&self, on: bool) -> Result<(), CoreError>;
 }
 
+/// What the OS says about the whole computer, for idle presence. Only how long since any input
+/// and whether the screen is locked: never what was typed, or which program is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdleReading {
+    /// Since the last input anywhere on the computer. `None` where the platform can't say.
+    pub idle_ms: Option<u64>,
+    /// The screen is locked. `false` where the platform can't say.
+    pub locked: bool,
+}
+
+/// How long has the computer been idle? Called from the UI thread, so it must not block.
+/// Desktop: `semaphore-platform-desktop`'s `idle`. The rule is `commands::social::user_is_idle`.
+pub trait SystemIdle: Send + Sync {
+    /// `None` when there is nothing to report now: the app then counts only its own window.
+    fn read(&self) -> Option<IdleReading>;
+}
+
 /// Sign in with browser's one-shot HTTP listener on the loopback interface (RFC 8252 section 7.3).
 /// The listener only moves bytes: core decides what each request gets (`Core::start_browser_sign_in`
 /// checks the method, Host, path, `state` and the code). Desktop: `semaphore-platform-desktop`'s
