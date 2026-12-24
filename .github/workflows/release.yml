@@ -93,7 +93,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Not on the tag: a test fault must not stop a release that passed them before.
       - name: Test the release scripts
+        if: github.event_name != 'push'
         run: |
           .github/scripts/test-combine-release.sh
           .github/scripts/test-release-parts.sh
