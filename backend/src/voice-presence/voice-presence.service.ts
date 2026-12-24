@@ -613,7 +613,6 @@ export class VoicePresenceService {
           channelId,
           userId,
           undefined,
-          undefined,
           sessions?.get(userId)?.sid,
         );
       }
@@ -685,7 +684,6 @@ export class VoicePresenceService {
         dmGroupId,
         userId,
         undefined,
-        undefined,
         session?.sid,
         { kind, heartbeat: true },
       );
@@ -714,7 +712,6 @@ export class VoicePresenceService {
   async handleWebhookParticipantJoined(
     roomName: string,
     userId: string,
-    participantName?: string,
     metadata?: string,
     sid?: string,
   ): Promise<void> {
@@ -732,7 +729,6 @@ export class VoicePresenceService {
         await this.handleWebhookDmParticipantJoined(
           roomName,
           userId,
-          participantName,
           metadata,
           sid,
         );
@@ -741,7 +737,6 @@ export class VoicePresenceService {
         await this.handleWebhookChannelParticipantJoined(
           roomName,
           userId,
-          participantName,
           metadata,
           sid,
         );
@@ -793,7 +788,6 @@ export class VoicePresenceService {
   private async handleWebhookChannelParticipantJoined(
     channelId: string,
     userId: string,
-    participantName?: string,
     metadata?: string,
     sid?: string,
   ): Promise<void> {
@@ -944,7 +938,6 @@ export class VoicePresenceService {
   private async handleWebhookDmParticipantJoined(
     dmGroupId: string,
     userId: string,
-    participantName?: string,
     metadata?: string,
     sid?: string,
     { kind, heartbeat }: { kind: DmSession; heartbeat: boolean } = {

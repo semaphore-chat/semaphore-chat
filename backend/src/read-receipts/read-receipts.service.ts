@@ -418,58 +418,20 @@ export class ReadReceiptsService {
       type: { in: [...mentionTypes] },
     };
 
-    // If no read receipt exists, all messages are unread
-    if (!readReceipt) {
-      const [unreadCount, mentionCount] = await Promise.all([
-        this.databaseService.message.count({
-          where: {
-            ...(channelId ? { channelId } : { directMessageGroupId }),
-            ...countsAsUnread(userId),
-          },
-        }),
-        this.databaseService.notification.count({ where: notificationWhere }),
-      ]);
+    // Everything is unread until there is a position. A receipt can't outlive
+    // its message (cascade), and deleting one moves it first.
+    const lastReadMessage =
+      readReceipt &&
+      (await this.databaseService.message.findUnique({
+        where: { id: readReceipt.lastReadMessageId },
+        select: { sentAt: true },
+      }));
 
-      return {
-        channelId,
-        directMessageGroupId,
-        unreadCount,
-        mentionCount,
-      };
-    }
-
-    // Find the last read message to get its timestamp
-    const lastReadMessage = await this.databaseService.message.findUnique({
-      where: { id: readReceipt.lastReadMessageId },
-      select: { sentAt: true },
-    });
-
-    if (!lastReadMessage) {
-      // If the last read message was deleted, treat all messages as unread
-      const [unreadCount, mentionCount] = await Promise.all([
-        this.databaseService.message.count({
-          where: {
-            ...(channelId ? { channelId } : { directMessageGroupId }),
-            ...countsAsUnread(userId),
-          },
-        }),
-        this.databaseService.notification.count({ where: notificationWhere }),
-      ]);
-
-      return {
-        channelId,
-        directMessageGroupId,
-        unreadCount,
-        mentionCount,
-      };
-    }
-
-    // Count messages sent after the last read message
     const [unreadCount, mentionCount] = await Promise.all([
       this.databaseService.message.count({
         where: {
           ...(channelId ? { channelId } : { directMessageGroupId }),
-          sentAt: { gt: lastReadMessage.sentAt },
+          ...(lastReadMessage && { sentAt: { gt: lastReadMessage.sentAt } }),
           ...countsAsUnread(userId),
         },
       }),
@@ -481,8 +443,8 @@ export class ReadReceiptsService {
       directMessageGroupId,
       unreadCount,
       mentionCount,
-      lastReadMessageId: readReceipt.lastReadMessageId,
-      lastReadAt: readReceipt.lastReadAt,
+      lastReadMessageId: readReceipt?.lastReadMessageId,
+      lastReadAt: readReceipt?.lastReadAt,
     };
   }
 
@@ -592,12 +554,19 @@ export class ReadReceiptsService {
       lastReadMessages.map((m) => [m.id, m.sentAt]),
     );
 
+    // A receipt and its message's time (every receipt has a message: the
+    // foreign key cascades)
+    const positions = readReceipts.flatMap((receipt) => {
+      const sentAt = lastReadMessageMap.get(receipt.lastReadMessageId);
+      return sentAt ? [{ ...receipt, sentAt }] : [];
+    });
+
     // Batch count all messages for channels/DMs without read receipts
     const channelsWithoutReceipt = channelIds.filter(
-      (id) => !readReceipts.some((r) => r.channelId === id),
+      (id) => !positions.some((r) => r.channelId === id),
     );
     const dmGroupsWithoutReceipt = dmGroupIds.filter(
-      (id) => !readReceipts.some((r) => r.directMessageGroupId === id),
+      (id) => !positions.some((r) => r.directMessageGroupId === id),
     );
 
     // Parallel batch counting for channels and DMs without receipts
@@ -661,158 +630,65 @@ export class ReadReceiptsService {
     // Process channels with read receipts
     // Only receipts of channels the user can still see
     const visibleChannels = new Set(channelIds);
-    const channelReceipts = readReceipts.filter(
+    const channelReceipts = positions.filter(
       (r) => r.channelId && visibleChannels.has(r.channelId),
     );
-    const channelReceiptsWithTimestamp: Array<{
-      channelId: string;
-      lastReadMessageId: string;
-      lastReadAt: Date;
-      lastReadAtDate: Date;
-    }> = [];
-    const channelReceiptsWithoutTimestamp: string[] = [];
 
-    for (const receipt of channelReceipts) {
-      const lastReadAt = lastReadMessageMap.get(receipt.lastReadMessageId);
-      if (lastReadAt) {
-        channelReceiptsWithTimestamp.push({
-          channelId: receipt.channelId!,
-          lastReadMessageId: receipt.lastReadMessageId,
-          lastReadAt: receipt.lastReadAt,
-          lastReadAtDate: lastReadAt,
-        });
-      } else {
-        channelReceiptsWithoutTimestamp.push(receipt.channelId!);
-      }
-    }
-
-    // Batch: channels where last read message was deleted — count all messages
-    if (channelReceiptsWithoutTimestamp.length > 0) {
-      const counts = await this.databaseService.message.groupBy({
-        by: ['channelId'],
-        where: {
-          channelId: { in: channelReceiptsWithoutTimestamp },
-          ...countsAsUnread(userId),
-        },
-        _count: { channelId: true },
-      });
-      const countMap = new Map(
-        counts.map((c) => [c.channelId!, c._count.channelId]),
-      );
-      for (const channelId of channelReceiptsWithoutTimestamp) {
-        unreadCounts.push({
-          channelId,
-          communityId: channelCommunities.get(channelId) ?? null,
-          channelType: channelTypes.get(channelId),
-          unreadCount: countMap.get(channelId) ?? 0,
-          mentionCount: channelMentionMap.get(channelId) ?? 0,
-        });
-      }
-    }
-
-    // Parallel: channels with valid timestamps — each has different sentAt threshold
-    if (channelReceiptsWithTimestamp.length > 0) {
-      const results = await Promise.all(
-        channelReceiptsWithTimestamp.map(async (receipt) => {
+    // Parallel: each channel has a different sentAt threshold
+    unreadCounts.push(
+      ...(await Promise.all(
+        channelReceipts.map(async (receipt) => {
+          const channelId = receipt.channelId!;
           const count = await this.databaseService.message.count({
             where: {
-              channelId: receipt.channelId,
-              sentAt: { gt: receipt.lastReadAtDate },
+              channelId,
+              sentAt: { gt: receipt.sentAt },
               ...countsAsUnread(userId),
             },
           });
           return {
-            channelId: receipt.channelId,
-            communityId: channelCommunities.get(receipt.channelId) ?? null,
-            channelType: channelTypes.get(receipt.channelId),
+            channelId,
+            communityId: channelCommunities.get(channelId) ?? null,
+            channelType: channelTypes.get(channelId),
             unreadCount: count,
-            mentionCount: channelMentionMap.get(receipt.channelId) ?? 0,
+            mentionCount: channelMentionMap.get(channelId) ?? 0,
             lastReadMessageId: receipt.lastReadMessageId,
             lastReadAt: receipt.lastReadAt,
           };
         }),
-      );
-      unreadCounts.push(...results);
-    }
+      )),
+    );
 
     // Process DM groups with read receipts
     // Only receipts of groups the user is still in
     const currentDmGroups = new Set(dmGroupIds);
-    const dmReceipts = readReceipts.filter(
+    const dmReceipts = positions.filter(
       (r) =>
         r.directMessageGroupId && currentDmGroups.has(r.directMessageGroupId),
     );
-    const dmReceiptsWithTimestamp: Array<{
-      directMessageGroupId: string;
-      lastReadMessageId: string;
-      lastReadAt: Date;
-      lastReadAtDate: Date;
-    }> = [];
-    const dmReceiptsWithoutTimestamp: string[] = [];
 
-    for (const receipt of dmReceipts) {
-      const lastReadAt = lastReadMessageMap.get(receipt.lastReadMessageId);
-      if (lastReadAt) {
-        dmReceiptsWithTimestamp.push({
-          directMessageGroupId: receipt.directMessageGroupId!,
-          lastReadMessageId: receipt.lastReadMessageId,
-          lastReadAt: receipt.lastReadAt,
-          lastReadAtDate: lastReadAt,
-        });
-      } else {
-        dmReceiptsWithoutTimestamp.push(receipt.directMessageGroupId!);
-      }
-    }
-
-    // Batch: DM groups where last read message was deleted — count all messages
-    if (dmReceiptsWithoutTimestamp.length > 0) {
-      const counts = await this.databaseService.message.groupBy({
-        by: ['directMessageGroupId'],
-        where: {
-          directMessageGroupId: { in: dmReceiptsWithoutTimestamp },
-          ...countsAsUnread(userId),
-        },
-        _count: { directMessageGroupId: true },
-      });
-      const countMap = new Map(
-        counts.map((c) => [
-          c.directMessageGroupId!,
-          c._count.directMessageGroupId,
-        ]),
-      );
-      for (const dmGroupId of dmReceiptsWithoutTimestamp) {
-        unreadCounts.push({
-          directMessageGroupId: dmGroupId,
-          communityId: null,
-          unreadCount: countMap.get(dmGroupId) ?? 0,
-          mentionCount: dmMentionMap.get(dmGroupId) ?? 0,
-        });
-      }
-    }
-
-    // Parallel: DM groups with valid timestamps
-    if (dmReceiptsWithTimestamp.length > 0) {
-      const results = await Promise.all(
-        dmReceiptsWithTimestamp.map(async (receipt) => {
+    unreadCounts.push(
+      ...(await Promise.all(
+        dmReceipts.map(async (receipt) => {
+          const directMessageGroupId = receipt.directMessageGroupId!;
           const count = await this.databaseService.message.count({
             where: {
-              directMessageGroupId: receipt.directMessageGroupId,
-              sentAt: { gt: receipt.lastReadAtDate },
+              directMessageGroupId,
+              sentAt: { gt: receipt.sentAt },
               ...countsAsUnread(userId),
             },
           });
           return {
-            directMessageGroupId: receipt.directMessageGroupId,
+            directMessageGroupId,
             communityId: null,
             unreadCount: count,
-            mentionCount: dmMentionMap.get(receipt.directMessageGroupId) ?? 0,
+            mentionCount: dmMentionMap.get(directMessageGroupId) ?? 0,
             lastReadMessageId: receipt.lastReadMessageId,
             lastReadAt: receipt.lastReadAt,
           };
         }),
-      );
-      unreadCounts.push(...results);
-    }
+      )),
+    );
 
     return unreadCounts;
   }

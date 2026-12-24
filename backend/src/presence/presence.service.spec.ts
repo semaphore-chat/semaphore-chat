@@ -319,65 +319,6 @@ describe('PresenceService', () => {
     });
   });
 
-  describe('setOnline (deprecated)', () => {
-    it('should mark user as online', async () => {
-      const userId = 'user-123';
-
-      mockRedis.sadd.mockResolvedValue(1);
-      mockRedis.set.mockResolvedValue('OK');
-
-      await service.setOnline(userId);
-
-      expect(mockRedis.sadd).toHaveBeenCalledWith(
-        'presence:online-users',
-        userId,
-      );
-      expect(mockRedis.set).toHaveBeenCalledWith(
-        'presence:user:user-123',
-        '1',
-        'EX',
-        60,
-      );
-    });
-
-    it('should use custom TTL', async () => {
-      const userId = 'user-456';
-      const customTtl = 180;
-
-      mockRedis.sadd.mockResolvedValue(1);
-      mockRedis.set.mockResolvedValue('OK');
-
-      await service.setOnline(userId, customTtl);
-
-      expect(mockRedis.set).toHaveBeenCalledWith(
-        'presence:user:user-456',
-        '1',
-        'EX',
-        180,
-      );
-    });
-  });
-
-  describe('setOffline (deprecated)', () => {
-    it('should mark user as offline and clean up data', async () => {
-      const userId = 'user-123';
-
-      mockRedis.srem.mockResolvedValue(1);
-      mockRedis.del.mockResolvedValue(1);
-
-      await service.setOffline(userId);
-
-      expect(mockRedis.srem).toHaveBeenCalledWith(
-        'presence:online-users',
-        userId,
-      );
-      expect(mockRedis.del).toHaveBeenCalledWith('presence:user:user-123');
-      expect(mockRedis.del).toHaveBeenCalledWith(
-        'presence:connections:user-123',
-      );
-    });
-  });
-
   describe('isOnline', () => {
     it('should return true when user is online', async () => {
       const userId = 'user-123';

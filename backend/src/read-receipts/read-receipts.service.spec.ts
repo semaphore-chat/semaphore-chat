@@ -915,29 +915,6 @@ describe('ReadReceiptsService', () => {
       });
     });
 
-    it('should return total message count when last read message was deleted', async () => {
-      const lastReadMessageId = 'deleted-message';
-      const readReceipt = ReadReceiptFactory.buildForChannel({
-        userId,
-        channelId,
-        lastReadMessageId,
-      });
-
-      mockDatabase.readReceipt.findFirst.mockResolvedValue(readReceipt);
-      mockDatabase.message.findUnique.mockResolvedValue(null);
-      mockDatabase.message.count.mockResolvedValue(15);
-      mockDatabase.notification.count.mockResolvedValue(3);
-
-      const result = await service.getUnreadCount(userId, channelId);
-
-      expect(result).toEqual({
-        channelId,
-        directMessageGroupId: undefined,
-        unreadCount: 15,
-        mentionCount: 3,
-      });
-    });
-
     it('should throw BadRequestException when neither channelId nor directMessageGroupId is provided', async () => {
       await expect(service.getUnreadCount(userId)).rejects.toThrow(
         BadRequestException,
@@ -1192,53 +1169,6 @@ describe('ReadReceiptsService', () => {
         communityId: null,
         unreadCount: 7,
         mentionCount: 4,
-      });
-    });
-
-    it('should handle deleted last read messages', async () => {
-      const communityId = 'community-123';
-      const channelId = 'channel-deleted-msg';
-      const channel = ChannelFactory.build({ id: channelId });
-      const membership = {
-        ...MembershipFactory.build({
-          userId,
-          communityId,
-        }),
-        community: {
-          id: communityId,
-          channels: [channel],
-        },
-      } as any;
-      const readReceipt = ReadReceiptFactory.buildForChannel({
-        userId,
-        channelId,
-        lastReadMessageId: 'deleted-msg',
-      });
-
-      mockDatabase.readReceipt.findMany.mockResolvedValue([readReceipt]);
-      mockDatabase.membership.findMany.mockResolvedValue([membership]);
-      mockDatabase.channel.findMany.mockResolvedValue([
-        { id: channelId, communityId },
-      ]);
-      mockDatabase.directMessageGroupMember.findMany.mockResolvedValue([]);
-      mockDatabase.notification.groupBy.mockResolvedValueOnce([
-        { channelId, _count: { channelId: 2 } },
-      ]);
-      mockDatabase.message.findMany.mockResolvedValue([]); // No last read message found
-      // The channel HAS a read receipt, so channelsWithoutReceipt is empty.
-      // The Promise.all groupBy calls skip (empty arrays → Promise.resolve([])).
-      // The first actual groupBy call is for channelReceiptsWithoutTimestamp (deleted message).
-      mockDatabase.message.groupBy.mockResolvedValue([
-        { channelId, _count: { channelId: 20 } },
-      ]);
-
-      const result = await service.getUnreadCounts(userId);
-
-      expect(result).toContainEqual({
-        channelId,
-        communityId,
-        unreadCount: 20,
-        mentionCount: 2,
       });
     });
 
@@ -1725,7 +1655,7 @@ describe('ReadReceiptsService', () => {
           userId,
           channelId: 'visible-1',
           directMessageGroupId: null,
-          lastReadMessageId: null,
+          lastReadMessageId: 'msg-1',
           lastReadAt: new Date(),
         },
         {
@@ -1733,7 +1663,7 @@ describe('ReadReceiptsService', () => {
           userId,
           channelId: 'hidden-1',
           directMessageGroupId: null,
-          lastReadMessageId: null,
+          lastReadMessageId: 'msg-1',
           lastReadAt: new Date(),
         },
       ]);
@@ -1743,7 +1673,9 @@ describe('ReadReceiptsService', () => {
       channelAccessService.visibleChannelIds.mockResolvedValue(['visible-1']);
       mockDatabase.directMessageGroupMember.findMany.mockResolvedValue([]);
       mockDatabase.notification.groupBy.mockResolvedValue([]);
-      mockDatabase.message.findMany.mockResolvedValue([]);
+      mockDatabase.message.findMany.mockResolvedValue([
+        { id: 'msg-1', sentAt: new Date() },
+      ]);
       mockDatabase.message.count.mockResolvedValue(0);
       mockDatabase.message.groupBy?.mockResolvedValue?.([]);
 
