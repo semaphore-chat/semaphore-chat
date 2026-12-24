@@ -11,9 +11,10 @@
 use super::local::{
     Capturing, Ended, OnEnded, OnFrame, SourceFrame, VideoCaptureSource, VideoSources,
 };
+use super::portal_pick::{Attempt, PortalPicks};
 use livekit::webrtc::desktop_capturer::{
     CaptureError, CaptureSource as LkSource, DesktopCaptureSourceType, DesktopCapturer,
-    DesktopCapturerOptions,
+    DesktopCapturerOptions, has_restore_token,
 };
 use livekit::webrtc::native::camera_capturer::{
     CameraBackend, CameraCapability, CameraCapturer, CameraFormat,
@@ -21,7 +22,7 @@ use livekit::webrtc::native::camera_capturer::{
 use livekit::webrtc::video_frame::VideoBuffer as _;
 use semaphore_core::model::ScreenShareRequest;
 use semaphore_core::platform::{
-    CaptureKind, CaptureSource, CoreError, PickerKind, ScreenCapture, Thumbnail,
+    CaptureKind, CaptureSource, CoreError, LAST_SYSTEM_PICK, PickerKind, ScreenCapture, Thumbnail,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -29,6 +30,9 @@ use std::time::{Duration, Instant};
 
 /// How long the camera backend may take to list its devices.
 const CAMERA_INIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The portal's last choice, for this run of the app: one, as libwebrtc's token store is.
+static PORTAL_PICKS: PortalPicks<LkSource> = PortalPicks::new();
 
 /// Whether screens come from the xdg portal: libwebrtc's own test.
 pub fn uses_portal() -> bool {
@@ -48,7 +52,9 @@ impl VideoSources for PlatformVideoSources {
 
     fn screen(&self, request: &ScreenShareRequest) -> Result<Box<dyn VideoCaptureSource>, String> {
         let kind = if uses_portal() {
-            ScreenKind::Portal
+            ScreenKind::Portal {
+                again: request.source_id.as_deref() == Some(LAST_SYSTEM_PICK),
+            }
         } else {
             let id = request
                 .source_id
@@ -77,7 +83,10 @@ impl VideoSources for PlatformVideoSources {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScreenKind {
-    Portal,
+    /// `again`: the portal's last choice, not a new one.
+    Portal {
+        again: bool,
+    },
     Screen(u64),
     Window(u64),
 }
@@ -170,13 +179,13 @@ fn run_screen(
     stop: mpsc::Receiver<()>,
 ) {
     // The portal's picker is the one the user can close before any frame: that's a cancel.
-    let portal = matches!(source.kind, ScreenKind::Portal);
+    let portal = matches!(source.kind, ScreenKind::Portal { .. });
     let (kind, wanted) = match source.kind {
         // The portal's generic capturer; only Linux has one, and only Wayland gets here.
         #[cfg(target_os = "linux")]
-        ScreenKind::Portal => (DesktopCaptureSourceType::Generic, None),
+        ScreenKind::Portal { .. } => (DesktopCaptureSourceType::Generic, None),
         #[cfg(not(target_os = "linux"))]
-        ScreenKind::Portal => (DesktopCaptureSourceType::Screen, None),
+        ScreenKind::Portal { .. } => (DesktopCaptureSourceType::Screen, None),
         ScreenKind::Screen(id) => (DesktopCaptureSourceType::Screen, Some(id)),
         ScreenKind::Window(id) => (DesktopCaptureSourceType::Window, Some(id)),
     };
@@ -184,8 +193,19 @@ fn run_screen(
         let _ = ready.send(Err("screen capture isn't available here".into()));
         return;
     };
+    let attempt: Option<Attempt<LkSource>> = match source.kind {
+        ScreenKind::Portal { again } => Some(PORTAL_PICKS.begin(again)),
+        _ => None,
+    };
+    // What a later share selects to repeat this one. Read before the capture starts.
+    let pick = attempt.as_ref().and_then(|attempt| {
+        attempt
+            .select
+            .clone()
+            .or_else(|| capturer.get_source_list().into_iter().next())
+    });
     let selected = match wanted {
-        None => None,
+        None => attempt.as_ref().and_then(|attempt| attempt.select.clone()),
         Some(id) => match capturer
             .get_source_list()
             .into_iter()
@@ -225,9 +245,23 @@ fn run_screen(
     // immediate; the timeout is the next frame's due time.
     let period = Duration::from_secs_f64(1.0 / source.fps as f64);
     let mut due = Instant::now();
+    let mut remembered = false;
     loop {
         capturer.capture_frame();
+        // The portal's token is in libwebrtc by the first frame.
+        if !remembered
+            && framed.load(Ordering::Relaxed)
+            && let Some(attempt) = &attempt
+        {
+            remembered = true;
+            PORTAL_PICKS.shared(attempt, pick.clone(), |pick| has_restore_token(pick.id()));
+        }
         if ended.load(Ordering::Relaxed) {
+            if !framed.load(Ordering::Relaxed)
+                && let Some(attempt) = &attempt
+            {
+                PORTAL_PICKS.unshared(attempt);
+            }
             let why = ended_why(portal, framed.load(Ordering::Relaxed));
             if why == Ended::Cancelled {
                 log::warn!(
@@ -247,7 +281,13 @@ fn run_screen(
         }
         match stop.recv_timeout(due - now) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                // Stopped while a repeat was still restoring: its token is spent.
+                if !remembered && let Some(attempt) = &attempt {
+                    PORTAL_PICKS.unshared(attempt);
+                }
+                return;
+            }
         }
     }
 }
@@ -257,6 +297,14 @@ fn run_screen(
 pub struct DesktopScreenCapture;
 
 impl ScreenCapture for DesktopScreenCapture {
+    fn can_repeat(&self) -> bool {
+        uses_portal() && PORTAL_PICKS.can_repeat()
+    }
+
+    fn forget_pick(&self) {
+        PORTAL_PICKS.forget();
+    }
+
     fn picker(&self) -> PickerKind {
         if uses_portal() {
             PickerKind::System

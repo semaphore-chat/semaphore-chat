@@ -1,6 +1,6 @@
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capturer.rs
---- a/src/desktop_capturer.rs	2026-12-07 23:49:11.008153836 -0800
-+++ b/src/desktop_capturer.rs	2026-12-07 23:49:11.009075221 -0800
+--- a/src/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/desktop_capturer.rs	2026-12-23 20:16:24.551462460 -0800
 @@ -66,6 +66,19 @@
          self.sys_handle = self.sys_handle.with_cursor(include);
      }
@@ -35,6 +35,21 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capt
      /// Retrieves a list of available capture sources.
      ///
      /// Returns a list of screens or windows that can be captured, depending
+@@ -150,6 +170,14 @@
+     }
+ }
+ 
++/// Whether the xdg portal gave a restore token for the source with this id, so that passing that
++/// source to [`DesktopCapturer::start_capture`] again can restore the choice without the portal's
++/// dialog. libwebrtc keeps the token in memory; it is not handed out. PipeWire only, else false.
++/// (Semaphore patch.)
++pub fn has_restore_token(source_id: u64) -> bool {
++    imp_dc::has_restore_token(source_id)
++}
++
+ pub struct DesktopFrame {
+     sys_handle: imp_dc::DesktopFrame,
+ }
 diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs	2026-12-07 23:49:11.008116508 -0800
 +++ b/src/lib.rs	2026-12-07 23:49:11.009124929 -0800
@@ -309,8 +324,8 @@ diff -ruN --unidirectional-new-file a/src/native/camera_capturer.rs b/src/native
 +    fn on_constraints_changed(&self, _constraints: sys_vt::ffi::VideoTrackSourceConstraints) {}
 +}
 diff -ruN --unidirectional-new-file a/src/native/desktop_capturer.rs b/src/native/desktop_capturer.rs
---- a/src/native/desktop_capturer.rs	2026-12-07 23:49:11.007966013 -0800
-+++ b/src/native/desktop_capturer.rs	2026-12-07 23:49:11.009348851 -0800
+--- a/src/native/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/native/desktop_capturer.rs	2026-12-23 20:16:24.551426441 -0800
 @@ -27,6 +27,8 @@
  pub(crate) struct DesktopCapturerOptions {
      source_type: SourceType,
@@ -346,7 +361,7 @@ diff -ruN --unidirectional-new-file a/src/native/desktop_capturer.rs b/src/nativ
      #[cfg(target_os = "macos")]
      pub(crate) fn with_sck_system_picker(mut self, allow_sck_system_picker: bool) -> Self {
          self.allow_sck_system_picker = allow_sck_system_picker;
-@@ -78,6 +92,9 @@
+@@ -78,12 +92,20 @@
                      false
                  }
              },
@@ -356,7 +371,18 @@ diff -ruN --unidirectional-new-file a/src/native/desktop_capturer.rs b/src/nativ
          };
  
          sys_handle
-@@ -111,6 +128,10 @@
+     }
+ }
+ 
++/// Semaphore patch.
++pub(crate) fn has_restore_token(id: u64) -> bool {
++    sys_dc::ffi::has_restore_token(id)
++}
++
+ pub(crate) struct DesktopCapturer {
+     sys_handle: UniquePtr<sys_dc::ffi::DesktopCapturer>,
+     #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "glib-main-loop"))]
+@@ -111,6 +133,10 @@
          self.sys_handle.capture_frame();
      }
  

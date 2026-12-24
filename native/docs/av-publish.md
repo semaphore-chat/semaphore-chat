@@ -53,7 +53,7 @@ The coordinator decided these on 2026-11-10. The product defaults are the owner'
     audio live in voice settings.
   - The standalone "Share audio" button goes once screen share lands.
   - Shared audio is everything except our own call, for screens and windows alike.
-  - No restore token: the portal asks every time.
+  - "Same as last time" in the share dialog (#1034): after a portal share, the next one can restore it without the picker. libwebrtc keeps the restore token, in memory only; the app remembers which source to select and forgets it on sign-out, when a restore ends before its first frame, and at exit. Not offered below ScreenCast portal version 4 or where the picker gave no token (on Hyprland, its "allow restore token" box).
   - Software VP8. 4k and native stay offered.
   - Your own share shows in the stage.
 

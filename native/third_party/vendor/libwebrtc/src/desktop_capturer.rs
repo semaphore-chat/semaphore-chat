@@ -170,6 +170,14 @@ impl DesktopCapturer {
     }
 }
 
+/// Whether the xdg portal gave a restore token for the source with this id, so that passing that
+/// source to [`DesktopCapturer::start_capture`] again can restore the choice without the portal's
+/// dialog. libwebrtc keeps the token in memory; it is not handed out. PipeWire only, else false.
+/// (Semaphore patch.)
+pub fn has_restore_token(source_id: u64) -> bool {
+    imp_dc::has_restore_token(source_id)
+}
+
 pub struct DesktopFrame {
     sys_handle: imp_dc::DesktopFrame,
 }

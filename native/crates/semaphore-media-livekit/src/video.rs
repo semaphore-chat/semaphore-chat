@@ -3,6 +3,7 @@
 pub mod encoder_choice;
 pub mod local;
 pub mod platform;
+mod portal_pick;
 pub mod publish;
 
 use crate::{VideoFrameRef, VideoSink};

@@ -219,11 +219,21 @@ pub enum PickerKind {
     Listed,
 }
 
+/// The `ScreenShareRequest::source_id` that asks a `PickerKind::System` picker to share what was
+/// picked there last, offered while `ScreenCapture::can_repeat`.
+pub const LAST_SYSTEM_PICK: &str = "system:last";
+
 pub trait ScreenCapture: Send + Sync {
     fn picker(&self) -> PickerKind;
     /// Screens and windows to offer, with thumbnails that fit `thumbnail_px` on their long side (0:
     /// none). Empty with `PickerKind::System`.
     fn sources(&self, thumbnail_px: u32) -> Result<Vec<CaptureSource>, CoreError>;
+    /// Whether the system picker's last choice can be shared again without it (`LAST_SYSTEM_PICK`).
+    fn can_repeat(&self) -> bool {
+        false
+    }
+    /// Drops that choice: the account signed out.
+    fn forget_pick(&self) {}
 }
 
 /// A screen share that started.

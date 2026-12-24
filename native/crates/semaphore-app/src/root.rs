@@ -1191,6 +1191,10 @@ impl AppRoot {
                     files::store().clear();
                     // A call isn't rejoined after signing out.
                     self.forget_call(cx);
+                    // Nor is what this account last shared offered to the next one.
+                    if let Some(services) = &self.services {
+                        services.screens.forget_pick();
+                    }
                 }
                 if let Some(players) = &self.players {
                     players.stop_all(cx);
@@ -1695,6 +1699,13 @@ impl AppRoot {
                     audio_supported,
                     mode,
                 );
+                if self
+                    .services
+                    .as_ref()
+                    .is_some_and(|services| services.screens.can_repeat())
+                {
+                    model.offer_again();
+                }
                 model.upload = upload_estimate(&model);
                 self.share = Some(model);
             }
@@ -1733,6 +1744,7 @@ impl AppRoot {
             this.clone(),
             this.clone(),
         );
+        let again = this.clone();
         let (share, cancel) = (this.clone(), this);
         share_dialog(
             model,
@@ -1796,6 +1808,16 @@ impl AppRoot {
                                 picker.select(&id);
                             }
                             root.refresh_share_upload();
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+                on_portal_again: Rc::new(move |same: bool, _, cx| {
+                    again
+                        .update(cx, |root, cx| {
+                            if let Some(model) = &mut root.share {
+                                model.set_portal_again(same);
+                            }
                             cx.notify();
                         })
                         .ok();

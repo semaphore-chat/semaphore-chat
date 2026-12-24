@@ -494,6 +494,7 @@ impl Render for ShareStory {
             on_audio: Rc::new(|_, _, _| {}),
             on_tab: Rc::new(|_, _, _| {}),
             on_select: Rc::new(|_, _, _| {}),
+            on_portal_again: Rc::new(|_, _, _| {}),
             on_share: Rc::new(|_, _| {}),
             on_cancel: Rc::new(|_, _| {}),
         };
@@ -562,6 +563,22 @@ fn portal_share(audio_supported: bool) -> ShareDialogModel {
         ..UPLOAD_1080P30
     });
     model
+}
+
+/// Wayland after a share the portal can restore.
+fn again_share(again: bool) -> ShareDialogModel {
+    let mut model = portal_share(true);
+    model.offer_again();
+    model.set_portal_again(again);
+    model
+}
+
+fn share_dialog_again(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(again_share(true), window, cx)
+}
+
+fn share_dialog_something_else(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(again_share(false), window, cx)
 }
 
 /// A 1440p screen picked, at 1440p and 60 fps: 4K is bigger than it, so it's greyed out.
@@ -1227,6 +1244,11 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-picker-error", picker_error),
         Story::new("voice-share-dialog", share_dialog),
         Story::new("voice-share-dialog-no-audio", share_dialog_no_audio),
+        Story::new("voice-share-dialog-again", share_dialog_again),
+        Story::new(
+            "voice-share-dialog-something-else",
+            share_dialog_something_else,
+        ),
         Story::new("voice-share-dialog-presets", share_dialog_presets),
         Story::new("voice-share-dialog-source", share_dialog_source),
         Story::new("voice-share-dialog-grid", share_dialog_grid),
