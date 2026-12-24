@@ -424,6 +424,16 @@ impl Core {
         })
     }
 
+    /// Reads the session stored for `server_url` again, when a restore found none because the store
+    /// couldn't be read (`NoSession`, and [`Self::session_storage`] is `Unavailable`). `Stored`
+    /// when the store answered this time: restore again. Changes nothing else, and leaves a
+    /// session in use alone.
+    pub async fn reread_session(&self, server_url: String) -> Result<SessionStorage, CoreError> {
+        let services = self.services().ok_or_else(|| unavailable("the backend"))?;
+        let url = canonical_server(&server_url)?;
+        Ok(services.backend.reread_session(url).await)
+    }
+
     /// What the last probe of the server in use said, if it has been probed.
     pub fn server_info(&self) -> Option<ServerInfo> {
         self.read(|state| state.auth.server_info.clone())

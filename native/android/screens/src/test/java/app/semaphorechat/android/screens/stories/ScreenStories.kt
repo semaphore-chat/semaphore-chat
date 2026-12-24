@@ -229,6 +229,9 @@ val SCREEN_STORIES: List<Story> = listOf(
             none,
         )
     },
+    Story("screen-start-store-unreadable") {
+        StartScreen(StartState.Unreachable("https://chat.lumen.studio", StartState.STORE_UNREADABLE, ""), none, none)
+    },
     Story("screen-start-failed") { StartScreen(StartState.StartFailed("the secret store could not be read"), none, none) },
     Story("screen-lounge") { Lounge() },
     Story("screen-lounge-pictures") {

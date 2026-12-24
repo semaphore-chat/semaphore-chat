@@ -63,6 +63,7 @@ import uniffi.semaphore.RestoreOutcome
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
+import uniffi.semaphore.SessionStorage
 import uniffi.semaphore.UserView
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
@@ -108,6 +109,15 @@ class AppFlowJvmTest {
     /** Core with its session restores counted: each is one start or one retry of it. */
     private class CountingCore(private val core: SemaphoreCore, private val offline: Boolean = false) : SemaphoreCoreInterface by core {
         val restores = AtomicInteger()
+
+        /** What a read of the store says, in place of the store's own answer. */
+        @Volatile
+        var reread: SessionStorage? = null
+
+        override suspend fun rereadSession(serverUrl: String): SessionStorage {
+            val answer = core.rereadSession(serverUrl)
+            return reread ?: answer
+        }
 
         override suspend fun restoreSessionWith(serverUrl: String, ticket: ULong): RestoreOutcome {
             restores.incrementAndGet()
@@ -1118,45 +1128,157 @@ class AppFlowJvmTest {
         assertRestoreEndsPush(dir, secrets, last)
     }
 
-    @Test
-    fun aStoreThatCantBeReadEndsNothingAndTheNextStartSignsIn() {
-        assumeTrue("android.sh passes the fake server", server != null)
-        val dir = Files.createTempDirectory("semaphore-flow-unreadable").toFile()
+    /** Signed in once, with the screens saved; then a start whose store can't be read until [readable]. */
+    private class UnreadableStart(val secrets: MemorySecrets, val place: SavedPlace) {
+        val readable = java.util.concurrent.atomic.AtomicBoolean()
+        val store = object : SecretStore by secrets {
+            override fun load(key: String): String? =
+                if (readable.get()) secrets.load(key) else throw SecretStoreException.Failed("KeyStoreException: busy")
+        }
+    }
+
+    private fun unreadableStart(dir: File, last: LastCommunity): UnreadableStart {
         val secrets = MemorySecrets()
-        val last = MemoryLastCommunity()
         val first = launch(dir, secrets, last)
         signInThroughModel(first.model, server!!)
+        val community = (first.model.navigator.top as Route.Community).id!!
+        until("its channels") { (first.model.store.watch(community).value as? Load.Ready) != null }
+        first.model.openChannelFromList((first.model.store.watch(community).value as Load.Ready).value.text.last().id)
+        val place = SavedPlace.decode(first.model.savedPlace())!!
         first.close()
+        return UnreadableStart(secrets, place)
+    }
 
-        // A passing Keystore error: every read fails.
-        val unreadable = object : SecretStore by secrets {
-            override fun load(key: String): String = throw SecretStoreException.Failed("KeyStoreException: busy")
+    private fun waitsForTheStore(run: Run) = until("the start that waits for the store") {
+        (run.model.start.value as? StartState.Unreachable)?.code == StartState.STORE_UNREADABLE
+    }
+
+    @Test
+    fun aStartThatCantReadTheStoreWaitsAndGoesOnSignedIn() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        for (byHand in listOf(false, true)) {
+            val dir = Files.createTempDirectory("semaphore-flow-unreadable").toFile()
+            val last = MemoryLastCommunity()
+            val before = unreadableStart(dir, last)
+            val device = before.secrets.values["device-id"]
+            val notifier = CountingNotifier()
+            val ended = AtomicInteger()
+            val recents = RecentConversations.InMemory().apply { opened("dm:kept") }
+            val run = launch(
+                dir, before.store, last,
+                notifications = SessionNotifications(notifier, MemoryOwner()),
+                endPush = { ended.incrementAndGet() },
+                dropCaptures = { ended.incrementAndGet() },
+                recents = recents,
+                // By hand: no timer runs while the app is hidden.
+                inForeground = { !byHand },
+            )
+            try {
+                run.model.restorePlace(before.place.encode())
+                waitsForTheStore(run)
+                assertEquals(Route.Start, run.model.navigator.top)
+                assertEquals("the place is still there to save", before.place.encode(), run.model.savedPlace())
+                // Still not readable: it goes on waiting.
+                run.model.retryRestore()
+                until("the failed retry") { run.core.restores.get() >= 2 }
+                waitsForTheStore(run)
+                assertEquals("nothing ended", 0, ended.get() + notifier.cleared.get())
+                assertTrue("dm:kept" in recents.keys.value)
+
+                before.readable.set(true)
+                if (byHand) run.model.retryRestore()
+                until("the saved screens") { run.model.navigator.stack.value == before.place.routes }
+                assertTrue(run.host.core().session() is SessionState.SignedIn)
+                assertEquals(device, before.secrets.values["device-id"])
+            } finally {
+                run.close()
+            }
         }
-        val notifier = CountingNotifier()
+    }
+
+    /** The store answers after the wait for it is over: it is fine by now, this attempt had no answer. */
+    @Test
+    fun aStoreThatAnswersTooLateKeepsTheStartWaiting() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-late").toFile()
+        val last = MemoryLastCommunity()
+        val before = unreadableStart(dir, last)
+        val token = before.secrets.values.entries.single { it.key.startsWith("refresh-token") }.toPair()
         val ended = AtomicInteger()
-        val recents = RecentConversations.InMemory().apply { opened("dm:kept") }
-        val second = launch(
-            dir, unreadable, last,
-            notifications = SessionNotifications(notifier, MemoryOwner()),
+        val run = launch(
+            dir, before.store, last,
+            notifications = SessionNotifications(CountingNotifier(), MemoryOwner()),
             endPush = { ended.incrementAndGet() },
-            recents = recents,
+            // No timer: each retry is this test's.
+            inForeground = { false },
         )
         try {
-            // Not the start state: Starting is also its value before the restore.
-            until("the sign-in screens") { second.model.navigator.top == Route.Connect }
-            assertEquals(StartState.Starting, second.model.start.value)
-            assertEquals("push stays", 0, ended.get())
-            assertEquals("what was posted stays", 0, notifier.cleared.get())
-            assertEquals(listOf("dm:kept"), recents.keys.value)
-        } finally {
-            second.close()
-        }
+            waitsForTheStore(run)
+            run.core.reread = SessionStorage.UNAVAILABLE
+            before.secrets.values.remove(token.first)
+            before.readable.set(true)
+            run.model.retryRestore()
+            until("the retry") { run.core.restores.get() == 2 && run.model.start.value !is StartState.Restoring }
+            assertEquals(SessionStorage.STORED, run.core.sessionStorage())
+            waitsForTheStore(run)
+            assertEquals("nothing ended", 0, ended.get())
 
-        val third = launch(dir, secrets, last)
-        try {
-            until("the restored Lounge") { third.host.core().session() is SessionState.SignedIn }
+            run.core.reread = null
+            before.secrets.values[token.first] = token.second
+            run.model.retryRestore()
+            until("the session") { run.host.core().session() is SessionState.SignedIn }
         } finally {
-            third.close()
+            run.close()
+        }
+    }
+
+    @Test
+    fun aTapWhileTheStartWaitsOpensOnceSignedInButNotForAnotherSignIn() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        for (another in listOf(false, true)) {
+            val dir = Files.createTempDirectory("semaphore-flow-unreadable-tap").toFile()
+            val last = MemoryLastCommunity()
+            val before = unreadableStart(dir, last)
+            val channel = before.place.routes.last() as Route.Channel
+            val run = launch(dir, before.store, last)
+            try {
+                waitsForTheStore(run)
+                run.model.openLink(MessageLink(channel.communityId, Conversation.Channel(channel.channelId), null))
+                if (another) {
+                    run.model.useAnotherServer()
+                    assertEquals(Route.Connect, run.model.navigator.top)
+                }
+                before.readable.set(true)
+                if (another) {
+                    runBlocking { run.host.core().signIn(server!!, "me", "pw") }
+                    until("the Lounge") { (run.model.navigator.top as? Route.Community)?.id != null }
+                    assertEquals(1, run.model.navigator.stack.value.size)
+                } else {
+                    until("the tapped channel") { run.model.navigator.top == channel }
+                }
+            } finally {
+                run.close()
+            }
+        }
+    }
+
+    /** Signed out while the app was gone: the photo that session was taking goes too. */
+    @Test
+    fun aRestoreThatComesBackSignedOutDropsTheCaptures() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-captures").toFile()
+        val before = unreadableStart(dir, MemoryLastCommunity())
+        before.secrets.values.keys.removeAll { it.startsWith("refresh-token") }
+        val dropped = AtomicInteger()
+        val run = launch(
+            dir, before.secrets, MemoryLastCommunity(),
+            notifications = SessionNotifications(CountingNotifier(), MemoryOwner()),
+            dropCaptures = { dropped.incrementAndGet() },
+        )
+        try {
+            until("the captures dropped") { dropped.get() == 1 }
+        } finally {
+            run.close()
         }
     }
 

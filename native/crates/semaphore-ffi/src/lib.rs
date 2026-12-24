@@ -1340,6 +1340,13 @@ impl SemaphoreCore {
         self.sync(move |core| core.session_storage())
     }
 
+    /// Reads the stored session for `server_url` again after such a `NoSession`. `Stored` when the
+    /// store answered this time: then restore again.
+    pub async fn reread_session(&self, server_url: String) -> Result<SessionStorage, CoreError> {
+        self.run(move |core| async move { core.reread_session(server_url).await })
+            .await
+    }
+
     /// Stops waiting for a restore that is running: its result writes nothing, and the stored
     /// session is kept. Core is signed out afterwards.
     pub fn cancel_restore(&self) {

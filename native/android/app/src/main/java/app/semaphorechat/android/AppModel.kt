@@ -376,13 +376,21 @@ class AppModel(
         scope.launch {
             // Left for the sign-in screen before this ran: there is nothing to restore any more.
             if (synchronized(retryLock) { restoreAttempt != attempt }) return@launch
+            var reread: SessionStorage? = null
             val outcome = try {
+                // The last attempt may not have been able to read the session.
+                if (retry) reread = core.rereadSession(server)
                 core.restoreSessionWith(server, ticket)
             } catch (failure: CoreException) {
                 RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("", failure.message.orEmpty(), true, null))
             }
+            var unreadable = false
             val current = synchronized(retryLock) {
                 if (restoreAttempt != attempt) return@synchronized false
+                // A store that couldn't be read is no sign-out. One that answered only after
+                // [reread] stopped waiting says it is fine by now, but this attempt had no answer.
+                unreadable = outcome == RestoreOutcome.NoSession &&
+                    (reread == SessionStorage.UNAVAILABLE || core.sessionStorage() == SessionStorage.UNAVAILABLE)
                 restoreRunning = false
                 // In the same step as the check: [useAnotherServer] comes wholly before or after.
                 if (outcome is RestoreOutcome.Unreachable) {
@@ -392,10 +400,13 @@ class AppModel(
                         viewErrorText(outcome.error),
                     )
                     scheduleRetry(outcome.error.retryAfterMs)
+                } else if (unreadable) {
+                    startState.value = StartState.Unreachable(server, StartState.STORE_UNREADABLE, "")
+                    scheduleRetry(null)
                 }
                 true
             }
-            if (!current) return@launch
+            if (!current || unreadable) return@launch
             when (outcome) {
                 RestoreOutcome.SignedIn -> {
                     // onSession opens the Lounge; a success starts the failures again.
@@ -406,12 +417,8 @@ class AppModel(
                 // ended) is not for the next one, and the sign-in screen is not a place to keep it.
                 RestoreOutcome.NoSession -> {
                     stopAutomaticRetry(resetFailures = true)
-                    // A store that couldn't be read may still hold the session: nothing of it ends,
-                    // and the next start reads it again.
-                    if (core.sessionStorage() != SessionStorage.UNAVAILABLE) {
-                        recents.clear()
-                        onRestoredSignedOut()
-                    }
+                    recents.clear()
+                    onRestoredSignedOut()
                     dropPendingLink()
                     toConnect(server, notice = null)
                 }

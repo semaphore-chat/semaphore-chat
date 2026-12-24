@@ -115,9 +115,14 @@ sealed interface StartState {
     /**
      * The server didn't answer, or failed; the stored session is kept, to try again. [code] is the
      * error's code: `CLIENT_UNREACHABLE` (nothing answered), `CLIENT_TLS` (the certificate was
-     * refused), or anything else for a server error, whose [message] is safe to show.
+     * refused), [STORE_UNREADABLE] (this phone's own storage didn't answer), or anything else for a
+     * server error, whose [message] is safe to show.
      */
     data class Unreachable(val server: String, val code: String, val message: String) : StartState
+
+    companion object {
+        const val STORE_UNREADABLE = "STORE_UNREADABLE"
+    }
 }
 
 /** A community in the dock and the "All communities" sheet. */

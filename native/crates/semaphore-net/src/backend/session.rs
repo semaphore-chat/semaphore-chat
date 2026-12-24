@@ -51,6 +51,40 @@ impl SessionBackend for HttpBackend {
         self.inner.storage.get()
     }
 
+    async fn reread_session(&self, server_url: String) -> SessionStorage {
+        let url = server_url.trim_end_matches('/').to_owned();
+        let generation = {
+            let state = self.inner.lock();
+            // There is a session: nothing to read.
+            if state.server_url.as_deref() == Some(url.as_str()) && state.refresh.is_some() {
+                return self.session_storage();
+            }
+            state.generation
+        };
+        let (answer, read) = oneshot::channel();
+        let key = secret_key(&url);
+        self.inner.store(StoreOp::Load { key, answer });
+        let Ok(Ok(read)) = timeout(self.inner.timeouts.store_wait, read).await else {
+            log::warn!("the secret store is locked or slow; the session was not read");
+            return SessionStorage::Unavailable;
+        };
+        let Ok(token) = read else {
+            return SessionStorage::Unavailable;
+        };
+        if let Some(token) = token {
+            let mut state = self.inner.lock();
+            // Else a sign-in, a sign-out or a server change came between: what was read is dropped.
+            if state.generation == generation {
+                if state.server_url.as_deref() != Some(url.as_str()) {
+                    *lock(&self.inner.stored) = Some((url, token));
+                } else if state.refresh.is_none() {
+                    state.refresh = Some(token);
+                }
+            }
+        }
+        SessionStorage::Stored
+    }
+
     /// A client of its own, built for this one call: it carries the user agent and the timeouts of
     /// every request and nothing else, and it shares no state with the session, so the server in
     /// use, the tokens and the generation are untouched.
@@ -80,7 +114,7 @@ impl SessionBackend for HttpBackend {
         body: wire::LoginRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
         let (client, url, generation, sign_in) = self.login_client()?;
-        let device_id = self.inner.device_id;
+        let device_id = self.inner.device_id().await;
         let response = match client
             .auth_controller_login(
                 self.inner.client_type(),
@@ -93,7 +127,8 @@ impl SessionBackend for HttpBackend {
             Ok(response) => response.into_inner(),
             Err(error) => return Err(convert(error).await),
         };
-        self.establish(response, url, generation, sign_in).await
+        self.establish(response, url, generation, sign_in, device_id)
+            .await
     }
 
     async fn auth_controller_redeem_desktop_login(
@@ -101,7 +136,7 @@ impl SessionBackend for HttpBackend {
         body: wire::DesktopLoginTokenRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
         let (client, url, generation, sign_in) = self.login_client()?;
-        let device_id = self.inner.device_id;
+        let device_id = self.inner.device_id().await;
         let response = match client
             .auth_controller_redeem_desktop_login(
                 self.inner.client_type(),
@@ -114,7 +149,8 @@ impl SessionBackend for HttpBackend {
             Ok(response) => response.into_inner(),
             Err(error) => return Err(convert(error).await),
         };
-        self.establish(response, url, generation, sign_in).await
+        self.establish(response, url, generation, sign_in, device_id)
+            .await
     }
 
     fn abandon_sign_in(&self) {
@@ -223,6 +259,7 @@ impl HttpBackend {
         url: Option<String>,
         generation: u64,
         sign_in: u64,
+        device_id: uuid::Uuid,
     ) -> BackendResult<wire::LoginResponseDto> {
         let access = Token(response.access_token);
         let refresh = response.refresh_token.map(Token);
@@ -246,10 +283,13 @@ impl HttpBackend {
             let op = url.as_deref().map(|url| {
                 let key = secret_key(url);
                 match &refresh {
-                    Some(refresh) => StoreOp::Save {
-                        key,
-                        value: refresh.0.clone(),
-                    },
+                    Some(refresh) => {
+                        self.inner.keep_device_id(device_id);
+                        StoreOp::Save {
+                            key,
+                            value: refresh.0.clone(),
+                        }
+                    }
                     // What's stored belongs to a session this client no longer holds.
                     None => {
                         log::warn!(

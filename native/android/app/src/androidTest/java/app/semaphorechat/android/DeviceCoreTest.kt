@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import android.content.Context
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.fakecontrol.fakeControl
@@ -17,9 +18,12 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.security.ProviderException
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
@@ -145,9 +149,7 @@ class DeviceCoreTest {
         assertTrue("$first is not a file", first.isFile)
         assertTrue("$second is not a file", second.isFile)
         Files.move(first.toPath(), second.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        assertThrows(SecretStoreException::class.java) {
-            KeystoreSecretStore(dir).load("second")
-        }
+        assertNull(KeystoreSecretStore(dir).load("second"))
 
         // Delete removes the file as well as the value, and is safe to repeat.
         store.save("gone", "bye")
@@ -156,6 +158,67 @@ class DeviceCoreTest {
         assertNull(store.load("gone"))
         assertFalse(sealedFile(dir, "gone").exists())
         store.delete("gone")
+    }
+
+    /** A key a test can break: the Keystore's own can't be made to fail. */
+    private class TestKey : SealingKey {
+        var key: SecretKey? = null
+        var error: Exception? = null
+        var deleted = 0
+        override fun get(): SecretKey? = error?.let { throw it } ?: key
+        override fun make(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { key = it }
+        override fun delete() {
+            deleted++
+            key = null
+            error = null
+        }
+    }
+
+    @Test
+    fun aTemporaryKeystoreErrorFailsTheCallOnly() {
+        val key = TestKey()
+        val store = KeystoreSecretStore(tempDir("busy"), key)
+        store.save("a", "one")
+        key.error = ProviderException("busy")
+        assertThrows(SecretStoreException::class.java) { store.load("a") }
+        assertThrows(SecretStoreException::class.java) { store.save("a", "two") }
+        assertNull("nothing stored needs no key", store.load("b"))
+        key.error = null
+        assertEquals("one", store.load("a"))
+        assertEquals(0, key.deleted)
+    }
+
+    /** A file too short for its IV and tag, sealed by the Keystore's own key. */
+    @Test
+    fun aFileThatIsTooShortReadsAsNothingStored() {
+        for (length in listOf(0, 11, 12, 20, 27)) {
+            val dir = tempDir("short-$length")
+            val store = KeystoreSecretStore(dir)
+            store.save("a", "one")
+            val file = dir.listFiles().orEmpty().single { it.name.endsWith(".sealed") }
+            file.writeBytes(file.readBytes().copyOf(length))
+            assertNull("$length bytes", store.load("a"))
+            store.save("a", "two")
+            assertEquals("two", store.load("a"))
+        }
+    }
+
+    @Test
+    fun aNewKeyTakesOver() {
+        val key = TestKey()
+        val store = KeystoreSecretStore(tempDir("new-key"), key)
+        val changes = listOf<() -> Unit>(
+            { key.error = KeyPermanentlyInvalidatedException() },
+            { key.key = null },
+        )
+        changes.forEachIndexed { index, change ->
+            store.save("a", "one")
+            change()
+            assertNull(store.load("a"))
+            assertEquals(index + 1, key.deleted)
+            store.save("a", "two")
+            assertEquals("two", store.load("a"))
+        }
     }
 
     @Test
