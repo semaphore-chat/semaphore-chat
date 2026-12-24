@@ -387,8 +387,16 @@ impl Wanted {
 
     /// Muted by the room: push to talk lifts it by itself (`release_forced_mute`).
     fn force_mute(&mut self) {
+        // A mute that is already the user's stays theirs: push to talk must not lift it later.
+        let users = if self.deafened {
+            self.muted_before_deafen
+        } else {
+            self.muted
+        };
+        if !users || self.forced_mute {
+            self.forced_mute = true;
+        }
         self.muted = true;
-        self.forced_mute = true;
         // Undeafening mustn't bring back a mic the server shut.
         self.muted_before_deafen = true;
     }
@@ -1188,7 +1196,18 @@ impl LiveKitEngine {
     /// key press while the app is in the background is the platform layer's job.
     pub fn set_ptt_mode(&self, enabled: bool) {
         let _enter = self.inner.runtime.enter_started();
-        lock(&self.inner.wanted).ptt_mode = enabled;
+        let entered =
+            !std::mem::replace(&mut lock(&self.inner.wanted).ptt_mode, enabled) && enabled;
+        // A mute the room left on after its lift goes now: the bar's button can't unmute here.
+        if entered
+            && !self.inner.server_muted.load(Ordering::SeqCst)
+            && self
+                .inner
+                .current_room()
+                .is_none_or(|room| mic_permitted(&room))
+        {
+            self.inner.release_forced_mute();
+        }
         self.inner.apply_mic_state();
         self.inner.publish_snapshot();
     }
@@ -5939,6 +5958,54 @@ mod tests {
         engine.set_deafened(false);
         engine.set_ptt_pressed(true);
         assert!(!mic_shut(&engine), "the key works");
+    }
+
+    /// Changed to push to talk after a moderator's mute was lifted: the bar's button can't unmute
+    /// there, so the room's leftover mute goes. A mute that is the user's, a deafen or a
+    /// moderator's stays.
+    #[test]
+    fn changing_to_push_to_talk_releases_only_a_lifted_mute() {
+        let changed_and_pressed = |engine: &LiveKitEngine| {
+            engine.set_ptt_mode(true);
+            engine.set_ptt_pressed(true);
+        };
+        let lifted = |engine: &LiveKitEngine| {
+            engine.set_server_muted(true);
+            engine.set_server_muted(false);
+        };
+
+        let (engine1, _reports) = engine();
+        lifted(&engine1);
+        assert!(mic_shut(&engine1), "on voice activity the user unmutes");
+        changed_and_pressed(&engine1);
+        assert!(!mic_shut(&engine1), "the key works");
+
+        let (held, _reports) = engine();
+        held.set_server_muted(true);
+        changed_and_pressed(&held);
+        assert!(mic_shut(&held), "a moderator holds it");
+
+        let (own, _reports) = engine();
+        own.set_muted(true);
+        lifted(&own);
+        changed_and_pressed(&own);
+        assert!(mic_shut(&own), "the user's own mute");
+
+        let (deaf, _reports) = engine();
+        deaf.set_deafened(true);
+        lifted(&deaf);
+        changed_and_pressed(&deaf);
+        assert!(mic_shut(&deaf), "deafened");
+        deaf.set_deafened(false);
+        assert!(!mic_shut(&deaf), "and then the key works");
+
+        let (muted_then_deaf, _reports) = engine();
+        muted_then_deaf.set_muted(true);
+        muted_then_deaf.set_deafened(true);
+        lifted(&muted_then_deaf);
+        changed_and_pressed(&muted_then_deaf);
+        muted_then_deaf.set_deafened(false);
+        assert!(mic_shut(&muted_then_deaf), "their own mute is back");
     }
 
     #[test]

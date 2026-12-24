@@ -13,6 +13,7 @@ import app.semaphorechat.android.NativeSharingTestRunner
 import app.semaphorechat.android.Ring
 import app.semaphorechat.android.VoiceCore
 import app.semaphorechat.android.VoiceStore
+import app.semaphorechat.android.screens.CallModeration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.emptyFlow
@@ -32,8 +33,10 @@ import uniffi.semaphore.ReplayState
 import uniffi.semaphore.ShareVideoCodec
 import uniffi.semaphore.VoicePreJoinView
 import uniffi.semaphore.VideoDemand
+import uniffi.semaphore.VoiceDiagnosticsView
 import uniffi.semaphore.VoiceStatus
 import uniffi.semaphore.VoiceView
+import uniffi.semaphore.WatchedStream
 
 /** [TelecomCoreActions]: hold and resume return without waiting for the deafen request. */
 @RunWith(NativeSharingTestRunner::class)
@@ -76,6 +79,32 @@ class TelecomCoreActionsTest {
         override fun retryReplay() = Unit
 
         override suspend fun refreshPresence() = Unit
+
+        override fun setWatchedStreams(watched: List<WatchedStream>) = Unit
+
+        override fun setParticipantVolume(identity: String, percent: Int) = Unit
+
+        override fun setScreenShareVolume(identity: String, percent: Int) = Unit
+
+        override fun setSoundboardMuted(userId: String, muted: Boolean) = Unit
+
+        override fun soundboardMuted(): Set<String> = emptySet()
+
+        override fun moderation(channelId: String): CallModeration = CallModeration()
+
+        override fun rereadPresence(channelId: String) = Unit
+
+        override suspend fun serverMute(identity: String, mute: Boolean) = Unit
+
+        override suspend fun removeFromCall(identity: String) = Unit
+
+        override fun meId(): String? = null
+
+        override fun diagnostics(): VoiceDiagnosticsView? = null
+
+        override fun diagnosticsReport(): String = ""
+
+        override suspend fun refreshDiagnostics() = Unit
     }
 
     private class NoAnswerActions : AnswerActions {

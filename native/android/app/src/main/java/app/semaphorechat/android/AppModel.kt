@@ -32,7 +32,6 @@ import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.ShareTarget
 import app.semaphorechat.android.screens.SignInState
 import app.semaphorechat.android.screens.StartState
-import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -389,7 +388,7 @@ class AppModel(
                     startState.value = StartState.Unreachable(
                         server,
                         outcome.error.code,
-                        errorText(outcome.error.code, outcome.error.message),
+                        viewErrorText(outcome.error),
                     )
                     scheduleRetry(outcome.error.retryAfterMs)
                 }
@@ -626,7 +625,7 @@ class AppModel(
                 is ProbeOutcome.Unreachable -> fail(ConnectFailure.Unreachable)
                 is ProbeOutcome.TlsRefused -> fail(ConnectFailure.TlsRefused)
                 ProbeOutcome.NotSemaphore -> fail(ConnectFailure.NotSemaphore)
-                is ProbeOutcome.Failed -> fail(ConnectFailure.Failed(errorText(outcome.error.code, outcome.error.message)))
+                is ProbeOutcome.Failed -> fail(ConnectFailure.Failed(viewErrorText(outcome.error)))
             }
         }
     }

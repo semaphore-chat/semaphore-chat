@@ -77,7 +77,7 @@ fun friendsData(view: FriendsView): Load<FriendsData> {
     )
     val nothing = data.friends.isEmpty() && data.incoming.isEmpty() && data.outgoing.isEmpty() && data.blocked.isEmpty()
     return when (val state = view.state) {
-        is LoadState.Failed -> if (nothing) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(data)
+        is LoadState.Failed -> if (nothing) Load.Failed(viewErrorText(state.error)) else Load.Ready(data)
         LoadState.Loading -> if (nothing) Load.Loading else Load.Ready(data)
         LoadState.Ready -> Load.Ready(data)
     }

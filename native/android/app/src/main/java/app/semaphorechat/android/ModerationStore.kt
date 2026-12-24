@@ -13,7 +13,6 @@ import app.semaphorechat.android.screens.ModerationDialogKind
 import app.semaphorechat.android.screens.ModerationDialogModel
 import app.semaphorechat.android.screens.ModerationTarget
 import app.semaphorechat.android.screens.ModerationText
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.reasonError
 import app.semaphorechat.android.screens.reasonForSend
 import kotlinx.coroutines.CoroutineScope
@@ -94,7 +93,7 @@ fun moderationTarget(view: ModerationTargetView): Load<ModerationTarget> = when 
             timedOutUntilMs = view.timedOutUntilMs,
         ),
     )
-    is LoadState.Failed -> Load.Failed(errorText(load.error.code, load.error.message))
+    is LoadState.Failed -> Load.Failed(viewErrorText(load.error))
     else -> Load.Loading
 }
 

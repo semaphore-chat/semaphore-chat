@@ -19,7 +19,6 @@ import app.semaphorechat.android.screens.Picture
 import app.semaphorechat.android.screens.PictureKind
 import app.semaphorechat.android.screens.PictureRules
 import app.semaphorechat.android.screens.PictureState
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.overviewChanges
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +51,7 @@ data class OverviewUpload(val file: String, val sentBytes: Long, val sizeBytes: 
 /** Core's overview view as the store reads it. */
 fun savedOverview(view: CommunitySettingsView): Load<SavedOverview> = when (val load = view.state) {
     LoadState.Ready -> Load.Ready(SavedOverview(view.name, view.description.orEmpty(), view.avatarFileId, view.bannerFileId))
-    is LoadState.Failed -> Load.Failed(errorText(load.error.code, load.error.message))
+    is LoadState.Failed -> Load.Failed(viewErrorText(load.error))
     else -> Load.Loading
 }
 

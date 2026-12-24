@@ -197,7 +197,7 @@ fun chatMessage(
             SendState.Pending -> MessageState.Pending
             // The server's reason when it gave one; a generic failure reads "Not sent".
             is SendState.Failed -> MessageState.Failed(
-                errorText(state.error.code, state.error.message).takeUnless { it == SERVER_ERROR_FALLBACK } ?: ChatKitText.NOT_SENT,
+                viewErrorText(state.error).takeUnless { it == SERVER_ERROR_FALLBACK } ?: ChatKitText.NOT_SENT,
             )
         },
         mentionsMe = mentionsMe,
@@ -210,7 +210,7 @@ fun chatMessage(
                 upload.name,
                 upload.sizeBytes.toLong(),
                 upload.sentBytes.toLong(),
-                upload.failed?.let { errorText(it.code, it.message) },
+                upload.failed?.let { viewErrorText(it) },
             )
         },
         clientNonce = row.clientNonce,
@@ -952,7 +952,7 @@ class ConversationStore(
         val parent = (conversation as? Conversation.Thread)?.parentMessageId ?: return null
         val info = runCatching { core.threadInfo(parent) }.getOrNull()
             ?: return ThreadHeaderModel(loading = false, failed = SERVER_ERROR_FALLBACK)
-        val failed = (info.state as? LoadState.Failed)?.let { errorText(it.error.code, it.error.message) }
+        val failed = (info.state as? LoadState.Failed)?.let { viewErrorText(it.error) }
         return ThreadHeaderModel(
             following = info.subscribed,
             replyCount = info.replyCount.toInt(),

@@ -24,10 +24,10 @@ use semaphore_core::backend::{
     VoiceBackend,
 };
 use semaphore_core::model::{
-    Conversation, ListOp, MessageRow, ScreenShareRequest, VideoDemand, VoiceView,
+    Conversation, ListOp, MessageRow, ScreenShareRequest, VideoDemand, VoiceView, WatchedStream,
 };
 use semaphore_core::platform::{
-    Clock, CoreError, CoreEvent, EventSink, MediaEngine, ScreenShareStarted,
+    Clock, CoreError, CoreEvent, EventSink, MediaEngine, MicStart, ScreenShareStarted,
 };
 use semaphore_core::realtime::{Realtime, RealtimeError, RealtimeEvent};
 use semaphore_core::{Core, Services};
@@ -1473,6 +1473,9 @@ pub struct FakeMedia {
     pub hold_diagnostics: Mutex<Option<oneshot::Receiver<()>>>,
     /// What `connectivity_changed` was told, in order.
     pub connectivity: Mutex<Vec<bool>>,
+    /// The next `connectivity_changed` says it's in, then waits before it takes the value.
+    pub hold_connectivity:
+        Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
 }
 
 #[async_trait]
@@ -1517,6 +1520,14 @@ impl MediaEngine for FakeMedia {
     fn set_room_muted(&self) {
         self.calls.lock().unwrap().push("room muted".into());
     }
+    /// Recorded as the setters it amounts to, which is what the join tests read.
+    fn start_with(&self, _call: u64, start: MicStart) {
+        self.set_deafened(start.deafened);
+        self.set_muted(start.muted);
+        if start.room_muted && !start.muted {
+            self.set_room_muted();
+        }
+    }
     fn set_deafened(&self, deafened: bool) {
         self.calls
             .lock()
@@ -1530,7 +1541,13 @@ impl MediaEngine for FakeMedia {
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         *self.demands.lock().unwrap() = demands;
     }
+    fn set_watched_streams(&self, _watched: Vec<WatchedStream>) {}
     fn connectivity_changed(&self, available: bool) {
+        let hold = self.hold_connectivity.lock().unwrap().take();
+        if let Some((entered, release)) = hold {
+            let _ = entered.send(());
+            let _ = release.recv_timeout(std::time::Duration::from_secs(30));
+        }
         self.connectivity.lock().unwrap().push(available);
     }
     async fn set_camera(&self, on: bool) -> Result<(), CoreError> {

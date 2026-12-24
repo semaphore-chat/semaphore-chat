@@ -22,7 +22,6 @@ import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.ProfileCard
 import app.semaphorechat.android.screens.ProfileState
 import app.semaphorechat.android.screens.TextChannelItem
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.VoiceRoomItem
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -1014,7 +1013,7 @@ class CoreStore(
         val state = core.loadState(ViewKey.Communities)
         val rows = core.communities()
         return when (state) {
-            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows.map(::summary))
+            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(rows.map(::summary))
             LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(rows.map(::summary))
             LoadState.Ready -> Load.Ready(rows.map(::summary))
         }
@@ -1027,7 +1026,7 @@ class CoreStore(
         val state = core.loadState(ViewKey.Channels(communityId))
         val rows = core.channels(communityId)
         return when (state) {
-            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(channelsOf(rows, ::isMuted))
+            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(channelsOf(rows, ::isMuted))
             LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(channelsOf(rows, ::isMuted))
             LoadState.Ready -> Load.Ready(channelsOf(rows, ::isMuted))
         }
@@ -1047,8 +1046,8 @@ class CoreStore(
         val state = core.loadState(ViewKey.Members(communityId))
         val presence = core.membersPresence()
         return when {
-            list == null && state is LoadState.Failed -> MembersModel(Load.Failed(errorText(state.error.code, state.error.message)))
-            presence is LoadState.Failed -> MembersModel(Load.Failed(errorText(presence.error.code, presence.error.message)))
+            list == null && state is LoadState.Failed -> MembersModel(Load.Failed(viewErrorText(state.error)))
+            presence is LoadState.Failed -> MembersModel(Load.Failed(viewErrorText(presence.error)))
             list == null || presence != LoadState.Ready -> MembersModel()
             else -> membersOf(list, core.channels(communityId))
         }
@@ -1073,7 +1072,7 @@ class CoreStore(
         val row = rows.firstOrNull { it.id == channelId }
         if (row == null) {
             return when (listState) {
-                is LoadState.Failed -> MembersModel(Load.Failed(errorText(listState.error.code, listState.error.message)))
+                is LoadState.Failed -> MembersModel(Load.Failed(viewErrorText(listState.error)))
                 LoadState.Loading -> MembersModel()
                 LoadState.Ready -> MembersModel(Load.Failed(CHANNEL_GONE))
             }
@@ -1082,14 +1081,14 @@ class CoreStore(
         when (core.memberSource(channelId)) {
             MemberSource.PENDING -> return MembersModel()
             MemberSource.COMMUNITY -> {
-                if (listState is LoadState.Failed) return MembersModel(Load.Failed(errorText(listState.error.code, listState.error.message)))
+                if (listState is LoadState.Failed) return MembersModel(Load.Failed(viewErrorText(listState.error)))
                 return readMembers(communityId)
             }
             MemberSource.CHANNEL -> Unit
         }
         val view = core.channelMembers(channelId)
         return when (val state = view.state) {
-            is LoadState.Failed -> MembersModel(Load.Failed(errorText(state.error.code, state.error.message)))
+            is LoadState.Failed -> MembersModel(Load.Failed(viewErrorText(state.error)))
             LoadState.Loading -> MembersModel()
             LoadState.Ready -> membersOf(MemberList(view.members, view.truncated, onlineTotal = null, onlineTruncated = false), rows)
         }
@@ -1131,7 +1130,7 @@ class CoreStore(
                 is LoadState.Failed -> if (state.error.code == "NOT_FOUND") {
                     ProfileState.NotFound
                 } else {
-                    ProfileState.Failed(errorText(state.error.code, state.error.message))
+                    ProfileState.Failed(viewErrorText(state.error))
                 }
             }
         }

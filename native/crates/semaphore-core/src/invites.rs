@@ -37,7 +37,7 @@ impl InviteStatus {
         match self {
             Self::Active => "Active",
             Self::Expired => "Expired",
-            Self::MaxedOut => "Max Uses Reached",
+            Self::MaxedOut => crate::wording::USED_UP,
             Self::Disabled => "Disabled",
         }
     }

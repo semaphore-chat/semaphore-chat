@@ -404,11 +404,10 @@ class LiveKitMediaEngineTest {
     private fun kotlinx.coroutines.test.TestScope.droppedCall(
         gateway: FakeRoomGateway,
         core: FakeCore,
-        network: kotlinx.coroutines.flow.MutableStateFlow<Boolean>,
     ): LiveKitMediaEngine {
         val engine = LiveKitMediaEngine(
             gateway, core, backgroundScope, RecordingLog(),
-            clock = { testScheduler.currentTime }, networkUp = network,
+            clock = { testScheduler.currentTime },
         )
         runCurrent()
         return engine
@@ -421,7 +420,7 @@ class LiveKitMediaEngineTest {
     fun rejoinGivesUpAfterTheDesktopsAttempts() = runTest {
         val gateway = FakeRoomGateway()
         val core = FakeCore()
-        val engine = droppedCall(gateway, core, kotlinx.coroutines.flow.MutableStateFlow(true))
+        val engine = droppedCall(gateway, core)
         engine.connect("wss://livekit.example", "first", 4u)
         gateway.failConnects = 100
         gateway.drop()
@@ -445,7 +444,7 @@ class LiveKitMediaEngineTest {
     fun aLastRejoinThatFailsAfterAnotherCallWasJoinedLeavesThatCallAlone() = runTest {
         val gateway = FakeRoomGateway()
         val core = FakeCore()
-        val engine = droppedCall(gateway, core, kotlinx.coroutines.flow.MutableStateFlow(true))
+        val engine = droppedCall(gateway, core)
         engine.connect("wss://livekit.example", "first", 4u)
         gateway.failConnects = 19
         gateway.drop()
@@ -478,12 +477,11 @@ class LiveKitMediaEngineTest {
     fun rejoinWaitsForTheNetworkAndTriesAtOnceWhenItIsBack() = runTest {
         val gateway = FakeRoomGateway()
         val core = FakeCore()
-        val network = kotlinx.coroutines.flow.MutableStateFlow(true)
-        val engine = droppedCall(gateway, core, network)
+        val engine = droppedCall(gateway, core)
         engine.connect("wss://livekit.example", "first", 4u)
         engine.setDeafened(true)
         runCurrent()
-        network.value = false
+        engine.connectivityChanged(false)
         gateway.drop()
         runCurrent()
 
@@ -492,7 +490,7 @@ class LiveKitMediaEngineTest {
         assertEquals("no attempt is spent offline", 1, gateway.connects.size)
         assertEquals(MediaStatus.Reconnecting(1u), core.reports.last().second.status)
 
-        network.value = true
+        engine.connectivityChanged(true)
         runCurrent()
         assertEquals(2, gateway.connects.size)
         assertEquals(MediaStatus.Connected, core.reports.last().second.status)
@@ -503,8 +501,7 @@ class LiveKitMediaEngineTest {
     fun aNetworkThatReturnsDuringABackOffIsTriedAtOnce() = runTest {
         val gateway = FakeRoomGateway()
         val core = FakeCore()
-        val network = kotlinx.coroutines.flow.MutableStateFlow(true)
-        val engine = droppedCall(gateway, core, network)
+        val engine = droppedCall(gateway, core)
         engine.connect("wss://livekit.example", "first", 4u)
         gateway.failConnects = 5
         gateway.drop()
@@ -513,9 +510,9 @@ class LiveKitMediaEngineTest {
         runCurrent()
         assertEquals(6, gateway.connects.size)
 
-        network.value = false
+        engine.connectivityChanged(false)
         runCurrent()
-        network.value = true
+        engine.connectivityChanged(true)
         runCurrent()
         assertEquals("not after the 15 s", 7, gateway.connects.size)
     }
@@ -524,10 +521,9 @@ class LiveKitMediaEngineTest {
     fun aCallWithNoNetworkEndsAfterTheOfflineLimit() = runTest {
         val gateway = FakeRoomGateway()
         val core = FakeCore()
-        val network = kotlinx.coroutines.flow.MutableStateFlow(true)
-        val engine = droppedCall(gateway, core, network)
+        val engine = droppedCall(gateway, core)
         engine.connect("wss://livekit.example", "first", 4u)
-        network.value = false
+        engine.connectivityChanged(false)
         gateway.drop()
         runCurrent()
 

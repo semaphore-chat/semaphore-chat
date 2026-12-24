@@ -23,6 +23,7 @@ use semaphore_core::model::{
     AdminDashboardView, AdminPage, AttentionId, AttentionItem, AttentionSeverity, AttentionTarget,
     InstanceAdminCaps, InstanceStats, InstanceStorage, LoadState,
 };
+use semaphore_core::wording::{count_label, grouped};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD};
 use std::cell::Cell;
@@ -844,40 +845,6 @@ fn tile_skeleton(index: usize, _cx: &App) -> AnyElement {
                 ),
         )
         .into_any_element()
-}
-
-/// `n.toLocaleString()` in English: thousands separated by commas.
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
-/// A tile's number: grouped below a million, from there compact with one decimal ("1.2M"), as the
-/// web's `Intl.NumberFormat(.., { notation: "compact", maximumFractionDigits: 1 })`.
-fn count_label(n: u64) -> String {
-    const UNITS: [(f64, &str); 3] = [(1e6, "M"), (1e9, "B"), (1e12, "T")];
-    if n < 1_000_000 {
-        return grouped(n);
-    }
-    let value = n as f64;
-    let mut unit = 0;
-    while unit + 1 < UNITS.len() && value >= UNITS[unit + 1].0 {
-        unit += 1;
-    }
-    let mut scaled = (value / UNITS[unit].0 * 10.).round() / 10.;
-    // 999.95M rounds to 1000M: Intl moves it up a unit.
-    if scaled >= 1000. && unit + 1 < UNITS.len() {
-        unit += 1;
-        scaled = (value / UNITS[unit].0 * 10.).round() / 10.;
-    }
-    format!("{scaled}{}", UNITS[unit].1)
 }
 
 /// The web's `formatUptime`: days and hours, hours and minutes, or minutes.

@@ -9,7 +9,6 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.PinItem
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.previewLine
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -90,7 +89,7 @@ class PinsStore(
         val pins: Load<List<PinItem>> = when (val load = list.state) {
             LoadState.Ready -> Load.Ready(list.rows.mapNotNull { pinItem(it, plainText) }.asReversed().toList())
             LoadState.Loading -> Load.Loading
-            is LoadState.Failed -> Load.Failed(errorText(load.error.code, load.error.message))
+            is LoadState.Failed -> Load.Failed(viewErrorText(load.error))
         }
         val canUnpin = backend.canUnpin(channelId)
         state.update { it.copy(pins = pins, canUnpin = canUnpin) }

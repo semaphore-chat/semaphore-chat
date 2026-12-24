@@ -188,7 +188,10 @@ impl State {
             return Some(SoundboardBlocked::NotInCall);
         }
         let media = self.media.as_ref();
-        if self.me_server_muted() || media.is_some_and(|media| media.server_muted) {
+        // Only a mute a moderator holds now. The engine's `server_muted` stays on after the lift
+        // while the mic is still off, which is like my own mute, and a lost right to speak is
+        // `CannotSpeak`.
+        if self.me_server_muted() {
             return Some(SoundboardBlocked::ServerMuted);
         }
         if media.map_or(self.voice.deafened, |media| media.deafened) {
