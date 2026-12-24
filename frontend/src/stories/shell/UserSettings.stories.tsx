@@ -4,7 +4,7 @@
  * each with its loading, error and edge states, in and out of a call.
  */
 import { asElectron } from '../fixtures/electron';
-import { useEffect, useRef, type JSX, type ReactNode } from 'react';
+import { useRef, type JSX, type ReactNode } from 'react';
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import { LOUNGE_ROUTES, USER_SETTINGS_PATH, USER_SETTINGS_SECTION_PATH } from '../../shell/loungeRoutes';
@@ -18,7 +18,6 @@ import { RoomContext } from '../../contexts/RoomContextDef';
 import { SpeakingProvider } from '../../contexts/SpeakingContext';
 import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
 import { useDriver, wait } from '../fixtures/edge/chat';
-import { useTheme } from '../../contexts/ThemeContext';
 import { avatarFileId, bannerFileId } from '../fixtures/avatars';
 import { onDevice, withWebInstall } from '../fixtures/device';
 
@@ -102,19 +101,7 @@ function ClickOnShow({ selector, text }: { selector: string; text?: string }): n
   return null;
 }
 
-/** Turns the "new design" setting on while mounted (the in-shell switch's on state) and puts it back after. */
-function NewDesignOn(): null {
-  const { setNewDesign } = useTheme();
-  useEffect(() => {
-    setNewDesign(true);
-    return () => setNewDesign(true);
-  }, [setNewDesign]);
-  return null;
-}
-
 interface StoryOptions {
-  /** Shows the settings with the "new design" switch on. */
-  newDesignOn?: boolean;
   mode?: ModeName;
   handlers?: HttpHandler[];
   inCall?: boolean;
@@ -122,17 +109,16 @@ interface StoryOptions {
   click?: { selector: string; text?: string };
 }
 
-const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click, newDesignOn = false }: StoryOptions = {}) =>
+const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click }: StoryOptions = {}) =>
   defineComponent(
     bigCommunityScenario,
     () => {
       const choice = section === null
-        ? ({ kind: 'lounge', route: listRoute, params: {} } as const)
-        : ({ kind: 'lounge', route: sectionRoute, params: { section } } as const);
+        ? ({ route: listRoute, params: {} } as const)
+        : ({ route: sectionRoute, params: { section } } as const);
       const frame = (
         <Frame mode={mode} choice={choice}>
           {click && <ClickOnShow {...click} />}
-          {newDesignOn && <NewDesignOn />}
         </Frame>
       );
       return inCall ? (
@@ -272,12 +258,6 @@ export const Voice = settingsStory('voice');
 
 /** Appearance: mode, match system, the colour (swatches and hex) and the intensity. */
 export const Appearance = settingsStory('appearance');
-
-/** Appearance with the Design switch on, the default (turning it off is the way back to the old design). */
-export const AppearanceNewDesignOn = settingsStory('appearance', { newDesignOn: true });
-
-/** Appearance, light, switch on. */
-export const AppearanceNewDesignOnLight = settingsStory('appearance', { mode: 'light', newDesignOn: true });
 
 // Appearance reads the app's ThemeProvider, which the sandbox does not load from the server: its light mode and a
 // custom colour are shown by kit-colour-field--light / --custom and by the unit tests, not by a story here.

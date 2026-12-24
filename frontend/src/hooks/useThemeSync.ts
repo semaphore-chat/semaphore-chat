@@ -40,11 +40,10 @@ function settingsFromServer(server: AppearanceSettingsResponseDto, local: ThemeS
   const mode = isThemeMode(server.themeMode) ? server.themeMode : local.mode;
   const intensity = isThemeIntensity(server.intensity) ? server.intensity : local.intensity;
   const matchSystem = typeof server.matchSystem === 'boolean' ? server.matchSystem : local.matchSystem;
-  const newDesign = typeof server.newDesign === 'boolean' ? server.newDesign : local.newDesign;
 
   const baseColor = normalizeBaseColor(server.baseColor);
   if (baseColor) {
-    return { mode, accentColor: nearestAccent(baseColor), intensity, baseColor, matchSystem, newDesign };
+    return { mode, accentColor: nearestAccent(baseColor), intensity, baseColor, matchSystem };
   }
 
   if (isAccentColor(server.accentColor)) {
@@ -55,7 +54,6 @@ function settingsFromServer(server: AppearanceSettingsResponseDto, local: ThemeS
       intensity,
       baseColor: nearestAccent(local.baseColor) === accentColor ? local.baseColor : ACCENT_PRIMARY[accentColor],
       matchSystem,
-      newDesign,
     };
   }
 
@@ -65,7 +63,6 @@ function settingsFromServer(server: AppearanceSettingsResponseDto, local: ThemeS
     intensity,
     baseColor: local.baseColor,
     matchSystem,
-    newDesign,
   };
 }
 
@@ -87,7 +84,6 @@ function changedFields(previous: ThemeSettings, next: ThemeSettings): UpdateAppe
     body.accentColor = next.accentColor;
   }
   if (next.matchSystem !== previous.matchSystem) body.matchSystem = next.matchSystem;
-  if (next.newDesign !== previous.newDesign) body.newDesign = next.newDesign;
   return body;
 }
 
@@ -104,23 +100,13 @@ function acknowledgedSettings(base: ThemeSettings, body: UpdateAppearanceSetting
     next.baseColor = ACCENT_PRIMARY[body.accentColor];
   }
   if (body.matchSystem !== undefined) next.matchSystem = body.matchSystem;
-  if (body.newDesign !== undefined) next.newDesign = body.newDesign;
   return next;
 }
 
-/**
- * Returns true when the server's settings cannot be had for now (the request failed, or the browser is offline), so
- * the caller can stop waiting for them and go on with what it has.
- */
-export function useThemeSync(): boolean {
+export function useThemeSync(): void {
   const { settings, applyServerSettings, registerOnChange } = useTheme();
   const queryClient = useQueryClient();
-  const {
-    data: serverSettings,
-    isSuccess,
-    errorUpdatedAt,
-    fetchStatus,
-  } = useQuery(appearanceSettingsControllerGetSettingsOptions());
+  const { data: serverSettings, isSuccess } = useQuery(appearanceSettingsControllerGetSettingsOptions());
   const { mutateAsync: updateSettings } = useMutation({
     ...appearanceSettingsControllerUpdateSettingsMutation(),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [{ _id: 'appearanceSettingsControllerGetSettings' }] }),
@@ -192,7 +178,4 @@ export function useThemeSync(): boolean {
 
     return unregister;
   }, [registerOnChange, updateSettings]);
-
-  // `errorUpdatedAt`, not `isError`: a retry of a query without data turns it back to pending.
-  return !isSuccess && (errorUpdatedAt > 0 || fetchStatus === 'paused');
 }

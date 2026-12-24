@@ -1,8 +1,6 @@
 /**
  * Task 10 follow-up — the touch layouts themselves (MobileLayout,
- * TabletLayout) with the edge chrome in them, plus Layout's choice of layout
- * under Electron (Review Focus #1): a narrow Electron window must stay on the
- * desktop layout, so none of the in-flow voice bar / auto-hiding nav leaks in.
+ * TabletLayout) with the edge chrome in them.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
@@ -84,7 +82,6 @@ vi.mock('../../components/Mobile/Tablet/TabletContentArea', () => ({
   TabletContentArea: () => <div data-testid="screen">content</div>,
 }));
 
-// Layout.tsx: stub the three layouts and its hooks; keep the real useResponsive.
 vi.mock('../../components/Desktop/DesktopLayout', () => ({
   DesktopLayout: () => <div data-testid="desktop-layout" />,
 }));
@@ -101,7 +98,6 @@ vi.mock('../../hooks/usePushResync', () => ({ usePushResync: vi.fn() }));
 
 import { MobileLayout } from '../../components/Mobile/MobileLayout';
 import { TabletLayout } from '../../components/Mobile/Tablet/TabletLayout';
-import Layout from '../../Layout';
 import { ConnectionStatusBanner } from '../../components/ConnectionStatusBanner';
 
 const TopItem: React.FC<{ height: number }> = ({ height }) => {
@@ -225,53 +221,6 @@ describe('TabletLayout nav (task 17: sidebar navigation only)', () => {
     inStore(<TabletLayout />);
     expect(getComputedStyle(layoutColumn()).paddingBottom).toContain('safe-area-inset-bottom');
   });
-});
-
-describe('Layout choice (Review Focus #1)', () => {
-  it('a phone-width browser gets the mobile layout (sanity check for the Electron case)', () => {
-    stubViewportWidth(390);
-    inStore(<Layout />);
-    expect(screen.queryByTestId('desktop-layout')).not.toBeInTheDocument();
-    expect(screen.getByTestId('screen')).toBeInTheDocument();
-  });
-
-  it('a narrow Electron window stays on the desktop layout — no in-flow bar or auto-hiding nav', () => {
-    platform.electron = true;
-    voice.connected = true;
-    stubViewportWidth(390);
-    inStore(<Layout />);
-    expect(screen.getByTestId('desktop-layout')).toBeInTheDocument();
-    expect(screen.queryByTestId('screen')).not.toBeInTheDocument();
-    expect(screen.queryByText('Home')).not.toBeInTheDocument();
-  });
-
-  it('a desktop-width browser gets the desktop layout', () => {
-    stubViewportWidth(1400);
-    inStore(<Layout />);
-    expect(screen.getByTestId('desktop-layout')).toBeInTheDocument();
-  });
-
-  it('a tablet-width browser gets the tablet layout (sanity check for the Electron case)', () => {
-    stubViewportWidth(820);
-    inStore(<Layout />);
-    expect(screen.queryByTestId('desktop-layout')).not.toBeInTheDocument();
-    expect(screen.getByTestId('tablet-sidebar')).toBeInTheDocument();
-  });
-
-  // Electron's minimum window width is 800px, so every narrow Electron window
-  // falls in the tablet range. It's a desktop app: no touch tablet layout.
-  it.each([800, 820, 1023, 1024, 1199])(
-    'an Electron window %ipx wide gets the desktop layout, not the tablet one',
-    (width) => {
-      platform.electron = true;
-      voice.connected = true;
-      stubViewportWidth(width);
-      inStore(<Layout />);
-      expect(screen.getByTestId('desktop-layout')).toBeInTheDocument();
-      expect(screen.queryByTestId('tablet-sidebar')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('screen')).not.toBeInTheDocument();
-    },
-  );
 });
 
 describe('Reconnecting chip placement by layout', () => {

@@ -1,19 +1,17 @@
 /**
  * Settings > Appearance in the new shell (the Appearance mock-up): mode, "match system", a colour and the intensity.
  * Changes apply as you go, with no unsaved-changes bar (the mock-up, and Discord). Every write goes through the app's
- * ThemeProvider (`useAppearanceSettings`), so `useThemeSync` saves it and the old shell, which shows the named accent
- * nearest the colour, keeps working for the same account.
+ * ThemeProvider (`useAppearanceSettings`), so `useThemeSync` saves it.
  */
 import type { JSX } from 'react';
 import { ACCENT_NAMES, ACCENT_PRIMARY } from '@semaphore-chat/shared';
 import { ColourField, RadioGroup, Stack, Switch } from '../../../../kit';
-import { useElectronAPI } from '../../../../contexts/ElectronContext';
 import { useAppearanceSettings, type AppearanceSettings } from '../../../../hooks/useAppearance';
 import { SectionHeading, SettingsGroup } from './parts';
 
 const capitalised = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
-/** The old shell's named accents, as ready-made colours. */
+/** The named accents, as ready-made colours. */
 export const ACCENT_SWATCHES = ACCENT_NAMES.map((name) => ({ value: ACCENT_PRIMARY[name], label: capitalised(name) }));
 
 const MODE_OPTIONS = [
@@ -29,8 +27,6 @@ const INTENSITY_OPTIONS = [
 
 export function AppearanceSection(): JSX.Element {
   const appearance = useAppearanceSettings();
-  // The desktop app does not show real screens in the new shell yet, so it has no choice to offer.
-  const showDesign = useElectronAPI() === null;
   return (
     <Stack gap="lg">
       <SectionHeading title="Appearance" description="Pick a colour and the app works out the rest. Changes apply as you go." />
@@ -70,16 +66,6 @@ export function AppearanceSection(): JSX.Element {
           options={INTENSITY_OPTIONS}
         />
       </SettingsGroup>
-      {showDesign && (
-        <SettingsGroup title="Design">
-          <Switch
-            checked={appearance.newDesign}
-            onChange={appearance.setNewDesign}
-            label="New design"
-            description="The old design will be removed in the next release. Synced to your account."
-          />
-        </SettingsGroup>
-      )}
     </Stack>
   );
 }

@@ -1,45 +1,30 @@
 /**
- * The registry of routes the new design ("the Lounge") shows. Everything not
- * listed here, and everything at a width a route does not list, is shown by
- * the old shell (ClassicShell), exactly as before the switch existed.
+ * The registry of routes the shell ("the Lounge") shows, at every width. The only signed-in pages not listed here
+ * are the debug pages, which show without the shell (`chooseShell`).
  *
  * Eager and tiny on purpose: it imports types only. Each screen is its own
  * lazy chunk under shell/lounge/screens/, loaded through `load`, so nothing of
  * the kit (or its fonts) reaches the first page load.
  *
- * The new shell has its own call surface (R8 closed): the frame's call slot
+ * The shell has its own call surface (R8 closed): the frame's call slot
  * shows the call bar (shell/lounge/pieces/call), the call's video with Watch /
  * Stop watching (shell/lounge/call/surface, its own lazy chunk), and the voice
- * notice. So a converted three-islands screen no longer strands a call's video.
+ * notice. So a three-islands screen never strands a call's video.
  *
- * Registered: the test fixtures (the marker, the community fixture, which
- * assembles every piece of the shell on real data, the chat fixture, and the settings and stage fixtures, which
- * show the `settings` and `stage` templates around placeholders) and the real screens at every
- * width: the community home (`COMMUNITY_HOME_PATH`), a channel's chat or room (`CHANNEL_CHAT_PATH`) the inbox
- * (`INBOX_PATH`, with `MENTIONS_PATH` as its Mentions tab), the friends page (`FRIENDS_PATH`), the user's settings (`USER_SETTINGS_PATH`,
- * `USER_SETTINGS_SECTION_PATH`), a community's settings (`COMMUNITY_SETTINGS_PATH`, `COMMUNITY_SETTINGS_SECTION_PATH`)
- * creating a community (`CREATE_COMMUNITY_PATH`), a person's profile (`USER_PROFILE_PATH`) and the old
- * addresses that only redirect (`HOME_PATH`, `OWN_PROFILE_PATH`, `OWN_PROFILE_EDIT_PATH`, `COMMUNITY_EDIT_PATH`).
- * Only the debug pages stay the old shell's (the registry test holds that). Every
- * `/__lounge...` path is a fixture: without an explicit `?design=lounge` it is the old
- * shell's not-found page, and only a fixture's descriptor may set `links`.
- * A real (non-fixture) route is never the new shell in the desktop app
- * (`chooseShell`'s `electron` input).
+ * Every `/__lounge...` path is a test fixture: without an explicit `?design=lounge` it is not found, and only a
+ * fixture's descriptor may set `links`.
  */
-import type { WidthRange } from '../kit/layout/breakpoints';
 import type { LoungeScreen } from './lounge/screen';
 
 export type { LoungeParams, LoungeScreen, LoungeScreenProps } from './lounge/screen';
 
 export interface LoungeRoute {
   /**
-   * Absolute pattern, also present in routes.tsx (the old screen for other widths and for the
-   * setting off). Matched as a whole path and ranked as the old router ranks (`chooseShell`), so
+   * Absolute pattern, also present in routes.tsx. Matched as a whole path and ranked as React Router
+   * ranks (`chooseShell`), so
    * "/community/:id" never matches ".../channel/:cid" and never takes "/community/create".
    */
   readonly path: string;
-  /** Kit width ranges where this route is converted. Elsewhere the old shell shows it. Non-empty. */
-  readonly widths: readonly [WidthRange, ...WidthRange[]];
   /**
    * The screen module, under shell/lounge/screens/. One chunk per screen. Its default export is the
    * screen's descriptor (shell/lounge/screen.ts): the template and the screen's parts.
@@ -172,14 +157,6 @@ export const USER_PROFILE_PATH = '/profile/:userId';
 export const COMMUNITY_EDIT_PATH = '/community/:communityId/edit';
 
 /**
- * The old shell's static routes that a registered pattern would also match (as `/community/create` was
- * `/community/:communityId` with `communityId = 'create'` until it was converted). `chooseShell` ranks them with the
- * registered routes the way the old router does (a static segment outranks a param), so the old shell keeps them.
- * The registry test walks every route of routes.tsx and fails when one is missing here. None today.
- */
-export const CLASSIC_STATIC_PATHS: readonly string[] = [];
-
-/**
  * A community's settings (C4 U3a, `CommunitySettingsScreen`): the list of sections. The old shell shows the same
  * path as its community settings page (`EditCommunityPage`).
  */
@@ -220,164 +197,132 @@ export const INSTANCE_ADMIN_SETTINGS_PATH = '/admin/settings';
 export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
   {
     path: LOUNGE_MARKER_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/MarkerScreen'),
   },
   {
     path: LOUNGE_COMMUNITY_FIXTURE_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/CommunityFixtureScreen'),
   },
   {
     path: LOUNGE_CHAT_FIXTURE_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/ChatFixtureScreen'),
   },
   {
     path: LOUNGE_SETTINGS_FIXTURE_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/SettingsFixtureScreen'),
   },
   {
     path: LOUNGE_SETTINGS_SECTION_FIXTURE_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/SettingsFixtureScreen').then((m) => ({ default: m.settingsFixtureSectionScreen })),
   },
   {
     path: LOUNGE_STAGE_FIXTURE_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/StageFixtureScreen'),
   },
   {
     path: COMMUNITY_HOME_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/CommunityHomeScreen'),
   },
   {
     path: CHANNEL_CHAT_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/ChannelChatScreen'),
   },
   {
     path: CHANNEL_SEARCH_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/ChannelSearchScreen'),
   },
   {
     path: USER_SETTINGS_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/UserSettingsScreen'),
   },
   {
     path: USER_SETTINGS_SECTION_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/UserSettingsScreen').then((m) => ({ default: m.userSettingsSectionScreen })),
   },
   {
     path: INBOX_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InboxScreen'),
   },
   {
     path: DM_CONVERSATION_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/DmConversationScreen'),
   },
   {
     path: MENTIONS_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InboxScreen').then((m) => ({ default: m.mentionsScreen })),
   },
   {
     path: FRIENDS_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/FriendsScreen'),
   },
   {
     path: COMMUNITY_SETTINGS_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/CommunitySettingsScreen'),
   },
   {
     path: COMMUNITY_SETTINGS_SECTION_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () =>
       import('./lounge/screens/CommunitySettingsScreen').then((m) => ({ default: m.communitySettingsSectionScreen })),
   },
   {
     path: CREATE_COMMUNITY_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/CreateCommunityScreen'),
   },
   {
     path: INSTANCE_ADMIN_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InstanceAdminScreen'),
   },
   {
     path: INSTANCE_ADMIN_USERS_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminUsersScreen })),
   },
   {
     path: INSTANCE_ADMIN_COMMUNITIES_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () =>
       import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminCommunitiesScreen })),
   },
   {
     path: INSTANCE_ADMIN_INVITES_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminInvitesScreen })),
   },
   {
     path: INSTANCE_ADMIN_ROLES_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminRolesScreen })),
   },
   {
     path: INSTANCE_ADMIN_STORAGE_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminStorageScreen })),
   },
   {
     path: INSTANCE_ADMIN_SETTINGS_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminSettingsScreen })),
   },
   {
     path: COMMUNITIES_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/CommunitiesScreen'),
   },
   {
     path: HOME_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/RedirectScreens'),
   },
   {
     path: OWN_PROFILE_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/RedirectScreens').then((m) => ({ default: m.ownProfileScreen })),
   },
   {
     path: OWN_PROFILE_EDIT_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/RedirectScreens').then((m) => ({ default: m.ownProfileScreen })),
   },
   {
     path: USER_PROFILE_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/ProfileScreen'),
   },
   {
     path: COMMUNITY_EDIT_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/RedirectScreens').then((m) => ({ default: m.communityEditScreen })),
   },
   {
     path: NOT_FOUND_PATH,
-    widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/NotFoundScreen'),
   },
 ];

@@ -111,7 +111,6 @@ const screenFor: ThreeIslandsScreen = {
 
 const route: LoungeRoute = {
   path: '/community/:communityId',
-  widths: ['phone', 'compact', 'wide'],
   load: async () => ({ default: screenFor }),
 };
 
@@ -121,7 +120,7 @@ function ConnectedFrame(): JSX.Element {
     <KitFrameStage mode="dark">
       <IncomingCallProvider>
         <div ref={root} style={{ display: 'contents' }}>
-          <LoungeFrame choice={{ kind: 'lounge', route, params: { communityId: primaryCommunity.id } }} rootRef={root} />
+          <LoungeFrame choice={{ route, params: { communityId: primaryCommunity.id } }} rootRef={root} />
         </div>
       </IncomingCallProvider>
     </KitFrameStage>

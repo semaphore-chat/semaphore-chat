@@ -280,7 +280,7 @@ function FrameOnly({ mode }: { mode: ModeName }): JSX.Element {
       <IncomingCallProvider>
         <div ref={root} style={{ display: 'contents' }}>
           <LoungeFrame
-            choice={{ kind: 'lounge', route: chat, params: { communityId: LOUNGE_COMMUNITY_ID, channelId: CHANNEL } }}
+            choice={{ route: chat, params: { communityId: LOUNGE_COMMUNITY_ID, channelId: CHANNEL } }}
             rootRef={root}
           />
         </div>

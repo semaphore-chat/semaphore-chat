@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Box, Typography, Button, CircularProgress } from '@mui/material';
 import { Error as ErrorIcon } from '@mui/icons-material';
 
@@ -47,8 +48,8 @@ export const AppErrorFallback: React.FC<AppErrorFallbackProps> = ({ error }) => 
 
 /**
  * The centred spinner shown while a lazy part of the app loads: App's top-level
- * Suspense, and AppShell's while the new design's chunk loads (no old-shell
- * chrome around it, so the two designs never mix on screen).
+ * Suspense, and the shell's or a sign-in
+ * screen's while its chunk loads.
  */
 export const AppLoadingFallback: React.FC = () => (
   <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 'var(--full-dvh)' }}>
@@ -56,47 +57,70 @@ export const AppLoadingFallback: React.FC = () => (
   </Box>
 );
 
-interface NewDesignErrorFallbackProps {
-  onBack: () => void;
-  onRetry: () => void;
+interface LoadFailedScreenProps {
+  /** Loads the chunk that failed (or whose screen crashed) once more. */
+  load: () => Promise<unknown>;
+  /** The chunk is here: render what needs it again. */
+  onLoaded: () => void;
+  /** A call runs underneath: Retry then never reloads the page by itself, since that would end it. */
+  inCall?: boolean;
 }
 
 /**
- * Shown in place of the new design's shell when it crashed or its chunk failed to load (a deploy
- * replaced it, or the network dropped). Built without the kit, because the kit may be what failed.
- * Neither action reloads the page: a reload would end a call that is still connected underneath.
+ * Shown when the app's shell or a sign-in screen crashed or its chunk did not load (a deploy replaced it, or the
+ * network dropped). There is nothing else to fall back to, so this uses only what the first page load already has.
+ *
+ * A browser can keep a failed dynamic import for the life of the page, so a Retry whose import fails again reloads
+ * the page, unless a call would end or the browser is offline (the reload would leave it with no page at all).
  */
-export const NewDesignErrorFallback: React.FC<NewDesignErrorFallbackProps> = ({ onBack, onRetry }) => (
-  <Box
-    role="alert"
-    sx={{
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      minHeight: 'var(--full-dvh, 100vh)',
-      width: '100%',
-      p: 3,
-      textAlign: 'center',
-      bgcolor: 'background.canvas',
-    }}
-  >
-    <ErrorIcon sx={{ fontSize: 'icon.6xl', color: 'error.main', mb: 2 }} />
-    <Typography variant="h5" gutterBottom color="text.primary">
-      The new design could not be shown
-    </Typography>
-    <Typography variant="body2" color="text.secondary" sx={{ mb: 3, maxWidth: 480 }}>
-      If you are in a call, it is still connected.
-    </Typography>
-    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'center' }}>
-      <Button variant="contained" color="primary" onClick={onBack}>
-        Use the old design
-      </Button>
-      <Button variant="outlined" onClick={onRetry}>
-        Try again
-      </Button>
+export const LoadFailedScreen: React.FC<LoadFailedScreenProps> = ({ load, onLoaded, inCall = false }) => {
+  const [retry, setRetry] = useState<'idle' | 'trying' | 'failed'>('idle');
+  const tryAgain = async () => {
+    setRetry('trying');
+    try {
+      await load();
+    } catch {
+      if (!inCall && navigator.onLine) window.location.reload();
+      else setRetry('failed');
+      return;
+    }
+    setRetry('idle');
+    onLoaded();
+  };
+  return (
+    <Box
+      role="alert"
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 'var(--full-dvh, 100vh)',
+        width: '100%',
+        p: 3,
+        textAlign: 'center',
+        bgcolor: 'background.canvas',
+      }}
+    >
+      <ErrorIcon sx={{ fontSize: 'icon.6xl', color: 'error.main', mb: 2 }} />
+      <Typography variant="h5" component="h1" gutterBottom color="text.primary">
+        Semaphore Chat could not load
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 3, maxWidth: 480 }}>
+        {retry === 'failed' ? 'It still could not load. ' : ''}
+        Check your connection, then try again.
+        {inCall ? ' Your call is still connected. Reload ends it.' : ''}
+      </Typography>
+      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'center' }}>
+        <Button variant="contained" color="primary" disabled={retry === 'trying'} onClick={() => void tryAgain()}>
+          Retry
+        </Button>
+        <Button variant="outlined" onClick={() => window.location.reload()}>
+          Reload
+        </Button>
+      </Box>
     </Box>
-  </Box>
-);
+  );
+};
 
 export default AppErrorFallback;

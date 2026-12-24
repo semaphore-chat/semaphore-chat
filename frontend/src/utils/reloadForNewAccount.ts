@@ -16,7 +16,7 @@ import { closeRaisedFriendRequestAlerts } from "./friendRequestAlerts";
 export function reloadForNewAccount(queryClient: QueryClient, previousUserId: string): void {
   disconnectSocket();
   clearComposerDrafts();
-  clearShellSessionState(queryClient);
+  clearShellSessionState();
   clearSessionCaches(queryClient);
   // Without a navigation event: nothing renders between here and the reload
   if (!window.location.hash.startsWith("#/join/")) window.history.replaceState(null, "", "#/");

@@ -1,26 +1,22 @@
 /**
- * The new design's session state across accounts on one tab (review I5, after #807).
+ * The shell's session state across accounts on one tab (review I5, after #807).
  *
- * User A had the new design off (this browser's copy of the setting, the ThemeProvider's value), a
+ * User A had a
  * desktop sign-in notice showing, a banner already read out and a socket that had connected. A's
- * session ends, by each path that can end one; then user B signs in on the same tab. B must get the
- * classic shell and none of A's banner state. Every path but the token-less page load reaches this
+ * session ends, by each path that can end one; then user B signs in on the same tab. B must get none of A's
+ * banner state. Every path but the token-less page load reaches this
  * state through the shared teardown (endLocalSession -> clearShellSessionState); that one, and the
- * server switch in Settings (SettingsPage.serverSwitchShell.test.tsx), call it themselves.
+ * server switch in Settings (SettingsPage.serverSwitchScenario.test.tsx), call it themselves.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Route, Routes, useNavigate } from 'react-router-dom';
 import { server } from '../msw/server';
 import { renderWithProviders } from '../test-utils';
 import { AuthGate } from '../../components/AuthGate';
-import { ThemeProvider as AppThemeProvider } from '../../contexts/ThemeContext';
-import { STORAGE_KEY } from '../../theme/constants';
 import { clearTokens, endRefreshCooldown, notifyAuthFailure, setAccessToken } from '../../utils/tokenService';
 import { useLogout } from '../../hooks/useLogout';
-import { useNewDesignEnabled } from '../../shell/useShellChoice';
-import { clearDesignPreview } from '../../shell/designPreview';
 import { forgetAllAnnouncements, takeFirstAnnouncement } from '../../shell/bannerMemory';
 import { showDesktopSignInNotice, useDesktopSignInBanner } from '../../data/signInNotice';
 import { useConnectionState, useRecordConnectionHistory } from '../../data/connection';
@@ -64,16 +60,13 @@ function jwtFor(sub: string): string {
   return `${header}.${body}.sig`;
 }
 
-/** The signed-in screen: which shell this tab would show, and the banner state it would show. */
+/** The signed-in screen: the banner state it would show. */
 function SignedInScreen() {
-  const { search } = useLocation();
-  const newDesign = useNewDesignEnabled(search);
   const notice = useDesktopSignInBanner();
   const connection = useConnectionState();
   const { handleLogout } = useLogout();
   return (
     <div data-testid="home">
-      <span data-testid="shell">{newDesign ? 'new' : 'classic'}</span>
       <span data-testid="notice">{notice ? 'shown' : 'none'}</span>
       <span data-testid="connection">{connection}</span>
       <button type="button" onClick={() => void handleLogout()}>
@@ -108,7 +101,6 @@ function RecordConnected() {
 
 /** A's state in this browser before the session ends. */
 function arrangeUserAState() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: false, newDesignVersion: 2 }));
   act(() => showDesktopSignInNotice());
   expect(takeFirstAnnouncement(HEARD_KEY)).toBe(true);
   const recorder = render(
@@ -121,38 +113,33 @@ function arrangeUserAState() {
 
 function renderTab() {
   return renderWithProviders(
-    <AppThemeProvider>
       <Routes>
         <Route element={<AuthGate />}>
           <Route path="/" element={<SignedInScreen />} />
         </Route>
         <Route path="/login" element={<LoginScreen />} />
-      </Routes>
-    </AppThemeProvider>,
+      </Routes>,
     { routerProps: { initialEntries: ['/'] } },
   );
 }
 
-/** B signs in on the same tab: the default (new) design, no notice, a fresh connection, no banner heard. */
+/** B signs in on the same tab: no notice, a fresh connection, no banner heard. */
 async function expectUserBStartsClean() {
   await act(async () => {
     screen.getByTestId('login').click();
   });
   await screen.findByTestId('home');
-  expect(screen.getByTestId('shell')).toHaveTextContent('new');
   expect(screen.getByTestId('notice')).toHaveTextContent('none');
   expect(screen.getByTestId('connection')).toHaveTextContent('connecting');
   expect(takeFirstAnnouncement(HEARD_KEY)).toBe(true);
-  expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: true });
 }
 
-/** A is signed in with the new design turned off and banner state on screen. */
+/** A is signed in with banner state on screen. */
 async function signInUserA() {
   setAccessToken(jwtFor('user-a'));
   arrangeUserAState();
   const result = renderTab();
   await screen.findByTestId('home');
-  expect(screen.getByTestId('shell')).toHaveTextContent('classic');
   expect(screen.getByTestId('notice')).toHaveTextContent('shown');
   expect(screen.getByTestId('connection')).toHaveTextContent('reconnecting');
   return result;
@@ -161,12 +148,11 @@ async function signInUserA() {
 let profile: 'ok' | 'unauthorized' = 'ok';
 let refresh: 'refused' | 'failing' = 'refused';
 
-describe('user A had the new design off; the session ends; user B signs in on the same tab', () => {
+describe('the session ends; user B signs in on the same tab', () => {
   beforeEach(() => {
     clearTokens();
     localStorage.clear();
     sessionStorage.clear();
-    clearDesignPreview();
     forgetAllAnnouncements();
     endRefreshCooldown();
     profile = 'ok';

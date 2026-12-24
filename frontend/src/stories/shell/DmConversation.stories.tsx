@@ -268,7 +268,7 @@ function FrameOnly({ mode, dmGroupId, call }: { mode: ModeName; dmGroupId: strin
           {call.press !== undefined && <Press label={call.press} />}
           {call.extra}
           <div ref={root} style={{ display: 'contents' }}>
-            <LoungeFrame choice={{ kind: 'lounge', route, params: { dmGroupId } }} rootRef={root} />
+            <LoungeFrame choice={{ route, params: { dmGroupId } }} rootRef={root} />
           </div>
         </IncomingCallProvider>
       </InRoom>

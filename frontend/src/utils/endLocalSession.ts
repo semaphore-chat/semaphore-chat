@@ -20,11 +20,9 @@ import { clearSessionCaches } from "./clearSessionCaches";
  * 3. clear the tokens (and mark the session ended, see hasSessionEnded),
  * 4. on a sign-out the user asked for, drop the composer drafts; otherwise keep
  *    them for the same user signing in again (see claimComposerDrafts),
- * 5. forget the new design's state of this session (clearShellSessionState):
- *    this tab's design preview, this browser's copy of the account's "new
- *    design" setting (storage, cached query, ThemeProvider value), a desktop
- *    sign-in notice still showing, the connection history and which banners
- *    were read out,
+ * 5. forget the shell's state of this session (clearShellSessionState): a
+ *    desktop sign-in notice still showing, the connection history, which
+ *    banners were read out and where the user was,
  * 6. clear the query cache and abort pending uploads,
  * 7. drop this browser's push subscription, unless it is another user's by now
  *    (not waited for).
@@ -45,7 +43,7 @@ export function endLocalSession(
   clearTokens();
   if (signedOut) clearComposerDrafts();
   else endComposerDraftSession();
-  clearShellSessionState(queryClient);
+  clearShellSessionState();
   clearSessionCaches(queryClient);
   void releasePushSubscription({ userId });
 }

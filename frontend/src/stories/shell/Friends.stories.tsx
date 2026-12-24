@@ -48,7 +48,7 @@ function Frame({ mode }: { mode: ModeName }): JSX.Element {
     <KitFrameStage mode={mode}>
       <IncomingCallProvider>
         <div ref={root} style={{ display: 'contents' }}>
-          <LoungeFrame choice={{ kind: 'lounge', route, params: {} }} rootRef={root} />
+          <LoungeFrame choice={{ route, params: {} }} rootRef={root} />
         </div>
       </IncomingCallProvider>
     </KitFrameStage>

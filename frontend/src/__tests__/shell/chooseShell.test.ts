@@ -1,7 +1,6 @@
 /**
- * chooseShell: the pure decision between the old shell and the new design's.
- * The route table is read from the real routes.tsx, so "setting off is the old
- * shell everywhere" is checked over every route the app has.
+ * chooseShell: which of the shell's screens a path shows. The route table is read from the real routes.tsx, so
+ * every route the app has is checked.
  */
 import { describe, it, expect } from 'vitest';
 import { createRoutesFromChildren, matchPath, matchRoutes, type RouteObject } from 'react-router-dom';
@@ -17,7 +16,6 @@ import {
   OWN_PROFILE_EDIT_PATH,
   OWN_PROFILE_PATH,
   USER_PROFILE_PATH,
-  CLASSIC_STATIC_PATHS,
   COMMUNITIES_PATH,
   COMMUNITY_HOME_PATH,
   COMMUNITY_SETTINGS_PATH,
@@ -49,10 +47,7 @@ import {
   loungeCommunityFixturePath,
   type LoungeRoute,
 } from '../../shell/loungeRoutes';
-import type { WidthRange } from '../../kit/layout/breakpoints';
 import { INBOX_PATH as DATA_INBOX_PATH, MENTIONS_PATH as DATA_MENTIONS_PATH, dmConversationPath } from '../../data/inbox';
-
-const WIDTHS: WidthRange[] = ['phone', 'compact', 'wide'];
 
 /** Every route object of the app, from routes.tsx. */
 function appRoutes(): RouteObject[] {
@@ -77,26 +72,12 @@ const fakeLoad: LoungeRoute['load'] = () =>
 
 describe('chooseShell', () => {
   const paths = concretePaths(appRoutes());
+  const routeOf = (pathname: string, fixtures = false) => chooseShell({ pathname, fixtures })?.route.path ?? null;
 
-  it('reads a real route table', () => {
-    expect(paths).toEqual(expect.arrayContaining(['/', '/settings', '/community/x-communityId/channel/x-channelId', '/login']));
-    expect(paths.length).toBeGreaterThan(30);
-  });
-
-  it.each(WIDTHS)('with the new design off, every route of the app is the old shell at %s width', (width) => {
-    for (const pathname of [...paths, LOUNGE_MARKER_PATH, loungeCommunityFixturePath('c-1')]) {
-      expect(chooseShell({ pathname, enabled: false, width }), pathname).toEqual({ kind: 'classic' });
-    }
-  });
-
-
-  /** The pages that may keep the old look: developers' and admins' debug pages. */
+  /** The pages shown without the shell: developers' and admins' debug pages. */
   const DEBUG = /^\/(debug\/|admin\/debug$)/;
 
-  /**
-   * The pages outside the app shell: routes.tsx gives them an `AuthRoute` (their own switch to the new design, see
-   * AuthRoute.test.tsx), so `chooseShell` never sees them.
-   */
+  /** The pages outside the app shell: routes.tsx gives them an `AuthRoute`, so `chooseShell` never sees them. */
   function authPaths(routes: RouteObject[] = appRoutes()): string[] {
     return routes.flatMap((route) => {
       const element = route.element as ReactElement<{ children?: ReactElement }> | undefined;
@@ -106,281 +87,106 @@ describe('chooseShell', () => {
     });
   }
 
-  it('with the new design on, only a debug page stays the old shell (every route of routes.tsx)', () => {
+  it('reads a real route table', () => {
+    expect(paths).toEqual(expect.arrayContaining(['/', '/settings', '/community/x-communityId/channel/x-channelId', '/login']));
+    expect(paths.length).toBeGreaterThan(30);
+  });
+
+  it('only a debug page shows without the shell (every route of routes.tsx)', () => {
     const auth = authPaths().map((path) => path.replace(/:(\w+)/g, 'x-$1'));
     expect(auth).toContain('/login');
-    const classic = (width: WidthRange) =>
-      paths.filter((pathname) => !auth.includes(pathname) && chooseShell({ pathname, enabled: true, width }).kind === 'classic');
-    for (const width of WIDTHS) {
-      expect(classic(width).filter((pathname) => !DEBUG.test(pathname)), width).toEqual([]);
-      // The walk saw the debug pages, so the filter above is not hiding an empty list.
-      expect(classic(width).sort(), width).toEqual(['/admin/debug', '/debug/design', '/debug/notifications', '/debug/pwa']);
-    }
+    const bare = paths.filter((pathname) => !auth.includes(pathname) && routeOf(pathname) === null);
+    expect(bare.sort()).toEqual(['/admin/debug', '/debug/notifications', '/debug/pwa']);
+    for (const pathname of bare) expect(pathname).toMatch(DEBUG);
   });
 
-  it.each(WIDTHS)('with the new design on, the friends page is the new shell at %s width, and the old one in the desktop app', (width) => {
-    expect(chooseShell({ pathname: '/friends', enabled: true, width })).toMatchObject({ kind: 'lounge', route: { path: '/friends' } });
-    expect(chooseShell({ pathname: '/friends', enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
-  });
-
-  it.each(WIDTHS)('with the new design on, the inbox and its Mentions tab are the new shell at %s width; a conversation is too, its call live or not', (width) => {
-    expect(chooseShell({ pathname: INBOX_PATH, enabled: true, width })).toMatchObject({ kind: 'lounge', route: { path: INBOX_PATH } });
-    expect(chooseShell({ pathname: MENTIONS_PATH, enabled: true, width })).toMatchObject({ kind: 'lounge', route: { path: MENTIONS_PATH } });
-    expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width })).toMatchObject({
-      kind: 'lounge',
-      route: { path: DM_CONVERSATION_PATH },
-      params: { dmGroupId: 'dm-1' },
-    });
-    // The desktop app keeps every real route the old shell's.
-    expect(chooseShell({ pathname: INBOX_PATH, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
-    expect(chooseShell({ pathname: MENTIONS_PATH, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
-    expect(chooseShell({ pathname: '/direct-messages/dm-1', enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
-  });
-
-  it.each(WIDTHS)('with the new design on, every admin page is the new shell at %s width', (width) => {
-    for (const pathname of ['/admin', '/admin/users', '/admin/communities', '/admin/invites', '/admin/roles', '/admin/storage', '/admin/settings']) {
-      expect(chooseShell({ pathname, enabled: true, width }), pathname).toMatchObject({ kind: 'lounge' });
-    }
-    // The debug page was not converted: it stays the old shell's.
-    expect(chooseShell({ pathname: '/admin/debug', enabled: true, width })).toEqual({ kind: 'classic' });
-  });
-
-  it.each(WIDTHS)('with the new design on, /community/:id is the new shell at %s width, with its community', (width) => {
-    const choice = chooseShell({ pathname: '/community/c-1', enabled: true, width });
-    expect(choice.kind === 'lounge' && choice.route.path).toBe(COMMUNITY_HOME_PATH);
-    expect(choice.kind === 'lounge' && choice.params).toEqual({ communityId: 'c-1' });
-    // A channel's search is the new shell's (with its own route); the community's edit page stays the old shell's.
-    const search = chooseShell({ pathname: '/community/c-1/channel/ch-2/search', enabled: true, width });
-    expect(search.kind === 'lounge' && search.route.path).toBe(CHANNEL_SEARCH_PATH);
-    expect(search.kind === 'lounge' && search.params).toEqual({ communityId: 'c-1', channelId: 'ch-2' });
-  });
-
-  it.each([
-    ['/', HOME_PATH],
-    ['/profile', OWN_PROFILE_PATH],
-    ['/profile/edit', OWN_PROFILE_EDIT_PATH],
-    ['/profile/u-1', USER_PROFILE_PATH],
-    ['/community/c-1/edit', COMMUNITY_EDIT_PATH],
-  ])('the old address %s: the new shell at every width with the design on, else the old one', (pathname, path) => {
-    for (const width of WIDTHS) {
-      const choice = chooseShell({ pathname, enabled: true, width });
-      expect(choice.kind === 'lounge' && choice.route.path, width).toBe(path);
-      expect(chooseShell({ pathname, enabled: false, width }), width).toEqual({ kind: 'classic' });
-      expect(chooseShell({ pathname, enabled: true, width, electron: true }), width).toEqual({ kind: 'classic' });
-    }
-  });
-
-  it('/community/create is the new shell at every width, never taken for a community, except in Electron', () => {
-    for (const width of WIDTHS) {
-      for (const pathname of ['/community/create', '/community/create/', '/community/CREATE']) {
-        const choice = chooseShell({ pathname, enabled: true, width });
-        expect(choice.kind === 'lounge' && choice.route.path, `${pathname} at ${width}`).toBe(CREATE_COMMUNITY_PATH);
-        expect(choice.kind === 'lounge' && choice.params, `${pathname} at ${width}`).toEqual({});
-        expect(chooseShell({ pathname, enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
-      }
-    }
-  });
-
-  it("a community's settings and their sections are the new shell at every width, except in Electron", () => {
-    for (const width of WIDTHS) {
-      const list = chooseShell({ pathname: '/community/c-1/settings', enabled: true, width });
-      expect(list.kind === 'lounge' && list.route.path).toBe(COMMUNITY_SETTINGS_PATH);
-      expect(list.kind === 'lounge' && list.params).toEqual({ communityId: 'c-1' });
-      const section = chooseShell({ pathname: '/community/c-1/settings/invites', enabled: true, width });
-      expect(section.kind === 'lounge' && section.route.path).toBe(COMMUNITY_SETTINGS_SECTION_PATH);
-      expect(section.kind === 'lounge' && section.params).toEqual({ communityId: 'c-1', section: 'invites' });
-      expect(chooseShell({ pathname: '/community/c-1/settings', enabled: true, width, electron: true })).toEqual({ kind: 'classic' });
-      expect(chooseShell({ pathname: '/community/c-1/settings/overview', enabled: false, width })).toEqual({ kind: 'classic' });
-    }
-  });
-
-  it('the user settings, voice and video included, are the new shell at every width, except in Electron', () => {
-    for (const width of WIDTHS) {
-      for (const pathname of [
-        '/settings',
-        '/settings/notifications',
-        '/settings/voice',
-        '/settings/appearance',
-        '/settings/sessions',
-      ]) {
-        expect(chooseShell({ pathname, enabled: true, width }).kind, `${pathname} at ${width}`).toBe('lounge');
-        expect(chooseShell({ pathname, enabled: true, width, electron: true }).kind).toBe('classic');
-        expect(chooseShell({ pathname, enabled: false, width }).kind).toBe('classic');
-      }
-    }
-    expect(CLASSIC_STATIC_PATHS).not.toContain('/settings/voice');
-  });
-
-  it("no Lounge route claims a path the old router gives to another route (every route of routes.tsx, and samples)", () => {
+  it('every other signed-in route of routes.tsx has a screen of its own pattern', () => {
     const table = appRoutes();
     const fullPattern = (pathname: string) =>
       (matchRoutes(table, pathname) ?? [])
         .map((match) => match.route.path)
         .filter((path): path is string => path !== undefined)
         .reduce((joined, path) => (path === '*' ? '*' : path.startsWith('/') ? path : `${joined.replace(/\/$/, '')}/${path}`), '');
-    const samples = [...paths, '/community/create', '/community/x/edit', '/community/x/settings', '/community/x/settings/invites', '/community/x/channel/y', '/community/x'];
+    const auth = authPaths().map((path) => path.replace(/:(\w+)/g, 'x-$1'));
+    const samples = [...paths, '/community/create', '/community/x/edit', '/community/x/settings/invites', '/community/x/channel/y'];
     let claimed = 0;
-    for (const pathname of samples) {
-      for (const width of WIDTHS) {
-        const choice = chooseShell({ pathname, enabled: true, width });
-        if (choice.kind !== 'lounge' || choice.route.path.startsWith(LOUNGE_FIXTURE_PREFIX)) continue;
-        claimed += 1;
-        expect(fullPattern(pathname), `${pathname} at ${width}: the old router's leaf is the Lounge route's pattern`).toBe(choice.route.path);
-      }
+    for (const pathname of samples.filter((path) => !auth.includes(path) && !DEBUG.test(path))) {
+      const route = routeOf(pathname);
+      if (route === NOT_FOUND_PATH) continue;
+      claimed += 1;
+      expect(fullPattern(pathname), pathname).toBe(route);
     }
-    // The walk saw the real community home and create (so it bites).
-    expect(claimed).toBeGreaterThan(0);
-    // No old-shell route is a static sibling of a registered pattern now: /community/create is registered itself.
-    expect(CLASSIC_STATIC_PATHS).toEqual([]);
+    expect(claimed).toBeGreaterThan(20);
   });
 
-  it('the ranking bites: a plain match would take /community/create for the community home; chooseShell does not', () => {
-    // The same match a plain matchPath makes; ranking the static create route above the param is what stops it.
-    expect(matchPath({ path: COMMUNITY_HOME_PATH, end: true }, '/community/create')?.params).toEqual({ communityId: 'create' });
-    const homeOnly: LoungeRoute[] = [{ path: COMMUNITY_HOME_PATH, widths: ['wide'], load: fakeLoad }];
-    const both: LoungeRoute[] = [...homeOnly, { path: CREATE_COMMUNITY_PATH, widths: ['wide'], load: fakeLoad }];
-    const choice = chooseShell({ pathname: '/community/create', enabled: true, width: 'wide', routes: both });
-    expect(choice.kind === 'lounge' && choice.route.path).toBe(CREATE_COMMUNITY_PATH);
-  });
-
-  it('in Electron a real route is classic at every width; fixtures are unchanged', () => {
-    for (const width of WIDTHS) {
-      expect(chooseShell({ pathname: '/community/c-1', enabled: true, width, electron: true }), width).toEqual({ kind: 'classic' });
-      expect(chooseShell({ pathname: LOUNGE_MARKER_PATH, enabled: true, fixtures: true, width, electron: true }).kind, width).toBe('lounge');
-      expect(chooseShell({ pathname: loungeCommunityFixturePath('c-1'), enabled: true, fixtures: true, width, electron: true }).kind, width).toBe('lounge');
-    }
-    // Any real route a later PR registers is gated too.
-    const routes: LoungeRoute[] = [{ path: '/settings', widths: ['phone', 'compact', 'wide'], load: fakeLoad }];
-    expect(chooseShell({ pathname: '/settings', enabled: true, width: 'wide', electron: true, routes })).toEqual({ kind: 'classic' });
-    expect(chooseShell({ pathname: '/settings', enabled: true, width: 'wide', electron: false, routes }).kind).toBe('lounge');
-  });
-
-  it('with the new design on, the marker is the new shell at every width', () => {
-    for (const width of WIDTHS) {
-      const choice = chooseShell({ pathname: '/__lounge', enabled: true, fixtures: true, width });
-      expect(choice.kind).toBe('lounge');
-      expect(choice.kind === 'lounge' && choice.route.path).toBe(LOUNGE_MARKER_PATH);
-    }
-  });
-
-  it('with the new design on, the community fixture is the new shell at every width, with its community', () => {
-    for (const width of WIDTHS) {
-      const choice = chooseShell({ pathname: loungeCommunityFixturePath('c-1'), enabled: true, fixtures: true, width });
-      expect(choice.kind === 'lounge' && choice.route.path).toBe(LOUNGE_COMMUNITY_FIXTURE_PATH);
-      expect(choice.kind === 'lounge' && choice.params).toEqual({ communityId: 'c-1' });
-    }
-    // Deeper paths under a channel are nobody's fixture: the old shell's (an unknown page).
-    expect(chooseShell({ pathname: '/__lounge/community/c-1/channel/ch-2/search', enabled: true, fixtures: true, width: 'wide' })).toEqual({ kind: 'classic' });
-  });
-
-  it('with the new design on, the chat fixture is the new shell at every width, with its community and channel', () => {
-    for (const width of WIDTHS) {
-      const choice = chooseShell({ pathname: loungeChatFixturePath('c-1', 'ch-2'), enabled: true, fixtures: true, width });
-      expect(choice.kind === 'lounge' && choice.route.path).toBe(LOUNGE_CHAT_FIXTURE_PATH);
-      expect(choice.kind === 'lounge' && choice.params).toEqual({ communityId: 'c-1', channelId: 'ch-2' });
-    }
-  });
-
-  describe('the real channel route', () => {
-    const pathname = '/community/c-1/channel/ch-2';
-
-    it.each(WIDTHS)('is the new shell at %s width, with its community and channel', (width) => {
-      const choice = chooseShell({ pathname, enabled: true, width });
-      expect(choice.kind === 'lounge' && choice.route.path).toBe(CHANNEL_CHAT_PATH);
-      expect(choice.kind === 'lounge' && choice.params).toEqual({ communityId: 'c-1', channelId: 'ch-2' });
-    });
-
-    it('is the old shell with the new design off at every width', () => {
-      for (const width of WIDTHS) expect(chooseShell({ pathname, enabled: false, width }), width).toEqual({ kind: 'classic' });
-    });
-
-    it('is the old shell in Electron at every width', () => {
-      for (const width of WIDTHS) {
-        expect(chooseShell({ pathname, enabled: true, width, electron: true }), width).toEqual({ kind: 'classic' });
-      }
-      // The chat fixture is not gated.
-      expect(chooseShell({ pathname: loungeChatFixturePath('c-1', 'ch-2'), enabled: true, fixtures: true, width: 'phone', electron: true }).kind).toBe('lounge');
-    });
-
-    it('matches the whole path: the channel search has its own route, and anything deeper is not found in the Lounge', () => {
-      for (const width of WIDTHS) {
-        const search = chooseShell({ pathname: `${pathname}/search`, enabled: true, width });
-        expect(search.kind === 'lounge' && search.route.path, `${pathname}/search at ${width}`).toBe(CHANNEL_SEARCH_PATH);
-      }
-      for (const deeper of [`${pathname}/search/more`, `${pathname}/x`, '/community/c-1/channel', '/community/c-1/channels/ch-2']) {
-        for (const width of WIDTHS) {
-          const choice = chooseShell({ pathname: deeper, enabled: true, width });
-          expect(choice.kind === 'lounge' && choice.route.path, `${deeper} at ${width}`).toBe(NOT_FOUND_PATH);
-        }
-      }
-      // A trailing slash is the same route (as the old router has it).
-      expect(chooseShell({ pathname: `${pathname}/`, enabled: true, width: 'phone' }).kind).toBe('lounge');
-    });
-
-    it('is the new shell whatever the channel type: a voice channel is not the old shell\'s any more', () => {
-      for (const width of WIDTHS) {
-        expect(chooseShell({ pathname: '/community/c-1/channel/v-1', enabled: true, width }).kind, width).toBe('lounge');
-        expect(chooseShell({ pathname, enabled: true, width }).kind, width).toBe('lounge');
-        expect(chooseShell({ pathname: '/community/v-1', enabled: true, width }).kind, width).toBe('lounge');
-        expect(chooseShell({ pathname: loungeChatFixturePath('c-1', 'v-1'), enabled: true, fixtures: true, width }).kind, width).toBe('lounge');
-      }
-    });
-  });
-
-  it('a fixture is the new shell only with the ?design=lounge preview, not for the account setting alone', () => {
-    for (const pathname of [LOUNGE_MARKER_PATH, loungeCommunityFixturePath('c-1'), loungeChatFixturePath('c-1', 'ch-2')]) {
-      for (const width of WIDTHS) {
-        expect(chooseShell({ pathname, enabled: true, width }), pathname).toEqual({ kind: 'classic' });
-        expect(chooseShell({ pathname, enabled: true, width, fixtures: true }).kind, pathname).toBe('lounge');
-      }
-    }
-  });
-
-  it('a registered route outside its widths is the old shell', () => {
-    const routes: LoungeRoute[] = [{ path: '/community/:communityId', widths: ['phone'], load: fakeLoad }];
-    expect(chooseShell({ pathname: '/community/c1', enabled: true, width: 'phone', routes }).kind).toBe('lounge');
-    expect(chooseShell({ pathname: '/community/c1', enabled: true, width: 'compact', routes })).toEqual({ kind: 'classic' });
-    expect(chooseShell({ pathname: '/community/c1', enabled: true, width: 'wide', routes })).toEqual({ kind: 'classic' });
+  it.each([
+    ['/', HOME_PATH],
+    ['/friends', FRIENDS_PATH],
+    [INBOX_PATH, INBOX_PATH],
+    [MENTIONS_PATH, MENTIONS_PATH],
+    ['/profile', OWN_PROFILE_PATH],
+    ['/profile/edit', OWN_PROFILE_EDIT_PATH],
+    ['/profile/u-1', USER_PROFILE_PATH],
+    ['/community/c-1/edit', COMMUNITY_EDIT_PATH],
+    ['/community/create', CREATE_COMMUNITY_PATH],
+    ['/community/CREATE/', CREATE_COMMUNITY_PATH],
+    [COMMUNITIES_PATH, COMMUNITIES_PATH],
+    ['/admin/users', INSTANCE_ADMIN_USERS_PATH],
+    ['/settings/voice', USER_SETTINGS_SECTION_PATH],
+    ['/no/such/page', NOT_FOUND_PATH],
+    // Removed with the old design's switch.
+    ['/debug/design', NOT_FOUND_PATH],
+  ])('%s shows the screen of %s', (pathname, path) => {
+    expect(routeOf(pathname)).toBe(path);
   });
 
   it('extracts the params of the matched pattern', () => {
-    const routes: LoungeRoute[] = [{ path: '/community/:communityId/channel/:channelId', widths: ['wide'], load: fakeLoad }];
-    const choice = chooseShell({ pathname: '/community/c1/channel/ch2', enabled: true, width: 'wide', routes });
-    expect(choice).toEqual({ kind: 'lounge', route: routes[0], params: { communityId: 'c1', channelId: 'ch2' } });
+    expect(chooseShell({ pathname: '/direct-messages/dm-1' })).toMatchObject({
+      route: { path: DM_CONVERSATION_PATH },
+      params: { dmGroupId: 'dm-1' },
+    });
+    expect(chooseShell({ pathname: '/community/c-1/settings/invites' })).toMatchObject({
+      route: { path: COMMUNITY_SETTINGS_SECTION_PATH },
+      params: { communityId: 'c-1', section: 'invites' },
+    });
+    expect(chooseShell({ pathname: '/community/c-1/channel/ch-2/search' })).toMatchObject({
+      route: { path: CHANNEL_SEARCH_PATH },
+      params: { communityId: 'c-1', channelId: 'ch-2' },
+    });
   });
 
-  it('matches the whole path only: a community route does not match one of its channels', () => {
-    const routes: LoungeRoute[] = [{ path: '/community/:communityId', widths: ['wide'], load: fakeLoad }];
-    expect(chooseShell({ pathname: '/community/c1/channel/ch2', enabled: true, width: 'wide', routes })).toEqual({ kind: 'classic' });
-    expect(chooseShell({ pathname: '/__lounge/more', enabled: true, fixtures: true, width: 'wide' })).toEqual({ kind: 'classic' });
+  it('the ranking bites: a plain match would take /community/create for the community home; chooseShell does not', () => {
+    const both: LoungeRoute[] = [
+      { path: '/community/:communityId', load: fakeLoad },
+      { path: '/community/create', load: fakeLoad },
+    ];
+    expect(matchPath('/community/:communityId', '/community/create')).not.toBeNull();
+    expect(chooseShell({ pathname: '/community/create', routes: both })?.route.path).toBe('/community/create');
   });
 
-  it('the first registered match decides, even when it is not converted at this width', () => {
-    const first: LoungeRoute = { path: '/a/:id', widths: ['phone'], load: fakeLoad };
-    const second: LoungeRoute = { path: '/a/:other', widths: ['wide'], load: fakeLoad };
-    expect(chooseShell({ pathname: '/a/1', enabled: true, width: 'wide', routes: [first, second] })).toEqual({ kind: 'classic' });
+  it('matches the whole path, and the first registered route of equal rank wins', () => {
+    const first: LoungeRoute = { path: '/a/:x', load: fakeLoad };
+    const second: LoungeRoute = { path: '/a/:y', load: fakeLoad };
+    expect(chooseShell({ pathname: '/a/1', routes: [first, second] })?.route).toBe(first);
+    expect(routeOf('/community/c-1/channel/ch-2/more')).toBe(NOT_FOUND_PATH);
+  });
+
+  it('a fixture shows only when the tab asked for it, and is not found otherwise', () => {
+    for (const pathname of [LOUNGE_MARKER_PATH, loungeCommunityFixturePath('c-1'), loungeChatFixturePath('c-1', 'ch-2')]) {
+      expect(routeOf(pathname), pathname).toBe(NOT_FOUND_PATH);
+      expect(routeOf(pathname, true)?.startsWith(LOUNGE_FIXTURE_PREFIX), pathname).toBe(true);
+    }
+    expect(routeOf('/__lounge/settings/notifications', true)).toBe(LOUNGE_SETTINGS_SECTION_FIXTURE_PATH);
+    expect(routeOf('/__lounge/community/c-1/room/vc-1', true)).toBe(LOUNGE_STAGE_FIXTURE_PATH);
   });
 });
-
-/** The registered paths outside `/__lounge` whose descriptor sets `links` (only a fixture may). */
-async function routesSettingLinksOutsideFixtures(routes: readonly LoungeRoute[]): Promise<string[]> {
-  const offenders: string[] = [];
-  for (const route of routes) {
-    if (route.path.startsWith(LOUNGE_FIXTURE_PREFIX)) continue;
-    const { default: screen } = await route.load();
-    const parts = screen.template === 'byChannel' ? [screen.chat, screen.stage] : screen.template === 'bare' ? [] : [screen];
-    if (parts.some((part) => part.links !== undefined)) offenders.push(route.path);
-  }
-  return offenders;
-}
 
 describe('the registry (LOUNGE_ROUTES)', () => {
   const table = appRoutes();
 
-  it('has unique paths, each with at least one width', () => {
+  it('has unique paths', () => {
     const registered = LOUNGE_ROUTES.map((route) => route.path);
     expect(new Set(registered).size).toBe(registered.length);
-    for (const route of LOUNGE_ROUTES) expect(route.widths.length).toBeGreaterThan(0);
   });
 
   it('registers the fixtures, the community home, the channel chat and search, the user settings, the inbox, the friends page, a community\'s settings, create, every admin page, the communities list and the not-found fallback', () => {
@@ -418,32 +224,6 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       COMMUNITY_EDIT_PATH,
       NOT_FOUND_PATH,
     ]);
-    for (const path of [
-      COMMUNITY_SETTINGS_PATH,
-      COMMUNITY_SETTINGS_SECTION_PATH,
-      CREATE_COMMUNITY_PATH,
-      CHANNEL_SEARCH_PATH,
-      COMMUNITIES_PATH,
-      NOT_FOUND_PATH,
-    ]) {
-      expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
-    }
-    for (const path of [INBOX_PATH, MENTIONS_PATH, DM_CONVERSATION_PATH]) {
-      expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
-    }
-    for (const path of [
-      INSTANCE_ADMIN_PATH,
-      INSTANCE_ADMIN_USERS_PATH,
-      INSTANCE_ADMIN_COMMUNITIES_PATH,
-      INSTANCE_ADMIN_INVITES_PATH,
-      INSTANCE_ADMIN_ROLES_PATH,
-      INSTANCE_ADMIN_STORAGE_PATH,
-      INSTANCE_ADMIN_SETTINGS_PATH,
-    ]) {
-      expect(LOUNGE_ROUTES.find((route) => route.path === path)?.widths).toEqual(['phone', 'compact', 'wide']);
-    }
-    expect(LOUNGE_ROUTES.find((route) => route.path === COMMUNITY_HOME_PATH)?.widths).toEqual(['phone', 'compact', 'wide']);
-    expect(LOUNGE_ROUTES.find((route) => route.path === CHANNEL_CHAT_PATH)?.widths).toEqual(['phone', 'compact', 'wide']);
   });
 
   it('the inbox: the inbox left island beside a centre, the list on a phone, no right island', async () => {
@@ -476,13 +256,11 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     expect(list).toMatchObject({ template: 'settings', place: 'none', phonePane: 'nav' });
     expect(section).toMatchObject({ template: 'settings', place: 'none', phonePane: 'content' });
     expect(stage).toMatchObject({ template: 'stage', place: 'community' });
-    expect(chooseShell({ pathname: '/__lounge/settings/notifications', enabled: true, fixtures: true, width: 'phone' })).toMatchObject({
-      kind: 'lounge',
+    expect(chooseShell({ pathname: '/__lounge/settings/notifications', fixtures: true })).toMatchObject({
       params: { section: 'notifications' },
     });
     // The room path is its own pattern, never the chat fixture's.
-    expect(chooseShell({ pathname: '/__lounge/community/c-1/room/vc-1', enabled: true, fixtures: true, width: 'wide' })).toMatchObject({
-      kind: 'lounge',
+    expect(chooseShell({ pathname: '/__lounge/community/c-1/room/vc-1', fixtures: true })).toMatchObject({
       route: { path: LOUNGE_STAGE_FIXTURE_PATH },
     });
   });
@@ -543,29 +321,11 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     }
   });
 
-  it('the not-found fallback never takes a known old-shell route, a fixture, or a path in Electron', () => {
-    for (const width of WIDTHS) {
-      for (const pathname of ['/debug/notifications', '/login', '/debug/design']) {
-        expect(chooseShell({ pathname, enabled: true, width }), `${pathname} at ${width}`).toEqual({ kind: 'classic' });
-      }
-      const admin = chooseShell({ pathname: '/admin/users', enabled: true, width });
-      expect(admin.kind === 'lounge' && admin.route.path, width).toBe(INSTANCE_ADMIN_USERS_PATH);
-      expect(chooseShell({ pathname: '/__lounge/more', enabled: true, fixtures: true, width }), width).toEqual({ kind: 'classic' });
-      expect(chooseShell({ pathname: '/no/such/page', enabled: true, width, electron: true }), width).toEqual({ kind: 'classic' });
-      const choice = chooseShell({ pathname: '/no/such/page', enabled: true, width });
-      expect(choice.kind === 'lounge' && choice.route.path, width).toBe(NOT_FOUND_PATH);
-      const communities = chooseShell({ pathname: COMMUNITIES_PATH, enabled: true, width });
-      expect(communities.kind === 'lounge' && communities.route.path, width).toBe(COMMUNITIES_PATH);
-      expect(chooseShell({ pathname: COMMUNITIES_PATH, enabled: false, width }), width).toEqual({ kind: 'classic' });
-    }
-  });
-
   it('only a fixture sets `links`: a real screen links to the app\'s routes', async () => {
     expect(await routesSettingLinksOutsideFixtures(LOUNGE_ROUTES)).toEqual([]);
     // The rule bites: a real route whose descriptor sets links is reported.
     const realWithLinks: LoungeRoute = {
       path: '/community/:communityId',
-      widths: ['phone'],
       load: async () => ({
         default: {
           template: 'threeIslands',
@@ -593,7 +353,6 @@ describe('the registry (LOUNGE_ROUTES)', () => {
 
   it('the chat fixture: threeIslands, community, the centre on a phone, its own members, fixture links', async () => {
     const route = LOUNGE_ROUTES.find((candidate) => candidate.path === LOUNGE_CHAT_FIXTURE_PATH)!;
-    expect(route.widths).toEqual(['phone', 'compact', 'wide']);
     const { default: screen } = await route.load();
     expect(screen).toMatchObject({ template: 'threeIslands', place: 'community', phonePane: 'centre', rightLabel: 'Members' });
     if (screen.template !== 'threeIslands') return;
@@ -607,3 +366,15 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     }
   });
 });
+
+/** The registered paths outside `/__lounge` whose descriptor sets `links` (only a fixture may). */
+async function routesSettingLinksOutsideFixtures(routes: readonly LoungeRoute[]): Promise<string[]> {
+  const offenders: string[] = [];
+  for (const route of routes) {
+    if (route.path.startsWith(LOUNGE_FIXTURE_PREFIX)) continue;
+    const { default: screen } = await route.load();
+    const parts = screen.template === 'byChannel' ? [screen.chat, screen.stage] : screen.template === 'bare' ? [] : [screen];
+    if (parts.some((part) => part.links !== undefined)) offenders.push(route.path);
+  }
+  return offenders;
+}

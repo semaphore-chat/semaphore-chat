@@ -44,7 +44,6 @@ import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { usePrivacySettings } from '../data/privacySettings';
 import { clearShellSessionState } from '../shell/sessionState';
-import { clearDesignPreview } from '../shell/designPreview';
 import { normalizeUrlForComparison } from '../config/env';
 import { FormPageShell, type FormPageSection } from '../components/Common/PageShell';
 import { useScrollSpy } from '../hooks/useScrollSpy';
@@ -148,8 +147,7 @@ export const PrivacySettings: React.FC = () => {
 };
 
 export const AppearanceSettings: React.FC = () => {
-  const { settings, newDesign, setNewDesign, setAccentColor, setIntensity, toggleMode } = useTheme();
-  const showNewDesign = !isElectron();
+  const { settings, setAccentColor, setIntensity, toggleMode } = useTheme();
 
   const handleIntensityChange = (
     _event: React.MouseEvent<HTMLElement>,
@@ -229,7 +227,7 @@ export const AppearanceSettings: React.FC = () => {
         </Box>
 
         {/* Theme Intensity */}
-        <Box sx={{ mb: showNewDesign ? 3 : 0 }}>
+        <Box>
           <Typography variant="subtitle2" gutterBottom>
             Theme Intensity
           </Typography>
@@ -258,30 +256,6 @@ export const AppearanceSettings: React.FC = () => {
           </Typography>
         </Box>
 
-        {/* The way back to the old design (web only: the desktop app always shows it) */}
-        {showNewDesign && (
-          <Box>
-            <Typography variant="subtitle2" gutterBottom>
-              Design
-            </Typography>
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={newDesign}
-                  onChange={(e) => {
-                    // The switch says what this tab shows: a preview or "Use the old design" must not outrank it.
-                    clearDesignPreview();
-                    setNewDesign(e.target.checked);
-                  }}
-                />
-              }
-              label="New design"
-            />
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-              The old design will be removed in the next release. Synced to your account.
-            </Typography>
-          </Box>
-        )}
       </CardContent>
     </Card>
   );
@@ -485,7 +459,7 @@ const SettingsPage: React.FC = () => {
       ) {
         clearTokens();
         // The new design's state of this server's session goes with it (I5).
-        clearShellSessionState(queryClient);
+        clearShellSessionState();
         try {
           await getElectronAPI()?.deleteRefreshToken?.();
         } catch {

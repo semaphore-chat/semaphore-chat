@@ -1,6 +1,6 @@
 /**
  * Helpers for the Lounge (new design shell) specs: `lounge-pieces.spec.ts`, `voice/lounge-pieces.spec.ts` and
- * `voice/shell-switch.spec.ts`.
+ * `voice/call-survives.spec.ts`.
  *
  * The Lounge's hidden community fixture is `/__lounge/community/:communityId`: every piece of the shell on real
  * data (dock, left island with the user card, members, call slot, banners) around a placeholder centre. It is

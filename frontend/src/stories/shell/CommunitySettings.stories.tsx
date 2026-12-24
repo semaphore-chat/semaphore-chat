@@ -156,8 +156,8 @@ const settingsStory = (section: string | null, { mode = 'dark', handlers = [], a
     () => {
       const choice =
         section === null
-          ? ({ kind: 'lounge', route: listRoute, params: { communityId: LOUNGE_COMMUNITY_ID } } as const)
-          : ({ kind: 'lounge', route: sectionRoute, params: { communityId: LOUNGE_COMMUNITY_ID, section } } as const);
+          ? ({ route: listRoute, params: { communityId: LOUNGE_COMMUNITY_ID } } as const)
+          : ({ route: sectionRoute, params: { communityId: LOUNGE_COMMUNITY_ID, section } } as const);
       const frame = (
         <Frame mode={mode} choice={choice}>
           {clicks && <Clicks steps={clicks()} />}
@@ -189,7 +189,7 @@ const createStory = ({ mode = 'dark', handlers = [], clicks }: StoryOptions = {}
   defineComponent(
     bigCommunityScenario,
     () => (
-      <Frame mode={mode} choice={{ kind: 'lounge', route: createRoute, params: {} }}>
+      <Frame mode={mode} choice={{ route: createRoute, params: {} }}>
         {clicks && <Clicks steps={clicks()} />}
       </Frame>
     ),
@@ -330,7 +330,7 @@ export const CreateCommunityInvalid = createStory({ clicks: () => [click('button
 /** Create a community without the permission to. */
 export const CreateCommunityNotAllowed = defineComponent(
   bigCommunityScenario,
-  () => <Frame mode="dark" choice={{ kind: 'lounge', route: createRoute, params: {} }} />,
+  () => <Frame mode="dark" choice={{ route: createRoute, params: {} }} />,
   { maxWidth: false, extraHandlers: [instanceRoles([]), ...loungeCommunityHandlers] },
 );
 

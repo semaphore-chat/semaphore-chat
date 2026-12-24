@@ -391,7 +391,7 @@ function Frame({ mode, path, children }: { mode: ModeName; path: string; childre
     <KitFrameStage mode={mode}>
       <IncomingCallProvider>
         <div ref={root} style={{ display: 'contents' }}>
-          <LoungeFrame choice={{ kind: 'lounge', route: routeFor(path), params: {} }} rootRef={root} />
+          <LoungeFrame choice={{ route: routeFor(path), params: {} }} rootRef={root} />
         </div>
         {children}
       </IncomingCallProvider>

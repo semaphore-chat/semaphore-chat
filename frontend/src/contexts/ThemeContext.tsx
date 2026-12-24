@@ -21,16 +21,13 @@ import { logger } from '../utils/logger';
 import { ThemeProvider as MuiThemeProvider } from '@mui/material/styles';
 import { generateTheme } from '../theme/themeConfig';
 import { useThemeColorMeta } from '../hooks/useThemeColorMeta';
-import { onForgetNewDesignSetting } from './newDesignCache';
 import {
   type ThemeMode,
   type AccentColor,
   type ThemeIntensity,
   type ThemeSettings,
   STORAGE_KEY,
-  NEW_DESIGN_CACHE_VERSION,
   defaultSettings,
-  storedNewDesign,
   isAccentColor,
   isThemeIntensity,
   isThemeMode,
@@ -50,8 +47,6 @@ export interface ThemeContextValue {
   baseColor: string;
   /** Whether the mode follows the operating system. */
   matchSystem: boolean;
-  /** Whether the new design is on. */
-  newDesign: boolean;
   /** `mode`, unless `matchSystem` is on, in which case the OS preference wins. */
   effectiveMode: ThemeMode;
   setMode: (mode: ThemeMode) => void;
@@ -60,7 +55,6 @@ export interface ThemeContextValue {
   /** Sets the base colour; false (and no change) when `hex` isn't `#rrggbb`. */
   setBaseColor: (hex: string) => boolean;
   setMatchSystem: (matchSystem: boolean) => void;
-  setNewDesign: (newDesign: boolean) => void;
   toggleMode: () => void;
   // Server sync methods
   applyServerSettings: (settings: ThemeSettings) => void;
@@ -68,19 +62,6 @@ export interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
-
-/**
- * True once the account's appearance settings have been applied (`applyServerSettings`); false again after a local
- * forget (sign-out). Its own context, so the one flip never re-renders every `useTheme()` consumer.
- */
-const ServerSettingsAppliedContext = createContext(false);
-
-/**
- * True once this browser holds the signed-in account's "new design" choice: the server's settings were applied here,
- * now or on an earlier load (cached with the settings). False again after a local forget (sign-out). True outside a
- * ThemeProvider, where there is nothing to wait for.
- */
-const NewDesignKnownContext = createContext(true);
 
 /**
  * Stored JSON into current settings. An object written before `baseColor`
@@ -96,7 +77,6 @@ function migrateSettings(stored: Record<string, unknown>): ThemeSettings {
     intensity: isThemeIntensity(stored.intensity) ? stored.intensity : defaultSettings.intensity,
     baseColor: normalizeBaseColor(stored.baseColor) ?? ACCENT_PRIMARY[accentColor],
     matchSystem: typeof stored.matchSystem === 'boolean' ? stored.matchSystem : defaultSettings.matchSystem,
-    newDesign: storedNewDesign(stored),
   };
 }
 
@@ -112,7 +92,6 @@ function sanitizeSettings(candidate: ThemeSettings, fallback: ThemeSettings): Th
     intensity: isThemeIntensity(candidate.intensity) ? candidate.intensity : fallback.intensity,
     baseColor,
     matchSystem: typeof candidate.matchSystem === 'boolean' ? candidate.matchSystem : fallback.matchSystem,
-    newDesign: typeof candidate.newDesign === 'boolean' ? candidate.newDesign : fallback.newDesign,
   };
 }
 
@@ -129,24 +108,9 @@ function loadSettings(): ThemeSettings {
   return defaultSettings;
 }
 
-function loadNewDesignKnown(): boolean {
+function saveSettings(settings: ThemeSettings): void {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
-    if (!parsed || typeof parsed !== 'object') return false;
-    const stored = parsed as Record<string, unknown>;
-    return stored.newDesignKnown === true && stored.newDesignVersion === NEW_DESIGN_CACHE_VERSION;
-  } catch (e) {
-    logger.warn('Failed to load theme settings:', e);
-    return false;
-  }
-}
-
-function saveSettings(settings: ThemeSettings, newDesignKnown: boolean): void {
-  try {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ ...settings, newDesignVersion: NEW_DESIGN_CACHE_VERSION, newDesignKnown }),
-    );
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   } catch (e) {
     logger.warn('Failed to save theme settings:', e);
   }
@@ -196,20 +160,15 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const [settings, setSettings] = useState<ThemeSettings>(loadSettings);
   const onChangeCallbacksRef = useRef<Set<OnSettingsChangeCallback>>(new Set());
   const isApplyingServerSettingsRef = useRef(false);
-  const unsyncedSettingsRef = useRef<ThemeSettings | null>(null);
-  const [serverSettingsApplied, setServerSettingsApplied] = useState(false);
-
-  const [newDesignKnown, setNewDesignKnown] = useState(loadNewDesignKnown);
 
   // Save to localStorage whenever settings change
   useEffect(() => {
-    saveSettings(settings, newDesignKnown);
-  }, [settings, newDesignKnown]);
+    saveSettings(settings);
+  }, [settings]);
 
-  // Notify callbacks when settings change (but not when applying server settings,
-  // nor for the settings forgetNewDesignSetting() made: those are local only)
+  // Notify callbacks when settings change (but not when applying server settings)
   useEffect(() => {
-    if (!isApplyingServerSettingsRef.current && settings !== unsyncedSettingsRef.current) {
+    if (!isApplyingServerSettingsRef.current) {
       onChangeCallbacksRef.current.forEach((callback) => callback(settings));
     }
   }, [settings]);
@@ -239,10 +198,6 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     setSettings((prev) => ({ ...prev, matchSystem }));
   }, []);
 
-  const setNewDesign = useCallback((newDesign: boolean) => {
-    setSettings((prev) => ({ ...prev, newDesign }));
-  }, []);
-
   const toggleMode = useCallback(() => {
     // The sun/moon switch picks a mode explicitly too, so it stops following the OS.
     setSettings((prev) => ({
@@ -255,30 +210,11 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   // Apply settings from server (doesn't trigger onChange callbacks)
   const applyServerSettings = useCallback((serverSettings: ThemeSettings) => {
     isApplyingServerSettingsRef.current = true;
-    setServerSettingsApplied(true);
-    setNewDesignKnown(true);
     setSettings((previous) => sanitizeSettings(serverSettings, previous));
     // Reset flag after state update
     setTimeout(() => {
       isApplyingServerSettingsRef.current = false;
     }, 0);
-  }, []);
-
-  // forgetNewDesignSetting(): local only. The settings object it makes is marked, and the
-  // notify effect above skips exactly that object, so nothing reaches the server.
-  const latestSettingsRef = useRef(settings);
-  latestSettingsRef.current = settings;
-  useEffect(() => {
-    const forget = () => {
-      setServerSettingsApplied(false);
-      setNewDesignKnown(false);
-      const current = latestSettingsRef.current;
-      if (current.newDesign === defaultSettings.newDesign) return;
-      const next = { ...current, newDesign: defaultSettings.newDesign };
-      unsyncedSettingsRef.current = next;
-      setSettings(next);
-    };
-    return onForgetNewDesignSetting(forget);
   }, []);
 
   // Register a callback to be called when settings change
@@ -292,7 +228,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const prefersDark = useSystemPrefersDark(settings.matchSystem);
   const effectiveMode: ThemeMode = settings.matchSystem ? (prefersDark ? 'dark' : 'light') : settings.mode;
 
-  // Generate MUI theme based on current settings. The old shell shows the
+  // Generate MUI theme based on current settings. It shows the
   // named accent nearest the base colour; for each accent's own primary that
   // is the accent itself, so every existing theme is unchanged.
   const theme = useMemo(
@@ -308,14 +244,12 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
       settings,
       baseColor: settings.baseColor,
       matchSystem: settings.matchSystem,
-      newDesign: settings.newDesign,
       effectiveMode,
       setMode,
       setAccentColor,
       setIntensity,
       setBaseColor,
       setMatchSystem,
-      setNewDesign,
       toggleMode,
       applyServerSettings,
       registerOnChange,
@@ -328,7 +262,6 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
       setIntensity,
       setBaseColor,
       setMatchSystem,
-      setNewDesign,
       toggleMode,
       applyServerSettings,
       registerOnChange,
@@ -337,11 +270,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
 
   return (
     <ThemeContext.Provider value={contextValue}>
-      <ServerSettingsAppliedContext.Provider value={serverSettingsApplied}>
-        <NewDesignKnownContext.Provider value={newDesignKnown}>
-          <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
-        </NewDesignKnownContext.Provider>
-      </ServerSettingsAppliedContext.Provider>
+      <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
     </ThemeContext.Provider>
   );
 }
@@ -353,34 +282,4 @@ export function useTheme(): ThemeContextValue {
     throw new Error('useTheme must be used within a ThemeProvider');
   }
   return context;
-}
-
-/**
- * The "new design" setting, or false outside a ThemeProvider. For the shell
- * switch (shell/useShellChoice.ts), which must never be the thing that breaks a
- * tree rendered without the app's theme: without one, the old shell shows.
- */
-// eslint-disable-next-line react-refresh/only-export-components
-export function useNewDesignSetting(): boolean {
-  return useContext(ThemeContext)?.newDesign ?? false;
-}
-
-/** Whether the account's "new design" choice is known in this browser; see `NewDesignKnownContext`. */
-// eslint-disable-next-line react-refresh/only-export-components
-export function useNewDesignKnown(): boolean {
-  return useContext(NewDesignKnownContext);
-}
-
-/**
- * The "new design" setting and whether the account's copy has arrived, or null outside a ThemeProvider: for the
- * classic shell's native app offer, which must never break a tree rendered without the app's theme.
- */
-// eslint-disable-next-line react-refresh/only-export-components
-export function useNewDesignSwitch(): {
-  newDesign: boolean;
-  serverSettingsApplied: boolean;
-} | null {
-  const context = useContext(ThemeContext);
-  const serverSettingsApplied = useContext(ServerSettingsAppliedContext);
-  return context ? { newDesign: context.newDesign, serverSettingsApplied } : null;
 }
