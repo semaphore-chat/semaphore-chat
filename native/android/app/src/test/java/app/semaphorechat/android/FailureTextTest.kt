@@ -7,7 +7,6 @@
 
 package app.semaphorechat.android
 
-import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import uniffi.semaphore.CoreException
@@ -54,13 +53,21 @@ class FailureTextTest {
     }
 
     @Test
+    fun onlyWordsMeantForTheUserAreACallersErrorText() {
+        assertEquals("Missing permission", coreErrorText(server("FORBIDDEN", 403, "Missing permission")))
+        assertEquals("boom", coreErrorText(CoreException.Failed("boom")))
+        assertEquals(null, coreErrorText(server("UNKNOWN", 403, "<html></html>")))
+        assertEquals(null, coreErrorText(RuntimeException("socket closed")))
+    }
+
+    @Test
     fun aFailedReadsViewReadsByItsCode() {
         fun view(code: String, message: String) = ErrorView(code, message, true, null)
         assertEquals("Missing permission", viewErrorText(view("FORBIDDEN", "Missing permission")))
         assertEquals(SERVER_ERROR_FALLBACK, viewErrorText(view("INTERNAL_SERVER_ERROR", "")))
         assertEquals(
-            "Can't reach the server. Check your connection and try again.",
-            viewErrorText(view("CLIENT_UNREACHABLE", "error sending request")),
+            "Couldn't reach the server. Check your connection and try again.",
+            viewErrorText(view("CLIENT_UNREACHABLE", "")),
         )
     }
 }

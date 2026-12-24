@@ -38,8 +38,6 @@ import app.semaphorechat.android.screens.ReactionPeopleGroup
 import app.semaphorechat.android.screens.ReactionPeopleModel
 import app.semaphorechat.android.screens.ReactionPerson
 import app.semaphorechat.android.screens.ThreadHeaderModel
-import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
-import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -197,7 +195,9 @@ fun chatMessage(
             SendState.Pending -> MessageState.Pending
             // The server's reason when it gave one; a generic failure reads "Not sent".
             is SendState.Failed -> MessageState.Failed(
-                viewErrorText(state.error).takeUnless { it == SERVER_ERROR_FALLBACK } ?: ChatKitText.NOT_SENT,
+                viewErrorText(state.error)
+                    .takeUnless { it == SERVER_ERROR_FALLBACK || state.error.code == "UNKNOWN" }
+                    ?: ChatKitText.NOT_SENT,
             )
         },
         mentionsMe = mentionsMe,
@@ -546,7 +546,7 @@ class ConversationStore(
                 command()
                 null
             } catch (error: CoreException) {
-                errorText("", error.message.orEmpty())
+                failureText(error, SERVER_ERROR_FALLBACK)
             }
             // Core counts an opened conversation as the one on screen. With no screen showing it (a
             // thread's channel opened around its parent, a jump the reader has moved on from), its
@@ -671,7 +671,7 @@ class ConversationStore(
                 core.loadOlder(conversation)
                 null
             } catch (error: CoreException) {
-                errorText("", error.message.orEmpty())
+                failureText(error, SERVER_ERROR_FALLBACK)
             }
             onCollector {
                 synchronized(lock) {

@@ -17,7 +17,6 @@ import app.semaphorechat.android.screens.CommunityAddText
 import app.semaphorechat.android.screens.InviteCheck
 import app.semaphorechat.android.screens.JoinOutcome
 import app.semaphorechat.android.screens.Route
-import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.StartState
 import java.io.File

@@ -7,13 +7,17 @@
 
 package app.semaphorechat.android
 
-import app.semaphorechat.android.screens.errorText
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.ErrorView
+import uniffi.semaphore.errorLine
+import uniffi.semaphore.serverErrorText
 import uniffi.semaphore.shownError
+
+/** For a failure with nothing to show and no line of its own (core's `wording::SERVER_ERROR`). */
+internal val SERVER_ERROR_FALLBACK: String by lazy { serverErrorText() }
 
 /** A failed call's line: what core lets the user see of it (`CoreError::shown`), else [fallback]. */
 internal fun failureText(failure: CoreException, fallback: String): String = shownError(failure) ?: fallback
 
-/** A failed read's line: [errorText] on the view's code and words. */
-internal fun viewErrorText(error: ErrorView): String = errorText(error.code, error.message)
+/** A failed read's line, as desktop words it (core's `ErrorView::line`). */
+internal fun viewErrorText(error: ErrorView): String = errorLine(error)

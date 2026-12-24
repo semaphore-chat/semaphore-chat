@@ -49,6 +49,7 @@ import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.shownError
 import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MemberSource
@@ -1216,11 +1217,10 @@ class CoreStore(
 const val LEAVE_COMMUNITY_FAILED = "Couldn't leave the community. Try again."
 
 /**
- * A refusal's words, the server's ("The owner can't leave..."), or null: anything else (offline,
- * a 5xx, a technical failure) reads as the caller's own friendly line.
+ * What core lets the user see of [error] ("The owner can't leave..."), or null: anything else
+ * (offline, a 5xx, not core's) reads as the caller's own friendly line.
  */
-fun coreErrorText(error: Throwable): String? =
-    (error as? CoreException.Refused)?.refusalMessage?.takeIf { it.isNotBlank() }
+fun coreErrorText(error: Throwable): String? = (error as? CoreException)?.let { shownError(it) }
 
 /**
  * Runs [action] for what this flow emits, a burst merged into one run that follows it. The flow is

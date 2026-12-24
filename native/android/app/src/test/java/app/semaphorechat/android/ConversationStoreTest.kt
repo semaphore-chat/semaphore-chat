@@ -236,7 +236,7 @@ class ConversationStoreTest {
         assertEquals(MessageState.Pending, chatMessage(row(1, sendState = SendState.Pending), null, FakeRules).state)
         val failed = chatMessage(row(1, sendState = SendState.Failed(ErrorView("RATE_LIMITED", "Slow down.", true, null))), null, FakeRules)
         assertEquals(MessageState.Failed("Slow down."), failed.state)
-        val opaque = chatMessage(row(1, sendState = SendState.Failed(ErrorView("CLIENT_HTTP", "<html>502</html>", true, null))), null, FakeRules)
+        val opaque = chatMessage(row(1, sendState = SendState.Failed(ErrorView("UNKNOWN", "Failed to send", true, null))), null, FakeRules)
         assertEquals("a reason with nothing to say reads \"Not sent\"", MessageState.Failed(ChatKitText.NOT_SENT), opaque.state)
         val hook = chatMessage(row(1).copy(webhook = WebhookView("w1", "Deploy bot", null)), null, FakeRules)
         assertEquals("Deploy bot", hook.author)

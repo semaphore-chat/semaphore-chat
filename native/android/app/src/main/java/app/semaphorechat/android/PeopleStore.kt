@@ -17,7 +17,6 @@ import app.semaphorechat.android.screens.PickPerson
 import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.SearchStatus
 import app.semaphorechat.android.screens.dmName
-import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -232,7 +231,7 @@ class MessagePersonStore(private val directory: PeopleDirectory, private val sco
             val id = try {
                 directory.createDm(listOf(userId))
             } catch (error: CoreException) {
-                state.value = MessagePhase.Failed(errorText("", error.message.orEmpty()))
+                state.value = MessagePhase.Failed(failureText(error, SERVER_ERROR_FALLBACK))
                 return@launch
             }
             state.value = MessagePhase.Idle
