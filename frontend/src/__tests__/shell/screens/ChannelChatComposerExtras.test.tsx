@@ -1,5 +1,5 @@
 /**
- * The new shell chat's composer extras (PR 10d-C), on a faked conversation: the emoji picker inserts at the caret,
+ * The shell chat's composer extras (PR 10d-C), on a faked conversation: the emoji picker inserts at the caret,
  * More reactions reacts through the same picker, a GIF pick sends at once, a pasted or dropped file goes to the
  * tray, ↑ in the empty field edits the reader's last message, and an edit in place shows Discord's hint.
  * (The setup is ChannelChatWrite.test.tsx's.)

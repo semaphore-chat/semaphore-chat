@@ -714,7 +714,7 @@ export function hangingPageLoads(direction: 'older' | 'newer'): HttpHandler {
 
 // ── Story drivers (DOM + cache) ────────────────────────────────────────
 
-/** Mirrors useResponsive's shouldUseTouchUI (coarse pointer, phone, or tablet < 1200px). */
+/** Touch UI: coarse pointer, phone, or tablet < 1200px. */
 export function isTouchUI(): boolean {
   return window.matchMedia('(hover: none) and (pointer: coarse)').matches || window.innerWidth < 1200;
 }
@@ -756,7 +756,7 @@ export function scrollMessageListToLoad(edge: 'top' | 'bottom'): DriverStep {
   };
 }
 
-/** The message row (`MessageComponent` Container) whose text contains `needle` (the last match with `last`). */
+/** The message row whose text contains `needle` (the last match with `last`). */
 export function findMessageRow(needle: string, { last = false, root = document as ParentNode } = {}): HTMLElement | null {
   const rows = Array.from(root.querySelectorAll<HTMLElement>('[data-row-focus-target="true"]')).filter((r) => (r.textContent ?? '').includes(needle));
   return (last ? rows[rows.length - 1] : rows[0]) ?? null;

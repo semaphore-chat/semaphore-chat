@@ -1,4 +1,4 @@
-/** The new shell's dialog of the move to the native app (its banner and settings open it). Loaded when opened. */
+/** The shell's dialog of the move to the native app (its banner and settings open it). Loaded when opened. */
 import { lazy, Suspense, type JSX } from 'react';
 import { useNativeMoveDialog } from '../../../data/nativeMove';
 

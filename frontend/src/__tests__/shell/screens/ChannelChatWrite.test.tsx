@@ -1,5 +1,5 @@
 /**
- * The new shell chat's write side (PR 10c-2a), on a faked conversation: a message's actions Sheet (who sees what,
+ * The shell chat's write side (PR 10c-2a), on a faked conversation: a message's actions Sheet (who sees what,
  * quick reactions, Delete behind the confirmation, focus back to the row), editing in place, Retry and Delete on a
  * failed send, Escape from the list to the composer, and that typing in the composer re-renders no row.
  */

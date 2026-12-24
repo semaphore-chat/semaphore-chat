@@ -1,5 +1,5 @@
 /**
- * The new shell's banner row (shell/lounge/pieces/ShellBanners.tsx) in AppFrame's `banner` slot:
+ * The banner row (shell/lounge/pieces/ShellBanners.tsx) in AppFrame's `banner` slot:
  * an incoming call, offline, a desktop sign-in, the desktop app's update (downloading, ready,
  * failed), the web app's update, the offer to install it, the offer of the native app, and several at once, which stack most
  * urgent first. The island below stands for the

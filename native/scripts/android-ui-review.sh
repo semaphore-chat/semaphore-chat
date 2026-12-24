@@ -10,7 +10,7 @@
 #   --pr <n>           the pull request to publish the section to (--update-pr writes it)
 #   --update-pr        replace (or append) the marked section in PR <n>'s description
 #
-# A story is a composable in native/android/kit/src/test/.../stories/KitStories.kt (kit-*) or
+# A story is a composable in native/android/kit/src/test/.../stories/*KitStories.kt (kit-*) or
 # native/android/screens/src/test/.../stories/ScreenStories.kt (screen-*). Each renders
 # under Robolectric's native graphics (KitStoryShotsTest, no emulator and no Rust library) in
 # four themes (light and dark, violet and amber), at the phone sizes (phone 360x800 dp,

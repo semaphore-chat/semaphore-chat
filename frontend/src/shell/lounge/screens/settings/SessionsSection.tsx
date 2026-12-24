@@ -1,5 +1,5 @@
 /**
- * Settings > Sessions in the new shell (`useSessions`, shared with the old page): every device signed in, this one
+ * Settings > Sessions (`useSessions`): every device signed in, this one
  * marked, a sign-out per other device, and "Sign out of all other devices" after a question (Discord's "Log out of all
  * known devices"). Results are toasts.
  */

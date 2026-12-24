@@ -1,5 +1,5 @@
 /**
- * Settings > Appearance in the new shell (the Appearance mock-up): mode, "match system", a colour and the intensity.
+ * Settings > Appearance (the Appearance mock-up): mode, "match system", a colour and the intensity.
  * Changes apply as you go, with no unsaved-changes bar (the mock-up, and Discord). Every write goes through the app's
  * ThemeProvider (`useAppearanceSettings`), so `useThemeSync` saves it.
  */

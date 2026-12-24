@@ -1,6 +1,6 @@
 /**
- * Settings > Notifications in the new shell, on the form the old page shares (`useNotificationSettingsForm`). Changes
- * are a draft: the unsaved-changes bar (`useSettingsFooter`) holds Reset and Save, as the old page's sticky bar. The
+ * Settings > Notifications, on `useNotificationSettingsForm`. Changes
+ * are a draft: the unsaved-changes bar (`useSettingsFooter`) holds Reset and Save. The
  * browser permission, background push and the tests act at once: they are this device's, not the saved settings.
  */
 import { useCallback, useEffect, useState, type JSX } from 'react';

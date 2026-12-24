@@ -2,7 +2,7 @@
  * The voice user menu on the Lounge's stage and on the people listed under a voice room: the header (picture and name),
  * "Mute for me", "User volume", "Stream volume" when they share audio, "View
  * profile", and "Server mute"/"Server unmute" and "Remove from call" (which asks first) for a moderator. Yours has only
- * "View profile", as classic's menu does. A moderator gets Kick, Time out (or Remove timeout) and Ban after the server
+ * "View profile". A moderator gets Kick, Time out (or Remove timeout) and Ban after the server
  * mute (`moderationEntries`, the native client's order); server mute and "Remove from call" are only for your own
  * call. Kick removes them from the community; "Remove from call" only from the call.
  *

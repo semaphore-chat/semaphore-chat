@@ -8,7 +8,6 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { type ReactNode } from 'react';
 import { clearShellSessionState } from '../../shell/sessionState';
-import { BottomChromeProvider, createBottomChromeStore } from '../../contexts/BottomChromeContext';
 import { setElectronAPIOverride } from '../../utils/electronBridge';
 import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 import type { ElectronAPI } from '../../types/electron-api';
@@ -64,7 +63,7 @@ function wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={client}>
-      <BottomChromeProvider store={createBottomChromeStore()}>{children}</BottomChromeProvider>
+      {children}
     </QueryClientProvider>
   );
 }

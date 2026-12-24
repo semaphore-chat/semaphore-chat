@@ -14,9 +14,9 @@ import {
 import { VList, type VListHandle } from "virtua";
 import { dayMarkers, shouldGroupWithPrevious } from "../../utils/messageGrouping";
 import type { Message } from "../../types/message.type";
-// constants/layout holds plain numbers, not a classic layout: the headless block's `**/Layout*` pattern matches it
+// constants/layout holds plain numbers, not a layout component: the headless block's `**/Layout*` pattern matches it
 // case-insensitively.
-// eslint-disable-next-line no-restricted-imports -- a number, no classic UI (see above)
+// eslint-disable-next-line no-restricted-imports -- a number, no layout component (see above)
 import { TYPING_INDICATOR_HEIGHT } from "../../constants/layout";
 import { useReaderScroll } from "./useReaderScroll";
 
@@ -145,7 +145,7 @@ export interface MessageListCoreProps {
 
 /**
  * Virtualized message list built on virtua's {@link VList}: the scroll
- * machine both shells share. It owns no look: each row's content comes from
+ * machine of every conversation. It owns no look: each row's content comes from
  * `renderRow(message, ctx)` and the page-load indicators from
  * `renderLoadingOlder/Newer()`.
  *
@@ -252,7 +252,7 @@ export interface MessageListCoreProps {
  * re-renders `MessageContainer` and cascades a re-render of this
  * (non-memoized) list. That's harmless here: `orderedMessages`
  * keeps its memoized reference, virtua's own diffing is cheap, and every row
- * (classic: `MessageComponent`) is wrapped in `React.memo` with an explicit
+ * is wrapped in `React.memo` with an explicit
  * comparator, so the cascade stops there without re-rendering the list body.
  * Same category of re-render this component has always tolerated from its
  * parent; not a new performance concern from the announcer.
@@ -320,7 +320,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     // key/focus delegates) never need `orderedMessages`/`len` in their own
     // dependency arrays — keeps their identities stable across renders,
     // which matters since they're passed straight through to a
-    // React.memo'd child (MessageComponent).
+    // React.memo'd row.
     const orderedMessagesRef = useRef(orderedMessages);
     orderedMessagesRef.current = orderedMessages;
     const onEscapeToInputRef = useRef(onEscapeToInput);
@@ -1145,7 +1145,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         data-testid="virtual-scroll-container"
         // Not in the natural Tab order — only a fallback focus target for
         // the context-menu restore when a row is removed while its menu is
-        // still closing (see MessageComponent's listContainerRef usage).
+        // still closing (see the rows' listContainerRef usage).
         tabIndex={-1}
         style={{
           flex: 1,

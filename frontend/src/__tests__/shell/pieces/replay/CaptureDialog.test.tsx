@@ -1,5 +1,5 @@
 /**
- * The new design's capture dialog (on `useReplayCapture`): what it sends, what it refuses, how a busy server and a
+ * The shell's capture dialog (on `useReplayCapture`): what it sends, what it refuses, how a busy server and a
  * failed capture read, what a DM call leaves out, and that a trim waits for its preview.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';

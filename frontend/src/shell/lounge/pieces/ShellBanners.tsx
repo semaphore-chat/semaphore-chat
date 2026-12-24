@@ -1,10 +1,8 @@
 /**
- * The new shell's banner row (AppFrame `banner`, design §3.7): kit Alerts for what concerns the whole
- * app, most urgent first, as many as fit (`visibleBanners`). The old-look views of the same things (the
- * reconnecting chip, the incoming call strip, the update snackbars, the sign-in snackbar, AppChrome's
- * offline strip, web update toast and install prompt) render nothing while this shell is shown.
+ * The banner row (AppFrame `banner`, design §3.7) of the shell and the sign-in screens: kit Alerts for what concerns the whole
+ * app, most urgent first, as many as fit (`visibleBanners`).
  *
- * Read out once: a banner that mounts again after a shell flip is shown quietly (shell/bannerMemory.ts).
+ * Read out once: a banner that mounts again is shown quietly (shell/bannerMemory.ts).
  * The connection banners are always quiet notes, said politely once when they appear: only a danger state
  * interrupts.
  */

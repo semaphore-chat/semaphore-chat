@@ -75,7 +75,7 @@ export function soundEmojiError(emoji: string): string | null {
 export function soundFileError(file: Pick<File, 'type' | 'size'> | null): string | null {
   if (file === null) return 'Choose an audio file (MP3, WAV, OGG, WebM, or AAC, max 1MB).';
   if (file.size > SOUND_MAX_BYTES) return 'Sound is too large. Maximum size is 1MB.';
-  // A browser that reports no type (some report `audio/x-m4a` for AAC too) is left to the server, as the classic tab did.
+  // A browser that reports no type (some report `audio/x-m4a` for AAC too) is left to the server.
   if (file.type !== '' && !SOUND_TYPES.includes(file.type)) return 'Choose an MP3, WAV, OGG, WebM, or AAC file.';
   return null;
 }
@@ -110,7 +110,7 @@ export interface SoundDraft {
   file: File;
 }
 
-/** Add a sound (uploading its clip first, as the classic tab does) and delete one. */
+/** Add a sound (uploading its clip first) and delete one. */
 export function useSoundboardAdmin(communityId: string): {
   add(draft: SoundDraft): Promise<void>;
   remove(soundId: string): Promise<void>;

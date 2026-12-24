@@ -1,14 +1,14 @@
 /**
- * Managing a community's channels in the new shell (#848 C4, U3a part 2): who may do what, creating, renaming,
+ * Managing a community's channels (#848 C4, U3a part 2): who may do what, creating, renaming,
  * deleting and moving a channel, a private channel's members, the permission presets (the shared
- * `buildPresetOverwrites` / `detectPreset`, the same functions the classic tab and the backend e2e use) and a text
+ * `buildPresetOverwrites` / `detectPreset`, the same functions the backend e2e uses) and a text
  * channel's webhooks.
  *
  * Rights are the server's. Every channel action here is checked by the server on the channel (`UPDATE_CHANNEL`,
  * `DELETE_CHANNEL`, `CREATE_MEMBER`, `DELETE_MEMBER`, `MANAGE_WEBHOOKS`), but none of them is channel-scoped: an
  * overwrite cannot change it, and the only channel-level gate (a private channel's member list) passes for every
- * channel the user can see, which are the only ones listed. So the community's actions decide, as the classic
- * screens read them; the instance OWNER passes every check. Changing a channel's privacy also needs
+ * channel the user can see, which are the only ones listed. So the community's actions decide;
+ * the instance OWNER passes every check. Changing a channel's privacy also needs
  * `MANAGE_CHANNEL_PERMISSIONS` (channels.service.ts `update`), which the Permissions tab's own gate covers.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
@@ -97,7 +97,7 @@ export function channelAdminRights(held: HeldActions): ChannelAdminRights {
 }
 
 /**
- * Pure: whether a channel may be deleted. The default `general` channel stays, as the classic list keeps it: the
+ * Pure: whether a channel may be deleted. The default `general` channel stays: the
  * server adds every new member to it (channels.service.ts `addUserToGeneralChannel`).
  */
 export function canDeleteChannel(channel: Pick<ChannelDto, 'name'>, rights: Pick<ChannelAdminRights, 'remove'>): boolean {

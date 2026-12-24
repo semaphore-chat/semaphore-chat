@@ -1,6 +1,6 @@
 /**
  * useComposerKeys: the composer key rules lifted from MessageInput. These pin
- * what the classic composer does, including that none of its rules run while
+ * what the composer's keys do, including that none of its rules run while
  * an input method (IME) is composing.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -392,7 +392,7 @@ describe('useComposerKeys', () => {
       expect(applyUpdater(options, openDm(0)).selectedIndex).toBe(0);
     });
 
-    // Classic inserts in the list's own handler and again via
+    // The list's own handler inserts, and again via
     // handleMentionSelect (which, for a DM, inserts the same suggestion).
     it.each(['Enter', 'Tab'])('%s inserts the selected suggestion, then also calls handleMentionSelect; no send', (key) => {
       const { options, press } = setup({ isChannel: false, dmMentionState: openDm(1) });

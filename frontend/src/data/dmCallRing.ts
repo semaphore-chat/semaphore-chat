@@ -4,7 +4,7 @@
  * read "Calling…" on their absent tiles. A member who declines (`DM_VOICE_CALL_DECLINED`) reads "Not in the call"
  * at once; the call ending (`DM_VOICE_CALL_ENDED`) or the 30 s running out ends the ring for everyone.
  *
- * A module store, fed by `useDmCallRingFeed` (mounted once for the signed-in app, in both shells, so a call
+ * A module store, fed by `useDmCallRingFeed` (mounted once for the signed-in app, so a call
  * started while you were elsewhere still rings on its stage), and read with `useDmCallRing`. A reload forgets the
  * ring: absent members then read "Not in the call".
  *

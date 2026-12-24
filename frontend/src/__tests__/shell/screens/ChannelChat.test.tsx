@@ -1,5 +1,5 @@
 /**
- * The new shell's chat screen (PR 10c-1), on a faked conversation: what it shows for each state, its header, Back,
+ * The shell's chat screen (PR 10c-1), on a faked conversation: what it shows for each state, its header, Back,
  * Jump to latest, the typing line and the rows. The conversation's behaviour is the shared layer's own (its hooks
  * have their own tests); here only the screen's wiring is checked.
  */

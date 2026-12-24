@@ -1,6 +1,6 @@
 /**
- * The Lounge's not-found screen (the old router's `*`, #848 C4): a plain message and the way back, in the kit's one
- * column. It shows only for a path neither shell serves (`chooseShell`); a known old page keeps its own shell. Signed
+ * The not-found screen (#848 C4): a plain message and the way back, in the kit's one
+ * column. It shows only for a path the app does not serve (`chooseShell`). Signed
  * out, `AuthGate`'s screens still answer first.
  */
 import type { JSX } from 'react';

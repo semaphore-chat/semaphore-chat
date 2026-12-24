@@ -107,6 +107,9 @@ const val KEPT_SEARCHES = 8
 sealed interface CoreNotice {
     data class CommunityRemoved(val communityId: String, val message: String) : CoreNotice
     data class ChannelRemoved(val communityId: String, val channelId: String) : CoreNotice
+
+    /** A desktop app signed in to this account, from [ipAddress] if the server knows it. */
+    data class DesktopSignedIn(val ipAddress: String?, val atMs: Long) : CoreNotice
 }
 
 /**
@@ -864,6 +867,9 @@ class CoreStore(
                 is CoreEvent.ChannelRemoved -> noticeFlow.tryEmit(
                     CoreNotice.ChannelRemoved(event.communityId, event.channelId),
                 )
+                is CoreEvent.DesktopSignedIn -> noticeFlow.tryEmit(
+                    CoreNotice.DesktopSignedIn(event.ipAddress, event.atMs),
+                )
                 // In order, on this one coroutine: a reset and the inserts after it stay in order.
                 is CoreEvent.MessagesChanged ->
                     synchronized(conversations) { conversations.entries.firstOrNull { it.key == event.conversation }?.value }
@@ -922,17 +928,17 @@ class CoreStore(
         // moderation only when it says those views changed.
         val requested = burst.any { it is Input.Refresh || it is Input.Retry }
         val views = events.mapNotNull { (it as? CoreEvent.ViewChanged)?.view }.toSet()
+        val changed = ChangedViews(views)
         // Core holds one attempt: the read is always its newest state.
-        if (requested || ViewKey.BrowserSignIn in views) browserSignInState.value = core.browserSignIn()
+        if (requested || changed.browserSignIn) browserSignInState.value = core.browserSignIn()
         // The edges, the typing line and the connection line, which change without a list change.
         synchronized(conversations) { conversations.values.toList() }.forEach { it.refresh(connection, views, requested) }
         // Who may post (channel permissions, a timeout), and the mention candidates that changed.
         val composers = synchronized(composers) { composers.values.toList() }
         // A DM's blocked partner (#1259) is read again when the block list or the DM list changed.
-        val blocks = requested || ViewKey.Friends in views || ViewKey.DirectMessages in views
+        val blocks = requested || changed.friends || changed.directMessages
         composers.forEach { it.refresh(blocks) }
-        val mentionables = events.mapNotNull { ((it as? CoreEvent.ViewChanged)?.view as? ViewKey.Mentionables)?.communityId }.toSet()
-        composers.filter { it.community in mentionables }.forEach { it.mentionablesChanged() }
+        composers.filter { it.community in changed.mentionables }.forEach { it.mentionablesChanged() }
         appearanceState.value = core.appearance().appearance
         onRefreshed()
         // After the Privacy gate: core's GIF view follows the switch it just set.
@@ -965,52 +971,39 @@ class CoreStore(
         inbox.refresh(
             signedIn = session is SessionState.SignedIn,
             meId = (session as? SessionState.SignedIn)?.me?.id,
-            counts = requested || ViewKey.Rail in views || ViewKey.Session in views,
-            dms = requested || ViewKey.DirectMessages in views,
-            notifications = requested || ViewKey.Notifications in views,
+            counts = requested || changed.rail || changed.session,
+            dms = requested || changed.directMessages,
+            notifications = requested || changed.notifications,
         )
         friends.refresh(
             signedIn = session is SessionState.SignedIn,
-            changed = requested || ViewKey.Friends in views || ViewKey.Session in views,
+            changed = requested || changed.friends || changed.session,
         )
         // Only some communities' channels changed: re-read those; anything else, all of them.
-        val only = events.map { event ->
-            ((event as? CoreEvent.ViewChanged)?.view as? ViewKey.Channels)?.communityId
-        }
-        val everything = requested || only.any { it == null }
-        val ids = if (everything) channelStates.keys.toSet() else only.filterNotNull().toSet()
+        val everything = requested || events.any { (it as? CoreEvent.ViewChanged)?.view !is ViewKey.Channels }
+        val ids = if (everything) channelStates.keys.toSet() else changed.channels
         ids.forEach { id -> channelStates[id]?.let { it.value = readChannels(id) } }
-        only.filterNotNull().toSet().forEach { id -> if (channelStates.containsKey(id)) loadChannelLevels(id) }
+        changed.channels.forEach { id -> if (channelStates.containsKey(id)) loadChannelLevels(id) }
         // The names' colours: only when the role styles changed, as `author_colours` copies them all.
-        val stylesTouched = views.mapNotNull { (it as? ViewKey.RoleStyles)?.communityId }.toSet()
         authorColourStates.forEach { (id, state) ->
-            if (requested || id in stylesTouched || ViewKey.Session in views) state.value = readAuthorColours(id)
+            if (requested || id in changed.roleStyles || changed.session) state.value = readAuthorColours(id)
         }
         // The members: those whose list or channels (the voice rooms) changed, and any still
         // loading (the online map's arrival or failure need not name a community).
-        val membersTouched = views.mapNotNull {
-            when (it) {
-                is ViewKey.Members -> it.communityId
-                is ViewKey.Channels -> it.communityId
-                is ViewKey.RoleStyles -> it.communityId
-                else -> null
-            }
-        }.toSet()
+        val membersTouched = changed.members + changed.channels + changed.roleStyles
         memberStates.forEach { (id, state) ->
             if (requested || id in membersTouched || state.value.members !is Load.Ready) state.value = readMembers(id)
         }
         // The sheet over a channel: its own list (presence and user changes say so too), or the
         // community's, or the channel list that says which; and any still loading or failed.
-        val privateTouched = views.mapNotNull { (it as? ViewKey.PrivateMembers)?.channelId }.toSet()
         channelMemberStates.forEach { (id, watch) ->
-            if (requested || id in privateTouched || watch.communityId in membersTouched || watch.state.value.members !is Load.Ready) {
+            if (requested || id in changed.privateMembers || watch.communityId in membersTouched || watch.state.value.members !is Load.Ready) {
                 watch.state.value = readChannelMembers(watch.communityId, id)
             }
         }
         // The profiles whose view changed, and any not yet ready (a load that ended says so too).
-        val profilesTouched = views.mapNotNull { (it as? ViewKey.Profile)?.userId }.toSet()
         profileStates.forEach { (id, state) ->
-            if (requested || id in profilesTouched || state.value !is ProfileState.Ready) state.value = readProfile(id)
+            if (requested || id in changed.profiles || state.value !is ProfileState.Ready) state.value = readProfile(id)
         }
     }
 

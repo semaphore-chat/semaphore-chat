@@ -42,7 +42,7 @@ import type { OverlayHost } from './overlay';
  * never pass for open layers.
  */
 
-/** The history state key of the marker. Not classic's `__overlayStack` (hooks/useOverlayHistory.ts). */
+/** The history state key of the marker. Not `__overlayStack` (hooks/useOverlayHistory.ts). */
 export const SYSTEM_BACK_KEY = '__kitLayers';
 
 /** A traversal of the bridge's own that has not produced its popstate by then is taken as lost. */

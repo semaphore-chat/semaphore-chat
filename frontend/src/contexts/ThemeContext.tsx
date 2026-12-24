@@ -43,7 +43,7 @@ type OnSettingsChangeCallback = (settings: ThemeSettings) => void;
 
 export interface ThemeContextValue {
   settings: ThemeSettings;
-  /** The base colour the new design derives its palette from. */
+  /** The base colour the kit derives its palette from. */
   baseColor: string;
   /** Whether the mode follows the operating system. */
   matchSystem: boolean;

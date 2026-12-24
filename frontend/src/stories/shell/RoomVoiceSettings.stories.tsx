@@ -81,7 +81,7 @@ export const NoLabels = () => <Panel labelled={false} {...HIDDEN_LABELS} />;
 export const ListenOnly = () => <Panel canSpeak={false} />;
 /** The call may not use video: no Camera picker. */
 export const NoCamera = () => <Panel camera={false} />;
-/** A chosen microphone that is unplugged: the field keeps it, disabled, as classic settings do. */
+/** A chosen microphone that is unplugged: the field keeps it, disabled. */
 export const DisconnectedDevice = () => (
   <Panel selected={{ input: 'mic-gone', output: 'speaker-gone', camera: null }} />
 );

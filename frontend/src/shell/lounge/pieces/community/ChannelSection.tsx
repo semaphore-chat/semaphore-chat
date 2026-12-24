@@ -2,7 +2,7 @@
  * The community's text channels in the left island (design §3.3): one keyboard list (`useListFocus`:
  * a single Tab stop, Up/Down/Home/End, typeahead), each a link to the channel's existing route. Unread
  * channels are bold, mentions are a count, the channel you are in is the selected pill, an announcement
- * channel wears the megaphone and a private one the lock (as the classic rows mark them). Each row's
+ * channel wears the megaphone and a private one the lock. Each row's
  * accessible name carries what it shows: "clips, unread, 2 mentions". The rows are only what the server's
  * filtered list returned (a private channel you cannot see never arrives).
  *
@@ -42,7 +42,7 @@ export interface ChannelSectionProps {
   /** The community has voice rooms: an empty list says "No text channels yet". */
   hasRooms?: boolean;
   /**
-   * The row just chosen whose screen is still on its way (the old shell's chat chunk): `aria-busy` and a spinner,
+   * The row just chosen whose screen is still on its way (the chat's chunk): `aria-busy` and a spinner,
    * so a slow phone shows the tap was taken.
    */
   busyId?: string | null;
@@ -78,7 +78,7 @@ interface ChannelRowProps {
 }
 
 function ChannelRowView({ channel, selected, href, focus, marker, busy = false, onEdit, onOpenActions }: ChannelRowProps): JSX.Element {
-  // The classic rule: the channel you are in shows neither unread nor mentions.
+  // The channel you are in shows neither unread nor mentions.
   const mentions = selected ? 0 : channel.mentions;
   const icon = channel.announcement ? 'Megaphone' : channel.isPrivate ? 'Lock' : 'Hash';
   const muted = channel.muted === true;

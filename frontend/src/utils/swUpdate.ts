@@ -3,7 +3,7 @@
  *
  * `startServiceWorker` runs from main.tsx, outside the React tree, so a small
  * module-level store bridges the "an update is waiting" signal into React
- * (UpdateToast, the new shell's banner). A browser only looks for a new worker
+ * (the banner row). A browser only looks for a new worker
  * on a navigation, and a hash change is not one, so this also asks: hourly,
  * when the tab becomes visible and after a socket reconnect, at most once in
  * 10 minutes.
@@ -20,14 +20,14 @@
  *   - a `deferred` flag the voice layer raises while the user is in a call, and
  *     an `uploading` flag raised while files are on their way up.
  *
- * UpdateToast subscribes via useSyncExternalStore and shows only when an update
+ * The banner row subscribes via useSyncExternalStore and shows only when an update
  * is available AND the tab is not busy.
  */
 
 type UpdateSWFn = (reloadPage?: boolean) => Promise<void>;
 type Listener = () => void;
 
-/** What both shells say when Reload is held back. */
+/** What the banner says when Reload is held back. */
 export const UPDATE_HELD_TEXT = 'Another tab is in a call or uploading files. Reload after it finishes.';
 type RegisterSW = typeof import('virtual:pwa-register').registerSW;
 

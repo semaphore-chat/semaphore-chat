@@ -148,7 +148,7 @@ export interface UseMessageActionsReturn {
   handleConfirmDelete: () => Promise<void>;
   /**
    * Deletes the message now, with no staging or animation delay, and rejects when the server refuses: for a
-   * confirmation dialog that shows the failure (the new shell's `useConfirmDestructive`). The cache is updated as
+   * confirmation dialog that shows the failure (`useConfirmDestructive`). The cache is updated as
    * `handleConfirmDelete` does.
    */
   deleteMessage: () => Promise<void>;
@@ -280,7 +280,7 @@ export function useMessageActions(
         const lists = await loadEditMentionLists(queryClient, message.channelId);
         if (!wanted()) return;
         const parsedSpans = editSpans(message, editText, editChannelName, lists);
-        // Over the limit the server refuses it: say so without asking (the new shell's Save is off then anyway).
+        // Over the limit the server refuses it: say so without asking.
         const length = draftLength(parsedSpans, limit);
         if (length.over) {
           setEditError(tooLongText(length.remaining));
@@ -423,7 +423,7 @@ export function useMessageActions(
     }
   }, [message.id, unpinMessage]);
 
-  // Typing after a refused save: the old reason no longer applies (the old shell shows it under the field).
+  // Typing after a refused save: the old reason no longer applies.
   const changeEditText = useCallback((text: string) => {
     setEditText(text);
     setEditError(null);

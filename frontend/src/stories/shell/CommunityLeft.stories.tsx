@@ -385,7 +385,7 @@ export const MembersButtonLongName = () => (
 /** At wide with the members island closed: the button is back, to open it again. */
 export const MembersButtonIslandClosed = () => <MembersHeader membersOpen={false} />;
 
-/** A tapped channel row while the old shell's chat loads: lfg is busy (a spinner at its end, `aria-busy`). */
+/** A tapped channel row while the chat loads: lfg is busy (a spinner at its end, `aria-busy`). */
 export const BusyChannelRow = () => <MembersHeader channels={{ busyId: 'ch-lfg' }} />;
 
 /** Focuses an element once it shows (polls briefly): a hover-or-focus control made visible for the screenshot. */

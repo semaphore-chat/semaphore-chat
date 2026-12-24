@@ -134,7 +134,6 @@ describe('chooseShell', () => {
     ['/admin/users', INSTANCE_ADMIN_USERS_PATH],
     ['/settings/voice', USER_SETTINGS_SECTION_PATH],
     ['/no/such/page', NOT_FOUND_PATH],
-    // Removed with the old design's switch.
     ['/debug/design', NOT_FOUND_PATH],
   ])('%s shows the screen of %s', (pathname, path) => {
     expect(routeOf(pathname)).toBe(path);
@@ -285,7 +284,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
   });
 
   it("every registered real path is an old screen in routes.tsx (or is new-only), and the fixtures are the old shell's not-found page", () => {
-    // Added in the Lounge; the classic shell has no page at these paths (it shows its own not-found page).
+    // Added in the Lounge; no other router has a page at these paths.
     const newOnly = new Set([COMMUNITIES_PATH, NOT_FOUND_PATH]);
     for (const route of LOUNGE_ROUTES) {
       if (route.path.startsWith(LOUNGE_FIXTURE_PREFIX)) {

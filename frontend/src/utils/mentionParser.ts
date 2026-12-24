@@ -688,7 +688,7 @@ export function insertMention(
 
 /**
  * Resolve mention text for display purposes
- * Used in MessageComponent to show resolved mentions
+  * Used to show resolved mentions
  */
 export function resolveMentionText(
   span: MessageSpan,

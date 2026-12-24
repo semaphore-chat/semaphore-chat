@@ -1,7 +1,7 @@
 /**
- * Instance administration in the new shell (#848 C4): who may open which page, and the dashboard's data.
+ * Instance administration (#848 C4): who may open which page, and the dashboard's data.
  *
- * The gates are the classic pages' and the server's own RBAC checks (users, communities, invites, roles, storage and
+ * The gates are the server's own RBAC checks (users, communities, invites, roles, storage and
  * settings controllers). The instance OWNER passes every check; otherwise the actions come from the user's
  * instance roles, read once for every page.
  *

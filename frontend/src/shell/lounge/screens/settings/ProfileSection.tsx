@@ -1,5 +1,5 @@
 /**
- * Settings > Profile in the new shell (#848 C4, U2), in place of the old Edit Profile page: a live preview (the
+ * Settings > Profile (#848 C4, U2): a live preview (the
  * profile Sheet's `ProfileView` with the draft applied, as Discord shows one), then the avatar and banner fields (kit `PictureField`),
  * display name, status and "About me". Changes are a draft (`useProfileEditor`): the unsaved-changes bar
  * (`useSettingsFooter`) holds Reset and Save, as the other sections'. The preview shows exactly what

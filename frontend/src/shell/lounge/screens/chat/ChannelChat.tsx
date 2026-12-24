@@ -1,5 +1,5 @@
 /**
- * The new shell's text channel chat: the header, the shared message list with kit rows, the day and unread
+ * The text channel chat: the header, the shared message list with kit rows, the day and unread
  * separators, read marking, Jump to latest with "N new", the typing line and `?highlight=` deep links, all on the
  * shared chat layer (`data/chat/useConversation`) (PR 10c-1); and the write side (PR 10c-2a): the composer
  * (`ChatComposer`), a message's actions (`MessageActionsSheet`), editing in place, and Retry or Delete on a failed
@@ -8,7 +8,7 @@
  * At compact and wide (PR 10e) the community's list is beside the chat, so there is no Back; a thread, the search
  * (`SearchPanel`) and (at wide) the pinned messages are the frame's right panel (`ScreenChrome.setPanel`), portalled
  * into its slot, in place of the members, one at a time (B9); at wide the composer takes focus on entry (B4); the channel is remembered as the community's last at every
- * width (both shells open it next). Not touch-first, a right-click or the keyboard opens a message's actions as a
+ * width (it is what opens next time). Not touch-first, a right-click or the keyboard opens a message's actions as a
  * Menu (at the cursor, or beside the row), the same actions as the Sheet; rows have the hover toolbar.
  *
  * Typing in the composer and opening a message's actions re-render no row: the composer keeps its own state, and
@@ -130,7 +130,7 @@ function StateMessage({ title, line, action }: { title: string; line?: string; a
  * Back (B6): to the community's home. When the screen before this one was that home, it is a step back in the
  * history (its scroll and the channel row's focus come back); a cold deep link replaces this entry instead.
  * (The app's hash history keeps no index in history.state, so the frame's own record of the Lounge path shown
- * before this one decides; it is cleared whenever the old shell shows in between.) `goHome` always replaces.
+ * before this one decides; it is cleared whenever a page without the shell shows in between.) `goHome` always replaces.
  */
 function useChatBack(communityId: string): { onBack: (() => void) | undefined; goHome: () => void } {
   const navigate = useNavigate();
@@ -538,7 +538,7 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
     },
     [searchMemory],
   );
-  // Both shells open this channel next time the community is opened with none chosen. Only once its messages have loaded:
+  // This channel opens next time the community is opened with none chosen. Only once its messages have loaded:
   // a channel that is listed but cannot be read (403) or is gone must not be remembered, or the home at compact and wide
   // (CommunityRedirect) would send "Go to the community" straight back to it.
   const readable = !conversation.isLoading && !conversation.error;

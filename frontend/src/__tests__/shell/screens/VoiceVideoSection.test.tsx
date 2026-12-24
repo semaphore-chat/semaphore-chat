@@ -2,7 +2,7 @@
  * Settings > Voice & video (`VoiceVideoSection`): nothing opens a device on mount; the microphone test asks for audio
  * only while it runs and stops on toggle-off and unmount; in a call the meter reads the published microphone and
  * captures nothing; the camera preview asks for video only while its switch is on; every preference is saved
- * through the old page's voice store; and the push-to-talk recorder takes a key, Escape cancelling.
+ * through the voice settings store; and the push-to-talk recorder takes a key, Escape cancelling.
  */
 import type { JSX, ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -185,7 +185,7 @@ describe('Voice & video settings', () => {
     await user.click(screen.getByRole('radio', { name: /Push to talk/ }));
     expect(saved()).toMatchObject({ inputMode: 'push_to_talk', voiceActivityThreshold: 40, noiseSuppression: false });
 
-    // The old page's hook, on its own, reads the same entry.
+    // The voice settings hook, on its own, reads the same entry.
     unmount();
     renderWithKit(<ClassicProbe />);
     expect(screen.getByTestId('classic')).toHaveTextContent('push_to_talk|40|false|high');

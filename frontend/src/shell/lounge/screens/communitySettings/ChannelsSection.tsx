@@ -1,7 +1,7 @@
 /**
  * Community settings > Channels (#848 C4 U3a part 2): the text channels and the voice rooms, each in position order,
  * with a type icon and a lock when private. "Create channel" sits at the top. Move up and Move down (buttons, not drag:
- * the classic list's, and the keyboard's) and Edit need `UPDATE_CHANNEL`; Delete needs `DELETE_CHANNEL` and asks
+ * with the keyboard too) and Edit need `UPDATE_CHANNEL`; Delete needs `DELETE_CHANNEL` and asks
  * first. On a phone a row's actions are one "More" menu. Everything acts at once: there is no unsaved bar.
  */
 import { useRef, useState, type JSX } from 'react';

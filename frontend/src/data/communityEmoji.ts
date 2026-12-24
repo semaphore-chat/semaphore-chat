@@ -66,7 +66,7 @@ export function useCommunityEmojis(
   return { emojis: query.data ?? NO_EMOJI, query };
 }
 
-/** Add an emoji (uploading its image first, as the classic tab does) and delete one. */
+/** Add an emoji (uploading its image first) and delete one. */
 export function useEmojiAdmin(communityId: string): {
   create(name: string, file: File): Promise<void>;
   remove(emojiId: string): Promise<void>;

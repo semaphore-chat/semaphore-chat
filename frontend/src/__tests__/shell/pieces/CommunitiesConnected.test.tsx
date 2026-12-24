@@ -2,8 +2,8 @@
  * The connected dock and "All communities" sheet: the server's list for this user (null entries
  * skipped, server order), badges from the one unread query, live updates by firing the real socket
  * handlers on the query client, a first-load error (Inbox and All, a toast with Try again), the
- * create permission through the classic check (`/api/roles/my/instance`), the call's community, the
- * instance heading, and the remembered row for Back from the old shell.
+ * create permission through `/api/roles/my/instance`, the call's community, the
+ * instance heading, and the remembered row for Back from outside the shell.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { useState, type ReactNode } from 'react';

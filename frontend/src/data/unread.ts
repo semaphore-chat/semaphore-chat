@@ -1,8 +1,8 @@
 /**
- * Unread counts as both shells read them: per channel, per community and the
+ * Unread counts: per channel, per community and the
  * inbox. One query (`readReceiptsControllerGetUnreadCounts`, the key
- * `useReadReceipts` reads and the socket handlers keep live), so the classic
- * sidebar and the new shell can never disagree.
+ * `useReadReceipts` reads and the socket handlers keep live), so every
+ * place that shows a count agrees.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
@@ -45,7 +45,7 @@ export interface UnreadSummary {
 const NO_COMMUNITY_UNREAD: CommunityUnread = { mentions: 0, hasUnread: false };
 
 /**
- * Badges count text channels only, as the classic channel rows show them (`ChannelRow`: a voice row has no badge or
+ * Badges count text channels only, as the channel rows show them (a voice row has no badge or
  * unread mark). An entry without a type (one the socket handlers inserted, refetched at once) counts.
  */
 function countsAsTextChannel(entry: UnreadCountDto): boolean {

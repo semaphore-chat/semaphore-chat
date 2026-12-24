@@ -2,17 +2,17 @@
  * One person's audio volume for the Lounge's voice stage: the mic ("User
  * volume") or a share's audio ("Stream volume"), 0-200%.
  *
- * The storage and the live application are the classic app's
- * (`volumeStorage`), so the two shells always agree on the current value:
+ * The storage and the live application are
+ * `volumeStorage`'s, so every control agrees on the current value:
  * the same localStorage keys and 0-2.0 floats, and the same app-wide
  * `audioBoostManager` path for volumes above 100%. `useRemoteVolumeEffect`
  * re-applies a stored volume when a track is (re)subscribed, so writing the
  * stored value plus applying it live covers a track that arrives later.
  *
- * "Mute for me" is volume 0 that remembers what to restore, as classic's
- * menu and share control do; the value to restore is kept alongside (a mute
- * and a reload still restore it), while the current value stays under the
- * classic key.
+ * "Mute for me" is volume 0 that remembers what to restore;
+ * the value to restore is kept alongside (a mute
+ * and a reload still restore it), while the current value stays under its own
+ * key.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js),
  * no livekit-client values (types only).
@@ -52,8 +52,8 @@ export function useParticipantVolume(
   const wanted = source === 'share' ? TRACK_SOURCE.ScreenShareAudio : TRACK_SOURCE.Microphone;
 
   // The stored current value and the value an unmute restores both come from
-  // storage, shared by every control (the menu, the share's button, classic's
-  // menus): a change anywhere re-reads them here. A changed identity or source
+  // storage, shared by every control (the menu, the share's button):
+  // a change anywhere re-reads them here. A changed identity or source
   // is a changed snapshot function, so the next render reads that person's.
   const percent = useSyncExternalStore(
     subscribeVolumeStorage,

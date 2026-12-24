@@ -1,6 +1,6 @@
 /**
- * Create a community (`/community/create`, #848 C4, U3a): one short form on the single-column template, as the
- * classic page (a name and a description; the picture and banner are set afterwards in its Overview). On success it
+ * Create a community (`/community/create`, #848 C4, U3a): one short form on the single-column template
+ * (a name and a description; the picture and banner are set afterwards in its Overview). On success it
  * opens the new community; Cancel goes back. The dock's "All communities" sheet links here; without the instance's
  * `CREATE_COMMUNITY` the screen says so instead of a form the server would refuse.
  */

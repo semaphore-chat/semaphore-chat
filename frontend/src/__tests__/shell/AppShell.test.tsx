@@ -13,7 +13,6 @@ import { act, screen, fireEvent } from '@testing-library/react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { Room } from 'livekit-client';
 import { renderWithProviders } from '../test-utils';
-import { BottomChromeProvider } from '../../contexts/BottomChromeContext';
 import { VoiceProvider } from '../../contexts/VoiceProvider';
 import { RoomContext } from '../../contexts/RoomContextDef';
 import { VoiceActionType, VoiceSessionType, useVoiceDispatch, type VoiceAction } from '../../contexts/VoiceContext';
@@ -37,7 +36,7 @@ vi.mock('../../hooks/useSocket', () => ({
 }));
 
 const counts = vi.hoisted(() => ({ recoveryMounts: 0, effectsMounts: 0, effectsUnmounts: 0 }));
-/** The new shell's chunk: `loaded` counts requests for it; `mode` says what the stub screen does. */
+/** The shell's chunk: `loaded` counts requests for it; `mode` says what the stub screen does. */
 const lounge = vi.hoisted(() => ({
   loaded: 0,
   /** How many of the next loads fail like a chunk that is gone (a deploy) or offline. */
@@ -48,7 +47,7 @@ const lounge = vi.hoisted(() => ({
   never: new Promise<never>(() => {}),
 }));
 
-// The new shell's chunk is reached only through loadLoungeRoot (shell/loungeRootChunk.ts),
+// The shell's chunk is reached only through loadLoungeRoot (shell/loungeRootChunk.ts),
 // so counting its calls proves the chunk is never even requested. The stub
 // suspends by throwing a promise that never settles.
 vi.mock('../../shell/loungeRootChunk', () => {
@@ -118,7 +117,6 @@ import AppShell from '../../shell/AppShell';
 import { renewLoungeRoot } from '../../shell/loungeRootLazy';
 import { CHANNEL_CHAT_PATH, COMMUNITY_HOME_PATH, DM_CONVERSATION_PATH, LOUNGE_ROUTES, USER_SETTINGS_PATH, NOT_FOUND_PATH } from '../../shell/loungeRoutes';
 import { forgetVoiceChannels, noteVoiceChannels } from '../../shell/voiceChannelMemory';
-import { readShownShellKind } from '../../shell/shownShellKind';
 
 // --- A viewport whose width can change, with real media-query listeners ------
 
@@ -306,14 +304,12 @@ function renderShell({
     <ErrorBoundary fallback={<div data-testid="app-crashed" />}>
       <Suspense fallback={<AppSuspended />}>
         <ThemeProvider>
-          <BottomChromeProvider>
-            <VoiceProvider initialState={inCall ? IN_A_CALL : undefined}>
-              <RoomContext.Provider value={roomContext}>
-                <Handles />
-                {shell}
-              </RoomContext.Provider>
-            </VoiceProvider>
-          </BottomChromeProvider>
+          <VoiceProvider initialState={inCall ? IN_A_CALL : undefined}>
+            <RoomContext.Provider value={roomContext}>
+              <Handles />
+              {shell}
+            </RoomContext.Provider>
+          </VoiceProvider>
         </ThemeProvider>
       </Suspense>
     </ErrorBoundary>,
@@ -595,7 +591,6 @@ describe('a shell that cannot be shown', () => {
     const view = renderShell({ route: '/community/c-1' });
     await flush();
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
-    expect(readShownShellKind()).toBe('classic');
     callProbe(view)('loading');
   });
 });

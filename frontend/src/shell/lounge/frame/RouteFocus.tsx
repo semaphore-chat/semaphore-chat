@@ -1,6 +1,6 @@
 /**
- * Focus and a screen-reader announcement on navigation between Lounge screens and on entry from the
- * old shell (design §4, M9).
+ * Focus and a screen-reader announcement on navigation between the shell's screens and on entry from a
+ * page without it (design §4, M9).
  *
  * On a new path:
  * 1. On entry (this frame just mounted), or on Back (a history pop) inside the frame, the row remembered for the
@@ -55,8 +55,8 @@ export interface RouteFocusProps {
 
 export function RouteFocus({ rootRef, pathname, title }: RouteFocusProps): null {
   const announce = useAnnounce();
-  // Back (a history pop) to a route inside the new shell is "coming back" too: its remembered row takes focus,
-  // as on entry from the old shell (the chat's Back to the community home, design B6).
+  // Back (a history pop) to a route inside the shell is "coming back" too: its remembered row takes focus,
+  // as on entry from outside it (the chat's Back to the community home, design B6).
   const navigation = useNavigationType();
   const entered = useRef(false);
   const announcePending = useRef(false);

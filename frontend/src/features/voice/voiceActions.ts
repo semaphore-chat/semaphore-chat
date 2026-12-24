@@ -852,7 +852,7 @@ export async function joinVoiceChannel(
     });
 
     // Suppress the "Update available" reload prompt while in a call — a
-    // mid-call SW reload would drop the connection (see swUpdate / UpdateToast).
+    // mid-call SW reload would drop the connection (see swUpdate).
     setUpdateDeferred(true);
 
     // Connected: free the join slot now, so a slow presence request below

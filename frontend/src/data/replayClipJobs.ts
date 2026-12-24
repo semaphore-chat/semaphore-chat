@@ -1,7 +1,7 @@
 /**
  * The clips being made (`capture-async`): their job ids, and what to say when the ready or failed event comes. One
- * list for the page, so the event is still heard after the dialog that asked has gone. The classic capture dialog
- * listens (it stays mounted in the voice bar); in the new design the shell does (`ShellEffects`).
+ * list for the page, so the event is still heard after the dialog that asked has gone. The shell listens
+ * (`ShellEffects`).
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { ServerEvents } from '@semaphore-chat/shared';

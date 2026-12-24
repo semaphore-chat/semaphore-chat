@@ -17,8 +17,7 @@ interface UseMessageFileUploadOptions {
   authorId: string;
   /**
    * Shows an error to the user (a failed upload or send). Injected so the hook
-   * stays free of a notification UI; classic passes
-   * `(message) => showNotification(message, "error")`, the new shell a kit
+   * stays free of a notification UI; the shell passes a kit
    * toast. Required: a failed upload must always be told to the user.
    */
   onError: (message: string) => void;
@@ -33,7 +32,7 @@ interface UseMessageFileUploadOptions {
  * Resolves once the server acked (or refused) the message — the composer
  * serializes sends on that — not when the uploads finish. Failures surface
  * inline: a failed send as the row's 'failed' state (Retry/Delete in
- * MessageComponent), a failed upload on that file's tile (plus a toast).
+  * the row), a failed upload on that file's tile (plus a toast).
  */
 export const useMessageFileUpload = ({ contextType, contextId, authorId, onError }: UseMessageFileUploadOptions) => {
   const queryClient = useQueryClient();

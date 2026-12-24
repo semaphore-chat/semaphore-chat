@@ -350,7 +350,7 @@ describe('MessageRow', () => {
       fireEvent.pointerUp(target, touch);
     }
     expect(onOpenActions).not.toHaveBeenCalled();
-    // A mouse right-click on a link inside the row is still the row's menu (as classic).
+    // A mouse right-click on a link inside the row is still the row's menu.
     const link = screen.getByRole('link');
     fireEvent.pointerDown(link, { pointerId: 2, pointerType: 'mouse', button: 2, clientX: 1, clientY: 2 });
     expect(fireEvent.contextMenu(link, { clientX: 1, clientY: 2 })).toBe(false);

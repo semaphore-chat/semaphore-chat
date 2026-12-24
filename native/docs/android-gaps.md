@@ -8,7 +8,8 @@ Lounge shell in `frontend/src/shell/lounge`) and on desktop native (`native/crat
 can't apply on a phone, and where the two differ, do what Discord's mobile app does. The UI bar
 (Mike, 2026-11-30): Discord-dense, no dead space, consistent rounding, plain labels.
 
-Read against the code on `main` at `30631b6bc` (2026-12-13).
+Read against the code on `main` at `30631b6bc` (2026-12-13). Slow mode, quotes, pins, webhook
+posts, idle presence and the counts were corrected on 2026-12-24.
 
 States: **done**; **partial** (what's missing is said); **missing**; **in flight** (a PR or
 worktree is building it now); **n/a** (doesn't apply on a phone, with the reason).
@@ -51,7 +52,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | Channel list with unread and mention marks | done | `screens/LoungeScreens.kt:305` | |
 | Communities | Voice room cards with who's in and who's talking | done | `screens/LoungeScreens.kt:331` | |
 | Communities | Private channels (shown to members, lock icon) | done | `screens/ChatScreen.kt:649` | |
-| Communities | Composer gates: read-only, slowmode, timeout | done | `app/Composer.kt:320` | |
+| Communities | Composer gates: read-only, slowmode, timeout | partial: no slow-mode countdown, so a message sent too early fails (read-only and timeout are done) | `app/Composer.kt:320` | |
 | Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
 | Communities | Member list: online/offline, hoisted roles, role colours | done: the members sheet, with a group per role shown separately (core's, by role id), Online and Offline, names in role colours (core's `role_colour` for the theme; offline ones stay dim), "N online" and "Showing N online members" when the online list is cut. Names on messages, reply quotes, search results and pins are coloured too (not in DMs, on webhooks or on rows that mention you), and a profile's role pills carry the dot | `screens/MembersSheet.kt:50`, `app/CoreStore.kt:909` (#1194) | |
 | Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; friends and Block in its action slot, #1174; moderation goes there too: #1190) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
@@ -68,8 +69,8 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Markdown display (bold, italic, strike, code, code blocks, links) | done | `kit/kit/chat/MessageText.kt:166` | |
 | Messaging | Drafts per conversation | done (in memory) | `app/AppModel.kt:526` | |
 | Messaging | Mentions: @user, @here/@everyone, groups, #channel autocomplete | done | `app/Composer.kt:256` | |
-| Messaging | Replies: quote, jump to the original, reply from a message | done | `screens/ChatScreen.kt:845`, `app/ConversationStore.kt:492` | |
-| Messaging | Pending reply shows its quote | done: the reply banner shows the parent's author and first line, and the pending row carries the quote at once | `app/Composer.kt:751`, `screens/ChatScreen.kt:696` (#1169) | #1163 |
+| Messaging | Replies: quote, jump to the original, reply from a message | partial: tapping a quote does not jump to the original | `screens/ChatScreen.kt:845`, `app/ConversationStore.kt:492` | |
+| Messaging | Pending reply shows its quote | done: the reply banner shows the parent's author and first line, and the pending row carries the quote at once | `app/Composer.kt:751`, `screens/ComposerArea.kt` (#1169) | #1163 |
 | Messaging | Threads: screen, replies, composer, follow | done | `screens/ThreadScreen.kt:83`, `app/ConversationStore.kt:525` | |
 | Messaging | Reactions: toggle, add any, who reacted | done | `app/ConversationStore.kt:675`, `screens/MessageActionSheets.kt:208` | |
 | Messaging | Emoji picker (unicode and custom, search) | done | `kit/kit/chat/EmojiPicker.kt:222` | |
@@ -80,10 +81,10 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Delete message | done (a moderator's removal asks for a reason, #1190) | `app/ConversationStore.kt` | |
 | Messaging | Actions sheet: quick reactions, reply, thread, edit, copy, delete, pin | done | `screens/MessageActionSheets.kt:57` | |
 | Messaging | Copy message link; this server's links open in the app | done: Copy message link (a thread's messages link to the thread, at its first message, the web's form) and a channel's Copy link; this server's channel, DM and message links open in the app at the message (same scheme, host and port); other links open in a Custom Tab | `app/LinkOpener.kt`, `app/AppModel.kt` (`openAppLink`), `screens/MessageActionSheets.kt`, `screens/ChannelMenu.kt`, core `deep_links.rs` | #1177 |
-| Messaging | Pin / unpin | done | `app/ConversationStore.kt:697` | |
-| Messaging | Pinned messages list | done (a sheet from the channel sheet's "Pinned messages (n)": newest pin first, Unpin for those who may, live as pins change; a pin jumps to its message or thread through `AppModel.openMessage`) | `screens/PinsSheet.kt`, `app/PinsStore.kt`, `app/PinsHost.kt` | #1161 |
+| Messaging | Pin / unpin | partial: a pinned message has no mark in the conversation | `app/ConversationStore.kt:697` | |
+| Messaging | Pinned messages list | partial: a pin with a picture says "1 file" instead of showing it (the list itself is done: a sheet from the channel sheet's "Pinned messages (n)", newest pin first, Unpin for those who may, live as pins change; a pin jumps to its message or thread through `AppModel.openMessage`) | `screens/PinsSheet.kt`, `app/PinsStore.kt`, `app/PinsHost.kt` | #1161 |
 | Messaging | Message search | done (a screen from the channel sheet's "Search messages" and the DM details sheet's "Search messages" (Info), as Discord mobile: "This channel" / "All channels", results a page at a time, kept per conversation for the session; a result jumps through `AppModel.openMessage`) | `screens/SearchScreen.kt`, `app/SearchStore.kt`, `app/SearchHost.kt` | #1171 |
-| Messaging | Attachments: send photos/videos and files, progress, retry, remove | done | `screens/ChatScreen.kt:419`, `screens/ChatScreen.kt:928` | |
+| Messaging | Attachments: send photos/videos and files, progress, retry, remove | done | `screens/ChatScreen.kt:419`, `screens/MessageAttachments.kt` | |
 | Messaging | Attachments: take a photo or video; share into the app from other apps | done: the attach sheet's Take a photo and Record a video (the camera app through the FileProvider, after the camera permission the app's call camera already declares); a share's text and files land in the chosen conversation's composer, unsent, through a "Share to" picker (recent, DMs, channels, search) | `screens/ChatScreen.kt` (`AttachSheet`), `screens/ShareSheet.kt`, `app/CameraCapture.kt`, `app/ShareHost.kt` | #1178 |
 | Messaging | Server's `max_file_bytes` in the composer | done: the picker and share use the server's `maxFileBytes`, capped by Android's own limit | `app/Attachments.kt:61`, `screens/ChatModels.kt:320` (#1198) | #1160 |
 | Messaging | Images inline, file cards | done | `kit/kit/chat/Attachment.kt:110`, `:166` | |
@@ -91,14 +92,14 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Inline audio player | done: the row plays in place (play/pause, position and length, a seek bar, loading and failure); one sound at a time, transient media focus so another app or a call pauses it, and it stops when the conversation closes or a call is joined | `kit/kit/chat/AudioRow.kt`, `app/AudioPlayer.kt`, `screens/ChatScreen.kt` | #1176 |
 | Messaging | Link previews | done | `app/ConversationStore.kt:198`, `kit/kit/chat/RemotePictures.kt:132` | |
 | Messaging | Custom emoji in message text | done (reply quotes are core's plain text: `:name:`) | `kit/kit/chat/MessageText.kt` | #1175 |
-| Messaging | Webhook messages | done | `app/ConversationStore.kt:166` | |
+| Messaging | Webhook messages | partial: no APP mark, so an integration's post looks like a person's, and tapping its name says the user no longer exists | `app/ConversationStore.kt:166` | |
 | Messaging | Typing: send and show | done | `app/Composer.kt:423`, `screens/ChatScreen.kt:354` | |
 | Messaging | Typing stops after 5 s idle | done: "stopped typing" goes 5 s after the last keystroke | `app/Composer.kt:497` (#1206) | #1162 |
 | Messaging | Mark read | done | `app/ConversationStore.kt:622` | |
 | Messaging | Unread divider and jump to first unread | done | `screens/ChatScreen.kt` (ChatList), `app/ConversationStore.kt` (`readUnread`, `markAllRead`) | #1173 |
 | Messaging | DM "Seen by" | done: under my newest sent message in a DM or group, live; a group's line opens everyone in a sheet (DMs only, as the web) | `app/ConversationStore.kt` (`readSeen`), `kit/kit/chat/ChatBits.kt` (`SeenLine`), `screens/MessageActionSheets.kt` (`SeenBySheet`) | #1173 |
 | Messaging | TalkBack announcement of new messages | done: a polite live region says "Author: preview" for one message arriving while the reader is scrolled up, or "N new messages" for a burst in the 2 s window, as the web and desktop do | `screens/MessageAnnouncer.kt`, `screens/ChatScreen.kt` | #1193 |
-| Messaging | Message length limit and counter | done: the server's `maxMessageLength` counter by Send in its last tenth, Send off over it | `app/Composer.kt:958`, `screens/ChatScreen.kt:727` (#1230) | #1167 |
+| Messaging | Message length limit and counter | done: the server's `maxMessageLength` counter by Send in its last tenth, Send off over it | `app/Composer.kt:958`, `screens/ComposerArea.kt` (#1230) | #1167 |
 | Messaging | Composer formatting keys (Ctrl+B/I) | n/a: no keyboard shortcuts on a phone, as Discord mobile | — | |
 
 ### DMs, groups and friends
@@ -151,7 +152,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
 | Presence | Online/offline, live | done: members and DMs show who is online, kept live from core's presence | `screens/MembersSheet.kt:111`, `app/CoreStore.kt:909` (#1194) | |
-| Presence | Idle/away | missing (FFI `set_idle` unused; nobody's idle is on the wire yet) | — | #1070 |
+| Presence | Idle/away | done: the phone reports idle, and members and DMs show who is idle | `app/HostLifecycle.kt`, `screens/MembersSheet.kt` | #1070 |
 | Presence | Status dot on avatars | done | `kit/kit/Avatar.kt:95` | |
 
 ### Notifications
@@ -237,17 +238,17 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
 | Auth and onboarding | 9 | 0 | 0 | 0 | 1 |
-| Communities and channels | 13 | 0 | 0 | 0 | 0 |
-| Messaging | 36 | 0 | 0 | 0 | 1 |
+| Communities and channels | 12 | 1 | 0 | 0 | 0 |
+| Messaging | 32 | 4 | 0 | 0 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 23 | 0 | 4 | 0 | 1 |
-| Presence | 2 | 0 | 1 | 0 | 0 |
+| Voice, video, replay | 26 | 0 | 1 | 0 | 1 |
+| Presence | 3 | 0 | 0 | 0 | 0 |
 | Notifications | 10 | 0 | 0 | 0 | 1 |
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 7 | 0 | 0 | 0 | 1 |
-| Platform | 7 | 0 | 1 | 0 | 1 |
-| **Total** | **135** | **0** | **6** | **0** | **8** |
+| Platform | 7 | 1 | 0 | 0 | 1 |
+| **Total** | **134** | **6** | **1** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 
@@ -266,10 +267,10 @@ All are in #1193 unless another issue is named.
 - **Loading/empty/error states.** The screens have them (Lounge, inbox, chat, thread, settings
   sections, people picker). The reaction people sheet has an empty line but no loading or error
   state (`screens/MessageActionSheets.kt:208-215`); it reads core's cache, so this is minor.
-- **Off-system toast.** "Message copied" is still a platform `Toast` (`app/MainActivity.kt:913`):
+- **Off-system toast.** "Message copied" is still a platform `Toast` (`copyToClipboard` in `app/MainActivity.kt`):
   the kit has no notice or snackbar component, so it stays until one exists.
 - **Settings rows that do nothing:** none found; every row in `SettingsSection` opens a screen.
-- **Back handling.** Back pops the app's stack (`app/MainActivity.kt:269`), overlays take it first
+- **Back handling.** Back pops the app's stack (`app/MainActivity.kt`), overlays take it first
   (kit `Dialog.kt:62`, `Overlays.kt:56`), the composer's reply/edit mode and emoji panel close on
   Back (`screens/ChatScreen.kt:490-491`), unsaved settings flag instead of leaving
   (`screens/SettingsScreens.kt:104`), and a focused share returns to the grid
@@ -293,7 +294,8 @@ All are in #1193 unless another issue is named.
   front, and the user isn't brought back). Core's app-link attempt (`start_app_browser_sign_in`,
   `finish_browser_sign_in`) has the web page hand the code to the app's package in an `intent:` URL
   (`return=android`; servers say `appBrowserLogin`).
-- **Idle on the wire**: backend and core (#1070) before Android can show anyone idle.
+- **Idle on the wire** (**done**, #1070): the server sends who is idle, core keeps it and takes the
+  phone's own state (`set_idle`).
 
 Everything else on this list has its FFI calls already.
 
@@ -376,7 +378,7 @@ shell's list).
 | # | Unit | Issues | Depends |
 |---|---|---|---|
 | 31 | Polish sweep (inline text, About, error states, toast, predictive back, TalkBack) | #1193 | after waves 1–2 settle; split per item if needed |
-| 32 | Idle presence | #1070 | backend and core first |
+| 32 | Idle presence (**done**) | #1070 | backend and core first |
 | 33 | Tablet and foldable layouts | #1192 | after the wave 1 screens exist; touches the frame of every screen, so run alone |
 | 34 | Instance administration | #1191 | after 26 (reuses the settings shell's patterns) |
 

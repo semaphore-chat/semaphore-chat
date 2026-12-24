@@ -15,7 +15,7 @@
  * real bridge (or the `setElectronAPIOverride()` fake). The app doesn't mount
  * a provider. Note that the provider only reaches `useElectronAPI()`:
  * `isElectron()` and other non-React checks still see the global bridge, so
- * code that needs both (layout, `useResponsive`) is faked with
+  * code that needs both is faked with
  * `setElectronAPIOverride()` instead.
  *
  * The provider component lives in ElectronProvider.tsx so each module only

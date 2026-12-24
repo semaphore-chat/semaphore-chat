@@ -1,9 +1,9 @@
 /**
- * Managing a community's people in the new shell (#848 C4, U3b): who may do what, the roles in rank order with their
+ * Managing a community's people (#848 C4, U3b): who may do what, the roles in rank order with their
  * member counts, creating, renaming, editing, deleting and moving a role, the people a role is given to, and a
  * member's roles and moderation (adding, removing, kicking, banning, a timeout).
  *
- * The gates are the classic Roles and Members tabs' and the server's: roles need `READ_ROLE` to be listed and
+ * The gates are the server's: roles need `READ_ROLE` to be listed and
  * `CREATE_ROLE` / `UPDATE_ROLE` / `DELETE_ROLE` for each action; assigning anyone a role is `UPDATE_MEMBER`; the
  * member list's own actions are `CREATE_MEMBER` (add), `UPDATE_MEMBER` (change roles), `DELETE_MEMBER` (remove),
  * `KICK_USER`, `BAN_USER` and `TIMEOUT_USER`. The instance OWNER passes every check. Rank rules (only roles below

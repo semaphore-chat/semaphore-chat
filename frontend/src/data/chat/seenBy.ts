@@ -15,7 +15,7 @@ import { findLastEditableMessage } from './lastEditable';
 
 /** Names the line spells out before "+N". */
 export const SEEN_LINE_NAMES = 2;
-/** Names the full list shows before "+N more", as classic's tooltip. */
+/** Names the full list shows before "+N more". */
 export const SEEN_LIST_NAMES = 15;
 
 export interface SeenReader {

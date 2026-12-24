@@ -9,7 +9,7 @@
  *
  * While an input method is composing (IME), none of these rules run.
  *
- * Order matters and is the classic one: formatting shortcut, then the open
+ * Order matters: formatting shortcut, then the open
  * mention list, then Esc, then ↑, then Enter.
  */
 

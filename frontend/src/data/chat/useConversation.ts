@@ -1,5 +1,5 @@
 /**
- * A text channel's conversation for the new shell's chat screen: one hook over the shared chat layer, so the
+ * A text channel's conversation for the chat screen: one hook over the shared chat layer, so the
  * screen stays a view and a native shell can mirror the same model. It is built from the shared hooks: the messages and the `?highlight=` jump (`useChannelChat`), read marks and the unread divider
  * (`useReadMarks`), the anchored-to-live transition, the new-message announcement, typing, and marking the
  * channel's notifications read. What is new is only the "N new" count (`useNewWhileAway`) and that the three
@@ -157,7 +157,6 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
   useAnchoredModeTransition({ mode, atBottom, hasNewer, isLoadingNewer, jumpToPresent });
 
   const { handleDetachedJumpToPresent, handleVisibleRangeChange, unreadCount, lastReadIndex, marker, clearMarker } = useReadMarks({
-    keepMarker: true,
     orderedMessages,
     isLoading,
     ...ids,

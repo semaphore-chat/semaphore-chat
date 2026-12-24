@@ -1,6 +1,6 @@
 /**
- * The new shell's `UserProfileContext` (#848 C4, U2): inside the Lounge, `openProfile(id)` opens the kit profile
- * Sheet instead of the old shell's dialog (the provider in AuthGate, which still serves the old shell). Every opener
+ * The shell's `UserProfileContext` (#848 C4, U2): `openProfile(id)` opens the kit profile
+ * Sheet. Every opener
  * reads the context, so none of them changes. Opened inside a community (`/community/:communityId/...`), the Sheet
  * also shows the person's roles and "Member since" there.
  */

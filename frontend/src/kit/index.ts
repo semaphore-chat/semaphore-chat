@@ -134,7 +134,7 @@ export type { DockItemProps } from './dock/DockItem';
 export { media, useWidthRange } from './layout/breakpoints';
 export type { WidthRange } from './layout/breakpoints';
 export { useKeyboardInset } from './layout/useKeyboardInset';
-export { AppFrame } from './layout/AppFrame';
+export { AppFrame, FrameBannerProvider } from './layout/AppFrame';
 export type { AppFrameProps } from './layout/AppFrame';
 export { Stack } from './layout/Stack';
 export type { StackGap, StackProps } from './layout/Stack';

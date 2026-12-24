@@ -1,6 +1,6 @@
 /**
- * RouteFocus on Back inside the new shell (design B6): a history pop to a route whose row was remembered focuses
- * that row (as on entry from the old shell); a push to it does not.
+ * RouteFocus on Back inside the shell (design B6): a history pop to a route whose row was remembered focuses
+ * that row (as on entry from outside the shell); a push to it does not.
  */
 import { useRef, type JSX } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';

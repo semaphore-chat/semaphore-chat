@@ -1,5 +1,5 @@
 /**
- * The new shell's call bar (shell/lounge/pieces/call/CallBar.tsx) in the frame's call slot, from a fake of
+ * The call bar (shell/lounge/pieces/call/CallBar.tsx) in the frame's call slot, from a fake of
  * the call model (no LiveKit): every phase and mic mode. Every width: the room with its line (the Open call view
  * control), mute (or hold to talk), Deafen and Leave. A reason the mic cannot open is a line of its own, in full.
  */
@@ -35,7 +35,7 @@ export const Blocked = () => <Bar mic={MIC.blocked} />;
 export const TimedOut = () => <Bar mic={MIC.timedOut} />;
 /** Deafened (Deafen pressed at every width). */
 export const Deafened = () => <Bar mic={MIC.muted} deafened />;
-/** Deafened, then Mute pressed (the classic Mute does not undeafen): the line says the mic is on. */
+/** Deafened, then Mute pressed (Mute does not undeafen): the line says the mic is on. */
 export const DeafenedMicOn = () => <Bar mic={MIC.live} deafened />;
 /** Deafened, light. */
 export const DeafenedLight = () => <Bar mode="light" mic={MIC.muted} deafened />;

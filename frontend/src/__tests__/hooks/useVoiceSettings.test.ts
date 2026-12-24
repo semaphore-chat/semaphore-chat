@@ -141,7 +141,7 @@ describe('useVoiceSettings', () => {
 
   describe('cross-instance sync (same tab)', () => {
     it('propagates setInputMode to other mounted instances', () => {
-      // e.g. settings dialog instance vs. usePushToTalk's instance in VoiceBottomBar
+      // e.g. the settings screen's instance vs. usePushToTalk's instance
       const panel = renderHook(() => useVoiceSettings());
       const bottomBar = renderHook(() => useVoiceSettings());
 

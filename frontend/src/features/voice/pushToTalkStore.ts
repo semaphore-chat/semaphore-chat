@@ -3,7 +3,7 @@
  *
  * The engine (`usePushToTalk`) runs once per call, in `VoiceSessionEffects`
  * (mounted by `VoiceSessionLayer`, above every shell). Whatever shows the mic
- * button (the old voice bar, the float card, later the new shell's call bar)
+ * button (the call bar)
  * reads this store through `usePushToTalkStatus()` and transmits through
  * `press`/`release`, so the key keeps working whichever shell is on screen.
  *

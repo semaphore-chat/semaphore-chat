@@ -141,7 +141,7 @@ const api = createFakeElectronAPI({ getRefreshToken: vi.fn().mockResolvedValue('
 setElectronAPIOverride(api); // null = web browser; setup.ts clears it after each test
 ```
 
-The provider only reaches `useElectronAPI()`. Code that also calls `isElectron()` (layout, `useResponsive`) needs `setElectronAPIOverride()`. Ladle stories use `asElectron(Story, overrides)` (`stories/fixtures/electron.tsx`), which installs the fake with `setElectronAPIOverride()`.
+The provider only reaches `useElectronAPI()`. Code that also calls `isElectron()` directly needs `setElectronAPIOverride()`. Ladle stories use `asElectron(Story, overrides)` (`stories/fixtures/electron.tsx`), which installs the fake with `setElectronAPIOverride()`.
 
 ### Guidelines
 

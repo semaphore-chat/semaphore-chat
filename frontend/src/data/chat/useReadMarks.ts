@@ -21,12 +21,6 @@ export interface UseReadMarksOptions {
   /** The list's scroll-to-bottom and pinned state, read at scroll time (latest values). */
   scrollToBottomRef: RefObject<() => void>;
   atBottomRef: RefObject<boolean>;
-
-  /**
-   * Hold the unread divider where it was when the conversation opened (as the desktop app does): read marks then
-   * move on without it, until `clearMarker` or a switch. Off (the classic shell), it follows the read receipts.
-   */
-  keepMarker?: boolean;
 }
 
 /** The held unread divider: what was unread when the conversation opened. */
@@ -44,7 +38,10 @@ export interface UseReadMarksResult {
   unreadCount: number;
   /** Render-order index of the last read message (the unread divider goes after it), or -1. */
   lastReadIndex: number;
-  /** With `keepMarker`: the held divider, or null (nothing unread at open, or cleared). */
+  /**
+   * The unread divider, held where it was when the conversation opened (as the desktop app does): read marks
+   * move on without it, until `clearMarker` or a switch. Null when nothing was unread at open, or once cleared.
+   */
   marker: UnreadMarker | null;
   /** Take the held divider away (Mark as read). Returns the undo, for a read mark that failed. */
   clearMarker: () => () => void;
@@ -56,7 +53,7 @@ function isUnconfirmed(message: Message): boolean {
 }
 
 /**
- * The read-marking glue of a message list, shared by both shells: the visible
+ * The read-marking glue of a message list: the visible
  * range → newest confirmed id → markAsRead (useMessageVisibility), optimistic
  * rows confirmed while in view, the unread divider's index, and the detached
  * window's follow-through back to the live edge (#404).
@@ -71,7 +68,6 @@ export function useReadMarks({
   resetToPresent,
   scrollToBottomRef,
   atBottomRef,
-  keepMarker = false,
 }: UseReadMarksOptions): UseReadMarksResult {
   const handleDetachedJumpToPresent = useCallback(() => {
     void resetToPresent?.();
@@ -200,7 +196,7 @@ export function useReadMarks({
   // view and marks it read. Counts being refetched right then (a reconnect) are stale, so what that fetch brings is
   // taken too, once. It left before this visit read anything; one that says nothing is unread changes nothing.
   const [held, setHeld] = useState<{ key?: string; marker: UnreadMarker | null; provisional: boolean } | null>(null);
-  if (keepMarker && allUnreadCounts !== undefined) {
+  if (allUnreadCounts !== undefined) {
     const isNew = held === null || held.key !== contextKey;
     if (isNew || (held.provisional && !countsFetching)) {
       const live =
@@ -210,7 +206,7 @@ export function useReadMarks({
       setHeld({ key: contextKey, marker: live ?? (isNew ? null : held.marker), provisional: isNew && countsFetching });
     }
   }
-  const marker = keepMarker && held !== null && held.key === contextKey ? held.marker : null;
+  const marker = held !== null && held.key === contextKey ? held.marker : null;
   const clearMarker = useCallback(() => {
     setHeld({ key: contextKey, marker: null, provisional: false });
     return () =>

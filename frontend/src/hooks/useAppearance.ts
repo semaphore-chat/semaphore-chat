@@ -1,7 +1,7 @@
 /**
  * useAppearance Hook
  *
- * The appearance the new design shell needs, in kit-independent names:
+ * The appearance the shell needs, in kit-independent names:
  * `KitProvider` takes `base`, `mode` and `intensity`.
  */
 
@@ -31,19 +31,19 @@ export interface AppearanceSettings {
   /** Lower-case `#rrggbb`. */
   baseColor: string;
   intensity: IntensityName;
-  /** Sets the mode and turns "match system" off, as the old shell's switch does. */
+  /** Sets the mode and turns "match system" off. */
   setMode(mode: ModeName): void;
   setMatchSystem(matchSystem: boolean): void;
   /**
    * Sets the base colour. A named accent's own primary goes out as that accent, which an older server understands too;
-   * any other colour as the base colour (the old shell shows its nearest accent). False for anything not `#rrggbb`.
+   * any other colour as the base colour. False for anything not `#rrggbb`.
    */
   setBaseColor(hex: string): boolean;
   setIntensity(intensity: IntensityName): void;
 }
 
 /**
- * The appearance settings and their setters, for the new design's Settings > Appearance. Every write goes through the
+ * The appearance settings and their setters, for Settings > Appearance. Every write goes through the
  * app's ThemeProvider, so `useThemeSync` stays the one path to the server.
  */
 export function useAppearanceSettings(): AppearanceSettings {
