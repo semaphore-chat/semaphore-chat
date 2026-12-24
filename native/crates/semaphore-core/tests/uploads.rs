@@ -9,6 +9,7 @@ use semaphore_core::model::{
     Conversation, FileBody, MessageDraft, OutgoingFile, OutgoingState, SendState, ViewKey,
 };
 use semaphore_core::platform::CoreEvent;
+use semaphore_core::uploads::MAX_AUTO_RETRIES;
 use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::types as wire;
 use serde_json::json;
@@ -1251,6 +1252,12 @@ fn uploaded(rig: &Rig) -> usize {
     rig.backend.uploads.lock().unwrap().len()
 }
 
+async fn cancel_all(rig: &Rig) {
+    let files = rig.core.outgoing().files;
+    let ids = files.iter().map(|file| file.upload_id).collect();
+    rig.core.cancel_uploads(ids).await.unwrap();
+}
+
 async fn network_gone(rig: &mut Rig) {
     rig.core.network_changed(NetworkState::Unavailable);
     rig.settle().await;
@@ -1606,7 +1613,7 @@ async fn a_network_that_returned_while_suspended_is_acted_on_by_resume() {
 async fn cancelling_before_the_ack_releases_every_slot_once_it_arrives() {
     within(async {
         let (mut rig, _) = sent_with(&[("a.txt", 10), ("b.txt", 20)]).await;
-        rig.core.cancel_uploads().await.unwrap();
+        cancel_all(&rig).await;
         rig.sync();
         assert!(rig.core.outgoing().files.is_empty());
         assert_eq!(rig.rows.last().unwrap().pending_attachments, 0);
@@ -1628,7 +1635,7 @@ async fn cancelling_stops_the_running_file_and_starts_none() {
         rig.realtime.ack_ok("real");
         let driver = start(&rig);
         wait_until(|| uploaded(&rig) == 1).await;
-        rig.core.cancel_uploads().await.unwrap();
+        cancel_all(&rig).await;
         driver.await.unwrap();
         rig.settle().await;
         assert_eq!(uploaded(&rig), 1);
@@ -1648,7 +1655,7 @@ async fn cancelling_leaves_the_file_being_attached() {
         rig.realtime.ack_ok("real");
         let driver = start(&rig);
         wait_until(|| rig.backend.attaches.lock().unwrap().len() == 1).await;
-        rig.core.cancel_uploads().await.unwrap();
+        cancel_all(&rig).await;
         assert_eq!(states(&rig), [OutgoingState::Attaching]);
         release.send(()).unwrap();
         driver.await.unwrap();
@@ -1664,7 +1671,7 @@ async fn cancelling_with_no_window_loaded_deletes_a_message_left_empty() {
     within(async {
         let (rig, _release, driver) = unloaded_upload().await;
         server_has(&rig, message("real", ME, ""));
-        rig.core.cancel_uploads().await.unwrap();
+        cancel_all(&rig).await;
         driver.await.unwrap();
         rig.core.run_until_idle().await;
         assert_eq!(deletes(&rig), 1);
@@ -1685,6 +1692,59 @@ async fn an_unloaded_message_the_server_says_has_text_keeps_it_and_releases_the_
         rig.core.run_until_idle().await;
         assert_eq!(deletes(&rig), 0);
         assert_eq!(attached_files(&rig), [None]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn cancelling_some_files_leaves_one_that_failed_earlier_to_be_retried() {
+    within(async {
+        let (mut rig, nonce) = sent_with(&[("bad.txt", 10)]).await;
+        *rig.backend.upload_error.lock().unwrap() = Some(too_large());
+        rig.realtime.ack_ok("real");
+        rig.settle().await;
+        let failed = rig.core.outgoing().files[0].upload_id;
+        let other = rig
+            .core
+            .send_message(channel(), draft_with(&[("b.txt", 20)]))
+            .await
+            .unwrap();
+        let files = rig.core.outgoing().files;
+        let shown = files
+            .iter()
+            .find(|file| file.client_nonce == other)
+            .unwrap();
+        rig.core
+            .cancel_uploads(vec![shown.upload_id])
+            .await
+            .unwrap();
+        let left = rig.core.outgoing().files;
+        assert_eq!(left.len(), 1);
+        assert_eq!((left[0].upload_id, &left[0].client_nonce), (failed, &nonce));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_retry_by_hand_gives_the_automatic_retries_back() {
+    within(async {
+        let (mut rig, nonce) = unanswered_upload().await;
+        for _ in 0..MAX_AUTO_RETRIES {
+            network_gone(&mut rig).await;
+            *rig.backend.upload_error.lock().unwrap() = Some(no_answer());
+            network_back(&mut rig).await;
+        }
+        let spent = uploaded(&rig);
+        assert_eq!(spent, 1 + usize::from(MAX_AUTO_RETRIES));
+        let upload_id = rig.row("real").uploads[0].id;
+        *rig.backend.upload_error.lock().unwrap() = Some(no_answer());
+        rig.core.retry_upload(nonce, upload_id).await.unwrap();
+        rig.settle().await;
+        assert_eq!(uploaded(&rig), spent + 1);
+        network_gone(&mut rig).await;
+        assert_eq!(states(&rig), [OutgoingState::Waiting]);
+        network_back(&mut rig).await;
+        assert_eq!(uploaded(&rig), spent + 2);
     })
     .await;
 }

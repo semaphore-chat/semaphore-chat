@@ -619,6 +619,8 @@ impl Core {
             };
             if let Some(file) = job.files.iter_mut().find(|file| file.id == upload_id) {
                 file.failed = None;
+                // Asked for: the next drop may try again by itself.
+                file.auto_retries = 0;
             }
             state.touch_upload_row(&client_nonce);
             if state
@@ -644,12 +646,14 @@ impl Core {
         Ok(())
     }
 
-    /// [`Self::remove_upload`] for every file there is, in one change, so that none starts while
-    /// the others go.
-    pub async fn cancel_uploads(&self) -> Result<(), CoreError> {
+    /// [`Self::remove_upload`] for each of `upload_ids` ([`OutgoingFileView::upload_id`]), in one
+    /// change, so that none of them starts while the others go. Other files are left alone.
+    pub async fn cancel_uploads(&self, upload_ids: Vec<u64>) -> Result<(), CoreError> {
         self.write(|state, _| {
             for file in state.outgoing_view().files {
-                state.drop_upload(&file.client_nonce, file.upload_id);
+                if upload_ids.contains(&file.upload_id) {
+                    state.drop_upload(&file.client_nonce, file.upload_id);
+                }
             }
         });
         Ok(())

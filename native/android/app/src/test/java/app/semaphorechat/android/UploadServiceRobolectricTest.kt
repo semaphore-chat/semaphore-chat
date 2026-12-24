@@ -44,8 +44,14 @@ class UploadServiceRobolectricTest {
 
     class Watching : UploadService() {
         var given: UploadWatch? = null
+        var refuse = false
 
         override fun watch() = given
+
+        override fun enterForeground(notification: Notification) {
+            if (refuse) throw IllegalStateException("not allowed")
+            super.enterForeground(notification)
+        }
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -109,11 +115,23 @@ class UploadServiceRobolectricTest {
     }
 
     @Test
-    fun aRefusedStartIsLoggedAndCarriedOnWithout() {
+    fun aRefusedForegroundPausesWhileAway() {
+        files(1)
+        watch.left()
+        val service = service().get()
+        service.refuse = true
+        service.onStartCommand(Intent(), 0, 1)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        assertEquals("Upload paused", host.alert!!.title)
+        assertEquals(false, host.sending)
+    }
+
+    @Test
+    fun aRefusedStartSaysSo() {
         val refusing = object : ContextWrapper(app) {
             override fun startForegroundService(service: Intent): Nothing = throw IllegalStateException("not allowed")
         }
-        UploadService.start(refusing as Context)
+        assertEquals(false, UploadService.start(refusing as Context))
     }
 
     @Test

@@ -594,7 +594,13 @@ object SemaphoreHost {
             onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
             inForeground = { SemaphoreHost.inForeground },
             assets = AssetPlatform(previewer = { AndroidSoundPreviewer(app) }, decode = ::decodeEmojiPicture, durationMs = ::audioDurationMs),
+            sends = { count ->
+                val over = uploads.composing(count)
+                // Ends off the main thread; the watch is told on it, as for everything else.
+                return@CoreStore { failed -> mainScope.launch { over(failed) } }
+            },
         ) {
+            mainScope.launch { uploads.sessionEnded() }
             remoteContent.sessionEnded()
             pictures.clear()
             images.clear()
@@ -793,9 +799,9 @@ private class AndroidUploadHost(
         }
     }
 
-    override fun cancelUploads() {
+    override fun cancelUploads(uploadIds: List<ULong>) {
         scope.launch {
-            runCatching { core.cancelUploads() }
+            runCatching { core.cancelUploads(uploadIds) }
                 .onFailure { AppLog.w(TAG, "cancel failed: ${it.javaClass.simpleName}") }
         }
     }

@@ -295,7 +295,7 @@ class ChatFlowJvmTest {
             assertEquals(channel, held.link.conversation)
             assertNotNull(held.link.messageId)
             assertNull(held.parentMessageId)
-            runBlocking { core.cancelUploads() }
+            runBlocking { core.cancelUploads(listOf(held.uploadId)) }
             assertTrue(core.outgoing().files.isEmpty())
         } finally {
             control("hold_route", """{"operationId":"FileUploadController_uploadFile","on":false}""")

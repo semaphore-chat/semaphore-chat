@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
@@ -52,17 +53,12 @@ open class UploadService : Service() {
         }
         AndroidNotifier.createChannels(this)
         // Android wants the notification even when everything finished in the meantime.
-        val first = watch?.progress?.value
-            ?: UploadNotice(UploadText.SENDING_FILES, "", UploadText.SENDING_FILES, percent = 0)
+        val first = watch?.progress?.value ?: UploadText.preparing()
         try {
-            ServiceCompat.startForeground(
-                this,
-                UploadNotification.PROGRESS_ID,
-                UploadNotification.build(this, first),
-                if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
-            )
+            enterForeground(UploadNotification.build(this, first))
         } catch (failed: RuntimeException) {
             AppLog.w(TAG, "not starting: ${failed.javaClass.simpleName}")
+            watch?.startRefused()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -92,6 +88,15 @@ open class UploadService : Service() {
         return START_NOT_STICKY
     }
 
+    internal open fun enterForeground(notification: Notification) {
+        ServiceCompat.startForeground(
+            this,
+            UploadNotification.PROGRESS_ID,
+            notification,
+            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
+        )
+    }
+
     /** Android 15's limit on `dataSync` time: the service must end within seconds. */
     override fun onTimeout(startId: Int, fgsType: Int) {
         AppLog.w(TAG, "timed out")
@@ -117,14 +122,14 @@ open class UploadService : Service() {
         var running = false
             private set
 
-        fun start(context: Context) {
+        /** False when Android refuses: from the background, when the network came back late. */
+        fun start(context: Context): Boolean =
             try {
                 ContextCompat.startForegroundService(context, Intent(context, UploadService::class.java))
+                true
             } catch (refused: IllegalStateException) {
-                // From the background (a network that came back late): the upload goes on as long
-                // as Android lets the process.
                 AppLog.w(TAG, "start refused: ${refused.javaClass.simpleName}")
+                false
             }
-        }
     }
 }

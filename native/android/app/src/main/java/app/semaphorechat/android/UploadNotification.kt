@@ -61,6 +61,24 @@ object UploadText {
         )
     }
 
+    /** A send with files core doesn't list yet. */
+    fun preparing() = UploadNotice(SENDING_FILES, "", SENDING_FILES, percent = 0)
+
+    /** A send of [files] (their names) that failed before core took it: the draft has it back. */
+    fun unsent(files: List<String>, tap: NotificationTap?): UploadNotice {
+        val what = when (files.size) {
+            0 -> "your message"
+            1 -> files.single()
+            else -> "${files.size} files"
+        }
+        return UploadNotice(
+            title = "Couldn't send $what",
+            text = TAP_TO_RETRY,
+            publicText = if (files.isEmpty()) "Couldn't send your message" else FAILED_PUBLIC,
+            tap = tap,
+        )
+    }
+
     fun failed(files: List<OutgoingFileView>) = UploadNotice(
         title = files.singleOrNull()?.let { "Couldn't send ${it.name}" } ?: "Couldn't send ${files.size} files",
         text = TAP_TO_RETRY,

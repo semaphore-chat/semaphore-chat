@@ -26,19 +26,38 @@ interface UploadHost {
     /** Core must stay connected in the background ([on]), or need not any more. */
     fun sending(on: Boolean)
 
-    /** Starts [UploadService]; Android may refuse. */
-    fun startService()
+    /** Starts [UploadService]; false when Android refuses. */
+    fun startService(): Boolean
 
     /** Posts the notice that stays behind, or withdraws it (null). */
     fun alert(notice: UploadNotice?)
 
-    fun cancelUploads()
+    fun cancelUploads(uploadIds: List<ULong>)
+}
+
+/**
+ * Told of a send before core knows of it: the composer may first wait for the newest messages,
+ * and leaving the app then must not suspend core under it.
+ */
+fun interface SendWatch {
+    /**
+     * A send with [files] files began, on the main thread. Call the result once when it is over,
+     * with the notice to leave if it failed, else null.
+     */
+    fun composing(files: Int): (failed: UploadNotice?) -> Unit
+
+    companion object {
+        val None = SendWatch { {} }
+    }
 }
 
 /**
  * Decides from core's [OutgoingView] what keeps running while the app is away (#1622): whether core
  * stays connected, what [UploadService] shows ([progress]; null ends it) and the notice left behind
  * when a file couldn't be sent.
+ *
+ * A send still being prepared ([composing]) counts as unfinished, for at most
+ * [COMPOSE_LIMIT_MS].
  *
  * A file that failed with a retryable error counts as on its way for [SETTLE_MS] more: Android
  * reports the socket's error before the network's loss, and only then does core say it waits.
@@ -51,7 +70,7 @@ class UploadWatch(
     private var online: Boolean,
     private var away: Boolean,
     private val size: (Long) -> String,
-) {
+) : SendWatch {
     private val progressFlow = MutableStateFlow<UploadNotice?>(null)
 
     /** The running notification, while there are files on their way. */
@@ -76,6 +95,16 @@ class UploadWatch(
     private var kept = false
     private var serviceAsked = false
 
+    /** Sends still being prepared. */
+    private class Composing(val files: Boolean) {
+        var limit: Job? = null
+    }
+
+    private val composing = mutableSetOf<Composing>()
+
+    /** The notice says one of them failed; it stays until the app is opened. */
+    private var unsent = false
+
     /** True at first: a notice an earlier process left has nothing behind it any more. */
     private var alertShown = true
     private var closed = false
@@ -88,6 +117,38 @@ class UploadWatch(
     fun network(up: Boolean) {
         online = up
         if (up) gaveUp = false
+        evaluate()
+    }
+
+    @Synchronized
+    override fun composing(files: Int): (failed: UploadNotice?) -> Unit {
+        val send = Composing(files > 0)
+        composing.add(send)
+        send.limit = after(COMPOSE_LIMIT_MS) { composing.remove(send) }
+        evaluate()
+        return { failed -> composed(send, failed) }
+    }
+
+    @Synchronized
+    private fun composed(send: Composing, failed: UploadNotice?) {
+        composing.remove(send)
+        send.limit?.cancel()
+        if (failed != null && away && !closed) {
+            unsent = true
+            show(failed)
+        }
+        evaluate()
+    }
+
+    /** Signed out, or another account: what the last one was sending is no longer told. */
+    @Synchronized
+    fun sessionEnded() {
+        composing.forEach { it.limit?.cancel() }
+        composing.clear()
+        if (unsent) {
+            unsent = false
+            withdraw()
+        }
         evaluate()
     }
 
@@ -104,8 +165,9 @@ class UploadWatch(
     fun returned() {
         away = false
         gaveUp = false
-        if (paused) {
+        if (paused || unsent) {
             paused = false
+            unsent = false
             withdraw()
         }
         evaluate()
@@ -114,17 +176,29 @@ class UploadWatch(
     /** Android ends the service (`onTimeout`). */
     @Synchronized
     fun timedOut() {
+        pause()
+        evaluate()
+    }
+
+    /** Android refused to put the service in the foreground. */
+    @Synchronized
+    fun startRefused() {
+        if (away) timedOut()
+    }
+
+    private fun pause() {
         paused = true
         show(UploadText.paused(host.outgoing().files))
-        evaluate()
     }
 
     /** The notification's Cancel. */
     @Synchronized
     fun cancel() {
+        // Those the notification shows: not a file that failed and waits for Retry.
+        val shown = onTheWay.keys.toList()
         onTheWay = emptyMap()
         done = 0
-        host.cancelUploads()
+        host.cancelUploads(shown)
     }
 
     @Synchronized
@@ -133,6 +207,7 @@ class UploadWatch(
         textTimer?.cancel()
         offlineTimer?.cancel()
         settling.values.forEach { it.cancel() }
+        composing.forEach { it.limit?.cancel() }
         progressFlow.value = null
         withdraw()
     }
@@ -178,7 +253,7 @@ class UploadWatch(
         onTheWay = live.associateBy { it.uploadId }
         if (live.isEmpty()) done = 0
 
-        if (view.files.isEmpty()) {
+        if (view.files.isEmpty() && composing.isEmpty()) {
             gaveUp = false
             paused = false
         }
@@ -200,7 +275,8 @@ class UploadWatch(
         }
 
         // A send with no file on its way: the socket stays open for its answer, briefly.
-        val textOnly = away && live.isEmpty() && view.pendingSends > 0u
+        val pending = view.pendingSends > 0u || composing.any { !it.files }
+        val textOnly = away && live.isEmpty() && pending
         if (textOnly) {
             if (textTimer == null && !textExpired) {
                 textTimer = after(TEXT_LIMIT_MS) {
@@ -214,26 +290,34 @@ class UploadWatch(
             textExpired = false
         }
 
-        val wanted = live.isNotEmpty() && !gaveUp && !paused
-        val waiting = if (away) textOnly && !textExpired else view.pendingSends > 0u
+        val wanted = (live.isNotEmpty() || composing.any { it.files }) && !gaveUp && !paused
+        val waiting = if (away) textOnly && !textExpired else pending
         val keep = wanted || waiting
         if (keep != kept) {
             kept = keep
             host.sending(keep)
         }
 
-        progressFlow.value = if (wanted) UploadText.running(live, done, online, size) else null
+        progressFlow.value = when {
+            !wanted -> null
+            live.isEmpty() -> UploadText.preparing()
+            else -> UploadText.running(live, done, online, size)
+        }
         if (!wanted) {
             serviceAsked = false
         } else if (away && !serviceAsked) {
             serviceAsked = true
-            host.startService()
+            if (!host.startService()) {
+                pause()
+                evaluate()
+                return
+            }
         }
 
         if (!away) reported.addAll(final.map { it.uploadId })
         when {
             gaveUp || paused -> Unit
-            final.isEmpty() -> withdraw()
+            final.isEmpty() -> if (!unsent) withdraw()
             live.isEmpty() && final.any { it.uploadId !in reported } -> {
                 reported.addAll(final.map { it.uploadId })
                 show(UploadText.failed(final))
@@ -257,5 +341,8 @@ class UploadWatch(
         const val TEXT_LIMIT_MS = 15_000L
 
         const val OFFLINE_LIMIT_MS = 10 * 60_000L
+
+        /** How long a send still being prepared holds core: longer than its requests can take. */
+        const val COMPOSE_LIMIT_MS = 2 * 60_000L
     }
 }

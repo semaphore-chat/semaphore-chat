@@ -269,12 +269,16 @@ While something you sent is unfinished, core stays connected, push mode included
 over core's `outgoing()`, `HostLifecycle.sending`). Files also start `UploadService`, a `dataSync`
 foreground service, as the app leaves the screen; its "Uploads" notification shows the total
 progress and a Cancel. It ends when nothing is on its way. A send with no file keeps the socket for
-at most 15 s and shows nothing.
+at most 15 s and shows nothing. A send the composer is still preparing (it may first be reading the
+newest messages) counts too, for at most 2 minutes, and if it fails after you left, a notification
+says so and the draft is back in the composer. Cancel drops the files the notification counts; one
+that had already failed stays on its message for Retry.
 
 A file that can't be sent leaves a notification that opens its conversation: at once when the
 server refuses it, after 10 s for an error core would call retryable (the network's loss is reported
 after the socket's error), and after 10 minutes with no network. Android 15 gives `dataSync`
-services 6 hours a day; past that the notification says "Upload paused" until the app is opened.
+services 6 hours a day; past that, or when Android refuses to start the service (Android 12+, with
+the app in the background), the notification says "Upload paused" until the app is opened.
 If Android ends the process (or Stop is pressed in its active apps panel), the upload is lost.
 
 ## The instrumented test, on the emulator

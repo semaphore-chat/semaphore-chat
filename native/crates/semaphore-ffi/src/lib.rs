@@ -1500,8 +1500,8 @@ impl SemaphoreCore {
         self.sync(move |core| core.outgoing())
     }
 
-    pub async fn cancel_uploads(&self) -> Result<(), CoreError> {
-        self.run(move |core| async move { core.cancel_uploads().await })
+    pub async fn cancel_uploads(&self, upload_ids: Vec<u64>) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.cancel_uploads(upload_ids).await })
             .await
     }
 

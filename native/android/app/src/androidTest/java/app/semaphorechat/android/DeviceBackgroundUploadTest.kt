@@ -210,6 +210,28 @@ class DeviceBackgroundUploadTest {
         arrivesAndEverythingStops(server, before)
     }
 
+    /**
+     * Send and Home in one breath, with core not told of the send yet: it ends in the file at the
+     * server or a notice that it couldn't be sent, never in nothing. The limit is core's 20 s to
+     * connect, the 10 s a failure settles, and slack for the emulator.
+     */
+    @Test
+    fun aSendBegunWhileLeavingEndsInTheFileOrANotice() = inPushMode { server ->
+        val before = arrived(server).length()
+        val session = checkNotNull(SemaphoreHost.current())
+        val composer = session.model.store.composer(argument("community"), argument("channel"))
+        runBlocking { session.host.core().openConversation(Conversation.Channel(argument("channel"))) }
+        instrumentation.runOnMainSync {
+            composer.attach(listOf(PickedFile("leaving.bin", bytes.size.toLong(), "application/octet-stream") { bytes }))
+            composer.send()
+        }
+        shell("input keyevent KEYCODE_HOME")
+        until("the file or a notice", 90_000) {
+            arrived(server).length() > before || manager.activeNotifications.any { it.id == UploadNotification.ALERT_ID }
+        }
+        until("the service gone", 90_000) { !UploadService.running }
+    }
+
     @Test
     fun cancelInTheNotificationStopsTheUpload() = inPushMode { server ->
         val before = arrived(server).length()

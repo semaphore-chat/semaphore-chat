@@ -32,6 +32,8 @@ internal class FakeUploadHost : UploadHost {
     var alert: UploadNotice? = null
     val alerts = mutableListOf<UploadNotice?>()
     var cancels = 0
+    val cancelled = mutableListOf<List<ULong>>()
+    var refuse = false
 
     override fun outgoing() = view
 
@@ -40,8 +42,9 @@ internal class FakeUploadHost : UploadHost {
         sendingChanges += on
     }
 
-    override fun startService() {
+    override fun startService(): Boolean {
         starts++
+        return !refuse
     }
 
     override fun alert(notice: UploadNotice?) {
@@ -49,8 +52,9 @@ internal class FakeUploadHost : UploadHost {
         alerts += notice
     }
 
-    override fun cancelUploads() {
+    override fun cancelUploads(uploadIds: List<ULong>) {
         cancels++
+        cancelled += uploadIds
     }
 }
 
@@ -261,10 +265,120 @@ class UploadWatchTest {
     }
 
     @Test
-    fun cancelAsksCore() {
-        files(outgoingFile(1))
+    fun cancelAsksCoreForTheFilesTheNotificationShows() {
+        val failed = outgoingFile(1, state = failedState(retryable = false))
+        files(failed, outgoingFile(2, name = "b.txt"), outgoingFile(3, state = failedState(retryable = true)))
+        assertEquals("Sending 2 files", title)
         watch.cancel()
-        assertEquals(1, host.cancels)
+        assertEquals("the one settling too, not the one waiting for Retry", listOf(listOf(2uL, 3uL)), host.cancelled)
+    }
+
+    @Test
+    fun aRefusedStartPausesUntilTheAppIsOpened() {
+        files(outgoingFile(1))
+        host.refuse = true
+        watch.left()
+        assertNull(watch.progress.value)
+        assertEquals(false, host.sending)
+        assertEquals("Upload paused", host.alert!!.title)
+        assertEquals("Open Semaphore to continue", host.alert!!.text)
+        host.refuse = false
+        watch.returned()
+        assertNull(host.alert)
+        assertTrue(host.sending)
+        assertEquals("Sending holiday.mp4", title)
+    }
+
+    @Test
+    fun aStartRefusedWhenTheNetworkComesBackLatePauses() {
+        files(outgoingFile(1, state = OutgoingState.Waiting))
+        watch.left()
+        watch.network(false)
+        pass(UploadWatch.OFFLINE_LIMIT_MS)
+        host.refuse = true
+        watch.network(true)
+        assertEquals(2, host.starts)
+        assertEquals(false, host.sending)
+        assertEquals("Upload paused", host.alert!!.title)
+    }
+
+    @Test
+    fun aRefusedStartWhileASendIsBeingPreparedPausesOnce() {
+        val over = watch.composing(1)
+        host.refuse = true
+        watch.left()
+        assertEquals(1, host.starts)
+        assertEquals("Upload paused", host.alert!!.title)
+        assertEquals(false, host.sending)
+        over(null)
+    }
+
+    @Test
+    fun aSendBeingPreparedCountsUntilItIsOver() {
+        val over = watch.composing(1)
+        watch.left()
+        assertTrue(host.sending)
+        assertEquals(1, host.starts)
+        assertEquals("Sending files", title)
+        // Core lists it before the composer lets go.
+        files(outgoingFile(1), pending = 1)
+        over(null)
+        assertTrue(host.sending)
+        assertEquals("Sending holiday.mp4", title)
+        assertNull(host.alert)
+    }
+
+    @Test
+    fun aSendThatFailsAwayIsSaidAndStaysUntilTheAppIsOpened() {
+        val over = watch.composing(1)
+        watch.left()
+        over(UploadText.unsent(listOf("a.txt"), null))
+        assertEquals(false, host.sending)
+        assertNull(watch.progress.value)
+        assertEquals("Couldn't send a.txt", host.alert!!.title)
+        files()
+        assertEquals("Couldn't send a.txt", host.alert!!.title)
+        watch.returned()
+        assertNull(host.alert)
+    }
+
+    @Test
+    fun aSendThatFailsOnScreenLeavesNoNotice() {
+        watch.composing(1)(UploadText.unsent(listOf("a.txt"), null))
+        assertNull(host.alert)
+        assertEquals(false, host.sending)
+    }
+
+    @Test
+    fun aTextOnlySendBeingPreparedKeepsCoreFifteenSecondsWithNoService() {
+        watch.composing(0)
+        watch.left()
+        assertTrue(host.sending)
+        assertEquals(0, host.starts)
+        pass(UploadWatch.TEXT_LIMIT_MS)
+        assertEquals(false, host.sending)
+    }
+
+    @Test
+    fun aSendNeverOverLetsGoInTheEnd() {
+        watch.composing(1)
+        watch.left()
+        pass(UploadWatch.COMPOSE_LIMIT_MS - 1)
+        assertTrue(host.sending)
+        pass(1)
+        assertEquals(false, host.sending)
+        assertNull(watch.progress.value)
+    }
+
+    @Test
+    fun signingOutForgetsTheSendBeingPreparedAndItsNotice() {
+        val over = watch.composing(1)
+        watch.left()
+        watch.composing(0)(UploadText.unsent(emptyList(), null))
+        watch.sessionEnded()
+        assertNull(host.alert)
+        assertEquals(false, host.sending)
+        over(null)
     }
 
     @Test

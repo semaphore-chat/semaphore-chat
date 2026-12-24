@@ -137,6 +137,8 @@ class CoreStore(
     private val channelPermissions: (SemaphoreCoreInterface) -> ChannelPermissionsBackend = ::CoreChannelPermissions,
     /** The app is on screen: a friend request raises no notification there (the badge counts it). */
     private val inForeground: () -> Boolean = { false },
+    /** Told of each send a composer prepares ([UploadWatch] in the app). */
+    private val sends: SendWatch = SendWatch.None,
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
@@ -780,7 +782,7 @@ class CoreStore(
     fun composer(communityId: String, channelId: String): ComposerStore {
         val conversation = Conversation.Channel(channelId)
         return synchronized(composers) {
-            composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation)) }
+            composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation), sends = sends) }
         }
     }
 
@@ -788,7 +790,7 @@ class CoreStore(
     fun dmComposer(dmId: String): ComposerStore {
         val conversation = Conversation.DirectMessage(dmId)
         return synchronized(composers) {
-            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope, onEditFailed = editFailed(conversation)) }
+            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope, onEditFailed = editFailed(conversation), sends = sends) }
         }
     }
 
@@ -801,7 +803,7 @@ class CoreStore(
         val conversation = Conversation.Thread(parentMessageId)
         return synchronized(composers) {
             composers.getOrPut(conversation) {
-                ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation))
+                ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation), sends = sends)
             }
         }
     }
