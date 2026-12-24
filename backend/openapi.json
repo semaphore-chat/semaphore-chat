@@ -5427,7 +5427,7 @@
             }
           }
         },
-        "summary": "Snapshot the replay buffer into one MP4 for the trim preview (stream\ncopy, no encode). Each copies the whole buffer: 10 a minute, one at a\ntime per user (429).",
+        "summary": "Snapshot the replay buffer for the trim preview: an MP4 index over the\nrecorded chunks, no copy and no encode. 10 a minute, one at a time per\nuser (429 when another takes more than 10 s).",
         "tags": [
           "Livekit"
         ]
