@@ -426,7 +426,7 @@ impl State {
     }
 
     /// The network is gone, so there's nothing to wait for.
-    pub fn fail_parked_sends(&mut self, _now: u64) {
+    pub fn fail_parked_sends(&mut self) {
         let parked: Vec<String> = self
             .sends
             .iter()

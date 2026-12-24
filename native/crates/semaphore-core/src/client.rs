@@ -1139,14 +1139,13 @@ impl Core {
                 }
                 NetworkState::Unavailable => {
                     state.set_connection(ConnectionState::Offline);
-                    state.fail_parked_sends(now);
+                    state.fail_parked_sends();
                     false
                 }
             };
             ResyncPlan {
                 reconnect_socket,
                 refresh_token: token_needs_refresh(state, now),
-                stale_queries: Vec::new(),
             }
         });
         log::debug!(
@@ -1172,7 +1171,7 @@ impl Core {
                 | (ConnectionState::Offline, NetworkState::Unavailable) => ResyncPlan::default(),
                 (_, NetworkState::Unavailable) => {
                     state.set_connection(ConnectionState::Offline);
-                    state.fail_parked_sends(now);
+                    state.fail_parked_sends();
                     ResyncPlan::default()
                 }
                 (ConnectionState::Offline, NetworkState::Available) => {
@@ -1180,7 +1179,6 @@ impl Core {
                     ResyncPlan {
                         reconnect_socket: true,
                         refresh_token: token_needs_refresh(state, now),
-                        stale_queries: Vec::new(),
                     }
                 }
                 // Wi-Fi to cellular: the old socket may be dead with nothing to say so until a

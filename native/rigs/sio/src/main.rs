@@ -214,14 +214,9 @@ fn handle(session: &mut Option<Session>, command: Value, out: &mpsc::UnboundedSe
         "resume" => {
             active.core.suspend();
             let plan = active.core.resume();
-            let stale: Vec<String> = plan
-                .stale_queries
-                .iter()
-                .map(|key| format!("{key:?}"))
-                .collect();
             let _ = out.send(json!({
                 "k":"resync_plan","t":now_ms(),"reconnect":plan.reconnect_socket,
-                "refresh":plan.refresh_token,"stale":stale,
+                "refresh":plan.refresh_token,
             }));
             active.client.resume(plan.refresh_token);
         }

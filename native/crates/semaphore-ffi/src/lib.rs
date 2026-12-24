@@ -871,7 +871,6 @@ pub enum NetworkState {
 pub struct ResyncPlan {
     pub reconnect_socket: bool,
     pub refresh_token: bool,
-    pub stale_queries: Vec<QueryKey>,
 }
 
 #[uniffi::remote(Record)]
