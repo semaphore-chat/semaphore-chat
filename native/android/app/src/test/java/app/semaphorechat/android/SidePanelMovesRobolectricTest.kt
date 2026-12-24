@@ -15,6 +15,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -32,6 +33,7 @@ import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.LoungeLayout
+import app.semaphorechat.android.screens.MembersText
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SearchText
 import app.semaphorechat.android.screens.sidePanelOf
@@ -41,6 +43,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,6 +52,8 @@ import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.MemberList
+import uniffi.semaphore.MemberView
 import uniffi.semaphore.MessageRow
 import uniffi.semaphore.SearchHit
 import uniffi.semaphore.SearchResultsView
@@ -56,12 +61,13 @@ import uniffi.semaphore.SearchScope
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SendState
+import uniffi.semaphore.SessionState
 import uniffi.semaphore.UserView
 import uniffi.semaphore.WallClock
 
 /**
- * The real search ([rememberPanelContents], over core's answers) moving between the Wide side
- * panel and the centre page: what was typed and the scroll place go with it.
+ * The real panel contents ([rememberPanelContents], over core's answers) moving between the Wide
+ * side panel and the centre page or a sheet: what was typed and the scroll place go with them.
  */
 @RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w1280dp-h800dp-xhdpi")
@@ -95,10 +101,24 @@ class SidePanelMovesRobolectricTest {
             false,
             false,
         )
+
+        override fun session(): SessionState = SessionState.SignedIn(UserView("u-me", "me", null, null))
+
+        override fun membersPresence(): LoadState = LoadState.Ready
+
+        override fun members(communityId: String) = MemberList(
+            (0 until HITS).map {
+                MemberView(UserView("p$it", "person%02d".format(it), null, null), status = null, online = true, idle = false, displayRole = null, colour = null, roles = emptyList(), joinedAtMs = null)
+            },
+            truncated = false,
+            onlineTotal = null,
+            onlineTruncated = false,
+        )
     }
 
     private val width = mutableStateOf(WidthRange.Wide)
     private val sheets = SheetWatch()
+    private var membersAsked by mutableStateOf(false)
     private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val store = CoreStore(core, storeScope, EventPipe().events)
     private val model = AppModel(
@@ -116,9 +136,10 @@ class SidePanelMovesRobolectricTest {
     private fun Lounge() {
         val stack by model.navigator.stack.collectAsState()
         val range by width
+        val shown = rememberOpenSheets(Route.Community("c1"))
         val contents = rememberPanelContents(
             model,
-            rememberOpenSheets(Route.Channel("c1", "general")),
+            shown,
             closeList = {},
             openProfile = {},
         )
@@ -147,6 +168,8 @@ class SidePanelMovesRobolectricTest {
                 right = panel?.let { shownPanel -> { SidePanelContent(shownPanel, contents) } },
                 rightLabel = panel?.let(::sidePanelLabel).orEmpty(),
             )
+            // The members asked for below Wide: their sheet.
+            if (membersAsked && panel == null) contents.members("c1", null, false)
         }
     }
 
@@ -157,11 +180,14 @@ class SidePanelMovesRobolectricTest {
         try {
             rule.setContent { SemaphoreTheme(palette) { KitRoot { Lounge() } } }
             rule.onNode(hasSetTextAction()).performTextInput("found")
-            rule.waitUntil(5_000L) {
-                rule.mainClock.advanceTimeBy(MESSAGE_SEARCH_DEBOUNCE_MS)
-                store.search(Route.Search("c1", "general")).model.value.face !is app.semaphorechat.android.screens.SearchFace.Searching
+            // The debounce runs on the store's own scope, and its answer hops to the main looper.
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (rule.onAllNodesWithTag(SearchText.LIST_TAG).fetchSemanticsNodes().isEmpty()) {
+                check(System.nanoTime() < deadline) { "no results: ${store.search(Route.Search("c1", "general")).model.value}" }
+                rule.runOnIdle {}
+                rule.mainClock.advanceTimeByFrame()
+                Thread.sleep(10)
             }
-            rule.waitForIdle()
             rule.onNodeWithText("the chat").assertIsDisplayed()
             rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, SearchText.TITLE)).assertExists()
             rule.onNodeWithContentDescription("Close").assertExists()
@@ -182,6 +208,44 @@ class SidePanelMovesRobolectricTest {
             assertEquals(listOf(Route.Community("c1"), Route.Channel("c1", "general")), model.navigator.stack.value)
         } finally {
             storeScope.cancel()
+        }
+    }
+
+    @Test
+    fun theMembersKeepTheirScrollPlaceAsTheyMoveBetweenPanelAndSheet() {
+        model.navigator.replace(Route.Community("c1"))
+        val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+        try {
+            rule.setContent { SemaphoreTheme(palette) { KitRoot { Lounge() } } }
+            waitFor(MembersText.LIST_TAG)
+            assertFalse("a pane is not a sheet", sheets.covering)
+            rule.onNodeWithTag(MembersText.LIST_TAG).performScrollToIndex(HITS / 2)
+            rule.onNodeWithText("person30", useUnmergedTree = true).assertIsDisplayed()
+
+            rule.runOnIdle {
+                membersAsked = true
+                width.value = WidthRange.Compact
+            }
+            rule.waitForIdle()
+            assertTrue("a sheet over the chat", sheets.covering)
+            rule.onNodeWithText("person30", useUnmergedTree = true).assertIsDisplayed()
+
+            rule.runOnIdle { width.value = WidthRange.Wide }
+            rule.waitForIdle()
+            assertFalse(sheets.covering)
+            rule.onNodeWithText("person30", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    private fun waitFor(tag: String) {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) {
+            check(System.nanoTime() < deadline) { "nothing tagged $tag" }
+            rule.runOnIdle {}
+            rule.mainClock.advanceTimeByFrame()
+            Thread.sleep(10)
         }
     }
 

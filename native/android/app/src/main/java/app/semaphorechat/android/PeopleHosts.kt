@@ -166,7 +166,16 @@ fun MembersSheetHost(
     } else {
         null
     }
-    MembersSheet(open = true, model = members, onRetry = model.store::retry, onClose = onClose, onOpen = onOpen, onLongPress = onLongPress)
+    MembersSheet(
+        open = true,
+        model = members,
+        onRetry = model.store::retry,
+        onClose = onClose,
+        onOpen = onOpen,
+        onLongPress = onLongPress,
+        inPanel = inPanel,
+        listState = listState,
+    )
 }
 
 /**
