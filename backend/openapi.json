@@ -16162,6 +16162,10 @@
           "expiresAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "canLift": {
+            "type": "boolean",
+            "description": "Whether the caller may lift this timeout as far as who set it goes: not\ntheir own, and not set by a higher role (the instance owner skips both).\nRemoving it needs TIMEOUT_USER as well. Absent when there is no timeout."
           }
         },
         "required": [

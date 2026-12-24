@@ -85,6 +85,12 @@ export class ModerationLogDto {
 export class TimeoutStatusResponseDto {
   isTimedOut: boolean;
   expiresAt?: Date;
+  /**
+   * Whether the caller may lift this timeout as far as who set it goes: not
+   * their own, and not set by a higher role (the instance owner skips both).
+   * Removing it needs TIMEOUT_USER as well. Absent when there is no timeout.
+   */
+  canLift?: boolean;
 }
 
 export class ModerationLogsResponseDto {

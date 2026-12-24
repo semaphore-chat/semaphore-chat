@@ -299,6 +299,31 @@ export class ModerationService {
     );
   }
 
+  /**
+   * Why `viewerId` may not lift a ban or timeout `setById` put on `userId`, or
+   * null when they may: nobody lifts their own, or one set by a higher role
+   * (the instance owner is above both).
+   */
+  private async liftRefusal(
+    communityId: string,
+    userId: string,
+    setById: string | null,
+    viewerId: string,
+    viewerRole: string | undefined,
+  ): Promise<'own' | 'higher' | null> {
+    if (viewerRole === InstanceRole.OWNER) return null;
+    if (userId === viewerId) return 'own';
+    if (
+      setById &&
+      setById !== viewerId &&
+      (await this.getUserBestRolePosition(setById, communityId)) <
+        (await this.getUserBestRolePosition(viewerId, communityId))
+    ) {
+      return 'higher';
+    }
+    return null;
+  }
+
   async unbanUser(
     communityId: string,
     userId: string,
@@ -315,18 +340,18 @@ export class ModerationService {
     }
 
     // The same rule as lifting a timeout
-    if (moderatorRole !== InstanceRole.OWNER) {
-      if (userId === moderatorId) {
-        throw new ForbiddenException('You cannot lift your own ban');
-      }
-      if (
-        ban.moderatorId &&
-        ban.moderatorId !== moderatorId &&
-        (await this.getUserBestRolePosition(ban.moderatorId, communityId)) <
-          (await this.getUserBestRolePosition(moderatorId, communityId))
-      ) {
-        throw new ForbiddenException('Cannot lift a ban set by a higher role');
-      }
+    const refusal = await this.liftRefusal(
+      communityId,
+      userId,
+      ban.moderatorId,
+      moderatorId,
+      moderatorRole,
+    );
+    if (refusal === 'own') {
+      throw new ForbiddenException('You cannot lift your own ban');
+    }
+    if (refusal === 'higher') {
+      throw new ForbiddenException('Cannot lift a ban set by a higher role');
     }
 
     await this.databaseService.communityBan.update({
@@ -693,20 +718,18 @@ export class ModerationService {
     }
 
     // Serving a timeout, or set by a higher rank: not yours to lift
-    if (moderatorRole !== InstanceRole.OWNER) {
-      if (userId === moderatorId) {
-        throw new ForbiddenException('You cannot lift your own timeout');
-      }
-      if (
-        timeout.moderatorId &&
-        timeout.moderatorId !== moderatorId &&
-        (await this.getUserBestRolePosition(timeout.moderatorId, communityId)) <
-          (await this.getUserBestRolePosition(moderatorId, communityId))
-      ) {
-        throw new ForbiddenException(
-          'Cannot lift a timeout set by a higher role',
-        );
-      }
+    const refusal = await this.liftRefusal(
+      communityId,
+      userId,
+      timeout.moderatorId,
+      moderatorId,
+      moderatorRole,
+    );
+    if (refusal === 'own') {
+      throw new ForbiddenException('You cannot lift your own timeout');
+    }
+    if (refusal === 'higher') {
+      throw new ForbiddenException('Cannot lift a timeout set by a higher role');
     }
 
     await this.databaseService.communityTimeout.delete({
@@ -756,26 +779,57 @@ export class ModerationService {
     });
   }
 
-  async isUserTimedOut(
+  /** The timeout in force, if any. An expired one is cleaned up on the way. */
+  private async activeTimeout(
     communityId: string,
     userId: string,
-  ): Promise<{ isTimedOut: boolean; expiresAt?: Date }> {
+  ): Promise<CommunityTimeout | null> {
     const timeout = await this.databaseService.communityTimeout.findUnique({
       where: { communityId_userId: { communityId, userId } },
     });
 
-    if (!timeout) {
-      return { isTimedOut: false };
-    }
+    if (!timeout) return null;
 
     // Check if timeout has expired
     if (timeout.expiresAt < new Date()) {
       // Auto-clean expired timeout
       await this.deleteExpiredTimeout(timeout.id);
-      return { isTimedOut: false };
+      return null;
     }
 
+    return timeout;
+  }
+
+  async isUserTimedOut(
+    communityId: string,
+    userId: string,
+  ): Promise<{ isTimedOut: boolean; expiresAt?: Date }> {
+    const timeout = await this.activeTimeout(communityId, userId);
+    if (!timeout) return { isTimedOut: false };
     return { isTimedOut: true, expiresAt: timeout.expiresAt };
+  }
+
+  /** `isUserTimedOut`, plus whether the viewer may lift it (see liftRefusal). */
+  async getTimeoutStatus(
+    communityId: string,
+    userId: string,
+    viewerId: string,
+    viewerRole?: string,
+  ): Promise<{ isTimedOut: boolean; expiresAt?: Date; canLift?: boolean }> {
+    const timeout = await this.activeTimeout(communityId, userId);
+    if (!timeout) return { isTimedOut: false };
+    const refusal = await this.liftRefusal(
+      communityId,
+      userId,
+      timeout.moderatorId,
+      viewerId,
+      viewerRole,
+    );
+    return {
+      isTimedOut: true,
+      expiresAt: timeout.expiresAt,
+      canLift: refusal === null,
+    };
   }
 
   async getTimeoutList(communityId: string) {
