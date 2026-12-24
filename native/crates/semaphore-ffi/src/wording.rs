@@ -31,3 +31,26 @@ pub fn count_label(count: u64) -> String {
 pub fn used_up_label() -> String {
     wording::USED_UP.into()
 }
+
+/// The players' speeds.
+#[uniffi::export]
+pub fn playback_speeds() -> Vec<f32> {
+    wording::PLAYBACK_SPEEDS.to_vec()
+}
+
+#[uniffi::export]
+pub fn speed_label(speed: f32) -> String {
+    wording::speed_label(speed)
+}
+
+/// The warning that this account was signed in to on another device.
+#[uniffi::export]
+pub fn new_sign_in_warning(ip_address: Option<String>) -> String {
+    wording::new_sign_in(ip_address.as_deref())
+}
+
+/// Who removed a message and why; null when neither is known.
+#[uniffi::export]
+pub fn removed_line(by: Option<String>, reason: Option<String>) -> Option<String> {
+    wording::removed_line(by.as_deref(), reason.as_deref())
+}

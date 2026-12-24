@@ -38,6 +38,8 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Auth | Registration (server mode, invite code) | done: in the app, with the server's mode, core's field rules and the server's refusal; an opened invite link fills the code (#1202) | `screens/AuthScreens.kt` (`RegisterScreen`), `app/AuthStore.kt` | #1170 |
 | Auth | Forgot / reset password | done: in the app: send the mail, then paste the link or token, or open `semaphore://reset-password`; another server's link never sends its token (#1202) | `screens/AuthScreens.kt` (`ForgotPasswordScreen`, `ResetPasswordScreen`), `app/AuthStore.kt` | #1170 |
 | Auth | Sign in with the browser (PKCE) | done: a Custom Tab opens the server's page; it hands the code back in an `app.semaphorechat.android://sign-in` link to `BrowserSignInActivity`, not a loopback listener, which a frozen background app can't answer; shown only where the server says `appBrowserLogin` | `screens/AuthScreens.kt` (`BrowserSignInPanel`), `app/AuthStore.kt`, `app/BrowserSignInActivity.kt` | #1170 |
+| Auth | Warning when a desktop app signs in | done: a banner with Review sessions and Dismiss, on whatever screen is up, per account | `app/AccountNoticeStore.kt`, `screens/TopChrome.kt` | |
+| Auth | Warning when the phone can't keep you signed in | done: once per run after sign-in, and on the sign-in screen when the saved session couldn't be read | `app/AccountNoticeStore.kt`, `screens/TopChrome.kt` | |
 | Auth | First-run instance setup | n/a: finished on the web, as on desktop (owner decision) | `screens/AuthScreens.kt:181` | |
 | Auth | Join a community by invite link or code | done: "Add a community" sheet (dock "+", sheet foot, empty state); core reads the link and refuses another server's | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
 | Auth | Create a community | done: same sheet, core's field rules, shown only with the permission | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
@@ -125,7 +127,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/VoiceScreens.kt` (`FullscreenShare`), `app/FullscreenWindow.kt` | #994 |
 | Voice | Watch / Stop watching (opt-in streams) | done: a camera or share downloads nothing until Watch (tile button, tap on a share, or the options sheet); Stop watching in the sheet, the large view and fullscreen; core's `track_reception` decides, and a watched picture off screen is paused, not dropped | `app/voice/SubscriptionPolicy.kt`, `app/voice/CallWatches.kt`, `kit/kit/voice/ParticipantGrid.kt` | #1125 |
 | Voice | Finding shares | done: Live marks on tiles and on the current room's card, "Live: Sam" in the call's status line and call bar, moving between shares under the large one; who is live in a room you are not in is missing (the server does not send it) | `kit/voice/ParticipantGrid.kt`, `screens/VoiceScreens.kt`, `screens/LoungeScreens.kt` | |
-| Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
+| Voice | Persistent call bar elsewhere in the app | done: it and the other app-wide rows sit above the page, not over its header | `kit/kit/voice/CallBar.kt:52` | |
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
 | Voice | Connection quality indicator | done: your bars always in the call's header (and on the call bar when poor); a tile's only when poor or lost | `kit/kit/voice/QualityBars.kt`, `screens/VoiceScreens.kt` | #1183 |
 | Voice | Audio output choice (speaker, earpiece, Bluetooth) | done | `kit/kit/voice/AudioOutputSheet.kt:29` | |
@@ -178,7 +180,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Settings | Edit profile: name, status, about, avatar, banner | done; the card in the settings list shows your status and opens your profile | `screens/SettingsScreens.kt:807` | |
 | Settings | Profile of another user | done (the profile sheet) | `screens/ProfileSheet.kt` | #1157 |
 | Settings | Notifications, Voice & video, Appearance, Privacy, Sessions, Updates | done | `screens/SettingsModels.kt:20` | |
-| Settings | Self-update from the signed feed | done (Android only) | `app/UpdateController.kt:42` | |
+| Settings | Self-update from the signed feed | done (Android only): the row can be closed per version and is hidden during a call | `app/UpdateController.kt:42` | |
 | Settings | About: version, licence, source, third-party licences | done: Settings > About (the version, AGPL-3.0-only, Source code in the browser, the bundled libraries with their licences) and the version at the foot of Settings | `screens/SettingsScreens.kt` (`AboutScreen`), `app/SettingsHost.kt` | #1193 |
 | Settings | Keyboard shortcuts sheet | n/a (phone) | — | |
 | Settings | Desktop app tab (close to tray, backend URL) | n/a (desktop only) | — | |
@@ -223,6 +225,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 |---|---|---|---|---|
 | Platform | Refresh token in the Android keystore | done | `app/KeystoreSecretStore.kt:50` | |
 | Platform | Network loss, suspend and resume | done | `app/HostLifecycle.kt:16`, `app/SemaphoreHost.kt:385` | |
+| Platform | "You're offline" and "Reconnecting" outside chats | done: a line above every signed-in screen; chats and threads keep their own | `app/TopChromeHost.kt`, `screens/TopChrome.kt` | |
 | Platform | Copy to clipboard | done | `app/MainActivity.kt:910` | |
 | Platform | `semaphore://` links open the app | done: community, channel, DM list, DM, invite and reset-password (signed out); after sign-in when signed out; a place this account can't see says so; a link never joins, sends or calls | `app/src/main/AndroidManifest.xml`, `app/SemaphoreHost.kt` (`openAppLink`), `app/AppModel.kt` | #1177 |
 | Platform | Invite links open the join flow | done: `semaphore://join/CODE` opens the invite's check (after sign-in when signed out; Create an account gets the code); https links can't be App Links on self-hosted servers, so they are pasted | `app/src/main/AndroidManifest.xml`, `app/AppModel.kt` (`openInviteLink`) | |
@@ -237,7 +240,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
-| Auth and onboarding | 9 | 0 | 0 | 0 | 1 |
+| Auth and onboarding | 11 | 0 | 0 | 0 | 1 |
 | Communities and channels | 12 | 1 | 0 | 0 | 0 |
 | Messaging | 32 | 4 | 0 | 0 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
@@ -247,8 +250,8 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 7 | 0 | 0 | 0 | 1 |
-| Platform | 7 | 1 | 0 | 0 | 1 |
-| **Total** | **134** | **6** | **1** | **0** | **8** |
+| Platform | 8 | 1 | 0 | 0 | 1 |
+| **Total** | **137** | **6** | **1** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 

@@ -110,8 +110,8 @@ sealed interface CoreNotice {
     data class CommunityRemoved(val communityId: String, val message: String) : CoreNotice
     data class ChannelRemoved(val communityId: String, val channelId: String) : CoreNotice
 
-    /** A desktop app signed in to this account, from [ipAddress] if the server knows it. */
-    data class DesktopSignedIn(val ipAddress: String?, val atMs: Long) : CoreNotice
+    /** [userId]'s account was signed in to on another device, from [ipAddress] if the server knows it. */
+    data class DesktopSignedIn(val userId: String, val ipAddress: String?, val atMs: Long) : CoreNotice
 }
 
 /**
@@ -888,7 +888,7 @@ class CoreStore(
                     CoreNotice.ChannelRemoved(event.communityId, event.channelId),
                 )
                 is CoreEvent.DesktopSignedIn -> noticeFlow.tryEmit(
-                    CoreNotice.DesktopSignedIn(event.ipAddress, event.atMs),
+                    CoreNotice.DesktopSignedIn(event.userId, event.ipAddress, event.atMs),
                 )
                 // In order, on this one coroutine: a reset and the inserts after it stay in order.
                 is CoreEvent.MessagesChanged ->

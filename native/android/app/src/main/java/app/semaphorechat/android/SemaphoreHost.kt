@@ -39,6 +39,7 @@ import uniffi.semaphore.MediaReport
 import uniffi.semaphore.NetworkState
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SessionState
+import uniffi.semaphore.SessionStorage
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
 import uniffi.semaphore_mobile.MobileHost
@@ -94,6 +95,8 @@ object SemaphoreHost {
         private val telecom: TelecomSession? = null,
         /** What is still sending, and what that keeps running (#1622). */
         val uploads: UploadWatch,
+        /** Sign-ins on other devices and a session that won't be kept, collected from the start. */
+        val accountNotices: AccountNoticeStore? = null,
     ) {
         /**
          * How many remote audio tracks of [identity] the room has subscribed (the engine's own
@@ -661,7 +664,10 @@ object SemaphoreHost {
         telecom?.started(model)
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues, telecom, uploads)
+        val accountNotices = AccountNoticeStore(store.notices, store.session, modelScope) {
+            core.sessionStorage() == SessionStorage.UNAVAILABLE
+        }
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues, telecom, uploads, accountNotices)
         var tapped: NotificationTap? = null
         var friends: FriendsTap? = null
         var call: CallTap? = null
