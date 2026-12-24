@@ -27,6 +27,7 @@ import {
   NATIVE_DOWNLOAD_URLS, createGlibcReader, nativeMoveStatus, shouldClaimLinks,
   type Machine, type NativeMoveStatus,
 } from './native-move';
+import { isNoUpdateError } from './update-error';
 import { createAppUrlPolicy, type AppUrlPolicy } from './navigation-policy';
 
 // The app's log file (electron-log's default location: Linux
@@ -593,6 +594,11 @@ function setupAutoUpdater() {
   });
 
   autoUpdater.on('error', (err: Error) => {
+    if (isNoUpdateError(err)) {
+      console.log('No update: the latest release has no update file for this app.');
+      mainWindow?.webContents.send('update-not-available');
+      return;
+    }
     console.error('Error in auto-updater:', err);
     if (mainWindow) {
       mainWindow.webContents.send('update-error', err);
