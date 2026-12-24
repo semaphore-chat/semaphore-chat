@@ -343,6 +343,21 @@ describe('Replay preview flow (e2e)', () => {
     return fs.readFile(out);
   }
 
+  const audioPackets = async (file: string) =>
+    (
+      await ffmpegExec.runFfmpeg(
+        ['-v', 'error', '-select_streams', 'a', '-show_entries'].concat([
+          'packet=pts_time',
+          '-of',
+          'csv=p=0',
+          file,
+        ]),
+        { timeoutMs: 30_000, binary: 'ffprobe' },
+      )
+    )
+      .trim()
+      .split('\n').length;
+
   const durationOf = async (file: string) =>
     Number(
       (
@@ -395,6 +410,10 @@ describe('Replay preview flow (e2e)', () => {
       ]);
       expect(later.equals(expected)).toBe(false);
       expect(await durationOf(clip)).toBeCloseTo(endSeconds - startSeconds, 0);
+      // ...with sound all the way, silent or not (1024 samples a packet)
+      expect(await audioPackets(clip)).toBeGreaterThan(
+        ((endSeconds - startSeconds) * 48000) / 1024 - 4,
+      );
       await fs.rm(clip);
     },
   );
@@ -424,11 +443,88 @@ describe('Replay preview flow (e2e)', () => {
     await fs.rm(clip);
   });
 
+  /** Matroska blocks of 6-byte silent audio frames, in a cluster of their own */
+  function audioCluster(fromMs: number, frames: number): Buffer {
+    const silent = Buffer.from('211004608c1c', 'hex');
+    const time = Buffer.alloc(8);
+    time.writeBigUInt64BE(BigInt(fromMs));
+    const blocks = Array.from({ length: frames }, (_, i) => {
+      const at = Buffer.alloc(2);
+      at.writeInt16BE(Math.round((i * 1024) / 48));
+      return Buffer.concat([
+        Buffer.from([0xa3, 0x80 | (4 + silent.length), 0x82]),
+        at,
+        Buffer.from([0x80]),
+        silent,
+      ]);
+    });
+    return Buffer.concat([
+      Buffer.from('1f43b67501ffffffffffffff', 'hex'),
+      Buffer.from([0xe7, 0x88]),
+      time,
+      ...blocks,
+    ]);
+  }
+
+  it.each([
+    ['only a header in the index', 0, 0],
+    ['an index that stopped early', 20, 0],
+    ['video that stops while the audio goes on', 20, 100],
+  ])(
+    'captures the open chunk to its end with %s',
+    async (_, records, moreAudio) => {
+      await open(0);
+      const part = path.join(dir, `${chunkName(5)}.mkv.part`);
+      const index = path.join(dir, `${chunkName(5)}.idx`);
+      await fs.truncate(index, HEADER + records * RECORD);
+      if (moreAudio) await fs.appendFile(part, audioCluster(2000, moreAudio));
+      // What a remux of the file (the capture's old way) makes of it
+      const remux = path.join(root, `remux-${Math.random()}.mp4`);
+      await ffmpegExec.runFfmpeg(
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'matroska',
+          '-i',
+          part,
+          '-c',
+          'copy',
+          remux,
+        ],
+        { timeoutMs: 60_000 },
+      );
+      const expected = await durationOf(remux);
+
+      const capture = await service().createSnapshot(f.id.owner, session, {
+        preview: false,
+      });
+      const clip = await service().copyClipNow(capture, {
+        startSeconds: 0,
+        endSeconds: capture.plan.durationSeconds,
+      });
+
+      expect(expected).toBeGreaterThan(moreAudio ? 3.9 : 1.9);
+      expect(Math.abs(capture.plan.durationSeconds - expected)).toBeLessThan(
+        0.05,
+      );
+      expect(Math.abs((await durationOf(clip)) - expected)).toBeLessThan(0.1);
+      await fs.rm(clip);
+      // A preview still goes by the index alone
+      if (records) {
+        const preview = await post();
+        expect(preview.durationSeconds).toBeLessThan(1);
+      }
+    },
+  );
+
   /** Make the preview 64 MB long, more than the sockets buffer */
   async function enlarge(id: string): Promise<number> {
     const snapshot = await snapshotOf(id);
     const length = 64 * 1024 * 1024;
-    const headLength = (await fs.stat(snapshot.path)).size;
+    const headLength = (await fs.stat(path.join(snapshot.dir, 'preview.head')))
+      .size;
     await fs.writeFile(path.join(snapshot.dir, 'big'), Buffer.alloc(length, 1));
     await fs.writeFile(
       path.join(snapshot.dir, 'preview.json'),
@@ -479,6 +575,85 @@ describe('Replay preview flow (e2e)', () => {
     expect(received).toBe(size);
     await get(id, { Range: 'bytes=0-0' }).expect(404);
   });
+
+  const heldReads = async (id: string) =>
+    (await fs.readdir((await snapshotOf(id)).dir)).filter((n) =>
+      n.startsWith('ref-live-'),
+    ).length;
+
+  /** Wait (bounded) until no read holds the snapshot */
+  async function released(id: string) {
+    for (let i = 0; i < 500 && (await heldReads(id)) > 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(await heldReads(id)).toBe(0);
+  }
+
+  it('allows 16 reads at once per user; a finished or left one frees its place', async () => {
+    await share();
+    const { snapshotId: id } = await post();
+    // Finished reads don't count
+    for (let i = 0; i < 20; i++) {
+      await get(id, { Range: 'bytes=0-0' }).expect(206);
+    }
+    await enlarge(id);
+
+    const readers: Awaited<ReturnType<typeof paused>>[] = [];
+    for (let i = 0; i < 16; i++) readers.push(await paused(id));
+    await get(id, { Range: 'bytes=0-0' }).expect(429);
+
+    readers.pop()!.request.destroy();
+    let status = 429;
+    for (let i = 0; i < 300 && status === 429; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      status = (await get(id, { Range: 'bytes=0-0' })).status;
+    }
+    expect(status).toBe(206);
+    for (const reader of readers) reader.request.destroy();
+    await released(id);
+  });
+
+  it.each(['short', 'gone'])(
+    'drops the connection when a file is %s mid-read, and frees the place',
+    async (how) => {
+      await share();
+      const { snapshotId: id } = await post();
+      const size = await enlarge(id);
+      const snapshot = await snapshotOf(id);
+      // Two files, so that the second is opened only once the first is sent
+      const big = path.join(snapshot.dir, 'big');
+      const next = path.join(snapshot.dir, 'next');
+      await fs.copyFile(big, next);
+      const head = size - 64 * 1024 * 1024;
+      const half = 32 * 1024 * 1024;
+      await fs.writeFile(
+        path.join(snapshot.dir, 'preview.json'),
+        JSON.stringify([
+          { at: head, length: half, file: 'big', from: 0 },
+          { at: head + half, length: half, file: 'next', from: 0 },
+        ]),
+      );
+
+      // More failed reads than the user has places
+      for (let i = 0; i < 17; i++) {
+        const { response } = await paused(id);
+        expect(response.statusCode).toBe(200);
+        if (how === 'gone') await fs.rename(next, `${next}.away`);
+        else await fs.truncate(next, 1000);
+        let received = 0;
+        response.on('data', (c: Buffer) => (received += c.length));
+        response.on('error', () => undefined);
+        await new Promise((resolve) => response.on('close', resolve));
+        expect(response.complete).toBe(false);
+        expect(received).toBeLessThan(size);
+        if (how === 'gone') await fs.rename(`${next}.away`, next);
+        else await fs.copyFile(big, next);
+      }
+
+      await released(id);
+      await get(id, { Range: 'bytes=0-0' }).expect(206);
+    },
+  );
 
   it('holds little memory for slow readers, and closes their files when they leave', async () => {
     await share();

@@ -51,6 +51,7 @@ import {
   ChunkIndex,
   chunkDurationSeconds,
   chunkIndexPath,
+  openChunkDurationSeconds,
   readChunkIndex,
   readChunkIndexes,
 } from './replay-chunk-index';
@@ -122,12 +123,25 @@ const UNCONSUMED_SCAN_MAX = 1000;
 const CLIP_OUTCOME_TTL_SECONDS = 24 * 3600;
 /** How long a request waits once the finalize has its clip (it is nearly done). */
 const CLIP_LATE_WAIT_MS = 2 * 60 * 1000;
-/** One preview snapshot per user at a time (the lock's longest life). */
-const SNAPSHOT_LOCK_MS = 5 * 60 * 1000;
+/**
+ * One preview snapshot per user at a time, held with a short lock, renewed
+ * while it is made: one whose process died doesn't block the next for long.
+ */
+const SNAPSHOT_LOCK_MS = 8_000;
+const SNAPSHOT_LOCK_RENEW_MS = 2_500;
 /** How long a preview waits for the user's other one. */
 const SNAPSHOT_LOCK_WAIT_MS = 10_000;
 /** A read gives a preview's record its full life again when less is left. */
 const SNAPSHOT_RENEW_SECONDS = 1800;
+/** Reads stop doing that this long after the snapshot was made. */
+const SNAPSHOT_MAX_AGE_MS = 3 * 3600 * 1000;
+/** Reads tidy a session's snapshots at most this often. */
+const READ_TIDY_INTERVAL_MS = 30_000;
+/**
+ * The record's `path`. No such file is ever written: a replica from before an
+ * upgrade, which sends the file at `path`, answers 404.
+ */
+const SNAPSHOT_NO_FILE = 'no-single-file';
 /** Clip entries this close to the range get their silence filled in too. */
 const SILENCE_MARGIN_SECONDS = 1;
 /**
@@ -166,8 +180,10 @@ export interface ReplaySnapshot {
   sessionId: string;
   /** Absolute path of the snapshot's directory (outside the session's) */
   dir: string;
-  /** Absolute path of the preview's head (the MP4 up to its media data) */
+  /** A file that never exists (see SNAPSHOT_NO_FILE) */
   path: string;
+  /** When it was made, in ms since the epoch */
+  createdAt: number;
   /** Length of the preview; absent when the snapshot has none */
   previewSize?: number;
   plan: RecordingPlan;
@@ -221,6 +237,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   private readonly chunkSeconds: number;
   private readonly queueEvents = new Map<string, QueueEvents>();
   private warnedCopies = false;
+  /** When a read last tidied each session's snapshots (by their directory) */
+  private readonly readTidies = new Map<string, number>();
   private readonly copySlots = new ProcessSlots(
     COPY_DOWNLOAD_SLOTS,
     COPY_SLOT_WAIT_MS,
@@ -532,27 +550,40 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    const renewal = setInterval(() => {
-      this.redis
-        .eval(
-          "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end return 0",
-          1,
-          key,
-          token,
-          START_LOCK_MS,
-        )
-        .catch((error: unknown) =>
-          this.logger.warn(
-            `Could not renew the replay start lock: ${getErrorMessage(error)}`,
-          ),
-        );
-    }, START_LOCK_RENEW_MS);
+    const renewal = this.renewLock(
+      key,
+      token,
+      START_LOCK_MS,
+      START_LOCK_RENEW_MS,
+    );
     try {
       return await make();
     } finally {
       clearInterval(renewal);
       await this.releaseLock(key, token);
     }
+  }
+
+  /** Keep a lock that is still ours, until the returned timer is cleared. */
+  private renewLock(
+    key: string,
+    token: string,
+    leaseMs: number,
+    everyMs: number,
+  ): ReturnType<typeof setInterval> {
+    return setInterval(() => {
+      this.redis
+        .eval(
+          "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end return 0",
+          1,
+          key,
+          token,
+          leaseMs,
+        )
+        .catch((error: unknown) =>
+          this.logger.warn(`Could not renew ${key}: ${getErrorMessage(error)}`),
+        );
+    }, everyMs);
   }
 
   /** Delete a lock only if it is still ours (it may have expired and been taken). */
@@ -589,9 +620,16 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    const renewal = this.renewLock(
+      key,
+      token,
+      SNAPSHOT_LOCK_MS,
+      SNAPSHOT_LOCK_RENEW_MS,
+    );
     try {
       return await make();
     } finally {
+      clearInterval(renewal);
       await this.releaseLock(key, token);
     }
   }
@@ -619,6 +657,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       dir,
       params.open,
       params.chunks.at(-1)?.seq ?? -1,
+      // A capture wants the newest seconds; a preview goes by the index
+      !params.preview,
     );
     steps.add('open chunk');
     const finished = await this.finishedChunks(
@@ -658,7 +698,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       userId,
       sessionId: session.id,
       dir,
-      path: output,
+      path: path.join(dir, SNAPSHOT_NO_FILE),
+      createdAt: Date.now(),
       previewSize,
       plan,
       concat: concatList(plan),
@@ -911,6 +952,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     dir: string,
     open: OpenChunk | null,
     afterSeq: number,
+    tail: boolean,
   ): Promise<SnapshotChunk | null> {
     if (
       !open ||
@@ -925,7 +967,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     // Gone as `.part`: just closed, and renamed
     for (const stillOpen of [true, false]) {
       const source = stillOpen ? final + PART_SUFFIX : final;
-      const options = { open: stillOpen, indexPath };
+      const options = { open: stillOpen, tail, indexPath };
       try {
         const { file, copied } = await this.keepFile(
           source,
@@ -942,7 +984,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
             seq: open.seq,
             path: file,
             startSeconds: open.startSeconds,
-            durationSeconds: chunkDurationSeconds(index),
+            durationSeconds: openChunkDurationSeconds(index),
             width: open.width,
             height: open.height,
             hasAudio: open.hasAudio,
@@ -1122,7 +1164,10 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     try {
       // A long watch doesn't expire half-way
       const key = snapshotKey(snapshotId);
-      if ((await this.redis.ttl(key)) < SNAPSHOT_RENEW_SECONDS) {
+      if (
+        Date.now() - snapshot.createdAt < SNAPSHOT_MAX_AGE_MS &&
+        (await this.redis.ttl(key)) < SNAPSHOT_RENEW_SECONDS
+      ) {
         await this.redis.expire(key, SNAPSHOT_TTL_SECONDS);
       }
     } catch (error) {
@@ -1133,9 +1178,21 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       snapshot,
       release: async () => {
         await end();
-        await this.tidySnapshots(path.dirname(snapshot.dir));
+        await this.tidyAfterRead(path.dirname(snapshot.dir));
       },
     };
+  }
+
+  /** tidySnapshots, not for every range a player asks for. */
+  private async tidyAfterRead(snapshotsDir: string): Promise<void> {
+    const now = Date.now();
+    const due = now - READ_TIDY_INTERVAL_MS;
+    if ((this.readTidies.get(snapshotsDir) ?? 0) > due) return;
+    for (const [dir, at] of this.readTidies) {
+      if (at <= due) this.readTidies.delete(dir);
+    }
+    this.readTidies.set(snapshotsDir, now);
+    await this.tidySnapshots(snapshotsDir);
   }
 
   // ---------------------------------------------------------------------------

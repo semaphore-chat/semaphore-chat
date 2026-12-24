@@ -293,7 +293,7 @@ describe('Replay snapshots (e2e)', () => {
       const a = await make();
       // More than the sockets buffer, so it is still being sent
       const length = 64 * 1024 * 1024;
-      const headLength = (await fs.stat(a.path)).size;
+      const headLength = (await fs.stat(path.join(a.dir, 'preview.head'))).size;
       await fs.writeFile(path.join(a.dir, 'big'), Buffer.alloc(length));
       await fs.writeFile(
         path.join(a.dir, 'preview.json'),
@@ -327,7 +327,7 @@ describe('Replay snapshots (e2e)', () => {
 
     it('after it could not be sent', async () => {
       const a = await make();
-      await fs.rm(a.path);
+      await fs.rm(path.join(a.dir, 'preview.head'));
 
       await get(a).expect(404);
 

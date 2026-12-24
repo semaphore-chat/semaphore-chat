@@ -43,6 +43,11 @@ export interface ReadChunkIndexOptions {
    * index is stored.
    */
   open?: boolean;
+  /**
+   * Of an open chunk, also take the whole frames written after the last
+   * indexed one (for a capture, which wants the newest seconds).
+   */
+  tail?: boolean;
   /** The chunk's index, when it isn't beside `file` (see chunkIndexPath) */
   indexPath?: string;
 }
@@ -57,6 +62,8 @@ const MAX_DIMENSION = 16_384;
 const HEAD_BYTES = 4096;
 /** Chunks read at once by readChunkIndexes */
 const PARALLEL_CHUNKS = 4;
+/** 1024 samples at 48 kHz */
+const AAC_FRAME_SECONDS = 1024 / 48000;
 /** What the walk reads at a time: element headers, between skipped frames */
 const WALK_WINDOW = 512;
 
@@ -121,6 +128,21 @@ export async function readChunkIndex(
     if (!samples) {
       samples = [];
       await walk(handle, fileSize, head, 0, 0, samples);
+    } else if (options.open && options.tail) {
+      const indexed = samples.length;
+      const last = samples.at(-1);
+      try {
+        await walk(
+          handle,
+          fileSize,
+          head,
+          last ? last.offset + last.size : 0,
+          last ? (await clusterOf(handle, last))! : 0,
+          samples,
+        );
+      } catch {
+        samples.length = indexed;
+      }
     }
     if (!samples.some((s) => s.track === VIDEO_TRACK)) {
       throw new Error('no video frames in the chunk');
@@ -179,6 +201,18 @@ export function chunkDurationSeconds(index: ChunkIndex): number {
   steps.sort((a, b) => a - b);
   const step = steps[steps.length >> 1] || 33;
   return (times[times.length - 1] + step) / 1000;
+}
+
+/**
+ * The open chunk's length: the later of its last video and its last audio end
+ * (the video of a still screen can stop while the audio goes on).
+ */
+export function openChunkDurationSeconds(index: ChunkIndex): number {
+  const audio = index.samples.findLast((s) => s.track === AUDIO_TRACK);
+  return Math.max(
+    chunkDurationSeconds(index),
+    audio ? audio.ms / 1000 + AAC_FRAME_SECONDS : 0,
+  );
 }
 
 interface Head {

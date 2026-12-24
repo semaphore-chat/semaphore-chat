@@ -25,6 +25,10 @@ jest.mock('./replay-chunk-index', () => ({
   readChunkIndexes: jest.fn(),
 }));
 
+/** A preview's head file */
+const headOf = (snapshot: { dir: string }) =>
+  path.join(snapshot.dir, 'preview.head');
+
 /** Video frame times (ms) by chunk file name; one frame at 0 otherwise */
 const frames = new Map<string, number[]>();
 
@@ -434,8 +438,8 @@ describe('ReplayPassthroughService', () => {
       const snapshot = await service.createSnapshot('user-1', session);
 
       expect(ffmpeg).toEqual([]);
-      expect(path.basename(snapshot.path)).toBe('preview.head');
-      const head = await fs.readFile(snapshot.path);
+      expect(path.basename(snapshot.path)).toBe('no-single-file');
+      const head = await fs.readFile(headOf(snapshot));
       expect(head.toString('latin1', 4, 8)).toBe('ftyp');
       const layout = JSON.parse(
         await fs.readFile(path.join(snapshot.dir, 'preview.json'), 'utf8'),
@@ -584,6 +588,7 @@ describe('ReplayPassthroughService', () => {
       );
       expect(chunkIndex.readChunkIndex).toHaveBeenCalledWith(link, {
         open: true,
+        tail: false,
         indexPath: path.join(dir, 'c-000001.idx'),
       });
     });
@@ -681,6 +686,67 @@ describe('ReplayPassthroughService', () => {
       );
     });
 
+    it('a snapshot has a maximum age: reads stop renewing it after 3 hours', async () => {
+      const t = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      t.db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+      const snapshot = await t.service.createSnapshot('user-1', session);
+      t.redis.ttl.mockResolvedValue(60);
+      const read = async (age: number) => {
+        t.redis.get.mockResolvedValue(
+          JSON.stringify({ ...snapshot, createdAt: Date.now() - age }),
+        );
+        t.redis.expire.mockClear();
+        await (
+          await t.service.readSnapshot('user-1', snapshot.snapshotId)
+        ).release();
+        return t.redis.expire.mock.calls.length;
+      };
+
+      expect(await read(3 * 3600_000 - 5_000)).toBe(1);
+      expect(await read(3 * 3600_000 + 1)).toBe(0);
+    });
+
+    it("names no file in the record's path, so an older replica answers 404", async () => {
+      const t = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      t.db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+
+      const snapshot = await t.service.createSnapshot('user-1', session);
+
+      expect(path.dirname(snapshot.path)).toBe(snapshot.dir);
+      await expect(fs.stat(snapshot.path)).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    });
+
+    it('tidies for a read at most once every 30 s per session', async () => {
+      const t = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      t.db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+      const snapshot = await t.service.createSnapshot('user-1', session);
+      t.redis.get.mockResolvedValue(JSON.stringify(snapshot));
+      const tidy = jest
+        .spyOn(t.service as any, 'tidySnapshots')
+        .mockResolvedValue(undefined);
+      const start = Date.now();
+      const clock = jest.spyOn(Date, 'now');
+      const readAt = async (ms: number) => {
+        clock.mockReturnValue(start + ms);
+        await (
+          await t.service.readSnapshot('user-1', snapshot.snapshotId)
+        ).release();
+        return tidy.mock.calls.length;
+      };
+      try {
+        expect(await readAt(0)).toBe(1);
+        expect(await readAt(29_000)).toBe(1);
+        expect(await readAt(30_000)).toBe(2);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
     it('H.264: copyClipNow copies the range in the request and lets go of the snapshot', async () => {
       const { service, db } = snapshotSetup();
       await fs.writeFile(path.join(dir, h264(0).filename), '');
@@ -765,8 +831,8 @@ describe('ReplayPassthroughService', () => {
         service.createSnapshot('user-1', session),
         service.createSnapshot('user-1', session),
       ]);
-      await expect(fs.access(a.path)).resolves.toBeUndefined();
-      await expect(fs.access(b.path)).resolves.toBeUndefined();
+      await expect(fs.access(headOf(a))).resolves.toBeUndefined();
+      await expect(fs.access(headOf(b))).resolves.toBeUndefined();
     });
 
     it('keeps at most two previews of five made in a row', async () => {
@@ -783,7 +849,7 @@ describe('ReplayPassthroughService', () => {
 
       const left = await Promise.all(
         made.map((s) =>
-          fs.access(s.path).then(
+          fs.access(headOf(s)).then(
             () => true,
             () => false,
           ),
@@ -803,10 +869,10 @@ describe('ReplayPassthroughService', () => {
       for (let i = 0; i < 3; i++) {
         await service.createSnapshot('user-1', session);
       }
-      await expect(fs.access(held.path)).resolves.toBeUndefined();
+      await expect(fs.access(headOf(held))).resolves.toBeUndefined();
 
       await service.discardSnapshot(held);
-      await expect(fs.access(held.path)).resolves.toBeUndefined();
+      await expect(fs.access(headOf(held))).resolves.toBeUndefined();
       expect(redis.del).not.toHaveBeenCalledWith(
         `replay:snapshot:${held.snapshotId}`,
       );
@@ -821,7 +887,7 @@ describe('ReplayPassthroughService', () => {
         preview: false,
       });
 
-      await expect(fs.access(snapshot.path)).rejects.toThrow();
+      await expect(fs.access(headOf(snapshot))).rejects.toThrow();
       expect(ffmpeg).toEqual([]);
       await service.discardSnapshot(snapshot);
       await expect(fs.access(snapshot.dir)).rejects.toThrow();
@@ -846,7 +912,7 @@ describe('ReplayPassthroughService', () => {
       await service.sweepWork();
       await expect(fs.access(idle.dir)).rejects.toThrow();
       await expect(fs.access(recent.dir)).resolves.toBeUndefined();
-      await expect(fs.access(shown.path)).resolves.toBeUndefined();
+      await expect(fs.access(headOf(shown))).resolves.toBeUndefined();
 
       db.egressSession.findMany.mockResolvedValue([]); // the share ended
       await service.sweepWork();
@@ -939,7 +1005,7 @@ describe('ReplayPassthroughService', () => {
         const snapshot = await service.createSnapshot('user-1', session);
 
         expect(survived).toBe(true);
-        await expect(fs.access(snapshot.path)).resolves.toBeUndefined();
+        await expect(fs.access(headOf(snapshot))).resolves.toBeUndefined();
         expect(jest.getTimerCount()).toBe(0);
 
         jest
@@ -1034,9 +1100,9 @@ describe('ReplayPassthroughService', () => {
 
       await reading.release();
 
-      await expect(fs.access(c.path)).resolves.toBeUndefined();
-      await expect(fs.access(b.path)).resolves.toBeUndefined();
-      await expect(fs.access(a.path)).rejects.toThrow();
+      await expect(fs.access(headOf(c))).resolves.toBeUndefined();
+      await expect(fs.access(headOf(b))).resolves.toBeUndefined();
+      await expect(fs.access(headOf(a))).rejects.toThrow();
     });
 
     it("one run of a clip job ending does not let go of another run's files", async () => {
@@ -1223,6 +1289,30 @@ describe('ReplayPassthroughService', () => {
       }
     });
 
+    it('the snapshot lock is short, renewed while the build runs, and no longer', async () => {
+      const { service, redis } = setup();
+      jest.useFakeTimers();
+      try {
+        let done!: () => void;
+        const making = service.withSnapshotLock(
+          'user-1',
+          () => new Promise<void>((resolve) => (done = resolve)),
+        );
+        await jest.advanceTimersByTimeAsync(25_000);
+        const renewals = () =>
+          redis.eval.mock.calls.filter((c) => String(c[0]).includes('PEXPIRE'))
+            .length;
+        expect(redis.set.mock.calls[0][3]).toBeLessThan(10_000);
+        expect(renewals()).toBe(10);
+        done();
+        await making;
+        await jest.advanceTimersByTimeAsync(25_000);
+        expect(renewals()).toBe(10);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('withSnapshotLock waits for the other preview, then makes this one', async () => {
       const { service, redis } = setup();
       redis.set.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
@@ -1347,7 +1437,8 @@ describe('ReplayPassthroughService', () => {
       userId: 'user-1',
       sessionId: 'session-1',
       dir: '/segments/_replay-work/snapshots/session-1/snap-1',
-      path: '/segments/_replay-work/snapshots/session-1/snap-1/preview.head',
+      path: '/segments/_replay-work/snapshots/session-1/snap-1/no-single-file',
+      createdAt: 0,
       plan: {
         entries: [],
         durationSeconds: 300,

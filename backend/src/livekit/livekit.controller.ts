@@ -79,6 +79,13 @@ import { STORED_FILE_CSP } from '@/file/file-disposition';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 import { sendPreview } from './replay-preview-response';
 
+/** Preview reads one user may have in progress, per API process */
+const PREVIEW_READS_PER_USER = 16;
+
+/** Rate limit tracker: the signed-in user (the auth guard runs first) */
+const byUser = (req: Record<string, unknown>): string =>
+  (req.user as AuthenticatedRequest['user']).id;
+
 @Controller('livekit')
 @UseGuards(JwtAuthGuard, RbacGuard)
 export class LivekitController {
@@ -89,6 +96,8 @@ export class LivekitController {
    * temporary disk, so a user gets one at a time (429 for a second).
    */
   private readonly replayDownloads = new Set<string>();
+  /** Preview reads in progress, by user */
+  private readonly previewReads = new Map<string, number>();
 
   constructor(
     private readonly livekitService: LivekitService,
@@ -466,9 +475,9 @@ export class LivekitController {
   @Get('replay/preview/snapshot/:snapshotId')
   // A player asks in many ranges; the global limits would cut a few seeks off
   @Throttle({
-    short: { limit: 100, ttl: 1000 },
-    medium: { limit: 600, ttl: 10000 },
-    long: { limit: 3000, ttl: 60000 },
+    short: { limit: 100, ttl: 1000, getTracker: byUser },
+    medium: { limit: 600, ttl: 10000, getTracker: byUser },
+    long: { limit: 3000, ttl: 60000, getTracker: byUser },
   })
   @ApiOkResponse({
     description: 'Preview snapshot (MP4)',
@@ -481,6 +490,28 @@ export class LivekitController {
     @Param('snapshotId', ParseUUIDPipe) snapshotId: string,
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
+  ): Promise<void> {
+    const userId = req.user.id;
+    const reads = this.previewReads.get(userId) ?? 0;
+    if (reads >= PREVIEW_READS_PER_USER) {
+      throw new ThrottlerException(
+        'Too many replay preview requests at once. Wait a moment and try again.',
+      );
+    }
+    this.previewReads.set(userId, reads + 1);
+    try {
+      await this.servePreview(snapshotId, req, res);
+    } finally {
+      const left = this.previewReads.get(userId)! - 1;
+      if (left > 0) this.previewReads.set(userId, left);
+      else this.previewReads.delete(userId);
+    }
+  }
+
+  private async servePreview(
+    snapshotId: string,
+    req: AuthenticatedRequest,
+    res: Response,
   ): Promise<void> {
     const { release, ...file } =
       await this.livekitReplayService.getPreviewSnapshot(
