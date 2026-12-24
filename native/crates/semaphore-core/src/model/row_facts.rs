@@ -12,24 +12,30 @@ const GROUP_WINDOW_MS: i64 = 5 * 60 * 1000;
 /// Shown for a message whose author's account is gone.
 pub const DELETED_USER: &str = "[Deleted User]";
 
+/// Shown for an integration's message whose name has nothing left to show.
+pub const NAMELESS_WEBHOOK: &str = "Webhook";
+
 /// Who a row shows as: a webhook's name first (its post has no author), else the display name,
-/// else the username (else the id, while the user is still being read).
+/// else the username. Empty while the user is still being read: an id is no name.
 pub fn author_name(webhook: Option<&WebhookView>, author: &UserView) -> String {
-    if let Some(name) = webhook.and_then(|webhook| webhook_name(&webhook.name)) {
+    name_to_show(webhook.map(|webhook| webhook.name.as_str()), author)
+}
+
+/// [`author_name`], for a caller that has only the webhook's name.
+pub(super) fn name_to_show(webhook: Option<&str>, author: &UserView) -> String {
+    if let Some(name) = webhook.and_then(webhook_name) {
         return name;
     }
-    if author.id.is_empty() && author.username.is_empty() {
-        return DELETED_USER.to_owned();
+    let person = author
+        .display_name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&author.username);
+    if person.is_empty() && author.id.is_empty() {
+        let nobody = webhook.map_or(DELETED_USER, |_| NAMELESS_WEBHOOK);
+        return nobody.to_owned();
     }
-    [
-        author.display_name.as_deref().unwrap_or_default(),
-        &author.username,
-        &author.id,
-    ]
-    .into_iter()
-    .find(|name| !name.is_empty())
-    .unwrap_or_default()
-    .to_owned()
+    person.to_owned()
 }
 
 /// Whether a message addresses `user_id`: by name, by `@here`, `@channel` or `@everyone`, or by
@@ -143,14 +149,22 @@ mod tests {
         let ava = user("u1", "ava", Some("Ava"));
         assert_eq!(author_name(None, &ava), "Ava");
         assert_eq!(author_name(None, &user("u1", "ava", Some(""))), "ava");
-        assert_eq!(author_name(None, &user("u1", "", None)), "u1");
+        assert_eq!(author_name(None, &user("u1", "", None)), "", "still read");
         assert_eq!(author_name(None, &UserView::default()), DELETED_USER);
         let none = UserView::default();
         assert_eq!(
             author_name(Some(&hook("Deploy\u{202e}\nbot")), &none),
             "Deploybot"
         );
-        assert_eq!(author_name(Some(&hook("\u{202e}")), &none), DELETED_USER);
+        assert_eq!(
+            author_name(Some(&hook("\u{202e}")), &none),
+            NAMELESS_WEBHOOK
+        );
+        // A quote is named as the message it quotes.
+        let quote = crate::model::quote_author_name;
+        assert_eq!(quote(None, &none), DELETED_USER);
+        assert_eq!(quote(None, &ava), "Ava");
+        assert_eq!(quote(Some("Deploy\nbot"), &none), "Deploybot");
     }
 
     #[test]

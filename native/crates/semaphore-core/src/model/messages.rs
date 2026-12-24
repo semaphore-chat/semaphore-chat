@@ -135,16 +135,9 @@ pub fn quote_author_mark(webhook: Option<&str>) -> String {
     webhook.map(|_| APP_MARK.to_owned()).unwrap_or_default()
 }
 
-/// Who a quote is shown as: the webhook's name first (its post has no author), else the display
-/// name, else the username.
+/// Who a quote is shown as: named as the message it quotes is (`author_name`).
 pub fn quote_author_name(webhook: Option<&str>, author: &UserView) -> String {
-    webhook.and_then(webhook_name).unwrap_or_else(|| {
-        author
-            .display_name
-            .clone()
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| author.username.clone())
-    })
+    super::row_facts::name_to_show(webhook, author)
 }
 
 /// As sent. The image and favicon are third-party URLs: core passes them on and loads nothing.
