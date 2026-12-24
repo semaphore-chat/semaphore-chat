@@ -5,6 +5,14 @@ import { StorageService } from '@/storage/storage.service';
 import { IStorageProvider } from '@/storage/interfaces/storage-provider.interface';
 import { Prisma } from '@prisma/client';
 import { isPrismaError } from '@/common/utils/prisma.utils';
+import {
+  releaseUnusedUploads,
+  UNUSED_UPLOAD_AGE_MS,
+  unusedUpload,
+} from '@/common/utils/file-release.utils';
+
+/** How many files one transaction of releaseUnusedUploads looks at. */
+const UNUSED_UPLOAD_BATCH = 100;
 
 @Injectable()
 export class FileService {
@@ -43,6 +51,35 @@ export class FileService {
     } catch (error) {
       this.logger.warn(`Failed to mark file ${fileId} for deletion:`, error);
       // Don't throw - we don't want to fail message updates if file is already deleted
+    }
+  }
+
+  /**
+   * Releases uploads that no message ever took: a client that crashed, lost
+   * its connection or had its send refused. They would otherwise count against
+   * the uploader's quota for good. The clean-up below then removes them.
+   */
+  @Cron(CronExpression.EVERY_DAY_AT_4AM)
+  async releaseUnusedUploads() {
+    const cutoff = new Date(Date.now() - UNUSED_UPLOAD_AGE_MS);
+    let after = '';
+    let released = 0;
+    for (;;) {
+      // Walks the primary key; each NOT EXISTS uses the fileId index of
+      // MessageAttachment, the rest are small tables
+      const rows = await this.databaseService.$queryRaw<{ id: string }[]>`
+        SELECT f."id" FROM "File" f
+        WHERE f."id" > ${after} AND ${unusedUpload(cutoff)}
+        ORDER BY f."id" LIMIT ${UNUSED_UPLOAD_BATCH}`;
+      if (rows.length === 0) break;
+      const ids = rows.map((row) => row.id);
+      released += await this.databaseService.$transaction((tx) =>
+        releaseUnusedUploads(tx, ids, cutoff),
+      );
+      after = ids[ids.length - 1];
+    }
+    if (released > 0) {
+      this.logger.log(`Released ${released} uploads that no message used`);
     }
   }
 
