@@ -216,9 +216,10 @@ describe('replay chunk index', () => {
     const whole = await read(OPEN, true);
     const cut = whole.samples[30];
     await fs.truncate(at(OPEN), cut.offset + 2);
-    expect((await read(OPEN, true)).samples).toEqual(
-      whole.samples.slice(0, 30),
-    );
+    const index = await read(OPEN, true);
+    expect(index.samples).toEqual(whole.samples.slice(0, 30));
+    // Still the index's: an open chunk is walked only without a usable one
+    expect(index.walked).toBe(false);
   });
 
   it('has nothing of an open chunk with nothing indexed yet', async () => {
