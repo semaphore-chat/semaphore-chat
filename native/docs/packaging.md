@@ -933,7 +933,9 @@ The release steps are the repository's (CLAUDE.md, "Cutting a release"); for nat
    whole release (`assets/` and `notes.md`) as the artifact `release-X.Y.Z`. A pull request that
    touches the release plumbing runs the same dry run for the next minor version.
 2. Check the artifact: install a package, `semaphore-app --version`, read `notes.md`.
-3. **Publish** by pushing the tag: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
+3. **Publish** by pushing the tag, on the commit you dry-ran: `git tag -a vX.Y.Z -m "vX.Y.Z" &&
+   git push origin vX.Y.Z`. A full release is tagged on `main`; a hotfix on its `hotfix/X.Y.Z`
+   branch, not on `main` (`git switch hotfix/X.Y.Z && git pull --ff-only` first).
    (Dispatch never publishes: a tag created by the workflow's token would not start
    `docker-publish.yml` and `helm-publish.yml`.)
 4. Verify: `gh release view vX.Y.Z` lists the native files, `native-latest.json`,
@@ -958,7 +960,8 @@ jobs; never delete a published release.**
   arrival cancels the pending one before it starts. Nothing is half-written; it only needs a
   re-run. If re-running isn't possible, use "Manual feed recovery" above.
 - A build job failed: a re-run fixes a passing fault. For a code fault, fix it on `main` and tag
-  the **next** version (release tags can't be moved or deleted). If the failed version had a
+  the **next** version (release tags can't be moved or deleted); for a failed hotfix, cherry-pick
+  the fix onto its branch and tag the next version there. If the failed version had a
   `Parts:` line or was a full release, list in the next one every part
   that isn't published yet: CI asks what was published, and a failed tag doesn't count for what
   it didn't publish.
