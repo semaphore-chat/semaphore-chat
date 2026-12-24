@@ -14,6 +14,7 @@ use crate::panel::PanelClock;
 use crate::stories::{Story, StoryEnv};
 use crate::theme::SemTheme;
 use gpui_kit::*;
+use semaphore_core::invites::{InviteStatus, InviteUsage};
 use semaphore_core::model::{
     AdminActionKind as K, AdminInvitesView, AdminOp, AdminPage, InstanceAdminCaps, LoadState,
 };
@@ -209,6 +210,75 @@ pub(super) fn stories() -> Vec<Story> {
                 w,
                 cx,
             )
+        }),
+        ("admin-invites-ready-light", |_, w, cx| {
+            crate::stories::light_theme(cx);
+            plain(owner(), ready(), w, cx)
+        }),
+        ("admin-invites-filtered", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.filter(Some(InviteStatus::Expired), None, window, cx);
+            })
+        }),
+        ("admin-invites-filtered-none", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.filter(
+                    Some(InviteStatus::Disabled),
+                    Some(InviteUsage::Exhausted),
+                    window,
+                    cx,
+                );
+            })
+        }),
+        ("admin-invites-filtered-used-up", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.filter(Some(InviteStatus::MaxedOut), None, window, cx);
+            })
+        }),
+        ("admin-invites-create-exact-empty-tried", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.open_create("", ExpiryPreset::Never, true, window, cx);
+                page.type_expiry("", window, cx);
+            })
+        }),
+        ("admin-invites-create-exact", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.open_create("5", ExpiryPreset::Never, false, window, cx);
+                page.type_expiry("2027-03-01 18:30", window, cx);
+            })
+        }),
+        ("admin-invites-create-exact-empty", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.open_create("", ExpiryPreset::Never, false, window, cx);
+                page.type_expiry("", window, cx);
+            })
+        }),
+        ("admin-invites-create-exact-past-light", |_, w, cx| {
+            crate::stories::light_theme(cx);
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.open_create("", ExpiryPreset::Never, false, window, cx);
+                page.type_expiry("2001-01-01", window, cx);
+            })
+        }),
+        ("admin-invites-create-not-allowed", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.set_refused(vec!["c-nightowl".into(), "c-archived".into()], cx);
+                page.open_create("", ExpiryPreset::Never, false, window, cx);
+            })
+        }),
+        ("admin-invites-create-not-allowed-long-light", |_, w, cx| {
+            crate::stories::light_theme(cx);
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                let long =
+                    "A community name that keeps going and going well past one line of the dialog";
+                page.set_communities(
+                    vec![community("c-long", long), community("c-other", long)],
+                    LoadState::Ready,
+                    cx,
+                );
+                page.set_refused(vec!["c-long".into()], cx);
+                page.open_create("", ExpiryPreset::Never, false, window, cx);
+            })
         }),
         ("admin-invites-limited", |_, w, cx| {
             plain(reader(), ready(), w, cx)

@@ -80,6 +80,8 @@ export interface Conversation {
     onLoadNewer?: () => Promise<void>;
     isLoadingNewer?: boolean;
     hasNewer?: boolean;
+    olderFailed?: boolean;
+    newerFailed?: boolean;
     unreadCount: number;
     lastReadIndex: number;
     highlightMessageId?: string;
@@ -126,6 +128,8 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
     onLoadNewer,
     isLoadingNewer,
     hasNewer,
+    olderFailed,
+    newerFailed,
   } = messagesHookResult;
   // Only the live (normal) window can detach from the present (#404); the anchored window has no such state.
   const isDetachedFromPresent = 'isDetachedFromPresent' in messagesHookResult ? messagesHookResult.isDetachedFromPresent : undefined;
@@ -213,6 +217,8 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
     !!marker &&
     !covered &&
     !isLoading &&
+    // It floats over the top of the list, where a failed older page has its retry.
+    !olderFailed &&
     unreadBarShown({
       count: marker.unreadCount,
       lastReadIndex,
@@ -262,6 +268,8 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
       onLoadNewer,
       isLoadingNewer,
       hasNewer,
+      olderFailed,
+      newerFailed,
       unreadCount,
       lastReadIndex,
       highlightMessageId,

@@ -1,5 +1,5 @@
-//! The community switcher in the frame's dock slot (design §3.1, the web's `ShellDock`): the Inbox,
-//! every community the server lists for this user (a mention count, or the new-messages dot), and
+//! The community switcher in the frame's dock slot (design §3.1, the web's `ShellDock`): Home, the
+//! Inbox, every community the server lists for this user (a mention count, or the new-messages dot), and
 //! "All communities", which opens the sheet. The kit's Dock makes it one keyboard list. On a phone
 //! ThreeIslands puts it at the bottom edge; at compact and wide above the left island.
 
@@ -31,6 +31,7 @@ pub struct DockCommunity {
 pub enum DockCurrent {
     Community(String),
     Inbox,
+    Home,
     #[default]
     None,
 }
@@ -58,6 +59,7 @@ pub struct ShellDock {
     current: DockCurrent,
     inbox_count: u32,
     status: DockStatus,
+    on_home: Option<Act>,
     on_inbox: Option<Act>,
     on_all: Option<Act>,
     on_community: Option<IdAct>,
@@ -70,6 +72,7 @@ impl ShellDock {
             current,
             inbox_count: 0,
             status,
+            on_home: None,
             on_inbox: None,
             on_all: None,
             on_community: None,
@@ -79,6 +82,11 @@ impl ShellDock {
     /// DM unread plus channel mentions (design PA-6, `lines::inbox_count`).
     pub fn inbox_count(mut self, count: u32) -> Self {
         self.inbox_count = count;
+        self
+    }
+
+    pub fn on_home(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_home = Some(std::rc::Rc::new(handler));
         self
     }
 
@@ -107,6 +115,15 @@ impl RenderOnce for ShellDock {
             &[]
         };
         let has_items = !shown.is_empty() || self.status == DockStatus::Loading;
+        let on_home = self.on_home.clone();
+        let home = IconButton::new("dock-home", LoungeIcon::House, "Home")
+            .variant(IconButtonVariant::Soft)
+            .current(self.current == DockCurrent::Home)
+            .on_click(move |_, window, cx| {
+                if let Some(open) = &on_home {
+                    open(window, cx);
+                }
+            });
         let on_inbox = self.on_inbox.clone();
         let inbox = IconButton::new("dock-inbox", LoungeIcon::Inbox, "Inbox")
             .variant(IconButtonVariant::Primary)
@@ -128,7 +145,9 @@ impl RenderOnce for ShellDock {
                     open(window, cx);
                 }
             });
-        let mut dock = Dock::new("shell-dock", DOCK_LABEL).start(DockEntry::button("inbox", inbox));
+        let mut dock = Dock::new("shell-dock", DOCK_LABEL)
+            .start(DockEntry::button("home", home))
+            .start(DockEntry::button("inbox", inbox));
         if has_items {
             dock = dock.start(DockDivider);
         }

@@ -71,6 +71,20 @@ class IncomingCallControllerTest {
     )
 
     @Test
+    fun aRingIsReadInItsTurnSoAnOlderReadNeverWins() = runTest {
+        val outputs = FakeOutputs()
+        val controller = controller(outputs, mutableListOf())
+        var held: Ring? = ring()
+        controller.update { RingNow(held, foreground = true, inCall = false) }
+        // The ring ends before the first read's turn comes.
+        held = null
+        controller.update { RingNow(held, foreground = true, inCall = false) }
+        runCurrent()
+        assertNull(controller.ring.value)
+        assertEquals(emptyList<String>(), outputs.log)
+    }
+
+    @Test
     fun aRingInAProcessWithNoWindowIsANotification() = runTest {
         val state = HostLifecycle()
         state.notificationAction(true)

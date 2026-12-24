@@ -29,6 +29,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -1219,3 +1222,14 @@ const val LEAVE_COMMUNITY_FAILED = "Couldn't leave the community. Try again."
  */
 fun coreErrorText(error: Throwable): String? =
     (error as? CoreException.Refused)?.refusalMessage?.takeIf { it.isNotBlank() }
+
+/**
+ * Runs [action] for what this flow emits, a burst merged into one run that follows it. The flow is
+ * read where it is emitted, so nothing is dropped while [action] waits (`EventPipe.observed` drops
+ * the oldest of a slow collector's events). For an [action] that reads the state as it is then.
+ */
+internal suspend fun <T> Flow<T>.collectMerged(action: suspend () -> Unit): Unit = coroutineScope {
+    val due = Channel<Unit>(Channel.CONFLATED)
+    launch(Dispatchers.Unconfined) { collect { due.trySend(Unit) } }
+    for (next in due) action()
+}

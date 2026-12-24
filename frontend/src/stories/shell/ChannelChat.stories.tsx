@@ -35,6 +35,7 @@ import { composerDraftStorageKey } from '../../hooks/useComposerDraft';
 import { RECENT_EMOJI_STORAGE_KEY } from '../../data/chat/useEmojiPicker';
 import { showcaseGifHandlers } from '../fixtures/showcaseGifs';
 import { threadCatchUp } from '../fixtures/threadCatchUp';
+import { deletePendingUpload, setPendingUpload, type PendingFile } from '../../utils/pendingUploadStore';
 
 const chat = LOUNGE_ROUTES.find((route) => route.path === LOUNGE_CHAT_FIXTURE_PATH)!;
 const CHANNEL = 'ch-general';
@@ -376,6 +377,62 @@ export const ManyMessages = story({
   ],
 });
 
+/** An older page that fails: the loaded messages stay, with the failure and a retry over their top. */
+export const OlderPageFailed = story({
+  handlers: [
+    http.get(messagesPath, ({ request }) =>
+      new URL(request.url).searchParams.get('continuationToken') === 'page-2'
+        ? HttpResponse.json({ statusCode: 500, message: 'nope' }, { status: 500 })
+        : HttpResponse.json({ messages: [...NUMBERED].reverse().slice(0, 4), continuationToken: 'page-2' }),
+    ),
+  ],
+});
+
+/** The reader's own message with files on their way: one uploading, one finishing, one failed, one waiting. */
+const uploadFile = (localId: string, name: string, patch: Partial<PendingFile>): PendingFile => ({
+  localId,
+  file: new File([], name),
+  name,
+  size: 4_200_000,
+  mimeType: 'application/pdf',
+  previewUrl: null,
+  status: 'waiting',
+  progress: 0,
+  fileId: null,
+  error: null,
+  ...patch,
+});
+
+function Uploading(): null {
+  useEffect(() => {
+    const own = MESSAGES.find((m) => m.authorId === 'me')!;
+    setPendingUpload({
+      clientId: 'pending-story-uploads',
+      messageId: own.id,
+      hasText: true,
+      files: [
+        uploadFile('f0', 'match-recording.pdf', { status: 'uploading', progress: 0.4 }),
+        uploadFile('f1', 'notes.pdf', { status: 'attaching', progress: 1 }),
+        uploadFile('f2', 'bracket.pdf', { status: 'failed', error: 'Network error while uploading' }),
+        uploadFile('f3', 'a-very-long-file-name-that-does-not-fit-on-a-phone-screen.pdf', {}),
+      ],
+    });
+    return () => deletePendingUpload('pending-story-uploads');
+  }, []);
+  return null;
+}
+export const UploadTiles = story({ extra: <Uploading /> });
+
+/** A jump (search, pin, notification) to a message that was deleted: the app's notice says so. */
+export const JumpToDeleted = story({
+  search: '?highlight=deleted-message',
+  handlers: [
+    http.get(`/api/messages/channel/${CHANNEL}/around/:messageId`, () =>
+      HttpResponse.json({ statusCode: 404, message: 'Message not found' }, { status: 404 }),
+    ),
+  ],
+});
+
 /** Forty messages, the first of which were read: the unread divider is above the view, so the bar shows. */
 const unreadCounts = (lastReadMessageId: string, unreadCount: number) =>
   http.get('/api/read-receipts/unread-counts', () =>
@@ -667,7 +724,7 @@ const remoteOffHandler = http.get('/api/appearance-settings', () =>
     intensity: 'minimal',
     baseColor: '#8e75ff',
     matchSystem: false,
-    newDesign: false,
+    newDesign: true,
     loadRemoteContent: false,
     createdAt: '2025-01-01T00:00:00Z',
     updatedAt: '2025-01-01T00:00:00Z',

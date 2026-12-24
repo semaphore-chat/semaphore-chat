@@ -1047,7 +1047,7 @@ pub fn stories() -> Vec<Story> {
                     update: crate::update::UpdateStatus::Ready {
                         version: "1.4.0".into(),
                         how: crate::update::ReadyHow::Package {
-                            command: "sudo apt install '/home/mike/.cache/semaphore/updates/semaphore-chat-native_1.4.0_amd64.deb'".into(),
+                            command: Some("sudo apt install '/home/mike/.cache/semaphore/updates/semaphore-chat-native_1.4.0_amd64.deb'".into()),
                         },
                     },
                     ..sample_desktop(LinkHandler::PackageOwned)
@@ -1055,6 +1055,22 @@ pub fn stories() -> Vec<Story> {
                 cx,
             )
         }),
+        Story::new(
+            "settings-desktop-update-ready-no-command-light",
+            |_, _, cx| {
+                crate::stories::light_theme(cx);
+                desktop_story(
+                    DesktopAppState {
+                        update: crate::update::UpdateStatus::Ready {
+                            version: "1.4.0".into(),
+                            how: crate::update::ReadyHow::Package { command: None },
+                        },
+                        ..sample_desktop(LinkHandler::PackageOwned)
+                    },
+                    cx,
+                )
+            },
+        ),
         Story::new("settings-desktop-update-failed", |_, _, cx| {
             desktop_story(
                 DesktopAppState {

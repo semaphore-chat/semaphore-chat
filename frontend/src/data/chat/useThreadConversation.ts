@@ -77,10 +77,13 @@ export function useThreadConversation({ parentMessageId, parent }: UseThreadConv
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   // Pages loaded since the thread opened: a list keys its "new reply" announcements on it, so a page is never news.
   const [pagesLoaded, setPagesLoaded] = useState(0);
+  // The thread whose next page failed.
+  const [failedFor, setFailedFor] = useState<string | null>(null);
   /** Resolves true if the page was added to the list. */
   const loadMore = useCallback(async (): Promise<boolean> => {
     if (!continuationToken || isLoading) return false;
     setIsLoadingMore(true);
+    setFailedFor(null);
     try {
       const nextPage = await queryClient.fetchQuery(
         threadsControllerGetRepliesOptions({
@@ -104,6 +107,7 @@ export function useThreadConversation({ parentMessageId, parent }: UseThreadConv
       return added;
     } catch (loadError) {
       logger.error('Failed to load more thread replies:', loadError);
+      setFailedFor(parentMessageId);
       return false;
     } finally {
       setIsLoadingMore(false);
@@ -119,6 +123,7 @@ export function useThreadConversation({ parentMessageId, parent }: UseThreadConv
     refetch,
     loadMore,
     isLoadingMore,
+    loadFailed: failedFor === parentMessageId,
     pagesLoaded,
     isSubscribed,
     toggleSubscription,

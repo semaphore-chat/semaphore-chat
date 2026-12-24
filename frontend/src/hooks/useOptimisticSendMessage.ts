@@ -26,6 +26,7 @@ import {
   hasAttachmentSend,
   pendingAttachmentCount,
   startAttachmentUploads,
+  whileSending,
 } from "../utils/attachmentSend";
 import { EMPTY_MESSAGE_FIELDS, type Message } from "../types/message.type";
 import { isDeletedWhileSending, newSendIdentity } from "../utils/sendAck";
@@ -182,7 +183,11 @@ export async function retryOptimisticMessage(
 
   inFlightClientIds.add(clientId);
   try {
-    const result = await rawSendMessage(retryPayload);
+    const result = await whileSending(
+      clientId,
+      () => rawSendMessage(retryPayload),
+      (sent) => sent.messageId,
+    );
     reconcileAfterSend(queryClient, queryKey, clientId, optimisticMessage, result);
     // A message with files: now that it exists, upload them.
     if (result.success && result.messageId && hasAttachmentSend(clientId)) {

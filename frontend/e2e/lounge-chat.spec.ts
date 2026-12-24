@@ -22,7 +22,7 @@ const PHONE = { width: 390, height: 844 };
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const chatHeading = (page: Page, name: string) => page.getByRole('heading', { name: `# ${name}`, level: 1 });
 const messages = (page: Page) => page.getByRole('list', { name: 'Messages' });
-const row = (page: Page, text: string) => messages(page).getByRole('article').filter({ hasText: text });
+const row = (page: Page, text: string | RegExp) => messages(page).getByRole('article').filter({ hasText: text });
 
 /** Opens a channel's chat on `where` with the new design on for this tab (`?design=lounge`), plus any other query. */
 async function openChat(page: Page, communityId: string, channelId: string, query = '', where: LoungeWhere = 'fixture'): Promise<void> {
@@ -102,7 +102,8 @@ test.describe('The Lounge chat (390 px)', () => {
     const { context, page } = await openSession(browser, world.member, PHONE);
     try {
       await openChat(page, world.c1.id, world.c1.lobbyId, `highlight=${target}`, where);
-      const highlighted = row(page, 'numbered message 3');
+      // Not 30 to 39: the list loads on to the newest once it stands at the target.
+      const highlighted = row(page, /numbered message 3(?!\d)/);
       await expect(highlighted).toBeInViewport(EVENTUAL);
       // The param is cleared once the jump settles, to the chat's own path (the fixture stays on the fixture).
       await expect(page).toHaveURL(hashUrl(chatPath(where, world.c1.id, world.c1.lobbyId)), EVENTUAL);
