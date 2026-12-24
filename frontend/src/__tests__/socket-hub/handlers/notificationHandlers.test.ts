@@ -794,10 +794,30 @@ describe('notificationHandlers', () => {
   });
 
   describe('handleNotificationDismissed', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const dismiss = (notificationId = 'notif-1') => {
+      handleNotificationDismissed({ notificationId }, queryClient);
+    };
+    const settle = () => vi.advanceTimersByTime(NOTIFICATIONS_REFETCH_MAX_WAIT_MS);
+
+    it('refetches once for a burst, as a deleted thread sends', () => {
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+      for (let i = 0; i < 40; i++) dismiss(`notif-${i}`);
+      // A read in the same burst keeps the channel counts in it
+      handleNotificationsRead({ scope: 'all' }, queryClient);
+      settle();
+
+      expect(invalidate).toHaveBeenCalledTimes(3);
+    });
+
     it('refetches the notification list and the unread badge', () => {
       const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
 
-      handleNotificationDismissed({ notificationId: 'notif-1' }, queryClient);
+      dismiss();
+      settle();
 
       expect(invalidate.mock.calls).toEqual([
         [{ queryKey: notificationsKey }],
@@ -810,7 +830,8 @@ describe('notificationHandlers', () => {
     it('invalidates the badge count because a dismissed unread row leaves it out', () => {
       const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
 
-      handleNotificationDismissed({ notificationId: 'notif-1' }, queryClient);
+      dismiss();
+      settle();
 
       expect(invalidate).toHaveBeenCalledWith({ queryKey: unreadCountKey });
     });
@@ -821,7 +842,8 @@ describe('notificationHandlers', () => {
       });
       queryClient.setQueryData(optionKey, makeNotificationList([]));
 
-      handleNotificationDismissed({ notificationId: 'notif-1' }, queryClient);
+      dismiss();
+      settle();
 
       expect(
         queryClient.getQueryCache().find({ queryKey: optionKey })?.state

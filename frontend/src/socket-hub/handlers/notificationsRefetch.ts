@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import {
   notificationsControllerGetNotificationsQueryKey,
   notificationsControllerGetUnreadCountQueryKey,
+  readReceiptsControllerGetUnreadCountsQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
 
 /** Quiet time that ends a burst: short enough that one event feels immediate. */
@@ -13,6 +14,8 @@ interface PendingRefetch {
   timer: ReturnType<typeof setTimeout>;
   /** When the burst's first event arrived. */
   since: number;
+  /** An event of the burst changed the per-channel counts too. */
+  unreadCounts: boolean;
 }
 
 const pending = new WeakMap<QueryClient, PendingRefetch>();
@@ -23,9 +26,16 @@ export function cancelNotificationsRefetch(queryClient: QueryClient): void {
   pending.delete(queryClient);
 }
 
-/** Refetch the notification list and unread badge once per burst of calls. */
-export function scheduleNotificationsRefetch(queryClient: QueryClient): void {
+/**
+ * Refetch the notification list and unread badge once per burst of calls, and
+ * with `unreadCounts` the channels' counts too.
+ */
+export function scheduleNotificationsRefetch(
+  queryClient: QueryClient,
+  options: { unreadCounts?: boolean } = {},
+): void {
   const since = pending.get(queryClient)?.since ?? Date.now();
+  const unreadCounts = !!(options.unreadCounts || pending.get(queryClient)?.unreadCounts);
   cancelNotificationsRefetch(queryClient);
   const delay = Math.max(
     0,
@@ -39,6 +49,11 @@ export function scheduleNotificationsRefetch(queryClient: QueryClient): void {
     void queryClient.invalidateQueries({
       queryKey: notificationsControllerGetUnreadCountQueryKey(),
     });
+    if (unreadCounts) {
+      void queryClient.invalidateQueries({
+        queryKey: readReceiptsControllerGetUnreadCountsQueryKey(),
+      });
+    }
   }, delay);
-  pending.set(queryClient, { timer, since });
+  pending.set(queryClient, { timer, since, unreadCounts });
 }

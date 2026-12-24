@@ -369,3 +369,63 @@ export async function releaseUnusedProfilePictures(
     Prisma.sql`(${picked}) AND ${UNUSED_PROFILE_PICTURE}`,
   );
 }
+
+/** How long an upload no message took is left before it is released. */
+export const UNUSED_UPLOAD_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * SQL over `"File" f`: a message upload from before `cutoff` that nothing uses.
+ * Every table and column that can point at a File has to be listed here; this
+ * deletes users' files.
+ */
+export function unusedUpload(cutoff: Date): Prisma.Sql {
+  // "uploadedAt" is a UTC timestamp without time zone
+  const before = cutoff.toISOString().replace('Z', '');
+  return Prisma.sql`
+    f."deletedAt" IS NULL
+    AND f."resourceType" = ${ResourceType.MESSAGE_ATTACHMENT}::"ResourceType"
+    AND f."uploadedAt" < ${before}::timestamp(3)
+    AND NOT EXISTS (SELECT 1 FROM "MessageAttachment" x WHERE x."fileId" = f."id")
+    AND NOT EXISTS (SELECT 1 FROM "ReplayClip" x WHERE x."fileId" = f."id")
+    AND NOT EXISTS (SELECT 1 FROM "CustomEmoji" x WHERE x."fileId" = f."id")
+    AND NOT EXISTS (SELECT 1 FROM "SoundboardSound" x WHERE x."fileId" = f."id")
+    AND NOT EXISTS (SELECT 1 FROM "User" x
+      WHERE x."avatarUrl" = f."id" OR x."bannerUrl" = f."id")
+    AND NOT EXISTS (SELECT 1 FROM "Community" x
+      WHERE x."avatar" = f."id" OR x."banner" = f."id")
+    AND NOT EXISTS (SELECT 1 FROM "Webhook" x
+      WHERE strpos(x."avatarUrl", f."id") > 0)`;
+}
+
+/**
+ * Releases those of `fileIds` that are still unused, giving the storage back,
+ * and returns how many. An attach locks its files before it commits
+ * (assertFilesStillLive), so it either is seen here or fails.
+ */
+export async function releaseUnusedUploads(
+  tx: Prisma.TransactionClient,
+  fileIds: string[],
+  cutoff: Date,
+): Promise<number> {
+  const picked = Prisma.sql`f."id" IN (${Prisma.join(fileIds)})`;
+  // The storage goes back to the uploaders: their rows come before the files
+  await tx.$queryRaw`
+    SELECT "id" FROM "User" WHERE "id" IN (
+      SELECT f."uploadedById" FROM "File" f WHERE ${picked}
+    )
+    ORDER BY "id" FOR NO KEY UPDATE`;
+  const live = Prisma.sql`${picked} AND f."deletedAt" IS NULL`;
+  await lockFiles(tx, live);
+  const countLive = async () => {
+    const [{ count }] = await tx.$queryRaw<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM "File" f WHERE ${live}`;
+    return count;
+  };
+  const before = await countLive();
+  // A statement of its own, after the locks: it sees attaches that committed
+  await softDeleteFiles(
+    tx,
+    Prisma.sql`(${picked}) AND ${unusedUpload(cutoff)}`,
+  );
+  return before - (await countLive());
+}

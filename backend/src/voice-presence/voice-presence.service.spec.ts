@@ -1898,7 +1898,6 @@ describe('VoicePresenceService', () => {
         channelId,
         userId,
         undefined,
-        undefined,
         'LK_new',
       );
 
@@ -2007,7 +2006,6 @@ describe('VoicePresenceService', () => {
       await service.handleWebhookParticipantJoined(
         dmGroupId,
         userId,
-        undefined,
         undefined,
         'LK_new',
       );

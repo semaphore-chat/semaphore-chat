@@ -14,6 +14,7 @@ import { DatabaseService } from '@/database/database.service';
 import { MessageDispatchService } from './message-dispatch.service';
 import { findSentMessage, isNonceCollision, SendTarget } from './message-nonce';
 import { toMessageDto } from './message.mapper';
+import { NotificationsService } from '@/notifications/notifications.service';
 import { MessagesService } from './messages.service';
 
 /**
@@ -35,6 +36,7 @@ export class MessageSendService {
     private readonly moderationService: ModerationService,
     private readonly readReceiptsService: ReadReceiptsService,
     private readonly websocketService: WebsocketService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async sendToChannel(authorId: string, dto: CreateMessageDto) {
@@ -200,7 +202,7 @@ export class MessageSendService {
   ) {
     this.readReceiptsService
       .markAsRead(userId, { lastReadMessageId, ...target })
-      .then((receipt) => {
+      .then(async (receipt) => {
         this.websocketService.sendToRoom(
           RoomName.user(userId),
           ServerEvents.READ_RECEIPT_UPDATED,
@@ -210,6 +212,11 @@ export class MessageSendService {
             lastReadMessageId: receipt.lastReadMessageId,
             lastReadAt: receipt.lastReadAt.toISOString(),
           },
+        );
+        // The mentions up to there were passed over, as with marking read
+        await this.notificationsService.markContextNotificationsAsRead(
+          userId,
+          receipt,
         );
       })
       .catch((error) =>

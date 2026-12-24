@@ -383,38 +383,6 @@ export class PresenceService {
   }
 
   /**
-   * Mark a user as online and refresh their TTL.
-   * @deprecated Use addConnection instead for proper multi-connection tracking
-   */
-  async setOnline(
-    userId: string,
-    ttlSeconds: number = DEFAULT_TTL_SECONDS,
-  ): Promise<void> {
-    // Add to online set
-    await this.redis.sadd(ONLINE_USERS_SET, userId);
-    // Set/refresh TTL for user
-    await this.redis.set(
-      USER_PRESENCE_KEY_PREFIX + userId,
-      '1',
-      'EX',
-      ttlSeconds,
-    );
-  }
-
-  /**
-   * Mark a user as offline immediately.
-   * @deprecated Use removeConnection instead for proper multi-connection tracking
-   */
-  async setOffline(userId: string): Promise<void> {
-    await this.redis.srem(ONLINE_USERS_SET, userId);
-    await this.redis.del(USER_PRESENCE_KEY_PREFIX + userId);
-    await this.redis.del(USER_CONNECTIONS_KEY_PREFIX + userId);
-    await this.redis.del(USER_IDLE_KEY_PREFIX + userId);
-    await this.redis.del(USER_SEEN_KEY_PREFIX + userId);
-    await this.redis.del(USER_STATUS_KEY_PREFIX + userId);
-  }
-
-  /**
    * Set the idle state for a specific connection. While idle, the hash value is
    * the millisecond timestamp when that connection started idling; HSETNX keeps
    * the first time across repeated heartbeats.

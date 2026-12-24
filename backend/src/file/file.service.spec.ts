@@ -398,4 +398,23 @@ describe('FileService', () => {
       expect(mockProvider.deleteFile).toHaveBeenCalledWith('/tmp/file.png');
     });
   });
+
+  describe('releaseUnusedUploads', () => {
+    it('goes on to the next batch when one keeps failing', async () => {
+      databaseService.$queryRaw.mockResolvedValue(
+        Array.from({ length: 101 }, (_, i) => ({ id: `f${i}`, size: 1 })),
+      );
+      // The first batch, then each of its files; the second batch works
+      let call = 0;
+      databaseService.$transaction.mockImplementation(() =>
+        ++call <= 101
+          ? Promise.reject(new Error('locked'))
+          : Promise.resolve(1),
+      );
+
+      await expect(service.releaseUnusedUploads()).resolves.toBeUndefined();
+
+      expect(databaseService.$transaction).toHaveBeenCalledTimes(102);
+    });
+  });
 });

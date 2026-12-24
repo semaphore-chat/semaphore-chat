@@ -1,4 +1,5 @@
 import { PermissionsService } from '@/roles/permissions.service';
+import { NOTIFICATION_MESSAGE_NOT_REMOVED } from '@/common/utils/removed-message.utils';
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { ConfigService } from '@nestjs/config';
@@ -90,6 +91,8 @@ describe('NotificationsService', () => {
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
     mockDatabase.userBlock.findMany.mockResolvedValue([]);
+    // Nobody has read the message yet
+    mockDatabase.readReceipt.findMany.mockResolvedValue([]);
 
     const { unit, unitRef } = await TestBed.solitary(NotificationsService)
       .mock(DatabaseService)
@@ -1771,6 +1774,7 @@ describe('NotificationsService', () => {
         where: {
           userId,
           read: false,
+          AND: [NOTIFICATION_MESSAGE_NOT_REMOVED],
           OR: [
             { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
@@ -1888,6 +1892,7 @@ describe('NotificationsService', () => {
         where: {
           userId: 'user-1',
           read: false,
+          AND: [NOTIFICATION_MESSAGE_NOT_REMOVED],
           OR: [
             { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
@@ -1973,6 +1978,7 @@ describe('NotificationsService', () => {
         where: {
           userId,
           read: false,
+          AND: [NOTIFICATION_MESSAGE_NOT_REMOVED],
           dismissed: false,
           OR: [
             { channelId: null, directMessageGroupId: null, messageId: null },
@@ -2264,14 +2270,20 @@ describe('NotificationsService', () => {
   });
 
   describe('markContextNotificationsAsRead', () => {
+    const lastReadAt = new Date('2026-01-01T00:00:00Z');
+
+    beforeEach(() => {
+      mockDatabase.message.findUnique.mockResolvedValue({ sentAt: lastReadAt });
+    });
+
     it('should mark channel mention notifications as read', async () => {
       mockDatabase.notification.updateMany.mockResolvedValue({ count: 3 });
 
-      const result = await service.markContextNotificationsAsRead(
-        'user-1',
-        'channel-1',
-        null,
-      );
+      const result = await service.markContextNotificationsAsRead('user-1', {
+        channelId: 'channel-1',
+        directMessageGroupId: null,
+        lastReadMessageId: 'msg-1',
+      });
 
       expect(result).toBe(3);
       expect(notificationsGateway.emitNotificationsRead).toHaveBeenCalledWith(
@@ -2284,7 +2296,17 @@ describe('NotificationsService', () => {
           read: false,
           channelId: 'channel-1',
           type: { in: ['USER_MENTION', 'SPECIAL_MENTION', 'CHANNEL_MESSAGE'] },
-          parentMessageId: null,
+          OR: [
+            { message: { deletedAt: { not: null } } },
+            {
+              parentMessageId: null,
+              OR: [
+                { messageId: null },
+                { messageId: 'msg-1' },
+                { message: { sentAt: { lt: lastReadAt } } },
+              ],
+            },
+          ],
         },
         data: { read: true },
       });
@@ -2293,11 +2315,11 @@ describe('NotificationsService', () => {
     it('should include DIRECT_MESSAGE type for DM groups', async () => {
       mockDatabase.notification.updateMany.mockResolvedValue({ count: 2 });
 
-      const result = await service.markContextNotificationsAsRead(
-        'user-1',
-        null,
-        'dm-group-1',
-      );
+      const result = await service.markContextNotificationsAsRead('user-1', {
+        channelId: null,
+        directMessageGroupId: 'dm-group-1',
+        lastReadMessageId: 'msg-1',
+      });
 
       expect(result).toBe(2);
       expect(notificationsGateway.emitNotificationsRead).toHaveBeenCalledWith(
@@ -2310,18 +2332,28 @@ describe('NotificationsService', () => {
           read: false,
           directMessageGroupId: 'dm-group-1',
           type: { in: ['USER_MENTION', 'SPECIAL_MENTION', 'DIRECT_MESSAGE'] },
-          parentMessageId: null,
+          OR: [
+            { message: { deletedAt: { not: null } } },
+            {
+              parentMessageId: null,
+              OR: [
+                { messageId: null },
+                { messageId: 'msg-1' },
+                { message: { sentAt: { lt: lastReadAt } } },
+              ],
+            },
+          ],
         },
         data: { read: true },
       });
     });
 
     it('should return 0 when no context provided', async () => {
-      const result = await service.markContextNotificationsAsRead(
-        'user-1',
-        null,
-        null,
-      );
+      const result = await service.markContextNotificationsAsRead('user-1', {
+        channelId: null,
+        directMessageGroupId: null,
+        lastReadMessageId: 'msg-1',
+      });
 
       expect(result).toBe(0);
       expect(mockDatabase.notification.updateMany).not.toHaveBeenCalled();
@@ -2331,7 +2363,11 @@ describe('NotificationsService', () => {
     it('announces nothing when no mention was unread', async () => {
       mockDatabase.notification.updateMany.mockResolvedValue({ count: 0 });
 
-      await service.markContextNotificationsAsRead('user-1', 'channel-1', null);
+      await service.markContextNotificationsAsRead('user-1', {
+        channelId: 'channel-1',
+        directMessageGroupId: null,
+        lastReadMessageId: 'msg-1',
+      });
 
       expect(notificationsGateway.emitNotificationsRead).not.toHaveBeenCalled();
     });
@@ -2339,7 +2375,11 @@ describe('NotificationsService', () => {
     it('requests a conversation read check even when no mention was unread', async () => {
       mockDatabase.notification.updateMany.mockResolvedValue({ count: 0 });
 
-      await service.markContextNotificationsAsRead('user-1', 'channel-1', null);
+      await service.markContextNotificationsAsRead('user-1', {
+        channelId: 'channel-1',
+        directMessageGroupId: null,
+        lastReadMessageId: 'msg-1',
+      });
 
       expect(notificationReadPushService.conversationRead).toHaveBeenCalledWith(
         'user-1',
@@ -2353,7 +2393,11 @@ describe('NotificationsService', () => {
     it('requests a DM conversation read check for the DM context', async () => {
       mockDatabase.notification.updateMany.mockResolvedValue({ count: 1 });
 
-      await service.markContextNotificationsAsRead('user-1', null, 'dm-1');
+      await service.markContextNotificationsAsRead('user-1', {
+        channelId: null,
+        directMessageGroupId: 'dm-1',
+        lastReadMessageId: 'msg-1',
+      });
 
       expect(notificationReadPushService.conversationRead).toHaveBeenCalledWith(
         'user-1',
@@ -2371,7 +2415,11 @@ describe('NotificationsService', () => {
       );
 
       await expect(
-        service.markContextNotificationsAsRead('user-1', 'channel-1', null),
+        service.markContextNotificationsAsRead('user-1', {
+          channelId: 'channel-1',
+          directMessageGroupId: null,
+          lastReadMessageId: 'msg-1',
+        }),
       ).resolves.toBe(1);
       expect(notificationReadPushService.conversationRead).toHaveBeenCalled();
     });
@@ -2383,7 +2431,11 @@ describe('NotificationsService', () => {
       );
 
       await expect(
-        service.markContextNotificationsAsRead('user-1', 'channel-1', null),
+        service.markContextNotificationsAsRead('user-1', {
+          channelId: 'channel-1',
+          directMessageGroupId: null,
+          lastReadMessageId: 'msg-1',
+        }),
       ).resolves.toBe(1);
     });
 
@@ -2412,7 +2464,11 @@ describe('NotificationsService', () => {
       });
       mockDatabase.notification.count.mockResolvedValue(1);
 
-      await service.markContextNotificationsAsRead('user-1', 'channel-1', null);
+      await service.markContextNotificationsAsRead('user-1', {
+        channelId: 'channel-1',
+        directMessageGroupId: null,
+        lastReadMessageId: 'msg-1',
+      });
       await new Promise((resolve) => setImmediate(resolve));
 
       expect(pushNotificationsService.sendToUser).not.toHaveBeenCalled();
@@ -2443,6 +2499,11 @@ describe('NotificationsService', () => {
           type: {
             in: ['USER_MENTION', 'SPECIAL_MENTION', 'CHANNEL_MESSAGE'],
           },
+          OR: [
+            { messageId: null },
+            { parentMessageId: { not: null } },
+            { message: { deletedAt: { not: null } } },
+          ],
         },
         data: { read: true },
         select: { channelId: true },
@@ -4147,6 +4208,52 @@ describe('NotificationsService', () => {
           message: { spans: [] },
         }),
       ).toBe('John mentioned everyone');
+    });
+  });
+
+  describe('a message the recipient has already read', () => {
+    const message = {
+      id: 'msg-1',
+      channelId: 'channel-1',
+      directMessageGroupId: null,
+      sentAt: new Date('2026-01-01T00:00:00Z'),
+    };
+
+    it('creates the notification read and sends no push', async () => {
+      pushNotificationsService.isEnabled.mockReturnValue(true);
+      mockDatabase.notification.create.mockResolvedValue(
+        NotificationFactory.build({ read: false }),
+      );
+      mockDatabase.readReceipt.findMany.mockResolvedValue([
+        { userId: 'target-user' },
+      ]);
+
+      const created = await service.createNotification(
+        {
+          userId: 'target-user',
+          type: NotificationType.USER_MENTION,
+          messageId: 'msg-1',
+          channelId: 'channel-1',
+          authorId: 'author-1',
+        },
+        message,
+      );
+      await new Promise(setImmediate);
+
+      expect(created.read).toBe(true);
+      expect(pushNotificationsService.sendToUser).not.toHaveBeenCalled();
+      expect(mockDatabase.readReceipt.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            userId: { in: ['target-user'] },
+            channelId: 'channel-1',
+            OR: [
+              { lastReadMessageId: message.id },
+              { lastReadMessage: { sentAt: { gt: message.sentAt } } },
+            ],
+          },
+        }),
+      );
     });
   });
 });

@@ -6,9 +6,16 @@ import { DatabaseModule } from '@/database/database.module';
 import { RolesModule } from '@/roles/roles.module';
 import { MembershipModule } from '@/membership/membership.module';
 import { WebsocketModule } from '@/websocket/websocket.module';
+import { NotificationsModule } from '@/notifications/notifications.module';
 
 @Module({
-  imports: [DatabaseModule, RolesModule, MembershipModule, WebsocketModule],
+  imports: [
+    DatabaseModule,
+    RolesModule,
+    MembershipModule,
+    WebsocketModule,
+    NotificationsModule,
+  ],
   controllers: [ModerationController],
   providers: [
     ModerationService,

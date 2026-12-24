@@ -240,6 +240,13 @@ describe('Moderator-removed message visibility (e2e)', () => {
       .post(`/api/moderation/pin/${removedId}`)
       .set('Authorization', auth('owner'))
       .expect(200);
+    quotingId = await post('member', {
+      spans: spans('quoting it'),
+      replyToId: removedId,
+    });
+    await moderate(removedId);
+    // Removal takes its notifications now: this one stands for a row left from
+    // before it did
     await db.notification.create({
       data: {
         userId: id.member,
@@ -249,11 +256,6 @@ describe('Moderator-removed message visibility (e2e)', () => {
         authorId: id.author,
       },
     });
-    quotingId = await post('member', {
-      spans: spans('quoting it'),
-      replyToId: removedId,
-    });
-    await moderate(removedId);
 
     // A removed thread reply under a live parent
     threadParentId = await post('author', { spans: spans('thread parent') });

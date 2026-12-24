@@ -239,6 +239,10 @@ async function attach(clientId: string, localId: string): Promise<void> {
         forget(clientId);
         return;
       }
+      // The server released the upload (it waited a week): a retry has to upload it again
+      if ((error as { errorCode?: unknown } | null)?.errorCode === ErrorCode.FILE_NOT_OWNED) {
+        updatePendingFile(clientId, localId, { fileId: null });
+      }
       fail(clientId, localId, error);
     }
   });

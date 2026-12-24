@@ -118,6 +118,56 @@ export class NotificationReadPushService {
     }
   }
 
+  /**
+   * Withdraw the pushed notifications of messages that were deleted, the
+   * newest of them created at `upTo`. A read push takes everything up to a
+   * time, so nothing is sent while an older notification is still unread.
+   */
+  async messagesDeleted(
+    userId: string,
+    context: NotificationReadPushContext,
+    upTo: Date,
+  ): Promise<void> {
+    if (!this.pushNotificationsService.isEnabled()) return;
+    const member = this.member(context);
+    if (!member) return;
+
+    const conversation = context.channelId
+      ? { channelId: context.channelId }
+      : { directMessageGroupId: context.directMessageGroupId! };
+
+    try {
+      const shown = await this.redis.smembers(this.shownKey(userId));
+      if (!shown.includes(member)) return;
+
+      const unread = { userId, read: false, dismissed: false, ...conversation };
+      const older = await this.databaseService.notification.count({
+        where: { ...unread, createdAt: { lte: upTo } },
+      });
+      if (older > 0) return;
+
+      // Newer unread ones stay shown, for a later read to withdraw
+      const newer = await this.databaseService.notification.count({
+        where: unread,
+      });
+      if (newer === 0) await this.redis.srem(this.shownKey(userId), member);
+
+      const result = await this.sendReadPush(userId, {
+        scope: context.channelId ? 'channel' : 'directMessage',
+        ...conversation,
+        readUpTo: upTo.getTime(),
+      });
+      if (result && result.failed > 0 && result.sent === 0) {
+        await this.remember(userId, member);
+      }
+    } catch (error) {
+      this.logger.error(
+        `Failed to send a notification read push for user ${userId}`,
+        error,
+      );
+    }
+  }
+
   /** Withdraw every pushed notification after Mark all read. */
   async readAll(userId: string): Promise<void> {
     if (!this.pushNotificationsService.isEnabled()) return;

@@ -141,12 +141,6 @@ export class LivekitWebhookController {
         await this.handleParticipantLeft(body);
         break;
 
-      case LiveKitWebhookEvent.ROOM_FINISHED:
-        // Room finished event could be used for cleanup, but we handle
-        // individual participant leaves which is sufficient
-        this.logger.debug(`Room finished: ${body.room?.name}`);
-        break;
-
       default:
         this.logger.debug(`Ignoring webhook event: ${body.event}`);
     }
@@ -199,7 +193,6 @@ export class LivekitWebhookController {
       await this.voicePresenceService.handleWebhookParticipantJoined(
         room.name,
         participant.identity,
-        participant.name,
         participant.metadata,
         participant.sid,
       );

@@ -1,4 +1,5 @@
 import { NotificationsService } from '@/notifications/notifications.service';
+import { NOTIFICATION_MESSAGE_NOT_REMOVED } from '@/common/utils/removed-message.utils';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { TestBed } from '@suites/unit';
@@ -22,7 +23,11 @@ import {
 import { MarkAsReadDto } from './dto/mark-as-read.dto';
 import { Prisma } from '@prisma/client';
 
-const EXCLUDE_THREAD_REPLIES = { parentMessageId: null };
+const countsAsUnread = (userId: string) => ({
+  parentMessageId: null,
+  deletedAt: null,
+  OR: [{ authorId: null }, { authorId: { not: userId } }],
+});
 
 describe('ReadReceiptsService', () => {
   let service: ReadReceiptsService;
@@ -204,8 +209,10 @@ describe('ReadReceiptsService', () => {
 
       expect(notifications.markContextNotificationsAsRead).toHaveBeenCalledWith(
         'user-1',
-        'ch-1',
-        null,
+        expect.objectContaining({
+          channelId: 'ch-1',
+          directMessageGroupId: null,
+        }),
       );
       expect(websocket.sendToRoom).toHaveBeenCalledTimes(1);
       expect(websocket.sendToRoom).toHaveBeenCalledWith(
@@ -838,11 +845,12 @@ describe('ReadReceiptsService', () => {
         where: {
           channelId,
           sentAt: { gt: lastReadMessage.sentAt },
-          ...EXCLUDE_THREAD_REPLIES,
+          ...countsAsUnread('user-123'),
         },
       });
       expect(mockDatabase.notification.count).toHaveBeenCalledWith({
         where: {
+          ...NOTIFICATION_MESSAGE_NOT_REMOVED,
           userId,
           read: false,
           dismissed: false,
@@ -882,6 +890,7 @@ describe('ReadReceiptsService', () => {
       });
       expect(mockDatabase.notification.count).toHaveBeenCalledWith({
         where: {
+          ...NOTIFICATION_MESSAGE_NOT_REMOVED,
           userId,
           read: false,
           dismissed: false,
@@ -905,30 +914,7 @@ describe('ReadReceiptsService', () => {
         mentionCount: 0,
       });
       expect(mockDatabase.message.count).toHaveBeenCalledWith({
-        where: { channelId, ...EXCLUDE_THREAD_REPLIES },
-      });
-    });
-
-    it('should return total message count when last read message was deleted', async () => {
-      const lastReadMessageId = 'deleted-message';
-      const readReceipt = ReadReceiptFactory.buildForChannel({
-        userId,
-        channelId,
-        lastReadMessageId,
-      });
-
-      mockDatabase.readReceipt.findFirst.mockResolvedValue(readReceipt);
-      mockDatabase.message.findUnique.mockResolvedValue(null);
-      mockDatabase.message.count.mockResolvedValue(15);
-      mockDatabase.notification.count.mockResolvedValue(3);
-
-      const result = await service.getUnreadCount(userId, channelId);
-
-      expect(result).toEqual({
-        channelId,
-        directMessageGroupId: undefined,
-        unreadCount: 15,
-        mentionCount: 3,
+        where: { channelId, ...countsAsUnread('user-123') },
       });
     });
 
@@ -1189,53 +1175,6 @@ describe('ReadReceiptsService', () => {
       });
     });
 
-    it('should handle deleted last read messages', async () => {
-      const communityId = 'community-123';
-      const channelId = 'channel-deleted-msg';
-      const channel = ChannelFactory.build({ id: channelId });
-      const membership = {
-        ...MembershipFactory.build({
-          userId,
-          communityId,
-        }),
-        community: {
-          id: communityId,
-          channels: [channel],
-        },
-      } as any;
-      const readReceipt = ReadReceiptFactory.buildForChannel({
-        userId,
-        channelId,
-        lastReadMessageId: 'deleted-msg',
-      });
-
-      mockDatabase.readReceipt.findMany.mockResolvedValue([readReceipt]);
-      mockDatabase.membership.findMany.mockResolvedValue([membership]);
-      mockDatabase.channel.findMany.mockResolvedValue([
-        { id: channelId, communityId },
-      ]);
-      mockDatabase.directMessageGroupMember.findMany.mockResolvedValue([]);
-      mockDatabase.notification.groupBy.mockResolvedValueOnce([
-        { channelId, _count: { channelId: 2 } },
-      ]);
-      mockDatabase.message.findMany.mockResolvedValue([]); // No last read message found
-      // The channel HAS a read receipt, so channelsWithoutReceipt is empty.
-      // The Promise.all groupBy calls skip (empty arrays → Promise.resolve([])).
-      // The first actual groupBy call is for channelReceiptsWithoutTimestamp (deleted message).
-      mockDatabase.message.groupBy.mockResolvedValue([
-        { channelId, _count: { channelId: 20 } },
-      ]);
-
-      const result = await service.getUnreadCounts(userId);
-
-      expect(result).toContainEqual({
-        channelId,
-        communityId,
-        unreadCount: 20,
-        mentionCount: 2,
-      });
-    });
-
     it('should batch queries efficiently (no N+1 problem)', async () => {
       const communityId = 'community-123';
       const channelIds = ['ch-1', 'ch-2', 'ch-3'];
@@ -1273,7 +1212,7 @@ describe('ReadReceiptsService', () => {
       // Should use groupBy for batch counting instead of individual counts
       expect(mockDatabase.message.groupBy).toHaveBeenCalledWith({
         by: ['channelId'],
-        where: { channelId: { in: channelIds }, ...EXCLUDE_THREAD_REPLIES },
+        where: { channelId: { in: channelIds }, ...countsAsUnread('user-123') },
         _count: { channelId: true },
       });
       // Should NOT call count for each channel individually
@@ -1719,7 +1658,7 @@ describe('ReadReceiptsService', () => {
           userId,
           channelId: 'visible-1',
           directMessageGroupId: null,
-          lastReadMessageId: null,
+          lastReadMessageId: 'msg-1',
           lastReadAt: new Date(),
         },
         {
@@ -1727,7 +1666,7 @@ describe('ReadReceiptsService', () => {
           userId,
           channelId: 'hidden-1',
           directMessageGroupId: null,
-          lastReadMessageId: null,
+          lastReadMessageId: 'msg-1',
           lastReadAt: new Date(),
         },
       ]);
@@ -1737,7 +1676,9 @@ describe('ReadReceiptsService', () => {
       channelAccessService.visibleChannelIds.mockResolvedValue(['visible-1']);
       mockDatabase.directMessageGroupMember.findMany.mockResolvedValue([]);
       mockDatabase.notification.groupBy.mockResolvedValue([]);
-      mockDatabase.message.findMany.mockResolvedValue([]);
+      mockDatabase.message.findMany.mockResolvedValue([
+        { id: 'msg-1', sentAt: new Date() },
+      ]);
       mockDatabase.message.count.mockResolvedValue(0);
       mockDatabase.message.groupBy?.mockResolvedValue?.([]);
 

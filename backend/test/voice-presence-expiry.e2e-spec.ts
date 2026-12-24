@@ -71,13 +71,7 @@ describe('Expired voice presence (e2e)', () => {
     if (keys.length) await redis.del(...keys);
   };
   const join = (room: string, who: Who, sid?: string) =>
-    voice.handleWebhookParticipantJoined(
-      room,
-      f.id[who],
-      undefined,
-      undefined,
-      sid,
-    );
+    voice.handleWebhookParticipantJoined(room, f.id[who], undefined, sid);
   const started = () => sent(ServerEvents.DM_VOICE_CALL_STARTED);
   const ended = () => sent(ServerEvents.DM_VOICE_CALL_ENDED);
   const sent = (event: ServerEvents) =>

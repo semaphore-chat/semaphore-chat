@@ -17,6 +17,7 @@ import { MessageOwnershipGuard } from '@/auth/message-ownership.guard';
 import { ModerationModule } from '@/moderation/moderation.module';
 import { ReadReceiptsModule } from '@/read-receipts/read-receipts.module';
 import { RedisModule } from '@/redis/redis.module';
+import { NotificationsModule } from '@/notifications/notifications.module';
 
 @Module({
   controllers: [MessagesController],
@@ -37,10 +38,11 @@ import { RedisModule } from '@/redis/redis.module';
     RoomsModule,
     AuthModule,
     FileModule,
-    // NotificationsModule/LinkPreviewsModule are no longer imported here —
-    // MessageDispatchService and MessagesController talk to the
-    // message-fanout/link-previews BullMQ queues directly (via JobsModule,
-    // which is @Global()) instead of calling those services in-process.
+    // LinkPreviewsModule is not imported here: MessageDispatchService and
+    // MessagesController talk to the message-fanout/link-previews BullMQ
+    // queues directly (via JobsModule, which is @Global()). Notifications are
+    // only called to announce those a deleted message took with it.
+    NotificationsModule,
     ModerationModule,
     ReadReceiptsModule,
     RedisModule,

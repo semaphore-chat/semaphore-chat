@@ -1,3 +1,11 @@
+/**
+ * Where-clause on Notification: its message, if it has one, wasn't removed.
+ * Removed messages count neither as unread nor as mentions.
+ */
+export const NOTIFICATION_MESSAGE_NOT_REMOVED = {
+  OR: [{ messageId: null }, { message: { deletedAt: null } }],
+};
+
 /** The part of a message row that decides whether it was removed. */
 export interface RemovableMessage {
   deletedAt?: Date | string | null;
