@@ -138,6 +138,12 @@ EOF
 apk_field version '"v0.10.0"'
 refuses "a bad version on the APK entry" python3 "$SCRIPTS/check-manifest.py" \
   "$work/edited.json" "${assembled[@]}"
+apk_field version '"99.0.0"'
+refuses "an APK entry whose version isn't its file's" python3 "$SCRIPTS/check-manifest.py" \
+  "$work/edited.json" "${assembled[@]}"
+apk_field version null
+refuses "an APK entry with no version" python3 "$SCRIPTS/check-manifest.py" \
+  "$work/edited.json" "${assembled[@]}"
 apk_field notes_url '"http://example.org/notes"'
 refuses "a plain-http notes_url on the APK entry" python3 "$SCRIPTS/check-manifest.py" \
   "$work/edited.json" "${assembled[@]}"

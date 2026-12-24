@@ -350,6 +350,7 @@ fn version_field(value: &Value, field: &'static str) -> Result<Version, Manifest
         .as_str()
         .ok_or(ManifestError::Field(field, "is not a string"))?;
     parse_version(text).map_err(|error| ManifestError::BadVersion {
+        field,
         text: error.text,
         message: error.message,
     })
@@ -433,6 +434,7 @@ pub enum ManifestError {
     Missing(&'static str),
     Field(&'static str, &'static str),
     BadVersion {
+        field: &'static str,
         text: String,
         message: String,
     },
@@ -452,10 +454,14 @@ impl fmt::Display for ManifestError {
             Self::Shape(message) => write!(formatter, "{message}"),
             Self::Missing(field) => write!(formatter, "the release manifest has no {field}"),
             Self::Field(field, message) => write!(formatter, "{field} {message} in the manifest"),
-            Self::BadVersion { text, message } => {
+            Self::BadVersion {
+                field,
+                text,
+                message,
+            } => {
                 write!(
                     formatter,
-                    "the manifest's version {text:?} is not one: {message}"
+                    "the manifest's {field} {text:?} is not a version: {message}"
                 )
             }
             Self::BadUrl {
@@ -647,7 +653,14 @@ mod tests {
         );
         assert!(matches!(
             ReleaseManifest::parse(document("latest", "").as_bytes()),
-            Err(ManifestError::BadVersion { text, .. }) if text == "latest"
+            Err(ManifestError::BadVersion { field: "version", text, .. }) if text == "latest"
+        ));
+        assert!(matches!(
+            ReleaseManifest::parse(apk_with(r#""version": "latest""#).as_bytes()),
+            Err(ManifestError::BadVersion {
+                field: "artifacts[].version",
+                ..
+            })
         ));
         assert_eq!(
             ReleaseManifest::parse(document("1.4.0", r#"{"kind": "appimage"}"#).as_bytes())
