@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -30,7 +32,6 @@ import app.semaphorechat.android.kit.Avatar
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.ListRowSize
 import app.semaphorechat.android.kit.Pill
-import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
 import app.semaphorechat.android.kit.Text
@@ -56,8 +57,11 @@ fun MembersSheet(
     onOpen: (String) -> Unit = {},
     /** A long press on a row: the member's actions (moderation, #1190); null: rows have none. */
     onLongPress: ((MemberItem) -> Unit)? = null,
+    /** In the Wide window's side panel, not a sheet. */
+    inPanel: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
 ) {
-    Sheet(open = open, onClose = onClose, title = MembersText.TITLE) {
+    SheetOrPanel(inPanel, open = open, title = MembersText.TITLE, onClose = onClose) {
         onlineCount(model)?.let { Text(MembersText.around(it), variant = TextVariant.Meta, tone = TextTone.Secondary) }
         cutLine(model)?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary) }
         when (val members = model.members) {
@@ -76,16 +80,17 @@ fun MembersSheet(
                 // Once per change of the list, not per recomposition: it sorts up to 1000 people.
                 val total = model.onlineTotal.takeIf { model.onlineTruncated }
                 val groups = remember(members.value, total) { groupMembers(members.value, total) }
-                MemberList(groups, onOpen, onLongPress)
+                MemberList(groups, onOpen, onLongPress, listState)
             }
         }
     }
 }
 
 @Composable
-private fun MemberList(groups: List<MemberGroup>, onOpen: (String) -> Unit, onLongPress: ((MemberItem) -> Unit)?) {
+private fun MemberList(groups: List<MemberGroup>, onOpen: (String) -> Unit, onLongPress: ((MemberItem) -> Unit)?, listState: LazyListState) {
     LazyColumn(
         Modifier.fillMaxWidth().testTag(MembersText.LIST_TAG),
+        state = listState,
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
         // Keyed by place, not title: a role may be named "Online" or "Offline" too. A member is

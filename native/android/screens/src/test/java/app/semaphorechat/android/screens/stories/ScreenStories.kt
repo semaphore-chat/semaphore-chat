@@ -380,6 +380,8 @@ internal fun WideLounge(
     phonePane: PhonePane = PhonePane.Left,
     callSlot: (@Composable () -> Unit)? = null,
     centre: (@Composable () -> Unit)? = null,
+    right: (@Composable () -> Unit)? = null,
+    rightLabel: String = "",
 ) = LoungeScreen(
     Load.Ready(COMMUNITIES), home, false, "", ignore, ignore, none, none, ignore, none,
     onOpenMembers = none,
@@ -390,6 +392,8 @@ internal fun WideLounge(
     centre = centre,
     phonePane = phonePane,
     callSlot = callSlot,
+    right = right,
+    rightLabel = rightLabel,
 )
 
 /** Lumen's id of the `design` channel (the chat the wide stories open). */

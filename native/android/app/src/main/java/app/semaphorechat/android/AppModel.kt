@@ -1474,7 +1474,25 @@ class AppModel(
      * ([openChannelLink]: the one on screen only scrolls, another opens over its community's home,
      * one this account can no longer see says so); a DM opens over the inbox.
      */
-    fun openMessage(communityId: String?, conversation: Conversation, messageId: String, parentMessageId: String? = null) {
+    fun openMessage(
+        communityId: String?,
+        conversation: Conversation,
+        messageId: String,
+        parentMessageId: String? = null,
+        /** Chosen in a search beside the chat (the Wide side panel). */
+        besideChat: Boolean = false,
+    ) {
+        // Its own conversation scrolls beside it, and the search stays.
+        val stack = navigator.stack.value
+        val under = stack.getOrNull(stack.lastIndex - 1)
+        if (besideChat && parentMessageId == null && navigator.top is Route.Search && under != null && conversationOf(under) == conversation) {
+            when (conversation) {
+                is Conversation.Channel -> communityId?.let { chat(conversation.id, it).focus(messageId) }
+                is Conversation.DirectMessage -> dmChat(conversation.id).focus(messageId)
+                is Conversation.Thread -> Unit
+            }
+            return
+        }
         // From search: off the stack first, so a result in the conversation under it only scrolls it.
         if (navigator.top is Route.Search) navigator.pop()
         when (conversation) {

@@ -4,6 +4,8 @@ package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
+import app.semaphorechat.android.screens.MembersText
 import app.semaphorechat.android.kit.stories.WithRoleColours
 import app.semaphorechat.android.kit.stories.STORY_PINK
 import app.semaphorechat.android.kit.stories.STORY_GREEN
@@ -164,3 +166,17 @@ val MEMBERS_STORIES: List<Story> = listOf(
     Story("screen-community-home-online") { Home(online = 12) },
     Story("screen-community-home-members") { Home(online = null) },
 )
+
+/** The members beside the chat at Wide, and the sheet below. */
+internal val PANEL_MEMBERS_STORIES: List<Story> = listOf(
+    Story("screen-panel-members", ALL_STORY_SIZES) { PanelMembers(MembersModel(Load.Ready(MIXED))) },
+    Story("screen-panel-members-long", ALL_STORY_SIZES) {
+        WithRoleColours { PanelMembers(MembersModel(Load.Ready(COLOURED + MANY), truncated = true, onlineTotal = 1_240, onlineTruncated = true)) }
+    },
+    Story("screen-panel-members-loading", ALL_STORY_SIZES) { PanelMembers(MembersModel(Load.Loading)) },
+)
+
+@Composable
+private fun PanelMembers(model: MembersModel) = WithSidePanel(MembersText.TITLE, wideChat = { WideChat(listShown = true) }) { inPanel ->
+    MembersSheet(open = true, model = model, onRetry = none, onClose = none, inPanel = inPanel)
+}

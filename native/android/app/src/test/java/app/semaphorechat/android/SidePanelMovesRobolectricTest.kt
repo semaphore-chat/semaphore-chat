@@ -1,0 +1,187 @@
+// Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android
+
+import android.app.Application
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextInput
+import app.semaphorechat.android.kit.KitPalette
+import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.LocalSheetWatch
+import app.semaphorechat.android.kit.SemaphoreTheme
+import app.semaphorechat.android.kit.SheetWatch
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.layout.LocalWidthRange
+import app.semaphorechat.android.kit.layout.PhonePane
+import app.semaphorechat.android.kit.layout.WidthRange
+import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.LoungeLayout
+import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.SearchText
+import app.semaphorechat.android.screens.sidePanelOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import uniffi.semaphore.Conversation
+import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.CoreListener
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.MessageRow
+import uniffi.semaphore.SearchHit
+import uniffi.semaphore.SearchResultsView
+import uniffi.semaphore.SearchScope
+import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.UserView
+import uniffi.semaphore.WallClock
+
+/**
+ * The real search ([rememberPanelContents], over core's answers) moving between the Wide side
+ * panel and the centre page: what was typed and the scroll place go with it.
+ */
+@RunWith(NativeSharingTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w1280dp-h800dp-xhdpi")
+class SidePanelMovesRobolectricTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private object Clock : WallClock {
+        override fun nowMs(): ULong = 1_000u
+    }
+
+    private object Quiet : CoreListener {
+        override fun onEvent(event: CoreEvent) = Unit
+    }
+
+    private fun row(n: Int) = MessageRow(
+        seq = n.toLong(), id = "m$n", clientNonce = null, author = UserView("u$n", "user$n", null, null), sentAtMs = 1_000,
+        edited = false, mine = false, editPending = false, removed = false, removedBy = null, removedReason = null,
+        display = "found $n", segs = emptyList(), attachments = emptyList(), reactions = emptyList(), replyCount = 0u,
+    )
+
+    private val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+        override fun searchResults(scope: SearchScope, query: String) = SearchResultsView(
+            LoadState.Ready,
+            scope,
+            query,
+            (0 until HITS).map { SearchHit(row(it), Conversation.Channel("general"), null, "general") },
+            false,
+            false,
+        )
+    }
+
+    private val width = mutableStateOf(WidthRange.Wide)
+    private val sheets = SheetWatch()
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val store = CoreStore(core, storeScope, EventPipe().events)
+    private val model = AppModel(
+        core,
+        store,
+        storeScope,
+        object : LastCommunity {
+            override fun get(server: String): String? = null
+            override fun set(server: String, communityId: String) = Unit
+        },
+        null,
+    )
+
+    @Composable
+    private fun Lounge() {
+        val stack by model.navigator.stack.collectAsState()
+        val range by width
+        val contents = rememberPanelContents(
+            model,
+            rememberOpenSheets(Route.Channel("c1", "general")),
+            closeList = {},
+            openProfile = {},
+        )
+        val panel = sidePanelOf(range, stack, listOpen = true, asked = false, pinsFor = null)
+        CompositionLocalProvider(LocalWidthRange provides range, LocalSheetWatch provides sheets) {
+            LoungeLayout(
+                communities = Load.Ready(emptyList()),
+                current = "c1",
+                inboxCurrent = false,
+                inboxCount = 0,
+                allOpen = false,
+                sheetQuery = "",
+                onSheetQuery = {},
+                onOpenCommunity = {},
+                onOpenInbox = {},
+                onOpenAll = {},
+                onCloseAll = {},
+                leftLabel = "Channels",
+                left = { Text("the channel list") },
+                centre = {
+                    val top = stack.last()
+                    if (top is Route.Search && range != WidthRange.Wide) contents.search(top, false) else Text("the chat")
+                },
+                onRetry = {},
+                phonePane = PhonePane.Centre,
+                right = panel?.let { shownPanel -> { SidePanelContent(shownPanel, contents) } },
+                rightLabel = panel?.let(::sidePanelLabel).orEmpty(),
+            )
+        }
+    }
+
+    @Test
+    fun theSearchKeepsItsTextAndScrollPlaceAsItMovesBetweenPanelAndPage() {
+        model.navigator.replace(Route.Community("c1"), Route.Channel("c1", "general"), Route.Search("c1", "general"))
+        val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+        try {
+            rule.setContent { SemaphoreTheme(palette) { KitRoot { Lounge() } } }
+            rule.onNode(hasSetTextAction()).performTextInput("found")
+            rule.waitUntil(5_000L) {
+                rule.mainClock.advanceTimeBy(MESSAGE_SEARCH_DEBOUNCE_MS)
+                store.search(Route.Search("c1", "general")).model.value.face !is app.semaphorechat.android.screens.SearchFace.Searching
+            }
+            rule.waitForIdle()
+            rule.onNodeWithText("the chat").assertIsDisplayed()
+            rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, SearchText.TITLE)).assertExists()
+            rule.onNodeWithContentDescription("Close").assertExists()
+            assertFalse("a pane is not a sheet", sheets.covering)
+            rule.onNodeWithTag(SearchText.LIST_TAG).performScrollToIndex(HITS / 2)
+            rule.onNodeWithText("found ${HITS / 2}", useUnmergedTree = true).assertIsDisplayed()
+
+            for (range in listOf(WidthRange.Compact, WidthRange.Phone, WidthRange.Wide)) {
+                rule.runOnIdle { width.value = range }
+                rule.waitForIdle()
+                rule.onNodeWithText("found", useUnmergedTree = true).assertExists()
+                rule.onNodeWithText("found ${HITS / 2}", useUnmergedTree = true).assertIsDisplayed()
+            }
+
+            // Its Close takes the search off the stack, and the members come back.
+            rule.onNodeWithContentDescription("Close").performClick()
+            rule.waitForIdle()
+            assertEquals(listOf(Route.Community("c1"), Route.Channel("c1", "general")), model.navigator.stack.value)
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    private companion object {
+        const val HITS = 60
+    }
+}

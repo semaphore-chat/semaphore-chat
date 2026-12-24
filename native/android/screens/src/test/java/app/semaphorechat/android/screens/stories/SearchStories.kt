@@ -10,6 +10,11 @@ import app.semaphorechat.android.kit.stories.STORY_PINK
 import app.semaphorechat.android.kit.stories.STORY_GREEN
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
+import app.semaphorechat.android.kit.layout.LocalWidthRange
+import app.semaphorechat.android.kit.layout.PhonePane
+import app.semaphorechat.android.kit.layout.WidthRange
+import app.semaphorechat.android.screens.SearchText
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.SearchActions
 import app.semaphorechat.android.screens.SearchFace
@@ -71,3 +76,22 @@ val SEARCH_STORIES: List<Story> = listOf(
     Story("screen-search-dm") { Search(SearchModel(query = "lunch", inChannel = false, face = SearchFace.Results(HITS.take(2)))) },
     Story("screen-search-dm-idle") { Search(SearchModel(inChannel = false)) },
 )
+
+/** The search beside the chat at Wide; below, it is its own page in the centre. */
+internal val PANEL_SEARCH_STORIES: List<Story> = listOf(
+    Story("screen-panel-search", ALL_STORY_SIZES) { PanelSearch(TYPED.copy(face = SearchFace.Results(listOf(LONG) + HITS))) },
+    Story("screen-panel-search-none", ALL_STORY_SIZES) { PanelSearch(TYPED.copy(face = SearchFace.Results(emptyList()))) },
+)
+
+@Composable
+private fun PanelSearch(model: SearchModel) {
+    val wide = LocalWidthRange.current == WidthRange.Wide
+    val search: @Composable () -> Unit = { SearchScreen(model, FORMAT, SearchActions(), focusOnOpen = false, inPanel = wide) }
+    WideLounge(
+        selectedChannelId = WIDE_CHANNEL,
+        phonePane = PhonePane.Centre,
+        centre = if (wide) ({ WideChat(listShown = false) }) else search,
+        right = if (wide) search else null,
+        rightLabel = SearchText.TITLE,
+    )
+}

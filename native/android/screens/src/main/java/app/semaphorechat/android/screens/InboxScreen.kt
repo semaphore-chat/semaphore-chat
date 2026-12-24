@@ -124,6 +124,9 @@ fun InboxScreen(
     phonePane: PhonePane = PhonePane.Left,
     /** The call bar under the list at Compact and Wide. */
     callSlot: (@Composable () -> Unit)? = null,
+    /** The side panel at Wide, named [rightLabel]. */
+    right: (@Composable () -> Unit)? = null,
+    rightLabel: String = "",
 ) {
     LoungeLayout(
         communities = communities,
@@ -149,6 +152,8 @@ fun InboxScreen(
         onRetry = actions.onRetry,
         phonePane = phonePane,
         callSlot = callSlot,
+        right = right,
+        rightLabel = rightLabel,
     )
 }
 

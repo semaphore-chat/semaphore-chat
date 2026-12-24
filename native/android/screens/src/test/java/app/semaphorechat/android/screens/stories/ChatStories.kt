@@ -549,6 +549,6 @@ val CHAT_STORIES: List<Story> = listOf(
 
 /** The `design` channel's chat as the Lounge's centre: first page over its list, so no Back arrow beside it. */
 @Composable
-internal fun WideChat() {
-    WithImages { ChatScreen(HEADER.copy(members = true, menu = true, firstLevel = true), ready(CONVERSATION), FORMAT, ChatActions()) }
+internal fun WideChat(listShown: Boolean? = null) {
+    WithImages { ChatScreen(HEADER.copy(members = true, menu = true, firstLevel = true, listShown = listShown), ready(CONVERSATION), FORMAT, ChatActions()) }
 }

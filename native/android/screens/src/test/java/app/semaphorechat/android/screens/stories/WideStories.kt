@@ -41,4 +41,4 @@ val WIDE_STORIES: List<Story> = listOf(
             },
         ) { WideChat() }
     },
-)
+) + PANEL_MEMBERS_STORIES + PANEL_PINS_STORIES + PANEL_SEARCH_STORIES + PANEL_DM_STORIES
