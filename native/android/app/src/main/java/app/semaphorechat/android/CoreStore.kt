@@ -50,6 +50,7 @@ import uniffi.semaphore.CommunityRow
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.DmPresence
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.shownError
 import uniffi.semaphore.CoreListener
@@ -163,6 +164,9 @@ class CoreStore(
     /** By channel id: at most one members sheet is open at a time. */
     private val channelMemberStates = ConcurrentHashMap<String, ChannelMembersWatch>()
     private val profileStates = ConcurrentHashMap<String, MutableStateFlow<ProfileState>>()
+    private val profileWatchers = ConcurrentHashMap<String, Int>()
+    /** By conversation id: the details sheet that is open. */
+    private val dmPresenceStates = ConcurrentHashMap<String, MutableStateFlow<DmPresence?>>()
     private val noticeFlow = MutableSharedFlow<CoreNotice>(extraBufferCapacity = 16)
     /**
      * The lists, the most recently opened last, at most [KEPT_CONVERSATIONS] beside those in the
@@ -383,8 +387,20 @@ class CoreStore(
         channelMemberStates.computeIfPresent(channelId) { _, watch -> watch.takeIf { it.state !== watched } }
     }
 
+    /** Who in a conversation is around, read now and kept current from here on (`ViewKey.DirectMessages`). */
+    fun watchDmPresence(dmId: String): StateFlow<DmPresence?> {
+        val state = dmPresenceStates.getOrPut(dmId) { MutableStateFlow(null) }
+        onCollector { dmPresenceStates[dmId]?.let { it.value = core.dmPresence(dmId) } }
+        return state
+    }
+
+    fun forgetDmPresence(dmId: String) {
+        dmPresenceStates.remove(dmId)
+    }
+
     /** A person's profile, read now and kept current from here on (`ViewKey.Profile`). */
     fun watchProfile(userId: String): StateFlow<ProfileState> {
+        profileWatchers.merge(userId, 1, Int::plus)
         var created = false
         val state = profileStates.getOrPut(userId) {
             created = true
@@ -395,9 +411,12 @@ class CoreStore(
         return state
     }
 
-    /** The profile sheet closed: [userId]'s profile is no longer read again (open it to watch it anew). */
+    /**
+     * A watcher of [userId]'s profile closed (the sheet, Settings' account card): once the last
+     * has, it is no longer read again (watch it to read it anew).
+     */
     fun forgetProfile(userId: String) {
-        profileStates.remove(userId)
+        if (profileWatchers.computeIfPresent(userId) { _, count -> (count - 1).takeIf { it > 0 } } == null) profileStates.remove(userId)
     }
 
     /**
@@ -911,6 +930,7 @@ class CoreStore(
             memberStates.values.forEach { it.value = MembersModel() }
             channelMemberStates.values.forEach { it.state.value = MembersModel() }
             profileStates.values.forEach { it.value = ProfileState.Loading }
+            dmPresenceStates.values.forEach { it.value = null }
             authorColourStates.values.forEach { it.value = emptyMap() }
             settings.reset()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
@@ -1005,6 +1025,12 @@ class CoreStore(
         // The profiles whose view changed, and any not yet ready (a load that ended says so too).
         profileStates.forEach { (id, state) ->
             if (requested || id in changed.profiles || state.value !is ProfileState.Ready) state.value = readProfile(id)
+        }
+        // Who is around in the open details: on the DM list's view, and while still loading.
+        if (session is SessionState.SignedIn) {
+            dmPresenceStates.forEach { (id, state) ->
+                if (requested || changed.directMessages || state.value?.state !is LoadState.Ready) state.value = core.dmPresence(id)
+            }
         }
     }
 
@@ -1198,7 +1224,15 @@ class CoreStore(
                 VoiceRoomItem(
                     id = row.id,
                     name = row.name,
-                    people = row.voiceUsers.map { PersonItem(it.id, it.displayName ?: it.username, avatarFileId = it.avatarFileId) },
+                    people = row.voiceUsers.map {
+                        PersonItem(
+                            it.id,
+                            it.displayName ?: it.username,
+                            avatarFileId = it.avatarFileId,
+                            deafened = it.id in row.voiceDeafened,
+                            serverMuted = it.id in row.voiceServerMuted,
+                        )
+                    },
                 )
             },
         )

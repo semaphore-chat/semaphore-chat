@@ -14,6 +14,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import app.semaphorechat.android.kit.collectOnMain
@@ -45,6 +46,7 @@ fun PeoplePickerHost(store: PeoplePickerStore, onClose: () -> Unit, onDone: (Str
         PeoplePickerActions(
             onQuery = store::setQuery,
             onToggle = store::toggle,
+            onGroupName = store::setGroupName,
             onRetry = store::retry,
             // The callback runs on the store's Default scope: hop to the UI before writing its state.
             onSubmit = { store.submit { id -> ui.launch(UiDispatcher) { onDone(id) } } },
@@ -83,7 +85,10 @@ fun DmSheetsHost(
     onOpenPerson: (String) -> Unit = {},
 ) {
     val dms by model.store.inbox.dms.collectOnMain()
-    val details = remember(dms, dmId) { model.details(dmId) }
+    val watched = remember(dmId) { model.store.watchDmPresence(dmId) }
+    DisposableEffect(watched) { onDispose { model.store.forgetDmPresence(dmId) } }
+    val presence by watched.collectOnMain()
+    val details = remember(dms, presence, dmId) { model.details(dmId)?.let { withPresence(it, presence) } }
     val leave = remember(dmId) { model.leaveStore() }
     val phase by leave.phase.collectOnMain()
     val ui = rememberCoroutineScope()
@@ -164,7 +169,10 @@ fun ProfileSheetHost(
     onClose: () -> Unit,
     /** The 1:1 with this person is the conversation under the sheet: Message only closes it. */
     inTheirDm: Boolean = false,
+    /** Your own profile's Edit profile, after the sheet closes. */
+    onEditProfile: () -> Unit = model::editProfile,
 ) {
+    val editProfile by rememberUpdatedState(onEditProfile)
     val profile by remember(userId) { model.store.watchProfile(userId) }.collectOnMain()
     // Closed: its profile is not re-read for the rest of the session.
     DisposableEffect(userId) { onDispose { model.store.forgetProfile(userId) } }
@@ -184,7 +192,7 @@ fun ProfileSheetHost(
             },
             onEdit = {
                 onClose()
-                model.editProfile()
+                editProfile()
             },
             onRetry = model.store::retry,
             onClose = onClose,

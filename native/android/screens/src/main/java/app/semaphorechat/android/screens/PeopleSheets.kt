@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -71,6 +72,7 @@ class PeoplePickerActions(
     val onToggle: (PickPerson) -> Unit = {},
     val onRetry: () -> Unit = {},
     val onSubmit: () -> Unit = {},
+    val onGroupName: (String) -> Unit = {},
     val onClose: () -> Unit = {},
 )
 
@@ -94,6 +96,15 @@ fun PeoplePickerSheet(open: Boolean, mode: PickerMode, model: PeoplePickerModel,
             enabled = !model.submitting,
         )
         if (model.selected.isNotEmpty()) SelectedChips(model.selected, !model.submitting, actions.onToggle)
+        // As Discord and the desktop: a name once it will be a group.
+        if (mode == PickerMode.NewMessage && model.selected.size > 1) {
+            TextField(
+                value = model.groupName,
+                onValueChange = actions.onGroupName,
+                label = PeopleText.GROUP_NAME,
+                enabled = !model.submitting,
+            )
+        }
         model.error?.let { Alert(AlertSeverity.Danger, it) }
         Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
             Results(mode, model, actions)
@@ -241,23 +252,40 @@ fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActio
             Modifier.weight(1f, fill = false).fillMaxWidth().testTag(PeopleText.MEMBERS_TAG),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
         ) {
-            items(model.members, key = { it.id }) { member ->
-                ListRow(
-                    memberRowName(member),
-                    secondary = "@${member.username}",
-                    size = ListRowSize.Lg,
-                    muted = !model.isGroup && model.online == false,
-                    leading = {
-                        Avatar(
-                            member.name,
-                            colour = personColour(member.id),
-                            presence = if (model.isGroup) null else presenceOf(model.online, model.idle),
-                            decorative = true,
-                            picture = member.avatarFileId,
-                        )
-                    },
-                    onClick = { actions.onOpenPerson(member.id) },
-                )
+            val groups = if (model.isGroup) dmMemberGroups(model.members) else listOf(null to model.members)
+            groups.forEach { (title, members) ->
+                if (title != null) {
+                    item(key = "group-$title") {
+                        Box(Modifier.padding(start = Tokens.Space.Sm, top = Tokens.Space.Sm).semantics { heading() }) {
+                            Text(title, variant = TextVariant.Section, tone = TextTone.Secondary)
+                        }
+                    }
+                }
+                items(members, key = { it.id }) { member ->
+                    ListRow(
+                        memberRowName(member),
+                        secondary = "@${member.username}",
+                        size = ListRowSize.Lg,
+                        muted = member.online == false,
+                        leading = {
+                            Avatar(
+                                member.name,
+                                colour = personColour(member.id),
+                                presence = presenceOf(member.online, member.idle),
+                                decorative = true,
+                                picture = member.avatarFileId,
+                            )
+                        },
+                        spokenState = member.online?.let { online ->
+                            when {
+                                !online -> PeopleText.OFFLINE
+                                member.idle -> PeopleText.IDLE
+                                else -> PeopleText.ONLINE
+                            }.lowercase()
+                        },
+                        onClick = { actions.onOpenPerson(member.id) },
+                    )
+                }
             }
         }
         if (model.isGroup) {

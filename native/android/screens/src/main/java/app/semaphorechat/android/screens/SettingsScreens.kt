@@ -298,15 +298,18 @@ fun SettingsListScreen(
     onInstanceAdmin: () -> Unit = {},
     /** The section open beside the list (Compact and Wide): its row is the selected one. */
     selected: SettingsSection? = null,
+    /** A press on the account card: your own profile. */
+    onOpenProfile: (() -> Unit)? = null,
 ) {
     SettingsFrame(SettingsText.TITLE, onBack) {
         if (account != null) {
-            Card {
+            Card(onClick = onOpenProfile) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
                     Avatar(account.name, colour = personColour(account.id), size = AvatarSize.Lg, decorative = true, picture = account.avatarFileId)
                     Column(Modifier.weight(1f)) {
                         Text(account.name, variant = TextVariant.Name, truncate = true)
                         Text("@${account.username}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
+                        account.status?.takeIf { it.isNotBlank() }?.let { Text(it, variant = TextVariant.Meta, truncate = true) }
                     }
                 }
             }
