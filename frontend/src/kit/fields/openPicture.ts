@@ -1,7 +1,8 @@
-import { isAnimatedPicture } from '../../utils/pictureFile';
+import { asWhatItIs, isAnimatedPicture } from '../../utils/pictureFile';
 
 /** A picked picture, decoded and ready to crop. */
 export interface PictureSource {
+  /** Typed and named as its bytes say. */
   file: File;
   /** An address of the file; whoever holds the source revokes it. */
   url: string;
@@ -12,17 +13,19 @@ export interface PictureSource {
 }
 
 /**
- * Decodes a picked file. Null for one that moves (it is uploaded as picked: a canvas would freeze it). Throws when
- * the browser can't decode it.
+ * Decodes a picked file. One that moves comes back as a `File`, to upload as picked (a canvas would freeze it), typed
+ * and named as its bytes say. Throws when the browser can't decode it.
  */
-export async function openPicture(file: File): Promise<PictureSource | null> {
+export async function openPicture(picked: File): Promise<PictureSource | File> {
+  const bytes = new Uint8Array(await picked.arrayBuffer());
+  const file = asWhatItIs(picked, bytes);
   const url = URL.createObjectURL(file);
   let keep = false;
   try {
     const image = new Image();
     image.src = url;
     await image.decode();
-    if (isAnimatedPicture(new Uint8Array(await file.arrayBuffer()))) return null;
+    if (isAnimatedPicture(bytes)) return file;
     keep = true;
     return { file, url, image, width: image.naturalWidth, height: image.naturalHeight };
   } finally {

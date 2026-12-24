@@ -5,7 +5,9 @@ import { useAnnounce } from '../behaviour/hosts/announce';
 import { Button } from '../controls/Button';
 import { Slider } from '../controls/Slider';
 import { Alert } from '../display/Alert';
+import { atMedia, media } from '../layout/breakpoints';
 import { Stack } from '../layout/Stack';
+import { useCoarsePointer } from '../lists/useCoarsePointer';
 import { Sheet } from '../overlays/Sheet';
 import { kitTheme } from '../theme/KitProvider';
 import { focusRing } from '../theme/states';
@@ -22,12 +24,39 @@ const ZOOM_STEP = 0.1;
 const WHEEL_RATE = 0.0015;
 const WHEEL_LINE = 16;
 
+/** A window too low to stack the slider under the frame (a phone held sideways). */
+const LOW = atMedia(`(min-width: ${tokens.breakpoint.phone}px) and (not (min-height: ${tokens.breakpoint.phoneHeight}px))`);
+/**
+ * What the sheet and the page around it take of the window's height, leaving the rest to the frame: the dock, the
+ * title and actions rows and the paddings; stacked, the hint and the slider too.
+ */
+const SHEET_ROOM = tokens.layout.dock + 3 * tokens.control.lg + 2 * tokens.space.xl;
+const STACKED_ROOM = SHEET_ROOM + 2 * tokens.control.lg + 2 * tokens.space.lg;
+/** The frame's largest side, square, and its smallest height whatever the window. */
+const SQUARE_MAX = tokens.layout.threadColumn - tokens.layout.leftColumn / 2;
+const FRAME_MIN = 2 * tokens.control.lg;
+
+/** The picture and, under it (beside it in a low window), its hint and slider. */
+const Layout = styled('div')({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: `${tokens.space.sm}px`,
+  [LOW]: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: `${tokens.space.lg}px`,
+    '& > *': { flex: '2 1 0', minWidth: 0 },
+    '& > :first-of-type': { flex: '3 1 0' },
+  },
+});
+
 const Stage = styled('div')(({ theme }) => {
   const { palette } = kitTheme(theme);
   return {
     display: 'flex',
     justifyContent: 'center',
     padding: `${tokens.space.lg}px`,
+    [atMedia(media.phone)]: { padding: `${tokens.space.sm}px` },
     borderRadius: `${tokens.radius.card}px`,
     overflow: 'hidden',
     background: palette.fill,
@@ -41,10 +70,16 @@ const Stage = styled('div')(({ theme }) => {
   };
 });
 
+/** The frame's widest: its own cap, and the width its ratio gives the height left over. */
+const frameWidth = (ratio: number, room: number): string =>
+  `min(${ratio === 1 ? `${SQUARE_MAX}px` : '100%'}, calc(max(${FRAME_MIN}px, 100dvh - ${room}px) * ${ratio}))`;
+
 const Frame = styled('div', { shouldForwardProp: transientProps })<{ $ratio: number }>(({ $ratio }) => ({
   position: 'relative',
   width: '100%',
-  maxWidth: $ratio === 1 ? `${tokens.layout.threadColumn - tokens.layout.leftColumn / 2}px` : '100%',
+  // Capped by the window's height too, so the whole frame and what goes with it show without scrolling.
+  maxWidth: frameWidth($ratio, STACKED_ROOM),
+  [LOW]: { maxWidth: frameWidth($ratio, SHEET_ROOM) },
   aspectRatio: `${$ratio}`,
 }));
 
@@ -104,6 +139,7 @@ function Editor({ source, shape, noun, view, onView }: EditorProps): JSX.Element
   const hintId = useId();
   const rect = cropRect(source, ratio, view);
   const percent = Math.round(view.zoom * 100);
+  const touch = useCoarsePointer();
 
   /** A point of the page as shares of the frame. */
   const within = (x: number, y: number) => {
@@ -158,6 +194,24 @@ function Editor({ source, shape, noun, view, onView }: EditorProps): JSX.Element
   };
   const up = (event: PointerEvent<HTMLDivElement>) => pointers.current.delete(event.pointerId);
 
+  /** Where the frame is along one side of the picture, in words. */
+  const placeOf = (at: number, room: number, [start, end, axis]: [string, string, string]) => {
+    if (room < 0.5) return `The picture can't move ${axis}`;
+    if (at < 0.5) return `${start} edge of the picture`;
+    if (at > room - 0.5) return `${end} edge of the picture`;
+    return `${Math.round((at / room) * 100)}% from the ${start.toLowerCase()}`;
+  };
+  const moveBy = (dx: number, dy: number) => {
+    const next = panBy(source, ratio, view, dx, dy);
+    onView(() => next);
+    const { x, y, width, height } = cropRect(source, ratio, next);
+    announce(
+      dx !== 0
+        ? placeOf(x, source.width - width, ['Left', 'Right', 'sideways'])
+        : placeOf(y, source.height - height, ['Top', 'Bottom', 'up or down']),
+    );
+  };
+
   const zoomTo = (zoom: number) => {
     const next = zoomAt(source, ratio, view, zoom);
     onView(() => next);
@@ -172,7 +226,7 @@ function Editor({ source, shape, noun, view, onView }: EditorProps): JSX.Element
       ArrowUp: [0, -step],
       ArrowDown: [0, step],
     };
-    if (moves[event.key]) onView((current) => panBy(source, ratio, current, ...moves[event.key]));
+    if (moves[event.key]) moveBy(...moves[event.key]);
     else if (event.key === '+' || event.key === '=') zoomTo(view.zoom + ZOOM_STEP);
     else if (event.key === '-' || event.key === '_') zoomTo(view.zoom - ZOOM_STEP);
     else return;
@@ -180,7 +234,7 @@ function Editor({ source, shape, noun, view, onView }: EditorProps): JSX.Element
   };
 
   return (
-    <Stack gap="md">
+    <Layout>
       <Stage
         ref={stage}
         // Its keys are its own: a screen reader passes the arrows through.
@@ -193,6 +247,7 @@ function Editor({ source, shape, noun, view, onView }: EditorProps): JSX.Element
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
+        onLostPointerCapture={up}
       >
         <Frame ref={frame} $ratio={ratio} data-testid="crop-frame">
           <Picture
@@ -209,19 +264,23 @@ function Editor({ source, shape, noun, view, onView }: EditorProps): JSX.Element
           <Mask $shape={shape} />
         </Frame>
       </Stage>
-      <div id={hintId}>
-        <Text tone="secondary">{'Move: drag or arrow keys. Zoom: slider, wheel or +/\u2212.'}</Text>
-      </div>
-      <Slider
-        label="Zoom"
-        min={100}
-        max={CROP_MAX_ZOOM * 100}
-        step={5}
-        value={percent}
-        formatValue={(value) => `${value}%`}
-        onChange={(value) => onView((current) => zoomAt(source, ratio, current, value / 100))}
-      />
-    </Stack>
+      <Stack gap="sm">
+        <div id={hintId}>
+          <Text tone="secondary">
+            {touch ? 'Drag to move, pinch or use the slider to zoom.' : 'Move: drag or arrow keys. Zoom: slider, wheel or +/\u2212.'}
+          </Text>
+        </div>
+        <Slider
+          label="Zoom"
+          min={100}
+          max={CROP_MAX_ZOOM * 100}
+          step={5}
+          value={percent}
+          formatValue={(value) => `${value}%`}
+          onChange={(value) => onView((current) => zoomAt(source, ratio, current, value / 100))}
+        />
+      </Stack>
+    </Layout>
   );
 }
 
@@ -263,6 +322,7 @@ export function PictureCrop({ open, source, shape, noun, onApply, onCancel, onEx
       onClose={onCancel}
       onExited={onExited}
       title={`Edit ${noun}`}
+      inlineActions
       actions={
         <>
           <Button variant="ghost" onClick={() => setView(initialView(source))}>

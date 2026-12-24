@@ -1,8 +1,10 @@
 import { useState, type JSX, type ReactNode } from 'react';
 import { PictureField, type PictureFieldProps, type PictureShape } from '../../kit';
 import type { IntensityName, ModeName } from '../../theme/derive/derivePalette';
+import { USER_PICTURE_MAX_BYTES } from '../../utils/pictureFile';
 import { bannerImage, initialsAvatar } from '../fixtures/avatars';
 import { KitStage, Row } from '../fixtures/kitStory';
+import type { LadleStoryComponent } from '../fixtures/screenStory';
 import { useDriver } from '../fixtures/edge/chat';
 import { pickFile, testPicture } from '../fixtures/pictures';
 
@@ -10,8 +12,20 @@ const Width = ({ children }: { children: ReactNode }) => <div style={{ width: 48
 
 const Field = (props: Partial<PictureFieldProps> & Pick<PictureFieldProps, 'label' | 'noun' | 'shape'>) => (
   <Width>
-    <PictureField picture={null} hasPicture={false} name="Aiko Tanaka" onPick={() => undefined} onRemove={() => undefined} {...props} />
+    <PictureField picture={null} hasPicture={false} name="Aiko Tanaka" maxBytes={USER_PICTURE_MAX_BYTES} onPick={() => undefined} onRemove={() => undefined} {...props} />
   </Width>
+);
+
+/** The field without its own preview, as on the profile page, whose preview card shows both pictures. */
+export const NoPreview = () => (
+  <KitStage mode="dark">
+    <Row label="Avatar">
+      <Field label="Avatar" noun="avatar" shape="round" preview={false} hasPicture />
+    </Row>
+    <Row label="Banner, none yet">
+      <Field label="Banner" noun="banner" shape="banner" preview={false} />
+    </Row>
+  </KitStage>
 );
 
 /** Picks a file the field refuses, so its error shows. */
@@ -69,7 +83,7 @@ function Kept({ noun, shape }: { noun: string; shape: PictureShape }): JSX.Eleme
 }
 
 const crop =
-  (noun: string, shape: PictureShape, mode: ModeName = 'dark', { zoomed = false } = {}) =>
+  (noun: string, shape: PictureShape, mode: ModeName = 'dark', { zoomed = false } = {}): LadleStoryComponent =>
   () => {
     const Story = () => {
       useDriver([
@@ -113,6 +127,16 @@ export const CropCommunityPicture = crop('picture', 'rounded');
 /** A banner: 3:1. */
 export const CropBanner = crop('banner', 'banner');
 export const CropBannerLight = crop('banner', 'banner', 'light');
+/** A small phone: the whole frame, the slider and the actions show without scrolling. */
+export const CropPhoneSmall = crop('avatar', 'round');
+CropPhoneSmall.meta = { viewports: ['phone-small'] };
+export const CropBannerPhoneSmall = crop('banner', 'banner');
+CropBannerPhoneSmall.meta = { viewports: ['phone-small'] };
+/** A phone held sideways: the slider goes beside the frame. */
+export const CropPhoneLandscape = crop('avatar', 'round');
+CropPhoneLandscape.meta = { viewports: ['phone-landscape'] };
+export const CropBannerPhoneLandscape = crop('banner', 'banner');
+CropBannerPhoneLandscape.meta = { viewports: ['phone-landscape'] };
 /** Zoomed in. */
 export const CropZoomed = crop('avatar', 'round', 'dark', { zoomed: true });
 

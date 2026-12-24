@@ -13,6 +13,9 @@ export interface Viewport {
 export const VIEWPORTS: Record<string, Viewport> = {
   phone: { width: 390, height: 844, isMobile: true, hasTouch: true },
   'phone-short': { width: 390, height: 500, isMobile: true, hasTouch: true },
+  // Opt-in: the smallest phone held upright, and a phone held sideways.
+  'phone-small': { width: 375, height: 550, isMobile: true, hasTouch: true },
+  'phone-landscape': { width: 844, height: 390, isMobile: true, hasTouch: true },
   tablet: { width: 820, height: 1180, isMobile: false, hasTouch: true },
   desktop: { width: 1440, height: 900, isMobile: false, hasTouch: false },
   // Opt-in only (see OPT_IN_VIEWPORTS): narrow and wide desktop windows.
@@ -25,13 +28,13 @@ export const VIEWPORTS: Record<string, Viewport> = {
  * Viewports a story only gets when it names them in `meta.viewports`, so the
  * extra desktop widths don't triple every desktop shot.
  */
-export const OPT_IN_VIEWPORTS = ['phone-short', 'desktop-1280', 'desktop-1920', 'desktop-2560'];
+export const OPT_IN_VIEWPORTS = ['phone-short', 'phone-small', 'phone-landscape', 'desktop-1280', 'desktop-1920', 'desktop-2560'];
 
 /**
  * Viewports ui-review shoots: phone/tablet/desktop, plus phone-short for
  * "*keyboard*" stories and desktop-1280/1920/2560 for stories that ask for them.
  */
-export const REVIEW_VIEWPORTS = ['phone', 'phone-short', 'tablet', 'desktop', 'desktop-1280', 'desktop-1920', 'desktop-2560'];
+export const REVIEW_VIEWPORTS = ['phone', 'phone-short', 'phone-small', 'phone-landscape', 'tablet', 'desktop', 'desktop-1280', 'desktop-1920', 'desktop-2560'];
 
 /**
  * A story's own viewports, from its Ladle meta (`Story.meta = { viewports: ['phone'] }`,
@@ -57,7 +60,7 @@ export function storyViewports(meta: unknown): string[] | null {
  * The viewports to shoot a story at, out of `requested`: its own (`own`, see
  * `storyViewports`) when it sets them; else "*keyboard*" stories only get
  * phone-short, and every other story every requested viewport but the opt-in
- * ones (phone-short, desktop-1280, desktop-1920, desktop-2560).
+ * ones (phone-short, phone-small, phone-landscape, desktop-1280, desktop-1920, desktop-2560).
  */
 export function viewportsForStory(storyId: string, requested: string[] = REVIEW_VIEWPORTS, own?: string[] | null): string[] {
   if (own) return requested.filter((v) => own.includes(v));

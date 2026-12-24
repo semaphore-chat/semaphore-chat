@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, type JSX } from 'react';
 import { Alert, Button, Card, PictureField, Stack, Text, TextField, useToasts } from '../../../../kit';
 import { PROFILE_LIMITS, useProfileEditor, type PictureChange } from '../../../../data/profileEdit';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+import { USER_PICTURE_MAX_BYTES } from '../../../../utils/pictureFile';
 import { useSettingsChrome, useSettingsFooter } from '../../screen';
 import { ProfileView } from '../../pieces/profile/ProfileView';
 import { unsavedText } from './NotificationsSection';
@@ -91,6 +92,8 @@ export function ProfileSection(): JSX.Element {
         noun="avatar"
         shape="round"
         name={preview.name}
+        maxBytes={USER_PICTURE_MAX_BYTES}
+        preview={false}
         picture={avatarSrc ?? null}
         hasPicture={avatarSrc !== undefined || (avatar.kind === 'keep' && saved.avatarFileId !== null)}
         onPick={(file) => pick('avatar', file)}
@@ -103,6 +106,8 @@ export function ProfileSection(): JSX.Element {
         noun="banner"
         shape="banner"
         name={preview.name}
+        maxBytes={USER_PICTURE_MAX_BYTES}
+        preview={false}
         picture={bannerSrc ?? null}
         hasPicture={bannerSrc !== undefined || (banner.kind === 'keep' && saved.bannerFileId !== null)}
         onPick={(file) => pick('banner', file)}

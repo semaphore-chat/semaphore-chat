@@ -75,6 +75,8 @@ const STORY_BUSY_MAX_MS = 20_000;
 const VIEWPORTS = {
   phone: { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 1 },
   'phone-short': { width: 390, height: 500, isMobile: true, hasTouch: true, deviceScaleFactor: 1 },
+  'phone-small': { width: 375, height: 550, isMobile: true, hasTouch: true, deviceScaleFactor: 1 },
+  'phone-landscape': { width: 844, height: 390, isMobile: true, hasTouch: true, deviceScaleFactor: 1 },
   tablet: { width: 820, height: 1180, isMobile: false, hasTouch: true, deviceScaleFactor: 1 },
   desktop: { width: 1440, height: 900, isMobile: false, hasTouch: false, deviceScaleFactor: 1 },
   // Opt-in only: a story gets these when its meta.viewports names them.
@@ -83,9 +85,9 @@ const VIEWPORTS = {
   'desktop-2560': { width: 2560, height: 1440, isMobile: false, hasTouch: false, deviceScaleFactor: 1 },
 };
 /** Shot only for stories that name them (keep in sync with scripts/ui-review/lib/viewports.ts). */
-const OPT_IN_VIEWPORTS = ['phone-short', 'desktop-1280', 'desktop-1920', 'desktop-2560'];
+const OPT_IN_VIEWPORTS = ['phone-short', 'phone-small', 'phone-landscape', 'desktop-1280', 'desktop-1920', 'desktop-2560'];
 
-const requestedViewports = (process.env.UX_SHOTS_VIEWPORTS || 'phone,phone-short,tablet,desktop,desktop-1280,desktop-1920,desktop-2560')
+const requestedViewports = (process.env.UX_SHOTS_VIEWPORTS || 'phone,phone-short,phone-small,phone-landscape,tablet,desktop,desktop-1280,desktop-1920,desktop-2560')
   .split(',')
   .map((v) => v.trim())
   .filter(Boolean);

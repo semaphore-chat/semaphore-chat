@@ -593,8 +593,9 @@ Overview.
 **Do not use it when** the file is a message attachment, a custom emoji or a
 sound: those have their own lists and limits.
 
-It takes JPEG, PNG, GIF and WebP up to 10 MB, and says why it refuses another
-file. It changes nothing itself: the owner keeps the draft and uploads it. Web
+It takes JPEG, PNG, GIF and WebP. A still picture can be up to 25 MB, as the
+crop shrinks it; the file handed over (a moving one as picked) must be within
+`maxBytes`. It says why it refuses another file. It changes nothing itself: the owner keeps the draft and uploads it. Web
 only for now; the native counterpart is a follow-up.
 
 |Prop|Values|Default|Meaning|
@@ -606,6 +607,8 @@ only for now; the native counterpart is a follow-up.
 |`picture`|an address, a `File`, none|none (required)|What shows now. A `File` is shown through an address the field makes and releases.|
 |`hasPicture`|true, false|none (required)|There is a picture, even while its address loads.|
 |`name`|text|none (required)|For the letters while there is no picture.|
+|`maxBytes`|a number|none (required)|The most the server takes for this picture.|
+|`preview`|true, false|true|False where the screen already shows the picture.|
 |`onPick`|a function|none (required)|A file that passed the checks.|
 |`onRemove`|a function|none (required)|Remove was pressed.|
 |`busy`|true, false|false|This picture is uploading.|
@@ -616,7 +619,7 @@ taken as it is, and a picture the browser can't decode says so in the field.
 
 Stories: `kit-picture-field--fields`, `kit-picture-field--fields-light`,
 `kit-picture-field--fields-tinted`, `kit-picture-field--pick`,
-`kit-picture-field--cannot-open`.
+`kit-picture-field--cannot-open`, `kit-picture-field--no-preview`.
 
 ## PictureCrop
 
@@ -632,6 +635,10 @@ moves (cropping on a canvas would freeze it).
 Drag to move; zoom with the slider (up to 400%), the wheel or a pinch. The
 picture takes focus: the arrows move it (Shift: further) and `+` and `-` zoom.
 Reset puts it back, Cancel takes nothing, Apply saves what the frame shows.
+The hint names touch on a touch device, mouse and keys elsewhere. The frame is
+capped by the window's height, so nothing needs scrolling on a small phone; in
+a low window the slider goes beside it. The three actions keep one row on phones
+(Sheet's `inlineActions`).
 
 |Shape|Frame|Saved at most|
 |---|---|---|
@@ -646,7 +653,11 @@ only for now; the native counterpart is a follow-up.
 Stories: `kit-picture-field--crop-avatar`,
 `kit-picture-field--crop-avatar-light`,
 `kit-picture-field--crop-community-picture`, `kit-picture-field--crop-banner`,
-`kit-picture-field--crop-banner-light`, `kit-picture-field--crop-zoomed`.
+`kit-picture-field--crop-banner-light`, `kit-picture-field--crop-zoomed`,
+`kit-picture-field--crop-phone-small`,
+`kit-picture-field--crop-banner-phone-small`,
+`kit-picture-field--crop-phone-landscape`,
+`kit-picture-field--crop-banner-phone-landscape`.
 
 ## ColourDot
 
@@ -3058,6 +3069,7 @@ a request.
 |`title`|text|none (required)|Names the sheet. It is the heading.|
 |`children`|content|none (required)|The body. It scrolls.|
 |`actions`|Buttons|none|The buttons, in a row pinned to the bottom. On a phone they stack.|
+|`inlineActions`|true, false|false|The actions keep their row on a phone too. For a few short words, where the body needs the height. Web kit only so far.|
 |`top`|content|none|Content fixed under the title, above the scrolling body, such as a heading and a search field that filters the body. It never scrolls out of view. Web kit only so far.|
 |`size`|`md`, `lg`|`md`|The width. `md` is 560 pixels and `lg` is 800.|
 |`opener`|element|what had focus|Where focus returns when it closes. For a sheet opened from a layer that closes at the same moment (a "See reactions" row in another sheet), so focus does not return into the gone layer. Web kit only so far.|

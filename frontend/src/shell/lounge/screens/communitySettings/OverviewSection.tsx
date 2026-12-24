@@ -22,6 +22,7 @@ import {
 } from '../../../../data/communitySettings';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { logger } from '../../../../utils/logger';
+import { COMMUNITY_PICTURE_MAX_BYTES } from '../../../../utils/pictureFile';
 import { useSettingsChrome, useSettingsFooter } from '../../screen';
 import { SectionHeading, SectionSkeleton, SettingsGroup } from '../settings/parts';
 
@@ -125,6 +126,7 @@ export function OverviewSection({ communityId }: { communityId: string }): JSX.E
         helper="A square image of at least 128 × 128 looks best."
         shape="rounded"
         name={draft.name}
+        maxBytes={COMMUNITY_PICTURE_MAX_BYTES}
         picture={draftPicture(draft.avatar, avatarSrc)}
         hasPicture={hasPicture(draft.avatar, details.avatarFileId)}
         onPick={(file) => change({ avatar: { kind: 'replace', file } })}
@@ -138,6 +140,7 @@ export function OverviewSection({ communityId }: { communityId: string }): JSX.E
         helper="A wide image, about 960 × 320, shows at the top of the community."
         shape="banner"
         name={draft.name}
+        maxBytes={COMMUNITY_PICTURE_MAX_BYTES}
         picture={draftPicture(draft.banner, bannerSrc)}
         hasPicture={hasPicture(draft.banner, details.bannerFileId)}
         onPick={(file) => change({ banner: { kind: 'replace', file } })}

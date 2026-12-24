@@ -37,7 +37,7 @@ vi.mock('../../../shell/lounge/pieces/signOutConfirm', () => ({
 }));
 vi.mock('../../../data/callSlot', () => ({ useCallSlotShown: () => false }));
 // jsdom can't decode a picture: each pick is taken as a moving one, uploaded as picked (the crop has its own tests).
-vi.mock('../../../kit/fields/openPicture', () => ({ openPicture: vi.fn(async () => null) }));
+vi.mock('../../../kit/fields/openPicture', () => ({ openPicture: vi.fn(async (file: File) => file) }));
 const uploads = vi.hoisted(() => [] as string[]);
 vi.mock('../../../hooks/useFileUpload', () => ({
   useFileUpload: () => ({

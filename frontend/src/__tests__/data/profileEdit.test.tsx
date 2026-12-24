@@ -31,7 +31,7 @@ vi.mock('../../hooks/useFileUpload', () => ({
 }));
 
 import { textChanges, useProfileEditor, validateProfile } from '../../data/profileEdit';
-import { checkPicture, PICTURE_MAX_BYTES } from '../../utils/pictureFile';
+import { checkPicture, USER_PICTURE_MAX_BYTES } from '../../utils/pictureFile';
 
 const API = 'http://localhost:3000/api';
 const ME = {
@@ -91,9 +91,9 @@ describe('the pure parts', () => {
   });
 
   it('takes the server’s picture types up to 10 MB', () => {
-    expect(checkPicture({ type: 'image/webp', size: PICTURE_MAX_BYTES })).toBeNull();
-    expect(checkPicture({ type: 'image/svg+xml', size: 1 })).toBe('Pick a JPEG, PNG, GIF or WebP image.');
-    expect(checkPicture({ type: 'image/png', size: PICTURE_MAX_BYTES + 1 })).toBe('Pick an image of 10 MB or less.');
+    expect(checkPicture({ type: 'image/webp', size: USER_PICTURE_MAX_BYTES }, USER_PICTURE_MAX_BYTES)).toBeNull();
+    expect(checkPicture({ type: 'image/svg+xml', size: 1 }, USER_PICTURE_MAX_BYTES)).toBe('Pick a JPEG, PNG, GIF or WebP image.');
+    expect(checkPicture({ type: 'image/png', size: USER_PICTURE_MAX_BYTES + 1 }, USER_PICTURE_MAX_BYTES)).toBe('Pick an image of 10 MB or less.');
   });
 
   it('sends only what changed', () => {

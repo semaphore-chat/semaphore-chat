@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { isAnimatedPicture } from '../../utils/pictureFile';
+import { openPicture, type PictureSource } from '../../kit/fields/openPicture';
+import { exportType } from '../../kit/fields/exportPicture';
 
 const text = (value: string) => Array.from(value, (c) => c.charCodeAt(0));
 const be = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
@@ -43,5 +45,38 @@ describe('isAnimatedPicture', () => {
   it('takes a JPEG, and junk, as still', () => {
     expect(moves([0xff, 0xd8, 0xff, 0xe0])).toBe(false);
     expect(moves([])).toBe(false);
+  });
+});
+
+describe('openPicture', () => {
+  beforeEach(() => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:picked'), revokeObjectURL: vi.fn() }));
+    // jsdom decodes no picture.
+    HTMLImageElement.prototype.decode = () => Promise.resolve();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).decode;
+  });
+
+  const named = (bytes: number[], name: string, type: string) => new File([new Uint8Array(bytes)], name, { type });
+
+  it('takes the type from the bytes, so a PNG named .jpg is saved as a PNG', async () => {
+    const source = (await openPicture(named(png(['IHDR', 13]), 'logo.jpg', 'image/jpeg'))) as PictureSource;
+    expect(source.file.name).toBe('logo.png');
+    expect(source.file.type).toBe('image/png');
+    expect(exportType(source.file.type)).toBe('image/png');
+  });
+
+  it('re-types and renames a moving picture handed back as picked', async () => {
+    const file = (await openPicture(named(gif(2), 'party.png', 'image/png'))) as File;
+    expect(file).toBeInstanceOf(File);
+    expect(file.name).toBe('party.gif');
+    expect(file.type).toBe('image/gif');
+  });
+
+  it('leaves a rightly named file as it is', async () => {
+    const picked = named(gif(2), 'party.GIF', 'image/gif');
+    expect(await openPicture(picked)).toBe(picked);
   });
 });

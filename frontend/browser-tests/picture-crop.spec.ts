@@ -172,3 +172,31 @@ test.describe('picture crop on a phone', () => {
     await expect.poll(() => scale(page)).toBeGreaterThan(3.5);
   });
 });
+
+test.describe('picture crop on a small or sideways phone', () => {
+  for (const viewport of [
+    { width: 375, height: 550 },
+    { width: 844, height: 390 },
+  ]) {
+    for (const noun of ['avatar', 'banner']) {
+      test(`${noun}: the frame, the slider and the actions show without scrolling at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+        await openStory(page, 'kit-picture-field--pick', viewport);
+        const sheet = await pick(page, noun, await halves(page, 1600, 800));
+        const scroll = await sheet.locator('[data-kit-sheet-body]').evaluate((body) => body.scrollHeight - body.clientHeight);
+        expect(scroll).toBeLessThanOrEqual(0);
+        const controls = [
+          page.getByTestId('crop-frame'),
+          sheet.getByRole('slider', { name: 'Zoom' }),
+          sheet.getByRole('button', { name: 'Apply' }),
+        ];
+        for (const control of controls) await expect(control).toBeInViewport({ ratio: 1 });
+        // Large enough to aim in.
+        expect((await page.getByTestId('crop-frame').boundingBox())!.height).toBeGreaterThanOrEqual(100);
+        const tops = await Promise.all(
+          ['Reset', 'Cancel', 'Apply'].map(async (name) => (await sheet.getByRole('button', { name }).boundingBox())!.y),
+        );
+        expect(new Set(tops).size).toBe(1);
+      });
+    }
+  }
+});

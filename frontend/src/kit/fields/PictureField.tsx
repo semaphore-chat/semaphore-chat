@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type JSX } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
-import { PICTURE_TYPES, checkPicture } from '../../utils/pictureFile';
+import { PICTURE_INPUT_MAX_BYTES, PICTURE_TYPES, checkPicture, inMegabytes } from '../../utils/pictureFile';
 import { Button } from '../controls/Button';
 import { Alert } from '../display/Alert';
 import { Avatar } from '../display/Avatar';
@@ -27,6 +27,10 @@ export interface PictureFieldProps {
   hasPicture: boolean;
   /** For the avatar's letters while there is no picture. */
   name: string;
+  /** The most the server takes for this picture: checked on the file handed over. */
+  maxBytes: number;
+  /** False leaves the field's own preview out, where the screen already shows the picture. */
+  preview?: boolean;
   /** The file to keep: the cropped picture, or a moving one as picked. */
   onPick(file: File): void;
   onRemove(): void;
@@ -77,6 +81,8 @@ export function PictureField({
   picture,
   hasPicture,
   name,
+  maxBytes,
+  preview = true,
   onPick,
   onRemove,
   busy = false,
@@ -103,16 +109,27 @@ export function PictureField({
   const src = file ? (fileUrl ?? undefined) : typeof picture === 'string' ? picture : undefined;
   const blocked = busy || disabled;
 
+  /** Hands over what will really be uploaded, if the server will take it. */
+  const hand = (next: File, moving: boolean) => {
+    if (next.size <= maxBytes) onPick(next);
+    else
+      setProblem(
+        moving
+          ? `A moving picture can be ${inMegabytes(maxBytes)} at most.`
+          : `The cropped picture is over ${inMegabytes(maxBytes)}. Zoom in and try again.`,
+      );
+  };
+
   const open = async (next: File) => {
     const pick = (latest.current += 1);
     setOpening(true);
     try {
       const opened = await openPicture(next);
       if (pick !== latest.current) {
-        if (opened) URL.revokeObjectURL(opened.url);
+        if (!(opened instanceof File)) URL.revokeObjectURL(opened.url);
         return;
       }
-      if (opened === null) onPick(next);
+      if (opened instanceof File) hand(opened, true);
       else {
         setSource(opened);
         setCropping(true);
@@ -128,7 +145,7 @@ export function PictureField({
     // The same file again must fire `change` next time.
     event.target.value = '';
     if (!next) return;
-    const refused = checkPicture(next);
+    const refused = checkPicture(next, PICTURE_INPUT_MAX_BYTES);
     setProblem(refused);
     if (refused === null) void open(next);
   };
@@ -148,7 +165,7 @@ export function PictureField({
             </div>
           )}
         </Stack>
-        {shape === 'banner' ? (
+        {!preview ? null : shape === 'banner' ? (
           <BannerBox>
             {src !== undefined ? <BannerPicture src={src} alt="" /> : <Text tone="secondary">{`No ${noun}`}</Text>}
           </BannerBox>
@@ -161,7 +178,8 @@ export function PictureField({
             startIcon={<Icon name="Image" size="sm" />}
             onClick={() => input.current?.click()}
             loading={busy || opening}
-            disabled={disabled}
+            // A disabled Button shows no spinner, and a save disables the whole field.
+            disabled={disabled && !busy}
             aria-describedby={helper !== undefined ? helperId : undefined}
           >
             {`${hasPicture ? 'Change' : 'Upload'} ${noun}`}
@@ -199,7 +217,7 @@ export function PictureField({
           noun={noun}
           onApply={(file) => {
             setCropping(false);
-            onPick(file);
+            hand(file, false);
           }}
           onCancel={() => setCropping(false)}
           onExited={() => setSource(null)}

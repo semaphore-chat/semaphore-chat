@@ -16,7 +16,7 @@ import {
 import type { UpdateProfileDto, UserEntity } from '../api-client/types.gen';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useFileUpload } from '../hooks/useFileUpload';
-import { checkPicture } from '../utils/pictureFile';
+import { checkPicture, USER_PICTURE_MAX_BYTES } from '../utils/pictureFile';
 import { toPublicProfile, type PublicProfile } from './profile';
 
 /** The server's limits (`UpdateProfileDto`). */
@@ -172,7 +172,7 @@ export function useProfileEditor(): ProfileEditor {
 
   const pick = useCallback(
     (picture: Picture, file: File) => {
-      const problem = checkPicture(file);
+      const problem = checkPicture(file, USER_PICTURE_MAX_BYTES);
       if (problem !== null) return problem;
       const previewUrl = URL.createObjectURL(file);
       previews.current.add(previewUrl);
