@@ -55,8 +55,36 @@ env:
   NATIVE_CACHE_SAVE: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
+  # Which app the pull request can affect (native/scripts/ci-apps.sh holds the lists). Skipped on
+  # pushes and manual runs: then everything runs.
+  changes:
+    name: Which apps the change affects
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      android: ${{ steps.apps.outputs.android }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Sort the changed files
+        id: apps
+        # bash: with pipefail, so a failed diff fails the job (and the Android jobs runs) instead of
+        # looking like an empty change.
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff --no-renames --name-only "origin/$BASE_REF"...HEAD | native/scripts/ci-apps.sh >> "$GITHUB_OUTPUT"
+
+  # Both jobs below: not on a pull request that can only affect the desktop (see `changes`).
   debug-apk:
     name: Build the debug APK (arm64-v8a)
+    needs: changes
+    # Skipped only when `changes` positively said no ('false'): a failed or skipped detection runs it.
+    if: ${{ !cancelled() && needs.changes.outputs.android != 'false' }}
     runs-on: ubuntu-latest
     # The image build (SDK, NDK, a Gradle distribution) dominates a run that misses the registry.
     timeout-minutes: 60
@@ -73,15 +101,17 @@ jobs:
         run: |
           echo "NATIVE_CARGO_CACHE=$RUNNER_TEMP/native-cache/cargo" >> "$GITHUB_ENV"
           echo "NATIVE_GRADLE_CACHE=$RUNNER_TEMP/native-cache/gradle" >> "$GITHUB_ENV"
+      # Restored only: the emulator job saves the one Gradle cache (see there).
       - name: Restore the Gradle dependency cache
-        id: gradle-cache
         uses: actions/cache/restore@v6
         with:
           path: |
             ${{ env.NATIVE_GRADLE_CACHE }}/caches/modules-2
             ${{ env.NATIVE_GRADLE_CACHE }}/wrapper/dists
-          key: native-gradle-${{ hashFiles('native/android/**/*.gradle.kts', 'native/android/gradle.properties', 'native/android/gradle/wrapper/gradle-wrapper.properties', 'native/docker/Dockerfile.android') }}
-          restore-keys: native-gradle-
+          key: native-gradle-shared-${{ hashFiles('native/android/**/*.gradle.kts', 'native/android/gradle.properties', 'native/android/gradle/wrapper/gradle-wrapper.properties', 'native/docker/Dockerfile.android') }}
+          restore-keys: |
+            native-gradle-shared-
+            native-gradle-device-
       - name: Restore the cargo registry
         id: cargo-cache
         uses: actions/cache/restore@v6
@@ -102,20 +132,6 @@ jobs:
       # where it would also hold back the desktop packages. Reuses the build's target and caches.
       - name: Build and sign the release APK with a throwaway key
         run: scripts/android.sh --release 0.0.1 --throwaway-key
-      # Gradle's lock and GC bookkeeping files are rewritten every run and are not worth caching.
-      - name: Tidy the Gradle cache for saving
-        if: ${{ !cancelled() && env.NATIVE_CACHE_SAVE == 'true' && steps.gradle-cache.outputs.cache-hit != 'true' }}
-        run: |
-          find "$NATIVE_GRADLE_CACHE/caches/modules-2" -name '*.lock' -delete 2>/dev/null || true
-          rm -f "$NATIVE_GRADLE_CACHE/caches/modules-2/gc.properties"
-      - name: Save the Gradle dependency cache
-        if: ${{ !cancelled() && env.NATIVE_CACHE_SAVE == 'true' && steps.gradle-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ${{ env.NATIVE_GRADLE_CACHE }}/caches/modules-2
-            ${{ env.NATIVE_GRADLE_CACHE }}/wrapper/dists
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Save the cargo registry
         if: ${{ !cancelled() && env.NATIVE_CACHE_SAVE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
@@ -145,6 +161,9 @@ jobs:
   # falls back to software emulation and the boot times out.
   device-test:
     name: Instrumented test on the x86_64 emulator
+    needs: changes
+    # Skipped only when `changes` positively said no ('false'): a failed or skipped detection runs it.
+    if: ${{ !cancelled() && needs.changes.outputs.android != 'false' }}
     runs-on: ubuntu-latest
     # The emulator image (a ~350 MB emulator and a ~1 GB system image) dominates a run that misses
     # the registry; the emulator build and boot come on top of the APK's build.
@@ -162,11 +181,11 @@ jobs:
         run: |
           echo "NATIVE_CARGO_CACHE=$RUNNER_TEMP/native-cache/cargo" >> "$GITHUB_ENV"
           echo "NATIVE_GRADLE_CACHE=$RUNNER_TEMP/native-cache/gradle" >> "$GITHUB_ENV"
-      # Its own Gradle cache, under its own key: the instrumented test's classpath and the test
-      # platform Gradle runs it with are downloaded by this job only, so debug-apk's cache never
-      # holds them, and each run fetched them from Maven Central again (one 429 there ended a run
-      # before any test started, #1040). Until main has saved one, debug-apk's is the fallback.
-      # The cargo registry is restored only: debug-apk saves it.
+      # The one Gradle cache, saved by this job only: the instrumented test's classpath and the test
+      # platform Gradle runs it with are downloaded by this job alone, so debug-apk's downloads never
+      # held them, and each run fetched them from Maven Central again (one 429 there ended a run
+      # before any test started, #1040). debug-apk restores it too. The cargo registry is restored
+      # only: debug-apk saves it.
       - name: Restore the Gradle dependency cache
         id: gradle-cache
         uses: actions/cache/restore@v6
@@ -174,10 +193,10 @@ jobs:
           path: |
             ${{ env.NATIVE_GRADLE_CACHE }}/caches/modules-2
             ${{ env.NATIVE_GRADLE_CACHE }}/wrapper/dists
-          key: native-gradle-device-${{ hashFiles('native/android/**/*.gradle.kts', 'native/android/gradle.properties', 'native/android/gradle/wrapper/gradle-wrapper.properties', 'native/docker/Dockerfile.android') }}
+          key: native-gradle-shared-${{ hashFiles('native/android/**/*.gradle.kts', 'native/android/gradle.properties', 'native/android/gradle/wrapper/gradle-wrapper.properties', 'native/docker/Dockerfile.android') }}
           restore-keys: |
+            native-gradle-shared-
             native-gradle-device-
-            native-gradle-
       - name: Restore the cargo registry
         uses: actions/cache/restore@v6
         with:
@@ -196,9 +215,17 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
+      # The JVM tests run in debug-apk, not again here. Except on main with a changed set of Gradle
+      # files: then they run, and so does a release build below, so that the cache saved here also
+      # holds what only debug-apk downloads.
       - name: Run the instrumented test
         id: device-test
+        env:
+          SEMAPHORE_SKIP_JVM_TESTS: ${{ (env.NATIVE_CACHE_SAVE == 'true' && steps.gradle-cache.outputs.cache-hit != 'true') && '0' || '1' }}
         run: scripts/android-device-test.sh
+      - name: Fetch the release build's dependencies for the cache
+        if: ${{ steps.device-test.outcome == 'success' && env.NATIVE_CACHE_SAVE == 'true' && steps.gradle-cache.outputs.cache-hit != 'true' }}
+        run: scripts/android.sh --release 0.0.1 --throwaway-key
       # Saved only after a run that passed, so the cache holds everything a run downloads. Gradle's
       # lock and GC bookkeeping files are rewritten every run and are not worth caching.
       - name: Tidy the Gradle cache for saving

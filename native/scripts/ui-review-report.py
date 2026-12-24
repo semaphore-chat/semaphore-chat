@@ -5,16 +5,21 @@
 `out/report.json` and `out/pr-block.md`, and can put the section into a PR description. It runs on
 the host (Python 3, standard library only) so nothing has to be built to change the wording.
 
+    ui-review-report.py differing --base-stories FILE --head-stories FILE --sizes SPEC \
+                               --base-dir DIR --head-dir DIR --out FILE
     ui-review-report.py jobs   --base-stories FILE --head-stories FILE --sizes SPEC \
-                               --base-dir DIR --head-dir DIR --head2-dir DIR --out FILE
+                               --base-dir DIR --head-dir DIR --head2-dir DIR --out FILE \
+                               [--head2-stories FILE]
     ui-review-report.py report --compare FILE --json FILE --markdown FILE --repo-root DIR \
                                --base-ref REF --base-sha SHA --head-ref REF --head-sha SHA \
-                               --dirty 0|1 --sizes SPEC --fuzz N --command CMD
+                               --dirty 0|1 --sizes SPEC --fuzz N --command CMD \
+                               [--second-render differing|all]
     ui-review-report.py splice --body FILE --block FILE --out FILE
 """
 
 import argparse
 import datetime
+import filecmp
 import json
 import os
 import re
@@ -105,10 +110,31 @@ def size_label(spec):
 # ---------------------------------------------------------------- jobs
 
 
+def cmd_differing(args):
+    """The stories worth a second head render: those with a shot whose base and head files differ.
+
+    A shot that is byte-identical is unchanged whatever a second render would show. One that only
+    one side has (new, removed) or that did not render (failed) needs none either.
+    """
+    base = read_story_sizes(args.base_stories)
+    head = read_story_sizes(args.head_stories)
+    differing = []
+    for story in sorted(set(base) & set(head)):
+        for size in size_names(args.sizes):
+            paths = [os.path.join(d, size, f"{story}.png") for d in (args.base_dir, args.head_dir)]
+            if all(os.path.isfile(p) for p in paths) and not filecmp.cmp(*paths, shallow=False):
+                differing.append(story)
+                break
+    write(args.out, "".join(f"{story}\n" for story in differing))
+    print(f"{len(differing)} of {len(head)} stories differ from the base")
+
+
 def cmd_jobs(args):
     base = read_story_sizes(args.base_stories)
     head = read_story_sizes(args.head_stories)
     stories = sorted(set(base) | set(head))
+    # None: every story was rendered twice.
+    twice = None if args.head2_stories is None else set(read_ids(args.head2_stories))
     lines = []
     not_rendered = 0
     for size in size_names(args.sizes):
@@ -125,7 +151,7 @@ def cmd_jobs(args):
             for declares, directory in (
                 (base_declares, args.base_dir),
                 (head_declares, args.head_dir),
-                (head_declares, args.head2_dir),
+                (head_declares and (twice is None or story in twice), args.head2_dir),
             ):
                 sides.append(
                     os.path.join(directory, size, f"{story}.png") if declares else "absent"
@@ -259,6 +285,16 @@ def render_block(report, repo_root):
             ]
         )
 
+    if report.get("secondRender") == "differing":
+        out.extend(
+            [
+                "> Only the stories that differ from the base were rendered a second time, so a story"
+                " that renders non-deterministically but matched this time is not listed as unstable."
+                " The nightly run renders every story twice.",
+                "",
+            ]
+        )
+
     if summary["unstable"]:
         out.extend(
             [
@@ -357,6 +393,7 @@ def cmd_report(args):
         "head": {"ref": args.head_ref, "sha": args.head_sha, "dirty": args.dirty == "1"},
         "sizes": size_label(args.sizes),
         "mode": mode,
+        "secondRender": args.second_render,
         "fuzzPercent": args.fuzz,
         "shots": len(shots),
         "stories_count": len(stories),
@@ -475,6 +512,15 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     steps = parser.add_subparsers(dest="step", required=True)
 
+    differing = steps.add_parser("differing", help="list the stories to render a second time")
+    differing.add_argument("--base-stories", default="")
+    differing.add_argument("--head-stories", required=True)
+    differing.add_argument("--sizes", required=True)
+    differing.add_argument("--base-dir", required=True)
+    differing.add_argument("--head-dir", required=True)
+    differing.add_argument("--out", required=True)
+    differing.set_defaults(run=cmd_differing)
+
     jobs = steps.add_parser("jobs", help="write the comparison jobs for a run")
     jobs.add_argument("--base-stories", default="")
     jobs.add_argument("--head-stories", required=True)
@@ -483,6 +529,7 @@ def main(argv):
     jobs.add_argument("--head-dir", required=True)
     jobs.add_argument("--head2-dir", required=True)
     jobs.add_argument("--out", required=True)
+    jobs.add_argument("--head2-stories", help="the stories rendered twice; default all")
     jobs.set_defaults(run=cmd_jobs)
 
     report = steps.add_parser("report", help="write report.json and the PR section")
@@ -499,6 +546,7 @@ def main(argv):
     report.add_argument("--sizes", required=True)
     report.add_argument("--fuzz", type=float, default=0.0)
     report.add_argument("--command", required=True)
+    report.add_argument("--second-render", choices=("differing", "all"), default=None)
     report.set_defaults(run=cmd_report)
 
     splice_parser = steps.add_parser("splice", help="replace the section in a PR description")

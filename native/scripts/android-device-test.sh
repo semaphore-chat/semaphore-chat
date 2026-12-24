@@ -29,6 +29,9 @@
 #     `scripts/test-stack.sh ls`, so one left by a SIGKILL shows up there and the next run in this
 #     checkout removes it. No network is created or removed; no other container is touched.
 #
+# SEMAPHORE_SKIP_JVM_TESTS=1 leaves android.sh's JVM tests out of step 2 (CI sets it: its APK job
+# runs them). Unset, they run.
+#
 # Two optional variables narrow a run, for a developer's loop (CI sets neither):
 #   ANDROID_TEST_CLASS      the instrumented tests to run (the runner's `class` argument), e.g.
 #                           app.semaphorechat.android.DeviceCallTeardownTest
@@ -186,6 +189,7 @@ if [ "${1:-}" != --inner ]; then
     -e "SEMAPHORE_DEMO_SIGNAL=$signal_dir" \
     -e "ANDROID_TEST_CLASS=${ANDROID_TEST_CLASS:-}" \
     -e "SEMAPHORE_LIVEKIT_PATCH=${SEMAPHORE_LIVEKIT_PATCH:-}" \
+    -e "SEMAPHORE_SKIP_JVM_TESTS=${SEMAPHORE_SKIP_JVM_TESTS:-}" \
     -e "ANDROID_TEST_ARGS=${ANDROID_TEST_ARGS:-}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android-device-test.sh --inner "$@" >/dev/null
@@ -284,7 +288,7 @@ echo no | avdmanager create avd --force -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_5 
   >"$EMULATOR_LOG" 2>&1 &
 emulator_pid=$!
 
-echo "=== x86_64 libraries, bindings, APK and the JVM test (android.sh --inner)"
+echo "=== x86_64 libraries, bindings, APK and the JVM tests unless skipped (android.sh --inner)"
 # Always on the patched SDK: SEMAPHORE_LIVEKIT_PATCH applies to the APK installed below only.
 SEMAPHORE_LIVEKIT_PATCH= SEMAPHORE_MOBILE_TEST_SUPPORT=1 ANDROID_ABIS=x86_64 \
   bash "$NATIVE_DIR/scripts/android.sh" --inner

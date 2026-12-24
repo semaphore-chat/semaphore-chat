@@ -28,6 +28,9 @@
 #   carries both Rust targets.
 # - SEMAPHORE_LIVEKIT_PATCH=off builds the debug APK and runs the JVM tests without the LiveKit
 #   patch (native/android/README.md, "LiveKit patch"), where its tests fail.
+# - SEMAPHORE_SKIP_JVM_TESTS=1 builds the debug APK and fake-server without the JVM tests (no
+#   testDebugUnitTest, no host libsemaphore_mobile.so). Off by default. For CI's emulator job
+#   (native-android.yml), whose APK job runs them in the same workflow.
 #
 # The release APK (native/docs/packaging.md, "Android release APK"):
 #
@@ -147,6 +150,7 @@ if [ "${1:-}" != --inner ] && [ "${1:-}" != --sign ]; then
     -e "SEMAPHORE_UPDATE_PUBLIC_KEY=${SEMAPHORE_UPDATE_PUBLIC_KEY:-}" \
     -e "SEMAPHORE_UPDATE_CHECKS_IN_DEBUG=${SEMAPHORE_UPDATE_CHECKS_IN_DEBUG:-}" \
     -e "SEMAPHORE_LIVEKIT_PATCH=${SEMAPHORE_LIVEKIT_PATCH:-}" \
+    -e "SEMAPHORE_SKIP_JVM_TESTS=${SEMAPHORE_SKIP_JVM_TESTS:-}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android.sh --inner "${build_args[@]}"
   }
@@ -463,56 +467,69 @@ if [ -n "$release_version" ]; then
   exit 0
 fi
 
-echo "=== host build for the JVM test"
-# The same library for this machine, and the fake server it talks to.
-# Two builds: `--bin` would also limit semaphore-mobile to binaries, of which it has none.
-# With the tests' switch: the JVM tests call it straight through JNA,
-# since the bindings, made from the shipped library above, don't name it.
-cargo build --locked -p semaphore-mobile --lib --features test-support
+# The fake server: for the JVM tests, and for android-device-test.sh's device.
+# Its own build: `--bin` would also limit semaphore-mobile to binaries, of which it has none.
+echo "=== semaphore-fake-server"
 cargo build --locked -p semaphore-fake-server --bin fake-server
-[ -f /cache/target/debug/libsemaphore_mobile.so ] \
-  || { echo "android.sh: no host libsemaphore_mobile.so" >&2; exit 1; }
-HOST_LIB_DIR=/cache/target/debug
-FAKE_LOG="$(mktemp)"
-/cache/target/debug/fake-server --scenario showcase --port 0 >"$FAKE_LOG" 2>&1 &
-fake_pid=$!
-trap 'kill "$fake_pid" 2>/dev/null || true; rm -f "$FAKE_LOG"' EXIT
-fake_url=""
-for _ in $(seq 1 300); do
-  fake_url="$(grep -oE 'listening on http://[0-9.:]+' "$FAKE_LOG" | awk '{print $3}' || true)"
-  [ -n "$fake_url" ] && break
-  kill -0 "$fake_pid" 2>/dev/null || { cat "$FAKE_LOG" >&2; echo "android.sh: fake-server exited" >&2; exit 1; }
-  sleep 0.1
-done
-[ -n "$fake_url" ] || { cat "$FAKE_LOG" >&2; echo "android.sh: fake-server never listened" >&2; exit 1; }
-echo "fake-server: $fake_url"
-# The scenario's ids as the fake server serves them (semaphore-fake-server's entity_uuid).
-entity() {
-  python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.UUID(int=0x5e3a9b0e000040008000656e74697479), sys.argv[1]))' "$1"
-}
-
-cd "$ANDROID_DIR"
-echo "=== fonts"
-"$ROOT/design/fonts/fetch.sh" --check
 
 # SEMAPHORE_LIVEKIT_PATCH=off: the debug APK and the JVM tests on the SDK without the LiveKit patch
 # (native/android/README.md, "LiveKit patch"), to see its tests fail without it.
 livekit_patch_args=()
 [ "${SEMAPHORE_LIVEKIT_PATCH:-}" = off ] && livekit_patch_args+=(-Psemaphore.livekitPatch=off)
 
-echo "=== gradle assembleDebug testDebugUnitTest"
-./gradlew --no-daemon --console=plain assembleDebug testDebugUnitTest \
-  -Psemaphore.abis="$ANDROID_ABIS" \
-  -Psemaphore.hostLibDir="$HOST_LIB_DIR" \
-  -Psemaphore.fakeServer="$fake_url" \
-  -Psemaphore.channelId="$(entity cc-general)" \
-  -Psemaphore.authorId="$(entity u-priya)" \
-  "${update_gradle_args[@]}" "${debug_version_args[@]}" "${livekit_patch_args[@]}"
+if [ "${SEMAPHORE_SKIP_JVM_TESTS:-}" = 1 ]; then
+  cd "$ANDROID_DIR"
+  echo "=== fonts"
+  "$ROOT/design/fonts/fetch.sh" --check
 
-# The app's JVM tests (the bindings, the palette through the FFI, the app flow on the fake server),
-# the kit's and the screens' (their unit tests and every screenshot story, under Robolectric).
-python3 - "$APP/build/test-results/testDebugUnitTest" "$ANDROID_DIR/kit/build/test-results/testDebugUnitTest" \
-  "$ANDROID_DIR/screens/build/test-results/testDebugUnitTest" <<'PY'
+  echo "=== gradle assembleDebug (SEMAPHORE_SKIP_JVM_TESTS=1: the JVM tests do not run)"
+  ./gradlew --no-daemon --console=plain assembleDebug \
+    -Psemaphore.abis="$ANDROID_ABIS" \
+    "${update_gradle_args[@]}" "${debug_version_args[@]}" "${livekit_patch_args[@]}"
+else
+  echo "=== host build for the JVM test"
+  # The same library for this machine, to talk to the fake server built above.
+  # With the tests' switch: the JVM tests call it straight through JNA,
+  # since the bindings, made from the shipped library above, don't name it.
+  cargo build --locked -p semaphore-mobile --lib --features test-support
+  [ -f /cache/target/debug/libsemaphore_mobile.so ] \
+    || { echo "android.sh: no host libsemaphore_mobile.so" >&2; exit 1; }
+  HOST_LIB_DIR=/cache/target/debug
+  FAKE_LOG="$(mktemp)"
+  /cache/target/debug/fake-server --scenario showcase --port 0 >"$FAKE_LOG" 2>&1 &
+  fake_pid=$!
+  trap 'kill "$fake_pid" 2>/dev/null || true; rm -f "$FAKE_LOG"' EXIT
+  fake_url=""
+  for _ in $(seq 1 300); do
+    fake_url="$(grep -oE 'listening on http://[0-9.:]+' "$FAKE_LOG" | awk '{print $3}' || true)"
+    [ -n "$fake_url" ] && break
+    kill -0 "$fake_pid" 2>/dev/null || { cat "$FAKE_LOG" >&2; echo "android.sh: fake-server exited" >&2; exit 1; }
+    sleep 0.1
+  done
+  [ -n "$fake_url" ] || { cat "$FAKE_LOG" >&2; echo "android.sh: fake-server never listened" >&2; exit 1; }
+  echo "fake-server: $fake_url"
+  # The scenario's ids as the fake server serves them (semaphore-fake-server's entity_uuid).
+  entity() {
+    python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.UUID(int=0x5e3a9b0e000040008000656e74697479), sys.argv[1]))' "$1"
+  }
+
+  cd "$ANDROID_DIR"
+  echo "=== fonts"
+  "$ROOT/design/fonts/fetch.sh" --check
+
+  echo "=== gradle assembleDebug testDebugUnitTest"
+  ./gradlew --no-daemon --console=plain assembleDebug testDebugUnitTest \
+    -Psemaphore.abis="$ANDROID_ABIS" \
+    -Psemaphore.hostLibDir="$HOST_LIB_DIR" \
+    -Psemaphore.fakeServer="$fake_url" \
+    -Psemaphore.channelId="$(entity cc-general)" \
+    -Psemaphore.authorId="$(entity u-priya)" \
+    "${update_gradle_args[@]}" "${debug_version_args[@]}" "${livekit_patch_args[@]}"
+
+  # The app's JVM tests (the bindings, the palette through the FFI, the app flow on the fake server),
+  # the kit's and the screens' (their unit tests and every screenshot story, under Robolectric).
+  python3 - "$APP/build/test-results/testDebugUnitTest" "$ANDROID_DIR/kit/build/test-results/testDebugUnitTest" \
+    "$ANDROID_DIR/screens/build/test-results/testDebugUnitTest" <<'PY'
 import glob, sys, xml.etree.ElementTree as ET
 tests = failures = skipped = 0
 for path in [p for d in sys.argv[1:] for p in glob.glob(d + "/*.xml")]:
@@ -522,6 +539,7 @@ for path in [p for d in sys.argv[1:] for p in glob.glob(d + "/*.xml")]:
 print(f"JVM tests: {tests} run, {failures} failed, {skipped} skipped")
 sys.exit(1 if failures or skipped or not tests else 0)
 PY
+fi
 
 mkdir -p "$ANDROID_DIR/out"
 # The default ABI set is the sideloadable APK (a phone is arm64-v8a); any other set gets the ABIs in

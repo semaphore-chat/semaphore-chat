@@ -72,3 +72,48 @@ jobs:
           name: native-e2e-results
           path: native/results/slice/
           if-no-files-found: ignore
+
+  # Pull requests render a second time only the stories that differ from their base
+  # (ui-review.sh), so a story that renders non-deterministically but matched is not listed there.
+  # This renders every story twice and lists the unstable ones, in the job summary and the
+  # artifact. With the working tree as its own base, anything listed (unstable, or changed) renders
+  # differently from one run to the next.
+  story-stability:
+    name: Unstable stories (every story rendered twice)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The base commit is checked out into a worktree.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Point the caches at the runner's temp directory
+        run: |
+          echo "NATIVE_CARGO_CACHE=$RUNNER_TEMP/native-cache/cargo" >> "$GITHUB_ENV"
+      - name: Restore the cargo registry
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.NATIVE_CARGO_CACHE }}/registry/index
+            ${{ env.NATIVE_CARGO_CACHE }}/registry/cache
+            ${{ env.NATIVE_CARGO_CACHE }}/git/db
+          key: native-cargo-desktop-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-cargo-desktop-
+      - name: Render every story twice
+        env:
+          UI_REVIEW_SHARDS: 4
+        run: |
+          set +e
+          native/scripts/ui-review.sh --base HEAD --full-second-render
+          status=$?
+          if [ -f native/.ui-review/out/pr-block.md ]; then
+            cat native/.ui-review/out/pr-block.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-unstable-stories
+          path: native/.ui-review/out/
+          if-no-files-found: warn
