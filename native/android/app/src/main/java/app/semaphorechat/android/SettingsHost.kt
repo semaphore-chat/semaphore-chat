@@ -352,22 +352,43 @@ private fun VoiceSettingsHost(model: AppModel) {
     val settings by store.settings.collectOnMain()
     val sounds = model.callSounds
     val callSounds by (sounds?.settings ?: NO_CALL_SOUNDS).collectOnMain()
+    val context = LocalContext.current.applicationContext
+    // The mic and camera test: this page's own, gone with it.
+    val room by (model.voice?.room ?: NO_ROOM).collectOnMain()
+    val ringing by model.ringing.collectOnMain()
+    val inCall = room != null || ringing != null
+    val test = remember(store) {
+        DeviceTest(AndroidMicSource(), AndroidCameraSource(context), { store.settings.value }) {
+            model.voice?.room?.value != null || model.ringing.value != null || phoneInCall(context)
+        }
+    }
+    DeviceTestEffects(test, inCall)
+    val testing by test.state.collectOnMain()
     var mic by remember { mutableStateOf<MicState?>(null) }
-    LaunchedEffect(store) {
+    LaunchedEffect(store, test) {
         while (isActive) {
-            mic = store.micState()
+            test.applySettings()
+            mic = test.level() ?: store.micState()
             delay(METER_REFRESH_MS)
         }
     }
+    val toggleMic = rememberTestToggle(MIC_PERMISSION, { test.state.value.micOn }, test::startMic, test::stopMic, test::micDenied)
+    val toggleCamera =
+        rememberTestToggle(CAMERA_PERMISSION, { test.state.value.cameraOn }, test::startCamera, test::stopCamera, test::cameraDenied)
+    val session by model.store.session.collectOnMain()
+    val myName = (session as? SessionState.SignedIn)?.me?.let(::personName)
     // The phone's call system (#1008): the row shows only when the phone registered it.
-    val context = LocalContext.current.applicationContext
     var telecom by remember {
         mutableStateOf(
             if (TelecomRuntime.registered) TelecomSwitch.isOn(context) else null,
         )
     }
-    val actions = remember(store) {
+    val actions = remember(store, test) {
         VoiceSettingsActions(
+            onMicTest = toggleMic,
+            onCameraTest = toggleCamera,
+            onFlipCamera = test::flip,
+            onAppSettings = { PushIntents.open(context, PushIntents.appDetails(context)) },
             onTelecom = { on ->
                 TelecomSwitch.setOn(context, on)
                 telecom = on
@@ -388,7 +409,15 @@ private fun VoiceSettingsHost(model: AppModel) {
             onPreviewCallSound = { sounds?.preview?.invoke(it) ?: true },
         )
     }
-    VoiceSettingsScreen(voiceSettingsModel(settings, mic).copy(callSounds = callSounds, telecom = telecom), actions, onBack = model::back)
+    VoiceSettingsScreen(
+        voiceSettingsModel(settings, mic).copy(
+            callSounds = callSounds,
+            telecom = telecom,
+            test = testing.copy(inCall = inCall, name = myName ?: testing.name),
+        ),
+        actions,
+        onBack = model::back,
+    )
 }
 
 /** The stored settings and the mic's level and gate, as the section shows them. */
@@ -408,6 +437,8 @@ fun voiceSettingsModel(settings: MediaSettings, mic: MicState?) = VoiceSettingsM
 )
 
 private const val METER_REFRESH_MS = 100L
+
+private val NO_ROOM = kotlinx.coroutines.flow.MutableStateFlow<CallRoomRef?>(null)
 
 private val NO_CALL_SOUNDS = kotlinx.coroutines.flow.MutableStateFlow(app.semaphorechat.android.screens.CallSoundsModel())
 

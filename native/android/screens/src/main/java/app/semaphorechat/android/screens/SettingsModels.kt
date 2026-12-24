@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.voice.VideoSurface
 import androidx.compose.ui.graphics.ImageBitmap
 
 /**
@@ -508,6 +509,28 @@ data class VoiceSettingsModel(
      * did not register.
      */
     val telecom: Boolean? = null,
+    /** The mic and camera test on this page; [level] and [sending] are its own while it runs. */
+    val test: DeviceTestModel = DeviceTestModel(),
+)
+
+/** Why a test could not start. */
+enum class TestProblem { Denied, Failed }
+
+/** Settings > Voice & video's mic and camera test, before a call. Nothing is recorded or sent. */
+data class DeviceTestModel(
+    val micOn: Boolean = false,
+    val micProblem: TestProblem? = null,
+    val cameraOn: Boolean = false,
+    /** The preview's frames, while the camera test runs. */
+    val video: VideoSurface? = null,
+    val front: Boolean = true,
+    /** The phone has a front and a back camera. */
+    val canFlip: Boolean = false,
+    val cameraProblem: TestProblem? = null,
+    /** A call rings or runs: it has the mic and camera, so neither is tested. */
+    val inCall: Boolean = false,
+    /** Who the preview's tile is. */
+    val name: String = "You",
 )
 
 /**
@@ -562,6 +585,12 @@ class VoiceSettingsActions(
     /** A row's play button. False: the phone's ringer or Do Not Disturb kept it silent. */
     val onPreviewCallSound: (CallSoundRow) -> Boolean = { true },
     val onTelecom: (Boolean) -> Unit = {},
+    /** Starts the test, or stops the one running. */
+    val onMicTest: () -> Unit = {},
+    val onCameraTest: () -> Unit = {},
+    val onFlipCamera: () -> Unit = {},
+    /** Android's page for this app, where a refused permission is allowed. */
+    val onAppSettings: () -> Unit = {},
 )
 
 /** The voice section's texts, shared with the tests. */
@@ -580,7 +609,21 @@ object VoiceSettingsText {
     const val SENSITIVITY = "Input sensitivity"
     const val THRESHOLD = "Threshold"
     const val SENSITIVITY_DESCRIPTION = "Your mic sends only while your voice is louder than this. At 0 it always sends."
-    const val NO_LEVEL = "Join a call to see your mic level."
+    const val NO_LEVEL = "Test your mic to see its level."
+    const val MIC_TEST = "Mic test"
+    const val TEST_MIC = "Test mic"
+    const val STOP_MIC = "Stop mic test"
+    const val CAMERA_TEST = "Camera test"
+    const val TEST_CAMERA = "Test camera"
+    const val STOP_CAMERA = "Stop camera test"
+    const val FLIP = "Flip camera"
+    const val TEST_PRIVATE = "Nothing is recorded or sent."
+    const val TEST_IN_CALL = "You can't test this during a call."
+    const val MIC_DENIED = "Semaphore isn't allowed to use the microphone. Allow it in the app's permissions."
+    const val CAMERA_DENIED = "Semaphore isn't allowed to use the camera. Allow it in the app's permissions."
+    const val MIC_FAILED = "Couldn't start the microphone."
+    const val CAMERA_FAILED = "Couldn't start the camera."
+    const val OPEN_APP_SETTINGS = "Open app settings"
     const val VOLUME = "Volume"
     const val INPUT_VOLUME = "Input volume"
     const val OUTPUT_VOLUME = "Output volume"

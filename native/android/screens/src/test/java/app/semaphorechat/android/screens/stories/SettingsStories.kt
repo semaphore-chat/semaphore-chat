@@ -55,6 +55,11 @@ import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.InputModeChoice
 import app.semaphorechat.android.screens.MicQualityChoice
 import app.semaphorechat.android.screens.VoiceSettingsActions
+import app.semaphorechat.android.screens.CameraTest
+import app.semaphorechat.android.screens.DeviceTestModel
+import app.semaphorechat.android.screens.MicTest
+import app.semaphorechat.android.screens.TestProblem
+import app.semaphorechat.android.kit.stories.FakeVideoSurface
 import app.semaphorechat.android.screens.VoiceSettingsModel
 import app.semaphorechat.android.screens.UpdateBanner
 import app.semaphorechat.android.screens.UpdateInfo
@@ -89,6 +94,16 @@ private fun Appearance(model: AppearanceModel) = AppearanceScreen(model, Appeara
 
 @Composable
 private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(model, VoiceSettingsActions(), none)
+
+@Composable
+private fun MicTestStory(model: VoiceSettingsModel) = SettingsFrame(SettingsSection.Voice.title, none) {
+    MicTest(model, VoiceSettingsActions())
+}
+
+@Composable
+private fun CameraTestStory(test: DeviceTestModel) = SettingsFrame(SettingsSection.Voice.title, none) {
+    CameraTest(test, VoiceSettingsActions())
+}
 
 @Composable
 private fun CallSounds(model: CallSoundsModel, previewSilenced: Boolean = false) =
@@ -235,6 +250,21 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-voice-in-call-gated") { Voice(VoiceSettingsModel(sensitivity = 45, level = 22f)) },
     Story("settings-voice-in-call-hangover") { Voice(VoiceSettingsModel(sensitivity = 30, level = 27f, sending = true)) },
     Story("settings-voice-in-call-no-gate") { Voice(VoiceSettingsModel(level = 12f, sending = true)) },
+    Story("settings-voice-mic-test") { MicTestStory(VoiceSettingsModel(sensitivity = 30, level = 58f, sending = true, test = DeviceTestModel(micOn = true))) },
+    Story("settings-voice-mic-test-idle") { MicTestStory(VoiceSettingsModel(sensitivity = 30)) },
+    Story("settings-voice-mic-test-denied") { MicTestStory(VoiceSettingsModel(test = DeviceTestModel(micProblem = TestProblem.Denied))) },
+    Story("settings-voice-mic-test-failed") { MicTestStory(VoiceSettingsModel(test = DeviceTestModel(micProblem = TestProblem.Failed))) },
+    Story("settings-voice-mic-test-in-call") {
+        MicTestStory(VoiceSettingsModel(sensitivity = 30, level = 58f, sending = true, test = DeviceTestModel(inCall = true)))
+    },
+    Story("settings-voice-camera-test-idle") { CameraTestStory(DeviceTestModel()) },
+    Story("settings-voice-camera-test") { CameraTestStory(DeviceTestModel(cameraOn = true, video = FakeVideoSurface, canFlip = true)) },
+    Story("settings-voice-camera-test-one-camera-long-name") {
+        CameraTestStory(DeviceTestModel(cameraOn = true, video = FakeVideoSurface, name = "Alexandria Cassandra Rivera-Montgomery the Third"))
+    },
+    Story("settings-voice-camera-test-denied") { CameraTestStory(DeviceTestModel(cameraProblem = TestProblem.Denied)) },
+    Story("settings-voice-camera-test-failed") { CameraTestStory(DeviceTestModel(cameraProblem = TestProblem.Failed)) },
+    Story("settings-voice-camera-test-in-call") { CameraTestStory(DeviceTestModel(inCall = true)) },
     Story("settings-voice-soundboard-off") { Voice(VoiceSettingsModel(soundboardVolume = 0)) },
     Story("settings-voice-push-to-talk") { Voice(VoiceSettingsModel(inputMode = InputModeChoice.PushToTalk)) },
     Story("settings-voice-push-to-talk-in-call") {

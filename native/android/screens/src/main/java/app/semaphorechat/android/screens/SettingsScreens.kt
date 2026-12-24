@@ -77,6 +77,9 @@ import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.Switch
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
+import app.semaphorechat.android.kit.voice.GridBucket
+import app.semaphorechat.android.kit.voice.VideoTile
+import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.layout.LocalDetailBeside
@@ -668,6 +671,7 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
             SettingsGroup(InputModeChoice.PushToTalk.label) {
                 Text(VoiceSettingsText.PUSH_TO_TALK_HINT, variant = TextVariant.Meta, tone = TextTone.Secondary)
             }
+            SettingsGroup(VoiceSettingsText.MIC_TEST) { MicTest(model, actions) }
         } else {
             SettingsGroup(VoiceSettingsText.SENSITIVITY) {
                 Text(VoiceSettingsText.SENSITIVITY_DESCRIPTION, variant = TextVariant.Meta, tone = TextTone.Secondary)
@@ -677,7 +681,7 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                     onValueChange = { actions.onSensitivity(Math.round(it)) },
                     formatValue = { VoiceSettingsText.sensitivityValue(Math.round(it)) },
                 )
-                MicMeter(model)
+                MicTest(model, actions)
             }
         }
         SettingsGroup(VoiceSettingsText.VOLUME) {
@@ -723,7 +727,59 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                 description = VoiceSettingsText.DATA_SAVER_DESCRIPTION,
             )
         }
+        SettingsGroup(VoiceSettingsText.CAMERA_TEST) { CameraTest(model.test, actions) }
         CallSoundsSettings(model.callSounds, actions)
+    }
+}
+
+/** The mic's meter with its Test button: what a call would hear, before one. */
+@Composable
+fun MicTest(model: VoiceSettingsModel, actions: VoiceSettingsActions) {
+    val test = model.test
+    MicMeter(model)
+    Button(
+        if (test.micOn) VoiceSettingsText.STOP_MIC else VoiceSettingsText.TEST_MIC,
+        onClick = actions.onMicTest,
+        enabled = test.micOn || !test.inCall,
+    )
+    TestNotes(test.inCall, test.micProblem, VoiceSettingsText.MIC_DENIED, VoiceSettingsText.MIC_FAILED, actions)
+}
+
+/** The camera's preview, mirrored from the front camera as a call shows your own. */
+@Composable
+fun CameraTest(test: DeviceTestModel, actions: VoiceSettingsActions) {
+    if (test.cameraOn) {
+        VideoTile(
+            VoiceParticipant(userId = "me", name = test.name, self = true),
+            GridBucket.Solo,
+            test.video,
+            modifier = Modifier.fillMaxWidth().height(GridBucket.Solo.maxTile),
+            mirror = test.front,
+        )
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+        Button(
+            if (test.cameraOn) VoiceSettingsText.STOP_CAMERA else VoiceSettingsText.TEST_CAMERA,
+            onClick = actions.onCameraTest,
+            enabled = test.cameraOn || !test.inCall,
+        )
+        if (test.cameraOn && test.canFlip) {
+            Button(VoiceSettingsText.FLIP, onClick = actions.onFlipCamera, variant = ButtonVariant.Text)
+        }
+    }
+    TestNotes(test.inCall, test.cameraProblem, VoiceSettingsText.CAMERA_DENIED, VoiceSettingsText.CAMERA_FAILED, actions)
+}
+
+@Composable
+private fun TestNotes(inCall: Boolean, problem: TestProblem?, denied: String, failed: String, actions: VoiceSettingsActions) {
+    when {
+        inCall -> Text(VoiceSettingsText.TEST_IN_CALL, variant = TextVariant.Meta, tone = TextTone.Secondary)
+        problem == TestProblem.Denied -> {
+            Alert(AlertSeverity.Warning, denied, announce = true)
+            Button(VoiceSettingsText.OPEN_APP_SETTINGS, onClick = actions.onAppSettings, variant = ButtonVariant.Text)
+        }
+        problem == TestProblem.Failed -> Alert(AlertSeverity.Danger, failed)
+        else -> Text(VoiceSettingsText.TEST_PRIVATE, variant = TextVariant.Meta, tone = TextTone.Secondary)
     }
 }
 
