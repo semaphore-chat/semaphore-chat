@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-24
+
+**The last version of the old Electron desktop app.** On Windows it now tells you about the new desktop app that replaces it, as it already did on Linux. The server, the web app, the new desktop app and the Android app are the same as in 0.16.0.
+
+### ⚠️ Breaking changes / upgrade checklist
+
+- **No migrations and no new environment variables.** Coming from 0.15 or earlier, follow the 0.16.0 checklist first.
+- **This is the last release of the old Electron app.** Later releases don't include it, and it gets no more fixes or security updates. (#1661)
+
+### Changed
+
+- **The old Electron app offers the new desktop app on Windows too,** with the download and the steps to switch. (#1661)
+
+### Fixed
+
+- The old Electron app doesn't show an update error when a later release has no version of it. (#1661)
+
+### Upgrade notes
+
+1. Installed copies of the old app update themselves. Then follow its notice to install the new app, which can take over your server address and some settings. You sign in again.
+2. Already on 0.16.0? You can leave the server and the other apps as they are: nothing in them changes.
+
 ## [0.16.0] - 2026-12-24
 
 The **native desktop app now does everything the old Electron app and the web app do, and the web app has only the new design.** Roles get name colours and their own groups in the member list, moderators can remove someone from a call, and unread badges, reconnecting and screen sharing are more reliable. The Android app no longer shares your phone's screen.
