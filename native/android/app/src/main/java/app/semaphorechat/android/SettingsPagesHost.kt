@@ -11,6 +11,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.remember
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.layout.LocalWidthRange
@@ -24,10 +28,12 @@ import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SettingsGuard
 import app.semaphorechat.android.screens.SettingsPaneText
 import app.semaphorechat.android.screens.SettleDefaults
+import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.isFirstLevelSection
 import app.semaphorechat.android.screens.phonePaneOf
 import app.semaphorechat.android.screens.sectionOf
 import app.semaphorechat.android.screens.settle
+import uniffi.semaphore.SessionState
 
 /**
  * Settings, community settings and the instance admin on [SettingsLayout]: the section list on the
@@ -60,10 +66,17 @@ fun SettingsPagesHost(
         settle(stack, range, defaults)?.let { model.navigator.pushIf(stack, it) }
     }
     val firstLevel = isFirstLevelSection(stack, frame)
+    // Your own profile, from the list's account card.
+    var profileOpen by rememberSaveable { mutableStateOf(false) }
+    val session by model.store.session.collectOnMain()
+    val meId = (session as? SessionState.SignedIn)?.me?.id
+    val openProfile = { profileOpen = true }
     SettingsLayout(
         nav = {
             when (list) {
-                is Route.Settings -> SettingsHost(model, list, updates, openWeb, selected = (nav as? NavSection.Settings)?.section, guard = guard)
+                is Route.Settings -> SettingsHost(
+                    model, list, updates, openWeb, selected = (nav as? NavSection.Settings)?.section, guard = guard, onOpenProfile = openProfile,
+                )
                 is Route.CommunitySettings -> CommunitySettingsHost(
                     model, list, store = requireNotNull(communityStore), selected = (nav as? NavSection.Community)?.section, guard = guard,
                 )
@@ -98,4 +111,15 @@ fun SettingsPagesHost(
         phoneContentBare = true,
         phonePaneTitles = false,
     )
+    if (profileOpen && meId != null) {
+        ProfileSheetHost(
+            model,
+            meId,
+            communityId = null,
+            dmOnline = null,
+            format = rememberChatFormat(LocalContext.current),
+            onClose = { profileOpen = false },
+            onEditProfile = { openSectionFromSettings(model, guard, SettingsSection.Profile) },
+        )
+    }
 }

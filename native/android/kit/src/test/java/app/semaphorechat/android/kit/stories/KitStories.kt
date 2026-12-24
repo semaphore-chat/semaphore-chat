@@ -23,6 +23,7 @@ import app.semaphorechat.android.kit.ColourSwatch
 import app.semaphorechat.android.kit.ColourField
 import app.semaphorechat.android.kit.ColourDot
 import app.semaphorechat.android.kit.Avatar
+import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
@@ -218,6 +219,15 @@ private val BASIC_KIT_STORIES: List<Story> = listOf(
             ListRow("Settings", leading = { app.semaphorechat.android.kit.Icon(Icons.Settings) }, chevron = true, onClick = none)
             ListRow("Joining voice", leading = { app.semaphorechat.android.kit.Icon(Icons.Headphones) }, busy = true)
             ListRow("Unavailable", leading = { app.semaphorechat.android.kit.Icon(Icons.Lock) }, enabled = false, onClick = none)
+        }
+    },
+    // The compact row: a long list of people that only takes a press's height each.
+    Story("kit-list-row-sm") {
+        StoryPage(gap = Tokens.Space.None) {
+            listOf("Priya Raman", "Sam", "A name far too long to ever fit on one row of a phone screen").forEach { name ->
+                ListRow(name, size = ListRowSize.Sm, leading = { Avatar(name, colour = personColour(name), size = AvatarSize.Sm) }, onClick = none)
+            }
+            ListRow("Selected", size = ListRowSize.Sm, leading = { Avatar("Selected", size = AvatarSize.Sm) }, selected = true, onClick = none)
         }
     },
     Story("kit-colour-field") { WithRoleColours { ColourFieldStory(STORY_PINK) } },

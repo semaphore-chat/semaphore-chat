@@ -60,6 +60,13 @@ fun dmItem(row: DmRow, meId: String?): DmItem {
     )
 }
 
+/** [inbox] with the conversation whose call this phone is in ([dmId]) marked. */
+fun markingCall(inbox: InboxModel, dmId: String?): InboxModel {
+    val dms = (inbox.dms as? Load.Ready)?.value ?: return inbox
+    if (dmId == null) return inbox
+    return inbox.copy(dms = Load.Ready(dms.map { if (it.id == dmId) it.copy(inCall = true) else it }))
+}
+
 /** A conversation's header in its chat, from its row. */
 fun dmHeader(row: DmRow): DmHeaderModel = DmHeaderModel(
     isGroup = row.isGroup,

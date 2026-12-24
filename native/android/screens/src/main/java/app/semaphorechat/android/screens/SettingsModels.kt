@@ -228,7 +228,7 @@ class PrivacyActions(
 data class SettingsNotice(val text: String, val positive: Boolean)
 
 /** The signed-in account, on the list's first card. */
-data class SettingsAccount(val id: String, val name: String, val username: String, val avatarFileId: String? = null)
+data class SettingsAccount(val id: String, val name: String, val username: String, val avatarFileId: String? = null, val status: String? = null)
 
 // ----- notifications -------------------------------------------------------------------------------
 

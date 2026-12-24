@@ -81,8 +81,10 @@ Parts: Server
 | none, or `Parts: Server, Desktop, Android` | Everything |
 | `Parts: Server` | Images and chart, and a GitHub release titled `Server X.Y.Z` with notes only. It isn't "Latest" and the apps' update feed doesn't move |
 | `Parts: Desktop, Android` | The native apps, with their release and update feed. No images, no chart |
+| `Parts: Android` | The Android app. The release also carries the previous desktop downloads under their fixed names, and the desktop app is offered nothing |
+| `Parts: Desktop` | The desktop apps, in a release titled `Desktop X.Y.Z`. It carries the previous APK under its fixed name, and the Android app is offered nothing |
 
-Desktop and Android can't be released separately yet. A release that leaves a part out is required to:
+A release that leaves a part out is required to:
 
 - be a patch release (`X.Y.0` always ships everything);
 - be newer than every other `v*` tag;

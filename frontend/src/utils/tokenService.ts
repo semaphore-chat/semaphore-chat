@@ -82,7 +82,7 @@ export const REFRESH_REQUEST_TIMEOUT_MS = 10_000;
 /** Web Lock that serializes refreshes across tabs of this origin. */
 export const REFRESH_LOCK_NAME = "semaphore:auth-refresh";
 
-/** Thrown when no refresh is sent because a server sign-out is still owed. */
+/** Thrown when a refresh is not sent, or its token not kept, because a server sign-out is owed. */
 class SignOutOwedError extends Error {}
 
 // In-memory access token storage.
@@ -104,8 +104,8 @@ export function getAccessToken(): string | null {
 export function setAccessToken(token: string): void {
   accessTokenInMemory = token;
   sessionEnded = false;
-  // A new session (a deliberate sign-in, or a refresh, which can't run while
-  // a server sign-out is owed) supersedes the old one's owed sign-out.
+  // A new session (a deliberate sign-in, or a refresh, whose token is not kept
+  // while a server sign-out is owed) supersedes the old one's owed sign-out.
   clearServerSignOutOwed();
   const userId = tokenUserId(token);
   if (userId) claimComposerDrafts(userId);
@@ -302,6 +302,10 @@ async function performRefresh(): Promise<string> {
     if (refreshResponse?.data?.accessToken) {
       const newToken = refreshResponse.data.accessToken;
       if (generation !== sessionGeneration) throw new SessionClearedError();
+      // Looked at again: signing out while refreshing stays signed out
+      if (isServerSignOutOwed()) {
+        throw new SignOutOwedError("Signed out while refreshing; dropping the token");
+      }
 
       const signedInAs = getAccessTokenUserId();
       const answeredFor = tokenUserId(newToken);

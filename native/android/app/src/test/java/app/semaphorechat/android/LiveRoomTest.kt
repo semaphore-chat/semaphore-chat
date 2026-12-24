@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.CommunityChannels
@@ -38,5 +39,25 @@ class LiveRoomTest {
         assertSame(channels, withLive(channels, DmCallRef("lounge"), call(sam)))
         assertSame(channels, withLive(channels, VoiceRoomRef("c", "lounge"), call(me)))
         assertSame(Load.Loading, withLive(Load.Loading, VoiceRoomRef("c", "lounge"), call(sam)))
+    }
+
+    @Test
+    fun theRoomYouAreInShowsWhoIsTalkingMutedAndDeafened() {
+        val listed: Load<CommunityChannels> = Load.Ready(
+            CommunityChannels(
+                emptyList(),
+                listOf(
+                    VoiceRoomItem("lounge", "Lounge", listOf(PersonItem("me", "Me"), PersonItem("sam", "Sam"))),
+                    VoiceRoomItem("afk", "AFK", listOf(PersonItem("noor", "Noor", serverMuted = true))),
+                ),
+            ),
+        )
+        val call = call(me.copy(screenTrack = null, muted = true, deafened = true), sam.copy(screenTrack = null, speaking = true))
+        val rooms = (withLive(listed, VoiceRoomRef("c", "lounge"), call) as Load.Ready).value.voice
+        assertEquals(
+            listOf(PersonItem("me", "Me", muted = true, deafened = true), PersonItem("sam", "Sam", speaking = true)),
+            rooms.first().people,
+        )
+        assertEquals("another room keeps what presence says", listOf(PersonItem("noor", "Noor", serverMuted = true)), rooms[1].people)
     }
 }

@@ -1023,7 +1023,8 @@ Play) or a call participant (MediaTile).
 |---|---|---|---|
 |`label`|text|none (required)|Names the video.|
 |`videoRef`|a ref to the `<video>`|none|The owner's handle on it.|
-|`busy`|boolean|false|A spinner over the box.|
+|`busy`|boolean|false|A spinner over the box, a status.|
+|`busyLabel`|text|"Loading video"|What that status is called.|
 |`children`|a node|none|Drawn over the top of the box, such as an Alert for a video that could not load.|
 
 Stories: `kit-video-preview--idle`, `kit-video-preview--busy`, `kit-video-preview--failed`.
@@ -1401,7 +1402,7 @@ used.
 |`wrap`|true, false|false|Both lines wrap instead of being cut, and the row grows. For words that must be read in full on a narrow screen (a device's name in Sessions). Web kit only so far.|
 |`leading`|an Avatar or an Icon|none|What sits before the text. See below.|
 |`trailing`|a Badge, a Pill or an IconButton|none|What sits at the end of the row. See below.|
-|`size`|`sm`, `md`, `lg`|`md`|`sm` is a compact one line high and fully rounded. `md` is one line high and fully rounded. `lg` has room for two lines and rounded corners like a card.|
+|`size`|`sm`, `md`, `lg`|`md`|`sm` is a compact one line high and fully rounded. On Android it is `density.touch.hitArea` (48) high, still a whole press target, for a long list of people (`kit-list-row-sm`; a voice room's on the community home). `md` is one line high and fully rounded. `lg` has room for two lines and rounded corners like a card.|
 |`selected`|true, false|false|The current item: the solid accent pill.|
 |`unread`|true, false|false|A bolder main line in the full text colour, and ", unread" in the row's name.|
 |`trailingLabel`|text|none|What the trailing slot means, added to the row's name ("2 mentions", "admin"). See below.|
