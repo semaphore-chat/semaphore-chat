@@ -468,6 +468,8 @@ pub enum TestPoint {
     VideoPublished,
     /// A share is about to publish its audio.
     ShareAudioPublish,
+    /// A share's audio is published, and the engine is about to note which track it is.
+    ShareAudioPublished,
     /// A play is about to publish the soundboard's track.
     SoundboardPublish,
     /// `drop_room_for_test` has closed the room, and the rejoin is about to begin.
@@ -2122,7 +2124,9 @@ impl Inner {
                     room_closed: false,
                 });
             }
-            publish_system_audio(room, source).await
+            let published = publish_system_audio(room, source).await;
+            self.held(TestPoint::ShareAudioPublished).await;
+            published
         };
         match self.while_in(room, publish).await {
             // Should the share have stopped meanwhile, its stop is waiting to take this down.
