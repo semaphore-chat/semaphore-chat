@@ -6,23 +6,15 @@
  *
  * Run: scripts/run-e2e.sh lounge-clips
  */
-import type { APIRequestContext, Page } from '@playwright/test';
-import { test, expect, API_BASE, openSession, shot } from './fixtures';
-import { registerFreshUser, type FreshUser } from './fixtures/lounge';
+import type { Page } from '@playwright/test';
+import { test, expect, openSession, shot } from './fixtures';
+import { registerFreshUser } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
 
 const EVENTUAL = { timeout: 20_000 };
 const WIDE = { width: 1440, height: 900 };
 
-const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
-
-async function newDesignUser(request: APIRequestContext): Promise<FreshUser> {
-  const user = await registerFreshUser(request);
-  const res = await request.patch(`${API_BASE}/appearance-settings`, { headers: auth(user.token), data: { newDesign: true } });
-  expect(res.ok(), `PATCH appearance-settings: ${res.status()}`).toBe(true);
-  return user;
-}
 
 const clip = (isPublic: boolean) => ({
   id: 'e2e-clip',
@@ -58,7 +50,7 @@ async function serveOneClip(page: Page): Promise<{ calls: string[] }> {
 
 test.describe('The Lounge clip library', () => {
   test('Settings > Clips: an empty library from the server', async ({ browser, request }, testInfo) => {
-    const user = await newDesignUser(request);
+    const user = await registerFreshUser(request);
     const { page, context } = await openSession(browser, user, WIDE);
     try {
       await page.goto('/#/settings/clips');
@@ -72,7 +64,7 @@ test.describe('The Lounge clip library', () => {
   });
 
   test('a clip can be made public and deleted after the question', async ({ browser, request }, testInfo) => {
-    const user = await newDesignUser(request);
+    const user = await registerFreshUser(request);
     const { page, context } = await openSession(browser, user, WIDE);
     try {
       const server = await serveOneClip(page);
@@ -104,7 +96,7 @@ test.describe('The Lounge clip library', () => {
   });
 
   test("another person's profile shows their public clips, read only", async ({ browser, request }, testInfo) => {
-    const user = await newDesignUser(request);
+    const user = await registerFreshUser(request);
     const other = await registerFreshUser(request);
     const { page, context } = await openSession(browser, user, WIDE);
     try {

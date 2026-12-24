@@ -1,103 +1,76 @@
 /**
- * Release smoke: the docked right-hand panel (threads, pinned messages) on
- * wide desktop windows, and the drawer fallback on narrower ones.
+ * Release smoke: the right-hand island (threads, pinned messages) on wide desktop windows, and the Sheet in narrower
+ * ones.
+ *
+ * Run: scripts/run-e2e.sh release-panel
  */
+import type { Page } from '@playwright/test';
+import { test, expect, API_BASE, openSession, sendTestMessage, deleteWorlds, shot } from './fixtures';
+import { chatPath, loungeWorld } from './fixtures/lounge';
 
-import { test, expect, TEST_USER, deleteWorlds } from './fixtures';
-import {
-  createWorld,
-  createTestChannel,
-  sendTestMessage,
-  generateTestName,
-  openSession,
-  shot,
-  channelUrl,
-} from './fixtures';
+test.describe.configure({ timeout: 120_000 });
 
-// Classic shell: its docked side panel (the new design's thread island and pins: lounge-wide).
-test.use({ classicShell: true });
+const EVENTUAL = { timeout: 20_000 };
+const messages = (page: Page) => page.getByRole('list', { name: 'Messages' });
+const row = (page: Page, text: string) => messages(page).getByRole('article').filter({ hasText: text });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message #lobby' });
+const island = (page: Page, name: string | RegExp) => page.getByRole('complementary', { name });
+const holdsFocus = (page: Page, name: string | RegExp) =>
+  island(page, name).evaluate((el) => el.contains(document.activeElement));
 
-// Drop the communities this test's worlds created so the shared `testuser` does not pile them up
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
-test.describe('Release smoke: docked side panel', () => {
-  test('thread and pins dock beside the chat, Esc closes, narrow windows use a drawer', async ({
+test.describe('Release smoke: side panel', () => {
+  test('thread and pins share the right island: a post with a thread open, the swap, and Escape @smoke', async ({
     browser,
     request,
   }, testInfo) => {
-    const world = await createWorld(request);
-    const channel = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('panel') },
-      world.ownerToken,
-    );
-    const seedText = generateTestName('thread-parent');
-    const message = await sendTestMessage(request, channel.id, seedText, world.ownerToken);
-    // Pin it so the pinned panel has content
-    const pin = await request.post(`/api/moderation/pin/${message.id}`, {
-      data: {},
-      headers: { Authorization: `Bearer ${world.ownerToken}` },
+    const world = await loungeWorld(request);
+    const parent = await sendTestMessage(request, world.c1.lobbyId, 'the thread parent', world.owner.token);
+    const auth = { Authorization: `Bearer ${world.owner.token}` };
+    const pinned = await request.post(`${API_BASE}/moderation/pin/${parent.id}`, { data: {}, headers: auth });
+    expect(pinned.ok()).toBe(true);
+    const reply = await request.post(`${API_BASE}/threads/${parent.id}/replies`, {
+      data: { spans: [{ type: 'PLAINTEXT', text: 'a first reply' }], attachments: [] },
+      headers: auth,
     });
-    expect(pin.ok(), `pinning failed: ${pin.status()} ${await pin.text()}`).toBeTruthy();
-
-    const { context, page } = await openSession(browser, TEST_USER, {
-      width: 1440,
-      height: 900,
-    });
+    expect(reply.ok()).toBe(true);
+    const { context, page } = await openSession(browser, world.member, { width: 1440, height: 900 });
     try {
-      await page.goto(channelUrl(world.communityId, channel.id));
-      const composer = page.getByPlaceholder(`Message #${channel.name}`);
-      const row = page.getByRole('list', { name: 'Messages' }).getByRole('listitem').filter({
-        hasText: seedText,
-      });
-      await expect(row).toBeVisible();
+      await page.goto(`/#${chatPath('real', world.c1.id, world.c1.lobbyId)}`);
+      const openThread = row(page, 'the thread parent').getByRole('button', { name: '1 reply, open the thread' });
+      await openThread.click();
+      await expect(island(page, 'Thread')).toBeVisible(EVENTUAL);
 
-      // Thread opens docked, and the channel's own composer stays usable
-      await row.hover();
-      await row.getByRole('button', { name: 'Reply in thread' }).click();
-      const threadPanel = page.getByRole('complementary', { name: 'Thread' });
-      await expect(threadPanel).toBeVisible();
-      await expect(threadPanel.getByTestId('thread-panel')).toBeVisible();
-      await expect(composer).toBeVisible();
-      await shot(page, testInfo, '5-thread-docked');
+      await composer(page).fill('posted while the thread is open');
+      await composer(page).press('Enter');
+      await expect(row(page, 'posted while the thread is open')).toBeVisible(EVENTUAL);
+      await expect(island(page, 'Thread')).toBeVisible();
 
-      const typed = generateTestName('while-panel-open');
-      await composer.fill(typed);
-      await composer.press('Enter');
-      await expect(page.getByRole('list', { name: 'Messages' }).getByText(typed)).toBeVisible();
-      await expect(threadPanel).toBeVisible();
-      await shot(page, testInfo, '5-composer-usable-with-panel');
-
-      // Pinned messages swap the panel content
-      await page.getByRole('button', { name: /^Pinned messages/ }).click();
-      const pinsPanel = page.getByRole('complementary', { name: 'Pinned messages' });
-      await expect(pinsPanel).toBeVisible();
-      await expect(pinsPanel.getByText(seedText)).toBeVisible();
-      await expect(page.getByRole('complementary', { name: 'Thread' })).toHaveCount(0);
-      await expect(page.getByTestId('docked-side-panel')).toHaveCount(1);
-      await shot(page, testInfo, '5-pins-swapped-in');
-
-      // Focus moves into the panel; Esc from inside closes it
-      await expect
-        .poll(() => pinsPanel.evaluate((el) => el.contains(document.activeElement)))
-        .toBe(true);
+      await page.getByRole('button', { name: 'More', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Pinned messages (1)' }).click();
+      const pins = island(page, /^Pinned messages/);
+      await expect(pins.getByRole('button', { name: /the thread parent/ })).toBeVisible(EVENTUAL);
+      await expect(island(page, 'Thread')).toHaveCount(0);
+      await shot(page, testInfo, 'pins-swapped-in');
+      await expect.poll(() => holdsFocus(page, /^Pinned messages/)).toBe(true);
       await page.keyboard.press('Escape');
-      await expect(page.getByTestId('docked-side-panel')).toHaveCount(0);
-      await expect(composer).toBeVisible();
-      await shot(page, testInfo, '5-closed-with-escape');
+      await expect(pins).toHaveCount(0);
 
-      // At 1024px wide the thread is a drawer, not a docked panel
+      await openThread.click();
+      await expect(island(page, 'Thread')).toBeVisible(EVENTUAL);
+      await expect.poll(() => holdsFocus(page, 'Thread')).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(island(page, 'Thread')).toHaveCount(0);
+      await expect(composer(page)).toBeVisible();
+
+      // In a narrower window the thread is a Sheet over the channel, not an island.
       await page.setViewportSize({ width: 1024, height: 800 });
-      const narrowRow = page.getByRole('list', { name: 'Messages' }).getByRole('listitem').filter({
-        hasText: seedText,
-      });
-      await narrowRow.hover();
-      await narrowRow.getByRole('button', { name: 'Reply in thread' }).click();
-      await expect(page.getByTestId('thread-panel')).toBeVisible();
-      await expect(page.getByTestId('docked-side-panel')).toHaveCount(0);
-      await expect(page.locator('.MuiDrawer-paper').getByTestId('thread-panel')).toBeVisible();
-      await shot(page, testInfo, '5-thread-drawer-at-1024');
+      await openThread.click();
+      const sheet = page.getByRole('dialog', { name: 'Thread', exact: true });
+      await expect(sheet.getByText('a first reply')).toBeVisible(EVENTUAL);
+      await expect(island(page, 'Thread')).toHaveCount(0);
+      await shot(page, testInfo, 'thread-sheet-at-1024');
     } finally {
       await context.close();
     }

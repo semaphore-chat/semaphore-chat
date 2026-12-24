@@ -110,6 +110,7 @@ export const iconNodes = {
   FileUp: [['path', { d: 'M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z' }], ['path', { d: 'M14 2v5a1 1 0 0 0 1 1h5' }], ['path', { d: 'M12 12v6' }], ['path', { d: 'm15 15-3-3-3 3' }]],
   FileMusic: [['path', { d: 'M11.65 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v10.35' }], ['path', { d: 'M14 2v5a1 1 0 0 0 1 1h5' }], ['path', { d: 'M8 20v-7l3 1.474' }], ['circle', { cx: '6', cy: '20', r: '2' }]],
   ShieldUser: [['path', { d: 'M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z' }], ['path', { d: 'M6.376 18.91a6 6 0 0 1 11.249.003' }], ['circle', { cx: '12', cy: '11', r: '4' }]],
+  House: [['path', { d: 'M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8' }], ['path', { d: 'M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }]],
 } as const;
 
 export type IconName = keyof typeof iconNodes;
@@ -222,4 +223,5 @@ export const iconNames = [
   'FileUp',
   'FileMusic',
   'ShieldUser',
+  'House',
 ] as const;

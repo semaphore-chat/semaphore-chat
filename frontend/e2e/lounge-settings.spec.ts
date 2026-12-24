@@ -19,21 +19,15 @@ const WIDE = { width: 1440, height: 900 };
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-async function setNewDesign(request: APIRequestContext, token: string, on: boolean): Promise<void> {
-  const res = await request.patch(`${API_BASE}/appearance-settings`, { headers: auth(token), data: { newDesign: on } });
-  expect(res.ok(), `PATCH appearance-settings: ${res.status()}`).toBe(true);
-}
-
 async function appearance(request: APIRequestContext, token: string): Promise<Record<string, unknown>> {
   const res = await request.get(`${API_BASE}/appearance-settings`, { headers: auth(token) });
   expect(res.ok()).toBe(true);
   return res.json();
 }
 
-/** A fresh user with the new design on, signed in at `viewport`, on `path`. */
+/** A fresh user, signed in at `viewport`, on `path`. */
 async function openSettings(browser: Parameters<typeof openSession>[0], request: APIRequestContext, path: string, viewport = WIDE) {
   const user = await registerFreshUser(request);
-  await setNewDesign(request, user.token, true);
   const session = await openSession(browser, user, viewport);
   await session.page.goto(`/#${path}`);
   await expect(session.page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
@@ -61,7 +55,7 @@ test.describe('The Lounge user settings', () => {
     await context.close();
   });
 
-  test('Appearance: a free colour is saved as the base colour, and the old shell shows its nearest accent', async ({ browser, request }, testInfo) => {
+  test('Appearance: a free colour is saved as the base colour, with its nearest accent', async ({ browser, request }, testInfo) => {
     const { user, page, context } = await openSettings(browser, request, '/settings/appearance');
     const hex = page.getByRole('textbox', { name: 'Colour (hex)' });
     await expect(hex).toBeVisible(EVENTUAL);
@@ -72,24 +66,11 @@ test.describe('The Lounge user settings', () => {
     await expect.poll(async () => (await appearance(request, user.token)).baseColor, EVENTUAL).toBe('#123456');
     const accent = (await appearance(request, user.token)).accentColor as string;
     expect(typeof accent).toBe('string');
-
-    // The same account in the old shell: its Settings page loads, with the server's accent chosen.
-    const errors: string[] = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    await setNewDesign(request, user.token, false);
-    await page.goto('/#/settings');
-    await page.reload();
-    await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0, EVENTUAL);
-    await expect(page.getByText('Accent Color').first()).toBeVisible(EVENTUAL);
-    await expect(page.getByText('Theme Mode').first()).toBeVisible();
-    await shot(page, testInfo, 'classic-after-free-colour');
-    expect(errors).toEqual([]);
     await context.close();
   });
 
   test('Sessions: signing out of all other devices ends them', async ({ browser, request }) => {
     const user: FreshUser = await registerFreshUser(request);
-    await setNewDesign(request, user.token, true);
     // Another device: a second sign-in.
     const other = await openSession(browser, user, WIDE);
     const { page, context } = await openSession(browser, user, WIDE);

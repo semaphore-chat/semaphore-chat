@@ -25,7 +25,7 @@ impl TimeFormat {
     }
 
     /// The zone this format displays in: the fixed one a story pins, or the user's.
-    fn time_zone(&self) -> TimeZone {
+    pub(crate) fn time_zone(&self) -> TimeZone {
         match self.zone {
             Some(offset) => TimeZone::fixed(offset),
             None => TimeZone::system(),

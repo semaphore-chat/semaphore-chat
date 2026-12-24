@@ -848,6 +848,15 @@ pub fn stories() -> Vec<Story> {
             current: DockCurrent::Community("c-55".into()),
             ..base()
         }),
+        story!("shell-dock-home-current", || Scene {
+            current: DockCurrent::Home,
+            ..base()
+        }),
+        story!("shell-dock-home-current-light", || Scene {
+            current: DockCurrent::Home,
+            mode: Mode::Light,
+            ..base()
+        }),
         story!("shell-dock-inbox-current", || Scene {
             current: DockCurrent::Inbox,
             ..base()

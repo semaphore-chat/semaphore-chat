@@ -13,6 +13,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -51,7 +52,12 @@ class CallPushRobolectricTest {
         PrefsPushStore(app).owner = PushOwner("https://chat.example.test", "me")
         manager.cancelAll()
         RingTokens.clear()
+        CancelledRings.clear()
     }
+
+    /** Whether an Answer to [dm]'s call that started at [startedAt] joins nothing, with no core. */
+    private fun cancelled(startedAt: Long) =
+        CancelledRings.cancelled(Ring(dm, "Priya", "u-priya", "Priya", false, startedAt, startedAt + RING_MS, null), null, System.currentTimeMillis())
 
     private fun ring(v: Int = 1, startedAt: Long = System.currentTimeMillis(), group: Boolean = false) = """
         {"title":"Priya is calling","body":"Incoming voice call","tag":"dm-call:$dm",
@@ -170,12 +176,40 @@ class CallPushRobolectricTest {
         assertEquals("tok-1", RingTokens.get(dm))
         assertNotNull(LastPushedRing.held)
         assertNotNull("the earlier call was missed", posted(IncomingCallNotification.missedTag(dm)))
+        assertFalse("the ringing call has not ended", cancelled(start))
         // The notification alone still knows its call once the held ring is taken.
         LastPushedRing.take()
         service().onMessage(PushMessage(cancel("answered", start - 5_000), true), INSTANCE_DEFAULT)
         assertNotNull(posted(IncomingCallNotification.tag(dm)))
         service().onMessage(PushMessage(cancel("answered", start), true), INSTANCE_DEFAULT)
         assertNull("its own cancel stops it", posted(IncomingCallNotification.tag(dm)))
+        assertTrue("a late Answer joins nothing", cancelled(start))
+    }
+
+    @Test
+    fun aLateCancelOfTheFirstCallAfterAnswerOnTheSecondLeavesThatAnswer() {
+        val start = System.currentTimeMillis()
+        service().onMessage(PushMessage(ring(startedAt = start), true), INSTANCE_DEFAULT)
+        // What the tap on Answer does (CallIntentActivity): no ring shows any more.
+        IncomingCallNotification.withdraw(app, dm)
+        service().onMessage(PushMessage(cancel("ended", start - 5_000), true), INSTANCE_DEFAULT)
+        assertFalse("the answered call was not cancelled", cancelled(start))
+        assertTrue("the one before it was", cancelled(start - 5_000))
+        service().onMessage(PushMessage(cancel("ended", start), true), INSTANCE_DEFAULT)
+        service().onMessage(PushMessage(cancel("ended", start - 5_000), true), INSTANCE_DEFAULT)
+        assertTrue("cancels out of order keep the later call", cancelled(start))
+        service().onMessage(PushMessage(ring(startedAt = start - 5_000), true), INSTANCE_DEFAULT)
+        assertTrue("and so does a late ring", cancelled(start))
+    }
+
+    @Test
+    fun aCancelThatNamesNoCallIsAboutTheOneBeforeTheNextRing() {
+        val start = System.currentTimeMillis()
+        service().onMessage(PushMessage(ring(startedAt = start), true), INSTANCE_DEFAULT)
+        service().onMessage(PushMessage(cancel("ended"), true), INSTANCE_DEFAULT)
+        assertTrue(cancelled(start))
+        service().onMessage(PushMessage(ring(startedAt = start + 5_000), true), INSTANCE_DEFAULT)
+        assertFalse(cancelled(start + 5_000))
     }
 
     @Test

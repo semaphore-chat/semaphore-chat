@@ -19,7 +19,6 @@ import {
 } from "../../api-client/@tanstack/react-query.gen";
 import type { Message as MessageType, FileMetadata, Span } from "../../types/message.type";
 import { SpanType } from "../../types/message.type";
-import type { MessagesInfiniteData } from "../../utils/messageCacheUpdaters";
 import {
   spansToText,
   parseMessageWithMentions,
@@ -32,12 +31,7 @@ import {
   moderationControllerUnpinMessageMutation,
 } from "../../api-client/@tanstack/react-query.gen";
 
-import { channelMessagesQueryKey, dmMessagesQueryKey } from "../../utils/messageQueryKeys";
-import {
-  updateMessageInInfinite,
-  deleteMessageFromInfinite,
-  findMessageInInfinite,
-} from "../../utils/messageCacheUpdaters";
+import { applyToMessage, replacedBy } from "../../socket-hub/messageSync";
 import { logger } from "../../utils/logger";
 import { serverErrorMessage } from "../../utils/serverErrorMessage";
 import { draftLength, tooLongText, useMessageLimit, type DraftLength } from "./messageLimit";
@@ -167,64 +161,6 @@ export interface UseMessageActionsReturn {
   handleUnpin: () => Promise<void>;
 }
 
-/** Update the TQ cache for a message (handles both channel and DM contexts) */
-function updateCache(
-  queryClient: ReturnType<typeof useQueryClient>,
-  msg: MessageType,
-) {
-  const queryKey = msg.channelId
-    ? channelMessagesQueryKey(msg.channelId)
-    : msg.directMessageGroupId
-      ? dmMessagesQueryKey(msg.directMessageGroupId)
-      : undefined;
-  if (!queryKey) return;
-  queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) =>
-    updateMessageInInfinite(old, msg)
-  );
-}
-
-/**
- * Update only the reactions field on a cached message.
- *
- * Reaction endpoints answer with a MessageReactionsDto: the message's location
- * and reactions only, so the rest of the cached message stays as it is.
- */
-function updateReactionsInCache(
-  queryClient: ReturnType<typeof useQueryClient>,
-  msg: { channelId?: string | null; directMessageGroupId?: string | null; id: string; reactions: MessageType["reactions"] },
-) {
-  const queryKey = msg.channelId
-    ? channelMessagesQueryKey(msg.channelId)
-    : msg.directMessageGroupId
-      ? dmMessagesQueryKey(msg.directMessageGroupId)
-      : undefined;
-  if (!queryKey) return;
-  queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) => {
-    const existing = findMessageInInfinite(old, msg.id);
-    if (!existing) return old;
-    return updateMessageInInfinite(old, {
-      ...existing,
-      reactions: msg.reactions,
-    });
-  });
-}
-
-/** Delete a message from the TQ cache (handles both channel and DM contexts) */
-function deleteFromCache(
-  queryClient: ReturnType<typeof useQueryClient>,
-  msg: MessageType,
-) {
-  const queryKey = msg.channelId
-    ? channelMessagesQueryKey(msg.channelId)
-    : msg.directMessageGroupId
-      ? dmMessagesQueryKey(msg.directMessageGroupId)
-      : undefined;
-  if (!queryKey) return;
-  queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) =>
-    deleteMessageFromInfinite(old, msg.id)
-  );
-}
-
 /**
  * Custom hook for managing message editing, deletion, and reactions
  */
@@ -234,31 +170,35 @@ export function useMessageActions(
 ): UseMessageActionsReturn {
   const queryClient = useQueryClient();
 
+  // The reaction endpoints answer with the message's place and reactions only: the rest stays as it is.
+  const applyReactions = (answer: { id: string; reactions: MessageType["reactions"] }) =>
+    void applyToMessage(queryClient, message, (old) => ({ ...old, reactions: answer.reactions }));
+
   const { mutateAsync: updateMessageApi } = useMutation({
     ...messagesControllerUpdateMutation(),
     onSuccess: (updatedMessage) => {
-      updateCache(queryClient, updatedMessage);
+      void applyToMessage(queryClient, updatedMessage, replacedBy(updatedMessage));
     },
   });
 
   const { mutateAsync: deleteMessageApi } = useMutation({
     ...messagesControllerRemoveMutation(),
     onSuccess: () => {
-      deleteFromCache(queryClient, message);
+      void applyToMessage(queryClient, message, null);
     },
   });
 
   const { mutateAsync: addReactionApi } = useMutation({
     ...messagesControllerAddReactionMutation(),
     onSuccess: (updatedMessage) => {
-      updateReactionsInCache(queryClient, updatedMessage);
+      applyReactions(updatedMessage);
     },
   });
 
   const { mutateAsync: removeReactionApi } = useMutation({
     ...messagesControllerRemoveReactionMutation(),
     onSuccess: (updatedMessage) => {
-      updateReactionsInCache(queryClient, updatedMessage);
+      applyReactions(updatedMessage);
     },
   });
 

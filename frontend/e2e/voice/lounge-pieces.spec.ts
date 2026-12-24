@@ -24,7 +24,7 @@
  *       real community home;
  *   V7. signing out mid-call from the account menu leaves the call;
  *   V8. a card joiner publishes no soundboard track (#1309): B renders one element, A's mic, and
- *       opening the classic shell afterwards (its Messages screen, and Back) adds no <audio> element on B;
+ *       moving A to another page (and back) adds no <audio> element on B;
  *   V9. in a call, the real channel chat crossing widths (390 to 1440 and back, #848 C3) keeps the call: the same
  *       Room and <audio> elements, no new getUserMedia, audio both ways, the Lounge call bar at every width;
  *   V10. on the real channel route at 1440 px, a cold arrival is the stage's pre-join (B listed), and Join room is the
@@ -219,7 +219,6 @@ const stageUrl = (communityId: string, channelId: string) =>
   new RegExp(`#/community/${communityId}/channel/${channelId}$`);
 
 const callBar = (page: Page) => page.getByTestId('lounge-call-bar');
-const classicBar = (page: Page) => page.getByTestId('voice-bar-controls');
 const micOn = (p: Participant) =>
   p.page.evaluate(
     () =>
@@ -376,7 +375,6 @@ async function toLounge(p: Participant): Promise<void> {
   await goTo(p.page, `/__lounge/community/${await testCommunityId(p)}?design=lounge`);
   await expect(fixture(p.page)).toBeVisible();
   await expect(callBar(p.page)).toBeVisible();
-  await expect(classicBar(p.page)).toHaveCount(0);
 }
 
 test.describe('The Lounge call bar, call surface and room cards', () => {
@@ -938,7 +936,6 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       await expect(shell(a.page), step).toBeAttached();
       await expect(a.page.getByRole('textbox', { name: /^Message #/ }), step).toBeVisible({ timeout: 20_000 });
       await expect(callBar(a.page), step).toBeVisible();
-      await expect(classicBar(a.page), step).toHaveCount(0);
       expect(a.page.url(), step).toBe(chatUrl);
       await expectCallUntouched(a, before, step);
       await waitForAudioFlow(b, a);
@@ -949,7 +946,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expectCallUntouched(a, before, 'after every width');
   });
 
-  test('V8: a card joiner publishes no soundboard track; opening the classic shell adds no <audio> element on B', async () => {
+  test('V8: a card joiner publishes no soundboard track, and moving to another page adds no <audio> element on B', async () => {
     test.setTimeout(180_000);
     await aOnFixtureWithBInRoom(CH);
     await joinFromRoomCard(a, CH);
@@ -967,24 +964,22 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       });
     expect(await soundboardTracks(a), "A's soundboard publications").toBe(0);
 
-    // A switches this tab to the classic design on another page (with the classic voice bar) and stays there while
-    // audio flows. Every page has a new-design screen, so only the tab's preview opens a classic one.
+    // A moves to another page (the call bar takes over from the stage) and stays there while audio flows.
     const stage = new URL(a.page.url()).hash.slice(1);
-    await goTo(a.page, '/profile/edit?design=classic');
-    await expect(fixture(a.page)).toHaveCount(0, { timeout: 20_000 });
-    await expect(classicBar(a.page)).toBeVisible({ timeout: 20_000 });
+    await goTo(a.page, '/profile/edit');
+    await expect(callBar(a.page)).toBeVisible({ timeout: 20_000 });
     await waitForAudioFlow(b, a);
     await waitForAudioFlow(a, b);
-    expect(await soundboardTracks(a), "A's soundboard publications in the classic shell").toBe(0);
-    await expectCallUntouched(b, onB, 'A in the classic chat (on B)');
+    expect(await soundboardTracks(a), "A's soundboard publications on another page").toBe(0);
+    await expectCallUntouched(b, onB, 'A on another page (on B)');
 
-    // And back to the Lounge: the stage of the room (the card's join opened it), with its own controls.
-    await goTo(a.page, `${stage}?design=lounge`);
+    // And back to the stage of the room (the card's join opened it), with its own controls.
+    await goTo(a.page, stage);
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect(callBar(a.page)).toHaveCount(0);
     await waitForAudioFlow(b, a);
-    expect(await soundboardTracks(a), "A's soundboard publications back in the Lounge").toBe(0);
-    await expectCallUntouched(b, onB, 'A back in the Lounge (on B)');
+    expect(await soundboardTracks(a), "A's soundboard publications back on the stage").toBe(0);
+    await expectCallUntouched(b, onB, 'A back on the stage (on B)');
   });
 
   test('V7: signing out mid-call from the account menu leaves the call', async () => {

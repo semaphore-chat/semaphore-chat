@@ -122,18 +122,25 @@ export function watchPage(page) {
 }
 
 /**
- * Wait until the screen looks finished: no spinners/skeletons, every <img>
- * decoded, then a short settle. Returns the number of broken images.
+ * Wait until the screen looks finished: the new shell has drawn its screen, no spinners, skeletons or busy
+ * regions, fonts and every <img> loaded, then a short settle. Returns the number of broken images; throws if
+ * the screen never finishes, so a blank or half-loaded frame is never captured as if it were fine.
  */
-export async function waitForSettled(page, { settleMs = 1200, timeoutMs = 20_000 } = {}) {
+export async function waitForSettled(page, { settleMs = 1200, timeoutMs = 60_000 } = {}) {
   const started = Date.now();
   for (;;) {
     const busy = await page.evaluate(() => {
-      const spinners = document.querySelectorAll('.MuiCircularProgress-root, .MuiSkeleton-root').length;
+      const drawn = document.querySelector('[data-shell="lounge"] :is(main, nav)') ? 0 : 1;
+      const spinners = document.querySelectorAll('.MuiCircularProgress-root, .MuiSkeleton-root, [aria-busy="true"]').length;
+      // The kit's skeletons carry no class of their own: hidden, childless and pulsing.
+      const skeletons = Array.from(document.querySelectorAll('div[aria-hidden="true"]:empty')).filter(
+        (el) => getComputedStyle(el).animationName !== 'none',
+      ).length;
       const pendingImgs = Array.from(document.images).filter((img) => !img.complete).length;
-      return spinners + pendingImgs;
+      return drawn + spinners + skeletons + pendingImgs + (document.fonts.status === 'loading' ? 1 : 0);
     });
-    if (busy === 0 || Date.now() - started > timeoutMs) break;
+    if (busy === 0) break;
+    if (Date.now() - started > timeoutMs) throw new Error(`the screen never settled (${busy} busy after ${timeoutMs}ms)`);
     await sleep(250);
   }
   await sleep(settleMs);

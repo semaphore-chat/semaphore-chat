@@ -1,122 +1,93 @@
 /**
- * Release smoke: community landing, full-page error state, private channels.
+ * Release smoke: where opening a community lands (and moving between its channels), the not-found state, and a
+ * private channel hidden from a member who is not on its list.
+ *
+ * Run: scripts/run-e2e.sh release-navigation
  */
-
 import { randomUUID } from 'node:crypto';
-import { test, expect, TEST_USER, deleteWorlds } from './fixtures';
-import {
-  MEMBER_USER,
-  createWorld,
-  createTestChannel,
-  generateTestName,
-  openSession,
-  shot,
-  channelUrl,
-} from './fixtures';
+import type { Page } from '@playwright/test';
+import { test, expect, TEST_USER, openSession, shot, deleteWorlds, createTestChannel } from './fixtures';
+import { chatPath, loungeWorld } from './fixtures/lounge';
 
-// Classic shell: its sidebar and error pages (the new design's channel list and access: lounge-pieces, lounge-chat, lounge-wide).
-test.use({ classicShell: true });
+test.describe.configure({ timeout: 120_000 });
 
-// Drop the communities this test's worlds created so the shared `testuser` does not pile them up
+const EVENTUAL = { timeout: 20_000 };
+
+const lounge = (page: Page) => page.locator('[data-shell="lounge"]');
+const chatHeading = (page: Page, name: string) => page.getByRole('heading', { name: `# ${name}`, level: 1 });
+const channelLink = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Community', exact: true }).getByRole('link', { name: new RegExp(`^${name}`) });
+
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
 test.describe('Release smoke: navigation', () => {
-  test('opening a community lands in a text channel, not the placeholder', async ({
-    browser,
-    request,
-  }, testInfo) => {
-    const world = await createWorld(request);
-    const second = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('landing') },
-      world.ownerToken,
-    );
+  test('opening a community lands in a text channel, then in the one last visited', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const second = await createTestChannel(request, world.c1.id, { name: 'garden' }, world.owner.token);
     const { context, page } = await openSession(browser, TEST_USER);
     try {
-      // No channel in the URL, nothing visited yet: first visible text channel
-      await page.goto(`/#/community/${world.communityId}`);
-      await expect(page).toHaveURL(/#\/community\/[\w-]+\/channel\/[\w-]+/);
-      await expect(page.getByText('Select a channel from the sidebar')).toHaveCount(0);
-      await expect(page.getByRole('textbox', { name: /^Message #/ })).toBeVisible();
+      await page.goto(`/#/community/${world.c1.id}`);
+      // The first text channel: the `general` that every new community gets.
+      await expect(page).toHaveURL(/#\/community\/[\w-]+\/channel\/[\w-]+$/, EVENTUAL);
+      await expect(chatHeading(page, 'general')).toBeVisible(EVENTUAL);
       await shot(page, testInfo, '1-landed-in-first-channel');
 
-      // Visit a specific channel, leave, come back: lands in the last-visited one
-      await page.goto(channelUrl(world.communityId, second.id));
-      await expect(page.getByPlaceholder(`Message #${second.name}`)).toBeVisible();
-      await page.goto(`/#/community/${world.communityId}`);
-      await expect(page).toHaveURL(new RegExp(`/channel/${second.id}$`));
-      await expect(page.getByPlaceholder(`Message #${second.name}`)).toBeVisible();
-      await shot(page, testInfo, '1-landed-in-last-visited-channel');
+      // Switch channels from the list, leave, come back: the last-visited one.
+      await channelLink(page, 'garden').click();
+      await expect(chatHeading(page, 'garden')).toBeVisible(EVENTUAL);
+      await channelLink(page, 'lobby').click();
+      await expect(chatHeading(page, 'lobby')).toBeVisible(EVENTUAL);
+      await channelLink(page, 'garden').click();
+      await expect(chatHeading(page, 'garden')).toBeVisible(EVENTUAL);
+      await page.goto(`/#/community/${world.c2.id}`);
+      await expect(chatHeading(page, 'general')).toBeVisible(EVENTUAL);
+      await page.goto(`/#/community/${world.c1.id}`);
+      await expect(page).toHaveURL(new RegExp(`/channel/${second.id}$`), EVENTUAL);
+      await expect(chatHeading(page, 'garden')).toBeVisible(EVENTUAL);
     } finally {
       await context.close();
     }
   });
 
-  test('a community that does not exist shows the full-page error with Go home', async ({
-    browser,
-  }, testInfo) => {
+  test('a community that does not exist says so, with a way out @smoke', async ({ browser }, testInfo) => {
     const { context, page } = await openSession(browser, TEST_USER);
     try {
       await page.goto(`/#/community/${randomUUID()}`);
-      await expect(page.getByText('This community no longer exists')).toBeVisible();
-      await expect(
-        page.getByText('It may have been deleted, or the link is out of date.'),
-      ).toBeVisible();
-      // Not raw text: a styled state with an action
-      const goHome = page.getByRole('button', { name: 'Go home' });
-      await expect(goHome).toBeVisible();
+      const heading = page.getByRole('heading', { name: "You're not a member of this community" });
+      await expect(heading).toBeVisible(EVENTUAL);
       await shot(page, testInfo, '2-community-not-found');
-
-      await goHome.click();
-      await expect(page.getByText('This community no longer exists')).toHaveCount(0);
-      await expect(page).not.toHaveURL(/#\/community\//);
-      await shot(page, testInfo, '2-after-go-home');
+      await page.getByRole('button', { name: 'Go to your communities' }).click();
+      await expect(page).toHaveURL(/#\/communities(\?.*)?$/);
+      await expect(heading).toHaveCount(0);
+      await expect(lounge(page)).toBeAttached();
     } finally {
       await context.close();
     }
   });
 
-  test('a private channel is hidden from a member who is not on its list', async ({
-    browser,
-    request,
-  }, testInfo) => {
-    const world = await createWorld(request);
-    const visible = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('public') },
-      world.ownerToken,
-    );
-    const secret = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('secret'), isPrivate: true },
-      world.ownerToken,
-    );
-
+  test('a private channel is hidden from a member who is not on its list', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const lobby = chatPath('real', world.c1.id, world.c1.lobbyId);
     const owner = await openSession(browser, TEST_USER);
-    const member = await openSession(browser, MEMBER_USER);
+    const member = await openSession(browser, world.member);
     try {
-      // Control: the owner sees the private channel (with its lock) in the sidebar
-      await owner.page.goto(channelUrl(world.communityId, visible.id));
-      await expect(owner.page.getByText(secret.name, { exact: true })).toBeVisible();
-      await expect(owner.page.getByLabel('Private channel').first()).toBeVisible();
+      // Control: the owner sees it in the list, marked private.
+      await owner.page.goto(`/#${lobby}`);
+      await expect(channelLink(owner.page, 'staff')).toHaveAccessibleName(/private/i, EVENTUAL);
       await shot(owner.page, testInfo, '4-owner-sees-private-channel');
 
-      // The member sees the public channel but not the private one
-      await member.page.goto(channelUrl(world.communityId, visible.id));
-      await expect(member.page.getByText(visible.name, { exact: true }).first()).toBeVisible();
-      await expect(member.page.getByText(secret.name, { exact: true })).toHaveCount(0);
-      await shot(member.page, testInfo, '4-member-sidebar-without-private-channel');
+      await member.page.goto(`/#${lobby}`);
+      await expect(channelLink(member.page, 'lobby')).toBeVisible(EVENTUAL);
+      await expect(channelLink(member.page, 'staff')).toHaveCount(0);
+      await shot(member.page, testInfo, '4-member-list-without-private-channel');
 
-      // Deep link: no access, no content
-      await member.page.goto(channelUrl(world.communityId, secret.id));
-      await expect(member.page.getByPlaceholder(`Message #${secret.name}`)).toHaveCount(0);
-      await expect(member.page.getByText(secret.name, { exact: true })).toHaveCount(0);
+      // Deep link: no access, no name, no composer.
+      await member.page.goto(`/#${chatPath('real', world.c1.id, world.c1.staffId!)}`);
       await expect(
-        member.page.getByText(/not found|no access|don't have access|doesn't exist|no longer exists/i).first(),
-      ).toBeVisible();
+        member.page.getByRole('heading', { name: /You don't have access to this channel|Channel not found/ }),
+      ).toBeVisible(EVENTUAL);
+      await expect(member.page.getByRole('textbox', { name: /^Message #/ })).toHaveCount(0);
+      await expect(member.page.getByText(/^#? ?staff$/)).toHaveCount(0);
       await shot(member.page, testInfo, '4-member-deep-link-no-access');
     } finally {
       await owner.context.close();

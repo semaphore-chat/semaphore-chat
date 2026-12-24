@@ -310,6 +310,35 @@ fn the_dock_opens_a_community_and_the_inbox_at_every_width(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_dock_goes_home_from_anywhere_at_every_width(cx: &mut TestAppContext) {
+    for width in WIDTHS {
+        for start in [general(), Route::DirectMessages, Route::Friends] {
+            let (view, cx, _, _) = shell(cx, width, start.clone());
+            // A phone shows the dock in its left pane.
+            if width < 600. && !has(cx, "dock-home") {
+                click(cx, "phone-back");
+            }
+            click(cx, "dock-home");
+            let route = view.read_with(cx, |shell, _| shell.nav().current().clone());
+            assert_eq!(route, Route::Home, "at {width} from {start:?}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_docks_home_works_from_the_keyboard(cx: &mut TestAppContext) {
+    let (view, cx, _, _) = shell(cx, 1280., general());
+    // The dock is one keyboard list: its first stop is Home.
+    click(cx, "dock-inbox");
+    cx.update(|window, cx| window.press("home", cx));
+    draw(cx);
+    cx.update(|window, cx| window.press("enter", cx));
+    draw(cx);
+    let route = view.read_with(cx, |shell, _| shell.nav().current().clone());
+    assert_eq!(route, Route::Home);
+}
+
+#[gpui_kit::test]
 fn the_sheets_foot_has_notifications_everywhere_and_the_account_on_a_phone(
     cx: &mut TestAppContext,
 ) {

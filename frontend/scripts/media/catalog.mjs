@@ -36,17 +36,17 @@ export const SHOTS = [
   {
     name: 'dms-desktop', story: 'tour--dms', viewport: 'desktop', section: 'DMs', readme: true,
     caption: 'Direct messages and group DMs, with unread badges',
-    alt: 'A direct message conversation on desktop, with the conversation list showing unread counts.',
+    alt: 'A direct message conversation on desktop, with the inbox list showing unread counts and the other person\'s profile beside it.',
   },
   {
     name: 'community-settings-desktop', story: 'tour--community-settings', viewport: 'desktop', section: 'Communities & roles',
     caption: 'Community settings, members and roles',
-    alt: 'The community settings page of Lumen Studio, a product team\'s community, with its banner, name and description.',
+    alt: 'The settings of Lumen Studio, a product team\'s community: the section list, and the Overview with its picture, banner, name and description.',
   },
   {
     name: 'community-roles-desktop', story: 'tour--community-roles', viewport: 'desktop', section: 'Communities & roles', readme: true,
     caption: 'Roles with granular permissions',
-    alt: 'The Roles tab of the Lumen Studio community settings, listing the default Community Admin, Moderator and Member roles and the custom Release Manager and Designer roles, with their permissions.',
+    alt: 'The Roles page of the Lumen Studio community settings, listing the default Community Admin, Moderator and Member roles and the custom Release Manager and Designer roles, with their member and permission counts.',
   },
   {
     name: 'chat-light-desktop', story: 'tour--lumen-dev-light', viewport: 'desktop', section: 'Themes', readme: true,
@@ -54,9 +54,9 @@ export const SHOTS = [
     alt: 'The #dev channel of Lumen Studio, a product team\'s community, in the light theme with a violet accent: a pull-request link preview, a code block and a five-reply thread.',
   },
   {
-    name: 'notifications-desktop', story: 'tour--notifications', viewport: 'desktop', section: 'Chat',
-    caption: 'Mentions, replies and DMs in one notifications inbox',
-    alt: 'The notifications page listing direct messages, a mention and a thread reply.',
+    name: 'notifications-desktop', story: 'tour--dm-list', viewport: 'desktop', section: 'Chat',
+    caption: 'Mentions, replies and DMs in one inbox',
+    alt: 'The inbox on desktop, listing direct messages, a group chat, a mention and thread replies.',
   },
   {
     name: 'dms-light-desktop', story: 'tour--dms-light', viewport: 'desktop', section: 'Themes',
@@ -90,8 +90,8 @@ export const SHOTS = [
   },
   {
     name: 'dm-list-phone', story: 'tour--dm-list', viewport: 'phone', section: 'DMs',
-    caption: 'Your conversations at a glance',
-    alt: 'The direct message list on a phone, with unread badges and message previews.',
+    caption: 'Your inbox at a glance',
+    alt: 'The inbox on a phone: direct messages, a group chat, a mention and thread replies, with unread badges and previews.',
   },
   {
     name: 'members-phone', story: 'tour--members', viewport: 'phone', section: 'Communities & roles',

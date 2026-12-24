@@ -78,12 +78,22 @@ e2e/
 │   ├── test-data.ts       # Test data setup/teardown
 │   └── index.ts           # Re-exports
 ├── auth.spec.ts           # Login, register, logout tests
-├── community.spec.ts      # Community management tests
-├── messaging.spec.ts      # Messaging and channel tests
-├── mobile.spec.ts         # Mobile UX and PWA tests
+├── lounge-*.spec.ts       # The signed-in screens: chat, communities, settings, DMs, phone layout
+├── release-*.spec.ts      # Release smoke (see below)
 ├── voice/                 # Real-LiveKit voice E2E (own project + README)
 └── README.md              # This file
 ```
+
+## Release smoke
+
+`scripts/run-e2e.sh release-` runs the checks made before a release:
+
+| Spec | Checks |
+|------|--------|
+| `release-features` | Read-only and Announcement presets, `#channel` mentions, no editing or deleting of others' messages (UI and API) |
+| `release-navigation` | Where a community lands, switching channels, the not-found state, a private channel hidden from a member |
+| `release-panel` | Threads and pins in the right-hand island, a Sheet in narrower windows |
+| `release-thread-link` | A `?thread=` link on a touch phone (the tablet case is `test.fixme`: a product bug) |
 
 ## Test Credentials
 

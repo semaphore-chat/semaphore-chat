@@ -7,6 +7,7 @@ use super::{DesktopAppEvent, DesktopAppSettings, LinkHandler};
 use crate::kit::{Button, ButtonSize, Severity, Switch, Variant, spacing, text};
 use crate::panel::common::design_icon;
 use crate::theme::SemTheme;
+use crate::update::{ReadyHow, UpdateStatus, copy_label};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -143,44 +144,69 @@ impl Render for DesktopAppSettings {
             Severity::Info => (LoungeIcon::Info, sem.role.accent),
             Severity::Success => (LoungeIcon::CircleCheck, sem.role.positive),
         };
-        let updates = section("Updates", cx)
-            .child(
-                div()
-                    .id("desktop-update-status")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(SharedString::from(summary.clone()))
-                    .flex()
-                    .items_start()
-                    .gap(spacing(1.))
-                    .child(div().pt(px(2.)).child(design_icon(icon, 18., tone)))
-                    .child(
-                        text(Variant::Body2, summary)
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(sem.role.text),
-                    ),
-            )
-            .child(
-                div().flex().child(
-                    Button::new("desktop-check-updates", "Check for updates")
-                        .soft()
-                        .size(ButtonSize::Sm)
-                        .start_icon(LoungeIcon::RefreshCw)
-                        .disabled(!state.update_enabled || state.update.busy())
-                        .on_click(
-                            cx.listener(|_, _, _, cx| cx.emit(DesktopAppEvent::CheckForUpdates)),
+        let command = match &state.update {
+            UpdateStatus::Ready {
+                how: ReadyHow::Package { command },
+                ..
+            } => command.clone(),
+            _ => None,
+        };
+        let copy_command = command.map(|command| {
+            let (icon, label) = copy_label(self.copied_command.as_deref() == Some(&command));
+            Button::new("desktop-copy-update-command", label)
+                .soft()
+                .size(ButtonSize::Sm)
+                .start_icon(icon)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                    view.copied_command = Some(command.clone());
+                    cx.notify();
+                }))
+        });
+        let updates =
+            section("Updates", cx)
+                .child(
+                    div()
+                        .id("desktop-update-status")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(SharedString::from(summary.clone()))
+                        .flex()
+                        .items_start()
+                        .gap(spacing(1.))
+                        .child(div().pt(px(2.)).child(design_icon(icon, 18., tone)))
+                        .child(
+                            text(Variant::Body2, summary)
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(sem.role.text),
                         ),
-                ),
-            )
-            .children(state.update_note.clone().map(|note| {
-                div()
-                    .id("desktop-update-note")
-                    .test_support()
-                    .role(Role::Note)
-                    .aria_label(SharedString::from(note.clone()))
-                    .child(text(Variant::Caption, note).text_color(sem.role.text_secondary))
-            }));
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(spacing(1.))
+                        .children(copy_command)
+                        .child(
+                            Button::new("desktop-check-updates", "Check for updates")
+                                .soft()
+                                .size(ButtonSize::Sm)
+                                .start_icon(LoungeIcon::RefreshCw)
+                                .disabled(!state.update_enabled || state.update.busy())
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(DesktopAppEvent::CheckForUpdates)
+                                })),
+                        ),
+                )
+                .children(state.update_note.clone().map(|note| {
+                    div()
+                        .id("desktop-update-note")
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(SharedString::from(note.clone()))
+                        .child(text(Variant::Caption, note).text_color(sem.role.text_secondary))
+                }));
         let logs = state.log_folder;
         let debug_logging = state.debug_logging;
         let logs_note = state.logs_note.clone();

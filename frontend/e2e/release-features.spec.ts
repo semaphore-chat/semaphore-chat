@@ -1,307 +1,214 @@
 /**
- * Release smoke: channel permission presets, #channel mentions and the
- * message-authorization regression.
+ * Release smoke: the Read-only and Announcement channel presets (live and on a fresh load), #channel mentions, also
+ * of a private channel, and no editing or deleting of someone else's message, in the UI or the API.
+ *
+ * Run: scripts/run-e2e.sh release-features
  */
+import type { APIRequestContext, Page } from '@playwright/test';
+import { test, expect, TEST_USER, API_BASE, openSession, sendSpans, sendTestMessage, shot, deleteWorlds } from './fixtures';
+import { chatPath, loungeWorld } from './fixtures/lounge';
 
-import { test, expect, TEST_USER, API_BASE, deleteWorlds } from './fixtures';
-import {
-  MEMBER_USER,
-  createWorld,
-  createTestChannel,
-  sendTestMessage,
-  generateTestName,
-  openSession,
-  sendSpans,
-  shot,
-  channelUrl,
-} from './fixtures';
-import type { Page } from '@playwright/test';
+const EVENTUAL = { timeout: 20_000 };
 
-// Classic shell: its channel editor, composer notice and message toolbar (the new design's: lounge-release.spec.ts).
-test.use({ classicShell: true });
+const messages = (page: Page) => page.getByRole('list', { name: 'Messages' });
+const row = (page: Page, text: string) => messages(page).getByRole('article').filter({ hasText: text });
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message #lobby' });
 
-const messageList = (page: Page) => page.getByRole('list', { name: 'Messages' });
-
-/** Owner side: community settings -> the channel's Edit dialog -> Permissions tab. */
-async function openChannelPermissions(page: Page, communityId: string, channelName: string) {
-  await page.goto(`/#/community/${communityId}/edit`);
-  await page.getByRole('tab', { name: 'Channels', exact: true }).click();
-  // The settings rows are plain boxes: take the nearest one holding an edit button
-  const row = page
-    .getByText(channelName, { exact: true })
-    .locator("xpath=ancestor::div[.//button[@aria-label='Edit channel']][1]");
-  await row.getByRole('button', { name: 'Edit channel' }).click();
-  await page.getByRole('tab', { name: 'Permissions' }).click();
-  await expect(page.getByRole('radiogroup', { name: 'Channel permission preset' })).toBeVisible();
+/** The Read-only preset on a channel, through the new channel editor. */
+async function makeReadOnly(browser: Parameters<typeof openSession>[0], communityId: string): Promise<void> {
+  const owner = await openSession(browser, TEST_USER);
+  try {
+    await owner.page.goto(`/#/community/${communityId}/settings/channels`);
+    await owner.page.getByRole('button', { name: 'Edit #lobby' }).click(EVENTUAL);
+    const editor = owner.page.getByRole('dialog', { name: 'Edit #lobby' });
+    await editor.getByRole('tab', { name: 'Permissions' }).click();
+    await editor.getByRole('radio', { name: /Read-only/ }).check();
+    await editor.getByRole('button', { name: 'Save changes' }).click();
+    await expect(editor).toBeHidden(EVENTUAL);
+  } finally {
+    await owner.context.close();
+  }
 }
 
-async function savePreset(page: Page, preset: RegExp) {
-  await page.getByRole('radio', { name: preset }).click();
-  await expect(page.getByRole('radio', { name: preset })).toBeChecked();
-  await page.getByRole('button', { name: 'Save permissions' }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+async function channelId(request: APIRequestContext, communityId: string, token: string, name: string): Promise<string> {
+  const res = await request.get(`${API_BASE}/channels/community/${communityId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const channel = ((await res.json()) as { id: string; name: string }[]).find((c) => c.name === name);
+  if (!channel) throw new Error(`no channel ${name}`);
+  return channel.id;
 }
 
-// Drop the communities this test's worlds created so the shared `testuser` does not pile them up
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
-test.describe('Release smoke: channel permission presets', () => {
-  test('Announcement preset: icon, read-only member, admin posts, back to Normal', async ({
+test.describe('Release smoke: channel permissions and messages', () => {
+  test.describe.configure({ timeout: 120_000 });
+
+  test('the Announcement preset makes a member read-only while the owner posts, and Normal undoes it @smoke', async ({
+    browser,
+    request,
+  }, testInfo) => {
+    const world = await loungeWorld(request);
+    const chat = chatPath('real', world.c1.id, world.c1.lobbyId);
+    const member = await openSession(browser, world.member);
+    const owner = await openSession(browser, TEST_USER);
+    const apply = async (preset: RegExp) => {
+      await owner.page.goto(`/#/community/${world.c1.id}/settings/channels`);
+      await owner.page.getByRole('button', { name: 'Edit #lobby' }).click(EVENTUAL);
+      const editor = owner.page.getByRole('dialog', { name: 'Edit #lobby' });
+      await editor.getByRole('tab', { name: 'Permissions' }).click();
+      await editor.getByRole('radio', { name: preset }).check();
+      await editor.getByRole('button', { name: 'Save changes' }).click();
+      await expect(editor).toBeHidden(EVENTUAL);
+    };
+    try {
+      await member.page.goto(`/#${chat}`);
+      await expect(field(member.page)).toBeVisible(EVENTUAL);
+
+      await apply(/Announcement/);
+      await expect(member.page.getByText(/#lobby is read-only\. Only .+ can post/)).toBeVisible(EVENTUAL);
+      await expect(field(member.page)).toHaveCount(0);
+      await owner.page.goto(`/#${chat}`);
+      const marked = owner.page.getByRole('link', { name: /^lobby.*announcement channel/ });
+      await expect(marked).toBeVisible(EVENTUAL);
+      await field(owner.page).fill('an announcement');
+      await field(owner.page).press('Enter');
+      await expect(row(member.page, 'an announcement')).toBeVisible(EVENTUAL);
+      await shot(member.page, testInfo, 'announcement-member');
+
+      await apply(/Normal/);
+      await expect(field(member.page)).toBeVisible(EVENTUAL);
+      await field(member.page).fill('a member posts again');
+      await field(member.page).press('Enter');
+      await owner.page.goto(`/#${chat}`);
+      await expect(row(owner.page, 'a member posts again')).toBeVisible(EVENTUAL);
+      await expect(marked).toHaveCount(0);
+    } finally {
+      await owner.context.close();
+      await member.context.close();
+    }
+  });
+
+  test('a member gets the read-only notice without reloading, and again on a fresh load @smoke', async ({
     browser,
     request,
   }, testInfo) => {
     test.setTimeout(90_000);
-    const world = await createWorld(request);
-    const channel = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('announce') },
-      world.ownerToken,
-    );
-    const owner = await openSession(browser, TEST_USER);
-    const member = await openSession(browser, MEMBER_USER);
+    const world = await loungeWorld(request);
+    const member = await openSession(browser, world.member);
     try {
-      // Control: in a Normal channel the member has a usable composer
-      await member.page.goto(channelUrl(world.communityId, channel.id));
-      await expect(member.page.getByPlaceholder(`Message #${channel.name}`)).toBeVisible();
-      await expect(member.page.getByTestId('composer-unavailable')).toHaveCount(0);
+      await member.page.goto(`/#${chatPath('real', world.c1.id, world.c1.lobbyId)}`);
+      await expect(field(member.page)).toBeVisible(EVENTUAL);
 
-      // Admin applies the Announcement preset
-      await openChannelPermissions(owner.page, world.communityId, channel.name);
-      await shot(owner.page, testInfo, '3-permissions-tab-before');
-      await savePreset(owner.page, /Announcement/);
-      await shot(owner.page, testInfo, '3-after-save');
+      await makeReadOnly(browser, world.c1.id);
 
-      // Sidebar shows the megaphone for that channel
-      await owner.page.goto(channelUrl(world.communityId, channel.id));
-      await expect(owner.page.getByLabel('Announcement channel')).toBeVisible();
-      await shot(owner.page, testInfo, '3-admin-sidebar-megaphone');
+      const notice = member.page.getByText(/#lobby is read-only\. Only .+ can post/);
+      await expect(notice).toBeVisible(EVENTUAL);
+      await expect(field(member.page)).toHaveCount(0);
+      await shot(member.page, testInfo, 'lounge-read-only-live');
 
-      // The member opens the channel afresh and gets the read-only notice
       await member.page.reload();
-      const notice = member.page.getByTestId('composer-unavailable');
-      await expect(notice).toContainText(`#${channel.name} is read-only`);
-      await expect(notice).toContainText(/Only .+ can post/);
-      await expect(member.page.getByPlaceholder(`Message #${channel.name}`)).toHaveCount(0);
-      await expect(member.page.getByRole('textbox', { name: /^Message #/ })).toHaveCount(0);
-      await shot(member.page, testInfo, '3-member-read-only-notice');
-
-      // The admin can still post, and the member sees it
-      const adminText = generateTestName('announcement');
-      const adminInput = owner.page.getByPlaceholder(`Message #${channel.name}`);
-      await adminInput.fill(adminText);
-      await adminInput.press('Enter');
-      await expect(messageList(owner.page).getByText(adminText)).toBeVisible();
-      await expect(messageList(member.page).getByText(adminText)).toBeVisible();
-      await shot(owner.page, testInfo, '3-admin-posted');
-
-      // Back to Normal: the member can post again
-      await openChannelPermissions(owner.page, world.communityId, channel.name);
-      await savePreset(owner.page, /Normal/);
-      const memberInput = member.page.getByPlaceholder(`Message #${channel.name}`);
-      await expect(memberInput).toBeVisible();
-      await expect(member.page.getByTestId('composer-unavailable')).toHaveCount(0);
-      const memberText = generateTestName('member-post');
-      await memberInput.fill(memberText);
-      await memberInput.press('Enter');
-      await expect(messageList(member.page).getByText(memberText)).toBeVisible();
-      await shot(member.page, testInfo, '3-member-posts-again');
-
-      // And the megaphone is gone from the sidebar
-      await owner.page.goto(channelUrl(world.communityId, channel.id));
-      await expect(owner.page.getByText(channel.name, { exact: true }).first()).toBeVisible();
-      await expect(owner.page.getByLabel('Announcement channel')).toHaveCount(0);
-      await expect(messageList(owner.page).getByText(memberText)).toBeVisible();
-    } finally {
-      await owner.context.close();
-      await member.context.close();
-    }
-  });
-});
-
-test.describe('Release smoke: live permission changes', () => {
-  test('a member already in the channel gets the read-only notice without reloading', async ({
-    browser,
-    request,
-  }, testInfo) => {
-    test.setTimeout(60_000);
-    const world = await createWorld(request);
-    const channel = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('live') },
-      world.ownerToken,
-    );
-    const owner = await openSession(browser, TEST_USER);
-    const member = await openSession(browser, MEMBER_USER);
-    try {
-      await member.page.goto(channelUrl(world.communityId, channel.id));
-      await expect(member.page.getByPlaceholder(`Message #${channel.name}`)).toBeVisible();
-
-      await openChannelPermissions(owner.page, world.communityId, channel.name);
-      await savePreset(owner.page, /Announcement/);
-
-      const notice = member.page.getByTestId('composer-unavailable');
-      await expect(notice).toBeVisible();
-      await expect(notice).toContainText(`#${channel.name} is read-only`);
-      await shot(member.page, testInfo, '3-member-live-read-only-notice');
-    } finally {
-      await owner.context.close();
-      await member.context.close();
-    }
-  });
-});
-
-test.describe('Release smoke: #channel mentions', () => {
-  test('a member mentions a channel with #name and it renders as a link', async ({
-    browser,
-    request,
-  }, testInfo) => {
-    const world = await createWorld(request);
-    const home = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('chat') },
-      world.ownerToken,
-    );
-    const target = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('target') },
-      world.ownerToken,
-    );
-    const member = await openSession(browser, MEMBER_USER);
-    try {
-      await member.page.goto(channelUrl(world.communityId, home.id));
-      const input = member.page.getByPlaceholder(`Message #${home.name}`);
-      await expect(input).toBeVisible();
-
-      // The composer resolves a typed #channel-name against the channels the
-      // sender can see (there is no autocomplete dropdown for # yet)
-      await input.fill(`look at #${target.name}`);
-      await shot(member.page, testInfo, '6-typed-channel-mention');
-      await input.press('Enter');
-
-      const mention = messageList(member.page).getByTestId('channel-mention');
-      await expect(mention).toHaveText(`#${target.name}`);
-      await expect(mention).toHaveAttribute('href', new RegExp(`/channel/${target.id}$`));
-      await shot(member.page, testInfo, '6-mention-rendered-as-link');
-
-      await mention.click();
-      await expect(member.page).toHaveURL(new RegExp(`/channel/${target.id}$`));
-      await expect(member.page.getByPlaceholder(`Message #${target.name}`)).toBeVisible();
+      await expect(notice).toBeVisible(EVENTUAL);
+      await expect(field(member.page)).toHaveCount(0);
     } finally {
       await member.context.close();
     }
   });
 
-  test('a private channel mentioned by an admin reads "#private-channel" for a member', async ({
+  test('#channel mentions are links, and a private one reads "#private-channel" for a member @smoke', async ({
     browser,
     request,
   }, testInfo) => {
-    const world = await createWorld(request);
-    const home = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('chat') },
-      world.ownerToken,
-    );
-    const secret = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('secret'), isPrivate: true },
-      world.ownerToken,
-    );
+    const world = await loungeWorld(request);
+    const staffId = await channelId(request, world.c1.id, world.owner.token, 'staff');
+    const hangoutId = await channelId(request, world.c1.id, world.owner.token, 'hangout');
     await sendSpans(
       request,
-      home.id,
+      world.c1.lobbyId,
       [
         { type: 'PLAINTEXT', text: 'meet in ' },
-        { type: 'CHANNEL_MENTION', channelId: secret.id },
+        { type: 'CHANNEL_MENTION', channelId: staffId },
       ],
-      world.ownerToken,
+      world.owner.token,
     );
-
     const owner = await openSession(browser, TEST_USER);
-    const member = await openSession(browser, MEMBER_USER);
     try {
-      await owner.page.goto(channelUrl(world.communityId, home.id));
-      await expect(messageList(owner.page).getByTestId('channel-mention')).toHaveText(
-        `#${secret.name}`,
-      );
-      await shot(owner.page, testInfo, '6-admin-sees-private-mention');
-
-      await member.page.goto(channelUrl(world.communityId, home.id));
-      const hidden = messageList(member.page).getByTestId('channel-mention-hidden');
-      await expect(hidden).toHaveText('#private-channel');
-      await expect(member.page.getByText(secret.name)).toHaveCount(0);
-      await shot(member.page, testInfo, '6-member-sees-private-channel-placeholder');
+      await owner.page.goto(`/#${chatPath('real', world.c1.id, world.c1.lobbyId)}`);
+      await expect(row(owner.page, 'meet in')).toContainText('#staff', EVENTUAL);
     } finally {
       await owner.context.close();
+    }
+    const member = await openSession(browser, world.member);
+    try {
+      const page = member.page;
+      await page.goto(`/#${chatPath('real', world.c1.id, world.c1.lobbyId)}`);
+      await expect(row(page, 'meet in')).toContainText('#private-channel', EVENTUAL);
+      await expect(page.getByText('#staff')).toHaveCount(0);
+
+      // Typed by the member, resolved against the channels they can see.
+      await field(page).fill('look at #hangout');
+      await field(page).press('Enter');
+      const link = row(page, 'look at').getByRole('link', { name: '#hangout' });
+      await expect(link).toHaveAttribute('href', new RegExp(`/channel/${hangoutId}$`), EVENTUAL);
+      await shot(page, testInfo, 'lounge-channel-mentions');
+      await link.click();
+      await expect(page).toHaveURL(new RegExp(`/channel/${hangoutId}$`), EVENTUAL);
+    } finally {
       await member.context.close();
     }
   });
-});
 
-test.describe('Release smoke: message authorization', () => {
-  test('a member cannot edit or delete someone else\'s message, in the UI or the API', async ({
-    browser,
-    request,
-  }, testInfo) => {
-    const world = await createWorld(request);
-    const channel = await createTestChannel(
-      request,
-      world.communityId,
-      { name: generateTestName('authz') },
-      world.ownerToken,
-    );
-    const ownerText = generateTestName('owner-msg');
-    const memberText = generateTestName('member-msg');
-    const ownerMessage = await sendTestMessage(request, channel.id, ownerText, world.ownerToken);
-    await sendTestMessage(request, channel.id, memberText, world.memberToken);
-
-    const member = await openSession(browser, MEMBER_USER);
+  test("a member cannot edit or delete someone else's message @smoke", async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const ownerMessage = await sendTestMessage(request, world.c1.lobbyId, 'the owner wrote this', world.owner.token);
+    await sendTestMessage(request, world.c1.lobbyId, 'the member wrote this', world.member.token);
+    const member = await openSession(browser, world.member);
     try {
       const page = member.page;
-      await page.goto(channelUrl(world.communityId, channel.id));
+      await page.goto(`/#${chatPath('real', world.c1.id, world.c1.lobbyId)}`);
+      const actionsOf = async (text: string) => {
+        await row(page, text).focus();
+        await page.keyboard.press('Enter');
+        const actions = page.getByRole('menu').or(page.getByRole('dialog'));
+        await expect(actions).toBeVisible(EVENTUAL);
+        return actions;
+      };
 
-      // Control: on their own message the member does get Edit and Delete
-      const own = messageList(page).getByRole('listitem').filter({ hasText: memberText });
-      await own.hover();
-      await expect(own.getByRole('button', { name: 'Edit message' })).toBeVisible();
-      await expect(own.getByRole('button', { name: 'Delete message' })).toBeVisible();
+      // Control: their own message offers both.
+      const own = await actionsOf('the member wrote this');
+      await expect(own.getByText('Edit message')).toBeVisible();
+      await expect(own.getByText('Delete message')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(own).toHaveCount(0);
 
-      // Someone else's message: toolbar shows (e.g. emoji / reply), but no Edit/Delete
-      const other = messageList(page).getByRole('listitem').filter({ hasText: ownerText });
-      await other.hover();
-      await expect(other.getByRole('button', { name: 'Reply in thread' })).toBeVisible();
-      await expect(other.getByRole('button', { name: 'Edit message' })).toHaveCount(0);
-      await expect(other.getByRole('button', { name: 'Delete message' })).toHaveCount(0);
-      await shot(page, testInfo, '7-member-hover-others-message');
+      const others = await actionsOf('the owner wrote this');
+      await expect(others.getByText('Reply', { exact: true })).toBeVisible();
+      await expect(others.getByText('Edit message')).toHaveCount(0);
+      await expect(others.getByText('Delete message')).toHaveCount(0);
+      await shot(page, testInfo, 'lounge-others-message');
+      await page.keyboard.press('Escape');
+      await expect(others).toHaveCount(0);
 
-      // Same through the context menu
-      await other.click({ button: 'right' });
-      await expect(page.getByRole('menu')).toBeVisible();
-      await expect(page.getByRole('menuitem', { name: /^Edit/ })).toHaveCount(0);
-      await expect(page.getByRole('menuitem', { name: /^Delete/ })).toHaveCount(0);
-      await shot(page, testInfo, '7-member-context-menu');
+      // The same through a right-click.
+      await row(page, 'the owner wrote this').click({ button: 'right' });
+      const menu = page.getByRole('menu');
+      await expect(menu.getByText('Reply', { exact: true })).toBeVisible(EVENTUAL);
+      await expect(menu.getByText('Edit message')).toHaveCount(0);
+      await expect(menu.getByText('Delete message')).toHaveCount(0);
       await page.keyboard.press('Escape');
 
-      // API: the member's token is refused on both routes
-      const headers = { Authorization: `Bearer ${member.token}` };
-      const patch = await page.request.patch(`${API_BASE}/messages/${ownerMessage.id}`, {
+      // The API refuses the member's token on both routes, and the message is intact.
+      const headers = { Authorization: `Bearer ${world.member.token}` };
+      const patch = await request.patch(`${API_BASE}/messages/${ownerMessage.id}`, {
         headers,
         data: { spans: [{ type: 'PLAINTEXT', text: 'hijacked' }] },
       });
       expect(patch.status()).toBe(403);
-      const del = await page.request.delete(`${API_BASE}/messages/${ownerMessage.id}`, { headers });
+      const del = await request.delete(`${API_BASE}/messages/${ownerMessage.id}`, { headers });
       expect(del.status()).toBe(403);
-
-      // The message is intact
       await page.reload();
-      await expect(messageList(page).getByText(ownerText)).toBeVisible();
-      await expect(messageList(page).getByText('hijacked')).toHaveCount(0);
-      await shot(page, testInfo, '7-message-intact');
+      await expect(row(page, 'the owner wrote this')).toBeVisible(EVENTUAL);
+      await expect(messages(page).getByText('hijacked')).toHaveCount(0);
     } finally {
       await member.context.close();
     }

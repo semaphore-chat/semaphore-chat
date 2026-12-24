@@ -37,6 +37,7 @@ import { useElectronAPI } from '../contexts/ElectronContext';
 import { listenForNotificationOpen } from '../utils/notificationOpen';
 import { FRIEND_REQUEST_TAG_PREFIX } from '../utils/friendRequestAlerts';
 import { friendsTabPath } from '../data/friends';
+import { DM_CALL_ALERT_TAG_PREFIX } from '../features/voice/dmCallRinging';
 import { logger } from '../utils/logger';
 import { playSound as playSoundEffect, stopSound, Sounds, type SoundName } from './useSound';
 
@@ -105,6 +106,11 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
       // Electron reports a click by tag, so a friend request alert (useFriendRequestAlerts) arrives here too
       if (notificationId.startsWith(FRIEND_REQUEST_TAG_PREFIX)) {
         navigate(friendsTabPath('pending'));
+        return;
+      }
+      // And so does an incoming call's (IncomingCallListener)
+      if (notificationId.startsWith(DM_CALL_ALERT_TAG_PREFIX)) {
+        navigateToNotification({ directMessageGroupId: notificationId.slice(DM_CALL_ALERT_TAG_PREFIX.length) });
         return;
       }
       const notification = notificationsRef.current.get(notificationId);

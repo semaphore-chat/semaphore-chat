@@ -16,7 +16,7 @@
  * stories are in Couch Co-op; the Lumen* ones show Alex's work community.
  */
 import { ClickOnMount } from '../fixtures/interactions';
-import { findButtonByIconTestId, findButtonByText } from '../fixtures/domQueries';
+import { findButtonByText } from '../fixtures/domQueries';
 import { channelVoiceState } from '../fixtures/edge/voice';
 import { defineShowcase } from '../fixtures/showcaseStory';
 import {
@@ -58,9 +58,11 @@ export const Thread = defineShowcase(showcasePaths.general, {
 /** Community overview (phone: the channel list with unread badges and who's in voice). */
 export const Community = defineShowcase(showcasePaths.community);
 
-/** Member list open (desktop shows it anyway; phone/tablet open it from the app bar). */
+const findMembersButton = () => document.querySelector<HTMLElement>('button[aria-label$="embers"]');
+
+/** Member list open (desktop shows it anyway; phone/tablet open it from the header). */
 export const Members = defineShowcase(showcasePaths.general, {
-  overlay: <ClickOnMount find={() => findButtonByIconTestId('PeopleIcon')} timeoutMs={8000} />,
+  overlay: <ClickOnMount find={findMembersButton} timeoutMs={8000} />,
 });
 
 /**
@@ -83,11 +85,8 @@ export const Dms = defineShowcase(showcasePaths.dmPri, { scenario: priRead });
 /** pri's DM in light mode. */
 export const DmsLight = defineShowcase(showcasePaths.dmPri, { scenario: priRead, theme: lightTheme });
 
-/** The DM list on its own (phone). */
+/** The inbox: DMs, mentions and thread replies in one list (the whole screen on a phone). */
 export const DmList = defineShowcase(showcasePaths.dms);
-
-/** Notifications inbox. */
-export const Notifications = defineShowcase(showcasePaths.notifications);
 
 /** Lumen Studio's community settings. */
 export const CommunitySettings = defineShowcase(showcasePaths.lumenSettings);
@@ -98,10 +97,5 @@ export const DmsAccent = defineShowcase(showcasePaths.dmLaunch, {
   theme: { mode: 'dark', accentColor: 'teal', intensity: 'vibrant' },
 });
 
-const findTab = (label: RegExp) => () =>
-  (Array.from(document.querySelectorAll('[role="tab"]')).find((t) => label.test(t.textContent ?? '')) as HTMLElement | undefined) ?? null;
-
-/** Lumen Studio's community settings — the Roles tab. */
-export const CommunityRoles = defineShowcase(showcasePaths.lumenSettings, {
-  overlay: <ClickOnMount find={findTab(/^roles$/i)} timeoutMs={8000} />,
-});
+/** Lumen Studio's community settings: Roles. */
+export const CommunityRoles = defineShowcase(showcasePaths.lumenRoles);

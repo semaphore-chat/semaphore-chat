@@ -63,6 +63,7 @@ fn dock_current(route: &Route) -> DockCurrent {
         Route::DirectMessages | Route::DirectMessage { .. } | Route::Notifications => {
             DockCurrent::Inbox
         }
+        Route::Home => DockCurrent::Home,
         route => route
             .community_id()
             .map(|id| DockCurrent::Community(id.to_owned()))
@@ -121,6 +122,7 @@ impl Shell {
                 new_messages: row.unread_count > 0 && row.mention_count == 0,
             })
             .collect();
+        let home = cx.entity().downgrade();
         let (inbox, all, open) = (
             cx.entity().downgrade(),
             cx.entity().downgrade(),
@@ -131,6 +133,10 @@ impl Shell {
                 counts.dm_unread,
                 self.source.inbox_mentions(&communities),
             ))
+            .on_home(move |_, cx| {
+                home.update(cx, |shell, cx| shell.navigate(Route::Home, cx))
+                    .ok();
+            })
             .on_inbox(move |_, cx| {
                 inbox
                     .update(cx, |shell, cx| {
@@ -1248,6 +1254,7 @@ impl Render for Shell {
                 .map(|row| row.name)
                 .unwrap_or_else(|| "Community".into()),
             (None, None) if matches!(route, Route::Admin { .. }) => "Admin".into(),
+            (None, None) if route == Route::Home => "Home".into(),
             (None, None) => "Conversation".into(),
         };
 
@@ -1417,6 +1424,7 @@ mod tests {
             }),
             DockCurrent::Inbox
         );
-        assert_eq!(dock_current(&Route::Home), DockCurrent::None);
+        assert_eq!(dock_current(&Route::Home), DockCurrent::Home);
+        assert_eq!(dock_current(&Route::Friends), DockCurrent::None);
     }
 }

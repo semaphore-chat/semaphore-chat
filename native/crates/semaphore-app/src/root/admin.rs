@@ -20,7 +20,9 @@
 use super::AppRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::model::{AdminPage, AdminUserQuery, InstanceAdminCaps, SessionState, ViewKey};
+use semaphore_core::model::{
+    AdminPage, AdminUserQuery, InstanceAdminCaps, LoadState, SessionState, ViewKey,
+};
 use semaphore_core::platform::CoreError;
 use semaphore_ui::admin::communities::{CommunitiesEvent, CommunitiesPage};
 use semaphore_ui::admin::dashboard::{DashboardEvent, DashboardPage};
@@ -87,9 +89,12 @@ pub enum Feed {
     Communities(String),
     /// `CommunitiesPage::set_detail(Some(core.admin_community(id)))` for the open community.
     CommunityDetail(String),
+    /// `CommunitiesPage::set_member_of(core.communities())`: which ones can be opened.
+    MyCommunities,
     /// `InstanceInvitesPage::set_view(core.admin_invites())`.
     Invites,
-    /// `InstanceInvitesPage::set_communities(core.communities())`: what an invite may add.
+    /// `InstanceInvitesPage::set_communities(core.communities())` and `set_refused`: what an
+    /// invite may add, while the create dialog is open.
     InviteCommunities,
     /// `InstanceRolesPage::set_view(core.instance_roles())`.
     Roles,
@@ -104,6 +109,10 @@ pub enum Feed {
 pub fn feeds(view: &ViewKey, open: &OpenState) -> Vec<Feed> {
     let page = open.page;
     let feed = match view {
+        // Who may invite where also turns on instance authority.
+        ViewKey::InstancePermissions if page == AdminPage::Invites => {
+            return vec![Feed::Caps, Feed::InviteCommunities];
+        }
         ViewKey::InstancePermissions => Feed::Caps,
         ViewKey::AdminDashboard if page == AdminPage::Dashboard => Feed::Dashboard,
         ViewKey::InstanceSettings if page == AdminPage::Settings => Feed::Settings,
@@ -133,6 +142,11 @@ pub fn feeds(view: &ViewKey, open: &OpenState) -> Vec<Feed> {
         }
         ViewKey::AdminInvites if page == AdminPage::Invites => Feed::Invites,
         ViewKey::Communities if page == AdminPage::Invites => Feed::InviteCommunities,
+        ViewKey::Communities if page == AdminPage::Communities => Feed::MyCommunities,
+        // What an invite may add people to follows the roles in each community.
+        ViewKey::CommunityPermissions { .. } if page == AdminPage::Invites => {
+            Feed::InviteCommunities
+        }
         ViewKey::InstanceRoles if page == AdminPage::Roles => Feed::Roles,
         ViewKey::InstanceRoleUsers { role_id }
             if page == AdminPage::Roles && open.role.as_deref() == Some(role_id.as_str()) =>
@@ -161,9 +175,8 @@ pub fn opening(open: &OpenState) -> Vec<Feed> {
         AdminPage::Roles => Feed::Roles,
         AdminPage::Storage => Feed::Storage,
     });
-    if open.page == AdminPage::Invites {
-        // The create dialog's "Communities to Auto-Join".
-        feeds.push(Feed::InviteCommunities);
+    if open.page == AdminPage::Communities {
+        feeds.push(Feed::MyCommunities);
     }
     feeds
 }
@@ -554,6 +567,14 @@ impl AppRoot {
                     let view = core.admin_community(community_id);
                     screen.update(cx, |screen, cx| screen.set_detail(Some(view), cx));
                 }
+                Feed::MyCommunities => {
+                    let Page::Communities(screen) = &page else {
+                        continue;
+                    };
+                    let mine = (core.load_state(ViewKey::Communities) == LoadState::Ready)
+                        .then(|| core.communities().into_iter().map(|row| row.id).collect());
+                    screen.update(cx, |screen, cx| screen.set_member_of(mine, cx));
+                }
                 Feed::Invites => {
                     let Page::Invites(screen) = &page else {
                         continue;
@@ -565,9 +586,21 @@ impl AppRoot {
                     let Page::Invites(screen) = &page else {
                         continue;
                     };
+                    // Asked only for the create dialog's "Communities to Auto-Join".
+                    if !screen.read(cx).creating() {
+                        continue;
+                    }
                     let communities = core.communities();
-                    let state = core.load_state(ViewKey::Communities);
+                    let targets =
+                        core.invite_targets(communities.iter().map(|row| row.id.clone()).collect());
+                    // A read still out holds the dialog.
+                    let state = match targets.state {
+                        LoadState::Loading => LoadState::Loading,
+                        _ => core.load_state(ViewKey::Communities),
+                    };
+                    let refused = targets.refused;
                     screen.update(cx, |screen, cx| {
+                        screen.set_refused(refused, cx);
                         screen.set_communities(communities, state, cx)
                     });
                 }
@@ -827,6 +860,9 @@ impl AppRoot {
                 let view = core.admin_community(community_id);
                 screen.update(cx, |screen, cx| screen.set_detail(Some(view), cx));
             }
+            CommunitiesEvent::Visit { community_id } => {
+                self.shell_navigate(Route::Community { community_id }, cx);
+            }
             CommunitiesEvent::ForceDelete { community_id } => {
                 // On success the community is gone: the detail closes, so nothing asks the server
                 // for it again. Its op records the end the page's confirm waits on.
@@ -876,6 +912,9 @@ impl AppRoot {
             return;
         };
         match event.clone() {
+            InstanceInvitesEvent::OpenCreate => {
+                self.feed_admin_now(vec![Feed::InviteCommunities], cx)
+            }
             InstanceInvitesEvent::Create(draft) => {
                 // The new link goes to the clipboard when the create succeeds, if this page is
                 // still the one shown. The log never holds it.
@@ -1011,7 +1050,7 @@ impl AppRoot {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui_kit's glob brings its own `test` attribute.
-    use super::{AskedFilters, Feed, OpenState, ViewKey, feeds, link_to_copy};
+    use super::{AskedFilters, Feed, OpenState, ViewKey, feeds, link_to_copy, opening};
     use semaphore_core::model::{AdminPage, AdminUserQuery};
     use semaphore_core::platform::CoreError;
 
@@ -1065,6 +1104,20 @@ mod tests {
                 ViewKey::AdminInvites,
             ),
             (
+                AdminPage::Communities,
+                ViewKey::Communities,
+                vec![Feed::MyCommunities],
+                ViewKey::AdminInvites,
+            ),
+            (
+                AdminPage::Invites,
+                ViewKey::CommunityPermissions {
+                    community_id: "c1".into(),
+                },
+                vec![Feed::InviteCommunities],
+                ViewKey::AdminDashboard,
+            ),
+            (
                 AdminPage::Invites,
                 ViewKey::AdminInvites,
                 vec![Feed::Invites],
@@ -1102,7 +1155,6 @@ mod tests {
             AdminPage::Dashboard,
             AdminPage::Users,
             AdminPage::Communities,
-            AdminPage::Invites,
             AdminPage::Roles,
             AdminPage::Storage,
             AdminPage::Settings,
@@ -1113,6 +1165,18 @@ mod tests {
                 "{page:?}"
             );
         }
+    }
+
+    /// A change of instance authority changes who may invite where, not only the caps; and
+    /// opening the page reads nothing about communities (the create dialog asks).
+    #[test]
+    fn invite_communities_follow_instance_permissions_and_wait_for_the_dialog() {
+        let open = for_page(AdminPage::Invites);
+        assert_eq!(
+            feeds(&ViewKey::InstancePermissions, &open),
+            vec![Feed::Caps, Feed::InviteCommunities]
+        );
+        assert_eq!(opening(&open), vec![Feed::Caps, Feed::Invites]);
     }
 
     #[test]

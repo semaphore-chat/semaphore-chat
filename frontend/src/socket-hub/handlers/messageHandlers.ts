@@ -17,7 +17,7 @@ import type {
   DmPeerReadDto,
   PaginatedMessagesResponseDto,
 } from '../../api-client';
-import { messageQueryKeyForContext, channelMessagesQueryKey } from '../../utils/messageQueryKeys';
+import { messageQueryKeyForContext } from '../../utils/messageQueryKeys';
 import { isNewMessageSeen } from '../../utils/activeContextTracking';
 import {
   readReceiptsControllerGetUnreadCountsQueryKey,
@@ -25,25 +25,14 @@ import {
   userControllerGetProfileQueryKey,
   moderationControllerGetPinnedMessagesQueryKey,
   directMessagesControllerFindUserDmGroupsQueryKey,
-  threadsControllerGetRepliesQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
-import type { ThreadRepliesResponseDto } from '../../api-client';
 import {
   prependOrReconcileOptimistic,
-  updateMessageInInfinite,
-  deleteMessageFromInfinite,
-  findMessageInInfinite,
   isDetachedFromLiveEdge,
 } from '../../utils/messageCacheUpdaters';
 import type { SocketEventHandler } from './types';
-import { writeFromEvent } from '../messageSync';
-import { threadFromKey } from '../../utils/messagePages';
+import { applyToMessage, replacedBy, writeFromEvent } from '../messageSync';
 import type { ServerEvents } from '@semaphore-chat/shared';
-
-// TODO: WS handlers only update the normal message query cache. Anchored mode
-// (jump-to-message) uses separate query keys and won't reflect real-time edits,
-// deletes, or new messages. This is acceptable since anchored mode is transient
-// (seconds), and the user gets fresh data on return to normal mode.
 
 // Registered for both NEW_MESSAGE and NEW_DM (they share the same payload shape).
 export const handleNewMessage: SocketEventHandler<
@@ -138,151 +127,55 @@ export const handleUpdateMessage: SocketEventHandler<typeof ServerEvents.UPDATE_
   { message }: UpdateMessagePayload,
   queryClient: QueryClient,
 ) => {
-  const queryKey = messageQueryKeyForContext(message);
-  if (!queryKey) return;
-  await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) =>
-    updateMessageInInfinite(old, message),
-  );
+  await applyToMessage(queryClient, message, replacedBy(message));
 };
 
 export const handleDeleteMessage: SocketEventHandler<typeof ServerEvents.DELETE_MESSAGE> = async (
   { messageId, channelId, directMessageGroupId }: DeleteMessagePayload,
   queryClient: QueryClient,
 ) => {
-  const queryKey = messageQueryKeyForContext({ channelId, directMessageGroupId });
-  if (!queryKey) return;
-  await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) =>
-    deleteMessageFromInfinite(old, messageId),
-  );
-
+  if (!channelId && !directMessageGroupId) return;
   // Remove thread replies cache if this was a thread parent.
   // Partial key (no query params) so all paginated variants are removed.
   queryClient.removeQueries({
     queryKey: [{ _id: 'threadsControllerGetReplies', path: { parentMessageId: messageId } }],
   });
-
-  await removeThreadReply(queryClient, messageId);
+  await applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId }, null);
 };
-
-/**
- * Takes a deleted message out of every cached thread: the payload does not say whether it was a reply, or to what.
- * A thread being read is written to even without it, so that the answer cannot bring it back.
- */
-async function removeThreadReply(queryClient: QueryClient, messageId: string): Promise<void> {
-  const queries = queryClient.getQueryCache().findAll({ queryKey: [{ _id: 'threadsControllerGetReplies' }] });
-  for (const { queryKey, state } of queries) {
-    // Not a later page's entry. A failed first load has nothing to take it out of.
-    if (!threadFromKey(queryKey) || (state.data === undefined && state.fetchStatus === 'idle')) continue;
-    await writeFromEvent<ThreadRepliesResponseDto>(queryClient, queryKey, (old) => {
-      if (!old?.replies.some((reply) => reply.id === messageId)) return old;
-      return { ...old, replies: old.replies.filter((reply) => reply.id !== messageId) };
-    });
-  }
-}
 
 export const handleReactionAdded: SocketEventHandler<typeof ServerEvents.REACTION_ADDED> = async (
   { messageId, reaction, channelId, directMessageGroupId, parentMessageId }: ReactionAddedPayload,
   queryClient: QueryClient,
 ) => {
-  // Update channel/DM message cache
-  const queryKey = messageQueryKeyForContext({ channelId, directMessageGroupId });
-  if (queryKey) {
-    await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => {
-      const msg = findMessageInInfinite(old, messageId);
-      if (!msg) return old;
-
-      const updatedReactions = [...msg.reactions];
-      const existingIndex = updatedReactions.findIndex((r) => r.emoji === reaction.emoji);
-      if (existingIndex >= 0) {
-        updatedReactions[existingIndex] = reaction;
-      } else {
-        updatedReactions.push(reaction);
-      }
-
-      return updateMessageInInfinite(old, {
-        ...msg,
-        reactions: updatedReactions,
-      });
-    });
-  }
-
-  // Update thread replies cache if this is a thread reply
-  if (parentMessageId) {
-    const threadQueryKey = threadsControllerGetRepliesQueryKey({
-      path: { parentMessageId },
-      query: { limit: 50, continuationToken: '' },
-    });
-    await writeFromEvent(queryClient, threadQueryKey, (old: ThreadRepliesResponseDto | undefined) => {
-      if (!old) return old;
-      return {
-        ...old,
-        replies: old.replies.map((r) => {
-          if (r.id !== messageId) return r;
-          const updatedReactions = [...(r.reactions || [])];
-          const existingIndex = updatedReactions.findIndex((rx) => rx.emoji === reaction.emoji);
-          if (existingIndex >= 0) {
-            updatedReactions[existingIndex] = reaction;
-          } else {
-            updatedReactions.push(reaction);
-          }
-          return { ...r, reactions: updatedReactions };
-        }),
-      };
-    });
-  }
+  await applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId, parentMessageId }, (message) => {
+    const reactions = [...(message.reactions || [])];
+    const index = reactions.findIndex((r) => r.emoji === reaction.emoji);
+    if (index >= 0) reactions[index] = reaction;
+    else reactions.push(reaction);
+    return { ...message, reactions };
+  });
 };
 
 export const handleReactionRemoved: SocketEventHandler<typeof ServerEvents.REACTION_REMOVED> = async (
   { messageId, reactions, channelId, directMessageGroupId, parentMessageId }: ReactionRemovedPayload,
   queryClient: QueryClient,
 ) => {
-  // Update channel/DM message cache
-  const queryKey = messageQueryKeyForContext({ channelId, directMessageGroupId });
-  if (queryKey) {
-    await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => {
-      const msg = findMessageInInfinite(old, messageId);
-      if (!msg) return old;
-      return updateMessageInInfinite(old, {
-        ...msg,
-        reactions,
-      });
-    });
-  }
-
-  // Update thread replies cache if this is a thread reply
-  if (parentMessageId) {
-    const threadQueryKey = threadsControllerGetRepliesQueryKey({
-      path: { parentMessageId },
-      query: { limit: 50, continuationToken: '' },
-    });
-    await writeFromEvent(queryClient, threadQueryKey, (old: ThreadRepliesResponseDto | undefined) => {
-      if (!old) return old;
-      return {
-        ...old,
-        replies: old.replies.map((r) => {
-          if (r.id !== messageId) return r;
-          return { ...r, reactions };
-        }),
-      };
-    });
-  }
+  await applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId, parentMessageId }, (message) => ({
+    ...message,
+    reactions,
+  }));
 };
 
 export const handleMessagePinned: SocketEventHandler<typeof ServerEvents.MESSAGE_PINNED> = async (
   { messageId, channelId, pinnedBy, pinnedAt }: MessagePinnedPayload,
   queryClient: QueryClient,
 ) => {
-  const queryKey = channelMessagesQueryKey(channelId);
-  await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => {
-    const msg = findMessageInInfinite(old, messageId);
-    if (!msg) return old;
-    return updateMessageInInfinite(old, {
-      ...msg,
-      pinned: true,
-      pinnedBy,
-      pinnedAt,
-    });
-  });
+  await applyToMessage(queryClient, { id: messageId, channelId }, (message) => ({
+    ...message,
+    pinned: true,
+    pinnedBy,
+    pinnedAt,
+  }));
   queryClient.invalidateQueries({
     queryKey: moderationControllerGetPinnedMessagesQueryKey({ path: { channelId } }),
   });
@@ -292,17 +185,12 @@ export const handleMessageUnpinned: SocketEventHandler<typeof ServerEvents.MESSA
   { messageId, channelId }: MessageUnpinnedPayload,
   queryClient: QueryClient,
 ) => {
-  const queryKey = channelMessagesQueryKey(channelId);
-  await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => {
-    const msg = findMessageInInfinite(old, messageId);
-    if (!msg) return old;
-    return updateMessageInInfinite(old, {
-      ...msg,
-      pinned: false,
-      pinnedBy: null,
-      pinnedAt: null,
-    });
-  });
+  await applyToMessage(queryClient, { id: messageId, channelId }, (message) => ({
+    ...message,
+    pinned: false,
+    pinnedBy: null,
+    pinnedAt: null,
+  }));
   queryClient.invalidateQueries({
     queryKey: moderationControllerGetPinnedMessagesQueryKey({ path: { channelId } }),
   });
@@ -312,18 +200,11 @@ export const handleThreadReplyCountUpdated: SocketEventHandler<typeof ServerEven
   { parentMessageId, replyCount, lastReplyAt, channelId, directMessageGroupId }: ThreadReplyCountUpdatedPayload,
   queryClient: QueryClient,
 ) => {
-  const queryKey = messageQueryKeyForContext({ channelId, directMessageGroupId });
-  if (!queryKey) return;
-
-  await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => {
-    const msg = findMessageInInfinite(old, parentMessageId);
-    if (!msg) return old;
-    return updateMessageInInfinite(old, {
-      ...msg,
-      replyCount,
-      lastReplyAt,
-    });
-  });
+  await applyToMessage(queryClient, { id: parentMessageId, channelId, directMessageGroupId }, (message) => ({
+    ...message,
+    replyCount,
+    lastReplyAt,
+  }));
 };
 
 export const handleReadReceiptUpdated: SocketEventHandler<typeof ServerEvents.READ_RECEIPT_UPDATED> = (
