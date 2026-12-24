@@ -371,8 +371,8 @@ describe('MessageListCore roving row focus', () => {
           orderedMessages={[msg('m1', 'one'), msg('m2', 'two'), msg('m3', 'three')]}
         />,
       );
-      // Bounded to WCAG A/AA tags — see EmojiPickerPopover.test.tsx for why
-      // (axe's full default rule set is too slow per-node under coverage).
+      // Bounded to WCAG A/AA tags: axe's full default rule set is too slow per node
+      // under coverage.
       const results = await runAxe(document.body, {
         runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] },
       });

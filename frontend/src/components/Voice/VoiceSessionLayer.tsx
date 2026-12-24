@@ -97,8 +97,7 @@ const VoiceSessionEffectsGate: React.FC = () => {
 
 /**
  * Everything a call needs that is not on screen, mounted once above the
- * layouts (Layout.tsx), so that switching between the phone, tablet and
- * desktop layouts (or, later, between shells) never touches the call:
+ * screens (shell/AppShell), so that changing screen or width never touches the call:
  *
  * - track subscriptions (the Room has autoSubscribe off, so this is what
  *   makes remote mics play),

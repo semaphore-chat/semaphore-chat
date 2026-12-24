@@ -2,11 +2,8 @@
  * messageActionModel
  *
  * Data-driven model of the actions available on a message: ids, labels,
- * order and the rules for which are offered, with no icons (each shell picks
- * its own). The classic desktop right-click menu (MessageContextMenu) and
- * mobile bottom sheet (MessageActionsSheet) read it through
- * components/Message/messageActions, which adds the MUI icons, so both stay
- * in lock-step.
+ * order and the rules for which are offered, with no icons (the screen picks
+ * them).
  */
 
 import { stripUnpairedBidi } from '../../utils/bidi';

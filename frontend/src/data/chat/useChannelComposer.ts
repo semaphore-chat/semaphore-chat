@@ -1,8 +1,7 @@
 /**
  * A text channel's composer for the new shell's chat screen: one hook over the shared composer layer, so the screen
- * stays a view and a native shell can mirror the same model. Every behaviour is the old composer's
- * (`components/Message/MessageInput.tsx`), from the same hooks: the draft (`useComposerDraft`, one key for both
- * shells, so a half-typed message survives a shell swap), whether the reader may write (`useComposerAvailability`),
+ * stays a view and a native shell can mirror the same model. It is built from the shared hooks: the draft
+ * (`useComposerDraft`), whether the reader may write (`useComposerAvailability`),
  * typing (`useTypingEmitter`), mentions (`useMentionAutocomplete`, the caret from `useMentionHandling`), queued files
  * (`useFileAttachments`), the keys (`useComposerKeys`: the input-method guard first, then the mention list, Escape
  * cancels a reply, Enter sends on a keyboard) and building the message's spans (`parseMessageWithMentions`).

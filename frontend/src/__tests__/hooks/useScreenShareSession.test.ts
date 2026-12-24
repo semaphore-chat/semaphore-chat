@@ -1,7 +1,5 @@
 /**
  * What a screen share does to the call, whatever is on screen (design F6).
- * The first three tests moved here unchanged from useScreenShare.test.ts when
- * the effects moved out of useScreenShare into VoiceSessionEffects.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';

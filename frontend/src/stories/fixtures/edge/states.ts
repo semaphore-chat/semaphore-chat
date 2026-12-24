@@ -13,14 +13,14 @@
  *    (`OfflineBanner`, `UpdateToast`, `PWAInstallPrompt` from `App.tsx`;
  *    `ConnectionStatusBanner` from `AuthGate.tsx`), a socket-connected
  *    toggle, an optional "connected to voice" state (same fake-Room setup as
- *    `screens/VoiceConnected.stories.tsx`), and an optional per-story theme.
+ *    `fixtures/fakeRoom.ts`), and an optional per-story theme.
  *  - Per-story theme: Ladle's global `Provider` (`.ladle/components.tsx`)
  *    forces the app theme's *mode* to Ladle's own light/dark toggle, so a
  *    story can't choose its own mode through it. `edgeScreen({ theme })`
  *    instead nests a second, real app `ThemeProvider` (+ `CssBaseline`)
  *    around the story and serves the chosen settings from
  *    `GET /api/appearance-settings` — the app's own `useThemeSync()` (in
- *    `Layout.tsx`) then applies them exactly as it does on a real login
+ *    `shell/AppShell.tsx`) then applies them exactly as it does on a real login
  *    ("server wins"). Nothing about the theme is hard-coded in the story.
  *  - Effects that drive browser-level state: being offline
  *    (`navigator.onLine`, which `OfflineBanner` reads on mount),

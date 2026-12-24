@@ -62,16 +62,6 @@ export const isStandaloneDisplayMode = (): boolean => {
 };
 
 /**
- * Width of the left/right dead zone for in-app navigation swipes. In a browser
- * tab the browser owns the edge back-gesture, so swipes starting there are left
- * alone. An installed (standalone) PWA has no browser chrome and no competing
- * edge gesture, so the dead zone is dropped and a swipe from the very edge
- * works as "back".
- */
-export const getBackGestureEdgeZone = (): number =>
-  isStandaloneDisplayMode() ? 0 : MOBILE_CONSTANTS.EDGE_BACK_GESTURE_ZONE;
-
-/**
  * Touch target sizes (accessibility)
  */
 export const TOUCH_TARGETS = {

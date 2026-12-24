@@ -1,6 +1,6 @@
 /**
  * The community home's centre (design §3 PR 10e, finding 3). At compact and wide the community's list is beside the
- * centre, so an empty centre would be a dead island: as the old shell (`pages/CommunityPage.tsx`), the home replaces
+ * centre, so an empty centre would be a dead island: the home replaces
  * itself with the remembered text channel, else the first one by position (`utils/lastChannel`). A phone's home is the
  * list itself, and the centre pane stays mounted there while hidden, so at phone width this never navigates.
  *

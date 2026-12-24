@@ -7,7 +7,7 @@ import { getIceSummary, type IceSummary } from './iceSummary';
 /**
  * IMPORTANT: this module is imported (statically, as VALUES — `captureDiagnostics`
  * et al.) by features/voice/VoiceTestHooks.tsx, which is rendered unconditionally
- * from the always-mounted Layout.tsx. `Track` is therefore a type-only import
+ * from the always-mounted AppShell.tsx. `Track` is therefore a type-only import
  * here — see livekitEvents.ts for why.
  */
 

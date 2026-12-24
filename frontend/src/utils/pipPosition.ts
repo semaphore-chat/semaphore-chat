@@ -4,7 +4,7 @@
  * resizes: a placement is stored as a corner anchor plus an inward offset
  * (or, when docked, just the anchor — offset is ignored and the card sits a
  * fixed DOCK_MARGIN from the corner). All functions here are side-effect
- * free; FloatCard.tsx owns state, persistence, and pointer-event wiring.
+ * free; the caller owns state, persistence, and pointer-event wiring.
  */
 
 export type PipAnchor = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';

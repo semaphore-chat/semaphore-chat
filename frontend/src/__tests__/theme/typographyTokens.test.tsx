@@ -139,21 +139,6 @@ describe('theme type scale and shape', () => {
     expect(uses).toBeGreaterThan(50);
   });
 
-  it('leaves no hard-coded font sizes in the former worst offenders', () => {
-    const sources = import.meta.glob(
-      [
-        '../../components/Voice/components/CompactUserItem.tsx',
-        '../../components/Common/EmptyState.tsx',
-        '../../components/Voice/VideoTile.tsx',
-      ],
-      { query: '?raw', import: 'default', eager: true },
-    ) as Record<string, string>;
-    expect(Object.keys(sources)).toHaveLength(3);
-    for (const [file, src] of Object.entries(sources)) {
-      expect(src.match(/fontSize\s*:\s*['"]?\d[\d.]*(px|rem)?['"]?/g), file).toBeNull();
-    }
-  });
-
   it('has no raw font-size literals in components or pages (use a variant or a scale/icon token)', () => {
     // Raw literals: `fontSize: 12`, `fontSize: '0.75rem'`, `fontSize: touch ? '24px' : '16px'`.
     // `em` values are fine: they size relative to the parent on purpose
