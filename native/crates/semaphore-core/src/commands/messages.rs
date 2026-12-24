@@ -382,28 +382,28 @@ impl Core {
         let (session, waiting_as) = self.write(|state, now| {
             let session = state.session_epoch;
             let waiting_as = (|| {
-            if matches!(conversation, Conversation::Thread { .. }) {
-                return None;
-            }
-            state.reading.opens += 1;
-            let wait = state.main_conversation.as_ref() != Some(&conversation)
-                && state.cache.unread_counts(&counts).is_none()
-                && !state.reading.counts_wait_spent
-                && !state.failed_queries.waiting(&counts, now)
-                && !matches!(
-                    state.connection,
-                    ConnectionState::Offline | ConnectionState::Suspended
-                );
-            if !wait {
-                return None;
-            }
-            state.ensure_query(counts.clone());
-            // No read on its way (no backend, or nobody signed in): nothing to wait for.
-            if !state.fetching.contains_key(&counts) {
-                return None;
-            }
-            state.reading.waiting = Some(conversation.clone());
-            Some(state.reading.opens)
+                if matches!(conversation, Conversation::Thread { .. }) {
+                    return None;
+                }
+                state.reading.opens += 1;
+                let wait = state.main_conversation.as_ref() != Some(&conversation)
+                    && state.cache.unread_counts(&counts).is_none()
+                    && !state.reading.counts_wait_spent
+                    && !state.failed_queries.waiting(&counts, now)
+                    && !matches!(
+                        state.connection,
+                        ConnectionState::Offline | ConnectionState::Suspended
+                    );
+                if !wait {
+                    return None;
+                }
+                state.ensure_query(counts.clone());
+                // No read on its way (no backend, or nobody signed in): nothing to wait for.
+                if !state.fetching.contains_key(&counts) {
+                    return None;
+                }
+                state.reading.waiting = Some(conversation.clone());
+                Some(state.reading.opens)
             })();
             (session, waiting_as)
         });

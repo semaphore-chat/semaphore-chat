@@ -76,9 +76,9 @@ use crate::model::{
 };
 use crate::platform::{CoreError, CoreEvent};
 use crate::store::{Load, LoadTarget, Presence, Window};
-use std::collections::hash_map::Entry;
 use reading::OPEN_AT_UNREAD_FROM;
 use semaphore_wire::types as wire;
+use std::collections::hash_map::Entry;
 
 /// How many members a mention search asks for.
 const MENTION_SEARCH_LIMIT: i64 = 10;

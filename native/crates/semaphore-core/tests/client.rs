@@ -2548,8 +2548,7 @@ async fn a_second_long_gap_marks_nothing_over_what_a_reset_passed() {
     };
     unread(&rig, "m-99", 150);
     // The read around the first unread fails for good, so the reset shows the newest.
-    *rig.backend.around_error.lock().unwrap() =
-        Some(unparsed_error(400, "no"));
+    *rig.backend.around_error.lock().unwrap() = Some(unparsed_error(400, "no"));
     gap(&rig, 250);
     let events = rig.settle().await;
     report(&rig, &events, true).expect("the reset lands");

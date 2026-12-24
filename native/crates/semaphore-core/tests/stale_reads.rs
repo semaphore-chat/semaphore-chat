@@ -41,9 +41,7 @@ async fn channel_of(count: usize) -> Rig {
     rig
 }
 
-fn start<T: Send + 'static>(
-    run: impl Future<Output = T> + Send + 'static,
-) -> JoinHandle<T> {
+fn start<T: Send + 'static>(run: impl Future<Output = T> + Send + 'static) -> JoinHandle<T> {
     tokio::spawn(run)
 }
 
@@ -104,7 +102,10 @@ async fn a_newer_page_from_an_ended_session_is_dropped() {
         .await
         .unwrap();
     run_beside(&mut rig).await;
-    assert!(!rig.ids().is_empty(), "the new session is up in the history");
+    assert!(
+        !rig.ids().is_empty(),
+        "the new session is up in the history"
+    );
     ends_unnoticed(&mut rig, release, newer).await;
 }
 
@@ -130,8 +131,11 @@ async fn an_older_pages_401_does_not_end_the_next_session() {
     let older = start(async move { core.load_older(channel()).await });
     turns().await;
     next_session(&mut rig).await;
-    *rig.backend.page_error.lock().unwrap() =
-        Some(api_error(401, ErrorCode::Unknown("UNAUTHORIZED".into()), "No"));
+    *rig.backend.page_error.lock().unwrap() = Some(api_error(
+        401,
+        ErrorCode::Unknown("UNAUTHORIZED".into()),
+        "No",
+    ));
     ends_unnoticed(&mut rig, release, older).await;
     assert!(matches!(rig.core.session(), SessionState::SignedIn { .. }));
 }
@@ -178,8 +182,7 @@ async fn a_jumps_load_from_an_ended_session_leaves_the_next_alone() {
     rig.backend.set_messages(history("m", 3));
     let release = hold(&rig.backend.around_gate);
     let core = rig.core.clone();
-    let old =
-        start(async move { core.open_conversation_at(channel(), "m-1".into()).await });
+    let old = start(async move { core.open_conversation_at(channel(), "m-1".into()).await });
     turns().await;
     a_load_from_an_ended_session(&mut rig, release, old).await;
 }
@@ -298,7 +301,10 @@ async fn an_unread_open_waiting_for_counts_opens_nothing_in_the_next_session() {
 async fn a_read_mark_that_failed_in_an_ended_session_is_not_sent_again_by_the_next() {
     let marks = |rig: &Rig| {
         let emitted = rig.realtime.emitted.lock().unwrap();
-        emitted.iter().filter(|(name, _)| name == "markAsRead").count()
+        emitted
+            .iter()
+            .filter(|(name, _)| name == "markAsRead")
+            .count()
     };
     let mut rig = Rig::new().signed_in().await;
     rig.backend.set_messages(history("m", 3));

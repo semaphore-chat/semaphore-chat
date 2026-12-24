@@ -1203,7 +1203,8 @@ async fn a_failed_files_tile_is_still_there_after_the_rows_are_read_again() {
 async fn a_send_deleted_while_it_was_sending_drops_its_files() {
     let (mut rig, _) = sent_with(&[("a.bin", 30)]).await;
     assert_eq!(rig.core.held_upload_jobs(), 1);
-    rig.realtime.ack(Ack::Now(Ok(vec![json!({ "ok": false, "error": {
+    rig.realtime
+        .ack(Ack::Now(Ok(vec![json!({ "ok": false, "error": {
         "errorCode": "MESSAGE_DELETED", "message": "deleted", "retryable": false,
     } })])));
     rig.settle().await;
