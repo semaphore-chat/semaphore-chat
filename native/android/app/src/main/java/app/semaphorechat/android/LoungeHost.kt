@@ -743,6 +743,8 @@ private fun ConversationChat(
             onRecordVideo = camera.recordVideo,
             onRemoveFile = composer::removeFile,
             onCancelPreparing = composer::cancelPreparing,
+            onEditAgain = composer::editAgain,
+            onDiscardRefused = composer::discardRefused,
             onOpenAttachment = { file ->
                 scope.launch(UiDispatcher) {
                     var why: String? = null
@@ -753,6 +755,7 @@ private fun ConversationChat(
             },
             onOpenMedia = { media, index -> viewerState.open = media.map(::mediaItem) to index },
             onRetryUpload = chat::retryUpload,
+            uploadPicture = composer::sentPicture,
             onRemoveUpload = chat::removeUpload,
             onCall = { video -> latestCall?.onCall?.invoke(video) },
             onOpenCall = { latestCall?.onOpenCall?.invoke() },

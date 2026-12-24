@@ -76,6 +76,9 @@ const val SAVE_QUIET_MS = 300L
 /** How many listed candidates a composer remembers for names typed out in full. */
 private const val SEEN_MAX = 500
 
+/** How many sent pictures a composer remembers the copies of. */
+private const val PICTURES_KEPT = 32
+
 /** At most this many suggestions are listed; the list shows [ComposerCaps.SUGGESTIONS_SHOWN] then scrolls. */
 const val SUGGESTIONS_MAX = 25
 
@@ -437,6 +440,13 @@ class ComposerStore(
     private var mode: ComposerMode = ComposerMode.Normal
     /** The edited message's words as it was opened: saving them unchanged sends nothing. */
     private var editOriginal = ""
+    /**
+     * Edits the server refused while the composer held something else, by message, the latest
+     * last: each is offered back until it is saved again or discarded. Under [lock].
+     */
+    private val refused = LinkedHashMap<String, Refused>()
+    /** The pictures of files sent from here, for their tiles while they go up: the latest [PICTURES_KEPT]. */
+    private val sentPictures = LinkedHashMap<Triple<String, String, Long>, String>()
     /** What the composer held when the edit started, put back when it ends. */
     private var stash: Stash? = null
     /** Send ignores taps until then, just after an edit was saved. */
@@ -451,6 +461,16 @@ class ComposerStore(
      * short for real typing to land in it. Under [lock].
      */
     private var fieldStale = false
+
+    private class Refused(
+        val messageId: String,
+        /** The words as they were saved. */
+        val text: String,
+        val picked: List<MentionSuggestion>,
+        /** The message's words, which the edit was made to. */
+        val original: String,
+        val allowBlank: Boolean,
+    )
 
     private class Stash(
         val draft: TextFieldValue,
@@ -816,7 +836,8 @@ class ComposerStore(
                 // removed. A refused send leaves them, for the tray they come back to.
                 val drafts = withContext(Dispatchers.IO) { sending.map(::outgoingFile) }
                 if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
-                core.sendMessageWithRow(conversation, MessageDraft(text, mentions, reply?.messageId, drafts))
+                val nonce = core.sendMessageWithRow(conversation, MessageDraft(text, mentions, reply?.messageId, drafts))
+                rememberPictures(nonce, sending)
                 // Sent: the copies are core's now; anything read into the draft is done with.
                 discard(sending.filter { it.file == null })
                 // The send starts a slow-mode wait.
@@ -878,6 +899,20 @@ class ComposerStore(
                 }
             }
         }
+    }
+
+    /** The app's copy of a picked picture, which the tiles draw. */
+    private fun pictureOf(pick: PickedFile): String? = pick.file?.takeIf { pick.mimeType.startsWith("image/") }?.absolutePath
+
+    /** The picture of the file [name] of [sizeBytes] in the send [clientNonce], while it goes up. */
+    fun sentPicture(clientNonce: String, name: String, sizeBytes: Long): String? =
+        synchronized(lock) { sentPictures[Triple(clientNonce, name, sizeBytes)] }
+
+    private fun rememberPictures(clientNonce: String, sent: List<PickedFile>): Unit = synchronized(lock) {
+        sent.forEach { pick ->
+            pictureOf(pick)?.let { sentPictures[Triple(clientNonce, pick.name, pick.sizeBytes ?: 0)] = it }
+        }
+        while (sentPictures.size > PICTURES_KEPT) sentPictures.remove(sentPictures.keys.first())
     }
 
     /** A picked file as core takes it. A copy the cache no longer has can't be sent. */
@@ -950,7 +985,12 @@ class ComposerStore(
      */
     fun startEdit(messageId: String, hasAttachments: Boolean): Boolean {
         val edit = core.editDraft(messageId) ?: return false
-        val text = edit.text
+        openEdit(messageId, hasAttachments, edit.text, editPicks(edit.text, edit.mentions), edit.text)
+        return true
+    }
+
+    /** Puts the draft aside and opens [text] as an edit of [messageId], whose words are [original]. */
+    private fun openEdit(messageId: String, allowBlank: Boolean, text: String, picks: List<MentionSuggestion>, original: String) {
         stopTyping()
         synchronized(lock) {
             // A second edit replaces the first; the draft put aside stays the one from before both.
@@ -958,14 +998,13 @@ class ComposerStore(
                 stash = Stash(draft, picked.toList(), files.toList(), fileProblem, mode as? ComposerMode.Replying)
             }
             picked.clear()
-            picked += editPicks(text, edit.mentions)
+            picked += picks
             files.clear()
             fileProblem = null
-            editOriginal = text
-            mode = ComposerMode.Editing(messageId, hasAttachments)
+            editOriginal = original
+            mode = ComposerMode.Editing(messageId, allowBlank)
         }
         setField(TextFieldValue(text, TextRange(text.length)), signal = false, suggest = false)
-        return true
     }
 
     /** Ends a reply (the words stay) or an edit (its words go, the draft put aside comes back). */
@@ -1022,6 +1061,8 @@ class ComposerStore(
         }
         setField(back, signal = false)
         if (text == wellFormed(original).trim()) return
+        // This save replaces what was offered back for the message.
+        synchronized(lock) { if (refused.remove(editing.messageId) != null) publish() }
         scope.launch {
             try {
                 val mentions = draftMentions(text, picks, ::lookup)
@@ -1032,7 +1073,13 @@ class ComposerStore(
                 // Not only CoreException: a UniFFI internal failure mustn't end the process.
                 onEditFailed(coreErrorText(error))
                 val reopen = synchronized(lock) {
-                    val idle = mode == ComposerMode.Normal && files.isEmpty() && draft.text.isEmpty()
+                    // Not while the reader can't post: the edit would be closed again at once.
+                    val idle = access == ComposerAccess.Open && mode == ComposerMode.Normal &&
+                        files.isEmpty() && preparing.isEmpty() && draft.text.isEmpty()
+                    if (!idle) {
+                        keep(Refused(editing.messageId, raw, picks, original, editing.allowBlank))
+                        publish()
+                    }
                     if (idle) {
                         stash = Stash(TextFieldValue(), emptyList(), emptyList(), fileProblem, null)
                         picked.clear()
@@ -1046,6 +1093,27 @@ class ComposerStore(
                 if (reopen) setField(TextFieldValue(raw, TextRange(raw.length)), signal = false)
             }
         }
+    }
+
+    /** Under [lock]. */
+    private fun keep(edit: Refused) {
+        refused.remove(edit.messageId)
+        refused[edit.messageId] = edit
+    }
+
+    /** "Edit again": the latest refused words go back in an edit; the draft is put aside for it. */
+    fun editAgain() {
+        val edit = synchronized(lock) {
+            if (access != ComposerAccess.Open || mode is ComposerMode.Editing) return
+            refused.values.lastOrNull()
+        } ?: return
+        openEdit(edit.messageId, edit.allowBlank, edit.text, edit.picked, edit.original)
+    }
+
+    /** The latest refused edit's words are given up. */
+    fun discardRefused(): Unit = synchronized(lock) {
+        refused.keys.lastOrNull()?.let(refused::remove)
+        publish()
     }
 
     /** On screen with the app resumed, or not: a timeout's countdown runs only while shown. */
@@ -1092,7 +1160,16 @@ class ComposerStore(
      */
     fun refresh(blocks: Boolean = false) {
         readAccess(blocks)
-        if (synchronized(lock) { access != ComposerAccess.Open && mode != ComposerMode.Normal }) cancelMode()
+        val closing = synchronized(lock) {
+            if (access == ComposerAccess.Open || mode == ComposerMode.Normal) return
+            // An edit closed under the reader (a timeout): changed words are kept for later.
+            val editing = mode as? ComposerMode.Editing
+            if (editing != null && wellFormed(draft.text).trim() != wellFormed(editOriginal).trim()) {
+                keep(Refused(editing.messageId, draft.text, picked.toList(), editOriginal, editing.allowBlank))
+            }
+            true
+        }
+        if (closing) cancelMode()
     }
 
     private fun readAccess(blocks: Boolean = false): Unit = synchronized(lock) {
@@ -1163,7 +1240,7 @@ class ComposerStore(
         stateFlow.value = ComposerModel(
             access,
             suggestions,
-            files.map { PickedFileModel(it.name, it.sizeBytes ?: 0) },
+            files.map { PickedFileModel(it.name, it.sizeBytes ?: 0, pictureOf(it)) },
             canAttach,
             fileProblem,
             mode,
@@ -1171,6 +1248,7 @@ class ComposerStore(
             overLimit = length?.over == true,
             preparing = preparingNow,
             slowmode = slowmode,
+            refusedEdit = refused.values.lastOrNull()?.let { replyLine(it.text) },
         )
     }
 

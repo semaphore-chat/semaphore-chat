@@ -1,0 +1,71 @@
+// Semaphore Chat's Android Compose kit. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android.kit.chat
+
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
+import android.util.LruCache
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.asImageBitmap
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+/** Small pictures of files on this phone that are about to be sent: the app's decoder, or the stories' fixtures. */
+fun interface FilePictures {
+    fun picture(path: String): StateFlow<ImageLoad>
+}
+
+/** The longest side of a decoded preview, in pixels: enough for the tile's square on any screen. */
+private const val PREVIEW_SIDE = 192
+
+/** Previews kept, so that a tile still has its picture once the sent copy is deleted. */
+private const val PREVIEWS_KEPT = 20
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private object DecodedPictures : FilePictures {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
+    private val cache = LruCache<String, StateFlow<ImageLoad>>(PREVIEWS_KEPT)
+
+    override fun picture(path: String): StateFlow<ImageLoad> = synchronized(cache) {
+        cache.get(path) ?: MutableStateFlow<ImageLoad>(ImageLoad.Loading).also { flow ->
+            cache.put(path, flow)
+            scope.launch { flow.value = decodePreview(File(path)) }
+        }
+    }
+}
+
+/** [file] decoded small, turned as a photo says; [ImageLoad.Failed] for anything that isn't a picture. */
+fun decodePreview(file: File): ImageLoad = try {
+    val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+            var sample = 1
+            while (maxOf(info.size.width, info.size.height) / (sample * 2) >= PREVIEW_SIDE) sample *= 2
+            decoder.setTargetSampleSize(sample)
+        }
+    } else {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PREVIEW_SIDE) sample *= 2
+        BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+    if (bitmap == null) ImageLoad.Failed else ImageLoad.Ready(bitmap.asImageBitmap())
+} catch (_: Exception) {
+    ImageLoad.Failed
+} catch (_: OutOfMemoryError) {
+    ImageLoad.Failed
+}
+
+val LocalFilePictures = staticCompositionLocalOf<FilePictures> { DecodedPictures }

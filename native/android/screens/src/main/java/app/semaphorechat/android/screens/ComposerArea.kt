@@ -204,7 +204,13 @@ internal fun ComposerArea(
                         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
                     ) {
                         composer.files.forEachIndexed { index, file ->
-                            UploadTile(file.name, fileSizeText(file.sizeBytes), Modifier.width(TRAY_TILE), onRemove = { actions.onRemoveFile(index) })
+                            UploadTile(
+                                file.name,
+                                fileSizeText(file.sizeBytes),
+                                Modifier.width(TRAY_TILE),
+                                onRemove = { actions.onRemoveFile(index) },
+                                picture = file.picture,
+                            )
                         }
                     }
                 }
@@ -215,6 +221,16 @@ internal fun ComposerArea(
                         PreparingText.detail(it),
                         PreparingText.CANCEL,
                         onCancel = actions.onCancelPreparing,
+                    )
+                }
+                composer.refusedEdit?.takeIf { mode !is ComposerMode.Editing }?.let {
+                    ComposerBanner(
+                        Icons.CircleAlert,
+                        ComposerText.NOT_SAVED,
+                        it,
+                        ComposerText.DISCARD_EDIT,
+                        onCancel = actions.onDiscardRefused,
+                        action = ComposerNoticeAction(ComposerText.EDIT_AGAIN, actions.onEditAgain),
                     )
                 }
                 when (mode) {

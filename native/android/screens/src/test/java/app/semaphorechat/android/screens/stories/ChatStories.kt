@@ -314,6 +314,19 @@ val CHAT_STORIES: List<Story> = listOf(
     Story("screen-composer-files") {
         Chat(ready(CONVERSATION), draft = TextFieldValue("Here they are", TextRange(13)), composer = ComposerModel(files = PICKED))
     },
+    // Pictures in the tray draw small; a file that isn't one keeps the paperclip.
+    Story("screen-composer-files-pictures") {
+        Chat(
+            ready(CONVERSATION),
+            composer = ComposerModel(
+                files = listOf(
+                    PickedFileModel("holiday.jpg", 4_200_000, picture = "holiday"),
+                    PickedFileModel("notes.txt", 12_000),
+                    PickedFileModel("damaged.png", 3_000, picture = "broken"),
+                ),
+            ),
+        )
+    },
     Story("screen-composer-files-refused") {
         Chat(ready(CONVERSATION), composer = ComposerModel(files = PICKED.take(1), fileProblem = "Maximum 10 files per message"))
     },
@@ -348,6 +361,14 @@ val CHAT_STORIES: List<Story> = listOf(
             ready(CONVERSATION),
             draft = TextFieldValue("And another thing", TextRange(17)),
             composer = ComposerModel(slowmode = "Slow mode: you can send again in 42 s"),
+        )
+    },
+    // An edit the server refused while something else was being written: offered back.
+    Story("screen-composer-edit-not-saved") {
+        Chat(
+            ready(CONVERSATION),
+            draft = TextFieldValue("Something new I was writing", TextRange(27)),
+            composer = ComposerModel(refusedEdit = "The meeting moved to Thursday, not Wednesday as I wrote before, so bring the notes then"),
         )
     },
     Story("screen-composer-attach-off") { Chat(ready(CONVERSATION), composer = ComposerModel(canAttach = false)) },

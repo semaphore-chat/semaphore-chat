@@ -198,6 +198,12 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
         ChatPage {
             Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
                 UploadTile("notes.txt", "12 KB", onRemove = {})
+                // Pictures draw small once decoded; one that can't be read keeps the paperclip.
+                WithImages {
+                    UploadTile("sunset.png", "1.1 MB", onRemove = {}, picture = "sunset")
+                    UploadTile("skyline.png", "2.4 MB", progress = 0.35f, onRemove = {}, picture = "skyline")
+                    UploadTile("damaged.png", "3 KB", onRemove = {}, picture = "broken")
+                }
                 UploadTile("holiday.jpg", "4.2 MB", progress = 0f, onRemove = {})
                 UploadTile("holiday-2.jpg", "4.2 MB", progress = 0.6f, onRemove = {})
                 UploadTile("big.zip", "9.9 MB", failed = "The file is too large for this server", onRetry = {}, onRemove = {})

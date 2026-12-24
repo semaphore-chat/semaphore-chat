@@ -20,6 +20,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -111,11 +112,14 @@ class ComposerModesFlowJvmTest {
         try {
             val core = host.core()
             var refuseEdits = false
+            // While set, a save waits for it: the reader types on before the server answers.
+            var holdEdits: CompletableDeferred<Unit>? = null
             val editCalls = AtomicInteger()
             val editFailures = AtomicInteger()
             val gated = object : SemaphoreCoreInterface by core {
                 override suspend fun editMessage(messageId: String, draft: MessageDraft, keepAttachmentIds: List<String>?) {
                     editCalls.incrementAndGet()
+                    holdEdits?.await()
                     if (refuseEdits) throw CoreException.Refused("MESSAGE_TOO_LONG", TOO_LONG)
                     core.editMessage(messageId, draft, keepAttachmentIds)
                 }
@@ -289,6 +293,61 @@ class ComposerModesFlowJvmTest {
             composer.cancelMode()
             assertEquals(ComposerMode.Normal, mode())
             assertEquals("", composer.draft.text)
+
+            // Refused while a draft is held: the draft stays, and the words are offered back.
+            fun offered() = composer.state.value.refusedEdit
+            val release = CompletableDeferred<Unit>()
+            holdEdits = release
+            assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
+            composer.onDraftChange(TextFieldValue("words to keep", TextRange(13)))
+            now += SAVE_QUIET_MS
+            composer.sendAndDraw()
+            composer.onDraftChange(TextFieldValue("a new draft", TextRange(11)))
+            assertNull("nothing offered before the answer", offered())
+            release.complete(Unit)
+            until("the words offered back") { offered() == "words to keep" }
+            assertEquals("a new draft", composer.draft.text)
+            assertEquals(ComposerMode.Normal, mode())
+
+            // Edit again: the words are back, the draft put aside; cancelling keeps the offer.
+            holdEdits = null
+            composer.editAgain()
+            assertEquals(ComposerMode.Editing(mine.id!!, false), mode())
+            assertEquals("words to keep", composer.draft.text)
+            composer.cancelMode()
+            assertEquals("a new draft", composer.draft.text)
+            assertEquals("words to keep", offered())
+            // Refused again, the composer still busy: offered again.
+            composer.editAgain()
+            composer.fieldShows(composer.draft)
+            now += SAVE_QUIET_MS
+            composer.sendAndDraw()
+            until("offered again") { editCalls.get() == 4 && offered() == "words to keep" }
+            assertEquals("a new draft", composer.draft.text)
+            // Accepted this time: nothing left to offer, the draft still there.
+            refuseEdits = false
+            composer.editAgain()
+            composer.fieldShows(composer.draft)
+            now += SAVE_QUIET_MS
+            composer.sendAndDraw()
+            until("the edit saved") { chat.state.value.messages.any { it.id == mine.id && words(it) == "words to keep" } }
+            assertNull(offered())
+            assertEquals("a new draft", composer.draft.text)
+
+            // Discard gives the words up.
+            refuseEdits = true
+            composer.fieldShows(composer.draft)
+            assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
+            composer.onDraftChange(TextFieldValue("to be discarded", TextRange(15)))
+            now += SAVE_QUIET_MS
+            composer.sendAndDraw()
+            until("offered") { offered() == "to be discarded" }
+            composer.discardRefused()
+            assertNull(offered())
+            assertEquals("a new draft", composer.draft.text)
+            refuseEdits = false
+            composer.fieldShows(composer.draft)
+            composer.onDraftChange(TextFieldValue(""))
 
             // Near the server's limit (4000) the counter shows what is left; over it, Send is off.
             composer.onDraftChange(TextFieldValue("a".repeat(3599)))

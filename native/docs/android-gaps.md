@@ -77,15 +77,16 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Recently used emoji (picker section, quick reactions) | done | `app/RecentEmoji.kt`, `kit/kit/chat/EmojiPicker.kt` | #1164 |
 | Messaging | GIF embeds | done | `kit/kit/chat/RemotePictures.kt:210` | |
 | Messaging | GIF picker (the emoji panel's GIFs tab) | done | `kit/kit/chat/GifPicker.kt`, `app/GifStore.kt` | #1060 |
-| Messaging | Edit message | done | `app/Composer.kt:740` | |
+| Messaging | Edit message | done: words the server refuses are never lost: the edit reopens, or if you are writing something else a bar offers Edit again | `app/Composer.kt`, `screens/ComposerArea.kt` | |
 | Messaging | Delete message | done (a moderator's removal asks for a reason, #1190) | `app/ConversationStore.kt` | |
 | Messaging | Actions sheet: quick reactions, reply, thread, edit, copy, delete, pin | done | `screens/MessageActionSheets.kt:57` | |
 | Messaging | Copy message link; this server's links open in the app | done: Copy message link (a thread's messages link to the thread, at its first message, the web's form) and a channel's Copy link; this server's channel, DM and message links open in the app at the message (same scheme, host and port); other links open in a Custom Tab | `app/LinkOpener.kt`, `app/AppModel.kt` (`openAppLink`), `screens/MessageActionSheets.kt`, `screens/ChannelMenu.kt`, core `deep_links.rs` | #1177 |
 | Messaging | Pin / unpin | partial: a pinned message has no mark in the conversation | `app/ConversationStore.kt:697` | |
 | Messaging | Pinned messages list | partial: a pin with a picture says "1 file" instead of showing it (the list itself is done: a sheet from the channel sheet's "Pinned messages (n)", newest pin first, Unpin for those who may, live as pins change; a pin jumps to its message or thread through `AppModel.openMessage`) | `screens/PinsSheet.kt`, `app/PinsStore.kt`, `app/PinsHost.kt` | #1161 |
 | Messaging | Message search | done (a screen from the channel sheet's "Search messages" and the DM details sheet's "Search messages" (Info), as Discord mobile: "This channel" / "All channels", results a page at a time, kept per conversation for the session; a result jumps through `AppModel.openMessage`) | `screens/SearchScreen.kt`, `app/SearchStore.kt`, `app/SearchHost.kt` | #1171 |
-| Messaging | Attachments: send photos/videos and files, progress, retry, remove | done | `screens/ChatScreen.kt:419`, `screens/MessageAttachments.kt` | |
+| Messaging | Attachments: send photos/videos and files, progress, retry, remove | done: pictures show small in the tray and while they go up, with the percent | `screens/ChatScreen.kt:419`, `screens/MessageAttachments.kt`, `kit/kit/chat/FilePictures.kt` | |
 | Messaging | Attachments: take a photo or video; share into the app from other apps | done: the attach sheet's Take a photo and Record a video (the camera app through the FileProvider, after the camera permission the app's call camera already declares); a share's text and files land in the chosen conversation's composer, unsent, through a "Share to" picker (recent, DMs, channels, search) | `screens/ChatScreen.kt` (`AttachSheet`), `screens/ShareSheet.kt`, `app/CameraCapture.kt`, `app/ShareHost.kt` | #1178 |
+| Messaging | Paste a picture, or send one from the keyboard | missing: the message field is Compose's value-based `BasicTextField`, which never takes pictures (`contentReceiver` and `commitContent` work only with a `TextFieldState` field), so the field has to move first | `kit/kit/chat/Composer.kt` | |
 | Messaging | Server's `max_file_bytes` in the composer | done: the picker and share use the server's `maxFileBytes`, capped by Android's own limit | `app/Attachments.kt:61`, `screens/ChatModels.kt:320` (#1198) | #1160 |
 | Messaging | Images inline, file cards | done | `kit/kit/chat/Attachment.kt:110`, `:166` | |
 | Messaging | In-app image and video viewer, video playback | done: zoom, swipe, swipe to close, Share, Save, videos play in it; deep zoom is soft (tiled decoding: #1232) | `kit/kit/chat/MediaViewer.kt`, `app/MediaViewerHost.kt` | #1159 |
@@ -239,7 +240,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 |---|---|---|---|---|---|
 | Auth and onboarding | 9 | 0 | 0 | 0 | 1 |
 | Communities and channels | 13 | 0 | 0 | 0 | 0 |
-| Messaging | 32 | 4 | 0 | 0 | 1 |
+| Messaging | 32 | 4 | 1 | 0 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
 | Voice, video, replay | 26 | 0 | 1 | 0 | 1 |
 | Presence | 3 | 0 | 0 | 0 | 0 |
@@ -248,7 +249,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 7 | 0 | 0 | 0 | 1 |
 | Platform | 7 | 1 | 0 | 0 | 1 |
-| **Total** | **135** | **5** | **1** | **0** | **8** |
+| **Total** | **135** | **5** | **2** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 

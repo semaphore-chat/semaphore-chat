@@ -14,6 +14,8 @@ import app.semaphorechat.android.kit.AvatarImages
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.LocalAvatarImages
 import app.semaphorechat.android.kit.chat.AttachmentImages
+import app.semaphorechat.android.kit.chat.FilePictures
+import app.semaphorechat.android.kit.chat.LocalFilePictures
 import app.semaphorechat.android.kit.chat.ImageLoad
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,5 +72,10 @@ fun WithImages(content: @Composable () -> Unit) {
             )
         }
     }
-    CompositionLocalProvider(LocalAttachmentImages provides images, LocalAvatarImages provides avatars, content = content)
+    // Previews of files about to be sent, by path: "broken" ones can't be read.
+    val files = remember(palette) {
+        val preview = storyImage(192, 144, palette.accent, palette.positive)
+        FilePictures { path -> MutableStateFlow(if ("broken" in path) ImageLoad.Failed else ImageLoad.Ready(preview)) }
+    }
+    CompositionLocalProvider(LocalAttachmentImages provides images, LocalAvatarImages provides avatars, LocalFilePictures provides files, content = content)
 }
