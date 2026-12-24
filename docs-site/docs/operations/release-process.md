@@ -86,11 +86,13 @@ Desktop and Android can't be released separately yet. A release that leaves a pa
 
 - be a patch release (`X.Y.0` always ships everything);
 - be newer than every other `v*` tag;
-- leave out only parts with no changed files since the release that last shipped them.
+- leave out only parts with no changed files since the release that last published them.
+
+The workflows ask GitHub and ghcr.io what each earlier tag published. A tag whose run failed, or is still building, doesn't count for what it didn't publish, so let the previous release's runs finish before you tag a partial one. If GitHub or ghcr.io can't answer, the run stops: re-run it.
 
 A full release is required when both the server and the apps changed, for every minor or major version, and for a fix to an older line. A version number is used once: after a server-only `1.0.1` there are no `1.0.1` apps.
 
-The workflows refuse an unknown word, an empty or repeated line, or a near miss such as `Part:`, before publishing anything. A dry run of the Release workflow shows the refusal before the tag.
+The workflows refuse an unknown word, an empty or repeated line, a near miss such as `Part:`, or a version heading that isn't `## [X.Y.Z]`, before publishing anything. A dry run of the Release workflow shows the refusal before the tag.
 
 For a hotfix, merge the fix to `main` first, then branch from the newest tag:
 
@@ -105,7 +107,7 @@ git tag -a v1.0.1 -m "v1.0.1" && git push origin v1.0.1
 
 Afterwards copy the changelog section to `main`. The next full release has no `Parts:` line.
 
-If a tag's run fails for a code reason, use the next number, and list in it every part the failed version listed (or ship everything): the workflows read a tag's changelog to learn what it shipped, and can't know that the run failed.
+If a tag's run fails for a code reason, use the next number, and list in it every part that isn't published yet (or ship everything).
 
 ### Manual Build
 

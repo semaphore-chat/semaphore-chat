@@ -959,8 +959,9 @@ jobs; never delete a published release.**
   re-run. If re-running isn't possible, use "Manual feed recovery" above.
 - A build job failed: a re-run fixes a passing fault. For a code fault, fix it on `main` and tag
   the **next** version (release tags can't be moved or deleted). If the failed version had a
-  `Parts:` line or was a full release, the next one must list at least the same parts: CI reads
-  the failed tag as having shipped them.
+  `Parts:` line or was a full release, list in the next one every part
+  that isn't published yet: CI asks what was published, and a failed tag doesn't count for what
+  it didn't publish.
 
 If a published native build turns out bad, stop further uptake by moving the feed back to the
 previous release (above; copies already updated don't go back), and fix forward with a patch
