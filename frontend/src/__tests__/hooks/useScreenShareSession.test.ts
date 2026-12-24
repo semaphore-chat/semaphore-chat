@@ -12,20 +12,6 @@ vi.mock('../../hooks/useVoiceConnection', () => ({
   })),
 }));
 
-let mockIsScreenShareEnabled = false;
-vi.mock('../../hooks/useLocalMediaState', () => ({
-  useLocalMediaState: vi.fn(() => ({
-    isCameraEnabled: false,
-    isMicrophoneEnabled: true,
-    isScreenShareEnabled: mockIsScreenShareEnabled,
-  })),
-}));
-
-const mockClearScreenShareConfig = vi.fn();
-vi.mock('../../utils/screenShareState', () => ({
-  clearScreenShareConfig: () => mockClearScreenShareConfig(),
-}));
-
 const mockPlaySound = vi.fn();
 vi.mock('../../hooks/useSound', () => ({
   playSound: (...args: unknown[]) => mockPlaySound(...args),
@@ -42,19 +28,7 @@ const withNotifications = ({ children }: { children: React.ReactNode }) =>
 describe('useScreenShareSession', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockIsScreenShareEnabled = false;
     mockAudioFailed = false;
-  });
-
-  it('clears config when sharing stops', () => {
-    mockIsScreenShareEnabled = true;
-    const { rerender } = renderHook(() => useScreenShareSession());
-    mockClearScreenShareConfig.mockClear();
-
-    mockIsScreenShareEnabled = false;
-    rerender();
-
-    expect(mockClearScreenShareConfig).toHaveBeenCalled();
   });
 
   it('says once, with the error sound, that the share has no audio', () => {

@@ -137,6 +137,7 @@ vi.mock('../../features/voice/screenSharePublish', () => ({
 }));
 
 vi.mock('../../utils/platform', () => ({
+  isElectron: vi.fn().mockReturnValue(false),
 }));
 
 vi.mock('../../hooks/useSound', () => ({
