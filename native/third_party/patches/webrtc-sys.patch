@@ -257,7 +257,16 @@ diff -ruN --unidirectional-new-file a/include/livekit/camera_capturer.h b/includ
 diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capturer.h
 --- a/include/livekit/desktop_capturer.h	2026-12-08 16:07:27.645680824 -0800
 +++ b/include/livekit/desktop_capturer.h	2026-12-08 16:07:35.517975746 -0800
-@@ -43,6 +43,9 @@
+@@ -34,7 +34,7 @@
+ class DesktopCapturer : public webrtc::DesktopCapturer::Callback {
+  public:
+   explicit DesktopCapturer(std::unique_ptr<webrtc::DesktopCapturer> capturer)
+-      : capturer(std::move(capturer)), callback(std::nullopt) {}
++      : callback(std::nullopt), capturer(std::move(capturer)) {}
+ 
+   void OnCaptureResult(webrtc::DesktopCapturer::Result result,
+                        std::unique_ptr<webrtc::DesktopFrame> frame) final;
+@@ -43,10 +43,14 @@
    bool select_source(uint64_t id) const { return capturer->SelectSource(id); }
    void start(rust::Box<DesktopCapturerCallbackWrapper> callback);
    void capture_frame() const { capturer->CaptureFrame(); }
@@ -266,7 +275,13 @@ diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/inclu
 +  }
  
   private:
-   std::unique_ptr<webrtc::DesktopCapturer> capturer;
+-  std::unique_ptr<webrtc::DesktopCapturer> capturer;
++  // Semaphore patch: a call's audio and screen capture stop in a fixed order when it ends.
+   std::optional<rust::Box<DesktopCapturerCallbackWrapper>> callback;
++  std::unique_ptr<webrtc::DesktopCapturer> capturer;
+ };
+ 
+ class DesktopFrame {
 diff -ruN --unidirectional-new-file a/include/livekit/diagnostics.h b/include/livekit/diagnostics.h
 --- a/include/livekit/diagnostics.h	1969-12-31 16:00:00.000000000 -0800
 +++ b/include/livekit/diagnostics.h	2026-12-08 16:07:35.518005730 -0800
@@ -636,6 +651,18 @@ diff -ruN --unidirectional-new-file a/include/livekit/webrtc.h b/include/livekit
  #include "livekit/helper.h"
  #include "rtc_base/logging.h"
  #include "rtc_base/physical_socket_server.h"
+diff -ruN --unidirectional-new-file a/src/audio_track.cpp b/src/audio_track.cpp
+--- a/src/audio_track.cpp
++++ b/src/audio_track.cpp
+@@ -189,6 +189,8 @@
+ }
+ 
+ AudioTrackSource::InternalSource::~InternalSource() {
++  // Semaphore patch: a call's audio and screen capture stop in a fixed order when it ends.
++  audio_queue_ = nullptr;
+ }
+ 
+ bool AudioTrackSource::InternalSource::capture_frame(
 diff -ruN --unidirectional-new-file a/src/camera_capturer.cpp b/src/camera_capturer.cpp
 --- a/src/camera_capturer.cpp	1969-12-31 16:00:00.000000000 -0800
 +++ b/src/camera_capturer.cpp	2026-12-08 16:07:35.521716568 -0800
@@ -11199,7 +11226,24 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_enc
 diff -ruN --unidirectional-new-file a/src/webrtc.cpp b/src/webrtc.cpp
 --- a/src/webrtc.cpp	2026-12-08 16:07:27.650219762 -0800
 +++ b/src/webrtc.cpp	2026-12-08 16:07:35.529543655 -0800
-@@ -181,4 +181,91 @@
+@@ -103,6 +103,8 @@
+ 
+ std::shared_ptr<MediaStreamTrack> RtcRuntime::get_or_create_media_stream_track(
+     webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> rtc_track) {
++  // Semaphore patch: a call's audio and screen capture stop in a fixed order when it ends.
++  std::vector<std::shared_ptr<MediaStreamTrack>> held;
+   webrtc::MutexLock lock(&mutex_);
+   for (std::weak_ptr<MediaStreamTrack> weak_existing_track :
+        media_stream_tracks_) {
+@@ -111,6 +113,7 @@
+       if (existing_track->rtc_track() == rtc_track) {
+         return existing_track;
+       }
++      held.push_back(std::move(existing_track));
+     }
+   }
+ 
+@@ -181,4 +184,91 @@
    return webrtc::CreateRandomUuid();
  }
  

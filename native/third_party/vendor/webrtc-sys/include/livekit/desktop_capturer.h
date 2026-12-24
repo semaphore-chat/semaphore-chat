@@ -34,7 +34,7 @@ namespace livekit_ffi {
 class DesktopCapturer : public webrtc::DesktopCapturer::Callback {
  public:
   explicit DesktopCapturer(std::unique_ptr<webrtc::DesktopCapturer> capturer)
-      : capturer(std::move(capturer)), callback(std::nullopt) {}
+      : callback(std::nullopt), capturer(std::move(capturer)) {}
 
   void OnCaptureResult(webrtc::DesktopCapturer::Result result,
                        std::unique_ptr<webrtc::DesktopFrame> frame) final;
@@ -48,8 +48,9 @@ class DesktopCapturer : public webrtc::DesktopCapturer::Callback {
   }
 
  private:
-  std::unique_ptr<webrtc::DesktopCapturer> capturer;
+  // Semaphore patch: a call's audio and screen capture stop in a fixed order when it ends.
   std::optional<rust::Box<DesktopCapturerCallbackWrapper>> callback;
+  std::unique_ptr<webrtc::DesktopCapturer> capturer;
 };
 
 class DesktopFrame {
