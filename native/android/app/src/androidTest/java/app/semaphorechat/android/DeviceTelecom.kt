@@ -17,7 +17,6 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.util.Log
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.fakecontrol.fakeControl
@@ -41,7 +40,7 @@ import org.unifiedpush.android.connector.UnifiedPush
  */
 abstract class DeviceTelecom {
     @get:Rule
-    val compose = createEmptyComposeRule()
+    val compose = deviceComposeRule()
 
     protected val instrumentation = InstrumentationRegistry.getInstrumentation()
     protected val context = instrumentation.targetContext

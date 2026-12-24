@@ -16,7 +16,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -44,7 +43,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DeviceChannelMenuTest {
     @get:Rule
-    val compose = createEmptyComposeRule()
+    val compose = deviceComposeRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val arguments = InstrumentationRegistry.getArguments()

@@ -17,7 +17,6 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.test.core.app.ActivityScenario
@@ -55,7 +54,7 @@ import uniffi.semaphore.UserView
 @RunWith(AndroidJUnit4::class)
 class DeviceNotificationTest {
     @get:Rule
-    val compose = createEmptyComposeRule()
+    val compose = deviceComposeRule()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext

@@ -18,7 +18,9 @@ import org.junit.Test
  * worker run the frame under the Compose test rule. kit's `collectOnMain` is the one place that
  * calls it (MainThreadTest covers what it does). This scan catches the collectAsState shapes only:
  * a `LaunchedEffect` or `launch` that waits on a flow or a `withContext` and then touches the UI
- * must continue in `UiDispatcher` (see kit/MainThread.kt), which no scan can check.
+ * must continue in `UiDispatcher` (`UiEffect` for an effect, see kit/MainThread.kt), which no scan
+ * can check. The device tests' rule does: `deviceComposeRule()` fails a test that saw state applied
+ * off the main thread, so every device test must use it (#1500).
  */
 class UiThreadRulesTest {
     /** The modules' main sources: Gradle runs a module's tests in its own directory. */
@@ -37,6 +39,16 @@ class UiThreadRulesTest {
             }
         }
         assertEquals("use collectOnMain() (kit/MainThread.kt), not collectAsState()", emptyList<String>(), plain)
+    }
+
+    @Test
+    fun everyDeviceTestUsesTheRuleThatWatchesTheThread() {
+        val tests = File("src/androidTest")
+        assertTrue("$tests exists (tests run in native/android/app)", tests.isDirectory)
+        val bare = tests.walk().filter { it.extension == "kt" && it.name != "DeviceComposeRule.kt" }
+            .filter { file -> file.readLines().any { "createEmptyComposeRule(" in it } }
+            .map { it.path }.toList()
+        assertEquals("use deviceComposeRule() (DeviceComposeRule.kt)", emptyList<String>(), bare)
     }
 
     private companion object {

@@ -86,8 +86,10 @@ internal fun MessageActionsSheet(
     val quick by produceState(quickReactionsFromTokens(recentTokens), emoji, recentTokens) {
         value = quickReactionsFromTokens(recentTokens)
         if (emoji == null || recentTokens.isEmpty()) return@produceState
-        val cells = withContext(Dispatchers.Default) { runCatching { recentEmojiCells(recentTokens, emoji.search("")) }.getOrNull() }
-        if (cells != null) withContext(UiDispatcher) { value = quickReactions(cells) }
+        withContext(UiDispatcher) {
+            val cells = withContext(Dispatchers.Default) { runCatching { recentEmojiCells(recentTokens, emoji.search("")) }.getOrNull() }
+            if (cells != null) value = quickReactions(cells)
+        }
     }
     // Back in the question goes back to the actions, not out of the sheet.
     val close = if (confirming) ({ onConfirmingChange(false) }) else onClose

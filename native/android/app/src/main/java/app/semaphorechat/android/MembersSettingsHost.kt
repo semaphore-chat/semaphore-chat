@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import app.semaphorechat.android.kit.UiEffect
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.MembersPageActions
 import app.semaphorechat.android.screens.MembersSettingsScreen
@@ -38,7 +39,7 @@ internal fun MembersHost(model: AppModel, communityId: String, onRetry: () -> Un
     var profile by rememberSaveable { mutableStateOf<String?>(null) }
     // The page went: the member's actions it opened go with it.
     DisposableEffect(moderation) { onDispose { moderation.closeMenu() } }
-    LaunchedEffect(moderation) { moderation.removed.collect { key -> if (key.userId == profile) profile = null } }
+    UiEffect(moderation) { moderation.removed.collect { key -> if (key.userId == profile) profile = null } }
     val actions = remember(store) {
         MembersPageActions(
             onFilter = store::setFilter,

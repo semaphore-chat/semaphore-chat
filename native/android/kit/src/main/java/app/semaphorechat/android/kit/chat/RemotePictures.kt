@@ -58,6 +58,7 @@ import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.kitTextStyle
 import app.semaphorechat.android.kit.standOutFill
@@ -267,12 +268,14 @@ internal fun AnimatedPicture(picture: RemotePicture.Animated, maxSide: Int, modi
     val drawable by produceState<Drawable?>(null, picture, animate, maxSide) {
         value = null
         if (animate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            value = withContext(Dispatchers.Default) {
-                runCatching {
-                    ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(picture.bytes))) { decoder, info, _ ->
-                        decoder.setTargetSampleSize(sampleSize(info.size.width, info.size.height, maxSide))
-                    }
-                }.getOrNull()
+            withContext(UiDispatcher) {
+                value = withContext(Dispatchers.Default) {
+                    runCatching {
+                        ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(picture.bytes))) { decoder, info, _ ->
+                            decoder.setTargetSampleSize(sampleSize(info.size.width, info.size.height, maxSide))
+                        }
+                    }.getOrNull()
+                }
             }
         }
     }

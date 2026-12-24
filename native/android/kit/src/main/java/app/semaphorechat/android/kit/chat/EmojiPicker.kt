@@ -287,8 +287,8 @@ fun EmojiPicker(
     } else {
         val searched by produceState<List<EmojiSection>?>(null, data, query, version, recent) {
             value = null
-            val found = withContext(Dispatchers.Default) { emojiSections(data, query, recent) }
-            withContext(UiDispatcher) { value = found }
+            // The whole wait on the main thread, not only the write: see UiEffect.
+            withContext(UiDispatcher) { value = withContext(Dispatchers.Default) { emojiSections(data, query, recent) } }
         }
         searched
     }

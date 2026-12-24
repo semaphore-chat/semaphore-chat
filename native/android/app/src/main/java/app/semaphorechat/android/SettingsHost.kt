@@ -25,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.UiEffect
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.AboutActions
 import app.semaphorechat.android.screens.AboutModel
@@ -216,7 +217,7 @@ private fun AboutHost(model: AppModel, openWeb: (String) -> Unit) {
     var debugLogging by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
+    UiEffect(Unit) {
         debugLogging = withContext(Dispatchers.IO) {
             runCatching { debugLoggingUntil() != null }.getOrDefault(false)
         }
@@ -224,7 +225,7 @@ private fun AboutHost(model: AppModel, openWeb: (String) -> Unit) {
     val actions = AboutActions(
         onDebugLogging = { on ->
             error = null
-            scope.launch {
+            scope.launch(UiDispatcher) {
                 val outcome = withContext(Dispatchers.IO) { runCatching { setDebugLogging(on) } }
                 outcome.onSuccess { expiry -> debugLogging = expiry != null }
                     .onFailure { failure ->
@@ -237,7 +238,7 @@ private fun AboutHost(model: AppModel, openWeb: (String) -> Unit) {
             if (!exporting) {
                 exporting = true
                 error = null
-                scope.launch {
+                scope.launch(UiDispatcher) {
                     val result = runCatching {
                         withContext(Dispatchers.IO) {
                             val file = prepareExportFile(context.cacheDir, logsExportFileName())
@@ -292,7 +293,7 @@ private fun AboutHost(model: AppModel, openWeb: (String) -> Unit) {
 fun LicencesHost(model: AppModel) {
     val context = LocalContext.current.applicationContext
     val text by produceState(initialValue = LicenceTextAsset.cached, context) {
-        value = withContext(Dispatchers.IO) { LicenceTextAsset.load(context) }
+        withContext(UiDispatcher) { value = withContext(Dispatchers.IO) { LicenceTextAsset.load(context) } }
     }
     LicencesScreen(licenceText = text, onBack = model::back)
 }

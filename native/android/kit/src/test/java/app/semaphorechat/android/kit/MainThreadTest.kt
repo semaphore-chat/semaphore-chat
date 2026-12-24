@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -19,7 +22,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -83,5 +88,30 @@ class MainThreadTest {
         assertEquals("state written off the main thread", emptyList<String>(), off(wrote))
         assertEquals("apply notifications sent off the main thread", emptyList<String>(), off(applied))
         assertEquals("compositions off the main thread", emptyList<String>(), off(composedOn))
+    }
+
+    /** An effect that waits on a worker: its writes and its end stay on the main thread (#1500). */
+    @Test
+    fun anEffectThatWaitsOnAWorkerCarriesOnOnTheMainThread() {
+        val applied = CopyOnWriteArrayList<Thread>()
+        val applies = Snapshot.registerApplyObserver { _, _ -> applied += Thread.currentThread() }
+        try {
+            compose.setContent {
+                var value by remember { mutableIntStateOf(0) }
+                UiEffect(Unit) {
+                    repeat(5) {
+                        withContext(Dispatchers.IO) { Thread.sleep(5) }
+                        value++
+                    }
+                }
+                BasicText("value $value")
+            }
+            compose.waitUntilAtLeastOneExists(hasText("value 5"), 5_000)
+        } finally {
+            applies.dispose()
+        }
+        val main = Looper.getMainLooper().thread
+        assertTrue("the state was applied", applied.isNotEmpty())
+        assertEquals("apply notifications sent off the main thread", emptyList<Thread>(), applied.filter { it !== main })
     }
 }
