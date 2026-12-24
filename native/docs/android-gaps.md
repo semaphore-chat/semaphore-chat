@@ -118,11 +118,11 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
-| Voice | Pre-join sheet, join, leave | done | `screens/VoiceScreens.kt:254`, `app/VoiceStore.kt:101` | |
-| Voice | Mute, deafen | done | `screens/VoiceScreens.kt:185` | |
+| Voice | Pre-join sheet, join, leave | done | `screens/PrejoinSheet.kt`, `app/VoiceStore.kt:101` | |
+| Voice | Mute, deafen | done | `screens/CallControlsRow.kt` | |
 | Voice | Speaking indicators | done | `kit/kit/voice/SpeakingAvatar.kt:37` | |
 | Voice | Video tiles, screen-share tile | done | `kit/kit/voice/ParticipantGrid.kt:117`, `kit/kit/voice/ScreenShareTile.kt:57` | |
-| Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/VoiceScreens.kt` (`FullscreenShare`), `app/FullscreenWindow.kt` | #994 |
+| Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/FullscreenShare.kt`, `app/FullscreenWindow.kt` | #994 |
 | Voice | Watch / Stop watching (opt-in streams) | done: a camera or share downloads nothing until Watch (tile button, tap on a share, or the options sheet); Stop watching in the sheet, the large view and fullscreen; core's `track_reception` decides, and a watched picture off screen is paused, not dropped | `app/voice/SubscriptionPolicy.kt`, `app/voice/CallWatches.kt`, `kit/kit/voice/ParticipantGrid.kt` | #1125 |
 | Voice | Finding shares | done: Live marks on tiles and on the current room's card, "Live: Sam" in the call's status line and call bar, moving between shares under the large one; who is live in a room you are not in is missing (the server does not send it) | `kit/voice/ParticipantGrid.kt`, `screens/VoiceScreens.kt`, `screens/LoungeScreens.kt` | |
 | Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
