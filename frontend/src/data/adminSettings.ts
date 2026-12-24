@@ -12,6 +12,7 @@ import {
   instanceControllerUpdateSettingsMutation,
 } from '../api-client/@tanstack/react-query.gen';
 import type { ErrorResponseDto, InstanceSettingsResponseDto, RegistrationMode } from '../api-client/types.gen';
+import { byOperation } from '../utils/operationKey';
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -94,8 +95,8 @@ export function useSaveInstanceSettings(): { save(draft: InstanceSettingsDraft):
   const mutation = useMutation({
     ...instanceControllerUpdateSettingsMutation(),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: [{ _id: 'instanceControllerGetSettings' }] });
-      void queryClient.invalidateQueries({ queryKey: [{ _id: 'instanceControllerGetPublicSettings' }] });
+      void queryClient.invalidateQueries({ queryKey: byOperation('instanceControllerGetSettings') });
+      void queryClient.invalidateQueries({ queryKey: byOperation('instanceControllerGetPublicSettings') });
     },
   });
   const { mutateAsync } = mutation;

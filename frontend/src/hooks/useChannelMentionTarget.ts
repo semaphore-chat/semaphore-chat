@@ -9,8 +9,9 @@
  */
 import { type QueryClient } from "@tanstack/react-query";
 import type { ChannelDto } from "../api-client/types.gen";
+import { byOperation } from '../utils/operationKey';
 
-const CHANNEL_LIST_KEY = [{ _id: "channelsControllerFindAllForCommunity" }];
+const CHANNEL_LIST_KEY = byOperation("channelsControllerFindAllForCommunity");
 
 /** The cached (so: visible) channel with this id, outside React. */
 export function findCachedChannel(

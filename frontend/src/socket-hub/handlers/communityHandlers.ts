@@ -3,6 +3,7 @@ import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
 import { invalidateTimedOutStatuses, invalidateViewerQueries } from '../../utils/queryInvalidation';
 import { refreshForReader } from './roleStylesCache';
+import { byOperation } from '../../utils/operationKey';
 
 /**
  * The current user left a community (in this tab or another session): drop it, no toast. The community's own
@@ -18,13 +19,13 @@ export const handleMemberLeftCommunity: SocketEventHandler<typeof ServerEvents.M
   // They may have set someone's timeout.
   invalidateTimedOutStatuses(queryClient, payload.communityId);
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'communityControllerFindAllMine' }],
+    queryKey: byOperation('communityControllerFindAllMine'),
   });
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'communityControllerFindOne', path: { id: payload.communityId } }],
+    queryKey: byOperation('communityControllerFindOne', { path: { id: payload.communityId } }),
   });
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelsControllerFindAllForCommunity', path: { communityId: payload.communityId } }],
+    queryKey: byOperation('channelsControllerFindAllForCommunity', { path: { communityId: payload.communityId } }),
   });
   if (call?.activeChannelCommunityId === payload.communityId) call.leaveCall();
 };
@@ -34,7 +35,7 @@ export const handleMemberAddedToCommunity: SocketEventHandler<typeof ServerEvent
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'communityControllerFindAllMine' }],
+    queryKey: byOperation('communityControllerFindAllMine'),
   });
   // Someone who rejoins may still hold the styles and online list from before.
   refreshForReader(queryClient, payload.communityId, payload.userId);
@@ -49,7 +50,7 @@ export const handleChannelsReordered: SocketEventHandler<typeof ServerEvents.CHA
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelsControllerFindAllForCommunity' }],
+    queryKey: byOperation('channelsControllerFindAllForCommunity'),
   });
 };
 
@@ -62,7 +63,7 @@ export const handleChannelCreated: SocketEventHandler<typeof ServerEvents.CHANNE
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelsControllerFindAllForCommunity' }],
+    queryKey: byOperation('channelsControllerFindAllForCommunity'),
   });
 };
 
@@ -71,7 +72,7 @@ export const handleChannelUpdated: SocketEventHandler<typeof ServerEvents.CHANNE
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelsControllerFindAllForCommunity' }],
+    queryKey: byOperation('channelsControllerFindAllForCommunity'),
   });
 };
 
@@ -80,7 +81,7 @@ export const handleChannelDeleted: SocketEventHandler<typeof ServerEvents.CHANNE
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelsControllerFindAllForCommunity' }],
+    queryKey: byOperation('channelsControllerFindAllForCommunity'),
   });
 };
 
@@ -94,17 +95,17 @@ export const handleChannelPermissionsUpdated: SocketEventHandler<
   typeof ServerEvents.CHANNEL_PERMISSIONS_UPDATED
 > = (payload, queryClient: QueryClient) => {
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelsControllerFindAllForCommunity' }],
+    queryKey: byOperation('channelsControllerFindAllForCommunity'),
   });
   // Who sees the channel may have changed
   invalidateViewerQueries(queryClient);
   // Overrides carry MUTE_PARTICIPANT, so each person's `canModerate` may have flipped
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence', path: { channelId: payload.channelId } }],
+    queryKey: byOperation('voicePresenceControllerGetChannelPresence', { path: { channelId: payload.channelId } }),
   });
   // Only the changed channel's detail query (keys match on a subset)
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelsControllerFindOne', path: { id: payload.channelId } }],
+    queryKey: byOperation('channelsControllerFindOne', { path: { id: payload.channelId } }),
   });
   invalidateChannelPermissionQueries(queryClient);
 };
@@ -112,16 +113,16 @@ export const handleChannelPermissionsUpdated: SocketEventHandler<
 /** Effective channel permissions depend on roles, overwrites and timeouts. */
 export function invalidateChannelPermissionQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelPermissionsControllerGetMyCommunityChannelPermissions' }],
+    queryKey: byOperation('channelPermissionsControllerGetMyCommunityChannelPermissions'),
   });
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelPermissionsControllerGetMyChannelPermissions' }],
+    queryKey: byOperation('channelPermissionsControllerGetMyChannelPermissions'),
   });
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelPermissionsControllerListChannelPermissions' }],
+    queryKey: byOperation('channelPermissionsControllerListChannelPermissions'),
   });
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelPermissionsControllerGetOverwrites' }],
+    queryKey: byOperation('channelPermissionsControllerGetOverwrites'),
   });
 }
 
@@ -138,15 +139,10 @@ function invalidatePrivateChannelQueries(
   queryClient: QueryClient,
 ) {
   queryClient.invalidateQueries({
-    queryKey: [
-      {
-        _id: 'channelsControllerFindAllForCommunity',
-        path: { communityId },
-      },
-    ],
+    queryKey: byOperation('channelsControllerFindAllForCommunity', { path: { communityId } }),
   });
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'channelsControllerGetMentionableChannels' }],
+    queryKey: byOperation('channelsControllerGetMentionableChannels'),
   });
   // Membership can carry a preset and its own overwrites; effective
   // permissions (and who may post in it) changed with the membership.
@@ -173,8 +169,8 @@ export const handleCommunityUpdated: SocketEventHandler<typeof ServerEvents.COMM
   _payload,
   queryClient: QueryClient,
 ) => {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindOne' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindOne') });
+  queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindAllMine') });
 };
 
 export const handleCommunityDeleted: SocketEventHandler<typeof ServerEvents.COMMUNITY_DELETED> = (
@@ -182,7 +178,7 @@ export const handleCommunityDeleted: SocketEventHandler<typeof ServerEvents.COMM
   queryClient: QueryClient,
   call,
 ) => {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindAllMine') });
   // The server deletes the community's records but not the LiveKit room: a call in one of its channels would keep
   // going. Leave it (the call bar's Leave), as the deleting tab does before it navigates away.
   if (call?.activeChannelCommunityId === payload.communityId) call.leaveCall();

@@ -9,6 +9,7 @@ import {
 } from '../../api-client/@tanstack/react-query.gen';
 import type { SocketEventHandler } from './types';
 import { patchOnlineOffline, patchOnlinePresence } from './roleStylesCache';
+import { byOperation } from '../../utils/operationKey';
 
 /**
  * Extract the comma-joined `userIds` path param that
@@ -117,7 +118,7 @@ function patchMultiPresenceCaches(
   idle: boolean,
 ): void {
   const queries = queryClient.getQueryCache().findAll({
-    queryKey: [{ _id: 'presenceControllerGetMultipleUserPresence' }],
+    queryKey: byOperation('presenceControllerGetMultipleUserPresence'),
   });
 
   for (const query of queries) {
@@ -137,7 +138,7 @@ function patchMultiPresenceCaches(
   }
 }
 
-const COMMUNITY_PRESENCE_QUERY_KEY = [{ _id: 'presenceControllerGetCommunityPresence' }];
+const COMMUNITY_PRESENCE_QUERY_KEY = byOperation('presenceControllerGetCommunityPresence');
 
 /**
  * Patch `idleUserIds` in the cached community presence queries: an idle person
@@ -258,7 +259,7 @@ export const handleUserProfileUpdated: SocketEventHandler<typeof ServerEvents.US
     userControllerGetProfileQueryKey(),
   );
   if (currentUser && payload.userId === currentUser.id) {
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerGetProfile' }] });
+    queryClient.invalidateQueries({ queryKey: byOperation('userControllerGetProfile') });
   }
 
   // Invalidate the useUser() cache for this user so all UserAvatar

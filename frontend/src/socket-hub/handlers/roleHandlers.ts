@@ -5,13 +5,14 @@ import { invalidateChannelPermissionQueries } from './communityHandlers';
 import { invalidateTimedOutStatuses, invalidateViewerQueries } from '../../utils/queryInvalidation';
 import { userControllerGetProfileQueryKey } from '../../api-client/@tanstack/react-query.gen';
 import { invalidateRoleStyles, refetchOnlineIfUnknown, refreshForReader, setRoleHolder } from './roleStylesCache';
+import { byOperation } from '../../utils/operationKey';
 
 /** Which channels `userId` sees may have changed: only their own client refetches the list. */
 function invalidateOwnChannels(queryClient: QueryClient, userId: string) {
   const me = queryClient.getQueryData<{ id: string }>(userControllerGetProfileQueryKey());
   // Not known yet who this is: refetch rather than miss a channel
   if (me && me.id !== userId) return;
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'channelsControllerFindAllForCommunity' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('channelsControllerFindAllForCommunity') });
 }
 
 /**
@@ -22,21 +23,21 @@ function invalidateOwnChannels(queryClient: QueryClient, userId: string) {
 function invalidateMembershipQueries(queryClient: QueryClient) {
   // A role can decide who sees a channel
   invalidateViewerQueries(queryClient);
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('membershipControllerFindAllForCommunity') });
   // One member's entry carries their roles too (the profile's "Roles").
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('membershipControllerFindOne') });
 }
 
 /** Voice presence carries each person's `canModerate`, which a role or rank change can flip. */
 function invalidateVoiceModeration(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('voicePresenceControllerGetChannelPresence') });
 }
 
 export const handleRoleCreated: SocketEventHandler<typeof ServerEvents.ROLE_CREATED> = (
   _payload,
   queryClient: QueryClient,
 ) => {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetCommunityRoles') });
   invalidateMembershipQueries(queryClient);
   invalidateRoleStyles(queryClient);
 };
@@ -45,9 +46,9 @@ export const handleRoleUpdated: SocketEventHandler<typeof ServerEvents.ROLE_UPDA
   payload,
   queryClient: QueryClient,
 ) => {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForCommunity' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetCommunityRoles') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyRolesForCommunity') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyRolesForChannel') });
   invalidateChannelPermissionQueries(queryClient);
   invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
@@ -59,9 +60,9 @@ export const handleRoleDeleted: SocketEventHandler<typeof ServerEvents.ROLE_DELE
   payload,
   queryClient: QueryClient,
 ) => {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForCommunity' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetCommunityRoles') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyRolesForCommunity') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyRolesForChannel') });
   invalidateChannelPermissionQueries(queryClient);
   invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
@@ -73,9 +74,9 @@ export const handleRoleAssigned: SocketEventHandler<typeof ServerEvents.ROLE_ASS
   payload,
   queryClient: QueryClient,
 ) => {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForCommunity' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetCommunityRoles') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyRolesForCommunity') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyRolesForChannel') });
   invalidateOwnChannels(queryClient, payload.userId);
   invalidateChannelPermissionQueries(queryClient);
   invalidateVoiceModeration(queryClient);
@@ -90,9 +91,9 @@ export const handleRoleUnassigned: SocketEventHandler<typeof ServerEvents.ROLE_U
   payload,
   queryClient: QueryClient,
 ) => {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForCommunity' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetCommunityRoles') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyRolesForCommunity') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyRolesForChannel') });
   invalidateOwnChannels(queryClient, payload.userId);
   invalidateChannelPermissionQueries(queryClient);
   invalidateVoiceModeration(queryClient);
@@ -112,6 +113,6 @@ export const handleInstanceRolesUpdated: SocketEventHandler<
   typeof ServerEvents.INSTANCE_ROLES_UPDATED
 > = (_payload, queryClient: QueryClient) => {
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'rolesControllerGetMyInstanceRoles' }],
+    queryKey: byOperation('rolesControllerGetMyInstanceRoles'),
   });
 };

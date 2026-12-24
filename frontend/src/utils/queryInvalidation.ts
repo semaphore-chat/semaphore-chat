@@ -1,81 +1,82 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { byOperation } from './operationKey';
 
 export function invalidateChannelQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'channelsControllerFindAllForCommunity' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'channelsControllerFindOne' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'channelsControllerGetMentionableChannels' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('channelsControllerFindAllForCommunity') });
+  queryClient.invalidateQueries({ queryKey: byOperation('channelsControllerFindOne') });
+  queryClient.invalidateQueries({ queryKey: byOperation('channelsControllerGetMentionableChannels') });
 }
 
 export function invalidateRoleQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetUsersForRole' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetCommunityRoles') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetUsersForRole') });
 }
 
 export function invalidateAllRoleQueries(queryClient: QueryClient) {
   invalidateRoleQueries(queryClient);
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForCommunity' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyInstanceRoles' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetUserRolesForCommunity' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetUserRolesForChannel' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetUserInstanceRoles' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyRolesForCommunity') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyRolesForChannel') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyInstanceRoles') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetUserRolesForCommunity') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetUserRolesForChannel') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetUserInstanceRoles') });
   // Membership responses now include roles, so invalidate when roles change
   invalidateViewerQueries(queryClient);
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('membershipControllerFindAllForCommunity') });
   // ...and so does one member's entry (their profile's "Roles").
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('membershipControllerFindOne') });
 }
 
 export function invalidateMemberQueries(queryClient: QueryClient) {
   invalidateViewerQueries(queryClient);
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForUser' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindMyMemberships' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerSearchCommunityMembers' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('membershipControllerFindAllForCommunity') });
+  queryClient.invalidateQueries({ queryKey: byOperation('membershipControllerFindAllForUser') });
+  queryClient.invalidateQueries({ queryKey: byOperation('membershipControllerFindMyMemberships') });
+  queryClient.invalidateQueries({ queryKey: byOperation('membershipControllerFindOne') });
+  queryClient.invalidateQueries({ queryKey: byOperation('membershipControllerSearchCommunityMembers') });
   // Add member searches the people not in the community
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerSearchUsers' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('userControllerSearchUsers') });
 }
 
 export function invalidateCommunityQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAll' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindOne' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllWithStats' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindOneWithStats' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindAll') });
+  queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindAllMine') });
+  queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindOne') });
+  queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindAllWithStats') });
+  queryClient.invalidateQueries({ queryKey: byOperation('communityControllerFindOneWithStats') });
 }
 
 export function invalidateInstanceRoleQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetInstanceRoles' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetInstanceRoleUsers' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetInstanceRoles') });
+  queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetInstanceRoleUsers') });
 }
 
 export function invalidateInviteQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'inviteControllerGetInvites' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'inviteControllerGetInvite' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('inviteControllerGetInvites') });
+  queryClient.invalidateQueries({ queryKey: byOperation('inviteControllerGetInvite') });
 }
 
 export function invalidateViewerQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindViewersForChannel' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('membershipControllerFindViewersForChannel') });
 }
 
 export function invalidateChannelMembershipQueries(queryClient: QueryClient) {
   invalidateViewerQueries(queryClient);
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'channelMembershipControllerFindAllForChannel' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'channelMembershipControllerFindAllForUser' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'channelMembershipControllerFindMyChannelMemberships' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'channelMembershipControllerFindOne' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('channelMembershipControllerFindAllForChannel') });
+  queryClient.invalidateQueries({ queryKey: byOperation('channelMembershipControllerFindAllForUser') });
+  queryClient.invalidateQueries({ queryKey: byOperation('channelMembershipControllerFindMyChannelMemberships') });
+  queryClient.invalidateQueries({ queryKey: byOperation('channelMembershipControllerFindOne') });
 }
 
 export function invalidateModerationQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'moderationControllerGetBanList' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'moderationControllerGetModerationLogs' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('moderationControllerGetBanList') });
+  queryClient.invalidateQueries({ queryKey: byOperation('moderationControllerGetModerationLogs') });
 }
 
 export function invalidateTimeoutQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'moderationControllerGetTimeoutList' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'moderationControllerGetTimeoutStatus' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'moderationControllerGetModerationLogs' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('moderationControllerGetTimeoutList') });
+  queryClient.invalidateQueries({ queryKey: byOperation('moderationControllerGetTimeoutStatus') });
+  queryClient.invalidateQueries({ queryKey: byOperation('moderationControllerGetModerationLogs') });
 }
 
 /**
@@ -84,7 +85,7 @@ export function invalidateTimeoutQueries(queryClient: QueryClient) {
  */
 export function invalidateTimedOutStatuses(queryClient: QueryClient, communityId: string) {
   void queryClient.invalidateQueries({
-    queryKey: [{ _id: 'moderationControllerGetTimeoutStatus' }],
+    queryKey: byOperation('moderationControllerGetTimeoutStatus'),
     predicate: ({ queryKey, state }) => {
       const key = queryKey[0] as { path?: { communityId?: string } } | undefined;
       if (key?.path?.communityId !== communityId) return false;
@@ -96,28 +97,28 @@ export function invalidateTimedOutStatuses(queryClient: QueryClient, communityId
 }
 
 export function invalidateAliasGroupQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'aliasGroupsControllerGetCommunityAliasGroups' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'aliasGroupsControllerGetAliasGroup' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('aliasGroupsControllerGetCommunityAliasGroups') });
+  queryClient.invalidateQueries({ queryKey: byOperation('aliasGroupsControllerGetAliasGroup') });
 }
 
 export function invalidateClipQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'livekitControllerGetMyClips' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'livekitControllerGetUserPublicClips' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('livekitControllerGetMyClips') });
+  queryClient.invalidateQueries({ queryKey: byOperation('livekitControllerGetUserPublicClips') });
 }
 
 export function invalidateFriendQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'friendsControllerGetFriends' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'friendsControllerGetPendingRequests' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'friendsControllerGetFriendshipStatus' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('friendsControllerGetFriends') });
+  queryClient.invalidateQueries({ queryKey: byOperation('friendsControllerGetPendingRequests') });
+  queryClient.invalidateQueries({ queryKey: byOperation('friendsControllerGetFriendshipStatus') });
 }
 
 /** The people you blocked, and whether you blocked one person. */
 export function invalidateBlockedQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerGetBlockedUsers' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerIsUserBlocked' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('userControllerGetBlockedUsers') });
+  queryClient.invalidateQueries({ queryKey: byOperation('userControllerIsUserBlocked') });
 }
 
 export function invalidateDmGroupQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'directMessagesControllerFindUserDmGroups' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'directMessagesControllerFindDmGroup' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('directMessagesControllerFindUserDmGroups') });
+  queryClient.invalidateQueries({ queryKey: byOperation('directMessagesControllerFindDmGroup') });
 }
