@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.CompositionLocalProvider
 import app.semaphorechat.android.kit.layout.SettingsLayout
 import app.semaphorechat.android.screens.LocalFirstLevelBeside
@@ -77,6 +79,19 @@ private val LUMEN_CHANNELS = CommunityChannels(
         ),
         VoiceRoomItem("vc-standup", "Standup"),
     ),
+)
+
+private val MARKED_ROOM = VoiceRoomItem(
+    "v5",
+    "Five people",
+    listOf(
+        PersonItem("u-priya", "Priya", speaking = true),
+        PersonItem("u-sam", "Sam", muted = true),
+        PersonItem("u-noor", "Noor", serverMuted = true, deafened = true),
+        PersonItem("u-ivan", "Ivan", deafened = true),
+        PersonItem("u-mae", "Someone With A Name Long Enough To Never Fit On One Phone Row", muted = true),
+    ),
+    live = listOf(PersonItem("u-priya", "Priya")),
 )
 
 private val LUMEN = COMMUNITIES[1]
@@ -309,6 +324,14 @@ val SCREEN_STORIES: List<Story> = listOf(
             VoiceRoomCard(LUMEN_CHANNELS.voice[1], onJoin = none)
             VoiceRoomCard(VoiceRoomItem("v", "A voice room with a name too long to fit on a phone", listOf(PersonItem("p", "Priya"))), onJoin = none)
             VoiceRoomCard(LUMEN_CHANNELS.voice[0])
+        }
+    },
+    // H1: a room with one person, five with every mark, and thirty.
+    Story("screen-lounge-voice-room-card-people") {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(Tokens.Space.Sm)) {
+            VoiceRoomCard(VoiceRoomItem("v1", "One person", listOf(PersonItem("u-priya", "Priya", serverMuted = true))), onJoin = none)
+            VoiceRoomCard(MARKED_ROOM, onJoin = none, onWatchLive = ignore, onOpenPerson = ignore)
+            VoiceRoomCard(VoiceRoomItem("v30", "Thirty people", (1..30).map { PersonItem("u-$it", "Person $it", muted = it % 4 == 0) }), onJoin = none)
         }
     },
     Story("screen-lounge-sheet") { Lounge(allOpen = true) },

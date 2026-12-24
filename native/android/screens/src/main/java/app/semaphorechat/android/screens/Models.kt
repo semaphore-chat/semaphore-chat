@@ -148,7 +148,16 @@ data class TextChannelItem(
     val muted: Boolean = false,
 )
 
-data class PersonItem(val id: String, val name: String, val speaking: Boolean = false, val avatarFileId: String? = null)
+/** The three marks are for a voice room's people; [muted] is known only in the room you are in. */
+data class PersonItem(
+    val id: String,
+    val name: String,
+    val speaking: Boolean = false,
+    val avatarFileId: String? = null,
+    val muted: Boolean = false,
+    val deafened: Boolean = false,
+    val serverMuted: Boolean = false,
+)
 
 /** [live]: who is sharing their screen, known only for the room you are in. */
 data class VoiceRoomItem(val id: String, val name: String, val people: List<PersonItem> = emptyList(), val live: List<PersonItem> = emptyList())

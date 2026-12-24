@@ -1197,7 +1197,15 @@ class CoreStore(
                 VoiceRoomItem(
                     id = row.id,
                     name = row.name,
-                    people = row.voiceUsers.map { PersonItem(it.id, it.displayName ?: it.username, avatarFileId = it.avatarFileId) },
+                    people = row.voiceUsers.map {
+                        PersonItem(
+                            it.id,
+                            it.displayName ?: it.username,
+                            avatarFileId = it.avatarFileId,
+                            deafened = it.id in row.voiceDeafened,
+                            serverMuted = it.id in row.voiceServerMuted,
+                        )
+                    },
                 )
             },
         )

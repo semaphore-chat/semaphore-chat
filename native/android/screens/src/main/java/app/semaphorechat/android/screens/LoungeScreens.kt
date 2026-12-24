@@ -36,13 +36,11 @@ import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.Avatar
 import app.semaphorechat.android.kit.AvatarShape
 import app.semaphorechat.android.kit.AvatarSize
-import app.semaphorechat.android.kit.AvatarStack
 import app.semaphorechat.android.kit.Badge
 import app.semaphorechat.android.kit.BadgeTone
 import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.PillTone
 import app.semaphorechat.android.kit.voice.LIVE_MARK
-import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
@@ -57,11 +55,12 @@ import app.semaphorechat.android.kit.IconButtonVariant
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.ListRow
+import app.semaphorechat.android.kit.Presence
+import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.ListRowSize
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
-import app.semaphorechat.android.kit.StackPerson
 import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
@@ -73,7 +72,6 @@ import app.semaphorechat.android.kit.personColour
 import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.layout.WidthRange
-import app.semaphorechat.android.kit.talkingLine
 import app.semaphorechat.android.kit.voice.WatchText
 
 /** The Lounge's texts, shared with the tests. */
@@ -103,7 +101,10 @@ object LoungeText {
     fun menuLabel(name: String) = "$name, community menu"
     fun leaveTitle(name: String) = if (name.isBlank()) "Leave this community?" else "Leave ${name.trim()}?"
     fun leaveBody(inCall: Boolean) = if (inCall) "$LEAVE_BODY $LEAVE_IN_CALL" else LEAVE_BODY
-    fun talking(names: String) = "Talking: $names"
+    /** In a voice room with no one in it. */
+    const val NOBODY_HERE = "Nobody here"
+    /** What a talking person's row says to TalkBack. */
+    const val TALKING = "talking"
 }
 
 /**
@@ -128,13 +129,6 @@ fun channelRowLabel(channel: TextChannelItem): String = listOfNotNull(
         else -> null
     },
 ).joinToString(", ")
-
-/** The people line of a voice room card (the web's `VoiceRoomCard`). */
-fun peopleLine(people: List<PersonItem>): String = when (people.size) {
-    0 -> "Nobody here"
-    1 -> "1 person here"
-    else -> "${people.size} people here"
-}
 
 /** The communities the sheet's search keeps: a case-insensitive match anywhere in the name. */
 fun filterCommunities(communities: List<CommunitySummary>, query: String): List<CommunitySummary> {
@@ -297,9 +291,11 @@ fun CommunityLeft(
     onCreateChannel: (() -> Unit)? = null,
     /** A live person's row on the current room's card was pressed. */
     onWatchLive: ((String) -> Unit)? = null,
+    /** A person in a voice room was pressed: their profile. */
+    onOpenPerson: ((String) -> Unit)? = null,
 ) {
     when {
-        home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions, selectedChannelId, onOpenMenu, menuOpen, onCreateChannel, onWatchLive)
+        home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions, selectedChannelId, onOpenMenu, menuOpen, onCreateChannel, onWatchLive, onOpenPerson)
         communities is Load.Failed -> Alert(
             AlertSeverity.Danger,
             title = LoungeText.COMMUNITIES_FAILED,
@@ -362,6 +358,7 @@ private fun CommunityHome(
     menuOpen: Boolean,
     onCreateChannel: (() -> Unit)?,
     onWatchLive: ((String) -> Unit)?,
+    onOpenPerson: ((String) -> Unit)?,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         item(key = "header") {
@@ -440,7 +437,12 @@ private fun CommunityHome(
                 if (voice.isNotEmpty()) {
                     sectionTitle(LoungeText.VOICE)
                     items(voice, key = { "v-${it.id}" }) { room ->
-                        VoiceRoomCard(room, onJoin = onJoinVoice?.let { join -> { join(home.community.id, room.id) } }, onWatchLive = onWatchLive)
+                        VoiceRoomCard(
+                            room,
+                            onJoin = onJoinVoice?.let { join -> { join(home.community.id, room.id) } },
+                            onWatchLive = onWatchLive,
+                            onOpenPerson = onOpenPerson,
+                        )
                     }
                 }
             }
@@ -500,11 +502,18 @@ private fun ChannelRow(channel: TextChannelItem, selected: Boolean, onOpenChanne
 private fun mentionLabel(count: Int) = if (count == 1) "1 mention" else "$count mentions"
 
 /**
- * A voice room on the community home (the web's `VoiceRoomCard`). The Join button shows only
- * when [onJoin] is given: until voice is wired the card is as it was.
+ * A voice room on the community home (the web's `VoiceRoomCard`): its name, then who is in it,
+ * each with their marks. The Join button shows only when [onJoin] is given: until voice is wired
+ * the card is as it was. A press on a person opens their profile; on someone live it opens the
+ * call with their share large, and a long press opens the profile.
  */
 @Composable
-internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null, onWatchLive: ((String) -> Unit)? = null) {
+internal fun VoiceRoomCard(
+    room: VoiceRoomItem,
+    onJoin: (() -> Unit)? = null,
+    onWatchLive: ((String) -> Unit)? = null,
+    onOpenPerson: ((String) -> Unit)? = null,
+) {
     Card(modifier = Modifier.padding(vertical = Tokens.Space.Xs)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Icon(Icons.Volume2, size = IconSize.Md)
@@ -513,25 +522,56 @@ internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null, on
                 Button(LoungeText.JOIN, onClick = onJoin, variant = ButtonVariant.Soft, size = ButtonSize.Sm, startIcon = Icons.Mic)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-            AvatarStack(room.people.map { StackPerson(it.id, it.name, it.speaking, it.avatarFileId) })
-            Text(peopleLine(room.people), variant = TextVariant.Meta, tone = TextTone.Secondary)
-        }
-        val talking = room.people.filter { it.speaking }.map { it.name }
-        if (talking.isNotEmpty()) {
-            Text(LoungeText.talking(talkingLine(talking)), variant = TextVariant.Meta, tone = TextTone.Accent, truncate = true)
-        }
-        // Who is live, each a press into the call with their share large.
-        room.live.forEach { person ->
+        val live = room.live.associateBy { it.id }
+        // Someone the call has and the server's list doesn't yet is listed while live.
+        val people = room.people + room.live.filter { sharer -> room.people.none { it.id == sharer.id } }
+        if (people.isEmpty()) Text(LoungeText.NOBODY_HERE, variant = TextVariant.Meta, tone = TextTone.Secondary)
+        people.forEach { person ->
+            val watch = onWatchLive?.takeIf { person.id in live }
+            val profile = onOpenPerson?.let { open -> { open(person.id) } }
             ListRow(
                 person.name,
-                leading = { SpeakingAvatar(person.name, colourId = person.id, size = AvatarSize.Md, speaking = person.speaking, picture = person.avatarFileId) },
-                trailing = { Pill(LIVE_MARK, tone = PillTone.Danger) },
-                onClick = onWatchLive?.let { watch -> { watch(person.id) } },
-                clickLabel = WatchText.watchScreen(person.name),
+                leading = {
+                    Avatar(
+                        person.name,
+                        colour = personColour(person.id),
+                        size = AvatarSize.Sm,
+                        // A muted person shows no ring: who is talking can lag their mute.
+                        presence = if (person.speaking && !person.muted && !person.serverMuted) Presence.Speaking else null,
+                        decorative = true,
+                        picture = person.avatarFileId,
+                    )
+                },
+                trailing = { VoiceMarks(person, isLive = person.id in live) },
+                spokenState = if (person.speaking && !person.muted && !person.serverMuted) LoungeText.TALKING else null,
+                onClick = watch?.let { { it(person.id) } } ?: profile,
+                clickLabel = if (watch != null) WatchText.watchScreen(person.name) else profile?.let { VIEW_PROFILE },
+                onLongClick = profile?.takeIf { watch != null },
+                longClickLabel = VIEW_PROFILE.takeIf { watch != null && profile != null },
             )
         }
     }
+}
+
+/** A person's marks at the end of their row: Live, muted (by whom) and deafened. */
+@Composable
+private fun VoiceMarks(person: PersonItem, isLive: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+        if (isLive) Pill(LIVE_MARK, tone = PillTone.Danger)
+        if (person.serverMuted) {
+            Icon(Icons.MicOff, size = IconSize.Sm, label = VoiceMarkText.SERVER_MUTED, colour = Kit.palette.danger)
+        } else if (person.muted) {
+            Icon(Icons.MicOff, size = IconSize.Sm, label = VoiceMarkText.MUTED)
+        }
+        if (person.deafened) Icon(Icons.HeadphoneOff, size = IconSize.Sm, label = VoiceMarkText.DEAFENED)
+    }
+}
+
+/** The marks' spoken names. */
+object VoiceMarkText {
+    const val SERVER_MUTED = "Muted by a moderator"
+    const val MUTED = "Muted"
+    const val DEAFENED = "Deafened"
 }
 
 /** The dock as the phone's bottom bar: the Inbox, the communities, then "All" (the web's `ShellDock`). */

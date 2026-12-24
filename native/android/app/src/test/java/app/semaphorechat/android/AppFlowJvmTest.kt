@@ -1437,7 +1437,7 @@ class AppFlowJvmTest {
                 id = id, communityId = "c", name = id, kind = kind, isPrivate = private, position = 0,
                 unreadCount = 0u, mentionCount = 2u,
                 voiceUsers = listOf(UserView("u", "priya", "Priya", null), UserView("v", "sam", null, null)),
-                voiceDeafened = emptyList(), voiceServerMuted = emptyList(),
+                voiceDeafened = listOf("u"), voiceServerMuted = listOf("v"),
                 slowmodeSeconds = 0u, permissions = null as ChannelPermissions?, preset = preset,
             )
         val mapped = CoreStore.channelsOf(
@@ -1450,6 +1450,8 @@ class AppFlowJvmTest {
         )
         assertEquals(listOf(ChannelIcon.Megaphone, ChannelIcon.Lock), mapped.text.map { it.icon })
         assertEquals(listOf("Priya", "sam"), mapped.voice.single().people.map { it.name })
+        assertEquals(listOf(true, false), mapped.voice.single().people.map { it.deafened })
+        assertEquals(listOf(false, true), mapped.voice.single().people.map { it.serverMuted })
         assertEquals("You were banned from Lumen.", CoreStore.removalMessage("Lumen", RemovalCause.Banned(null, null)))
         assertEquals("A community you were in was deleted.", CoreStore.removalMessage("", RemovalCause.Deleted))
         // Leaving is the user's own doing: nothing to say.
