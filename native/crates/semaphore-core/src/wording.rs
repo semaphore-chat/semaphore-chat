@@ -1,10 +1,66 @@
 //! Words and formats both native apps show, so that they can't differ.
 
+use std::time::Duration;
+
+use crate::model::{MentionCandidate, MentionKind};
+
 /// An invite that reached its maximum number of uses.
 pub const USED_UP: &str = "Used up";
 
 /// For a failure whose own words may not be shown, where the screen has no line of its own.
 pub const SERVER_ERROR: &str = "The server answered with an error. Try again in a moment.";
+
+/// "42 s", "12 min", "2 h 5 min": the web's `formatTimeLeft`. Rounded up, so it never reads "0".
+pub fn format_time_left(left: Duration) -> String {
+    let seconds = left.as_millis().div_ceil(1000).max(1);
+    if seconds < 60 {
+        return format!("{seconds} s");
+    }
+    let minutes = seconds.div_ceil(60);
+    if minutes < 60 {
+        return format!("{minutes} min");
+    }
+    match (minutes / 60, minutes % 60) {
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+/// The line over the message field while slow mode holds the next send.
+pub fn slowmode_line(left_ms: u64) -> String {
+    format!(
+        "Slow mode: you can send again in {}",
+        format_time_left(Duration::from_millis(left_ms))
+    )
+}
+
+/// How a mention suggestion reads: the name, and the quieter line saying who or what it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuggestionText {
+    pub name: String,
+    pub detail: String,
+}
+
+/// A person reads as their name over their handle; anything else as what is inserted over what it
+/// does ("@here" over who hears it, "@devs" over "4 members").
+pub fn mention_suggestion_text(candidate: &MentionCandidate) -> SuggestionText {
+    if candidate.kind == MentionKind::User {
+        return SuggestionText {
+            name: candidate.label.clone(),
+            detail: candidate.insert_text.clone(),
+        };
+    }
+    // Core's label for @here and @channel is the word again: say who hears it.
+    let detail = match (candidate.kind, candidate.id.as_str()) {
+        (MentionKind::Special, "here") => "Notify online members in this channel",
+        (MentionKind::Special, "channel") => "Notify all members in this channel",
+        _ => candidate.label.as_str(),
+    };
+    SuggestionText {
+        name: candidate.insert_text.clone(),
+        detail: detail.to_owned(),
+    }
+}
 
 /// The line for a failed call that never reached the server, by its client code.
 pub fn connection_problem(code: &str) -> Option<&'static str> {
@@ -62,5 +118,50 @@ mod tests {
         assert_eq!(count_label(1_000_000), "1M");
         assert_eq!(count_label(1_250_000), "1.3M");
         assert_eq!(count_label(999_950_000), "1B");
+    }
+}
+
+#[cfg(test)]
+mod suggestion_tests {
+    use super::*;
+
+    fn candidate(kind: MentionKind, id: &str, label: &str, insert: &str) -> MentionCandidate {
+        MentionCandidate {
+            kind,
+            id: id.into(),
+            label: label.into(),
+            insert_text: insert.into(),
+            avatar_file_id: None,
+        }
+    }
+
+    #[test]
+    fn suggestions_say_who_or_what_they_are() {
+        let read = |c| {
+            let text = mention_suggestion_text(&c);
+            (text.name, text.detail)
+        };
+        let is = |name: &str, detail: &str| (name.to_owned(), detail.to_owned());
+        assert_eq!(
+            read(candidate(MentionKind::User, "u", "Ava Chen", "@ava")),
+            is("Ava Chen", "@ava")
+        );
+        assert_eq!(
+            read(candidate(MentionKind::Special, "here", "here", "@here")),
+            is("@here", "Notify online members in this channel")
+        );
+        assert_eq!(
+            read(candidate(
+                MentionKind::Special,
+                "channel",
+                "channel",
+                "@channel"
+            )),
+            is("@channel", "Notify all members in this channel")
+        );
+        assert_eq!(
+            read(candidate(MentionKind::Alias, "g", "4 members", "@devs")),
+            is("@devs", "4 members")
+        );
     }
 }

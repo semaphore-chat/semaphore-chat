@@ -257,9 +257,9 @@ class ComposerModesFlowJvmTest {
             // suggest, and no search for it (the edit already carries the mention's id).
             val candidates = AtomicInteger()
             val counted = object : SemaphoreCoreInterface by core {
-                override fun mentionCandidates(communityId: String, query: String): List<MentionCandidate> {
+                override fun channelMentionCandidates(communityId: String, channelId: String, query: String): List<MentionCandidate> {
                     candidates.incrementAndGet()
-                    return core.mentionCandidates(communityId, query)
+                    return core.channelMentionCandidates(communityId, channelId, query)
                 }
             }
             val quiet = ComposerStore(Conversation.Channel(channelId), communityId, channelId, counted, scope) { now }

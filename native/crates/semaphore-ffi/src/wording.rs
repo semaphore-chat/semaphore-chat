@@ -1,8 +1,20 @@
 //! Core's shared words and formats (`semaphore_core::wording`).
 
-use semaphore_core::model::ErrorView;
+use semaphore_core::model::{ErrorView, MentionCandidate};
 use semaphore_core::platform::CoreError;
-use semaphore_core::wording;
+use semaphore_core::wording::{self, SuggestionText};
+
+#[uniffi::remote(Record)]
+pub struct SuggestionText {
+    pub name: String,
+    pub detail: String,
+}
+
+/// How a mention suggestion reads.
+#[uniffi::export]
+pub fn mention_suggestion_text(candidate: MentionCandidate) -> SuggestionText {
+    wording::mention_suggestion_text(&candidate)
+}
 
 /// The line the user may see about a failure (`CoreError::shown`); null for the caller's own.
 #[uniffi::export]

@@ -52,7 +52,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | Channel list with unread and mention marks | done | `screens/LoungeScreens.kt:305` | |
 | Communities | Voice room cards with who's in and who's talking | done | `screens/LoungeScreens.kt:331` | |
 | Communities | Private channels (shown to members, lock icon) | done | `screens/ChatScreen.kt:649` | |
-| Communities | Composer gates: read-only, slowmode, timeout | partial: no slow-mode countdown, so a message sent too early fails (read-only and timeout are done) | `app/Composer.kt:320` | |
+| Communities | Composer gates: read-only, slowmode, timeout | done: in slow mode the words stay, Send is off and core's line counts down (read-only and timeout replace the field) | `app/Composer.kt`, `screens/ComposerArea.kt`, `native/crates/semaphore-core/src/commands/slowmode.rs` | |
 | Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
 | Communities | Member list: online/offline, hoisted roles, role colours | done: the members sheet, with a group per role shown separately (core's, by role id), Online and Offline, names in role colours (core's `role_colour` for the theme; offline ones stay dim), "N online" and "Showing N online members" when the online list is cut. Names on messages, reply quotes, search results and pins are coloured too (not in DMs, on webhooks or on rows that mention you), and a profile's role pills carry the dot | `screens/MembersSheet.kt:50`, `app/CoreStore.kt:909` (#1194) | |
 | Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; friends and Block in its action slot, #1174; moderation goes there too: #1190) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
@@ -68,7 +68,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Send with nonce, optimistic row, retry/discard a failed send | done | `app/Composer.kt:570`, `app/ConversationStore.kt:636` | |
 | Messaging | Markdown display (bold, italic, strike, code, code blocks, links) | done | `kit/kit/chat/MessageText.kt:166` | |
 | Messaging | Drafts per conversation | done (in memory) | `app/AppModel.kt:526` | |
-| Messaging | Mentions: @user, @here/@everyone, groups, #channel autocomplete | done | `app/Composer.kt:256` | |
+| Messaging | Mentions: @user, @here/@everyone, groups, #channel autocomplete | done: in DMs and groups their people, in a private channel those who see it; a row says who @here reaches and how many a group holds (core's words). A thread in a DM suggests nobody | `app/Composer.kt` | |
 | Messaging | Replies: quote, jump to the original, reply from a message | partial: tapping a quote does not jump to the original | `screens/ChatScreen.kt:845`, `app/ConversationStore.kt:492` | |
 | Messaging | Pending reply shows its quote | done: the reply banner shows the parent's author and first line, and the pending row carries the quote at once | `app/Composer.kt:751`, `screens/ComposerArea.kt` (#1169) | #1163 |
 | Messaging | Threads: screen, replies, composer, follow | done | `screens/ThreadScreen.kt:83`, `app/ConversationStore.kt:525` | |
@@ -238,7 +238,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
 | Auth and onboarding | 9 | 0 | 0 | 0 | 1 |
-| Communities and channels | 12 | 1 | 0 | 0 | 0 |
+| Communities and channels | 13 | 0 | 0 | 0 | 0 |
 | Messaging | 32 | 4 | 0 | 0 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
 | Voice, video, replay | 26 | 0 | 1 | 0 | 1 |
@@ -248,7 +248,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 7 | 0 | 0 | 0 | 1 |
 | Platform | 7 | 1 | 0 | 0 | 1 |
-| **Total** | **134** | **6** | **1** | **0** | **8** |
+| **Total** | **135** | **5** | **1** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 

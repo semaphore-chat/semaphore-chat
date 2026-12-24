@@ -41,6 +41,8 @@ pub const OPTIMISTIC_ID_PREFIX: &str = "pending-";
 #[derive(Debug, Clone)]
 pub struct PendingSend {
     pub conversation: Conversation,
+    /// The channel whose slow mode this counts against.
+    pub slowmode_channel: Option<String>,
     pub client_id: String,
     pub event: &'static str,
     pub payload: Value,
@@ -298,6 +300,7 @@ impl State {
         send.in_flight = false;
         let conversation = send.conversation.clone();
         let client_id = send.client_id.clone();
+        let slowmode_channel = send.slowmode_channel.clone();
         match outcome {
             SendOutcome::NoSocket => {
                 send.parked_since.get_or_insert(now);
@@ -305,7 +308,10 @@ impl State {
                     self.fail_send(nonce, no_connection());
                 }
             }
-            SendOutcome::Failed(error) => self.fail_send(nonce, error),
+            SendOutcome::Failed(error) => {
+                self.slowmode_refused(slowmode_channel.as_deref(), &error, now);
+                self.fail_send(nonce, error);
+            }
             SendOutcome::DeletedWhileSending => {
                 self.sends.remove(nonce);
                 // Its files have nowhere to go.
@@ -316,6 +322,7 @@ impl State {
             }
             SendOutcome::Delivered { message_id } => {
                 self.sends.remove(nonce);
+                self.slowmode_delivered(slowmode_channel.as_deref(), now);
                 let Some(window) = self.windows.get_mut(&conversation) else {
                     return;
                 };
@@ -345,7 +352,7 @@ impl State {
     /// A send whose message is among its conversation's rows has been delivered, however it got
     /// there: an ack or echo can be lost, and a page brings the message. Runs on every change of
     /// state, so it does nothing while no send is unsettled.
-    pub(crate) fn settle_loaded_sends(&mut self) {
+    pub(crate) fn settle_loaded_sends(&mut self, now: u64) {
         if self.sends.is_empty() || self.me_id().is_empty() {
             return;
         }
@@ -368,7 +375,9 @@ impl State {
             })
             .collect();
         for (nonce, conversation, client_id, message_id, deleted) in landed {
-            self.sends.remove(&nonce);
+            let sent = self.sends.remove(&nonce);
+            let channel = sent.and_then(|send| send.slowmode_channel);
+            self.slowmode_delivered(channel.as_deref(), now);
             if let Some(window) = self.windows.get_mut(&conversation) {
                 window.adopt(&client_id, &message_id);
             }
@@ -527,6 +536,7 @@ impl Core {
                 nonce.clone(),
                 PendingSend {
                     conversation: conversation.clone(),
+                    slowmode_channel: state.slowmode_channel(&conversation),
                     client_id: client_id.clone(),
                     event,
                     payload,

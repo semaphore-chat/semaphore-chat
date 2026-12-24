@@ -561,8 +561,10 @@ impl State {
                 .get(&send.conversation)
                 .is_some_and(|window| window.holds_placeholder(&send.client_id))
         });
-        if !waiting {
-            self.sends.remove(nonce);
+        if !waiting && let Some(send) = self.sends.remove(nonce) {
+            // The ack will find nothing left to settle: the slow-mode wait starts here.
+            let now = self.w4_platform.now_ms;
+            self.slowmode_delivered(send.slowmode_channel.as_deref(), now);
         }
     }
 

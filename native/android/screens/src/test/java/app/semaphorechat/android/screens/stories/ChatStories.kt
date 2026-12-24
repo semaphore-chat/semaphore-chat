@@ -190,7 +190,8 @@ private val PICKED = listOf(
     PickedFileModel("a file name long enough that it cannot fit on one phone line at all.tar.gz", 10L * 1024 * 1024),
 )
 
-private fun suggestion(kind: SuggestionKind, id: String, label: String, insert: String) = MentionSuggestion(kind, id, label, insert)
+private fun suggestion(kind: SuggestionKind, id: String, label: String, insert: String, detail: String? = insert.takeIf { kind == SuggestionKind.User }) =
+    MentionSuggestion(kind, id, label, insert, detail = detail)
 
 /** Forty rows, three authors, a few minutes apart. */
 private val LONG: List<ChatMessage> = (1L..40L).map { n ->
@@ -324,6 +325,29 @@ val CHAT_STORIES: List<Story> = listOf(
                 files = PICKED.take(1),
                 fileProblem = "Couldn't read \"holiday.mov\"\nFile \"a file name long enough that it cannot fit on one phone line at all.tar.gz\" exceeds the 100 MB size limit",
             ),
+        )
+    },
+    // @here, @channel and mention groups say what they reach (core's words).
+    Story("screen-composer-mention-groups") {
+        Chat(
+            ready(CONVERSATION),
+            draft = TextFieldValue("@", TextRange(1)),
+            composer = ComposerModel(
+                suggestions = listOf(
+                    suggestion(SuggestionKind.Special, "here", "@here", "@here", "Notify online members in this channel"),
+                    suggestion(SuggestionKind.Special, "channel", "@channel", "@channel", "Notify all members in this channel"),
+                    suggestion(SuggestionKind.Alias, "g1", "@designers", "@designers", "4 members"),
+                    suggestion(SuggestionKind.Alias, "g2", "@the-release-and-incident-response-on-call-group", "@the-release-and-incident-response-on-call-group", "1 member"),
+                ),
+            ),
+        )
+    },
+    // Slow mode: the words stay, Send is off and the wait counts down.
+    Story("screen-composer-slow-mode") {
+        Chat(
+            ready(CONVERSATION),
+            draft = TextFieldValue("And another thing", TextRange(17)),
+            composer = ComposerModel(slowmode = "Slow mode: you can send again in 42 s"),
         )
     },
     Story("screen-composer-attach-off") { Chat(ready(CONVERSATION), composer = ComposerModel(canAttach = false)) },

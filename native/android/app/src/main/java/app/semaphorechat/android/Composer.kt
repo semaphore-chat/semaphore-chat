@@ -53,6 +53,7 @@ import uniffi.semaphore.MessageLink
 import uniffi.semaphore.MessageDraft
 import uniffi.semaphore.OutgoingFile
 import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.mentionSuggestionText
 
 /**
  * "Started typing" goes out at most this often while keys arrive: the web's `TYPING_DEBOUNCE_MS`
@@ -313,13 +314,19 @@ fun suggestionKind(kind: MentionKind): SuggestionKind = when (kind) {
     MentionKind.EMOJI -> SuggestionKind.Emoji
 }
 
-fun suggestionOf(candidate: MentionCandidate) = MentionSuggestion(
-    kind = suggestionKind(candidate.kind),
-    id = candidate.id,
-    label = candidate.label,
-    insertText = candidate.insertText,
-    avatarFileId = candidate.avatarFileId,
-)
+fun suggestionOf(candidate: MentionCandidate): MentionSuggestion {
+    val kind = suggestionKind(candidate.kind)
+    // Core's words for the row, as desktop's list reads. A channel is its name beside the `#` icon.
+    val text = if (kind == SuggestionKind.Channel) null else mentionSuggestionText(candidate)
+    return MentionSuggestion(
+        kind = kind,
+        id = candidate.id,
+        label = text?.name ?: candidate.label,
+        insertText = candidate.insertText,
+        avatarFileId = candidate.avatarFileId,
+        detail = text?.detail,
+    )
+}
 
 /** `formatTimeLeft`: "42 s", "12 min", "2 h 5 min". Rounded up, so it never reads "0". */
 fun timeLeftText(leftMs: Long): String {
@@ -409,6 +416,7 @@ class ComposerStore(
     private var channelName = ""
     private var query: String? = null
     private var access: ComposerAccess = ComposerAccess.Open
+    private var slowmode: String? = null
 
     /** A 1:1 DM's partner the reader blocked, as last read (#1259); null otherwise. Under [lock]. */
     private var blockedPartner: BlockedKind.BlockedUser? = null
@@ -543,10 +551,22 @@ class ComposerStore(
         onDraftChange(TextFieldValue(text, TextRange(caret)))
     }
 
+    /**
+     * Core's candidates for [query] here: a DM's or group's people, those who can see the
+     * channel, or the community's. A thread in a direct message has none.
+     */
+    private fun candidates(query: String): List<MentionCandidate> {
+        val dm = conversation as? Conversation.DirectMessage
+        if (dm != null) return core.dmMentionCandidates(dm.id, query)
+        val community = communityId ?: return emptyList()
+        return if (channelId == null) core.mentionCandidates(community, query) else core.channelMentionCandidates(community, channelId, query)
+    }
+
     /** A token typed out in full (`@sam`, `#design`): what core or the list while typing knows it as. */
     private fun lookup(token: String): MentionSuggestion? {
-        val community = communityId ?: return synchronized(lock) { seen[token] }
-        return core.mentionCandidates(community, token).firstOrNull { it.insertText == token }?.let(::suggestionOf)
+        val known = candidates(token).firstOrNull { it.insertText == token }?.let(::suggestionOf)
+        val community = communityId ?: return known ?: synchronized(lock) { seen[token] }
+        return known
             ?: synchronized(lock) { seen[token] }
             // A #channel: the community's text channels are loaded already, mentionables or not.
             ?: token.takeIf { it.startsWith('#') }?.let { name ->
@@ -768,6 +788,8 @@ class ComposerStore(
             saveEdit(current)
             return
         }
+        // Slow mode: the words stay until the wait is over.
+        if (slowmodeWait() != null) return
         val raw = draft.text
         val text = wellFormed(raw).trim()
         val reply = current as? ComposerMode.Replying
@@ -797,6 +819,8 @@ class ComposerStore(
                 core.sendMessageWithRow(conversation, MessageDraft(text, mentions, reply?.messageId, drafts))
                 // Sent: the copies are core's now; anything read into the draft is done with.
                 discard(sending.filter { it.file == null })
+                // The send starts a slow-mode wait.
+                readAccess()
             } catch (cancelled: CancellationException) {
                 restore(raw, picks, sending, null, reply = reply)
                 throw cancelled
@@ -1088,15 +1112,21 @@ class ComposerStore(
             ?: composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs())
         val attach = channel?.permissions?.attach != false
         channelName = channel?.name.orEmpty()
+        val wait = slowmodeWait()
         // Only a change re-reads the suggestions: reading them can itself make core send events.
         if (now != access || attach != canAttach || stateFlow.value.access != now) {
             access = now
             canAttach = attach
+            slowmode = wait
+            publish()
+        } else if (wait != slowmode || query != null) {
+            // While a mention is typed, a burst may have brought the people it is looking for.
+            slowmode = wait
             publish()
         }
-        // A timeout counts down while shown: read again each second until it is over.
+        // A timeout or a slow-mode wait counts down while shown: read again each second.
         val timedOut = (access as? ComposerAccess.Blocked)?.kind == BlockedKind.TimedOut
-        if (timedOut && shown && !closed && tick?.isActive != true) {
+        if ((timedOut || wait != null) && shown && !closed && tick?.isActive != true) {
             tick = scope.launch {
                 delay(1_000)
                 synchronized(lock) { tick = null }
@@ -1105,15 +1135,20 @@ class ComposerStore(
         }
     }
 
+    /** Core's slow-mode line for this channel, while the next message must wait. */
+    private fun slowmodeWait(): String? {
+        val community = communityId ?: return null
+        return channelId?.let { core.slowmodeWait(community, it) }
+    }
+
     /** Core's mention candidates for the community changed (members found, channels loaded). */
     fun mentionablesChanged(): Unit = synchronized(lock) { publish() }
 
     /** Under [lock]. */
     private fun publish() {
         val typed = query
-        val community = communityId
-        val suggestions = if (typed != null && access == ComposerAccess.Open && community != null) {
-            core.mentionCandidates(community, typed).take(SUGGESTIONS_MAX).map(::suggestionOf).onEach {
+        val suggestions = if (typed != null && access == ComposerAccess.Open) {
+            candidates(typed).take(SUGGESTIONS_MAX).map(::suggestionOf).onEach {
                 seen[it.insertText] = it
                 if (seen.size > SEEN_MAX) seen.remove(seen.keys.first())
             }
@@ -1135,6 +1170,7 @@ class ComposerStore(
             counter = length?.takeIf { it.showCounter }?.remaining?.toInt(),
             overLimit = length?.over == true,
             preparing = preparingNow,
+            slowmode = slowmode,
         )
     }
 

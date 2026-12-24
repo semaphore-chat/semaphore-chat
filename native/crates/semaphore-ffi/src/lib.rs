@@ -1225,6 +1225,11 @@ impl SemaphoreCore {
         self.sync(move |core| core.channels(community_id))
     }
 
+    /// The slow-mode line while this person may not send in the channel yet.
+    pub fn slowmode_wait(&self, community_id: String, channel_id: String) -> Option<String> {
+        self.sync(move |core| core.slowmode_wait(&community_id, &channel_id))
+    }
+
     pub fn channel_mention_candidates(
         &self,
         community_id: String,

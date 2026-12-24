@@ -381,6 +381,8 @@ data class MentionSuggestion(
     val insertText: String,
     /** A member's avatar file id, for their row in the list. */
     val avatarFileId: String? = null,
+    /** The quieter line: a handle, who @here reaches, how many a group holds (core's words). */
+    val detail: String? = null,
 )
 
 /** What Send does: send a new message, send one as a reply, or save an edit. */
@@ -411,6 +413,8 @@ data class ComposerModel(
     val overLimit: Boolean = false,
     /** Picked files still being copied in; Send waits for them. */
     val preparing: PreparingModel? = null,
+    /** Core's slow-mode line while the next message must wait; Send stays off. */
+    val slowmode: String? = null,
 )
 
 /**
