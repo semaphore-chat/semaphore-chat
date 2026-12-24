@@ -403,6 +403,7 @@ impl Core {
         direction: Option<MessagePageDirection>,
     ) -> Result<(Vec<MessageDto>, Option<String>), CoreError> {
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
+        let session = self.read(|state| state.session_epoch);
         let page = match conversation {
             Conversation::Channel { id } => {
                 services
@@ -432,7 +433,7 @@ impl Core {
                 });
             }
         }
-        .map_err(|error| self.backend_failed(error))?;
+        .map_err(|error| self.read_failed(session, error))?;
         // An empty string and no token both mean the start.
         let token = page.continuation_token.filter(|token| !token.is_empty());
         Ok((page.messages, token))
@@ -452,12 +453,13 @@ impl Core {
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
         let mut replies = Vec::new();
         let mut token = None;
+        let session = self.read(|state| state.session_epoch);
         while wanted() {
             let page = services
                 .backend
                 .threads_controller_get_replies(parent.to_owned(), token, Some(THREAD_PAGE_SIZE))
                 .await
-                .map_err(|error| self.backend_failed(error))?;
+                .map_err(|error| self.read_failed(session, error))?;
             replies.extend(page.replies);
             token = page.continuation_token.filter(|token| !token.is_empty());
             if token.is_none() || replies.len() >= MAX_ROWS {
@@ -470,11 +472,15 @@ impl Core {
     /// Runs a reload that fell due (`State::request_reset`). Seqs don't carry over: this is the
     /// reset the model warns about, so nothing does it while a span is held.
     pub(crate) async fn reset_window(&self, conversation: Conversation, target: LoadTarget) {
+        let session = self.read(|state| state.session_epoch);
         if target == LoadTarget::Visit {
             // Where it lands depends on what arrived during the gap.
             self.fresh_counts().await;
         }
         let step = self.write(|state, now| {
+            if state.session_epoch != session {
+                return Step::Done;
+            }
             // The server asked to be left alone: the timer reads it later.
             if state.windows.get(&conversation).is_some_and(|window| {
                 window.is_loaded() && window.stale && now < window.catch_up.server_wait_until_ms
@@ -601,6 +607,7 @@ impl Core {
             };
         };
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
+        let session = self.read(|state| state.session_epoch);
         match conversation {
             Conversation::Channel { id } => {
                 services
@@ -629,7 +636,7 @@ impl Core {
             }
         }
         .map(Fetched::Around)
-        .map_err(|error| self.backend_failed(error))
+        .map_err(|error| self.read_failed(session, error))
     }
 
     /// Reads from the live edge down to where the loaded rows begin, then merges.
@@ -706,7 +713,11 @@ impl Core {
             let (mut added, mut replaced) = (false, false);
             let current;
             let unbridged = {
-                let Some(window) = state.windows.get_mut(&conversation) else {
+                let Some(window) = state
+                    .windows
+                    .get_mut(&conversation)
+                    .filter(|window| window.is_own_read(epoch))
+                else {
                     return;
                 };
                 if window.epoch == epoch && window.catch_up.reading == Some(gaps) {
@@ -904,6 +915,10 @@ impl State {
         let Some(window) = self.windows.get_mut(conversation) else {
             return fetched.map(|_| ());
         };
+        // A window made since: the one this load was for is gone.
+        if window.predates(id) {
+            return Ok(());
+        }
         let Some(load) = window.load.take_if(|load| load.id == id) else {
             // Superseded or cancelled: whoever did that answers for the rows.
             window.end_fetch();

@@ -497,6 +497,7 @@ impl Core {
         let Some(services) = self.services() else {
             return;
         };
+        let session = self.read(|state| state.session_epoch);
         let empty = match services
             .backend
             .messages_controller_find_one(message_id.clone())
@@ -508,10 +509,17 @@ impl Core {
                 false
             }
         };
+        // Signed out meanwhile: the delete, or the release, would be someone else's.
+        if self.read(|state| state.session_epoch) != session {
+            return;
+        }
         if empty {
             match self.delete_message(message_id.clone(), None).await {
                 Ok(_) => return,
                 Err(error) => log::warn!("deleting an empty message failed: {error}"),
+            }
+            if self.read(|state| state.session_epoch) != session {
+                return;
             }
         }
         self.release_slot(message_id).await;

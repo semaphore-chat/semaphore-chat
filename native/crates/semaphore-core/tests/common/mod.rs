@@ -262,6 +262,8 @@ pub struct FakeBackend {
     pub gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// The next channel page fails with this, after its gate.
     pub page_error: Mutex<Option<BackendError>>,
+    /// Holds the next thread replies read.
+    pub replies_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// The next thread replies read fails with this.
     pub replies_error: Mutex<Option<BackendError>>,
     /// Likewise for the next around-page.
@@ -866,6 +868,10 @@ impl MessagesBackend for FakeBackend {
         token: Option<String>,
         limit: Option<i64>,
     ) -> BackendResult<wire::ThreadRepliesResponseDto> {
+        let gate = self.replies_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         if let Some(error) = self.replies_error.lock().unwrap().take() {
             return Err(error);
         }
@@ -1331,6 +1337,8 @@ pub struct FakeRealtime {
     pub acks: Mutex<VecDeque<Ack>>,
     pub sent: Mutex<Vec<(String, Value)>>,
     pub emitted: Mutex<Vec<(String, Value)>>,
+    /// Holds the next emit, before it succeeds or fails.
+    pub emit_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// Every `emit` fails while set.
     pub emit_fails: Mutex<bool>,
     pub calls: Mutex<Vec<String>>,
@@ -1393,6 +1401,10 @@ impl Realtime for FakeRealtime {
     }
     async fn emit(&self, event: String, payload: Value) -> Result<(), RealtimeError> {
         self.emitted.lock().unwrap().push((event, payload));
+        let gate = self.emit_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         if *self.emit_fails.lock().unwrap() {
             return Err(RealtimeError::Closed);
         }
@@ -1723,6 +1735,17 @@ impl Rig {
     }
 
     /// Applies every list change so far to `rows`, and returns all the events.
+    /// Signs out, and in again as another user.
+    pub async fn someone_else(&self) {
+        self.core.sign_out().await.unwrap();
+        self.backend.w3.answer("profile", user_json("other"));
+        self.core
+            .sign_in("http://server".into(), "other".into(), "pw".into())
+            .await
+            .unwrap();
+        self.core.ingest(connected());
+    }
+
     pub fn sync(&mut self) -> Vec<CoreEvent> {
         let events = self.events.take();
         for event in &events {

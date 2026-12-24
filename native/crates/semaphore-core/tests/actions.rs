@@ -2451,3 +2451,43 @@ async fn a_lost_pin_echo_does_not_hide_a_later_pin() {
     rig.sync();
     assert!(rig.row(&id).pinned);
 }
+
+#[tokio::test]
+async fn a_removed_message_read_in_an_ended_session_does_not_reach_the_next() {
+    let id = uuid(1);
+    let mut rig = rig_with_capabilities(vec![message(&id, "ava", "rude")], true, true, true).await;
+    rig.settle().await;
+    let mut server_copy = message_json(&id, "ava", "rude");
+    server_copy["deletedAt"] = json!("2026-09-22T19:00:00Z");
+    rig.backend
+        .actions
+        .found
+        .lock()
+        .unwrap()
+        .insert(id.clone(), dto(server_copy));
+    let release = rig.backend.hold_next_action();
+    rig.core.ingest(event(
+        "deleteMessage",
+        json!({
+            "messageId": id, "channelId": CHANNEL, "directMessageGroupId": null,
+            "removal": "soft",
+        }),
+    ));
+    let core = rig.core.clone();
+    let reading = tokio::spawn(async move { core.run_until_idle().await });
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    rig.someone_else().await;
+    rig.sync();
+    rig.rows.clear();
+    // The next reader's server shows it as it is for them.
+    rig.backend
+        .set_messages(vec![message(&id, "ava", "for the new reader")]);
+    rig.core.open_conversation(channel()).await.unwrap();
+    release.send(()).unwrap();
+    reading.await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.row(&id).display, "for the new reader");
+    assert!(!rig.row(&id).removed);
+}

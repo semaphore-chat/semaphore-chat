@@ -1203,11 +1203,16 @@ impl Core {
         let Some(services) = self.services() else {
             return;
         };
+        let session = self.read(|state| state.session_epoch);
         let result = services
             .backend
             .messages_controller_find_one(message_id.clone())
             .await;
         self.write(|state, _| {
+            // Answered for whoever was signed in then: this reader may not see it.
+            if state.session_epoch != session {
+                return;
+            }
             let dto = state.find_message(&message_id);
             match result {
                 Ok(fresh) => state.replace_everywhere(&fresh),

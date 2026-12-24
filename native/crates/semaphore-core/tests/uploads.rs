@@ -1210,3 +1210,37 @@ async fn a_send_deleted_while_it_was_sending_drops_its_files() {
     assert_eq!(rig.core.held_upload_jobs(), 0);
     assert!(rig.backend.uploads.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_empty_message_is_not_deleted_by_the_next_session() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let nonce = rig
+        .core
+        .send_message(channel(), draft_with_text("", &[("only.txt", 10)]))
+        .await
+        .unwrap();
+    rig.sync();
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    server_has(&rig, message("real", ME, ""));
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+    // Held as it reads the message, before it deletes it.
+    let release = rig.backend.hold_next_action();
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    wait_until(|| rig.backend.action_calls().contains(&"find_one real".into())).await;
+
+    rig.someone_else().await;
+    release.send(()).unwrap();
+    driver.await.unwrap();
+    rig.core.run_until_idle().await;
+
+    assert_eq!(deletes(&rig), 0);
+    assert!(rig.backend.attaches.lock().unwrap().is_empty());
+}

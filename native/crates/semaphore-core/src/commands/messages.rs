@@ -198,7 +198,11 @@ impl Core {
             };
             let page = self.fetch_page(&conversation, cursor.clone()).await;
             let again = self.write(|state, _| {
-                let Some(window) = state.windows.get_mut(&conversation) else {
+                let Some(window) = state
+                    .windows
+                    .get_mut(&conversation)
+                    .filter(|window| window.is_own_read(epoch))
+                else {
                     return false;
                 };
                 let mut again = false;
@@ -258,7 +262,11 @@ impl Core {
             let again = self.write(|state, _| {
                 let mut out_of_room = false;
                 let mut again = false;
-                if let Some(window) = state.windows.get_mut(&conversation) {
+                if let Some(window) = state
+                    .windows
+                    .get_mut(&conversation)
+                    .filter(|window| window.is_own_read(epoch))
+                {
                     if let Ok((rows, token)) = &page
                         && window.epoch == epoch
                     {
@@ -371,7 +379,9 @@ impl Core {
         let ended = self.counts_read_ended().notified();
         let mut ended = std::pin::pin!(ended);
         ended.as_mut().enable();
-        let waiting_as = self.write(|state, now| {
+        let (session, waiting_as) = self.write(|state, now| {
+            let session = state.session_epoch;
+            let waiting_as = (|| {
             if matches!(conversation, Conversation::Thread { .. }) {
                 return None;
             }
@@ -394,6 +404,8 @@ impl Core {
             }
             state.reading.waiting = Some(conversation.clone());
             Some(state.reading.opens)
+            })();
+            (session, waiting_as)
         });
         let mut timed_out = false;
         if waiting_as.is_some() {
@@ -401,6 +413,10 @@ impl Core {
             timed_out = tokio::time::timeout(wait, ended).await.is_err();
         }
         let step = self.write(|state, _| {
+            // Signed out meanwhile: the count of opens starts over, and says nothing.
+            if state.session_epoch != session {
+                return Step::Done;
+            }
             if let Some(mine) = waiting_as {
                 if timed_out {
                     state.reading.counts_wait_spent = true;
@@ -602,13 +618,16 @@ impl Core {
 
     /// The mark core owes for what the reader has seen (`Effect::MarkRead`).
     pub(crate) async fn send_read_mark(&self, conversation: Conversation, message_id: String) {
+        let session = self.read(|state| state.session_epoch);
         if self
             .mark_read(conversation.clone(), message_id)
             .await
             .is_err()
         {
             self.write(|state, _| {
-                if let Some(window) = state.windows.get_mut(&conversation) {
+                if state.session_epoch == session
+                    && let Some(window) = state.windows.get_mut(&conversation)
+                {
                     window.mark_failed = true;
                 }
             });

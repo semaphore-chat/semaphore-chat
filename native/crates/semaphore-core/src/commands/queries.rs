@@ -453,6 +453,19 @@ impl Core {
         failed(error)
     }
 
+    /// As [`Self::backend_failed`], for a read begun in session `session`: one that has ended
+    /// since says nothing about this one, so its refusal doesn't end it.
+    pub(crate) fn read_failed(
+        &self,
+        session: u64,
+        error: crate::backend::BackendError,
+    ) -> CoreError {
+        if self.read(|state| state.session_epoch) != session {
+            return failed(error);
+        }
+        self.backend_failed(error)
+    }
+
     /// As [`Self::backend_failed`], but a refusal the server explained (a 4xx other than 401 and
     /// 429, with a message) is `CoreError::Refused`, its message shown as it is.
     pub(crate) fn backend_refused(&self, error: crate::backend::BackendError) -> CoreError {
