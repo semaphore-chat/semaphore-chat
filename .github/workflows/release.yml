@@ -1,20 +1,19 @@
 name: Release
 
-# The GitHub release of a `vX.Y.Z` tag: one release for the server, the web app, the Electron
-# desktop app and the native clients. docker-publish.yml and helm-publish.yml run on the same tag
-# on their own and never touch the GitHub release.
+# The GitHub release of a `vX.Y.Z` tag: one release for the server, the web app and the native
+# clients. docker-publish.yml and helm-publish.yml run on the same tag on their own and never
+# touch the GitHub release.
 #
-#   - Builds Electron (electron-build.yml, called) and native (native-build-release.yml, called:
-#     the Linux packages, the Windows zip and installer, the signed APK, latest.json signed with
-#     NATIVE_UPDATE_SIGNING_KEY), then `assemble` combines them (.github/scripts/combine-release.py)
-#     with one SHA256SUMS and one body (.github/scripts/release-notes.sh), read-only.
+#   - Builds native (native-build-release.yml, called: the Linux packages, the Windows zip and
+#     installer, the signed APK, latest.json signed with NATIVE_UPDATE_SIGNING_KEY), then
+#     `assemble` turns it into the release (.github/scripts/combine-release.py) with one
+#     SHA256SUMS and one body (.github/scripts/release-notes.sh), read-only.
 #   - `publish` is the only job that creates or edits the release (`feed` writes too, only to
 #     the feed release), so nothing races: it creates a DRAFT with every asset, checks them, then
-#     publishes it as the repository's Latest (which the Electron app's updater reads); then the
-#     `feed` job moves the native update feed (native-preview-feed). Neither updater ever sees a
-#     release with half its files, and both jobs are re-runnable on their own.
-#   - A native failure fails the release. The dispatch input include_native=false is the escape
-#     hatch: Electron only, the feed left alone (it isn't for a tag push; see packaging.md).
+#     publishes it as the repository's Latest (which the stable download links follow); then the
+#     `feed` job moves the native update feed (native-preview-feed). Nobody, human or updater,
+#     sees a release with half its files, and both jobs are re-runnable on their own.
+#   - A native failure fails the release.
 #
 # Dry runs: a pull request that touches the release plumbing, and every manual dispatch, build
 # everything, sign with throwaway keys, use no secret, create no tag or release, and upload the
@@ -35,19 +34,10 @@ on:
         description: 'Version to dry-run, X.Y.Z (nothing is published; push the tag to release)'
         type: string
         required: true
-      include_native:
-        description: 'Build and ship the native clients (off: Electron only, feed untouched)'
-        type: boolean
-        default: true
-      electron_source_ref:
-        description: 'Build Electron from this branch, tag or SHA (empty: ELECTRON_SOURCE_REF)'
-        type: string
-        required: false
   pull_request:
     paths:
       - '.github/workflows/release.yml'
       - '.github/workflows/native-build-release.yml'
-      - '.github/workflows/electron-build.yml'
       - '.github/scripts/combine-release.py'
       - '.github/scripts/release-notes.sh'
       - '.github/scripts/test-combine-release.sh'
@@ -70,11 +60,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  # The branch, tag or commit SHA the Electron app is built from; everything else, the version
-  # included, comes from the released commit. Empty: Electron is built from that commit too.
-  ELECTRON_SOURCE_REF: electron-classic
-
 jobs:
   prepare:
     name: Version and mode
@@ -86,9 +71,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       publish: ${{ steps.meta.outputs.publish }}
-      include_native: ${{ steps.meta.outputs.include_native }}
       previous: ${{ steps.meta.outputs.previous }}
-      electron_source_ref: ${{ steps.meta.outputs.electron_source_ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -104,11 +87,8 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           INPUT_VERSION: ${{ inputs.version }}
-          INPUT_NATIVE: ${{ inputs.include_native }}
-          INPUT_SOURCE_REF: ${{ inputs.electron_source_ref }}
         run: |
           set -euo pipefail
-          include_native=true
           publish=false
           case "$EVENT" in
             push)
@@ -117,12 +97,11 @@ jobs:
               publish=true
               ;;
             workflow_dispatch)
-              # From a branch only: called workflows see the caller's ref, and a tag ref (say an
-              # electron-v* one) must never look like a tag push to them.
+              # From a branch only: called workflows see the caller's ref, and a tag ref must
+              # never look like a tag push to them.
               [ "$REF_TYPE" = branch ] \
                 || { echo "::error::dispatch a dry run from a branch, not a $REF_TYPE ($REF_NAME)"; exit 1; }
               version="${INPUT_VERSION#v}"
-              [ "$INPUT_NATIVE" = false ] && include_native=false
               ;;
             pull_request)
               newest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)"
@@ -132,19 +111,10 @@ jobs:
               ;;
             *) echo "::error::unexpected event $EVENT"; exit 1 ;;
           esac
-          # Native builds plain X.Y.Z only (the Windows package step and the Android versionCode
-          # take no suffix). Electron alone also takes a pre-release suffix.
-          if [ "$include_native" = true ]; then
-            [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-              || { echo "::error::version '$version' is not X.Y.Z (a release with native needs a plain version; dispatch with include_native off to dry-run anything else)"; exit 1; }
-          else
-            [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] \
-              || { echo "::error::version '$version' is not a semantic version"; exit 1; }
-          fi
+          # Plain X.Y.Z only: the Windows package step and the Android versionCode take no suffix.
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || { echo "::error::version '$version' is not X.Y.Z"; exit 1; }
           tag="v$version"
-          electron_source_ref="${INPUT_SOURCE_REF:-$ELECTRON_SOURCE_REF}"
-          [[ "$electron_source_ref" =~ ^[A-Za-z0-9._/-]*$ ]] \
-            || { echo "::error::the Electron source ref is not a branch, tag or commit SHA"; exit 1; }
           # native-v* is the retired native-only release path; its tags (native-v0.1.0, native-v0.1.1)
           # still exist. One version, one build: such a tag of this version would clash with it.
           if git rev-parse --quiet --verify "refs/tags/native-v$version" >/dev/null; then
@@ -158,36 +128,17 @@ jobs:
             echo "version=$version"
             echo "tag=$tag"
             echo "publish=$publish"
-            echo "include_native=$include_native"
             echo "previous=$previous"
-            echo "electron_source_ref=$electron_source_ref"
           } >> "$GITHUB_OUTPUT"
           {
             echo "### Release $version"
             echo "- tag: \`$tag\` (previous: \`${previous:-none}\`)"
             echo "- publishes: **$publish**"
-            echo "- native: **$include_native**"
-            echo "- Electron source: \`${electron_source_ref:-the released commit}\`"
           } >> "$GITHUB_STEP_SUMMARY"
-
-  electron:
-    name: Electron
-    needs: prepare
-    # electron-build.yml's create-release job (electron-v* tags only, skipped here) asks for
-    # contents: write, and a called workflow may not ask for more than its caller grants, even for
-    # a job that doesn't run. Its build jobs stay read-only under its workflow-level permissions.
-    permissions:
-      contents: write
-    uses: ./.github/workflows/electron-build.yml
-    with:
-      version: ${{ needs.prepare.outputs.version }}
-      platforms: all
-      source_ref: ${{ needs.prepare.outputs.electron_source_ref }}
 
   native:
     name: Native
     needs: prepare
-    if: needs.prepare.outputs.include_native == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/native-build-release.yml
@@ -203,14 +154,11 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
       ANDROID_KEY_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
 
-  # Read-only: combines the two builds into exactly the release's assets and its body.
+  # Read-only: turns the native build into exactly the release's assets and its body. No `if`,
+  # so it runs only when both jobs it needs succeeded.
   assemble:
     name: Assemble the release
-    needs: [prepare, electron, native]
-    if: |
-      always() && needs.prepare.result == 'success' && needs.electron.result == 'success' &&
-      (needs.native.result == 'success' ||
-       (needs.prepare.outputs.include_native == 'false' && needs.native.result == 'skipped'))
+    needs: [prepare, native]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -219,27 +167,13 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ needs.prepare.outputs.tag }}
       PREVIOUS: ${{ needs.prepare.outputs.previous }}
-      INCLUDE_NATIVE: ${{ needs.prepare.outputs.include_native }}
       PUBLISH: ${{ needs.prepare.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Download the Electron Windows files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: windows-*
-          path: built/electron
-          merge-multiple: true
-      - name: Download the Electron Linux files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: linux-*
-          path: built/electron
-          merge-multiple: true
       - name: Download the native release
-        if: env.INCLUDE_NATIVE == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: native-release-${{ needs.prepare.outputs.version }}
@@ -247,14 +181,11 @@ jobs:
       - name: Combine the assets
         run: |
           set -euo pipefail
-          native=()
-          [ "$INCLUDE_NATIVE" = true ] && native=(--native built/native)
           signature=()
-          [ "$PUBLISH" = true ] && [ "$INCLUDE_NATIVE" = true ] && signature=(--require-signature)
+          [ "$PUBLISH" = true ] && signature=(--require-signature)
           python3 .github/scripts/combine-release.py --version "$VERSION" \
-            --electron built/electron "${native[@]}" "${signature[@]}" --out release/assets
+            --native built/native "${signature[@]}" --out release/assets
       - name: Check native-latest.json names only this release's files
-        if: env.INCLUDE_NATIVE == 'true'
         run: |
           set -euo pipefail
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
@@ -277,13 +208,9 @@ jobs:
             echo
             git log --first-parent --no-merges --max-count=300 --format='- %s (%h)' "$range"
           } > release/notes/changes.md
-          native=()
-          if [ "$INCLUDE_NATIVE" = true ]; then
-            cp built/native/notes.md release/notes/native.md
-            native=(release/notes/native.md)
-          fi
+          cp built/native/notes.md release/notes/native.md
           .github/scripts/release-notes.sh "$VERSION" "$GITHUB_REPOSITORY" \
-            release/notes/changes.md "${native[@]}" > release/notes.md
+            release/notes/changes.md release/notes/native.md > release/notes.md
           cat release/notes.md >> "$GITHUB_STEP_SUMMARY"
           ( cd release/assets && ls -l && sha256sum --quiet -c SHA256SUMS )
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -308,7 +235,6 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ needs.prepare.outputs.tag }}
       PREVIOUS: ${{ needs.prepare.outputs.previous }}
-      INCLUDE_NATIVE: ${{ needs.prepare.outputs.include_native }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -320,7 +246,6 @@ jobs:
           name: release-${{ needs.prepare.outputs.version }}
           path: out
       - name: Verify the native signature again
-        if: env.INCLUDE_NATIVE == 'true'
         run: |
           native/scripts/manifest-signature.sh verify \
             native/packaging/update-signing-key.pub.pem out/assets/native-latest.json
@@ -340,9 +265,8 @@ jobs:
           args=(-f "tag_name=$TAG")
           [ -n "$PREVIOUS" ] && args+=(-f "previous_tag_name=$PREVIOUS")
           gh api "repos/$GH_REPO/releases/generate-notes" "${args[@]}" --jq .body > out/notes/changes.md
-          native=()
-          [ "$INCLUDE_NATIVE" = true ] && native=(out/notes/native.md)
-          .github/scripts/release-notes.sh "$VERSION" "$GH_REPO" out/notes/changes.md "${native[@]}" > notes.md
+          .github/scripts/release-notes.sh "$VERSION" "$GH_REPO" out/notes/changes.md \
+            out/notes/native.md > notes.md
       - name: Create the release as a draft, with every asset
         if: steps.state.outputs.state == 'none'
         run: |
@@ -376,7 +300,7 @@ jobs:
   feed:
     name: Move the native update feed
     needs: [prepare, publish]
-    if: needs.prepare.outputs.include_native == 'true' && needs.publish.result == 'success'
+    if: needs.publish.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

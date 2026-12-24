@@ -6,7 +6,7 @@ name: Native release build
 # native notes section in notes.md. It never writes to the repository: no release, no tag.
 #
 # Callers:
-#   - release.yml, for a `vX.Y.Z` tag (the combined release with Electron), or its dry runs.
+#   - release.yml, for a `vX.Y.Z` tag (the server and native release), or its dry runs.
 #     The native-only `native-vX.Y.Z` path is retired: no other tag is accepted.
 #
 # With sign=false it uses no secret: the APK and latest.json are signed with throwaway keys made
