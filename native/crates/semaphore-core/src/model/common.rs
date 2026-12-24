@@ -96,6 +96,8 @@ pub enum ViewKey {
     ChannelNotifyLevel {
         channel_id: String,
     },
+    /// `Core::outgoing`: unfinished sends and uploads.
+    Outgoing,
     /// `Core::badge_count`: the tray and dock badge.
     Badge,
     /// `Core::profile`.

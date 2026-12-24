@@ -49,6 +49,7 @@ import uniffi.semaphore.DraftMention
 import uniffi.semaphore.FileBody
 import uniffi.semaphore.MentionCandidate
 import uniffi.semaphore.MentionKind
+import uniffi.semaphore.MessageLink
 import uniffi.semaphore.MessageDraft
 import uniffi.semaphore.OutgoingFile
 import uniffi.semaphore.SemaphoreCoreInterface
@@ -383,6 +384,8 @@ class ComposerStore(
     private val onEditFailed: (String?) -> Unit = {},
     /** Copies a picked file in, given its limit and the folder; a test's fakes the disk. */
     private val copierFor: (limit: Long, dir: File) -> ShareCopier = { limit, dir -> pickCopier(limit, dir) },
+    /** Told of each send while it is being prepared. */
+    private val sends: SendWatch = SendWatch.None,
     /** Last, so a test's trailing lambda is the clock. */
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -781,7 +784,10 @@ class ComposerStore(
         stopTyping()
         synchronized(lock) { fieldStale = true }
         setField(TextFieldValue(), signal = true)
+        // Before anything waits: leaving the app now must keep core connected.
+        val over = sends.composing(sending.size)
         scope.launch {
+            var failure: UploadNotice? = null
             try {
                 val mentions = draftMentions(text, picks, ::lookup)
                 // Core streams each copy from its path, and deletes it once it is attached or
@@ -795,13 +801,27 @@ class ComposerStore(
                 restore(raw, picks, sending, null, reply = reply)
                 throw cancelled
             } catch (unreadable: UnreadableFile) {
+                failure = unsentNotice(sending)
                 restore(raw, picks, sending, "Couldn't read \"${unreadable.name}\"", reply = reply)
             } catch (error: Exception) {
+                failure = unsentNotice(sending)
                 // Not only CoreException: nothing that goes wrong here may end the process or the text.
                 // A refusal (core's "Messages can be at most ...") says why under the field.
                 restore(raw, picks, sending, coreErrorText(error), reply = reply)
+            } finally {
+                over(failure)
             }
         }
+    }
+
+    /** What to leave behind for a send that failed; nothing once the session is over. */
+    private fun unsentNotice(sending: List<PickedFile>): UploadNotice? {
+        if (synchronized(lock) { closed }) return null
+        val thread = (conversation as? Conversation.Thread)?.parentMessageId
+        // A thread is opened from its channel; a DM thread's isn't known here.
+        val home = if (thread == null) conversation else channelId?.let(Conversation::Channel)
+        val tap = home?.let { NotificationTap(MessageLink(communityId, it, null), thread) }
+        return UploadText.unsent(sending.map { it.name }, tap)
     }
 
     /**

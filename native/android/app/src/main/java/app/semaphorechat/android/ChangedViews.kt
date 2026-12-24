@@ -75,6 +75,10 @@ internal class ChangedViews(views: Set<ViewKey>) {
             is ViewKey.InstanceRoleUsers,
             -> Unit
 
+            // Read by the upload watch, which `EventPipe.outgoing` tells.
+            ViewKey.Outgoing,
+            -> Unit
+
             // Ignored on Android:
             // The counts it shows come with `Rail` and the lists.
             ViewKey.Badge,

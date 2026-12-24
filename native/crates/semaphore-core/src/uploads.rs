@@ -6,10 +6,18 @@
 //! A failed upload stays on its row with the server's reason until it's retried or removed; removing
 //! one releases its pending slot (an attach with no file). Core holds each file's bytes (or its
 //! path, deleting a copy it was given) only until that file has been attached or removed.
+//!
+//! An upload or attach that got no answer at all also retries by itself once the network comes
+//! back or changes, at most [`MAX_AUTO_RETRIES`] times. That can't attach a file twice: uploading
+//! attaches nothing, and attaching the same file again changes nothing.
 
 use crate::backend::{FileUpload, UploadProgress, UploadSource};
 use crate::client::{Core, Effect, State};
-use crate::model::{Conversation, ErrorView, OutgoingFile, UploadView};
+use crate::lifecycle::{ConnectionState, NetworkState};
+use crate::model::{
+    Conversation, ErrorView, MessageLink, OutgoingFile, OutgoingFileView, OutgoingState,
+    OutgoingView, UploadView,
+};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use semaphore_wire::enums::{ErrorCode, ResourceType};
@@ -21,6 +29,9 @@ use tokio::sync::oneshot;
 /// Progress goes to the row at most this often, or every this many bytes, whichever comes first.
 const PROGRESS_EVERY_MS: u64 = 100;
 const PROGRESS_EVERY_FRACTION: u64 = 20;
+
+/// How often a file that got no answer is tried again without being asked.
+pub const MAX_AUTO_RETRIES: u8 = 3;
 
 pub(crate) struct UploadFile {
     /// Stable while others are removed, so progress lands on the right one.
@@ -40,11 +51,25 @@ pub(crate) struct UploadFile {
     /// The server's id for the bytes, once they're up: a retry only attaches them. An unattached
     /// file is kept there, and attaching one twice changes nothing.
     uploaded: Option<uuid::Uuid>,
+    /// `failed` is for want of any answer, so trying again by itself may help.
+    unanswered: bool,
+    auto_retries: u8,
+    /// [`State::network_epoch`] when the last attempt began.
+    attempt_network: u64,
+}
+
+impl UploadFile {
+    /// Whether it will be tried again by itself.
+    fn will_retry(&self) -> bool {
+        self.failed.is_some() && self.unanswered && self.auto_retries < MAX_AUTO_RETRIES
+    }
 }
 
 /// One message's files, keyed by its send's nonce.
 pub(crate) struct UploadJob {
     pub conversation: Conversation,
+    /// The channel or DM holding a thread's parent, noted at send time.
+    thread_home: Option<Conversation>,
     pub client_id: String,
     /// Known once the send is acknowledged; uploads wait for it.
     pub message_id: Option<String>,
@@ -60,6 +85,7 @@ pub(crate) struct UploadJob {
 impl UploadJob {
     pub fn new(
         conversation: Conversation,
+        thread_home: Option<Conversation>,
         client_id: String,
         files: Vec<(OutgoingFile, u64)>,
         has_text: bool,
@@ -82,11 +108,15 @@ impl UploadJob {
                     cancel: None,
                     attaching: false,
                     uploaded: None,
+                    unanswered: false,
+                    auto_retries: 0,
+                    attempt_network: 0,
                 }
             })
             .collect();
         Self {
             conversation,
+            thread_home,
             client_id,
             message_id: None,
             files,
@@ -127,6 +157,171 @@ impl State {
                     .map(|id| (id.clone(), job.views()))
             })
             .collect()
+    }
+
+    /// Where a thread is: its parent's channel or DM, if core knows. None for anything else.
+    pub(crate) fn thread_home(&self, conversation: &Conversation) -> Option<Conversation> {
+        let Conversation::Thread { parent_message_id } = conversation else {
+            return None;
+        };
+        let parent = self.find_message(parent_message_id);
+        let channel = |id| Conversation::Channel { id };
+        parent
+            .and_then(|parent| {
+                parent.channel_id.map(channel).or_else(|| {
+                    parent
+                        .direct_message_group_id
+                        .map(|id| Conversation::DirectMessage { id })
+                })
+            })
+            .or_else(|| {
+                let id = self.reading.thread_channels.get(parent_message_id)?;
+                Some(channel(id.clone()))
+            })
+    }
+
+    pub(crate) fn outgoing_view(&self) -> OutgoingView {
+        let pending = self.sends.values().filter(|send| send.failed.is_none());
+        let mut files = Vec::new();
+        for (nonce, job) in &self.uploads {
+            let conversation = job.thread_home.as_ref().unwrap_or(&job.conversation);
+            let community_id = match conversation {
+                Conversation::Channel { id } => self.community_of_channel(id),
+                _ => None,
+            };
+            let parent_message_id = match &job.conversation {
+                Conversation::Thread { parent_message_id } => Some(parent_message_id.clone()),
+                _ => None,
+            };
+            let send_failed = self.sends.get(nonce).and_then(|send| send.failed.as_ref());
+            files.extend(job.files.iter().map(|file| {
+                let state = match send_failed.or(file.failed.as_ref()) {
+                    // With no network, one that will try again is only waiting for it.
+                    Some(_)
+                        if send_failed.is_none()
+                            && file.will_retry()
+                            && self.network == NetworkState::Unavailable =>
+                    {
+                        OutgoingState::Waiting
+                    }
+                    Some(error) => OutgoingState::Failed {
+                        error: error.clone(),
+                    },
+                    None if !file.running => OutgoingState::Waiting,
+                    None if file.attaching => OutgoingState::Attaching,
+                    None => OutgoingState::Sending,
+                };
+                OutgoingFileView {
+                    client_nonce: nonce.clone(),
+                    upload_id: file.id,
+                    link: MessageLink {
+                        community_id: community_id.clone(),
+                        conversation: conversation.clone(),
+                        message_id: job.message_id.clone(),
+                    },
+                    parent_message_id: parent_message_id.clone(),
+                    name: file.name.clone(),
+                    size_bytes: file.size,
+                    sent_bytes: file.sent,
+                    state,
+                }
+            }));
+        }
+        files.sort_by_key(|file| file.upload_id);
+        OutgoingView {
+            pending_sends: pending.count() as u32,
+            files,
+        }
+    }
+
+    /// Tries again the files that got no answer on an earlier network than this one.
+    pub(crate) fn retry_unanswered_uploads(&mut self) {
+        if self.network != NetworkState::Available || self.connection == ConnectionState::Suspended
+        {
+            return;
+        }
+        let epoch = self.network_epoch;
+        let mut due = Vec::new();
+        for (nonce, job) in &mut self.uploads {
+            for file in &mut job.files {
+                if file.will_retry() && file.attempt_network < epoch {
+                    file.failed = None;
+                    file.auto_retries += 1;
+                    due.push(nonce.clone());
+                }
+            }
+        }
+        due.dedup();
+        for nonce in due {
+            self.touch_upload_row(&nonce);
+            self.push_effect(Effect::Upload(nonce));
+        }
+    }
+
+    /// [`Core::remove_upload`] within one change.
+    fn drop_upload(&mut self, client_nonce: &str, upload_id: u64) {
+        let (message_id, optimistic) = {
+            let Some(job) = self.uploads.get_mut(client_nonce) else {
+                return;
+            };
+            match job.files.iter().find(|file| file.id == upload_id) {
+                Some(file) if !file.attaching => {}
+                _ => return,
+            }
+            let before_ack = job.message_id.is_none();
+            let optimistic = before_ack.then(|| (job.conversation.clone(), job.client_id.clone()));
+            job.files.retain(|file| file.id != upload_id);
+            if before_ack {
+                job.owed_releases.push(upload_id);
+                (None, optimistic)
+            } else {
+                (job.message_id.clone(), optimistic)
+            }
+        };
+        let Some(message_id) = message_id else {
+            // Before the ack the row is this client's own optimistic one: take the removed
+            // file's slot off its count so it isn't read as someone else's upload. Once the
+            // ack is in, the server's count is what the row shows.
+            if let Some((conversation, client_id)) = optimistic
+                && let Some(window) = self.windows.get_mut(&conversation)
+            {
+                window.edit(&client_id, |dto| {
+                    dto.pending_attachments =
+                        dto.pending_attachments.map(|count| (count - 1).max(0));
+                });
+            }
+            self.touch_upload_row(client_nonce);
+            return;
+        };
+        let (done, drop_empty) = {
+            let Some(job) = self.uploads.get(client_nonce) else {
+                return;
+            };
+            let done = job.is_empty() && job.owed_releases.is_empty();
+            // Not loaded: what was sent is all there is to go by, and the server is asked
+            // before anything is deleted.
+            let empty = job.is_empty()
+                && job.attached == 0
+                && self
+                    .find_message(&message_id)
+                    .map_or(!job.has_text, |dto| is_bare(&dto));
+            (done, empty)
+        };
+        self.touch_upload_row(client_nonce);
+        if done {
+            self.uploads.remove(client_nonce);
+        }
+        if drop_empty {
+            self.push_effect(Effect::DropEmptyMessage {
+                message_id,
+                upload_id,
+            });
+        } else {
+            self.push_effect(Effect::ReleaseSlot {
+                message_id,
+                upload_id,
+            });
+        }
     }
 
     /// Asks for the job's row to be drawn again.
@@ -218,6 +413,11 @@ fn file_refusal(error: &crate::backend::BackendError) -> (bool, bool, Option<u64
     )
 }
 
+/// No answer came at all, so the same request may well work on a better network.
+fn unanswered(error: &crate::backend::BackendError) -> bool {
+    error.status == 0 && error.retryable
+}
+
 fn failed(error: &crate::backend::BackendError) -> ErrorView {
     let mut view = error.view();
     if error.status == 413 && view.message.is_empty() {
@@ -234,6 +434,7 @@ impl Core {
         };
         loop {
             let next = self.write(|state, _| {
+                let network = state.network_epoch;
                 let job = state.uploads.get_mut(&nonce)?;
                 let message_id = job.message_id.clone()?;
                 if job.files.iter().any(|file| file.running) {
@@ -242,6 +443,7 @@ impl Core {
                 let file = job.files.iter_mut().find(|file| file.failed.is_none())?;
                 let (cancel, cancelled) = oneshot::channel();
                 file.running = true;
+                file.attempt_network = network;
                 // Bytes already up aren't sent again, and can't be called back.
                 file.attaching = file.uploaded.is_some();
                 if file.uploaded.is_none() {
@@ -277,14 +479,22 @@ impl Core {
                             .backend
                             .file_upload_controller_upload_file(upload, progress) => result,
                     };
-                    let named = uploaded.map_err(|error| failed(&error)).and_then(|file| {
-                        uuid::Uuid::parse_str(&file.id).map_err(|_| ErrorView {
-                            code: "FAILED".into(),
-                            message: format!("the server named the upload oddly: {}", file.id),
-                            retryable: false,
-                            retry_after_ms: None,
-                        })
-                    });
+                    let named = uploaded
+                        .map_err(|error| (failed(&error), unanswered(&error)))
+                        .and_then(|file| {
+                            uuid::Uuid::parse_str(&file.id).map_err(|_| {
+                                let error = ErrorView {
+                                    code: "FAILED".into(),
+                                    message: format!(
+                                        "the server named the upload oddly: {}",
+                                        file.id
+                                    ),
+                                    retryable: false,
+                                    retry_after_ms: None,
+                                };
+                                (error, false)
+                            })
+                        });
                     let attaching = self.write(|state, _| {
                         let job = state.uploads.get_mut(&nonce)?;
                         let file = job.files.iter_mut().find(|file| file.id == file_id)?;
@@ -295,10 +505,13 @@ impl Core {
                                 file.attaching = true;
                                 Some(id)
                             }
-                            Err(error) => {
+                            Err((error, no_answer)) => {
                                 file.running = false;
                                 file.failed = Some(error);
+                                file.unanswered = no_answer;
                                 state.touch_upload_row(&nonce);
+                                // The network may be back already: Wi-Fi gave way to mobile.
+                                state.retry_unanswered_uploads();
                                 None
                             }
                         }
@@ -319,8 +532,12 @@ impl Core {
                 )
                 .await
                 .map(|_| ())
-                // The one refusal that says the bytes are gone, or never were this user's.
-                .map_err(|error| (failed(&error), error.code == ErrorCode::FileNotOwned));
+                // `FileNotOwned` is the one refusal that says the bytes are gone, or never were
+                // this user's.
+                .map_err(|error| {
+                    let gone = error.code == ErrorCode::FileNotOwned;
+                    (failed(&error), gone, unanswered(&error))
+                });
             self.write(|state, _| {
                 if let Some(job) = state.uploads.get_mut(&nonce) {
                     match attached {
@@ -331,12 +548,13 @@ impl Core {
                                 job.files.retain(|file| file.id != file_id);
                             }
                         }
-                        Err((error, gone)) => {
+                        Err((error, gone, no_answer)) => {
                             if let Some(file) = job.files.iter_mut().find(|file| file.id == file_id)
                             {
                                 file.running = false;
                                 file.attaching = false;
                                 file.failed = Some(error);
+                                file.unanswered = no_answer;
                                 if gone {
                                     file.uploaded = None;
                                     file.sent = 0;
@@ -349,6 +567,7 @@ impl Core {
                     if done {
                         state.uploads.remove(&nonce);
                     }
+                    state.retry_unanswered_uploads();
                 }
             });
         }
@@ -400,6 +619,8 @@ impl Core {
             };
             if let Some(file) = job.files.iter_mut().find(|file| file.id == upload_id) {
                 file.failed = None;
+                // Asked for: the next drop may try again by itself.
+                file.auto_retries = 0;
             }
             state.touch_upload_row(&client_nonce);
             if state
@@ -414,79 +635,33 @@ impl Core {
     }
 
     /// Gives up on an upload in any state but attaching: its bytes are dropped and, once the
-    /// message exists, its slot is released; an emptied message is deleted if it's loaded and
-    /// has no text, attached files or replies.
+    /// message exists, its slot is released; an emptied message with no text, attached files or
+    /// replies is deleted (one that isn't loaded is read from the server first).
     pub async fn remove_upload(
         &self,
         client_nonce: String,
         upload_id: u64,
     ) -> Result<(), CoreError> {
+        self.write(|state, _| state.drop_upload(&client_nonce, upload_id));
+        Ok(())
+    }
+
+    /// [`Self::remove_upload`] for each of `upload_ids` ([`OutgoingFileView::upload_id`]), in one
+    /// change, so that none of them starts while the others go. Other files are left alone.
+    pub async fn cancel_uploads(&self, upload_ids: Vec<u64>) -> Result<(), CoreError> {
         self.write(|state, _| {
-            let (message_id, optimistic) = {
-                let Some(job) = state.uploads.get_mut(&client_nonce) else {
-                    return;
-                };
-                match job.files.iter().find(|file| file.id == upload_id) {
-                    Some(file) if !file.attaching => {}
-                    _ => return,
+            for file in state.outgoing_view().files {
+                if upload_ids.contains(&file.upload_id) {
+                    state.drop_upload(&file.client_nonce, file.upload_id);
                 }
-                let before_ack = job.message_id.is_none();
-                let optimistic =
-                    before_ack.then(|| (job.conversation.clone(), job.client_id.clone()));
-                job.files.retain(|file| file.id != upload_id);
-                if before_ack {
-                    job.owed_releases.push(upload_id);
-                    (None, optimistic)
-                } else {
-                    (job.message_id.clone(), optimistic)
-                }
-            };
-            let Some(message_id) = message_id else {
-                // Before the ack the row is this client's own optimistic one: take the removed
-                // file's slot off its count so it isn't read as someone else's upload. Once the
-                // ack is in, the server's count is what the row shows.
-                if let Some((conversation, client_id)) = optimistic
-                    && let Some(window) = state.windows.get_mut(&conversation)
-                {
-                    window.edit(&client_id, |dto| {
-                        dto.pending_attachments =
-                            dto.pending_attachments.map(|count| (count - 1).max(0));
-                    });
-                }
-                state.touch_upload_row(&client_nonce);
-                return;
-            };
-            let (done, drop_empty) = {
-                let Some(job) = state.uploads.get(&client_nonce) else {
-                    return;
-                };
-                let waiting = !job.files.is_empty();
-                let attached = job.attached > 0;
-                let done = job.is_empty() && job.owed_releases.is_empty();
-                let empty = !waiting
-                    && !attached
-                    && state
-                        .find_message(&message_id)
-                        .is_some_and(|dto| is_bare(&dto));
-                (done, empty)
-            };
-            state.touch_upload_row(&client_nonce);
-            if done {
-                state.uploads.remove(&client_nonce);
-            }
-            if drop_empty {
-                state.push_effect(Effect::DropEmptyMessage {
-                    message_id,
-                    upload_id,
-                });
-            } else {
-                state.push_effect(Effect::ReleaseSlot {
-                    message_id,
-                    upload_id,
-                });
             }
         });
         Ok(())
+    }
+
+    /// Unfinished sends and uploads, in every conversation.
+    pub fn outgoing(&self) -> OutgoingView {
+        self.read(|state| state.outgoing_view())
     }
 
     /// Deletes a message left empty by removing its last file. Asks the server first: the loaded
@@ -503,18 +678,19 @@ impl Core {
             .messages_controller_find_one(message_id.clone())
             .await
         {
-            Ok(dto) => is_bare(&dto),
+            Ok(dto) => Some(dto).filter(is_bare),
             Err(error) => {
                 log::warn!("reading a message before deleting it failed: {error}");
-                false
+                None
             }
         };
         // Signed out meanwhile: the delete, or the release, would be someone else's.
         if self.read(|state| state.session_epoch) != session {
             return;
         }
-        if empty {
-            match self.delete_message(message_id.clone(), None).await {
+        if let Some(dto) = empty {
+            // The server's copy will do: the conversation may not be loaded here.
+            match self.delete_own_message(&dto, session).await {
                 Ok(_) => return,
                 Err(error) => log::warn!("deleting an empty message failed: {error}"),
             }

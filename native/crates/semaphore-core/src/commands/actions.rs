@@ -1128,6 +1128,35 @@ impl Core {
         result.map(|_| ())
     }
 
+    /// Deletes a message of this user's, loaded or not, begun in the session `session`.
+    pub(crate) async fn delete_own_message(
+        &self,
+        dto: &wire::MessageDto,
+        session: u64,
+    ) -> Result<(), CoreError> {
+        let services = self.services().ok_or_else(|| unavailable("deleting"))?;
+        services
+            .backend
+            .messages_controller_remove(dto.id.clone())
+            .await
+            .map_err(|error| self.backend_failed(error))?;
+        self.write(|state, _| {
+            if state.session_epoch != session {
+                return;
+            }
+            let payload = wire::DeleteMessagePayloadDto {
+                channel_id: dto.channel_id.clone(),
+                direct_message_group_id: dto.direct_message_group_id.clone(),
+                message_id: dto.id.clone(),
+                // The author's own delete leaves no row behind, on the server or here.
+                removal: Some(MessageRemoval::Hard),
+            };
+            state.drop_from_pins(dto.channel_id.as_deref(), &dto.id);
+            state.remove_message(&payload);
+        });
+        Ok(())
+    }
+
     /// Deletes a message. The author's own goes for everyone (a hard delete). Someone else's, in a
     /// channel where this user may remove messages, is removed: moderators keep seeing its text
     /// and `reason`. Nothing changes until the server agrees.
@@ -1150,26 +1179,7 @@ impl Core {
         });
         let dto = dto.ok_or_else(|| failed("that message isn't loaded"))?;
         if mine {
-            services
-                .backend
-                .messages_controller_remove(message_id.clone())
-                .await
-                .map_err(|error| self.backend_failed(error))?;
-            self.write(|state, _| {
-                if state.session_epoch != session {
-                    return;
-                }
-                let payload = wire::DeleteMessagePayloadDto {
-                    channel_id: dto.channel_id.clone(),
-                    direct_message_group_id: dto.direct_message_group_id.clone(),
-                    message_id: message_id.clone(),
-                    // The author's own delete leaves no row behind, on the server or here.
-                    removal: Some(MessageRemoval::Hard),
-                };
-                state.drop_from_pins(dto.channel_id.as_deref(), &message_id);
-                state.remove_message(&payload);
-            });
-            return Ok(());
+            return self.delete_own_message(&dto, session).await;
         }
         let channel_id = dto
             .channel_id
