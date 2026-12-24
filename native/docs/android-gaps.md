@@ -38,6 +38,8 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Auth | Registration (server mode, invite code) | done: in the app, with the server's mode, core's field rules and the server's refusal; an opened invite link fills the code (#1202) | `screens/AuthScreens.kt` (`RegisterScreen`), `app/AuthStore.kt` | #1170 |
 | Auth | Forgot / reset password | done: in the app: send the mail, then paste the link or token, or open `semaphore://reset-password`; another server's link never sends its token (#1202) | `screens/AuthScreens.kt` (`ForgotPasswordScreen`, `ResetPasswordScreen`), `app/AuthStore.kt` | #1170 |
 | Auth | Sign in with the browser (PKCE) | done: a Custom Tab opens the server's page; it hands the code back in an `app.semaphorechat.android://sign-in` link to `BrowserSignInActivity`, not a loopback listener, which a frozen background app can't answer; shown only where the server says `appBrowserLogin` | `screens/AuthScreens.kt` (`BrowserSignInPanel`), `app/AuthStore.kt`, `app/BrowserSignInActivity.kt` | #1170 |
+| Auth | Warning when a desktop app signs in | done: a banner with Review sessions and Dismiss, on whatever screen is up, per account | `app/AccountNoticeStore.kt`, `screens/TopChrome.kt` | |
+| Auth | Warning when the phone can't keep you signed in | done: once per run after sign-in, and on the sign-in screen when the saved session couldn't be read | `app/AccountNoticeStore.kt`, `screens/TopChrome.kt` | |
 | Auth | First-run instance setup | n/a: finished on the web, as on desktop (owner decision) | `screens/AuthScreens.kt:181` | |
 | Auth | Join a community by invite link or code | done: "Add a community" sheet (dock "+", sheet foot, empty state); core reads the link and refuses another server's | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
 | Auth | Create a community | done: same sheet, core's field rules, shown only with the permission | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
@@ -52,7 +54,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | Channel list with unread and mention marks | done | `screens/LoungeScreens.kt:305` | |
 | Communities | Voice room cards with who's in and who's talking | done | `screens/LoungeScreens.kt:331` | |
 | Communities | Private channels (shown to members, lock icon) | done | `screens/ChatScreen.kt:649` | |
-| Communities | Composer gates: read-only, slowmode, timeout | partial: no slow-mode countdown, so a message sent too early fails (read-only and timeout are done) | `app/Composer.kt:320` | |
+| Communities | Composer gates: read-only, slowmode, timeout | done: in slow mode the words stay, Send is off and core's line counts down (read-only and timeout replace the field) | `app/Composer.kt`, `screens/ComposerArea.kt`, `native/crates/semaphore-core/src/commands/slowmode.rs` | |
 | Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
 | Communities | Member list: online/offline, hoisted roles, role colours | done: the members sheet, with a group per role shown separately (core's, by role id), Online and Offline, names in role colours (core's `role_colour` for the theme; offline ones stay dim), "N online" and "Showing N online members" when the online list is cut. Names on messages, reply quotes, search results and pins are coloured too (not in DMs, on webhooks or on rows that mention you), and a profile's role pills carry the dot | `screens/MembersSheet.kt:50`, `app/CoreStore.kt:909` (#1194) | |
 | Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; friends and Block in its action slot, #1174; moderation goes there too: #1190) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
@@ -68,7 +70,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Send with nonce, optimistic row, retry/discard a failed send | done | `app/Composer.kt:570`, `app/ConversationStore.kt:636` | |
 | Messaging | Markdown display (bold, italic, strike, code, code blocks, links) | done | `kit/kit/chat/MessageText.kt:166` | |
 | Messaging | Drafts per conversation | done (in memory) | `app/AppModel.kt:526` | |
-| Messaging | Mentions: @user, @here/@everyone, groups, #channel autocomplete | done | `app/Composer.kt:256` | |
+| Messaging | Mentions: @user, @here/@everyone, groups, #channel autocomplete | done: in DMs and groups their people, in a private channel those who see it; a row says who @here reaches and how many a group holds (core's words). A thread in a DM suggests nobody | `app/Composer.kt` | |
 | Messaging | Replies: quote, jump to the original, reply from a message | done: a tap on a quote goes to the original, loading it when needed; a jump tints its message for 3 s | `screens/ChatScreen.kt`, `app/ConversationStore.kt` | |
 | Messaging | Pending reply shows its quote | done: the reply banner shows the parent's author and first line, and the pending row carries the quote at once | `app/Composer.kt:751`, `screens/ComposerArea.kt` (#1169) | #1163 |
 | Messaging | Threads: screen, replies, composer, follow | done | `screens/ThreadScreen.kt:83`, `app/ConversationStore.kt:525` | |
@@ -77,15 +79,16 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Recently used emoji (picker section, quick reactions) | done | `app/RecentEmoji.kt`, `kit/kit/chat/EmojiPicker.kt` | #1164 |
 | Messaging | GIF embeds | done | `kit/kit/chat/RemotePictures.kt:210` | |
 | Messaging | GIF picker (the emoji panel's GIFs tab) | done | `kit/kit/chat/GifPicker.kt`, `app/GifStore.kt` | #1060 |
-| Messaging | Edit message | done | `app/Composer.kt:740` | |
+| Messaging | Edit message | done: words the server refuses are never lost: the edit reopens, or if you are writing something else a bar offers Edit again | `app/Composer.kt`, `screens/ComposerArea.kt` | |
 | Messaging | Delete message | done (a moderator's removal asks for a reason, #1190, and moderators see who removed a message and why) | `app/ConversationStore.kt` | |
 | Messaging | Actions sheet: quick reactions, reply, thread, edit, copy, delete, pin | done (also Select text, which opens the words in a sheet to copy a part) | `screens/MessageActionSheets.kt:57` | |
 | Messaging | Copy message link; this server's links open in the app | done: Copy message link (a thread's messages link to the thread, at its first message, the web's form) and a channel's Copy link; this server's channel, DM and message links open in the app at the message (same scheme, host and port); other links open in a Custom Tab | `app/LinkOpener.kt`, `app/AppModel.kt` (`openAppLink`), `screens/MessageActionSheets.kt`, `screens/ChannelMenu.kt`, core `deep_links.rs` | #1177 |
 | Messaging | Pin / unpin | done: a pinned message has a pin mark | `app/ConversationStore.kt`, `kit/kit/chat/MessageRow.kt` | |
 | Messaging | Pinned messages list | done: a sheet from the channel sheet's "Pinned messages (n)", newest pin first, a small picture or video still before the words, Unpin for those who may, live as pins change; a pin jumps to its message or thread through `AppModel.openMessage` | `screens/PinsSheet.kt`, `app/PinsStore.kt`, `app/PinsHost.kt` | #1161 |
 | Messaging | Message search | done (a screen from the channel sheet's "Search messages" and the DM details sheet's "Search messages" (Info), as Discord mobile: "This channel" / "All channels", results a page at a time, kept per conversation for the session; a result jumps through `AppModel.openMessage`) | `screens/SearchScreen.kt`, `app/SearchStore.kt`, `app/SearchHost.kt` | #1171 |
-| Messaging | Attachments: send photos/videos and files, progress, retry, remove | done | `screens/ChatScreen.kt:419`, `screens/MessageAttachments.kt` | |
+| Messaging | Attachments: send photos/videos and files, progress, retry, remove | done: pictures show small in the tray and while they go up, with the percent | `screens/ChatScreen.kt:419`, `screens/MessageAttachments.kt`, `kit/kit/chat/FilePictures.kt` | |
 | Messaging | Attachments: take a photo or video; share into the app from other apps | done: the attach sheet's Take a photo and Record a video (the camera app through the FileProvider, after the camera permission the app's call camera already declares); a share's text and files land in the chosen conversation's composer, unsent, through a "Share to" picker (recent, DMs, channels, search) | `screens/ChatScreen.kt` (`AttachSheet`), `screens/ShareSheet.kt`, `app/CameraCapture.kt`, `app/ShareHost.kt` | #1178 |
+| Messaging | Paste a picture, or send one from the keyboard | missing: the message field is Compose's value-based `BasicTextField`, which never takes pictures (`contentReceiver` and `commitContent` work only with a `TextFieldState` field), so the field has to move first | `kit/kit/chat/Composer.kt` | |
 | Messaging | Server's `max_file_bytes` in the composer | done: the picker and share use the server's `maxFileBytes`, capped by Android's own limit | `app/Attachments.kt:61`, `screens/ChatModels.kt:320` (#1198) | #1160 |
 | Messaging | Images inline, file cards | done: files and sounds have a Save button, also in the message's actions (the system's save dialog) | `kit/kit/chat/Attachment.kt`, `screens/MessageAttachments.kt` | |
 | Messaging | In-app image and video viewer, video playback | done: zoom, swipe, swipe to close, Share, Save, videos play in it; deep zoom is soft (tiled decoding: #1232) | `kit/kit/chat/MediaViewer.kt`, `app/MediaViewerHost.kt` | #1159 |
@@ -125,7 +128,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/VoiceScreens.kt` (`FullscreenShare`), `app/FullscreenWindow.kt` | #994 |
 | Voice | Watch / Stop watching (opt-in streams) | done: a camera or share downloads nothing until Watch (tile button, tap on a share, or the options sheet); Stop watching in the sheet, the large view and fullscreen; core's `track_reception` decides, and a watched picture off screen is paused, not dropped | `app/voice/SubscriptionPolicy.kt`, `app/voice/CallWatches.kt`, `kit/kit/voice/ParticipantGrid.kt` | #1125 |
 | Voice | Finding shares | done: Live marks on tiles and on the current room's card, "Live: Sam" in the call's status line and call bar, moving between shares under the large one; who is live in a room you are not in is missing (the server does not send it) | `kit/voice/ParticipantGrid.kt`, `screens/VoiceScreens.kt`, `screens/LoungeScreens.kt` | |
-| Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
+| Voice | Persistent call bar elsewhere in the app | done: it and the other app-wide rows sit above the page, not over its header | `kit/kit/voice/CallBar.kt:52` | |
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
 | Voice | Connection quality indicator | done: your bars always in the call's header (and on the call bar when poor); a tile's only when poor or lost | `kit/kit/voice/QualityBars.kt`, `screens/VoiceScreens.kt` | #1183 |
 | Voice | Audio output choice (speaker, earpiece, Bluetooth) | done | `kit/kit/voice/AudioOutputSheet.kt:29` | |
@@ -178,7 +181,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Settings | Edit profile: name, status, about, avatar, banner | done | `screens/SettingsScreens.kt:807` | |
 | Settings | Profile of another user | done (the profile sheet) | `screens/ProfileSheet.kt` | #1157 |
 | Settings | Notifications, Voice & video, Appearance, Privacy, Sessions, Updates | done | `screens/SettingsModels.kt:20` | |
-| Settings | Self-update from the signed feed | done (Android only) | `app/UpdateController.kt:42` | |
+| Settings | Self-update from the signed feed | done (Android only): the row can be closed per version and is hidden during a call | `app/UpdateController.kt:42` | |
 | Settings | About: version, licence, source, third-party licences | done: Settings > About (the version, AGPL-3.0-only, Source code in the browser, the bundled libraries with their licences) and the version at the foot of Settings | `screens/SettingsScreens.kt` (`AboutScreen`), `app/SettingsHost.kt` | #1193 |
 | Settings | Keyboard shortcuts sheet | n/a (phone) | — | |
 | Settings | Desktop app tab (close to tray, backend URL) | n/a (desktop only) | — | |
@@ -223,6 +226,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 |---|---|---|---|---|
 | Platform | Refresh token in the Android keystore | done | `app/KeystoreSecretStore.kt:50` | |
 | Platform | Network loss, suspend and resume | done | `app/HostLifecycle.kt:16`, `app/SemaphoreHost.kt:385` | |
+| Platform | "You're offline" and "Reconnecting" outside chats | done: a line above every signed-in screen; chats and threads keep their own | `app/TopChromeHost.kt`, `screens/TopChrome.kt` | |
 | Platform | Copy to clipboard | done | `app/MainActivity.kt:910` | |
 | Platform | `semaphore://` links open the app | done: community, channel, DM list, DM, invite and reset-password (signed out); after sign-in when signed out; a place this account can't see says so; a link never joins, sends or calls | `app/src/main/AndroidManifest.xml`, `app/SemaphoreHost.kt` (`openAppLink`), `app/AppModel.kt` | #1177 |
 | Platform | Invite links open the join flow | done: `semaphore://join/CODE` opens the invite's check (after sign-in when signed out; Create an account gets the code); https links can't be App Links on self-hosted servers, so they are pasted | `app/src/main/AndroidManifest.xml`, `app/AppModel.kt` (`openInviteLink`) | |
@@ -237,9 +241,9 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
-| Auth and onboarding | 9 | 0 | 0 | 0 | 1 |
-| Communities and channels | 12 | 1 | 0 | 0 | 0 |
-| Messaging | 36 | 0 | 0 | 0 | 1 |
+| Auth and onboarding | 11 | 0 | 0 | 0 | 1 |
+| Communities and channels | 13 | 0 | 0 | 0 | 0 |
+| Messaging | 36 | 0 | 1 | 0 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
 | Voice, video, replay | 26 | 0 | 1 | 0 | 1 |
 | Presence | 3 | 0 | 0 | 0 | 0 |
@@ -247,8 +251,8 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 7 | 0 | 0 | 0 | 1 |
-| Platform | 7 | 1 | 0 | 0 | 1 |
-| **Total** | **138** | **2** | **1** | **0** | **8** |
+| Platform | 8 | 1 | 0 | 0 | 1 |
+| **Total** | **142** | **1** | **2** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 

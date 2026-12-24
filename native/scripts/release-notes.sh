@@ -19,7 +19,7 @@ git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || die "no commit $ref
 heading="## Desktop and Android apps"
 intro="The Semaphore Chat apps for Linux, Windows and Android."
 # The importer: native/crates/semaphore-app/src/electron_import.rs. No session is carried over.
-electron="The old Electron app is no longer built; 0.16.0 was its last version. Install the app below: on its first start it can take over your server address and some settings from the old one. You sign in again."
+electron="The old Electron app is no longer built; 0.16.1 was its last version. Install the app below: on its first start it can take over your server address and some settings from the old one. You sign in again."
 
 cat <<EOF
 $heading

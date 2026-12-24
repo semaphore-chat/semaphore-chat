@@ -255,6 +255,10 @@ class ChatActions(
     val onRemoveFile: (Int) -> Unit = {},
     /** Stop copying the picked files in. */
     val onCancelPreparing: () -> Unit = {},
+    /** Open a refused edit again with its words. */
+    val onEditAgain: () -> Unit = {},
+    /** Give a refused edit's words up. */
+    val onDiscardRefused: () -> Unit = {},
     /** Open a sent file in another app. */
     val onOpenAttachment: (AttachmentModel) -> Unit = {},
     /**
@@ -262,6 +266,8 @@ class ChatActions(
      * in order) at [index]. Without one, the tap opens the file like any other.
      */
     val onOpenMedia: ((media: List<AttachmentModel>, index: Int) -> Unit)? = null,
+    /** The picture on this phone of a file still on its way: the nonce, its name and size. */
+    val uploadPicture: (String, String, Long) -> String? = { _, _, _ -> null },
     /** Retry a failed upload: the send's client nonce and core's upload id. */
     val onRetryUpload: (String, ULong) -> Unit = { _, _ -> },
     /** Remove an upload from its message: the send's client nonce and core's upload id. */

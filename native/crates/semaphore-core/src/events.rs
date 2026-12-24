@@ -561,8 +561,10 @@ impl State {
                 .get(&send.conversation)
                 .is_some_and(|window| window.holds_placeholder(&send.client_id))
         });
-        if !waiting {
-            self.sends.remove(nonce);
+        if !waiting && let Some(send) = self.sends.remove(nonce) {
+            // The ack will find nothing left to settle: the slow-mode wait starts here.
+            let now = self.w4_platform.now_ms;
+            self.slowmode_delivered(send.slowmode_channel.as_deref(), now);
         }
     }
 
@@ -1195,6 +1197,7 @@ impl State {
             // "Your account signed in on a desktop app": a warning, and a new row in the sessions.
             ServerEvent::DesktopSignIn(event) => {
                 self.push_event(crate::platform::CoreEvent::DesktopSignedIn {
+                    user_id: self.me_id().to_owned(),
                     ip_address: event.ip_address.clone().filter(|ip| !ip.is_empty()),
                     at_ms: event.signed_in_at.as_millisecond(),
                 });

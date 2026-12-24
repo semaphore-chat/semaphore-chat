@@ -80,7 +80,7 @@ const call = { callerName: 'Priya Diallo', groupName: 'Priya Diallo', onJoin: no
 const SIX: ShellBannersModel = {
   incomingCall: call,
   connection: 'unreachable',
-  signIn: { message: 'A desktop app just signed in to your account.', onDismiss: noop },
+  signIn: { message: 'Your account was signed in to on another device.', onDismiss: noop },
   webUpdate: { onReload: noop },
   install: { ios: false, onInstall: noop, onDismiss: noop },
   nativeApp,
@@ -138,7 +138,7 @@ describe('ShellBanners (the view)', () => {
 
   it('a banner that mounts again (a shell flip) is not read out again', async () => {
     const first = renderBanners({ connection: 'unreachable', signIn: SIX.signIn });
-    expect(screen.getByRole('alert')).toHaveTextContent(/desktop app/);
+    expect(screen.getByRole('alert')).toHaveTextContent(/signed in to on another device/);
     await vi.waitFor(() => expect(politeRegion()).toHaveTextContent("Can't reach the server"));
     first.unmount();
     renderBanners({ connection: 'unreachable', signIn: SIX.signIn });
@@ -150,7 +150,7 @@ describe('ShellBanners (the view)', () => {
 
   it('desktop sign-in: a warning the user dismisses', async () => {
     const onDismiss = vi.fn();
-    const { user } = renderBanners({ signIn: { message: 'A desktop app just signed in to your account.', onDismiss } });
+    const { user } = renderBanners({ signIn: { message: 'Your account was signed in to on another device.', onDismiss } });
     await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Dismiss' }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
@@ -185,7 +185,7 @@ describe('ShellBanners (the view)', () => {
     expect(texts).toEqual([
       expect.stringContaining('is calling'),
       expect.stringContaining("Can't reach the server"),
-      expect.stringContaining('desktop app'),
+      expect.stringContaining('signed in to on another device'),
     ]);
   });
 });
@@ -390,7 +390,7 @@ describe('useShellBannersModel (from the shared state)', () => {
     expect(toast.show).not.toHaveBeenCalled();
 
     act(() => showDesktopSignInNotice());
-    expect(result.current.signIn?.message).toMatch(/desktop app just signed in/i);
+    expect(result.current.signIn?.message).toMatch(/signed in to on another device/i);
     act(() => result.current.signIn?.onDismiss());
     expect(result.current.signIn).toBeNull();
   });

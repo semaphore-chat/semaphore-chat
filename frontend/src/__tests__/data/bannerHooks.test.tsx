@@ -134,7 +134,7 @@ describe('useDesktopSignInBanner', () => {
     expect(result.current).toBeNull();
     act(() => showDesktopSignInNotice());
     act(() => showDesktopSignInNotice());
-    expect(result.current?.message).toMatch(/desktop app just signed in/i);
+    expect(result.current?.message).toMatch(/^Your account was signed in to on another device\. If this wasn.t you, change your password\.$/);
     act(() => result.current!.dismiss());
     expect(result.current).toBeNull();
   });

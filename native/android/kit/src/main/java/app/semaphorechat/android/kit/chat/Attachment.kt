@@ -67,6 +67,8 @@ object AttachmentText {
     fun open(name: String) = "Open ${displayName(name)}"
     fun remove(name: String) = "Remove ${displayName(name)}"
     fun uploading(name: String) = "Uploading ${displayName(name)}"
+    /** The size line while the file goes up: "4.2 MB · 60%". */
+    fun sizeAndPercent(size: String, progress: Float) = "$size · ${(progress.coerceIn(0f, 1f) * 100).toInt()}%"
     fun retry(name: String) = "Retry uploading ${displayName(name)}"
 }
 
@@ -205,12 +207,28 @@ fun UploadTile(
     failed: String? = null,
     onRetry: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
+    /** The path of a picture on this phone, drawn small in place of the paperclip once decoded. */
+    picture: String? = null,
 ) {
     val palette = Kit.palette
     TileFrame(modifier) {
-        Icon(if (failed != null) Icons.CircleAlert else Icons.Paperclip, size = IconSize.Md, colour = if (failed != null) palette.danger else palette.textSecondary)
+        val image = picture?.takeIf { failed == null }?.let { path ->
+            val pictures = LocalFilePictures.current
+            val load by remember(pictures, path) { pictures.picture(path) }.collectOnMain()
+            (load as? ImageLoad.Ready)?.image
+        }
+        if (image != null) {
+            Image(
+                image,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(Kit.density.controlLg).clip(RoundedCornerShape(Tokens.Radius.Sm)),
+            )
+        } else {
+            Icon(if (failed != null) Icons.CircleAlert else Icons.Paperclip, size = IconSize.Md, colour = if (failed != null) palette.danger else palette.textSecondary)
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
-            NameAndSize(name, size)
+            NameAndSize(name, if (failed == null && progress != null) AttachmentText.sizeAndPercent(size, progress) else size)
             when {
                 failed != null -> Text(failed, variant = TextVariant.Small, tone = TextTone.Danger)
                 progress != null -> ProgressBar(progress, AttachmentText.uploading(name))

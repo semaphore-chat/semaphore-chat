@@ -183,7 +183,7 @@ internal fun ComposerArea(
                     items = suggestions.map { suggestion ->
                         SuggestionItem(
                             label = suggestion.label,
-                            detail = suggestion.insertText.takeIf { suggestion.kind == SuggestionKind.User },
+                            detail = suggestion.detail,
                             look = when (suggestion.kind) {
                                 SuggestionKind.User -> SuggestionLook.Person(suggestion.id, suggestion.avatarFileId)
                                 SuggestionKind.Channel -> SuggestionLook.Channel
@@ -204,7 +204,13 @@ internal fun ComposerArea(
                         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
                     ) {
                         composer.files.forEachIndexed { index, file ->
-                            UploadTile(file.name, fileSizeText(file.sizeBytes), Modifier.width(TRAY_TILE), onRemove = { actions.onRemoveFile(index) })
+                            UploadTile(
+                                file.name,
+                                fileSizeText(file.sizeBytes),
+                                Modifier.width(TRAY_TILE),
+                                onRemove = { actions.onRemoveFile(index) },
+                                picture = file.picture,
+                            )
                         }
                     }
                 }
@@ -215,6 +221,16 @@ internal fun ComposerArea(
                         PreparingText.detail(it),
                         PreparingText.CANCEL,
                         onCancel = actions.onCancelPreparing,
+                    )
+                }
+                composer.refusedEdit?.takeIf { mode !is ComposerMode.Editing }?.let {
+                    ComposerBanner(
+                        Icons.CircleAlert,
+                        ComposerText.NOT_SAVED,
+                        it,
+                        ComposerText.DISCARD_EDIT,
+                        onCancel = actions.onDiscardRefused,
+                        action = ComposerNoticeAction(ComposerText.EDIT_AGAIN, actions.onEditAgain),
                     )
                 }
                 when (mode) {
@@ -234,6 +250,10 @@ internal fun ComposerArea(
                     )
                     ComposerMode.Normal -> Unit
                 }
+                // Not a live region: it changes each second. An edit isn't held by slow mode.
+                composer.slowmode?.takeIf { mode !is ComposerMode.Editing }?.let {
+                    Text(it, variant = TextVariant.Small, tone = TextTone.Secondary)
+                }
                 composer.fileProblem?.let {
                     Text(it, variant = TextVariant.Small, tone = TextTone.Danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
@@ -252,7 +272,7 @@ internal fun ComposerArea(
                     counter = composer.counter,
                     canSend = ready && !composer.overLimit && when (mode) {
                         is ComposerMode.Editing -> draft.text.isNotBlank() || mode.allowBlank
-                        else -> composer.preparing == null && (draft.text.isNotBlank() || composer.files.isNotEmpty())
+                        else -> composer.preparing == null && composer.slowmode == null && (draft.text.isNotBlank() || composer.files.isNotEmpty())
                     },
                     onSend = onSend,
                     // An edit can't add files.

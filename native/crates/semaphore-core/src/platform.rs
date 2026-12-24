@@ -198,6 +198,8 @@ pub enum CoreEvent {
     /// as the web does, "If this wasn't you, change your password". `ip_address` is the new
     /// session's, when the server knew it.
     DesktopSignedIn {
+        /// Whose session was told: a notice is for this account only.
+        user_id: String,
         ip_address: Option<String>,
         at_ms: i64,
     },

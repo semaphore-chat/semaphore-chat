@@ -37,7 +37,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.input.ImeAction
@@ -507,8 +506,43 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     )
 
     val callInSlot = range != WidthRange.Phone && (frame is Frame.Lounge || frame is Frame.SettingsPages)
-    Box {
-        val route = stack.last()
+    val route = stack.last()
+    TopChromeHost(
+        model = model,
+        voice = voice,
+        route = route,
+        callInSlot = callInSlot,
+        call = call,
+        callRoom = callRoom,
+        ring = ring,
+        updates = updates,
+        prejoin = prejoin,
+        joinError = joinError,
+        notice = notice,
+        onCloseNotice = { notice = null },
+        onMute = onMute,
+        onDmCall = onDmCall,
+        // In the page's own layout, after it: an open sheet takes Back before the page.
+        sheets = {
+            SheetsHost(
+                model = model,
+                voice = voice,
+                frame = frame,
+                sheetRoute = sheetRoute,
+                range = range,
+                topRoute = stack.last(),
+                shown = shown,
+                call = call,
+                prejoin = prejoin,
+                joinError = joinError,
+                onJoin = onJoin,
+                soundboard = soundboard,
+                soundboardState = soundboardState,
+                soundboardShown = soundboardShown,
+                openProfile = openProfile,
+            )
+        },
+    ) {
         when (route) {
             Route.Start -> StartRoute(model)
             Route.Connect -> ConnectRoute(model, openWeb)
@@ -551,41 +585,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 }
             }
         }
-        TopChromeHost(
-            model = model,
-            voice = voice,
-            route = route,
-            callInSlot = callInSlot,
-            call = call,
-            callRoom = callRoom,
-            ring = ring,
-            updates = updates,
-            prejoin = prejoin,
-            joinError = joinError,
-            notice = notice,
-            onCloseNotice = { notice = null },
-            onMute = onMute,
-            onDmCall = onDmCall,
-        )
     }
-
-    SheetsHost(
-        model = model,
-        voice = voice,
-        frame = frame,
-        sheetRoute = sheetRoute,
-        range = range,
-        topRoute = stack.last(),
-        shown = shown,
-        call = call,
-        prejoin = prejoin,
-        joinError = joinError,
-        onJoin = onJoin,
-        soundboard = soundboard,
-        soundboardState = soundboardState,
-        soundboardShown = soundboardShown,
-        openProfile = openProfile,
-    )
 }
 
 /** `RECORD_AUDIO` is granted (the microphone can be used now). */

@@ -75,6 +75,7 @@ internal fun Attachments(message: ChatMessage, actions: ChatActions, audio: Audi
                 failed = upload.failed,
                 onRetry = nonce?.let { { actions.onRetryUpload(it, upload.id) } },
                 onRemove = nonce?.let { { actions.onRemoveUpload(it, upload.id) } },
+                picture = nonce?.let { actions.uploadPicture(it, upload.name, upload.sizeBytes) },
             )
         }
     }

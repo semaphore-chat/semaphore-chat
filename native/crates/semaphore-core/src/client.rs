@@ -209,6 +209,8 @@ pub(crate) struct State {
     pub landings: Vec<CoreEvent>,
     pub focused: bool,
     pub sends: HashMap<String, PendingSend>,
+    /// Slow-mode waits, by channel.
+    pub slowmode: crate::commands::slowmode::SlowmodeMarks,
     /// Sends that were still unsettled when a session ended: gone from [`Self::sends`] without
     /// being delivered, so `send_state` reports them failed rather than gone. Bounded.
     pub ended_sends: std::collections::VecDeque<String>,
@@ -327,6 +329,7 @@ impl State {
             landings: Vec::new(),
             focused: true,
             sends: HashMap::new(),
+            slowmode: Default::default(),
             ended_sends: Default::default(),
             uploads: HashMap::new(),
             next_upload_id: 0,
@@ -876,7 +879,7 @@ impl Core {
             let mut state = self.lock();
             state.w4_platform.now_ms = now;
             let result = change(&mut state, now);
-            state.settle_loaded_sends();
+            state.settle_loaded_sends(now);
             state.mark_if_reading();
             state.collect_events();
             if !state.effects.is_empty()
