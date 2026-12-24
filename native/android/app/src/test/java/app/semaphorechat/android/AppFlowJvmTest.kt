@@ -643,7 +643,12 @@ class AppFlowJvmTest {
         val channel = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d12"
         val typist = "7d0c5a52-6b0e-4d53-9c35-5f1f3a1f0b77"
         control("emit", """{"event":"userTyping","payload":{"channelId":"$channel","userId":"$typist","isTyping":true}}""")
-        until("the event after the revoke") { run.host.core().typingUsers(Conversation.Channel(channel)).isNotEmpty() }
+        // Or the session is over already: a request still on its way from the sign-in got the 401
+        // first, and a session that ended takes its typing users with it.
+        until("the event after the revoke, or the session's end") {
+            run.host.core().typingUsers(Conversation.Channel(channel)).isNotEmpty() ||
+                run.host.core().session() !is SessionState.SignedIn
+        }
         // The running app finds out on its next authenticated call (a 401, then a refused refresh).
         until("sign-in after the revoke") {
             runCatching { runBlocking { run.host.core().file("any-file", false) } }
