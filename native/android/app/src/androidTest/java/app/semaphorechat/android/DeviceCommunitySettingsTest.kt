@@ -25,7 +25,6 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.semantics.SemanticsProperties.ToggleableState as Toggle
@@ -112,7 +111,7 @@ import uniffi.semaphore.LoadState
 @RunWith(AndroidJUnit4::class)
 class DeviceCommunitySettingsTest {
     @get:Rule
-    val compose = createEmptyComposeRule()
+    val compose = deviceComposeRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val arguments = InstrumentationRegistry.getArguments()
@@ -652,6 +651,10 @@ class DeviceCommunitySettingsTest {
         val server = argument("server")
         val owner = signedInAs(server, "me")
         val session = checkNotNull(SemaphoreHost.current())
+        // Sign-in lands before the lists do.
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+            session.host.core().communities().any { it.name == DeviceSignIn.FIRST_COMMUNITY }
+        }
         val communityId = session.host.core().communities().first { it.name == DeviceSignIn.FIRST_COMMUNITY }.id
         openMenu(expectInvite = true)
         tap(settings)

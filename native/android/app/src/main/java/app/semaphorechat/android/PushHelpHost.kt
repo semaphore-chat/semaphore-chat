@@ -11,7 +11,6 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.UiEffect
 import app.semaphorechat.android.screens.CheckFix
 import app.semaphorechat.android.screens.CheckStatus
 import app.semaphorechat.android.screens.DeliveryAction
@@ -72,8 +72,8 @@ private fun rememberPushFacts(poll: (PushFacts) -> Boolean = { false }): FactsSt
         generation++
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { resumed = false }
-    LaunchedEffect(generation, resumed) {
-        if (!resumed) return@LaunchedEffect
+    UiEffect(generation, resumed) {
+        if (!resumed) return@UiEffect
         stalled = false
         var current = AndroidPushFacts.read(context, context.findActivity())
         facts = current
@@ -82,7 +82,7 @@ private fun rememberPushFacts(poll: (PushFacts) -> Boolean = { false }): FactsSt
         while (isActive && poll(current)) {
             if (waited >= POLL_FOR_MS) {
                 stalled = true
-                return@LaunchedEffect
+                return@UiEffect
             }
             val wait = delays.next()
             delay(wait)
@@ -165,8 +165,8 @@ fun PushTroubleshootHost(model: AppModel) {
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { generation++ }
-    LaunchedEffect(generation) {
-        if (generation == 0) return@LaunchedEffect
+    UiEffect(generation) {
+        if (generation == 0) return@UiEffect
         running = true
         facts = runChecks(context)
         running = false

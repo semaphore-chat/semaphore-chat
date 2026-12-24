@@ -12,7 +12,6 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -59,7 +58,7 @@ import uniffi.semaphore.VoiceStatus
 @RunWith(AndroidJUnit4::class)
 class DevicePublishLoopTest {
     @get:Rule
-    val compose = createEmptyComposeRule()
+    val compose = deviceComposeRule()
 
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val arguments = InstrumentationRegistry.getArguments()

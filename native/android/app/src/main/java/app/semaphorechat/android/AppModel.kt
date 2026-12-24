@@ -1530,8 +1530,9 @@ class AppModel(
     private fun goFriendRequests(tap: FriendsTap) {
         val signedIn = (core.session() as? SessionState.SignedIn)?.me?.id
         if (tap.userId != null && tap.userId != signedIn) return
-        openFriends()
+        // The tab first: the screen must not show another one for a moment.
         store.friends.setTab(FriendsTab.Pending)
+        openFriends()
     }
 
     private fun go(link: MessageLink, parentMessageId: String? = null) {

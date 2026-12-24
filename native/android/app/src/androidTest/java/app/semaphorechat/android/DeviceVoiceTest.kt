@@ -37,7 +37,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -106,7 +105,7 @@ import uniffi.semaphore.VoiceStatus
 @RunWith(AndroidJUnit4::class)
 class DeviceVoiceTest {
     @get:Rule
-    val compose = createEmptyComposeRule()
+    val compose = deviceComposeRule()
 
     // `RECORD_AUDIO` and `BLUETOOTH_CONNECT` are granted by native/scripts/android-device-test.sh
     // (`adb shell pm grant`) before Gradle installs over its APK, so the join takes the

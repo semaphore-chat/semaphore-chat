@@ -38,6 +38,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -907,7 +908,16 @@ class AppFlowJvmTest {
             val me = (first.host.core().session() as SessionState.SignedIn).me.id
             first.model.openFriendRequests(FriendsTap("another-account"))
             assertTrue(first.model.navigator.top is Route.Community)
+            // The tab as it was each time the stack showed Friends: never another one first.
+            val tabs = mutableListOf<FriendsTab>()
+            val watching = CoroutineScope(Dispatchers.Unconfined).launch {
+                first.model.navigator.stack.collect { stack ->
+                    if (stack.lastOrNull() == Route.Friends) tabs += first.model.store.friends.model.value.tab
+                }
+            }
             first.model.openFriendRequests(FriendsTap(me))
+            watching.cancel()
+            assertEquals(listOf(FriendsTab.Pending), tabs)
             assertEquals(Route.Friends, first.model.navigator.top)
             assertEquals(FriendsTab.Pending, first.model.store.friends.model.value.tab)
             me

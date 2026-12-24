@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.UiEffect
 import app.semaphorechat.android.screens.selfQuality
 import app.semaphorechat.android.screens.CallDetailsSheet
 import app.semaphorechat.android.screens.CallDetailsText
@@ -820,7 +821,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         open = details != null,
         model = details,
         onCopy = {
-            ui.launch {
+            ui.launch(UiDispatcher) {
                 val report = voice.detailsReport()
                 if (report.isNotEmpty()) copyToClipboard(context, "call report", report, CallDetailsText.COPIED)
             }
@@ -911,7 +912,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // Kick, timeout and ban, over the profile or the long-press sheet that asked. A member
     // kicked or banned has no profile here any more: it closes.
     ModerationDialogHost(model)
-    LaunchedEffect(model, sheetRoute) {
+    UiEffect(model, sheetRoute) {
         model.store.moderation.removed.collect { key -> if (profileUser == key.userId) profileUser = null }
     }
     if (addingFriend && sheetRoute == Route.Friends && profileShown == null) {
@@ -1079,7 +1080,7 @@ internal data class CallOutputs(val options: List<AudioOutputOption>, val select
 @Composable
 internal fun rememberCallOutputs(call: Any?, changes: Flow<Unit>, read: () -> CallOutputs): CallOutputs {
     var outputs by remember(call) { mutableStateOf(read()) }
-    LaunchedEffect(call, changes) {
+    UiEffect(call, changes) {
         // Read once more when listening starts: a change since the first read was not heard.
         changes.onStart { emit(Unit) }.collect { outputs = read() }
     }

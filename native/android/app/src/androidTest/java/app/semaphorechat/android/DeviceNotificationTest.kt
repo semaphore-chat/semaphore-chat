@@ -17,7 +17,6 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.test.core.app.ActivityScenario
@@ -55,7 +54,7 @@ import uniffi.semaphore.UserView
 @RunWith(AndroidJUnit4::class)
 class DeviceNotificationTest {
     @get:Rule
-    val compose = createEmptyComposeRule()
+    val compose = deviceComposeRule()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
@@ -218,6 +217,8 @@ class DeviceNotificationTest {
             DeviceSignIn.signIn(compose, server)
             val session = checkNotNull(SemaphoreHost.current())
             val core = session.host.core()
+            // Sign-in lands before the channel lists do.
+            until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.id == channel } } }
             val community = core.communities().first { c -> core.channels(c.id).any { it.id == channel } }.id
             val tag = "channel:$channel"
             // A message to answer, as core would post it, with a real id of the channel's.

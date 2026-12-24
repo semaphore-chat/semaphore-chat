@@ -8,11 +8,14 @@
 package app.semaphorechat.android.kit
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Where a composition's coroutines continue after waiting on something that resumes them from
@@ -24,7 +27,8 @@ import kotlinx.coroutines.flow.StateFlow
  * worker carries on on the worker, sends the snapshot's apply notifications from it, and the
  * recomposer then recomposes and applies the frame on that worker. Views touched off the main
  * thread follow (`CalledFromWrongThreadException`, a SnapshotStateObserver seen on two threads;
- * #972). Naming the main thread here holds in both.
+ * #972). Naming the main thread here holds in both. An effect takes it as [UiEffect], a coroutine
+ * of a composition's scope as `launch(UiDispatcher)`.
  */
 val UiDispatcher: CoroutineDispatcher get() = Dispatchers.Main.immediate
 
@@ -35,3 +39,14 @@ val UiDispatcher: CoroutineDispatcher get() = Dispatchers.Main.immediate
  */
 @Composable
 fun <T> StateFlow<T>.collectOnMain(): State<T> = collectAsState(UiDispatcher)
+
+/**
+ * [LaunchedEffect] whose whole body runs on the main thread ([UiDispatcher]). Use it for an effect
+ * that waits on a worker (a `withContext(Dispatchers.IO)`, a read of core, a flow a worker emits):
+ * in a plain one the wait ends on the worker, and even an effect that writes no state sends the
+ * snapshot's apply notifications from there (#1500).
+ */
+@Composable
+fun UiEffect(vararg keys: Any?, block: suspend CoroutineScope.() -> Unit) {
+    LaunchedEffect(*keys) { withContext(UiDispatcher, block) }
+}
