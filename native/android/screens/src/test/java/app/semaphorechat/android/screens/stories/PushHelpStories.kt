@@ -95,6 +95,7 @@ val PUSH_HELP_STORIES: List<Story> = listOf(
     Story("settings-notifications-background-choose", content = notificationsWith(DeliveryStatus.Background(BackgroundReason.ChooseDistributor))),
     Story("settings-notifications-background-not-finished", content = notificationsWith(DeliveryStatus.Background(BackgroundReason.NotFinished))),
     Story("settings-notifications-off", content = notificationsWith(DeliveryStatus.Off)),
+    Story("settings-notifications-account-off", content = notificationsWith(DeliveryStatus.AccountOff)),
     Story("push-setup-install", content = setup(Load.Ready(SetupStage.Install))),
     Story("push-setup-choose", content = setup(Load.Ready(SetupStage.Choose(listOf(NTFY, SUNUP), null)))),
     Story("push-setup-choose-chosen", content = setup(Load.Ready(SetupStage.Choose(listOf(NTFY, SUNUP), NTFY.packageName)))),

@@ -130,6 +130,8 @@ class CoreStore(
     private val notifier: Notifier = Notifier.None,
     /** Core's `play_sound`, cached for push, whose payload cannot carry a user's settings. */
     private val onPlaySound: (Boolean) -> Unit = {},
+    /** The account's notification switch, each time core has read it (#S2): the phone's push follows. */
+    private val onNotificationsEnabled: (Boolean) -> Unit = {},
     /** After each burst's re-read: the Privacy setting's gate follows core's appearance ([RemoteContent.refresh]). */
     private val onRefreshed: () -> Unit = {},
     /** The reader's recent emoji, given to every conversation's picker. */
@@ -941,7 +943,10 @@ class CoreStore(
         // A push can arrive with no core running: keep the one setting its payload cannot carry.
         // Reading the settings also asks core to load them once per session.
         if (session is SessionState.SignedIn) {
-            onPlaySound(core.notificationSettings().settings.playSound)
+            val notifications = core.notificationSettings()
+            onPlaySound(notifications.settings.playSound)
+            // Only a loaded answer: the defaults of an unread one would turn notifications on.
+            if (notifications.state is LoadState.Ready) onNotificationsEnabled(notifications.settings.desktopEnabled)
         }
         val connection = core.connection()
         connectionState.value = connection

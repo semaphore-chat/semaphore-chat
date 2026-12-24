@@ -7,6 +7,9 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.SetupStage
+import app.semaphorechat.android.screens.DistributorOption
+import app.semaphorechat.android.screens.DeliveryStatus
 import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URI
@@ -64,6 +67,7 @@ class PushRegistrarJvmTest {
         override var owner: PushOwner? = null
         override var pending: PushEndpointKeys? = null
         override var playSound: Boolean = true
+        override var accountOff: Boolean = false
         override var stale: List<PushStale> = emptyList()
 
         override fun clear() {
@@ -426,6 +430,114 @@ class PushRegistrarJvmTest {
         unregistering.join(5_000)
         assertNull("the unregister ran after the subscribe and cleared it", store.endpoint)
         assertNull(store.pending)
+    }
+
+    /** A server that only remembers its subscriptions; [offline] fails every unsubscribe. */
+    private class MemoryPushCore : PushCore {
+        val subscriptions = mutableSetOf<String>()
+        var offline = false
+        override suspend fun vapidKey(): String = "vapid"
+        override suspend fun subscribe(endpoint: PushEndpointKeys, userAgent: String) {
+            subscriptions += endpoint.url
+        }
+        override suspend fun unsubscribe(endpoint: String) {
+            if (offline) throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline")
+            subscriptions -= endpoint
+        }
+    }
+
+    private val chat = "https://chat.example.test"
+    private val phone = PushEndpointKeys("https://push.example.test/topic-switch", "pub", "auth")
+
+    @Test
+    fun switchedOffThePhoneLeavesTheServerAndSwitchedOnReturnsWithoutChoosingAgain() {
+        val server = MemoryPushCore()
+        val store = MemoryPushStore()
+        val distributor = FakeDistributor(listOf("org.example.a")).apply { saved = "org.example.a" }
+        val registrar = PushRegistrar(store, distributor, "test")
+        runBlocking { registrar.onEndpoint(phone, server, chat) }
+        assertEquals(setOf(phone.url), server.subscriptions)
+
+        store.accountOff = true
+        runBlocking { registrar.mute(server, chat) }
+        assertEquals("the server forgot this phone", emptySet<String>(), server.subscriptions)
+        assertNull(store.endpoint)
+        assertEquals("the distributor stays chosen", "org.example.a", distributor.saved)
+        assertEquals(0, distributor.unregistered)
+        // A register (or an endpoint handed over again) subscribes nothing while it is off.
+        runBlocking { registrar.register(server, chat) }
+        runBlocking { registrar.onEndpoint(phone, server, chat) }
+        assertEquals(emptySet<String>(), server.subscriptions)
+
+        store.accountOff = false
+        runBlocking { registrar.register(server, chat) }
+        assertEquals(setOf(phone.url), server.subscriptions)
+        assertEquals(phone.url, store.endpoint)
+        assertTrue(store.stale.isEmpty())
+    }
+
+    @Test
+    fun aFailedUnsubscribeKeepsTheSwitchAndIsTriedAgain() {
+        val server = MemoryPushCore()
+        val store = MemoryPushStore()
+        val registrar = PushRegistrar(store, FakeDistributor(listOf("org.example.a")), "test")
+        runBlocking { registrar.onEndpoint(phone, server, chat) }
+
+        store.accountOff = true
+        server.offline = true
+        runBlocking { registrar.mute(server, chat) }
+        assertTrue("the switch is not lost", store.accountOff)
+        assertEquals(listOf(PushStale(chat, phone.url)), store.stale)
+        assertNull("nothing claims push still works", store.endpoint)
+
+        server.offline = false
+        runBlocking { registrar.mute(server, chat) }
+        assertEquals(emptySet<String>(), server.subscriptions)
+        assertTrue(store.stale.isEmpty())
+    }
+
+    @Test
+    fun aMuteOvertakenByTheSwitchComingBackDoesNothing() {
+        val server = MemoryPushCore()
+        val store = MemoryPushStore()
+        val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
+        runBlocking { registrar.onEndpoint(phone, server, chat) }
+        runBlocking { registrar.mute(server, chat) }
+        assertEquals(setOf(phone.url), server.subscriptions)
+        assertEquals(phone.url, store.endpoint)
+    }
+
+    @Test
+    fun theSwitchGoesWithTheAccountThatLeaves() {
+        val store = MemoryPushStore()
+        val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
+        store.accountOff = true
+        runBlocking { registrar.sessionEnded() }
+        assertFalse(store.accountOff)
+        store.accountOff = true
+        runBlocking { registrar.signOut(MemoryPushCore()) }
+        assertFalse(store.accountOff)
+    }
+
+    @Test
+    fun switchedOffNothingDeliversAndEachRunRetriesTheUnsubscribe() {
+        val facts = PushFacts(
+            notificationsAllowed = true,
+            installed = listOf(DistributorOption("org.example.a", "A")),
+            saved = "org.example.a",
+            pushEnabled = true,
+            accepted = true,
+            accountOff = true,
+        )
+        assertEquals(PushMode.Off, facts.mode)
+        assertEquals(DeliveryStatus.AccountOff, deliveryStatus(facts))
+        assertEquals(DeliveryStatus.Off, deliveryStatus(facts.copy(notificationsAllowed = false)))
+        assertEquals(SetupStage.AccountOff, setupStage(facts))
+        val calls = mutableListOf<String>()
+        runBlocking {
+            applyDelivery({ facts }, { true }, { calls += "start" }, { calls += "stop" }, { calls += "register" }, { calls += "mute" })
+        }
+        assertEquals(listOf("stop", "mute"), calls)
     }
 
     @Test

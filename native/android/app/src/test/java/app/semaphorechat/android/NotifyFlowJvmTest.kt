@@ -322,9 +322,33 @@ class NotifyFlowJvmTest {
 
             // The push payload cannot carry settings, so CoreStore hands its read to the cache.
             val cached = AtomicReference<Boolean?>()
-            val store = CoreStore(core, scope, pipe.events, onPlaySound = { cached.set(it) })
+            val enabled = AtomicReference<Boolean?>()
+            val store = CoreStore(core, scope, pipe.events, onPlaySound = { cached.set(it) }, onNotificationsEnabled = { enabled.set(it) })
             store.refresh()
             until("the cached sound setting") { cached.get() == false }
+            // The switch is forwarded both ways: the phone's push follows it.
+            fun switch(on: Boolean) = runBlocking {
+                core.updateNotificationSettings(
+                    NotificationSettingsPatch(
+                        desktopEnabled = on,
+                        playSound = null,
+                        sound = null,
+                        dnd = null,
+                        dndStart = null,
+                        dndEnd = null,
+                        dndTimezone = null,
+                        defaultLevel = null,
+                        dmNotifications = null,
+                    ),
+                )
+            }
+            try {
+                switch(false)
+                until("the switch off forwarded") { enabled.get() == false }
+            } finally {
+                switch(true)
+            }
+            until("the switch on forwarded") { enabled.get() == true }
         } finally {
             scope.cancel()
             pipe.close()

@@ -55,8 +55,9 @@ enum class PushMode {
             anyDistributorInstalled: Boolean,
             registrationAccepted: Boolean,
             pushEnabled: Boolean,
+            accountOff: Boolean = false,
         ): PushMode = when {
-            !signedIn || !notificationsAllowed -> Off
+            !signedIn || !notificationsAllowed || accountOff -> Off
             // The server has no VAPID key, or nothing on the phone can receive a push: the
             // socket service is the only delivery.
             !pushEnabled || !anyDistributorInstalled -> Socket
@@ -97,6 +98,12 @@ interface PushStore {
 
     /** The user [endpoint] belongs to, or null while there is no signed-in session. */
     var owner: PushOwner?
+
+    /**
+     * The account's notifications are switched off, as core last read them: no push subscription,
+     * no background connection. Kept so a start, or a push with no session, knows it.
+     */
+    var accountOff: Boolean
 
     /** A distributor endpoint not subscribed yet (a cold process's, or one whose request failed). */
     var pending: PushEndpointKeys?
@@ -195,6 +202,12 @@ class PrefsPushStore(context: Context) : PushStore {
             }
         }
 
+    override var accountOff: Boolean
+        get() = synchronized(lock) { prefs.getBoolean(ACCOUNT_OFF, false) }
+        set(value) = synchronized(lock) {
+            prefs.edit().putBoolean(ACCOUNT_OFF, value).apply()
+        }
+
     override var stale: List<PushStale>
         get() = synchronized(lock) {
             prefs.getStringSet(STALE, emptySet()).orEmpty().mapNotNull { entry ->
@@ -233,6 +246,7 @@ class PrefsPushStore(context: Context) : PushStore {
         private const val PENDING_PUB_KEY = "pending_pub_key"
         private const val PENDING_AUTH = "pending_auth"
         private const val PLAY_SOUND = "play_sound"
+        private const val ACCOUNT_OFF = "account_notifications_off"
         private const val STALE = "stale_endpoints"
 
         /** One write order for every PrefsPushStore in this process. */
@@ -325,6 +339,8 @@ class PushRegistrar(
             log("no VAPID key: ${failed.javaClass.simpleName}")
             null
         } ?: return@withLock
+        // Switched off while the key was fetched: [mute] follows.
+        if (store.accountOff) return@withLock
         flushStale(core, server, keep = store.endpoint)
         if (distributors.saved() == null) {
             val installed = distributors.installed()
@@ -359,6 +375,38 @@ class PushRegistrar(
         }
 
     /**
+     * The account's notifications are off: the server at [server] is told to forget this phone's
+     * subscription. The distributor's registration stays, so turning them on again asks nothing:
+     * the endpoint waits as pending and [register] subscribes it. A request that fails stays in
+     * [PushStore.stale], and every later run tries it again.
+     */
+    suspend fun mute(core: PushCore, server: String) = lock.withLock {
+        // Turned on again while this waited.
+        if (!store.accountOff) return@withLock
+        val endpoint = store.endpoint
+        if (endpoint != null) {
+            val pubKey = store.endpointPubKey
+            val auth = store.endpointAuth
+            if (store.pending == null && pubKey != null && auth != null) {
+                store.pending = PushEndpointKeys(endpoint, pubKey, auth)
+            }
+            retireAccepted(server)
+            runCatching { AppLog.d(TAG, "push endpoint unregistered reason=notifications_off") }
+        }
+        flushStale(core, server, keep = null)
+    }
+
+    /** Moves the accepted endpoint to [PushStore.stale], to be unsubscribed. */
+    private fun retireAccepted(server: String?) {
+        val endpoint = store.endpoint
+        val endpointServer = store.endpointServer ?: server
+        if (endpoint != null && endpointServer != null) {
+            store.stale = (store.stale + PushStale(endpointServer, endpoint)).distinct().takeLast(MAX_STALE)
+        }
+        clearAccepted()
+    }
+
+    /**
      * Before the session ends: tells the server to forget the endpoint, then unregisters from the
      * distributor. Called while the core still has the session.
      */
@@ -380,6 +428,8 @@ class PushRegistrar(
             log("unregister failed: ${failed.javaClass.simpleName}")
         }
         store.clear()
+        // The switch was this account's.
+        store.accountOff = false
         runCatching { AppLog.d(TAG, "push endpoint unregistered reason=sign_out") }
     }
 
@@ -395,6 +445,7 @@ class PushRegistrar(
             log("unregister failed: ${failed.javaClass.simpleName}")
         }
         store.clear()
+        store.accountOff = false
         log("session ended: push cleared")
         runCatching { AppLog.d(TAG, "push endpoint unregistered reason=session_ended") }
     }
@@ -406,12 +457,7 @@ class PushRegistrar(
      * an endpoint as if it were new; the same URL coming back is simply accepted again.
      */
     suspend fun retire(core: PushCore?, server: String?) = lock.withLock {
-        val endpoint = store.endpoint
-        val endpointServer = store.endpointServer
-        if (endpoint != null && endpointServer != null) {
-            store.stale = (store.stale + PushStale(endpointServer, endpoint)).distinct().takeLast(MAX_STALE)
-        }
-        clearAccepted()
+        retireAccepted(server = null)
         log("retired the accepted endpoint")
         runCatching { AppLog.d(TAG, "push endpoint changed reason=retired") }
         if (core != null && server != null) flushStale(core, server, keep = null)
@@ -496,6 +542,7 @@ class PushRegistrar(
 
     private suspend fun subscribePending(core: PushCore, server: String) {
         val pending = store.pending ?: return
+        if (store.accountOff) return
         try {
             core.subscribe(pending, userAgent)
         } catch (failed: Exception) {
@@ -567,12 +614,28 @@ object PushController {
         val server = session.model.server ?: return
         // A push delivered after this is for this session, not the one before it.
         PrefsPushStore(context).owner = PushOwner(server, state.me.id)
-        if (!PrefsPushStore(context).acceptedFor(server)) {
+        val store = PrefsPushStore(context)
+        if (store.accountOff) {
+            ConnectionService.stop(context)
+        } else if (!store.acceptedFor(server)) {
             ConnectionService.start(context, server)
         }
         session.scope.launch {
             lock.withLock { evaluate(context, session, server) }
         }
+    }
+
+    /**
+     * The account's notification switch as core reads it, changed here or on another device.
+     * Off takes this phone's push and background connection away at once; on brings them back
+     * (from the background that waits for the next foreground, which may start a service).
+     */
+    fun accountNotifications(context: Context, on: Boolean) {
+        val store = PrefsPushStore(context)
+        if (store.accountOff == !on) return
+        store.accountOff = !on
+        AppLog.i(TAG, "account notifications ${if (on) "on" else "off"}")
+        if (!on || SemaphoreHost.inForeground) refresh(context)
     }
 
     /** The distributor's endpoint: kept for the next start when there is no session yet. */
@@ -683,6 +746,7 @@ object PushController {
             start = { ConnectionService.start(context, server) },
             stop = { ConnectionService.stop(context) },
             register = { registrar(context).register(push, server) },
+            mute = { registrar(context).mute(push, server) },
         )
     }
 
@@ -705,6 +769,7 @@ internal suspend fun applyDelivery(
     start: () -> Unit,
     stop: () -> Unit,
     register: suspend () -> Unit,
+    mute: suspend () -> Unit = {},
 ) {
     val facts = gather()
     // Reading them waits on the network: a sign-out meanwhile has stopped the connection already.
@@ -723,7 +788,11 @@ internal suspend fun applyDelivery(
             // Register while the socket keeps delivery going; acceptance stops the service.
             if (facts.pushEnabled == true && facts.installed.isNotEmpty()) register()
         }
-        PushMode.Off -> stop()
+        PushMode.Off -> {
+            stop()
+            // Also the retry of an unsubscribe that failed: each foreground runs this.
+            if (facts.accountOff) mute()
+        }
     }
 }
 
@@ -784,7 +853,10 @@ class SemaphorePushService : PushService() {
                 AppLog.d(TAG, "push received kind=other")
                 AppLog.i(TAG, "dropped a push payload this build does not understand")
             }
-            is PushPayload.Message -> {
+            // Switched off: the server may still hold the subscription (a request that failed).
+            is PushPayload.Message -> if (PrefsPushStore(this).accountOff) {
+                AppLog.d(TAG, "push received kind=message dropped=notifications_off")
+            } else {
                 // The payload has no settings: honour the user's sound-off from the last run that
                 // saw core's notification settings. Silence is the same plan AndroidNotifier posts.
                 val notification = payload.notification
@@ -815,7 +887,7 @@ class SemaphorePushService : PushService() {
             // Like a message, posted from the payload alone. Nothing with the app on screen.
             is PushPayload.FriendRequest -> {
                 AppLog.d(TAG, "push received kind=friend-request")
-                if (!appOnScreen()) notifier.friendRequest(payload.request)
+                if (!appOnScreen() && !PrefsPushStore(this).accountOff) notifier.friendRequest(payload.request)
             }
             is PushPayload.FriendRequestWithdrawn -> {
                 AppLog.d(TAG, "push received kind=friend-request-withdrawn")

@@ -21,6 +21,9 @@ sealed interface DeliveryStatus {
 
     /** Notifications are off for this app in the system's settings. */
     data object Off : DeliveryStatus
+
+    /** The account's notification switch is off: this phone has no push and no background connection. */
+    data object AccountOff : DeliveryStatus
 }
 
 enum class BackgroundReason {
@@ -46,6 +49,8 @@ data class DeliveryCard(val title: String, val line: String, val positive: Boole
 fun deliveryCard(status: DeliveryStatus): DeliveryCard = when (status) {
     is DeliveryStatus.Push -> DeliveryCard(PushHelpText.pushOn(status.distributor), PushHelpText.PUSH_ON_LINE, positive = true, action = null)
     DeliveryStatus.Off -> DeliveryCard(PushHelpText.OFF_TITLE, PushHelpText.OFF_LINE, positive = false, action = DeliveryAction.SystemSettings)
+    DeliveryStatus.AccountOff ->
+        DeliveryCard(PushHelpText.ACCOUNT_OFF_TITLE, PushHelpText.ACCOUNT_OFF_LINE, positive = false, action = null)
     is DeliveryStatus.Background -> when (status.reason) {
         BackgroundReason.NoDistributor ->
             DeliveryCard(PushHelpText.BACKGROUND_TITLE, PushHelpText.NO_DISTRIBUTOR_LINE, positive = false, action = DeliveryAction.SetUp)
@@ -93,6 +98,9 @@ sealed interface SetupStage {
 
     /** The server has no push key: nothing on the phone can fix that. */
     data object NoServerPush : SetupStage
+
+    /** The account's notification switch is off: there is nothing to set up until it is on. */
+    data object AccountOff : SetupStage
 }
 
 class SetupActions(
@@ -163,6 +171,8 @@ object PushHelpText {
     const val NOT_FINISHED_LINE = "Push setup isn't finished yet, so the app keeps a connection open."
     const val OFF_TITLE = "Notifications are off for this app"
     const val OFF_LINE = "You won't get any notifications until you turn them on."
+    const val ACCOUNT_OFF_TITLE = "Notifications are off"
+    const val ACCOUNT_OFF_LINE = "Nothing reaches this phone while the app is closed. Calls ring only while it is open."
     const val CHECKING = "Checking how notifications arrive"
     const val SET_UP_PUSH_BUTTON = "Set up push"
     const val CHOOSE_BUTTON = "Choose"
@@ -213,6 +223,7 @@ object PushHelpText {
     const val SERVER_UNREACHABLE = "Couldn't reach your server. Check your connection and run the checks again."
     const val REGISTERED = "The server sends this phone's notifications through push."
     const val NOT_REGISTERED = "The server hasn't accepted this phone's push registration."
+    const val NEEDS_SWITCH = "Turn notifications on first."
     const val NEEDS_PUSH_SETUP = "Needs a push app and a server with push first."
     const val TEST_IDLE = "Sends a notification to this phone and waits for it."
     const val TEST_WAITING = "Waiting for it to arrive (up to 30 seconds)…"

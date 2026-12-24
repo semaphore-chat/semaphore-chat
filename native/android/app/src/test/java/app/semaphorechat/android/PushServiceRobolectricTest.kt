@@ -117,6 +117,16 @@ class PushServiceRobolectricTest {
     )
 
     @Test
+    fun withTheAccountsNotificationsOffAMessagePushStillArrivingShowsNothing() {
+        PrefsPushStore(app).accountOff = true
+        service().onMessage(PushMessage(payload(), true), INSTANCE_DEFAULT)
+        assertEquals(0, manager.activeNotifications.size)
+        PrefsPushStore(app).accountOff = false
+        service().onMessage(PushMessage(payload(), true), INSTANCE_DEFAULT)
+        assertTrue(posted("channel:$channel") != null)
+    }
+
+    @Test
     fun aMentionPushPostsOnTheMentionsChannelPrivatelyWithItsPublicVersion() {
         service().onMessage(PushMessage(payload(), true), INSTANCE_DEFAULT)
         val shown = checkNotNull(posted("channel:$channel")) { "not posted" }

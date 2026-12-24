@@ -601,6 +601,7 @@ object SemaphoreHost {
         val recentEmoji = RecentEmoji(PrefsRecentEmoji(app)) { (core.session() as? SessionState.SignedIn)?.me?.id }
         val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
             onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
+            onNotificationsEnabled = { on -> mainScope.launch { PushController.accountNotifications(app, on) } },
             inForeground = { SemaphoreHost.inForeground },
             assets = AssetPlatform(previewer = { AndroidSoundPreviewer(app) }, decode = ::decodeEmojiPicture, durationMs = ::audioDurationMs),
             sends = { count ->
