@@ -205,6 +205,26 @@ impl State {
     }
 }
 
+impl State {
+    /// See [`Core::voice_timed_out_until_ms`].
+    pub(crate) fn voice_timed_out_until_ms(&self) -> Option<i64> {
+        let Some(VoiceRoom::Channel {
+            channel_id,
+            community_id: Some(community_id),
+        }) = &self.voice.room
+        else {
+            return None;
+        };
+        self.cache
+            .capabilities(&keys::scoped(keys::CAPABILITIES, community_id))?
+            .channels
+            .iter()
+            .find(|capability| capability.channel_id == *channel_id)?
+            .timed_out_until
+            .map(|at| at.as_millisecond())
+    }
+}
+
 fn in_call(status: VoiceStatus) -> bool {
     matches!(status, VoiceStatus::Connected | VoiceStatus::Reconnecting)
 }
@@ -281,26 +301,9 @@ impl Core {
     /// When my community timeout ends, while I'm in a channel's call and one runs: from the
     /// channel capabilities the community's screens already load (nothing is fetched here), so
     /// the call bar can say "you can listen until ...". `None` in a DM call, with no timeout, or
-    /// while those capabilities haven't arrived. `ViewKey::Voice` doesn't say when it changes:
-    /// read it with the call.
+    /// while those capabilities haven't arrived. `ViewKey::Voice` says when it changes.
     pub fn voice_timed_out_until_ms(&self) -> Option<i64> {
-        self.read(|state| {
-            let Some(VoiceRoom::Channel {
-                channel_id,
-                community_id: Some(community_id),
-            }) = &state.voice.room
-            else {
-                return None;
-            };
-            state
-                .cache
-                .capabilities(&keys::scoped(keys::CAPABILITIES, community_id))?
-                .channels
-                .iter()
-                .find(|capability| capability.channel_id == *channel_id)?
-                .timed_out_until
-                .map(|at| at.as_millisecond())
-        })
+        self.read(|state| state.voice_timed_out_until_ms())
     }
 
     /// Whether someone other than this user is in the DM's call now, asked of the server.
@@ -693,11 +696,20 @@ impl Core {
                     leave_presence(state);
                     state.view_changed(ViewKey::Voice);
                     let message = error.unwrap_or_else(|| "the call ended as it started".into());
+                    let duration_ms = now.saturating_sub(started);
+                    // A failed join to the apps too, with no report to the server.
+                    state.w4.diagnostics.last_failure = Some(JoinFailure {
+                        class: JoinFailureClass::Unknown,
+                        message: message.clone(),
+                        duration_ms,
+                        at_ms: now,
+                    });
+                    state.w4.diagnostics.last_failure_room = Some(room.clone());
                     log::warn!(
                         target: "voice",
                         "join-failed target={} error_class=call_ended duration_ms={} message=\"{}\"",
                         room_kind(&room),
-                        now.saturating_sub(started),
+                        duration_ms,
                         log_message(&message)
                     );
                     (Err(CoreError::Failed { message }), false)
@@ -1635,6 +1647,11 @@ impl Core {
                     .unwrap_or(100);
             }
             voice.participants = participants;
+            // Read before the engine's report replaces `muted`, which is also true while push to
+            // talk's key is up.
+            voice.mic_off = state.voice.muted
+                || (state.media.as_ref().is_some_and(|media| media.server_muted)
+                    && !state.me_server_muted());
             // Deafened shuts the mic, whatever the user's own mute says.
             voice.muted |= voice.deafened;
             if let Some(media) = &state.media {

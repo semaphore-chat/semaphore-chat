@@ -247,6 +247,8 @@ pub struct W4Platform {
     pub(crate) roster: Option<(String, BTreeSet<String>)>,
     /// Whether I'm server-muted in the call's room, by room id, as last seen.
     pub(crate) server_muted: Option<(String, bool)>,
+    /// When my timeout in the call's channel ends, as last seen.
+    pub(crate) timed_out_until: Option<i64>,
 }
 
 fn notification_tag(dm_group_id: &str) -> String {
@@ -868,6 +870,13 @@ impl State {
             self.w4_platform.awake_changes += 1;
             let n = self.w4_platform.awake_changes;
             self.push_effect(Effect::KeepAwake { on, n });
+        }
+
+        // The community's capabilities can arrive or change after the call's view was read.
+        let timed_out_until = self.voice_timed_out_until_ms();
+        if timed_out_until != self.w4_platform.timed_out_until {
+            self.w4_platform.timed_out_until = timed_out_until;
+            self.view_changed(ViewKey::Voice);
         }
 
         self.w4_roster();

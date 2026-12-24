@@ -4,11 +4,11 @@ mod common;
 
 use common::*;
 use semaphore_core::model::{
-    CAMERA_NOT_ALLOWED, ConnectionQuality, LoadState, LocalMediaView, LocalShare, ParticipantView,
-    SCREEN_NOT_ALLOWED, UserView, VideoDemand, VideoTrackView, VoiceEndReason, VoiceJoinOptions,
-    VoiceRoom, VoiceStatus, VoiceView,
+    CAMERA_NOT_ALLOWED, ConnectionQuality, JoinFailureClass, LoadState, LocalMediaView, LocalShare,
+    ParticipantView, SCREEN_NOT_ALLOWED, UserView, VideoDemand, VideoTrackView, ViewKey,
+    VoiceEndReason, VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
 };
-use semaphore_core::platform::CoreError;
+use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::ErrorCode;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -295,6 +295,22 @@ async fn the_engines_reason_sorts_why_the_call_ended() {
             VoiceStatus::Connected,
             VoiceEndReason::RoomDeleted,
         ),
+        // Android's engine writes LiveKit's names in capitals.
+        (
+            "DUPLICATE_IDENTITY",
+            VoiceStatus::Connected,
+            VoiceEndReason::DuplicateIdentity,
+        ),
+        (
+            "PARTICIPANT_REMOVED",
+            VoiceStatus::Connected,
+            VoiceEndReason::ParticipantRemoved,
+        ),
+        (
+            "ROOM_DELETED",
+            VoiceStatus::Connected,
+            VoiceEndReason::RoomDeleted,
+        ),
         ("no route", VoiceStatus::Connected, VoiceEndReason::Other),
         (
             "no route",
@@ -529,6 +545,106 @@ async fn a_call_that_ends_while_joining_fails_the_join_and_leaves() {
     assert_eq!(rig.core.voice().status, VoiceStatus::Disconnected);
     assert_eq!(rig.core.voice().channel_id, None);
     assert_eq!(voice_calls(&rig), ["join", "leave"]);
+    // The apps word it as any failed join.
+    let failure = rig.core.voice_diagnostics().last_failure.expect("recorded");
+    assert_eq!(failure.class, JoinFailureClass::Unknown);
+    assert_eq!(failure.message, "kicked");
+    assert!(matches!(
+        rig.core.voice_last_failure_room(),
+        Some(VoiceRoom::Channel { channel_id, .. }) if channel_id == ROOM
+    ));
+}
+
+#[tokio::test]
+async fn the_mic_is_off_for_my_own_mute_and_stays_so_deafened() {
+    let rig = in_call(&["me"]).await;
+    rig.core
+        .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+    assert!(!rig.core.voice().mic_off);
+    rig.core.set_deafened(true).await.unwrap();
+    assert!(!rig.core.voice().mic_off, "deafening is not a mute");
+    rig.core.set_deafened(false).await.unwrap();
+    rig.core.set_muted(true).await.unwrap();
+    assert!(rig.core.voice().mic_off);
+}
+
+#[tokio::test]
+async fn the_mic_stays_off_after_a_rooms_mute_is_lifted_until_i_unmute() {
+    let rig = in_call(&["me"]).await;
+    // Presence says no moderator holds it any more; the engine keeps the mic shut.
+    rig.core.ingest_media(CALL, room_muted());
+    assert!(!rig.core.voice().server_muted);
+    assert!(rig.core.voice().mic_off);
+    rig.core.set_muted(false).await.unwrap();
+    assert!(!rig.core.voice().mic_off);
+}
+
+/// In push to talk the engine reads muted whenever the key is up.
+#[tokio::test]
+async fn a_talk_key_that_is_up_does_not_turn_the_mic_off() {
+    let rig = in_call(&["me"]).await;
+    rig.core.ingest_media(
+        CALL,
+        VoiceView {
+            muted: true,
+            ..report(VoiceStatus::Connected, vec![seen("me")])
+        },
+    );
+    let voice = rig.core.voice();
+    assert!(voice.muted);
+    assert!(!voice.mic_off);
+}
+
+/// The reason under the mic is the timeout's once the community's capabilities say so, which can
+/// be after the room took the right away.
+#[tokio::test]
+async fn a_timeout_that_arrives_after_the_rights_change_says_the_call_changed() {
+    let rig = Rig::with_media();
+    *rig.backend.channels.lock().unwrap() = vec![json!({
+        "id": ROOM, "name": "lounge", "communityId": "comm", "type": "VOICE", "position": 0,
+        "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+        "createdAt": "2026-09-22T18:00:00.000Z",
+    })];
+    let capabilities = |timed_out_until: Option<&str>| {
+        json!({ "communityId": "comm", "channels": [{
+            "channelId": ROOM, "view": true, "post": true, "attach": true, "react": true,
+            "threadReply": true, "connect": true, "speak": true, "video": true, "share": true,
+            "managePermissions": false, "postingRoleNames": [],
+            "pin": true, "deleteAny": true, "seeRemoved": true,
+            "timedOutUntil": timed_out_until,
+        }] })
+    };
+    *rig.backend.capabilities.lock().unwrap() = Some(capabilities(None));
+    let mut rig = rig.signed_in().await;
+    rig.core.channels("comm".into());
+    rig.settle().await;
+    rig.core.join_voice(ROOM.into()).await.unwrap();
+    rig.settle().await;
+    rig.core
+        .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+    let mut muted = report(VoiceStatus::Connected, vec![seen("me")]);
+    muted.local.may_speak = false;
+    rig.core.ingest_media(CALL, muted);
+    assert_eq!(rig.core.voice_timed_out_until_ms(), None);
+    rig.settle().await;
+
+    *rig.backend.capabilities.lock().unwrap() =
+        Some(capabilities(Some("2026-11-11T12:00:00.000Z")));
+    rig.core.ingest(event(
+        "userTimedOut",
+        json!({
+            "communityId": "comm", "userId": "me", "moderatorId": "ada", "reason": null,
+            "durationSeconds": 60, "expiresAt": "2026-11-11T12:00:00.000Z",
+        }),
+    ));
+    let events = rig.settle().await;
+    assert!(rig.core.voice_timed_out_until_ms().is_some());
+    assert!(
+        events.contains(&CoreEvent::ViewChanged {
+            view: ViewKey::Voice
+        }),
+        "{events:?}"
+    );
 }
 
 #[tokio::test]
