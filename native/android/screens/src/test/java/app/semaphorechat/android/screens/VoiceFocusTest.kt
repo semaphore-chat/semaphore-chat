@@ -199,6 +199,120 @@ class VoiceFocusTest {
         )
     }
 
+    private val amySharing = VoiceParticipant("amy", "Amy", screenTrack = "screen-amy")
+
+    /** Presses a person tile's Live action: TalkBack's way to the mark. */
+    private fun pressLive(tile: String, name: String) {
+        val action = rule.onNodeWithContentDescription(tile).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .single { it.label == WatchText.watchScreen(name) }
+        rule.runOnUiThread { action.action() }
+        rule.waitForIdle()
+    }
+
+    private fun call(model: () -> VoiceCallModel, watches: MutableList<Triple<String, StreamKind, Boolean>>, openShare: () -> String? = { null }, opened: () -> Unit = {}) {
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    VoiceCallScreen(
+                        model(),
+                        none, none, none, none, none,
+                        participants = ParticipantActions(watch = { id, kind, on -> watches += Triple(id, kind, on) }),
+                        openShare = openShare(),
+                        onShareOpened = opened,
+                        onResume = none,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun shownLarge(name: String): Boolean =
+        rule.onAllNodesWithContentDescription("$name's screen").fetchSemanticsNodes()
+            .any { it.config[SemanticsActions.OnClick].label == "Back to all tiles" }
+
+    @Test
+    fun theLiveMarkOnASharersTileWatchesAndOpensTheirShare() {
+        val watches = mutableListOf<Triple<String, StreamKind, Boolean>>()
+        call({ VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bobUnwatched)) }, watches)
+        pressLive("Bob, live", "Bob")
+        assertEquals(listOf(Triple("bob", StreamKind.Screen, true)), watches)
+        assertTrue(shownLarge("Bob"))
+    }
+
+    @Test
+    fun withSeveralSharesTheStripUnderTheLargeOneMovesBetweenThem() {
+        val watches = mutableListOf<Triple<String, StreamKind, Boolean>>()
+        var people by mutableStateOf(listOf(me, bobUnwatched, amySharing.copy(screenWatched = false)))
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    VoiceCallScreen(
+                        VoiceCallModel("Lounge", CallStatus.Connected, people),
+                        none, none, none, none, none,
+                        participants = ParticipantActions(watch = { id, kind, on ->
+                            watches += Triple(id, kind, on)
+                            people = people.map { if (it.id == id) it.copy(screenWatched = on) else it }
+                        }),
+                        onResume = none,
+                    )
+                }
+            }
+        }
+        fun press(name: String) {
+            rule.onNodeWithContentDescription("$name's screen").performClick()
+            rule.waitForIdle()
+        }
+
+        press("Bob")
+        assertTrue(shownLarge("Bob"))
+
+        press("Amy")
+        assertTrue("Amy's takes its place", shownLarge("Amy"))
+
+        press("Bob")
+        assertTrue("and back", shownLarge("Bob"))
+
+        // Back to the grid: the share is still watched.
+        press("Bob")
+        assertFalse(shownLarge("Bob"))
+
+        assertEquals(
+            listOf(
+                Triple("bob", StreamKind.Screen, true),
+                // The one left stops: it would otherwise play on, sound included.
+                Triple("bob", StreamKind.Screen, false),
+                Triple("amy", StreamKind.Screen, true),
+                Triple("amy", StreamKind.Screen, false),
+                Triple("bob", StreamKind.Screen, true),
+            ),
+            watches,
+        )
+    }
+
+    @Test
+    fun aShareAskedForFromOutsideOpensLargeOnce() {
+        val watches = mutableListOf<Triple<String, StreamKind, Boolean>>()
+        var wanted by mutableStateOf<String?>("bob")
+        var answered = 0
+        call({ VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bobUnwatched)) }, watches, { wanted }) {
+            answered++
+            wanted = null
+        }
+        assertTrue(shownLarge("Bob"))
+        assertEquals(listOf(Triple("bob", StreamKind.Screen, true)), watches)
+        assertEquals(1, answered)
+    }
+
+    @Test
+    fun aShareAskedForThatEndedLeavesTheGrid() {
+        val watches = mutableListOf<Triple<String, StreamKind, Boolean>>()
+        var answered = 0
+        call({ VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bob)) }, watches, { "bob" }) { answered++ }
+        assertEquals(1, answered)
+        assertEquals(emptyList<Triple<String, StreamKind, Boolean>>(), watches)
+    }
+
     /** The action Bob's share tile offers: "View large" in the grid, "Back to all tiles" focused. */
     private fun shareAction(): String? =
         rule.onNodeWithContentDescription("Bob's screen")

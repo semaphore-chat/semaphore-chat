@@ -3,6 +3,7 @@
 package app.semaphorechat.android.screens.stories
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -32,6 +33,12 @@ import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.PrejoinModel
 import app.semaphorechat.android.screens.RemovalState
 import app.semaphorechat.android.screens.VoiceCallModel
+import app.semaphorechat.android.screens.callBarStatus
+import app.semaphorechat.android.screens.CommunitySummary
+import app.semaphorechat.android.screens.CommunityLeft
+import app.semaphorechat.android.screens.CommunityHomeModel
+import app.semaphorechat.android.screens.CommunityChannels
+import app.semaphorechat.android.kit.voice.CallBar
 import app.semaphorechat.android.screens.VoiceCallScreen
 import app.semaphorechat.android.screens.VoiceRoomItem
 import app.semaphorechat.android.screens.removeError
@@ -93,7 +100,7 @@ private fun Soundboard(model: CallSoundboardModel, width: Int? = null, height: I
 /** [people] with person [index] sharing their screen (frames drawn by the story's fake surface). */
 private fun sharing(people: List<VoiceParticipant>, index: Int): List<VoiceParticipant> =
     people.mapIndexed { i, p ->
-        if (i == index) p.copy(screenTrack = "screen-$i", screenVideo = if (p.self) null else FakeVideoSurface, screenWatched = !p.self) else p
+        if (i == index) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface, screenWatched = true) else p
     }
 
 /** [people] with cameras on at [cameras] and a share at [share], none of them watched yet. */
@@ -104,6 +111,18 @@ private fun unwatched(people: List<VoiceParticipant>, cameras: Set<Int>, share: 
         if (i == share) q = q.copy(screenTrack = "screen-$i")
         q
     }
+
+@Composable
+private fun LiveCard(live: List<PersonItem>) {
+    val room = VoiceRoomItem("vc-lounge", "Lounge", live + PersonItem("u-noor", "Noor"), live = live)
+    val home = CommunityHomeModel(CommunitySummary("c-1", "Lumen Studio"), Load.Ready(CommunityChannels(emptyList(), listOf(room, VoiceRoomItem("vc-standup", "Standup")))))
+    CommunityLeft(
+        Load.Ready(listOf(home.community)), home,
+        onOpenChannel = {}, onRetry = none, onJoinVoice = { _, _ -> }, onOpenMembers = none, onAddCommunity = null,
+        canCreateCommunity = false, onChannelOptions = null, selectedChannelId = null, onOpenMenu = null,
+        menuOpen = false, onWatchLive = {},
+    )
+}
 
 private fun call(
     people: List<VoiceParticipant> = voiceRoom(4),
@@ -271,31 +290,62 @@ val VOICE_STORIES: List<Story> = listOf(
         )
     },
     Story("screen-voice-share-remote") {
-        Call(call(people = sharing(CLEAN(3), 1)).copy(mayShare = true))
+        Call(call(people = sharing(CLEAN(3), 1)))
     },
     Story("screen-voice-share-remote-with-cameras") {
         val people = sharing(CLEAN(4), 2).mapIndexed { i, p ->
             if (i == 1) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true) else p
         }
-        Call(call(people = people).copy(mayShare = true))
+        Call(call(people = people))
     },
     Story("screen-voice-share-remote-crowd") {
-        Call(call(people = sharing(sharing(voiceRoom(9), 3), 6)).copy(mayShare = true))
+        Call(call(people = sharing(sharing(voiceRoom(9), 3), 6)))
     },
     Story("screen-voice-share-focused") {
-        Call(call(people = sharing(CLEAN(3), 1)).copy(mayShare = true), focused = "u-1")
+        Call(call(people = sharing(CLEAN(3), 1)), focused = "u-1")
     },
     Story("screen-voice-share-focused-crowd") {
         val people = sharing(voiceRoom(8), 4).mapIndexed { i, p ->
             if (i == 2) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true) else p
         }
-        Call(call(people = people).copy(mayShare = true), focused = "u-4")
+        Call(call(people = people), focused = "u-4")
     },
     Story("screen-voice-share-focused-long-name") {
         val people = sharing(CLEAN(2), 1).mapIndexed { i, p ->
             if (i == 1) p.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder") else p
         }
-        Call(call(people = people).copy(mayShare = true), focused = "u-1")
+        Call(call(people = people), focused = "u-1")
+    },
+    // Several shares: the others lead the strip under the large one. Also at tablet sizes.
+    Story("screen-voice-share-focused-several") {
+        val people = sharing(sharing(sharing(CLEAN(4), 1), 2), 3).map {
+            if (it.id == "u-3") it.copy(screenVideo = null, screenWatched = false) else it
+        }
+        Call(call(people = people), focused = "u-1")
+    },
+    Story("screen-voice-share-several-long-names") {
+        val people = sharing(sharing(CLEAN(3), 1), 2).map {
+            if (it.self) it else it.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder")
+        }
+        Call(call(people = people, name = "A voice room with a name too long to fit on a phone"))
+    },
+    Story("screen-voice-share-wide", ALL_STORY_SIZES) {
+        WideLounge(phonePane = PhonePane.Centre) {
+            VoiceCallScreen(call(people = sharing(sharing(CLEAN(5), 1), 3)), none, none, none, none, none, onResume = none)
+        }
+    },
+    // The community home's card of the room you are in: who is live, a press opens their share.
+    Story("screen-lounge-live-one") { LiveCard(listOf(PersonItem("u-sam", "Sam"))) },
+    Story("screen-lounge-live-several-long-names", ALL_STORY_SIZES) {
+        LiveCard(listOf(PersonItem("u-priya", "Priya", speaking = true), PersonItem("u-long", "Wolfeschlegelsteinhausenbergerdorff the Elder")))
+    },
+    // Another screen while someone shares: the call bar says so.
+    Story("screen-call-bar-live") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            listOf(sharing(CLEAN(3), 1), sharing(sharing(CLEAN(3), 1), 2), sharing(CLEAN(2), 1).map { it.copy(name = "Wolfeschlegelsteinhausenbergerdorff") }).forEach { people ->
+                CallBar("Lounge", callBarStatus(call(people = people)), muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, onResume = none)
+            }
+        }
     },
     // A share alone on the screen (#994), with its call controls up and hidden. The story sizes are
     // phones held upright (the harness has no landscape size), so the letterboxing shows sideways.
@@ -349,26 +399,26 @@ val VOICE_STORIES: List<Story> = listOf(
     // Watch / Stop watching (#1125): streams are opt-in, so someone else's camera or share shows
     // Watch until pressed, and downloads nothing before.
     Story("screen-voice-watch-unwatched") {
-        Call(call(people = unwatched(CLEAN(4), cameras = setOf(1, 3), share = 2)).copy(mayShare = true))
+        Call(call(people = unwatched(CLEAN(4), cameras = setOf(1, 3), share = 2)))
     },
     Story("screen-voice-watch-mixed") {
         val people = unwatched(CLEAN(4), cameras = setOf(1, 2), share = 3).mapIndexed { i, p ->
             if (i == 1) p.copy(video = FakeVideoSurface, cameraWatched = true) else p
         }
-        Call(call(people = people).copy(mayShare = true))
+        Call(call(people = people))
     },
     Story("screen-voice-watch-crowd") {
-        Call(call(people = unwatched(voiceRoom(11), cameras = setOf(1, 2, 4, 7, 9), share = 5)).copy(mayShare = true))
+        Call(call(people = unwatched(voiceRoom(11), cameras = setOf(1, 2, 4, 7, 9), share = 5)))
     },
     Story("screen-voice-watch-long-names") {
         val people = unwatched(CLEAN(4), cameras = setOf(1, 3), share = 2).map {
             if (it.self) it else it.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder")
         }
-        Call(call(people = people).copy(mayShare = true))
+        Call(call(people = people))
     },
     Story("screen-voice-share-focused-unwatched-cameras") {
         val people = unwatched(sharing(CLEAN(5), 1), cameras = setOf(2, 3), share = null)
-        Call(call(people = people).copy(mayShare = true), focused = "u-1")
+        Call(call(people = people), focused = "u-1")
     },
     Story("screen-voice-sheet-watch") {
         Call(sheetOn(unwatched(CLEAN(3), cameras = setOf(1), share = 1), "u-1"))
@@ -378,18 +428,6 @@ val VOICE_STORIES: List<Story> = listOf(
             if (it.id == "u-1") it.copy(cameraWatched = true, screenWatched = true, shareAudio = true) else it
         }
         Call(sheetOn(people, "u-1"))
-    },
-    Story("screen-voice-sharing-self") {
-        Call(call(people = sharing(CLEAN(3), 0)).copy(sharing = true, mayShare = true))
-    },
-    Story("screen-voice-share-starting") {
-        Call(call(people = CLEAN(3)).copy(shareStarting = true, mayShare = true))
-    },
-    Story("screen-voice-share-failed") {
-        Call(call(people = CLEAN(3)).copy(mayShare = true, shareError = "the screen share stopped as it started"))
-    },
-    Story("screen-voice-share-not-allowed") {
-        Call(call(people = CLEAN(3)).copy(mayShare = false))
     },
     // Someone's options in the call (ParticipantSheet): member and moderator views.
     Story("screen-voice-sheet-member") { Call(sheetOn(CLEAN(4), "u-1")) },

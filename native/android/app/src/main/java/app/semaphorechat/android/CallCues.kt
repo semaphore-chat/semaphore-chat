@@ -24,8 +24,8 @@ import uniffi.semaphore.SoundCue
 
 /*
  * The call's sound cues (#1183): core decides them (`CoreEvent::Sound`: joins and leaves, you
- * connected, your own mute toggles, your screen share), as on desktop and the web, and the phone
- * plays them with the same files.
+ * connected, your own mute toggles), as on desktop and the web, and the phone plays them with the
+ * same files.
  *
  * - **Where they go:** the call's own audio (voice-communication usage), so they follow the call's
  *   route (earpiece, speaker, headset) and its volume, mixed into it with no audio focus asked for.
@@ -48,12 +48,10 @@ fun cueSound(cue: SoundCue): Int? = when (cue) {
     SoundCue.CONNECTED -> R.raw.cue_connected
     SoundCue.MIC_MUTED -> R.raw.cue_mic_muted
     SoundCue.MIC_UNMUTED -> R.raw.cue_mic_unmuted
-    SoundCue.SCREEN_SHARE_STARTED -> R.raw.cue_share_started
-    SoundCue.SCREEN_SHARE_STOPPED -> R.raw.cue_share_stopped
-    SoundCue.SCREEN_SHARE_FAILED -> R.raw.cue_share_failed
     SoundCue.DISCONNECTED, SoundCue.CALL_ENDED,
     SoundCue.INCOMING_RING_START, SoundCue.INCOMING_RING_STOP,
-    // Desktop only: the phone stays silent for these.
+    // Desktop only: the phone stays silent for these, and it shares no screen.
+    SoundCue.SCREEN_SHARE_STARTED, SoundCue.SCREEN_SHARE_STOPPED, SoundCue.SCREEN_SHARE_FAILED,
     SoundCue.UNDEAFENED, SoundCue.CAMERA_ON, SoundCue.CAMERA_OFF, SoundCue.ERROR -> null
 }
 
@@ -63,12 +61,10 @@ fun cueRow(cue: SoundCue): CallSoundRow? = when (cue) {
     SoundCue.CONNECTED -> CallSoundRow.Connected
     SoundCue.MIC_MUTED -> CallSoundRow.MicMuted
     SoundCue.MIC_UNMUTED -> CallSoundRow.MicUnmuted
-    SoundCue.SCREEN_SHARE_STARTED -> CallSoundRow.ShareStarted
-    SoundCue.SCREEN_SHARE_STOPPED -> CallSoundRow.ShareStopped
-    SoundCue.SCREEN_SHARE_FAILED -> CallSoundRow.ShareFailed
     SoundCue.DISCONNECTED, SoundCue.CALL_ENDED,
     SoundCue.INCOMING_RING_START, SoundCue.INCOMING_RING_STOP,
-    // Desktop only: the phone stays silent for these.
+    // Desktop only: the phone stays silent for these, and it shares no screen.
+    SoundCue.SCREEN_SHARE_STARTED, SoundCue.SCREEN_SHARE_STOPPED, SoundCue.SCREEN_SHARE_FAILED,
     SoundCue.UNDEAFENED, SoundCue.CAMERA_ON, SoundCue.CAMERA_OFF, SoundCue.ERROR -> null
 }
 

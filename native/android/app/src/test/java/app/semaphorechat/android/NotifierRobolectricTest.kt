@@ -164,8 +164,8 @@ class NotifierRobolectricTest {
     @Test
     fun aSessionsEndKeepsTheOngoingCallAndServiceNotifications() {
         AndroidNotifier.createChannels(app)
-        manager.notify(CallService.NOTIFICATION_ID, CallNotification.buildShare(app))
-        manager.notify(ConnectionService.NOTIFICATION_ID, CallNotification.buildShare(app))
+        manager.notify(CallService.NOTIFICATION_ID, CallNotification.build(app, "Design standup", micAllowed = true, muted = false))
+        manager.notify(ConnectionService.NOTIFICATION_ID, CallNotification.build(app, "Design standup", micAllowed = true, muted = false))
         AndroidNotifier(app).clearAll()
         assertEquals(
             setOf(CallService.NOTIFICATION_ID, ConnectionService.NOTIFICATION_ID),

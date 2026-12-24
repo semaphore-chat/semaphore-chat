@@ -77,6 +77,7 @@ import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.WatchText
 import app.semaphorechat.android.kit.voice.icon
+import app.semaphorechat.android.kit.voice.live
 import app.semaphorechat.android.kit.voice.shownName
 import app.semaphorechat.android.kit.voice.tileDemand
 import kotlinx.coroutines.delay
@@ -92,8 +93,6 @@ object VoiceCallText {
     const val DEAFENED = "Deafened"
     const val HEARING = "Hearing"
     const val CAMERA = "Camera"
-    const val SHARE = "Share"
-    const val SHARING = "Sharing"
     const val RESUME = "Resume"
     const val LEAVE_CALL = "Leave call"
     const val LEAVE = "Leave"
@@ -111,13 +110,14 @@ const val FULLSCREEN_CONTROLS_MS = 3_000L
 /**
  * The voice room while you are in it, or joining (the web's `RoomCall` and `RoomControls`): the
  * room's name and status on top with the audio output beside them (as Discord has it), the people
- * and their screen shares as a grid, then mute, deafen, camera, share and leave, and the error
+ * and their screen shares as a grid, then mute, deafen, camera and leave, and the error
  * line when core has one. The controls come up as soon as the call exists; while it connects only
  * Leave works.
  *
  * Streams are opt-in: someone's camera or share downloads nothing until Watch ([ParticipantActions.watch]).
  * A press of someone's screen share watches it if need be and shows it large ([FocusedShare]) until
- * it is pressed again, Back is pressed, Stop watching is pressed, or the share ends. Its Fullscreen button shows it alone ([FullscreenShare]), leaving
+ * it is pressed again, Back is pressed, Stop watching is pressed, or the share ends; going from it to
+ * another share stops watching it. Its Fullscreen button shows it alone ([FullscreenShare]), leaving
  * again on Back, its exit button, or when the share or the call ends. [focusedShare] opens a story
  * on it. A press of someone's tile, or a long press of any tile, opens their options
  * ([ParticipantSheet], through [participants]).
@@ -132,7 +132,6 @@ fun VoiceCallScreen(
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
-    onShare: () -> Unit = {},
     focusedShare: String? = null,
     participants: ParticipantActions = ParticipantActions(),
     /** The overflow (Call options); none without it. */
@@ -147,6 +146,9 @@ fun VoiceCallScreen(
     fullscreenWindow: FullscreenWindow = NoFullscreenWindow,
     /** A story opens on the focused share fullscreen. */
     fullscreenOpen: Boolean = false,
+    /** Someone whose share was asked for from outside the call view (their row on the home). */
+    openShare: String? = null,
+    onShareOpened: () -> Unit = {},
     /** Resume a DM call the phone put on hold ([VoiceCallModel.onHold]). */
     onResume: () -> Unit,
 ) {
@@ -161,6 +163,22 @@ fun VoiceCallScreen(
             focusedId = null
             fullscreen = false
         }
+    }
+    // Watch stream and View large are one press, as Discord's tap on a stream.
+    // Going to another share from a large one stops watching the one left, as Discord does: it must
+    // not keep playing, sound included. Going back to the grid keeps watching.
+    val openLarge = { id: String ->
+        sharer?.id?.takeIf { it != id }?.let { participants.watch(it, StreamKind.Screen, false) }
+        if (model.participants.any { it.id == id && !it.screenWatched }) {
+            participants.watch(id, StreamKind.Screen, true)
+        }
+        focusedId = id
+    }
+    // Declared after the forgetting above, so a request on the first frame is not forgotten.
+    LaunchedEffect(openShare) {
+        val wanted = openShare ?: return@LaunchedEffect
+        if (model.participants.any { it.id == wanted && it.live }) openLarge(wanted)
+        onShareOpened()
     }
     // Back from the large view returns to the grid; fullscreen handles its own Back.
     BackHandler(enabled = sharer != null && !fullscreen) { focusedId = null }
@@ -230,24 +248,19 @@ fun VoiceCallScreen(
                         onOpenPerson = participants.open,
                         onFullscreen = { fullscreen = true },
                         onStopWatching = stopWatching,
+                        onOpenShare = openLarge,
                     )
                 } else {
                     ParticipantGrid(
                         model.participants,
                         onVideoTiles = onVideoTiles,
-                        onOpenShare = { id ->
-                            // Watch stream and View large are one press, as Discord's tap on a stream.
-                            if (model.participants.any { it.id == id && !it.screenWatched }) {
-                                participants.watch(id, StreamKind.Screen, true)
-                            }
-                            focusedId = id
-                        },
+                        onOpenShare = openLarge,
                         onOpenPerson = participants.open,
                         onWatch = { id, kind -> participants.watch(id, kind, true) },
                     )
                 }
             }
-            CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave, onPushToTalk, onResume)
+            CallControls(model, onMute, onDeafen, onCamera, onLeave, onPushToTalk, onResume)
         }
         ParticipantSheet(model, participants)
     }
@@ -508,7 +521,6 @@ private fun CallControls(
     onMute: () -> Unit,
     onDeafen: () -> Unit,
     onCamera: () -> Unit,
-    onShare: () -> Unit,
     onLeave: () -> Unit,
     onPushToTalk: (Boolean) -> Unit,
     onResume: () -> Unit,
@@ -582,15 +594,6 @@ private fun CallControls(
             stateDescription = cameraButtonState(model),
             enabled = ready,
             onClick = onCamera,
-        )
-        CallControlButton(
-            icon = Icons.ScreenShare,
-            label = shareButtonLabel(model),
-            caption = if (model.sharing) VoiceCallText.SHARING else VoiceCallText.SHARE,
-            style = if (model.sharing) CallControlStyle.Active else CallControlStyle.Normal,
-            stateDescription = shareButtonState(model),
-            enabled = shareButtonEnabled(model),
-            onClick = onShare,
         )
         CallControlButton(
             icon = Icons.PhoneOff,

@@ -11,6 +11,7 @@ import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.PUSH_TO_TALK_BUTTON
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.voice.liveLine
 
 /**
  * What the voice screens draw, as plain Kotlin. The app's CoreStore builds these from core's
@@ -53,14 +54,6 @@ data class VoiceCallModel(
     val pushToTalkHeld: Boolean = false,
     /** Telecom holds this DM call on hold: the screen says so and offers Resume where Mute is (deafen resumes too). */
     val onHold: Boolean = false,
-    /** Our screen is shared (`VoiceView.local.screen` is `On`). */
-    val sharing: Boolean = false,
-    /** A share is starting: the button waits. */
-    val shareStarting: Boolean = false,
-    /** The room lets us publish a share. */
-    val mayShare: Boolean = true,
-    /** Why the last share failed, in words fit to show (`LocalShare.Failed`). */
-    val shareError: String? = null,
     /** A DM call's other person or group: "Calling …" shows while nobody else is in it. */
     val waitingFor: String? = null,
     /** What we may do to others here (core's `voice_moderation_caps`); nothing in a DM call. */
@@ -173,22 +166,12 @@ fun cameraButtonLabel(model: VoiceCallModel): String = when {
     else -> "Turn on camera"
 }
 
-/** The share button's accessible name. */
-fun shareButtonLabel(model: VoiceCallModel): String = if (model.sharing) "Stop sharing your screen" else "Share your screen"
-
-/** The share button's state, as TalkBack reads it. */
-fun shareButtonState(model: VoiceCallModel): String = if (model.sharing) "On" else "Off"
-
-/** The share button works once connected, while the room lets us publish (or to stop a share). */
-fun shareButtonEnabled(model: VoiceCallModel): Boolean =
-    model.status != CallStatus.Connecting && !model.shareStarting && (model.sharing || model.mayShare)
-
 /** The call screen's line when Telecom would not resume a held call. */
 const val RESUME_REFUSED_TEXT = "Couldn't resume. End the other call first."
 
-/** The error line the call shows: the call's own first, then a share that failed. */
+/** The error line the call shows. */
 fun callErrorLine(model: VoiceCallModel): String? =
-    model.error ?: model.shareError?.let { "Couldn't share your screen: $it" }
+    model.error
 
 /** The camera button's state, as TalkBack reads it. */
 fun cameraButtonState(model: VoiceCallModel): String = if (model.cameraOn) "On" else "Off"
@@ -201,8 +184,16 @@ fun voiceStatusLine(model: VoiceCallModel): String = when {
     model.onHold -> "On hold"
     model.status == CallStatus.Connecting -> callStatusLine(model.status, model.reconnectAttempt)
     model.deafened && !model.muted && !model.serverMuted -> "Deafened · your mic is on"
-    else -> callStatusLine(model.status, model.reconnectAttempt)
+    else -> callBarStatus(model)
 }
+
+/**
+ * The call bar's line (and, past its warnings, the call screen's): who is live while the call is
+ * fine, so a share that starts is noticed from anywhere; else how the call is.
+ */
+fun callBarStatus(model: VoiceCallModel): String =
+    liveLine(model.participants).takeIf { model.status == CallStatus.Connected }
+        ?: callStatusLine(model.status, model.reconnectAttempt)
 
 /** The line under the call's name: how the call is, as the web and desktop bars say it. */
 fun callStatusLine(status: CallStatus, reconnectAttempt: Int?): String = when (status) {

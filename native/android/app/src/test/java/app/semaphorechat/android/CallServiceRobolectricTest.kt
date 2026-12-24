@@ -74,12 +74,7 @@ class CallServiceRobolectricTest {
             leaveGate?.await()
         }
 
-        var shareStops = 0
         var resumes = 0
-
-        override suspend fun stopScreenShare() {
-            shareStops++
-        }
 
         override suspend fun resumeHeld() {
             resumes++
@@ -360,24 +355,6 @@ class CallServiceRobolectricTest {
         assertTrue("the call stays up", CallService.running)
     }
 
-    @Test
-    fun theShareNotificationsStopSharingAsksCore() {
-        val share = CallNotification.buildShare(app)
-        assertEquals(app.getString(R.string.share_in_progress), share.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-        assertEquals(NotifyChannels.CALLS, share.channelId)
-        val stop = share.actions.single()
-        assertEquals(app.getString(R.string.share_stop), stop.title.toString())
-        assertEquals(CallService.ACTION_STOP_SHARE, shadowOf(stop.actionIntent).savedIntent.action)
-
-        val service = build()
-        service.onStartCommand(startIntent(), 0, 1)
-        service.onStartCommand(actionIntent(CallService.ACTION_STOP_SHARE), 0, 2)
-        idle()
-
-        assertEquals(1, controls.shareStops)
-        assertTrue("the call stays up", CallService.running)
-    }
-
     private fun cameraActions(notification: Notification): List<String> =
         notification.actions.orEmpty().map { it.title.toString() }
             .filter { it == app.getString(R.string.call_camera_off) }
@@ -424,14 +401,13 @@ class CallServiceRobolectricTest {
             CallService.ACTION_TOGGLE_MUTE,
             CallService.ACTION_RESUME,
             CallService.ACTION_CAMERA_OFF,
-            CallService.ACTION_STOP_SHARE,
         )) {
             val service = build()
             service.onStartCommand(actionIntent(action), 0, 1)
             idle()
             assertTrue(action, shadowOf(service).isStoppedBySelf)
         }
-        assertEquals(0, controls.mutes.size + controls.resumes + controls.shareStops)
+        assertEquals(0, controls.mutes.size + controls.resumes)
     }
 
     @Test

@@ -26,7 +26,7 @@ data class VoiceParticipant(
     val video: VideoSurface? = null,
     /** The sid of their screen share, while they share: it gets a tile of its own. */
     val screenTrack: String? = null,
-    /** Their screen's frames, once subscribed. Always null for yourself: your share is not drawn. */
+    /** Their screen's frames, once subscribed. */
     val screenVideo: VideoSurface? = null,
     /** Their avatar file id: the tile draws it in place of the initials once it has loaded. */
     val picture: String? = null,
@@ -113,8 +113,8 @@ const val MUTED_BY_MODERATOR = "Muted by a moderator"
 /** The flip button's name, shown while your camera is on. */
 const val SWITCH_CAMERA = "Switch camera"
 
-/** The name a share tile shows: "Sharing your screen" for yours, or "Sam's screen". */
-fun VoiceParticipant.screenName(): String = if (self) "Sharing your screen" else "$name's screen"
+/** The name a share tile shows: "Sam's screen". */
+fun VoiceParticipant.screenName(): String = "$name's screen"
 
 
 /** One video tile on screen, as core's `VideoDemand` needs it (the app maps the fields). */
@@ -139,6 +139,28 @@ fun voiceBadges(serverMuted: Boolean, deafened: Boolean, muted: Boolean): List<V
 
 fun VoiceParticipant.badges(): List<VoiceBadge> = voiceBadges(serverMuted, deafened, muted)
 
+/** Sharing their screen: the Live mark. Never yourself, as the phone does not share. */
+val VoiceParticipant.live: Boolean get() = screenTrack != null && !self
+
+/**
+ * "Live: Sam", or "Live: 2 people", for a call's status line; null while nobody shares. The word
+ * comes first, so a long name cut short still says it.
+ */
+fun liveLine(people: List<VoiceParticipant>): String? {
+    val sharing = people.filter { it.live }
+    return when (sharing.size) {
+        0 -> null
+        1 -> LIVE_PREFIX + sharing.single().name
+        else -> "$LIVE_PREFIX${sharing.size} people"
+    }
+}
+
+/** How [liveLine] starts: the call bar keeps such a line to one row. */
+internal const val LIVE_PREFIX = "Live: "
+
+/** The mark's word, shared with the tests. */
+const val LIVE_MARK = "Live"
+
 /** The name a tile shows: "You" for the signed-in user. */
 fun VoiceParticipant.shownName(): String = if (self) "You" else name
 
@@ -158,6 +180,7 @@ fun voiceDescription(name: String, speaking: Boolean, badges: List<VoiceBadge>):
 
 fun VoiceParticipant.description(): String =
     voiceDescription(shownName(), speaking, badges()) +
+        (if (live) ", live" else "") +
         (if (quality.isTrouble()) ", " + quality.label().lowercase() else "") +
         (sound?.let { ", playing " + it.name } ?: "")
 

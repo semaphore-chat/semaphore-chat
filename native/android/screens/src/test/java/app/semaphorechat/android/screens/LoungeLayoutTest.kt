@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.voice.WatchText
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -269,6 +271,28 @@ class LoungeLayoutTest {
         rule.onNodeWithText(CommunityHomeCentreText.PICK_CHANNEL).assertExists()
         rule.onNodeWithText(MembersText.OPEN).performClick()
         assertEquals(1, members)
+    }
+
+    @Test
+    fun theRoomsCardNamesWhoIsLiveAndAPressAsksForTheirShare() {
+        val rooms = CommunityChannels(emptyList(), listOf(VoiceRoomItem("v1", "Lounge", live = listOf(PersonItem("u-sam", "Sam")))))
+        val asked = mutableListOf<String>()
+        themed {
+            CommunityLeft(
+                Load.Ready(communities), CommunityHomeModel(communities[0], Load.Ready(rooms)),
+                onOpenChannel = {}, onRetry = {}, onJoinVoice = null, onOpenMembers = null, onAddCommunity = null,
+                canCreateCommunity = false, onChannelOptions = null, selectedChannelId = null, onOpenMenu = null,
+                menuOpen = false, onWatchLive = { asked += it },
+            )
+        }
+        rule.onNodeWithText("Live", useUnmergedTree = true).assertExists()
+        assertEquals(
+            "TalkBack says what the press does",
+            WatchText.watchScreen("Sam"),
+            rule.onNodeWithText("Sam").fetchSemanticsNode().config[SemanticsActions.OnClick].label,
+        )
+        rule.onNodeWithText("Sam").performClick()
+        assertEquals(listOf("u-sam"), asked)
     }
 
     @Test

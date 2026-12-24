@@ -3,16 +3,12 @@
 package app.semaphorechat.android.voice
 
 import android.Manifest
-import android.app.Notification
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
-import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.util.DisplayMetrics
-import android.view.Display
 import app.semaphorechat.android.AppLog
 import app.semaphorechat.android.kit.voice.VideoSurface
 import io.livekit.android.AudioOptions
@@ -39,14 +35,12 @@ import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.room.track.LocalAudioTrackOptions
 import io.livekit.android.room.track.LocalVideoTrack
-import io.livekit.android.room.track.LocalScreencastVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.TrackException
 import io.livekit.android.room.track.TrackPublication
 import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.room.track.VideoEncoding
 import io.livekit.android.room.track.VideoTrack
-import io.livekit.android.room.track.screencapture.ScreenCaptureParams
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -81,11 +75,6 @@ class LiveKitRoomGateway(
     context: Context,
     /** Which side owns the call's audio now: Telecom for its DM call, else LiveKit's handler. */
     private val ownership: CallAudioOwnership = CallAudioOwnership(),
-    /**
-     * The notification the screen share's foreground service shows (the SDK's
-     * `ScreenCaptureService`, type `mediaProjection`), with its id; null for the SDK's default.
-     */
-    private val shareNotification: () -> Pair<Int, Notification>? = { null },
 ) : RoomGateway {
     private val appContext = context.applicationContext
 
@@ -191,13 +180,6 @@ class LiveKitRoomGateway(
     private val qualities = ConcurrentHashMap<String, ConnectionQuality>()
     private val permissions = AtomicReference(RoomGateway.Permissions(false))
     private val playback = AtomicReference(RoomGateway.Playback())
-
-    /**
-     * The track of the share running now, held so it can be disposed; null between shares. The
-     * SDK's unpublish only stops a track, and [LocalScreencastVideoTrack.dispose] is what releases
-     * its capturer, `VideoSource` and capture thread, so this side has to do it.
-     */
-    private val shareTrack = AtomicReference<ShareTrackDisposal<LocalScreencastVideoTrack>>(null)
 
     init {
         scope.launch {
@@ -357,69 +339,6 @@ class LiveKitRoomGateway(
         return null
     }
 
-    override fun screenShareUnavailable(): String? =
-        if (ScreenConsent.waiting()) null else "screen share (the system's screen-capture consent was not given)"
-
-    /**
-     * Through the SDK's `setScreenShareEnabled` (`LocalParticipant.kt`, v2.31.0): it binds its
-     * `ScreenCaptureService` and enters the foreground with the `mediaProjection` type before the
-     * capture starts, which Android 14 requires, and on any failure stops the capture and calls
-     * `onStop`. The size and rate go in as the participant's screen-share defaults, which that
-     * call reads. No `ScreenAudioCapturer`: the share is video only.
-     */
-    override suspend fun startScreenShare(capture: ShareCapture, onStop: () -> Unit) {
-        val consent = ScreenConsent.take() ?: throw IllegalStateException("no screen-capture consent")
-        val (screenWidth, screenHeight) = screenSize()
-        val (width, height) = capture.frame(screenWidth, screenHeight)
-        val local = liveRoom().localParticipant
-        // The SDK reads width as the long side and height as the short one, for either orientation.
-        local.screenShareTrackCaptureDefaults = LocalVideoTrackOptions(
-            isScreencast = true,
-            captureParams = VideoCaptureParameter(maxOf(width, height), minOf(width, height), capture.fps),
-        )
-        local.screenShareTrackPublishDefaults = screenSharePublishDefaults(width, height, capture.fps)
-        val notification = shareNotification()
-        // This share's track, held before the publish so a stop that races it can release it.
-        val disposal = ShareTrackDisposal<LocalScreencastVideoTrack> { it.dispose() }
-        shareTrack.set(disposal)
-        val published = local.setScreenShareEnabled(
-            true,
-            ScreenCaptureParams(
-                mediaProjectionPermissionResultData = consent,
-                notificationId = notification?.first,
-                notification = notification?.second,
-                onStop = {
-                    // The SDK has unpublished it: release the capturer, source and capture thread.
-                    disposal.dispose()
-                    onStop()
-                },
-            ),
-        )
-        if (!published) {
-            shareTrack.compareAndSet(disposal, null)
-            throw IllegalStateException("the screen share was not published")
-        }
-        (local.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? LocalScreencastVideoTrack)
-            ?.let(disposal::keep)
-    }
-
-    override suspend fun stopScreenShare() {
-        // The SDK takes the same per-source lock as a start in flight: this waits for it, then
-        // unpublishes. It does not call the share's `onStop`, so the track is released here.
-        val disposal = shareTrack.get()
-        liveRoom().localParticipant.setScreenShareEnabled(false)
-        if (disposal != null && shareTrack.compareAndSet(disposal, null)) disposal.dispose()
-    }
-
-    /** The screen's full size in pixels, as the SDK's capture measures it. */
-    @Suppress("DEPRECATION")
-    private fun screenSize(): Pair<Int, Int> {
-        val display = appContext.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
-        val metrics = DisplayMetrics()
-        if (display != null) display.getRealMetrics(metrics) else metrics.setTo(appContext.resources.displayMetrics)
-        return metrics.widthPixels to metrics.heightPixels
-    }
-
     override fun snapshot(): RoomGateway.Snapshot = lifetime.whileLive { snapshotOf(room) } ?: RoomGateway.Snapshot(
         localIdentity = "",
         localName = "",
@@ -449,8 +368,6 @@ class LiveKitRoomGateway(
         val self = local.identity?.value ?: ""
         // A camera turned off is still published, but muted: it is not our camera any more.
         val camera = local.getTrackPublication(Track.Source.CAMERA)?.takeIf { !it.muted }?.let(::videoPublication)
-        // A share is unpublished when it stops, never muted.
-        val screen = local.getTrackPublication(Track.Source.SCREEN_SHARE)?.let(::videoPublication)
         return RoomGateway.Snapshot(
             localIdentity = self,
             localName = local.name ?: "",
@@ -477,7 +394,6 @@ class LiveKitRoomGateway(
             // Read after them: the SDK leaves CONNECTED before it takes them down.
             connected = room.state == Room.State.CONNECTED,
             localCamera = camera,
-            localScreen = screen,
         )
     }
 
@@ -703,27 +619,6 @@ class LiveKitRoomGateway(
 }
 
 /**
- * The track of one screen share, disposed exactly once, from any thread. A stop can land before
- * the publish returns and [keep] the track afterwards; whichever comes second disposes it.
- */
-internal class ShareTrackDisposal<T : Any>(private val disposeTrack: (T) -> Unit) {
-    private val track = AtomicReference<T?>(null)
-    private val stopped = AtomicBoolean(false)
-
-    /** Takes the published track; a [dispose] that came first disposes it now. */
-    fun keep(published: T) {
-        track.set(published)
-        if (stopped.get() && track.compareAndSet(published, null)) disposeTrack(published)
-    }
-
-    /** Disposes the kept track, at most once, before or after [keep]. */
-    fun dispose() {
-        stopped.set(true)
-        track.getAndSet(null)?.let(disposeTrack)
-    }
-}
-
-/**
  * The room's audio: call routing ([AudioType.CallAudioType]), [mic] after WebRTC's own
  * processing, [render] before what plays (the soundboard's sound, [SoundboardMixer]), and no mic
  * prewarm.
@@ -805,7 +700,7 @@ private fun LiveKitQuality.toCore(): ConnectionQuality = when (this) {
  * room, so a call on another thread either finishes first or finds the gateway released; it never
  * runs on a released room. A suspending use calls [check] at its start: it cannot hold the lock
  * across a suspension. [release] disconnects first, which ends a connect in flight (the room's
- * disconnect cancels the scope that owns it). A mic, camera or screen-share enable is not
+ * disconnect cancels the scope that owns it). A mic or camera enable is not
  * cancelled: it runs in its caller's coroutine and carries on after the release; what makes it
  * harmless is LiveKit's own guard, which turns work on the RTC thread into a no-op once the
  * factory is disposed, so it ends with an exception that the engine logs.

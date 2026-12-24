@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -39,10 +40,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.platform.testTag as testTagModifier
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.sizeIn
+import app.semaphorechat.android.kit.Pill
+import app.semaphorechat.android.kit.PillTone
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Button
@@ -51,6 +57,8 @@ import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.IconButtonVariant
 import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.KitSurface
+import app.semaphorechat.android.kit.LocalKitSurface
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
@@ -125,10 +133,12 @@ sealed interface CallTile {
     }
 }
 
-/** The grid's tiles: each person, then their screen share right after them while they share. */
-fun callTiles(people: List<VoiceParticipant>): List<CallTile> = people.flatMap { person ->
-    if (person.screenTrack != null) listOf(CallTile.Person(person), CallTile.Screen(person)) else listOf(CallTile.Person(person))
-}
+/**
+ * The grid's tiles: the screen shares first, as Discord puts streams on top, so a new one is seen
+ * without scrolling; then everyone. Never your own share: the phone does not share.
+ */
+fun callTiles(people: List<VoiceParticipant>): List<CallTile> =
+    people.filter { it.live }.map { CallTile.Screen(it) } + people.map { CallTile.Person(it) }
 
 /**
  * The room's people as tiles ([gridBucket]): 1 to 12 and more at phone width. The tiles split the
@@ -136,10 +146,11 @@ fun callTiles(people: List<VoiceParticipant>): List<CallTile> = people.flatMap {
  * the height scrolls rather than cutting tiles off.
  *
  * Streams are opt-in (Discord's Watch): someone else's camera draws as their avatar with a Watch
- * button until watched, then as a [VideoTile]; someone sharing their screen has a [ScreenShareTile]
- * after theirs that says Watch stream until watched. [onWatch] is a Watch press (their id and the
+ * button until watched, then as a [VideoTile]; someone sharing their screen has a [ScreenShareTile],
+ * before the people, that says Watch stream until watched, and a Live mark on their own tile,
+ * whose press calls [onOpenShare] too. [onWatch] is a Watch press (their id and the
  * stream). The watched tiles on screen are reported through [onVideoTiles] (physical pixels), so
- * core receives those and pauses the other watched ones. Your own share is never subscribed. A
+ * core receives those and pauses the other watched ones. A
  * press of someone's share calls [onOpenShare] with their id (the screen watches it first if it
  * isn't). A press of a person's tile, or a long press of any tile, calls [onOpenPerson] with their
  * id (their options sheet, as Discord's mobile call has it).
@@ -205,7 +216,7 @@ fun ParticipantGrid(
 
 /**
  * The demand a tile on screen makes: a watched camera's (or our own), a watched share's of someone
- * else; none for an avatar, a stream not watched, or our own share. Core receives whatever a tile
+ * else; none for an avatar or a stream not watched. Core receives whatever a tile
  * demands, so an unwatched stream must never be demanded: nothing downloads before Watch.
  */
 fun tileDemand(tile: CallTile, widthPx: Int, heightPx: Int, focused: Boolean = false): VideoTileRequest? = when (tile) {
@@ -213,7 +224,7 @@ fun tileDemand(tile: CallTile, widthPx: Int, heightPx: Int, focused: Boolean = f
         ?.takeIf { tile.person.self || tile.person.cameraWatched }
         ?.let { VideoTileRequest(it, widthPx, heightPx, focused) }
     is CallTile.Screen -> tile.person.screenTrack
-        ?.takeIf { !tile.person.self && tile.person.screenWatched }
+        ?.takeIf { tile.person.screenWatched }
         ?.let { VideoTileRequest(it, widthPx, heightPx, focused) }
 }
 
@@ -230,7 +241,8 @@ private fun CallTileView(
     when (tile) {
         is CallTile.Person -> {
             val watch = onWatch?.takeIf { person.offersCameraWatch() }?.let { watch -> { watch(person.id, StreamKind.Camera) } }
-            PersonPress(person, modifier, onOpenPerson, watch) { inner ->
+            val openShare = onOpenShare?.takeIf { person.live }?.let { open -> { open(person.id) } }
+            PersonPress(person, modifier, onOpenPerson, watch, openShare) { inner ->
                 Box(inner) {
                     // The store hands in frames only for a camera we watch (or our own): before
                     // Watch, the avatar.
@@ -261,7 +273,7 @@ private fun CallTileView(
                         }
                         ParticipantTile(person, bucket, Modifier.fillMaxSize(), action)
                     }
-                    TileMarks(person, bucket, Modifier.align(Alignment.TopStart))
+                    TileMarks(person, bucket, Modifier.align(Alignment.TopStart), openShare)
                 }
             }
         }
@@ -273,12 +285,37 @@ private fun CallTileView(
                 compact = bucket == GridBucket.Crowd,
                 // Watch stream and opening it large are one press (the screen watches it first).
                 clickLabel = if (watching) shareTileAction(focused = false) else WatchText.watchScreen(person.name),
-                onClick = onOpenShare?.takeIf { !person.self }?.let { open -> { open(person.id) } },
+                onClick = onOpenShare?.let { open -> { open(person.id) } },
                 onLongClick = onOpenPerson?.let { open -> { open(person.id) } },
             )
         }
     }
 }
+
+/** The Live mark on a sharer's tile; with [onClick] a press of it opens their share large. */
+@Composable
+private fun LiveMark(onClick: (() -> Unit)?) {
+    Box(
+        modifier = if (onClick == null) {
+            Modifier.testTagModifier(LIVE_MARK_TAG)
+        } else {
+            // A finger needs more than the chip: the press reaches the touch height around it.
+            Modifier
+                .testTagModifier(LIVE_MARK_TAG)
+                .clickable(onClickLabel = shareTileAction(focused = false), role = Role.Button, onClick = onClick)
+                .sizeIn(minWidth = Kit.density.hitArea, minHeight = Kit.density.hitArea)
+        },
+    ) {
+        // A person's tile is a fill, and so is a pill on the call view: drawn as on a fill, the chip
+        // is the surface colour of the marks beside it, over the tile and over a camera.
+        CompositionLocalProvider(LocalKitSurface provides KitSurface.Fill) {
+            Pill(LIVE_MARK, tone = PillTone.Danger, small = true)
+        }
+    }
+}
+
+/** The Live mark, for tests. */
+const val LIVE_MARK_TAG = "live-mark"
 
 /** The chip of a playing sound, for tests. */
 const val TILE_SOUND_TAG = "tile-sound"
@@ -290,7 +327,7 @@ const val TILE_SOUND_TAG = "tile-sound"
  * description says both.
  */
 @Composable
-private fun TileMarks(person: VoiceParticipant, bucket: GridBucket, modifier: Modifier = Modifier) {
+private fun TileMarks(person: VoiceParticipant, bucket: GridBucket, modifier: Modifier = Modifier, onOpenShare: (() -> Unit)? = null) {
     val marks = if (person.video == null) 0 else person.badges().size
     val clear = if (marks == 0) {
         0.dp
@@ -300,8 +337,10 @@ private fun TileMarks(person: VoiceParticipant, bucket: GridBucket, modifier: Mo
     Row(
         modifier = modifier.padding(Tokens.Space.Sm).padding(end = clear),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
-        verticalAlignment = Alignment.CenterVertically,
+        // The Live mark's touch area is taller than the marks beside it: keep them level with it.
+        verticalAlignment = if (person.live && onOpenShare != null) Alignment.Top else Alignment.CenterVertically,
     ) {
+        if (person.live) LiveMark(onOpenShare)
         TileQuality(person.quality)
         person.sound?.let { sound ->
             val measurer = rememberTextMeasurer()
@@ -334,6 +373,7 @@ private fun PersonPress(
     modifier: Modifier,
     onOpen: ((String) -> Unit)?,
     onWatch: (() -> Unit)? = null,
+    onOpenShare: (() -> Unit)? = null,
     tile: @Composable (Modifier) -> Unit,
 ) {
     if (onOpen == null) {
@@ -354,10 +394,12 @@ private fun PersonPress(
                 role = Role.Button
                 onClick(label = TILE_OPTIONS_ACTION) { open(); true }
                 onLongClick(label = TILE_OPTIONS_ACTION) { open(); true }
-                // The tile is one node for TalkBack, so its Watch button is an action on it.
-                if (onWatch != null) {
-                    customActions = listOf(CustomAccessibilityAction(WatchText.watchCamera(person.name)) { onWatch(); true })
-                }
+                // The tile is one node for TalkBack, so its Watch button and Live mark are actions on it.
+                val actions = listOfNotNull(
+                    onWatch?.let { watch -> CustomAccessibilityAction(WatchText.watchCamera(person.name)) { watch(); true } },
+                    onOpenShare?.let { open -> CustomAccessibilityAction(WatchText.watchScreen(person.name)) { open(); true } },
+                )
+                if (actions.isNotEmpty()) customActions = actions
             },
     ) {
         tile(Modifier.fillMaxSize())
@@ -384,7 +426,10 @@ fun FocusedShare(
     onOpenPerson: ((String) -> Unit)? = null,
     onFullscreen: (() -> Unit)? = null,
     onStopWatching: (() -> Unit)? = null,
+    /** Another share in the strip, or someone's Live mark, was pressed: show theirs large. */
+    onOpenShare: ((String) -> Unit)? = null,
 ) {
+    val others = people.filter { it.live && it.id != sharer.id }
     val gap = Tokens.Space.Sm
     val stripTile = 88.dp
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -394,7 +439,8 @@ fun FocusedShare(
         val shareHeightPx = with(density) { shareHeight.roundToPx() }
         val stripPx = with(density) { stripTile.roundToPx() }
         val demands = listOfNotNull(tileDemand(CallTile.Screen(sharer), shareWidthPx, shareHeightPx, focused = true)) +
-            people.mapNotNull { tileDemand(CallTile.Person(it), stripPx, stripPx) }
+            (others.map { CallTile.Screen(it) } + people.map { CallTile.Person(it) })
+                .mapNotNull { tileDemand(it, stripPx, stripPx) }
         LaunchedEffect(demands) { onVideoTiles(demands) }
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             ScreenShareTile(
@@ -410,9 +456,17 @@ fun FocusedShare(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
             ) {
+                // The other shares lead the strip, so a press moves between them.
+                others.forEach { other ->
+                    key("screen:" + other.id) {
+                        CallTileView(CallTile.Screen(other), GridBucket.Crowd, Modifier.size(stripTile), onOpenShare, onOpenPerson)
+                    }
+                }
                 people.forEach { person ->
                     key(person.id) {
-                        CallTileView(CallTile.Person(person), GridBucket.Crowd, Modifier.size(stripTile), null, onOpenPerson)
+                        // No Live mark down here: it would cover the avatar, and the shares lead the strip.
+                        val unmarked = person.copy(screenTrack = null)
+                        CallTileView(CallTile.Person(unmarked), GridBucket.Crowd, Modifier.size(stripTile), null, onOpenPerson)
                     }
                 }
             }

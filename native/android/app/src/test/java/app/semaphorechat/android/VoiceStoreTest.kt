@@ -21,10 +21,6 @@ import app.semaphorechat.android.screens.joinActions
 import app.semaphorechat.android.screens.cameraButtonLabel
 import app.semaphorechat.android.screens.cameraButtonState
 import app.semaphorechat.android.screens.micButtonLabel
-import app.semaphorechat.android.screens.callErrorLine
-import app.semaphorechat.android.screens.shareButtonEnabled
-import app.semaphorechat.android.screens.shareButtonLabel
-import app.semaphorechat.android.screens.shareButtonState
 import app.semaphorechat.android.voice.InputMode
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.VoiceEngineControls
@@ -61,8 +57,6 @@ import uniffi.semaphore.LocalShare
 import uniffi.semaphore.ParticipantView
 import uniffi.semaphore.PlayingSoundView
 import uniffi.semaphore.ReplayState
-import uniffi.semaphore.ScreenShareRequest
-import uniffi.semaphore.ShareResolution
 import uniffi.semaphore.ShareVideoCodec
 import uniffi.semaphore.UserView
 import uniffi.semaphore.ViewKey
@@ -210,35 +204,13 @@ class VoiceStoreTest {
             )
         }
 
-        val shares = mutableListOf<ScreenShareRequest>()
-        var shareStops = 0
         val replayRetries = mutableListOf<Long>()
 
         /** What [retryReplay] does to the view: by default core clears the retry. */
         var onRetryReplay: (FakeVoiceCore) -> Unit = { it.view = it.view.copy(replayRetryAtMs = null) }
 
-        /** Set to make the next share fail, as core does when the engine refused it. */
-        var shareFails: String? = null
-
         /** The clock the store's timer reads, for [replayRetries]. */
         var now: () -> Long = { 0L }
-
-        override suspend fun startScreenShare(request: ScreenShareRequest) {
-            shares += request
-            val failed = shareFails
-            shareFails = null
-            view = view.copy(
-                local = view.local.copy(
-                    screen = if (failed != null) LocalShare.Failed(failed) else LocalShare.On,
-                ),
-            )
-            failed?.let { throw IllegalStateException(it) }
-        }
-
-        override suspend fun stopScreenShare() {
-            shareStops++
-            view = view.copy(local = view.local.copy(screen = LocalShare.Off))
-        }
 
         override fun retryReplay() {
             replayRetries += now()
@@ -1195,7 +1167,7 @@ class VoiceStoreTest {
     // ----- the adapter ---------------------------------------------------------------------
 
     @Test
-    fun aScreenShareBecomesItsOwnTileButOursIsNeverDrawn() {
+    fun someoneElsesScreenShareBecomesItsOwnTileAndOursNever() {
         val surfaces = mutableListOf<String>()
         val view = connected(
             participants = listOf(
@@ -1203,6 +1175,7 @@ class VoiceStoreTest {
                 participant("u-sam", "Sam", screenShare = VideoTrackView("s-sam", 1920u, 1080u)),
             ),
         ).copy(local = media().copy(screen = LocalShare.On, mayShare = true))
+        // Core may still say we share (another device, state left over from an update): no tile.
         val model = voiceCallModel(
             view,
             "Squad Up",
@@ -1211,42 +1184,10 @@ class VoiceStoreTest {
         )!!
         val me = model.participants.first { it.self }
         val sam = model.participants.first { !it.self }
-        assertEquals("s-mine", me.screenTrack)
+        assertNull("no share tile under our own name", me.screenTrack)
+        assertFalse(me.shareAudio)
         assertEquals("s-sam", sam.screenTrack)
         assertEquals("only Sam's share is looked up for frames", listOf("s-sam"), surfaces)
-        assertTrue(model.sharing)
-        assertTrue(model.mayShare)
-        assertEquals("Stop sharing your screen", shareButtonLabel(model))
-        assertEquals("On", shareButtonState(model))
-    }
-
-    @Test
-    fun aFailedShareShowsWhyAndTheButtonWorksAgain() {
-        val view = connected().copy(local = media().copy(screen = LocalShare.Failed("no consent"), mayShare = true))
-        val model = voiceCallModel(view, "Squad Up")!!
-        assertFalse(model.sharing)
-        assertEquals("Couldn't share your screen: no consent", callErrorLine(model))
-        assertTrue(shareButtonEnabled(model))
-        val starting = voiceCallModel(connected().copy(local = media().copy(screen = LocalShare.Starting, mayShare = true)), "Squad Up")!!
-        assertFalse("a share on its way is not asked for twice", shareButtonEnabled(starting))
-        val forbidden = voiceCallModel(connected(), "Squad Up")!!
-        assertFalse("a room that won't take a share", shareButtonEnabled(forbidden))
-    }
-
-    @Test
-    fun sharingAsksCoreForTheDesktopsDefaultWithoutAudio() = runTest {
-        val core = FakeVoiceCore()
-        val voice = voice(core)
-        runCurrent()
-        voice.startScreenShare()
-        runCurrent()
-        assertEquals(listOf(ScreenShareRequest(null, ShareResolution.P1080, 30u, false)), core.shares)
-        assertEquals(true, voice.call.value?.sharing)
-
-        voice.stopScreenShare()
-        runCurrent()
-        assertEquals(1, core.shareStops)
-        assertEquals(false, voice.call.value?.sharing)
     }
 
     @Test

@@ -48,17 +48,13 @@ import app.semaphorechat.android.kit.standOutFill
 import io.livekit.android.renderer.TextureViewRenderer
 import livekit.org.webrtc.RendererCommon
 
-/** What accessibility hears for a share tile, and the hint a press of it gives. */
-fun VoiceParticipant.screenDescription(): String = if (self) "You're sharing your screen" else screenName()
-
 /** Said for the press of a share tile: it opens the share large, or goes back to every tile. */
 fun shareTileAction(focused: Boolean): String = if (focused) "Back to all tiles" else "View large"
 
 /**
  * One screen share as a tile (the web's screen-share `MediaTile`): the whole screen, letterboxed
- * rather than cropped, with "Sam's screen" on a strip along the bottom. Before the first frame,
- * and for your own share (a preview of your screen would only mirror itself), a placeholder says
- * whose screen it is, and someone else's share not watched yet ([VoiceParticipant.screenWatched])
+ * rather than cropped, with "Sam's screen" on a strip along the bottom. Before the first frame a
+ * placeholder says whose screen it is, and a share not watched yet ([VoiceParticipant.screenWatched])
  * says Watch stream, a press of which is [onClick]. [onClick] opens it large, or back; null for a tile that does not, and
  * [clickLabel] is what TalkBack says a press does. A long press calls [onLongClick] (the sharer's
  * options, [TILE_OPTIONS_ACTION]), as Discord has it. [showName] off hides the strip along the
@@ -83,10 +79,10 @@ fun ScreenShareTile(
     val context = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
     // The store hands in frames only for a share we watch: before that the tile offers Watch stream.
-    val video = person.screenVideo.takeIf { !person.self }
+    val video = person.screenVideo
     // The large and fullscreen views watch what they show: only the grid offers Watch stream.
     val offersWatch = person.offersScreenWatch() && onClick != null && !focused
-    val description = person.screenDescription()
+    val description = person.screenName()
     Box(
         modifier = modifier
             .clip(shape)
@@ -115,8 +111,7 @@ fun ScreenShareTile(
                 if (onLongClick != null) onLongClick(label = TILE_OPTIONS_ACTION) { onLongClick(); true }
             },
     ) {
-        // Visible until the first frame arrives (and in a story with no track), and for your own
-        // share, full strength there: its strip says you are sharing.
+        // Visible until the first frame arrives (and in a story with no track).
         Column(
             modifier = Modifier.align(Alignment.Center).padding(Tokens.Space.Sm),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -128,7 +123,7 @@ fun ScreenShareTile(
                     Icons.ScreenShare,
                     contentDescription = null,
                     tint = palette.text,
-                    modifier = Modifier.size(Tokens.Icon.Xl).alpha(if (person.self) 1f else Tokens.State.Disabled),
+                    modifier = Modifier.size(Tokens.Icon.Xl).alpha(Tokens.State.Disabled),
                 )
             }
             if (offersWatch && onClick != null) {

@@ -17,7 +17,6 @@ class NotificationIdsTest {
         val ids = listOf(
             ConnectionService.NOTIFICATION_ID,
             CallService.NOTIFICATION_ID,
-            CallNotification.SHARE_NOTIFICATION_ID,
             RingService.NOTIFICATION_ID,
             NotificationActionService.NOTIFICATION_ID,
         )

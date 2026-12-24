@@ -84,6 +84,8 @@ fun ListRow(
     primarySuffix: String? = null,
     /** State words TalkBack says and nobody sees ("muted"). */
     spokenState: String? = null,
+    /** What a press does, for TalkBack, where the row's words don't say it. */
+    clickLabel: String? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -115,13 +117,14 @@ fun ListRow(
                 interaction,
                 indication = null,
                 enabled = enabled,
+                onClickLabel = clickLabel,
                 role = Role.Button,
                 onLongClickLabel = longClickLabel,
                 onLongClick = onLongClick,
                 onClick = onClick,
             )
     } else if (onClick != null) {
-        Modifier.clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier.clickable(interaction, indication = null, enabled = enabled, onClickLabel = clickLabel, role = Role.Button, onClick = onClick)
     } else {
         Modifier
     }

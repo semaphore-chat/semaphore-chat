@@ -27,9 +27,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.media.projection.MediaProjectionManager
 import androidx.activity.ComponentActivity
-import app.semaphorechat.android.voice.ScreenConsent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -103,7 +101,7 @@ import app.semaphorechat.android.screens.UpdateState
 import app.semaphorechat.android.screens.StartScreen
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.busy
-import app.semaphorechat.android.screens.callStatusLine
+import app.semaphorechat.android.screens.callBarStatus
 import app.semaphorechat.android.screens.micOff
 import androidx.lifecycle.Lifecycle
 import app.semaphorechat.android.kit.layout.LocalWidthRange
@@ -458,28 +456,6 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             CameraButtonAction.OpenSettings -> cameraSettingsOpen = true
         }
     }
-    // The screen share asks the system every time (Android 14 lets one consent start one share);
-    // a yes leaves the consent for the engine and starts the share, a cancel changes nothing.
-    val shareConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && data != null) {
-            ScreenConsent.offer(data)
-            voice.startScreenShare()
-        }
-    }
-    val onShare: () -> Unit = {
-        if (call?.sharing == true) {
-            voice.stopScreenShare()
-        } else {
-            context.getSystemService(MediaProjectionManager::class.java)?.let {
-                try {
-                    shareConsent.launch(it.createScreenCaptureIntent())
-                } catch (missing: ActivityNotFoundException) {
-                    notice = "This device can't share its screen."
-                }
-            }
-        }
-    }
     val onJoin: (Boolean) -> Unit = { muted ->
         if (voice.pressJoin(muted, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) askPermissions()
     }
@@ -572,6 +548,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             watch = voice::setWatching,
         )
 
+    var openShare by remember { mutableStateOf<String?>(null) }
+
     // The call state and controls the Lounge's detail screens share with Screens's top overlay.
     val loungeCalls = LoungeCalls(
         call = call,
@@ -584,9 +562,14 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         onCamera = onCamera,
         onOutput = { audioOpen = true },
         onMore = { callMenuOpen = true },
-        onShare = onShare,
         onSoundboard = onSoundboard,
         onDmCall = onDmCall,
+        openShare = openShare,
+        onWatchLive = { id ->
+            openShare = id
+            model.openCurrentCall()
+        },
+        onShareOpened = { openShare = null },
     )
 
     // The call bar: in the top overlay on a phone (and outside the Lounge), under the list at
@@ -595,7 +578,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     fun CallBarRow(current: VoiceCallModel) {
         CallBar(
             roomName = current.roomName,
-            status = callStatusLine(current.status, current.reconnectAttempt),
+            status = callBarStatus(current),
             muted = micOff(current),
             deafened = current.deafened,
             onMute = onMute,

@@ -108,7 +108,8 @@ bandwidth for that, or ask people to share at 1080p.
 ### Codec
 
 Screen shares use **H.264 with simulcast**, with **VP8 as the backup codec**,
-on the web, in the Electron app, on Android and in the native desktop app.
+on the web, in the Electron app and in the native desktop app. The Android app
+watches shares and does not share the phone's screen.
 Cameras stay on VP8.
 
 - **Why H.264.** A replay clip of an H.264 share is the recorded packets
@@ -118,8 +119,7 @@ Cameras stay on VP8.
 - **Encoders.** Browsers send Constrained Baseline: the hardware encoder where
   there is one, otherwise OpenH264 (built into Chrome, Edge and Electron;
   Firefox downloads it as a plugin). A browser that can't encode H.264 (for
-  example Firefox before its plugin is in) shares in VP8 as before. Android uses
-  the device's MediaCodec encoder. The native desktop app uses the platform's
+  example Firefox before its plugin is in) shares in VP8 as before. The native desktop app uses the platform's
   GPU encoder where it has one (VideoToolbox on macOS, VA-API on x86 Linux,
   NVENC on NVIDIA) and Cisco's OpenH264 otherwise.
 - **Viewers that can't decode H.264** (older clients) get VP8: when such a
@@ -131,7 +131,7 @@ Cameras stay on VP8.
   included, for the rest of the share. Replay therefore needs
   `codec_regression_threshold: 1` in the LiveKit config (the Compose files here
   set it; see the installation docs). The web clients also publish with the
-  "simulcast" backup policy; livekit-android 2.31.0 has no such option. If the
+  "simulcast" backup policy. If the
   recorder still sees the codec change mid-share, it ends that recording with
   `codec_changed` instead of mixing codecs.
 - **Resolution is kept.** When CPU or bandwidth runs short, the encoder lowers

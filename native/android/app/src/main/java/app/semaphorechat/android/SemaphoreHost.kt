@@ -421,9 +421,7 @@ object SemaphoreHost {
         // tokens reach core once `start` has returned it.
         val mediaCore = PendingMediaCore()
         val audioOwnership = CallAudioOwnership()
-        val gateway = LiveKitRoomGateway(app, audioOwnership) {
-            CallNotification.SHARE_NOTIFICATION_ID to CallNotification.buildShare(app)
-        }
+        val gateway = LiveKitRoomGateway(app, audioOwnership)
         val networkUp = MutableStateFlow(true)
         val engine = LiveKitMediaEngine(gateway, mediaCore, modelScope, networkUp = networkUp)
         // A device preference: read before core starts, so the first call already has it.

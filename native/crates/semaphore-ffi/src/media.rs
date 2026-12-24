@@ -44,33 +44,6 @@ impl From<MediaError> for CoreError {
     }
 }
 
-/// How a screen share's system audio went, for [`MediaEngineHost::start_screen_share`]: core's
-/// `ScreenShareStarted.audio` is an `Option<Result<(), String>>`, which no FFI can express.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum ShareStarted {
-    /// The share started and its audio wasn't asked for.
-    NotAsked,
-    /// The share started, and its audio too.
-    Started,
-    /// The share started, but its audio didn't, and why: the screen is shared either way.
-    Failed { message: String },
-}
-
-impl From<ShareStarted> for ScreenShareStarted {
-    fn from(started: ShareStarted) -> Self {
-        let audio = match started {
-            ShareStarted::NotAsked => None,
-            ShareStarted::Started => Some(Ok(())),
-            ShareStarted::Failed { message } => Some(Err(message)),
-        };
-        Self {
-            audio,
-            codec: semaphore_core::model::ShareVideoCodec::H264,
-            vp8_reason: None,
-        }
-    }
-}
-
 /// The host's voice engine: core's `MediaEngine`, over UniFFI.
 ///
 /// The setters are called from a UI's thread and must not block. `connect` numbers each join with
@@ -88,7 +61,7 @@ pub trait MediaEngineHost: Send + Sync {
     ///
     /// Returns once connected (the room's connect has resumed); a failure before that is the Err.
     async fn connect(&self, url: String, token: String, call: u64) -> Result<(), MediaError>;
-    /// Leaves the room, stopping the camera and the screen share with it.
+    /// Leaves the room, stopping the camera with it.
     async fn disconnect(&self) -> Result<(), MediaError>;
     fn set_muted(&self, muted: bool) -> Result<(), MediaError>;
     /// Deafening mutes the mic too. Undeafening restores what the mic was.
@@ -101,13 +74,6 @@ pub trait MediaEngineHost: Send + Sync {
     fn set_watched_streams(&self, watched: Vec<WatchedStream>) -> Result<(), MediaError>;
     /// Sends the camera, or stops it. Only during a call; a rejoin republishes it.
     async fn set_camera(&self, on: bool) -> Result<(), MediaError>;
-    /// Starts sharing a screen or window, replacing any share. Returns once it's published, which
-    /// with the platform's own picker is after the user chose; a cancelled picker is an error.
-    async fn start_screen_share(
-        &self,
-        request: ScreenShareRequest,
-    ) -> Result<ShareStarted, MediaError>;
-    async fn stop_screen_share(&self) -> Result<(), MediaError>;
     /// How loud this participant plays here, 0 to 200 percent (100 is as sent). Remembered across
     /// calls.
     fn set_participant_volume(&self, identity: String, percent: u32) -> Result<(), MediaError>;
@@ -354,21 +320,18 @@ impl MediaEngine for ForeignMedia {
         self.0.set_camera(on).await.map_err(CoreError::from)
     }
 
+    // The mobile apps don't share their screen: core's commands for it are not exported, so
+    // neither is ever called.
     async fn start_screen_share(
         &self,
-        request: ScreenShareRequest,
+        _request: ScreenShareRequest,
     ) -> Result<ScreenShareStarted, CoreError> {
-        let started = self
-            .0
-            .start_screen_share(request)
-            .await
-            .map_err(CoreError::from)?;
-        Ok(started.into())
+        Err(CoreError::Unavailable {
+            what: "screen share".into(),
+        })
     }
 
-    async fn stop_screen_share(&self) {
-        logged("stop_screen_share", self.0.stop_screen_share().await);
-    }
+    async fn stop_screen_share(&self) {}
 
     fn set_participant_volume(&self, identity: String, percent: u32) {
         logged(
@@ -478,7 +441,6 @@ mod tests {
         connect_error: Mutex<Option<MediaError>>,
         disconnect_error: Mutex<Option<MediaError>>,
         camera_error: Mutex<Option<MediaError>>,
-        share: Mutex<Option<ShareStarted>>,
         /// A report to hand core from inside `connect`: a call that ends as it starts.
         early_report: Mutex<Option<MediaReport>>,
         /// The core to report into, for `early_report`.
@@ -544,22 +506,6 @@ mod tests {
                 Some(error) => Err(error),
                 None => Ok(()),
             }
-        }
-
-        async fn start_screen_share(
-            &self,
-            _request: ScreenShareRequest,
-        ) -> Result<ShareStarted, MediaError> {
-            Ok(self
-                .share
-                .lock()
-                .unwrap()
-                .take()
-                .unwrap_or(ShareStarted::NotAsked))
-        }
-
-        async fn stop_screen_share(&self) -> Result<(), MediaError> {
-            Ok(())
         }
 
         fn set_participant_volume(
@@ -1228,39 +1174,6 @@ mod tests {
             assert_eq!(voice.status, VoiceStatus::Connected);
             assert!(!voice.muted);
             assert!(voice.participants.is_empty());
-        });
-    }
-
-    #[test]
-    fn share_started_maps_each_case() {
-        runtime().block_on(async {
-            let expected = |audio| ScreenShareStarted {
-                audio,
-                codec: semaphore_core::model::ShareVideoCodec::H264,
-                vp8_reason: None,
-            };
-            let cases = [
-                (ShareStarted::NotAsked, expected(None)),
-                (ShareStarted::Started, expected(Some(Ok(())))),
-                (
-                    ShareStarted::Failed {
-                        message: "system audio unavailable".into(),
-                    },
-                    expected(Some(Err("system audio unavailable".into()))),
-                ),
-            ];
-            for (started, expected) in cases {
-                let host = Arc::new(RecordingHost {
-                    share: Mutex::new(Some(started)),
-                    ..RecordingHost::default()
-                });
-                let media = ForeignMedia::new(host);
-                let report = media
-                    .start_screen_share(ScreenShareRequest::default())
-                    .await
-                    .unwrap();
-                assert_eq!(report, expected);
-            }
         });
     }
 

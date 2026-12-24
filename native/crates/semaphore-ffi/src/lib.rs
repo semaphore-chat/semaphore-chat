@@ -38,10 +38,10 @@ use semaphore_core::model::{
     LinkPreviewView, ListOp, LoadState, LocalMediaView, LocalShare, MemberList, MemberView,
     MentionCandidate, MentionKind, MessageDraft, MessageLink, MessageRow, OutgoingFile,
     ParticipantView, PinnedList, PinnedRow, RailCounts, ReactionUsers, ReactionView, ReplyToView,
-    ScreenShareRequest, SearchHit, SearchScope, SegKind, SendState, SessionState, ShareResolution,
-    ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, TextSeg, TextStyle, ThreadInfo,
-    UnreadMarker, UploadView, UserView, VideoDemand, VideoTrackView, ViewKey, VoiceEndReason,
-    VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
+    SearchHit, SearchScope, SegKind, SendState, SessionState, ShareVideoCodec, ShareVideoFormat,
+    ShareVp8Reason, TextSeg, TextStyle, ThreadInfo, UnreadMarker, UploadView, UserView,
+    VideoDemand, VideoTrackView, ViewKey, VoiceEndReason, VoiceEnded, VoiceJoinOptions,
+    VoiceStatus, VoiceView, WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
 use semaphore_core::model::{
@@ -577,24 +577,6 @@ pub struct LocalMediaView {
     pub may_speak: bool,
     pub screen_tracks: Option<ShareTracks>,
     pub soundboard: Option<String>,
-}
-
-#[uniffi::remote(Enum)]
-pub enum ShareResolution {
-    Native,
-    P2160,
-    P1440,
-    P1080,
-    P720,
-    P480,
-}
-
-#[uniffi::remote(Record)]
-pub struct ScreenShareRequest {
-    pub source_id: Option<String>,
-    pub resolution: ShareResolution,
-    pub fps: u32,
-    pub audio: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -1565,16 +1547,6 @@ impl SemaphoreCore {
 
     pub async fn set_camera(&self, on: bool) -> Result<(), CoreError> {
         self.run(move |core| async move { core.set_camera(on).await })
-            .await
-    }
-
-    pub async fn start_screen_share(&self, request: ScreenShareRequest) -> Result<(), CoreError> {
-        self.run(move |core| async move { core.start_screen_share(request).await })
-            .await
-    }
-
-    pub async fn stop_screen_share(&self) -> Result<(), CoreError> {
-        self.run(move |core| async move { core.stop_screen_share().await })
             .await
     }
 }

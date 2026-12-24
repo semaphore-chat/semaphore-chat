@@ -39,6 +39,10 @@ import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.AvatarStack
 import app.semaphorechat.android.kit.Badge
 import app.semaphorechat.android.kit.BadgeTone
+import app.semaphorechat.android.kit.Pill
+import app.semaphorechat.android.kit.PillTone
+import app.semaphorechat.android.kit.voice.LIVE_MARK
+import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
@@ -70,6 +74,7 @@ import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.kit.talkingLine
+import app.semaphorechat.android.kit.voice.WatchText
 
 /** The Lounge's texts, shared with the tests. */
 object LoungeText {
@@ -157,6 +162,7 @@ fun LoungeScreen(
     onOpenChannel: (String) -> Unit,
     onRetry: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)? = null,
+    onWatchLive: ((String) -> Unit)? = null,
     inboxCount: Int = 0,
     onOpenInbox: () -> Unit = {},
     onOpenSettings: (() -> Unit)? = null,
@@ -205,6 +211,7 @@ fun LoungeScreen(
                 menuOpen = menuOpen,
                 // CREATE_CHANNEL: a "+" on "Channels" (the web's section title).
                 onCreateChannel = menuActions.onCreateChannel?.takeIf { menu.createChannel },
+                onWatchLive = onWatchLive,
             )
             // The community menu, then the question naming the community and what leaving ends.
             if (home != null && leaveActions != null) {
@@ -288,9 +295,11 @@ fun CommunityLeft(
     onOpenMenu: (() -> Unit)?,
     menuOpen: Boolean,
     onCreateChannel: (() -> Unit)? = null,
+    /** A live person's row on the current room's card was pressed. */
+    onWatchLive: ((String) -> Unit)? = null,
 ) {
     when {
-        home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions, selectedChannelId, onOpenMenu, menuOpen, onCreateChannel)
+        home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions, selectedChannelId, onOpenMenu, menuOpen, onCreateChannel, onWatchLive)
         communities is Load.Failed -> Alert(
             AlertSeverity.Danger,
             title = LoungeText.COMMUNITIES_FAILED,
@@ -352,6 +361,7 @@ private fun CommunityHome(
     onOpenMenu: (() -> Unit)?,
     menuOpen: Boolean,
     onCreateChannel: (() -> Unit)?,
+    onWatchLive: ((String) -> Unit)?,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         item(key = "header") {
@@ -430,7 +440,7 @@ private fun CommunityHome(
                 if (voice.isNotEmpty()) {
                     sectionTitle(LoungeText.VOICE)
                     items(voice, key = { "v-${it.id}" }) { room ->
-                        VoiceRoomCard(room, onJoin = onJoinVoice?.let { join -> { join(home.community.id, room.id) } })
+                        VoiceRoomCard(room, onJoin = onJoinVoice?.let { join -> { join(home.community.id, room.id) } }, onWatchLive = onWatchLive)
                     }
                 }
             }
@@ -494,7 +504,7 @@ private fun mentionLabel(count: Int) = if (count == 1) "1 mention" else "$count 
  * when [onJoin] is given: until voice is wired the card is as it was.
  */
 @Composable
-internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null) {
+internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null, onWatchLive: ((String) -> Unit)? = null) {
     Card(modifier = Modifier.padding(vertical = Tokens.Space.Xs)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Icon(Icons.Volume2, size = IconSize.Md)
@@ -510,6 +520,16 @@ internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null) {
         val talking = room.people.filter { it.speaking }.map { it.name }
         if (talking.isNotEmpty()) {
             Text(LoungeText.talking(talkingLine(talking)), variant = TextVariant.Meta, tone = TextTone.Accent, truncate = true)
+        }
+        // Who is live, each a press into the call with their share large.
+        room.live.forEach { person ->
+            ListRow(
+                person.name,
+                leading = { SpeakingAvatar(person.name, colourId = person.id, size = AvatarSize.Md, speaking = person.speaking, picture = person.avatarFileId) },
+                trailing = { Pill(LIVE_MARK, tone = PillTone.Danger) },
+                onClick = onWatchLive?.let { watch -> { watch(person.id) } },
+                clickLabel = WatchText.watchScreen(person.name),
+            )
         }
     }
 }

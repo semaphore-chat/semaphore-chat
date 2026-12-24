@@ -386,9 +386,6 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
             Labelled("Watched, waiting for the first frame") {
                 ScreenShareTile(VideoParticipant.copy(screenTrack = "screen-1", screenWatched = true), Modifier.fillMaxWidth().height(120.dp), onClick = none)
             }
-            Labelled("Your own share") {
-                ScreenShareTile(VideoParticipant.copy(self = true, screenTrack = "screen-2"), Modifier.fillMaxWidth().height(120.dp))
-            }
             Labelled("Focused") {
                 ScreenShareTile(
                     VideoParticipant.copy(screenTrack = "screen-3", screenVideo = FakeVideoSurface, screenWatched = true),
@@ -420,6 +417,24 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
             FocusedShare(people[1], people, onBack = none, onFullscreen = none, onStopWatching = none)
         }
+    },
+    // The Live mark over a picture: sharers whose camera is watched, one on a poor connection too.
+    Story("kit-participant-grid-live-camera") {
+        val people = voiceRoom(4).mapIndexed { i, p ->
+            if (i == 1 || i == 2) {
+                p.copy(
+                    cameraTrack = "cam-$i",
+                    video = FakeVideoSurface,
+                    cameraWatched = true,
+                    screenTrack = "screen-$i",
+                    muted = i == 2,
+                    quality = if (i == 2) CallQuality.Poor else p.quality,
+                )
+            } else {
+                p
+            }
+        }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { ParticipantGrid(people, onOpenShare = {}) }
     },
     // Watch (#1125): cameras and shares nobody watched yet.
     Story("kit-participant-grid-watch") {
