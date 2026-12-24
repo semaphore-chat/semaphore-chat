@@ -15,10 +15,10 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty-one components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Sixty-two components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
-LevelMeter, Skeleton, Alert, LoadState,
+MediaLoading (native kit only so far), LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
@@ -1104,6 +1104,31 @@ sign that something is busy.
 |`label`|text|none|Names the busy state for screen readers.|
 
 Stories: `kit-spinner--sizes`.
+
+## MediaLoading
+
+The wait for a picture, over the whole of the picture's box: what is there is dimmed, and in the
+middle a large spinner and a few words sit on a dark rounded backing, so they read on any picture,
+white or black. Native kit only so far.
+
+**Use it when** a video or preview is on its way: before its first frame, or while a seek that is
+taking a while leaves an older frame on screen (which would otherwise look finished).
+
+**Do not use it when** the wait is in a button or a small panel (use Spinner) or you know the shape
+of what is coming (use Skeleton).
+
+It is a polite `status` named by its words, and takes no clicks. A screen that shows it in more
+than one box in turn makes it `silent` and announces the wait itself, once.
+
+|Option|Values|Default|Meaning|
+|---|---|---|---|
+|words|text|none (required)|What is loading. Also the accessible name.|
+|`compact`|true, false|false|For a box too small for the words: the spinner alone on its backing.|
+|`silent`|true, false|false|Not a `status` of its own.|
+|`radius`|a length|0|The box's corner radius.|
+|`clear_of`|a length|0|The height of a bar over the bottom of the box: the badge sits above it.|
+
+Stories: `kit-media-loading--over-pictures`, `kit-media-loading--over-pictures-light`.
 
 ## LinearProgress
 

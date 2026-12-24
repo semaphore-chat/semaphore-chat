@@ -16,7 +16,7 @@
 //!   (`PlaybackSource::ReplaySnapshot`).
 
 use crate::kit::IconButtonVariant;
-use crate::kit::{Alert, Button, ButtonSize, IconButton, Severity, Spinner, Variant, text};
+use crate::kit::{Alert, Button, ButtonSize, IconButton, MediaLoading, Severity, Variant, text};
 use crate::panel::common::is_phone;
 use crate::player::model::{NO_PARTIAL_TEXT, Phase};
 use crate::player::{Playback, Players, WaitSpinner};
@@ -61,6 +61,8 @@ pub struct TrimPreview {
     scrub_to: Option<Duration>,
     /// A fresh snapshot is on its way: the spinner, whatever the player says.
     fetching: bool,
+    /// The wait has gone on a while: the words say so (the trim keeps the time).
+    slow: bool,
     /// Why the last snapshot couldn't be made (the server's words), shown as the failure.
     snapshot_error: Option<String>,
     start: Duration,
@@ -109,6 +111,7 @@ impl TrimPreview {
             scrubbing: None,
             scrub_to: None,
             fetching: false,
+            slow: false,
             snapshot_error: None,
             start,
             end,
@@ -127,6 +130,24 @@ impl TrimPreview {
         self.sync(cx);
         self.wait.elapse();
         cx.notify();
+    }
+
+    /// Its loading view is up.
+    pub fn loading(&self) -> bool {
+        self.failure().is_none()
+            && (self.fetching
+                || self.wait.shown(&self.playback)
+                || matches!(
+                    self.playback.phase,
+                    Phase::Idle | Phase::Loading | Phase::Buffering
+                ))
+    }
+
+    pub(super) fn set_slow(&mut self, slow: bool, cx: &mut Context<Self>) {
+        if self.slow != slow {
+            self.slow = slow;
+            cx.notify();
+        }
     }
 
     pub fn phase(&self) -> &Phase {
@@ -455,20 +476,10 @@ impl TrimPreview {
         .absolute()
         .size_full();
         let failure = self.failure().map(str::to_owned);
-        let failed = failure.is_some();
         // Asking again could help, except with a server that can't send the file in ranges.
         let retry = self.snapshot_error.is_some()
             || self.playback.phase != Phase::Failed(PlayerError::NoPartialDownloads);
-        let loading = self.fetching
-            || self.wait.shown(&self.playback)
-            || matches!(
-                self.playback.phase,
-                Phase::Idle | Phase::Loading | Phase::Buffering
-            );
-        // As wide as the dialog, a third of the window tall (the picture letterboxed in it), so
-        // the controls and the timeline stay on screen under it.
-        let viewport = f32::from(window.viewport_size().height);
-        let height = (viewport * if phone { 0.28 } else { 0.32 }).clamp(160., 420.);
+        let loading = self.loading();
         div()
             .id("trim-preview-video")
             .test_support()
@@ -476,27 +487,13 @@ impl TrimPreview {
             .aria_label("Replay buffer preview")
             .relative()
             .w_full()
-            .h(px(height))
+            .h(px(stage_height(phone, window)))
             .rounded(radius)
             .overflow_hidden()
             .bg(black())
             .child(picture)
-            .when(loading && !failed, |el| {
-                el.child(
-                    div()
-                        .id("trim-preview-loading")
-                        .test_support()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Spinner::new("trim-preview-spinner")
-                                .size(crate::kit::IconSize::Xl)
-                                .color(white()),
-                        ),
-                )
+            .when(loading, |el| {
+                el.child(loading_view("trim-preview-loading", self.slow).radius(radius))
             })
             .when_some(failure, |el, failure| {
                 el.child(
@@ -529,6 +526,28 @@ impl TrimPreview {
                 )
             })
     }
+}
+
+/// The height of the picture's box: as wide as the dialog, a third of the window tall (the
+/// picture letterboxed in it), so the controls and the timeline stay on screen under it.
+pub(super) fn stage_height(phone: bool, window: &Window) -> f32 {
+    let viewport = f32::from(window.viewport_size().height);
+    (viewport * if phone { 0.28 } else { 0.32 }).clamp(160., 420.)
+}
+
+/// The words of the trim's wait.
+pub(super) fn loading_words(slow: bool) -> &'static str {
+    if slow {
+        semaphore_core::model::REPLAY_SLOW_MESSAGE
+    } else {
+        semaphore_core::model::REPLAY_LOADING_MESSAGE
+    }
+}
+
+/// The loading view over the picture's box. The trim announces it, once, for the box before the
+/// player and the player's alike.
+pub(super) fn loading_view(id: &'static str, slow: bool) -> MediaLoading {
+    MediaLoading::new(id, loading_words(slow)).silent()
 }
 
 impl Render for TrimPreview {

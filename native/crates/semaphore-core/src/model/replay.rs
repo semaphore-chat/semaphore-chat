@@ -218,6 +218,13 @@ pub const REPLAY_SLOW_CLIP_MESSAGE: &str =
 pub const REPLAY_THROTTLED_MESSAGE: &str =
     "Too many preview requests. Wait a minute, then try again.";
 
+/// Over the trim's preview while it loads.
+pub const REPLAY_LOADING_MESSAGE: &str = "Loading preview";
+
+/// The same once the wait has gone on for [`REPLAY_SLOW_AFTER_MS`].
+pub const REPLAY_SLOW_MESSAGE: &str = "Still loading, this is taking longer than usual";
+pub const REPLAY_SLOW_AFTER_MS: u64 = 10_000;
+
 /// An older server can't make the trim's snapshot (no preview route, or an HLS buffer).
 pub const REPLAY_PREVIEW_UNSUPPORTED_MESSAGE: &str =
     "This server can't show a preview for trimming.";

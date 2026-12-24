@@ -21,11 +21,12 @@
 //!     one ([`TrimTimeline::renew_snapshot`]).
 
 use super::model::{self, Handle, TrimRange};
-use super::preview::{PreviewEvent, TrimPreview};
-use crate::kit::{Alert, Button, IconButton, Severity, Spinner, Variant, text};
+use super::preview::{PreviewEvent, TrimPreview, loading_view, loading_words, stage_height};
+use crate::kit::{Alert, Button, IconButton, Severity, Variant, live_node, text};
 use crate::panel::common::is_phone;
 use crate::player::Players;
 use crate::theme::SemTheme as _;
+use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
@@ -91,6 +92,9 @@ pub struct TrimTimeline {
     /// Busy answers to this request so far, and the wait before the next ask.
     busy_tries: usize,
     busy_wait: Option<Task<()>>,
+    /// The wait for the picture has gone on a while; `slow_timer` runs from when it began.
+    slow: bool,
+    slow_timer: Option<Task<()>>,
 }
 
 impl EventEmitter<TrimEvent> for TrimTimeline {}
@@ -114,6 +118,8 @@ impl TrimTimeline {
             generation: 0,
             busy_tries: 0,
             busy_wait: None,
+            slow: false,
+            slow_timer: None,
         }
     }
 
@@ -139,6 +145,8 @@ impl TrimTimeline {
     fn want_snapshot(&mut self, cx: &mut Context<Self>) {
         if self.shown
             && self.session.active
+            // Nothing recorded yet: there is no picture to copy.
+            && self.session.total_seconds > 0
             && self.session_id.is_some()
             && self.snapshot.is_none()
             && !self.fetching
@@ -364,6 +372,77 @@ impl TrimTimeline {
         self.sync_preview(cx);
         self.sync_selection(cx);
         self.want_snapshot(cx);
+        cx.notify();
+    }
+
+    /// No timeline yet, and one is on its way.
+    fn awaited(&self) -> bool {
+        if self.range.is_some() {
+            return false;
+        }
+        if self.fetching {
+            return true;
+        }
+        self.snapshot_error.is_none()
+            && match self.session.state {
+                LoadState::Loading => true,
+                // Recorded already, and the snapshot about to be asked for.
+                LoadState::Ready => {
+                    self.session.active
+                        && self.session.total_seconds > 0
+                        && self.session_id.is_some()
+                }
+                LoadState::Failed { .. } => false,
+            }
+    }
+
+    /// Times the wait on screen, and says once that it has gone on a while.
+    fn watch_wait(&mut self, cx: &mut Context<Self>) -> bool {
+        let waiting = self.awaited()
+            || self
+                .preview_entity()
+                .is_some_and(|preview| preview.read(cx).loading());
+        if !waiting {
+            self.slow = false;
+            self.slow_timer = None;
+        } else if self.slow_timer.is_none() {
+            self.slow_timer = Some(cx.spawn(async move |this, cx| {
+                let after = Duration::from_millis(semaphore_core::model::REPLAY_SLOW_AFTER_MS);
+                cx.background_executor().timer(after).await;
+                this.update(cx, |trim, cx| {
+                    trim.slow = true;
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
+        if let Some((preview, _)) = &self.preview {
+            let slow = self.slow;
+            preview.update(cx, |preview, cx| preview.set_slow(slow, cx));
+        }
+        waiting
+    }
+
+    /// The preview's box before there is a preview, at its size.
+    fn waiting_box(&self, phone: bool, window: &Window) -> AnyElement {
+        let radius = px(4.);
+        div()
+            .id("trim-loading")
+            .test_support()
+            .relative()
+            .w_full()
+            .h(px(stage_height(phone, window)))
+            .rounded(radius)
+            .bg(black())
+            .child(loading_view("trim-loading-view", self.slow).radius(radius))
+            .into_any_element()
+    }
+
+    /// A story's way in: the wait has gone on a while.
+    #[cfg(feature = "stories")]
+    pub(super) fn elapse_slow_wait(&mut self, cx: &mut Context<Self>) {
+        self.slow = true;
+        self.slow_timer = Some(Task::ready(()));
         cx.notify();
     }
 
@@ -722,17 +801,13 @@ impl TrimTimeline {
 impl Render for TrimTimeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let phone = is_phone(window);
+        let waiting = self.watch_wait(cx);
         let snapshot_failure = (self.session.active && self.range.is_none())
             .then(|| self.snapshot_error.clone())
             .flatten();
         let body = match (&self.session.state, self.range) {
             (_, Some(range)) => self.timeline(range, phone, window, cx).into_any_element(),
-            (_, None) if self.fetching => div()
-                .flex()
-                .justify_center()
-                .py(px(32.))
-                .child(Spinner::new("trim-loading").size(crate::kit::IconSize::Xl))
-                .into_any_element(),
+            (_, None) if self.awaited() => self.waiting_box(phone, window),
             (_, None) if snapshot_failure.is_some() => div()
                 .id("trim-snapshot-failed")
                 .test_support()
@@ -752,12 +827,8 @@ impl Render for TrimTimeline {
                     ),
                 )
                 .into_any_element(),
-            (LoadState::Loading, None) => div()
-                .flex()
-                .justify_center()
-                .py(px(32.))
-                .child(Spinner::new("trim-loading").size(crate::kit::IconSize::Xl))
-                .into_any_element(),
+            // The session being read again after a failed snapshot; else `awaited` has it.
+            (LoadState::Loading, None) => self.waiting_box(phone, window),
             (LoadState::Failed { error }, None) => div()
                 .flex()
                 .flex_col()
@@ -791,8 +862,16 @@ impl Render for TrimTimeline {
         div()
             .id("trim-timeline")
             .test_support()
+            .relative()
             .w_full()
             .child(body)
+            .when(waiting, |el| {
+                el.child(live_node(
+                    "trim-loading-status",
+                    loading_words(self.slow),
+                    Live::Polite,
+                ))
+            })
     }
 }
 
