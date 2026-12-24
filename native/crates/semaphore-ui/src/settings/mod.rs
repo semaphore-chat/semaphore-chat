@@ -692,6 +692,8 @@ pub enum DesktopAppEvent {
 
 pub struct DesktopAppSettings {
     state: DesktopAppState,
+    /// The install command last copied, so its button says so.
+    copied_command: Option<String>,
 }
 
 impl EventEmitter<DesktopAppEvent> for DesktopAppSettings {}
@@ -700,6 +702,7 @@ impl DesktopAppSettings {
     pub fn new(_: &mut Context<Self>) -> Self {
         Self {
             state: DesktopAppState::default(),
+            copied_command: None,
         }
     }
 

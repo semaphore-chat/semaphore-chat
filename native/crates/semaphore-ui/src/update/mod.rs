@@ -12,7 +12,7 @@
 //! | available | "Version X is available." with Release notes and Dismiss |
 //! | downloading | "Downloading update... N%" and a progress bar |
 //! | ready, AppImage | "Update downloaded! Version X is ready to install." with Restart to update |
-//! | ready, package | "Version X is downloaded." and the install command, with Show in folder |
+//! | ready, package | "Version X is downloaded." and the install command, with Copy command and Show in folder |
 //! | failed | the message, with Retry when asking again could work, and Release page when the app couldn't start an update it had (the installer) |
 //! | up to date, checking | nothing (the settings row says so) |
 //!
@@ -31,8 +31,9 @@ use semaphore_design::lounge::{ICON_MD, RADIUS_MD, RADIUS_SM, SPACE_MD, SPACE_SM
 pub enum ReadyHow {
     /// The AppImage was replaced: restarting runs the new version.
     Restart,
-    /// A package is in the cache: the user installs it with `command`.
-    Package { command: String },
+    /// A package is in the cache: the user installs it with `command`. `None` when there is no
+    /// command to give, and the card points at the folder instead.
+    Package { command: Option<String> },
 }
 
 /// What the app maps the updater's state to. `Unknown` is a build that doesn't check (no feed, or
@@ -100,10 +101,22 @@ impl UpdateStatus {
             ),
             Self::Ready {
                 version,
-                how: ReadyHow::Package { command },
+                how:
+                    ReadyHow::Package {
+                        command: Some(command),
+                    },
             } => (
                 Severity::Success,
                 format!("Version {version} was downloaded. Install it with: {command}"),
+            ),
+            Self::Ready {
+                version,
+                how: ReadyHow::Package { command: None },
+            } => (
+                Severity::Success,
+                format!(
+                    "Version {version} was downloaded. Open the download folder and install it with your package manager."
+                ),
             ),
             Self::Failed { message, .. } => (Severity::Danger, message.clone()),
         }
@@ -131,7 +144,18 @@ pub enum UpdateBannerEvent {
 }
 
 /// The card. `set_status(None)` draws nothing.
+/// The label of the button that puts the install command on the clipboard, before and after.
+pub(crate) fn copy_label(copied: bool) -> (LoungeIcon, &'static str) {
+    if copied {
+        (LoungeIcon::Check, "Copied!")
+    } else {
+        (LoungeIcon::Copy, "Copy command")
+    }
+}
+
 pub struct UpdateBanner {
+    /// The command last copied: its button says so while it is still the one shown.
+    copied: Option<String>,
     status: Option<UpdateStatus>,
     /// The install won't download by itself (a Windows portable build): the available state
     /// points at the release page instead of promising a download.
@@ -145,6 +169,7 @@ impl EventEmitter<UpdateBannerEvent> for UpdateBanner {}
 impl UpdateBanner {
     pub fn new(_: &mut Context<Self>) -> Self {
         Self {
+            copied: None,
             status: None,
             manual: false,
             notes_url: None,
@@ -169,6 +194,12 @@ impl UpdateBanner {
     pub fn set_manual(&mut self, manual: bool, cx: &mut Context<Self>) {
         self.manual = manual;
         cx.notify();
+    }
+
+    /// The Copy button already pressed, for stories.
+    #[cfg(feature = "stories")]
+    pub(crate) fn mark_copied(&mut self, command: &str) {
+        self.copied = Some(command.to_owned());
     }
 
     pub fn status(&self) -> Option<&UpdateStatus> {
@@ -229,6 +260,17 @@ impl UpdateBanner {
                 icon: LoungeIcon::CircleCheck,
                 title: "Update ready",
                 detail: format!("Restart to install version {version}."),
+            },
+            UpdateStatus::Ready {
+                version,
+                how: ReadyHow::Package { command: None },
+            } => Words {
+                severity: Severity::Success,
+                icon: LoungeIcon::CircleCheck,
+                title: "Update downloaded",
+                detail: format!(
+                    "Open the folder and install version {version} with your package manager."
+                ),
             },
             UpdateStatus::Ready {
                 version,
@@ -321,7 +363,10 @@ impl Render for UpdateBanner {
                 ));
             }
             UpdateStatus::Ready {
-                how: ReadyHow::Package { command },
+                how:
+                    ReadyHow::Package {
+                        command: Some(command),
+                    },
                 ..
             } => {
                 card = card.child(
@@ -353,6 +398,25 @@ impl Render for UpdateBanner {
 }
 
 impl UpdateBanner {
+    /// Copies the install command; the label says so afterwards.
+    fn copy_button(&self, command: String, cx: &mut Context<Self>) -> Button {
+        let (icon, label) = copy_label(self.copied.as_deref() == Some(command.as_str()));
+        let view = cx.entity().downgrade();
+        Button::new("update-copy-command", label)
+            .primary()
+            .size(ButtonSize::Sm)
+            .start_icon(icon)
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                let command = command.clone();
+                view.update(cx, |banner, cx| {
+                    banner.copied = Some(command);
+                    cx.notify();
+                })
+                .ok();
+            })
+    }
+
     fn buttons(&self, status: &UpdateStatus, cx: &mut Context<Self>) -> Div {
         let mut row = div()
             .flex()
@@ -402,7 +466,7 @@ impl UpdateBanner {
                 ));
             }
             UpdateStatus::Ready {
-                how: ReadyHow::Package { .. },
+                how: ReadyHow::Package { command },
                 ..
             } => {
                 row = row.child(Self::button(
@@ -412,6 +476,9 @@ impl UpdateBanner {
                     UpdateBannerEvent::ShowPackage,
                     cx,
                 ));
+                if let Some(command) = command {
+                    row = row.child(self.copy_button(command.clone(), cx));
+                }
             }
             UpdateStatus::Failed { retryable, .. } => {
                 if self.notes_url.is_some() {
@@ -438,6 +505,9 @@ impl UpdateBanner {
         row
     }
 }
+
+#[cfg(test)]
+mod card_tests;
 
 #[cfg(test)]
 mod tests {
@@ -485,10 +555,17 @@ mod tests {
             summary(&UpdateStatus::Ready {
                 version: "1.4.0".into(),
                 how: ReadyHow::Package {
-                    command: "sudo apt install '/tmp/a.deb'".into(),
+                    command: Some("sudo apt install '/tmp/a.deb'".into()),
                 },
             }),
             "Version 1.4.0 was downloaded. Install it with: sudo apt install '/tmp/a.deb'"
+        );
+        assert_eq!(
+            summary(&UpdateStatus::Ready {
+                version: "1.4.0".into(),
+                how: ReadyHow::Package { command: None },
+            }),
+            "Version 1.4.0 was downloaded. Open the download folder and install it with your package manager."
         );
         assert_eq!(
             summary(&UpdateStatus::Failed {

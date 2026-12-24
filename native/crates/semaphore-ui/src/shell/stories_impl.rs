@@ -617,7 +617,7 @@ fn ready_package() -> crate::update::UpdateStatus {
     crate::update::UpdateStatus::Ready {
         version: "1.4.0".into(),
         how: crate::update::ReadyHow::Package {
-            command: "sudo apt install '/home/mike/.cache/semaphore/updates/semaphore-chat-native_1.4.0_amd64.deb'".into(),
+            command: Some("sudo apt install '/home/mike/.cache/semaphore/updates/semaphore-chat-native_1.4.0_amd64.deb'".into()),
         },
     }
 }
@@ -739,6 +739,55 @@ pub fn stories() -> Vec<Story> {
                 cx,
             )
         }),
+        Story::new(
+            "shell-update-ready-package-copied-light",
+            |env, window, cx| {
+                crate::stories::light_theme(cx);
+                let status = ready_package();
+                let card = cx.new(|cx| {
+                    let mut banner = crate::update::UpdateBanner::new(cx);
+                    if let crate::update::UpdateStatus::Ready {
+                        how:
+                            crate::update::ReadyHow::Package {
+                                command: Some(command),
+                            },
+                        ..
+                    } = &status
+                    {
+                        banner.mark_copied(command);
+                    }
+                    banner.set_status(Some(status), cx);
+                    banner
+                });
+                shell_view(
+                    env,
+                    Options {
+                        update: Some(card.into()),
+                        ..Options::default()
+                    },
+                    window,
+                    cx,
+                )
+            },
+        ),
+        Story::new(
+            "shell-update-ready-package-no-command",
+            |env, window, cx| {
+                let status = crate::update::UpdateStatus::Ready {
+                    version: "1.4.0".into(),
+                    how: crate::update::ReadyHow::Package { command: None },
+                };
+                shell_view(
+                    env,
+                    Options {
+                        update: Some(update_card(status, false, cx)),
+                        ..Options::default()
+                    },
+                    window,
+                    cx,
+                )
+            },
+        ),
         Story::new("shell-update-failed", |env, window, cx| {
             shell_view(
                 env,

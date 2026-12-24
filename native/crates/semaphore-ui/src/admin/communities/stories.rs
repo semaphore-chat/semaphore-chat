@@ -78,6 +78,9 @@ fn opened(
     tweak: impl FnOnce(&mut CommunitiesPage, &mut Window, &mut Context<CommunitiesPage>),
 ) -> AnyView {
     build(caps, view, window, cx, move |page, window, cx| {
+        // A member of the one shown, unless the story says otherwise.
+        let mine = detail.community.as_ref().map(|shown| shown.id.clone());
+        page.set_member_of(Some(mine.into_iter().collect()), cx);
         page.set_detail(Some(detail), cx);
         tweak(page, window, cx);
     })
@@ -168,6 +171,27 @@ pub(super) fn stories() -> Vec<Story> {
                 w,
                 cx,
                 |_, _, _| {},
+            )
+        }),
+        ("admin-communities-detail-not-member", |_, w, cx| {
+            opened(
+                owner(),
+                ready(),
+                detail(Some(rows()[0].clone()), 4_812, AdminOp::default()),
+                w,
+                cx,
+                |page, _, cx| page.set_member_of(Some(Vec::new()), cx),
+            )
+        }),
+        ("admin-communities-detail-not-member-light", |_, w, cx| {
+            crate::stories::light_theme(cx);
+            opened(
+                owner(),
+                ready(),
+                detail(Some(long_rows()[0].clone()), 4_812, AdminOp::default()),
+                w,
+                cx,
+                |page, _, cx| page.set_member_of(Some(Vec::new()), cx),
             )
         }),
         ("admin-communities-delete-confirm", |_, w, cx| {

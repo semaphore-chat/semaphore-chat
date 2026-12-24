@@ -116,11 +116,12 @@ pub enum LoungeIcon {
     FileUp,
     FileMusic,
     ShieldUser,
+    House,
 }
 
 impl LoungeIcon {
     /// Every icon, in `design/icons/icons.json` order.
-    pub const ALL: [LoungeIcon; 107] = [
+    pub const ALL: [LoungeIcon; 108] = [
         LoungeIcon::Inbox,
         LoungeIcon::Hash,
         LoungeIcon::Volume2,
@@ -228,6 +229,7 @@ impl LoungeIcon {
         LoungeIcon::FileUp,
         LoungeIcon::FileMusic,
         LoungeIcon::ShieldUser,
+        LoungeIcon::House,
     ];
 
     /// The icon's name in `design/icons/icons.json` (`Mic`).
@@ -340,6 +342,7 @@ impl LoungeIcon {
             Self::FileUp => "FileUp",
             Self::FileMusic => "FileMusic",
             Self::ShieldUser => "ShieldUser",
+            Self::House => "House",
         }
     }
 
@@ -453,6 +456,7 @@ impl LoungeIcon {
             Self::FileUp => "lucide/file-up.svg",
             Self::FileMusic => "lucide/file-music.svg",
             Self::ShieldUser => "lucide/shield-user.svg",
+            Self::House => "lucide/house.svg",
         }
     }
 
@@ -566,6 +570,7 @@ impl LoungeIcon {
             Self::FileUp => include_bytes!("../assets/lucide/file-up.svg"),
             Self::FileMusic => include_bytes!("../assets/lucide/file-music.svg"),
             Self::ShieldUser => include_bytes!("../assets/lucide/shield-user.svg"),
+            Self::House => include_bytes!("../assets/lucide/house.svg"),
         }
     }
 }
