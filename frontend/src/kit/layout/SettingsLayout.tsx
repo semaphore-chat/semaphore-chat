@@ -80,6 +80,12 @@ const Header = styled('div')({
   padding: `0 ${tokens.space.lg}px`,
 });
 
+/**
+ * The side padding that keeps the section, and the footer's buttons, in a centred column of `layout.settingsColumn`
+ * in a wider island. Padding, not a max width, so the scrollbar stays at the island's edge.
+ */
+const columnSides = `max(${tokens.space.xl}px, calc((100% - ${tokens.layout.settingsColumn}px) / 2 + ${tokens.space.xl}px))`;
+
 /** Under the phone header the content starts close to it; as the island's first row it needs the island's own room above. */
 const Body = styled('div', { shouldForwardProp: transientProps })<{ $headed: boolean }>(({ $headed }) => ({
   flex: '1 1 auto',
@@ -87,7 +93,7 @@ const Body = styled('div', { shouldForwardProp: transientProps })<{ $headed: boo
   overflowY: 'auto',
   overflowX: 'hidden',
   overscrollBehavior: 'contain',
-  padding: `${$headed ? tokens.space.xs : tokens.space.xl}px ${tokens.space.xl}px ${tokens.space.xl}px`,
+  padding: `${$headed ? tokens.space.xs : tokens.space.xl}px ${columnSides} ${tokens.space.xl}px`,
 }));
 
 const Footer = styled('div')(({ theme }) => ({
@@ -97,7 +103,7 @@ const Footer = styled('div')(({ theme }) => ({
   alignItems: 'center',
   justifyContent: 'flex-end',
   gap: `${tokens.space.sm}px`,
-  padding: `${tokens.space.md}px ${tokens.space.xl}px`,
+  padding: `${tokens.space.md}px ${columnSides}`,
   borderTop: `${tokens.border.hairline}px solid ${kitTheme(theme).palette.hairline}`,
 }));
 
@@ -182,7 +188,7 @@ export function SettingsLayout({
                 </Text>
               </Header>
             )}
-            <Body $headed={phone}>{children}</Body>
+            <Body $headed={phone} data-kit-settings-body="">{children}</Body>
             {isPresent(footer) && (
               <Footer ref={footerRef} data-slot="footer">
                 {footer}

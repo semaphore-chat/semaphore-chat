@@ -136,8 +136,8 @@ setting on or off. Use Switch.
 |`type`|`button`, `submit`|`button`|Use `submit` for the button that sends a form.|
 
 A small button (`sm`) keeps its look but, on a touch screen (a coarse
-pointer), its hit area reaches the touch minimum (`control.md`), as a small
-IconButton's does. Web kit only so far.
+pointer), its hit area reaches `control.md`. An Alert's actions reach the touch
+minimum, `layout.touchTarget`. Web kit only so far.
 
 ### Which variant
 
@@ -202,6 +202,12 @@ A button that shows only an icon.
 such as a toolbar or a row of actions.
 
 **Do not use it when** the action needs words to be understood. Use Button.
+
+On a touch screen (a coarse pointer) the web's `sm` and `md` buttons keep their
+look and take a press over `layout.touchTarget` (44) each way. Two of them side
+by side need room for both areas: twice the reach, 12 between two `sm` and 4
+between two `md`. ListRow's and Table's slots leave it; a screen that lines
+buttons up itself uses a `Stack` gap that does.
 
 It always needs a `label`. The label is not drawn. It names the button for
 screen readers, so write it to read well as a tooltip too: sentence case, what a
@@ -557,6 +563,9 @@ picked).
 |`helper`|text|none|A line of help under the hex field.|
 |`disabled`|true, false|false|Nothing can change it.|
 |`labelHidden`|true, false|false|Hides the label from the eye (a heading above already says it). It still names the group.|
+
+On a touch screen (a coarse pointer) each swatch takes a press over
+`layout.touchTarget`; it is drawn no bigger.
 
 The swatches are native radios, so the arrows move between them and only the
 chosen one is a Tab stop. The chosen swatch has a ring of the text colour with a
@@ -1133,7 +1142,7 @@ that field.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`severity`|`info`, `success`, `warning`, `danger`|none (required)|What kind of message. It sets the icon and its colour.|
+|`severity`|`info`, `success`, `warning`, `danger`|none (required)|What kind of message. It sets the icon and its colour. `danger` also has a `border.selected` border in `danger`, the invalid field's mark, so an error reads at a glance (web kit only so far).|
 |`title`|text|none|A bold first line.|
 |`children`|text or content|none (required)|The message.|
 |`action`|a `label` and an `onClick`|none|One action, shown as a text button under the message.|
@@ -1304,6 +1313,7 @@ used.
 |`primaryColour`|a colour from `useRoleColour`|none|A person's role colour on `primary`. Not drawn on a selected, muted or disabled row. Web kit only so far. Stories: `kit-list-row--role-colours`, `--role-colours-light`.|
 |`primarySuffix`|text|none|The rest of the main line in the row's own ink (" · 14:05" after a coloured name). Web kit only so far.|
 |`secondary`|text|none|A second, smaller line. It is cut to one line too.|
+|`wrap`|true, false|false|Both lines wrap instead of being cut, and the row grows. For words that must be read in full on a narrow screen (a device's name in Sessions). Web kit only so far.|
 |`leading`|an Avatar or an Icon|none|What sits before the text. See below.|
 |`trailing`|a Badge, a Pill or an IconButton|none|What sits at the end of the row. See below.|
 |`size`|`sm`, `md`, `lg`|`md`|`sm` is a compact one line high and fully rounded. `md` is one line high and fully rounded. `lg` has room for two lines and rounded corners like a card.|

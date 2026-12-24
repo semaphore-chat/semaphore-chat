@@ -58,6 +58,11 @@ const Cell = styled('td', { shouldForwardProp: transientProps })<{ $align: 'star
       lineHeight: `${type.line}px`,
       fontWeight: type.weight,
       color: palette.text,
+      // Icon buttons side by side in a cell have no gap of their own: room for both touch areas (IconButton).
+      '@media (pointer: coarse)': {
+        '& [data-kit-hit="sm"] ~ [data-kit-hit="sm"]': { marginInlineStart: `${tokens.space.md}px` },
+        '& [data-kit-hit="md"] ~ [data-kit-hit="md"]': { marginInlineStart: `${tokens.space.xs}px` },
+      },
     };
   },
 );

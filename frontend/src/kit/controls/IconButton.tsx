@@ -96,8 +96,8 @@ export interface IconButtonProps {
 
 const ICON_SIZE = { sm: 'sm', md: 'md', lg: 'lg' } as const;
 
-/** Half of what a small control lacks to reach the touch minimum, on each side. */
-const TOUCH_OUTSET = (tokens.control.md - tokens.control.sm) / 2;
+/** Half of what a control lacks to reach the touch minimum, on each side (nothing for one that reaches it). */
+const touchOutset = (size: IconButtonSize) => Math.max(0, (tokens.layout.touchTarget - tokens.control[size]) / 2);
 
 /** The current ring: as DockItem's, a surface gap then `border.selected` of accent, drawn outside the button. */
 const RING = tokens.border.selected;
@@ -168,13 +168,14 @@ const Root = styled(ButtonBase, {
       hover: onFill ? tokens.state.hoverOnFill : tokens.state.hover,
       pressed: onFill ? tokens.state.pressedOnFill : tokens.state.pressed,
     }),
-    // A small button keeps its look but gets a touch-sized hit area.
-    ...($size === 'sm' && {
+    // A button under the touch minimum keeps its look but gets a touch-sized hit area. A container that puts such
+    // buttons side by side leaves twice the outset between them, so the areas do not overlap (ListRow, Table).
+    ...(touchOutset($size) > 0 && {
       '@media (pointer: coarse)': {
         '&::after': {
           content: '""',
           position: 'absolute',
-          inset: `${-TOUCH_OUTSET}px`,
+          inset: `${-touchOutset($size)}px`,
         },
       },
     }),
@@ -352,6 +353,7 @@ export function IconButton({
         onKeyDown={unavailable ? handleKeyDown : undefined}
         onKeyUp={unavailable ? handleKeyUp : undefined}
         aria-label={name}
+        data-kit-hit={size}
         aria-current={current ? 'page' : undefined}
         aria-pressed={selected}
         aria-disabled={busy || unavailable || undefined}

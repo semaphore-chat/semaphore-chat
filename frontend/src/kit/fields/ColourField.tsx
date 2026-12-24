@@ -82,6 +82,12 @@ const SwatchInput = styled('input')({
   margin: 0,
   opacity: 0,
   cursor: 'inherit',
+  // The mark keeps its size; a finger's target reaches the touch minimum (the swatches' gap holds both outsets).
+  '@media (pointer: coarse)': {
+    inset: `${-(tokens.layout.touchTarget - SIZE) / 2}px`,
+    width: `${tokens.layout.touchTarget}px`,
+    height: `${tokens.layout.touchTarget}px`,
+  },
 });
 
 const SwatchMark = styled('span', { shouldForwardProp: transientProps })<{ $colour: string; $on: boolean; $ink: string }>(

@@ -64,6 +64,7 @@ export function SessionsSection(): JSX.Element {
         {current.map((session) => (
           <ListRow
             key={session.id}
+            wrap
             primary={session.deviceName}
             secondary={lastActive(session)}
             trailing={<Pill tone="accent">This device</Pill>}
@@ -79,6 +80,7 @@ export function SessionsSection(): JSX.Element {
             {rest.map((session) => (
               <ListRow
                 key={session.id}
+                wrap
                 primary={session.deviceName}
                 secondary={lastActive(session)}
                 trailing={

@@ -32,6 +32,10 @@ export interface ListRowProps {
   /** The rest of the first line, in the row's own ink: " · 14:05" after a coloured name. */
   primarySuffix?: string;
   /**
+   * Both lines wrap instead of being cut, for words that must be read in full (a device's name). The row grows.
+   */
+  wrap?: boolean;
+  /**
    * The second line: plain words, or kit content for a body that needs marks (a search result's match). It is one
    * line, cut with an ellipsis.
    */
@@ -219,6 +223,11 @@ const HoverSlot = styled('span')({
   alignItems: 'center',
   gap: `${tokens.space['2xs']}px`,
   '@media (hover: hover)': { opacity: 0 },
+  // As the trailing slot's, over its narrower gap (and `md` buttons need their two outsets too).
+  '@media (pointer: coarse)': {
+    '& [data-kit-hit="sm"] ~ [data-kit-hit="sm"]': { marginInlineStart: `${tokens.space.md}px` },
+    '& [data-kit-hit="md"] ~ [data-kit-hit="md"]': { marginInlineStart: `${tokens.space['2xs']}px` },
+  },
 });
 
 const mainStyle = (theme: Parameters<typeof kitTheme>[0], interactive: boolean, on: Surface) => {
@@ -299,6 +308,10 @@ const Trailing = styled('span')({
   maxWidth: '50%',
   gap: `${tokens.space.xs}px`,
   '& > *': { minWidth: 0 },
+  // Small icon buttons side by side: room for both touch areas (IconButton).
+  '@media (pointer: coarse)': {
+    '& [data-kit-hit="sm"] ~ [data-kit-hit="sm"]': { marginInlineStart: `${tokens.space.sm}px` },
+  },
 });
 
 /** Words for the accessible name only (the row's state, the trailing slot's meaning). */
@@ -322,10 +335,11 @@ interface LineProps {
   $weight: number;
   $type: 'body' | 'meta';
   $tone: 'row' | 'strong' | 'dim';
+  $wrap: boolean;
 }
 
 const Line = styled('span', { shouldForwardProp: transientProps })<LineProps>(
-  ({ theme, $type, $weight, $tone }) => {
+  ({ theme, $type, $weight, $tone, $wrap }) => {
     const { palette } = kitTheme(theme);
     const style = tokens.text[$type];
     return {
@@ -333,7 +347,8 @@ const Line = styled('span', { shouldForwardProp: transientProps })<LineProps>(
       minWidth: 0,
       overflow: 'hidden',
       textOverflow: 'ellipsis',
-      whiteSpace: 'nowrap',
+      whiteSpace: $wrap ? 'normal' : 'nowrap',
+      ...($wrap && { overflowWrap: 'anywhere' }),
       fontFamily: theme.typography.fontFamily,
       fontSize: `${style.size}px`,
       lineHeight: `${style.line}px`,
@@ -354,6 +369,7 @@ export function ListRow({
   primary,
   primaryColour,
   primarySuffix,
+  wrap = false,
   secondary,
   leading,
   trailing,
@@ -440,9 +456,10 @@ export function ListRow({
   const content = (
     <>
       {leading !== undefined && <Leading>{leading}</Leading>}
-      <Column>
+      <Column style={wrap ? { paddingBlock: tokens.space.xs } : undefined}>
         <Line
           $type="body"
+          $wrap={wrap}
           $weight={unread || strong ? tokens.text.bodyStrong.weight : tokens.text.body.weight}
           $tone={tone(muted, (unread || strong) && !selected)}
         >
@@ -451,7 +468,7 @@ export function ListRow({
           {spokenState !== '' && <Hidden>{spokenState}</Hidden>}
         </Line>
         {secondary !== undefined && (
-          <Line id={describes ? secondaryId : undefined} $type="meta" $weight={tokens.text.meta.weight} $tone={tone(muted, false)}>
+          <Line id={describes ? secondaryId : undefined} $type="meta" $wrap={wrap} $weight={tokens.text.meta.weight} $tone={tone(muted, false)}>
             {secondary}
           </Line>
         )}

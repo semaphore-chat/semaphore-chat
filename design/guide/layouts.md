@@ -459,6 +459,11 @@ wide).
 |Content|The section being edited|A second navigation. If a section needs sub-sections, use Tabs inside it|
 |Footer (optional)|A bar pinned to the bottom of the content island, such as "unsaved changes" with Save and Discard|Anything that is not about the whole page of settings|
 
+**Content width.** The section is a centred column at most
+`layout.settingsColumn` (820) wide, padding included, and the footer's buttons
+line up with it. A narrower island gives it all its width. The desktop client's
+settings use the same width.
+
 **How the phone panes behave.** The screen chooses which pane a phone shows:
 the nav (the default) or the content. The content pane gets a header with a
 Back button, which calls the screen's `onBack` (every screen must supply it: a

@@ -317,7 +317,7 @@ export const SessionsOnlyThisDevice = settingsStory('sessions', {
   handlers: [http.get('/api/auth/sessions', () => HttpResponse.json([SESSIONS[0]]))],
 });
 
-/** Sessions with long device names: they wrap or cut, and the sign-out buttons stay in the row. */
+/** Sessions with long device names: they wrap (read in full on a phone), and the sign-out buttons stay in the row. */
 export const SessionsLongNames = settingsStory('sessions', {
   handlers: [
     http.get('/api/auth/sessions', () =>
