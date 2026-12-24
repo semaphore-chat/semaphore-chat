@@ -13,6 +13,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::LoungeIcon;
 
+/// What the Server section says before its details: one server at a time, and what
+/// "Change server" does (the server's side of the account is untouched).
+pub(crate) const SERVER_ABOUT: &str = "This app is signed in to one server at a time, and the \
+communities you see are all on it. Change server signs you out here so you can sign in to another \
+one. Your account and messages stay on this server.";
+
 /// The line under the links switch: what the owner means for this app, when there is more to say
 /// than who it is.
 pub(crate) fn link_note(links: LinkHandler, open_links: bool) -> Option<&'static str> {
@@ -112,21 +118,22 @@ impl Render for DesktopAppSettings {
             }));
         let server_name = state.server_name.clone();
         let server = section("Server", cx)
-            .children(server_name.map(|name| info_row("Instance:", name, cx)))
+            .child(
+                div()
+                    .id("desktop-server-about")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(SERVER_ABOUT)
+                    .child(text(Variant::Body2, SERVER_ABOUT).text_color(sem.role.text_secondary)),
+            )
+            .children(server_name.map(|name| info_row("Name:", name, cx)))
             .child(
                 div()
                     .id("desktop-server-url")
                     .test_support()
                     .role(Role::Status)
-                    .aria_label(SharedString::from(format!(
-                        "Server address: {}",
-                        state.server_url
-                    )))
-                    .child(
-                        text(Variant::Body1, state.server_url.clone())
-                            .font_family("monospace")
-                            .text_color(sem.role.text),
-                    ),
+                    .aria_label(SharedString::from(format!("Address: {}", state.server_url)))
+                    .child(info_row("Address:", state.server_url.clone(), cx)),
             )
             .child(
                 div().flex().child(

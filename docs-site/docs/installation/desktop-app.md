@@ -93,7 +93,7 @@ The rest of this page is about the Electron app.
 
 On first launch, Semaphore Chat will prompt you to enter your server URL (e.g. `https://semaphore-chat.example.com`). This is the address where your self-hosted Semaphore Chat instance is running.
 
-To sign in with your browser's password manager instead of typing your password, use **Sign in with browser**: see [Sign in with browser](desktop-browser-sign-in.md). **Change server** on the login screen switches to another instance.
+To sign in with your browser's password manager instead of typing your password, use **Sign in with browser**: see [Sign in with browser](desktop-browser-sign-in.md). The app is signed in to one server at a time, and the communities you see are all on it. **Change server**, on the sign-in screen or in **Settings > Desktop App**, lets you sign in to another one; from Settings it signs you out first.
 
 ## Auto-updates
 
