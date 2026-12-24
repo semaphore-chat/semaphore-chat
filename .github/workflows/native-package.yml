@@ -49,7 +49,6 @@ on:
       - 'native/docker/Dockerfile.package'
       - 'native/docker/Dockerfile.nsis'
       - 'native/crates/semaphore-platform-desktop/src/links.rs'
-      - 'native/docs/packaging.md'
       - 'native/crates/semaphore-app/**'
       - 'native/Cargo.toml'
       - 'native/Cargo.lock'

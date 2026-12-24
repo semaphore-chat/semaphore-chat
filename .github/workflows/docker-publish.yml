@@ -20,8 +20,7 @@ on:
       - '!.github/**'
       - '.github/workflows/docker-publish.yml'
     tags:
-      - 'v*.*.*'        # Full release
-      - 'docker-v*.*.*' # Docker-only release
+      - 'v*.*.*' # A release; its CHANGELOG `Parts:` line may leave the server out
   # Every PR to main starts this workflow, so the image checks are always
   # reported and can be required checks in the main ruleset (a workflow-level
   # `paths` filter would skip the whole workflow, and a required check that
@@ -149,7 +148,33 @@ jobs:
             workflow:
               - '.github/workflows/docker-publish.yml'
 
-  # The jobs below skip only when `changes` positively reported no change to
+  # A release can leave the server out (the `Parts:` line of its CHANGELOG.md section). A wrong
+  # line fails this job, and then nothing is published. Tags only, pushed or run by hand.
+  parts:
+    name: Release parts
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      server: ${{ steps.parts.outputs.server }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Which parts this release ships
+        id: parts
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          RELEASE_PARTS_CHECK_PUBLISHED: '1'
+        run: |
+          set -euo pipefail
+          parts="$(.github/scripts/release-parts.sh "${REF_NAME#v}")"
+          echo "$parts" | tee -a "$GITHUB_OUTPUT"
+
+  # The jobs below skip when the release leaves the server out (`parts`), and otherwise only when `changes` positively reported no change to
   # their image ('false'). If `changes` was skipped (not a PR) or failed, the
   # outputs are empty and they run: a broken filter builds and scans rather
   # than skipping, which would count as passing. `!cancelled()` lets them
@@ -158,8 +183,8 @@ jobs:
   build-backend:
     name: Build Backend Image
     runs-on: ubuntu-latest
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.backend != 'false' || needs.changes.outputs.workflow == 'true') }}
+    needs: [changes, parts]
+    if: ${{ !cancelled() && (needs.parts.result == 'skipped' || (needs.parts.result == 'success' && needs.parts.outputs.server == 'true')) && (needs.changes.outputs.backend != 'false' || needs.changes.outputs.workflow == 'true') }}
     # packages: write is only used by the GHCR push (non-PR runs; job-level
     # permissions can't vary by event). No step creates GitHub attestations
     # or uses OIDC, so attestations/id-token are not requested.
@@ -175,26 +200,18 @@ jobs:
 
       - name: Extract version from tag
         id: version
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG_NAME="${{ github.ref_name }}"
-            # Remove prefix (v, docker-v, etc.)
-            VERSION="${TAG_NAME#docker-}"
-            VERSION="${VERSION#v}"
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-            echo "is_release=true" >> $GITHUB_OUTPUT
-          elif [[ -n "${{ inputs.version }}" ]]; then
-            echo "version=${{ inputs.version }}" >> $GITHUB_OUTPUT
-            echo "is_release=false" >> $GITHUB_OUTPUT
-          else
-            echo "version=" >> $GITHUB_OUTPUT
-            echo "is_release=false" >> $GITHUB_OUTPUT
-          fi
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: .github/scripts/release-version.sh >> "$GITHUB_OUTPUT"
 
       - name: Set version in package.json
         if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          cd backend && npm version ${{ steps.version.outputs.version }} --no-git-tag-version --allow-same-version
+          cd backend && npm version "$VERSION" --no-git-tag-version --allow-same-version
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -279,8 +296,8 @@ jobs:
   build-frontend:
     name: Build Frontend Image
     runs-on: ubuntu-latest
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.frontend_spec == 'true' || needs.changes.outputs.workflow == 'true') }}
+    needs: [changes, parts]
+    if: ${{ !cancelled() && (needs.parts.result == 'skipped' || (needs.parts.result == 'success' && needs.parts.outputs.server == 'true')) && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.frontend_spec == 'true' || needs.changes.outputs.workflow == 'true') }}
     # packages: write is only used by the GHCR push (non-PR runs; job-level
     # permissions can't vary by event). No step creates GitHub attestations
     # or uses OIDC, so attestations/id-token are not requested.
@@ -296,26 +313,18 @@ jobs:
 
       - name: Extract version from tag
         id: version
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG_NAME="${{ github.ref_name }}"
-            # Remove prefix (v, docker-v, etc.)
-            VERSION="${TAG_NAME#docker-}"
-            VERSION="${VERSION#v}"
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-            echo "is_release=true" >> $GITHUB_OUTPUT
-          elif [[ -n "${{ inputs.version }}" ]]; then
-            echo "version=${{ inputs.version }}" >> $GITHUB_OUTPUT
-            echo "is_release=false" >> $GITHUB_OUTPUT
-          else
-            echo "version=" >> $GITHUB_OUTPUT
-            echo "is_release=false" >> $GITHUB_OUTPUT
-          fi
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: .github/scripts/release-version.sh >> "$GITHUB_OUTPUT"
 
       - name: Set version in package.json
         if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          cd frontend && npm version ${{ steps.version.outputs.version }} --no-git-tag-version --allow-same-version
+          cd frontend && npm version "$VERSION" --no-git-tag-version --allow-same-version
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -406,8 +415,8 @@ jobs:
   build-recorder:
     name: Build Recorder Image
     runs-on: ubuntu-latest
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.recorder != 'false' || needs.changes.outputs.workflow == 'true') }}
+    needs: [changes, parts]
+    if: ${{ !cancelled() && (needs.parts.result == 'skipped' || (needs.parts.result == 'success' && needs.parts.outputs.server == 'true')) && (needs.changes.outputs.recorder != 'false' || needs.changes.outputs.workflow == 'true') }}
     permissions:
       contents: read
       packages: write
@@ -420,17 +429,11 @@ jobs:
 
       - name: Extract version from tag
         id: version
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG_NAME="${{ github.ref_name }}"
-            VERSION="${TAG_NAME#docker-}"
-            VERSION="${VERSION#v}"
-            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          elif [[ -n "${{ inputs.version }}" ]]; then
-            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: .github/scripts/release-version.sh >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

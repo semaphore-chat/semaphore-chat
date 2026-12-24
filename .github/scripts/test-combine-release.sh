@@ -153,7 +153,7 @@ grep -q "oci://ghcr.io/semaphore-chat/semaphore-chat/charts/semaphore-chat" "$wo
 grep -q '^## Desktop and Android apps$' "$work/notes.md" || fail "no native section"
 ok "combined body: changes, server, native"
 [ "$(grep -c 'Electron' "$work/notes.md")" -eq 1 ] || fail "Electron should be named in one line only"
-grep -q '^The old Electron app is no longer built; 0.16.0 was its last version\.' "$work/notes.md" \
+grep -q '^The old Electron app is no longer built; 0.16.1 was its last version\.' "$work/notes.md" \
   || fail "no line for people still on the Electron app"
 grep -qE 'Older desktop app|Semaphore-Chat-Setup-|latest(-linux)?\.yml' "$work/notes.md" \
   && fail "the body still offers Electron files"
