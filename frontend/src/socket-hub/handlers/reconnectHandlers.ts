@@ -13,14 +13,15 @@ import { threadFromKey } from '../../utils/messagePages';
 import { markStale, startResync } from '../messageSync';
 import { scheduleListsRefetch } from './listsRefetch';
 import { scheduleOnlineRefetch } from './roleStylesCache';
+import { byOperation, type OperationName } from '../../utils/operationKey';
 
-const MESSAGE_LIST_IDS = ['messagesControllerFindAllForChannel', 'messagesControllerFindAllForGroup'];
+const MESSAGE_LIST_IDS: OperationName[] = ['messagesControllerFindAllForChannel', 'messagesControllerFindAllForGroup'];
 
 const loadedLists = (queryClient: QueryClient) => [
-  ...MESSAGE_LIST_IDS.flatMap((_id) => queryClient.getQueryCache().findAll({ queryKey: [{ _id }] })),
+  ...MESSAGE_LIST_IDS.flatMap((_id) => queryClient.getQueryCache().findAll({ queryKey: byOperation(_id) })),
   ...queryClient
     .getQueryCache()
-    .findAll({ queryKey: [{ _id: 'threadsControllerGetReplies' }] })
+    .findAll({ queryKey: byOperation('threadsControllerGetReplies') })
     // Entries for later pages are one-off reads, not lists.
     .filter((query) => threadFromKey(query.queryKey)),
 ];
@@ -77,7 +78,7 @@ function afterFirstLoad(queryClient: QueryClient, query: Query, then: () => void
 }
 
 /** What a new or changed message shows up in, besides the message lists. */
-const FIRST_CONNECT_IDS = [
+const FIRST_CONNECT_IDS: OperationName[] = [
   'readReceiptsControllerGetUnreadCounts',
   'readReceiptsControllerGetDmPeerReads',
   'notificationsControllerGetUnreadCount',
@@ -93,7 +94,7 @@ const FIRST_CONNECT_IDS = [
 export function handleFirstConnect(queryClient: QueryClient): void {
   catchUpMessageLists(queryClient);
   for (const _id of FIRST_CONNECT_IDS) {
-    for (const query of queryClient.getQueryCache().findAll({ queryKey: [{ _id }] })) {
+    for (const query of queryClient.getQueryCache().findAll({ queryKey: byOperation(_id) })) {
       afterFirstLoad(queryClient, query, () => void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }));
     }
   }
@@ -118,7 +119,7 @@ export function handleReconnect(queryClient: QueryClient): void {
     queryKey: readReceiptsControllerGetUnreadCountsQueryKey(),
   });
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'readReceiptsControllerGetDmPeerReads' }],
+    queryKey: byOperation('readReceiptsControllerGetDmPeerReads'),
   });
 
   // Notifications
@@ -132,10 +133,10 @@ export function handleReconnect(queryClient: QueryClient): void {
     queryKey: notificationsControllerGetChannelOverridesQueryKey(),
   });
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'notificationsControllerGetChannelOverride' }],
+    queryKey: byOperation('notificationsControllerGetChannelOverride'),
   });
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'notificationsControllerGetSettings' }],
+    queryKey: byOperation('notificationsControllerGetSettings'),
   });
 
   // Online presence: USER_OFFLINE / USER_ONLINE missed during the gap would
@@ -148,7 +149,7 @@ export function handleReconnect(queryClient: QueryClient): void {
   // The per-community online ids and count: the same events feed it, so events
   // missed during the gap would leave it wrong until its stale time lapses.
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'presenceControllerGetCommunityPresence' }],
+    queryKey: byOperation('presenceControllerGetCommunityPresence'),
   });
 
   // The online members (#1285): every client reconnects at once after a restart, so after a random delay.
@@ -156,9 +157,9 @@ export function handleReconnect(queryClient: QueryClient): void {
 
   // Voice presence (safety net for missed events during disconnect)
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence' }],
+    queryKey: byOperation('voicePresenceControllerGetChannelPresence'),
   });
   queryClient.invalidateQueries({
-    queryKey: [{ _id: 'dmVoicePresenceControllerGetDmPresence' }],
+    queryKey: byOperation('dmVoicePresenceControllerGetDmPresence'),
   });
 }

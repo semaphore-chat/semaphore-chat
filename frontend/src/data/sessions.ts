@@ -25,6 +25,7 @@ import {
 import { mayClaimPushSubscription } from '../utils/pushSession';
 import { getAccessTokenUserId } from '../utils/tokenService';
 import { logger } from '../utils/logger';
+import { byOperation } from '../utils/operationKey';
 
 export type { SessionInfoDto as SessionInfo } from '../api-client/types.gen';
 
@@ -49,7 +50,7 @@ export function useSessions(): Sessions {
   const queryClient = useQueryClient();
   const { data, isLoading, isError, isFetching, refetch } = useQuery(authControllerGetSessionsOptions());
   const invalidate = useCallback(
-    () => queryClient.invalidateQueries({ queryKey: [{ _id: 'authControllerGetSessions' }] }),
+    () => queryClient.invalidateQueries({ queryKey: byOperation('authControllerGetSessions') }),
     [queryClient],
   );
   const { mutateAsync: revokeSession } = useMutation({

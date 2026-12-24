@@ -20,6 +20,7 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 import type { AdminUserEntity, AdminUserListResponseDto, ErrorResponseDto, RoleDto, RoleUserDto } from '../api-client/types.gen';
 import { invalidateInstanceRoleQueries } from '../utils/queryInvalidation';
+import { byMutation, byOperation } from '../utils/operationKey';
 
 export type AdminUserStatusFilter = 'all' | 'active' | 'banned';
 export type AdminUserRoleFilter = 'all' | 'OWNER' | 'USER';
@@ -76,7 +77,7 @@ export function useInstanceRoleUsers(roleId: string, enabled: boolean): {
   return { userIds, query };
 }
 
-const PASSWORD_MUTATION_KEY = [{ _id: 'userControllerSetUserPassword' }];
+const PASSWORD_MUTATION_KEY = byMutation('userControllerSetUserPassword');
 
 /** The admin actions on an account, all invalidating the same list. */
 export function useAdminUserActions(): {
@@ -92,13 +93,13 @@ export function useAdminUserActions(): {
 } {
   const queryClient = useQueryClient();
   const invalidate = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerFindAllUsersAdmin' }] });
-    void queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerGetUserByIdAdmin' }] });
+    void queryClient.invalidateQueries({ queryKey: byOperation('userControllerFindAllUsersAdmin') });
+    void queryClient.invalidateQueries({ queryKey: byOperation('userControllerGetUserByIdAdmin') });
   }, [queryClient]);
   // A role change may be the acting admin's own: every page's gates read the profile and the held instance roles.
   const invalidateOwnAccess = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerGetProfile' }] });
-    void queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyInstanceRoles' }] });
+    void queryClient.invalidateQueries({ queryKey: byOperation('userControllerGetProfile') });
+    void queryClient.invalidateQueries({ queryKey: byOperation('rolesControllerGetMyInstanceRoles') });
   }, [queryClient]);
   const banMutation = useMutation({ ...userControllerSetBanStatusMutation(), onSuccess: invalidate });
   const roleMutation = useMutation({

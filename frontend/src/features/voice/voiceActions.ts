@@ -41,6 +41,7 @@ import { soundboardGrantAllows } from "./soundboardGrant";
 import { ErrorCode } from "@semaphore-chat/shared";
 import { getSoundboardVolume } from "./soundboardVolume";
 import { isVoiceTestHookEnabled, type VoiceTestHookWindow } from "./voiceTestHooks.types";
+import { byOperation } from '../../utils/operationKey';
 
 // Storage key must match data/callDevices.ts
 const DEVICE_PREFERENCES_KEY = 'semaphore_device_preferences';
@@ -896,9 +897,9 @@ export async function joinVoiceChannel(
       });
     }
 
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence' }] });
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'userVoicePresenceControllerGetMyVoiceChannels' }] });
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'dmVoicePresenceControllerGetDmPresence' }] });
+    queryClient.invalidateQueries({ queryKey: byOperation('voicePresenceControllerGetChannelPresence') });
+    queryClient.invalidateQueries({ queryKey: byOperation('userVoicePresenceControllerGetMyVoiceChannels') });
+    queryClient.invalidateQueries({ queryKey: byOperation('dmVoicePresenceControllerGetDmPresence') });
 
     saveConnectionState({
       contextType: VoiceSessionType.Channel,
@@ -1141,9 +1142,9 @@ export async function joinDmVoice(
     // Suppress the update-reload prompt while in a call (see above).
     setUpdateDeferred(true);
 
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence' }] });
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'userVoicePresenceControllerGetMyVoiceChannels' }] });
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'dmVoicePresenceControllerGetDmPresence' }] });
+    queryClient.invalidateQueries({ queryKey: byOperation('voicePresenceControllerGetChannelPresence') });
+    queryClient.invalidateQueries({ queryKey: byOperation('userVoicePresenceControllerGetMyVoiceChannels') });
+    queryClient.invalidateQueries({ queryKey: byOperation('dmVoicePresenceControllerGetDmPresence') });
 
     saveConnectionState({
       contextType: VoiceSessionType.Dm,

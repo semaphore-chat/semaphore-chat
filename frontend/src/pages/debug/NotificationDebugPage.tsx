@@ -53,6 +53,7 @@ import {
 } from '../../api-client/@tanstack/react-query.gen';
 
 import { pushNotificationsControllerSendTestPushMutation } from '../../api-client/@tanstack/react-query.gen';
+import { byOperation } from '../../utils/operationKey';
 
 interface TestResult {
   timestamp: string;
@@ -88,8 +89,8 @@ const NotificationDebugPage: React.FC = () => {
   const { mutateAsync: sendTestNotification, isPending: isSendingTest } = useMutation({
     ...notificationsControllerSendTestNotificationMutation(),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetNotifications' }] });
-      queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetUnreadCount' }] });
+      queryClient.invalidateQueries({ queryKey: byOperation('notificationsControllerGetNotifications') });
+      queryClient.invalidateQueries({ queryKey: byOperation('notificationsControllerGetUnreadCount') });
     },
   });
 
@@ -98,10 +99,10 @@ const NotificationDebugPage: React.FC = () => {
   const { mutateAsync: clearSettings, isPending: isClearing } = useMutation({
     ...notificationsControllerClearDebugSettingsMutation(),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetNotifications' }] });
-      queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetUnreadCount' }] });
-      queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetSettings' }] });
-      queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetChannelOverride' }] });
+      queryClient.invalidateQueries({ queryKey: byOperation('notificationsControllerGetNotifications') });
+      queryClient.invalidateQueries({ queryKey: byOperation('notificationsControllerGetUnreadCount') });
+      queryClient.invalidateQueries({ queryKey: byOperation('notificationsControllerGetSettings') });
+      queryClient.invalidateQueries({ queryKey: byOperation('notificationsControllerGetChannelOverride') });
     },
   });
 
