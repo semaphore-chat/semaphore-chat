@@ -21,7 +21,6 @@
  */
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { http, HttpResponse, delay, type HttpHandler } from 'msw';
-import { useNavigate } from 'react-router-dom';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import { LOUNGE_CHAT_FIXTURE_PATH, LOUNGE_ROUTES, loungeChatFixturePath } from '../../shell/loungeRoutes';
 import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
@@ -35,6 +34,7 @@ import { composerDraftStorageKey } from '../../hooks/useComposerDraft';
 import { RECENT_EMOJI_STORAGE_KEY } from '../../data/chat/useEmojiPicker';
 import { showcaseGifHandlers } from '../fixtures/showcaseGifs';
 import { threadCatchUp } from '../fixtures/threadCatchUp';
+import { useRouterAt } from '../fixtures/useRouterAt';
 import { deletePendingUpload, setPendingUpload, type PendingFile } from '../../utils/pendingUploadStore';
 
 const chat = LOUNGE_ROUTES.find((route) => route.path === LOUNGE_CHAT_FIXTURE_PATH)!;
@@ -255,12 +255,7 @@ function Frame({
   });
   // The chat's own path (where its in-chat links lead), with the story's query: a press that opens a thread then
   // changes only the query, as in the app.
-  const navigate = useNavigate();
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    navigate(`${loungeChatFixturePath(LOUNGE_COMMUNITY_ID, CHANNEL)}${search ?? ''}`, { replace: true });
-    setReady(true);
-  }, [search, navigate]);
+  const ready = useRouterAt(`${loungeChatFixturePath(LOUNGE_COMMUNITY_ID, CHANNEL)}${search ?? ''}`);
   useSteps(steps);
   return ready ? (
     <>

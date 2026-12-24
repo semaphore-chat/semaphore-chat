@@ -5,16 +5,16 @@
  * On a new path:
  * 1. On entry (this frame just mounted), or on Back (a history pop) inside the frame, the row remembered for the
  *    path (routeMemory) takes focus.
- * 2. Otherwise, if focus is in an open dialog or sheet, or still on an element inside a shown `nav` of
- *    the frame (the dock or the left island: the user is moving through a list), it stays; over a dialog
- *    nothing is announced either.
+ * 2. Otherwise, if focus is in an open layer (a dialog, a sheet, a menu, a popover), or still on an element inside
+ *    a shown `nav` of the frame (the dock or the left island: the user is moving through a list), it stays; over a
+ *    dialog nothing is announced either.
  * 3. Otherwise focus goes to the shown main's `h1` (made focusable with tabindex -1, no focus ring), or to the shown
  *    pane when the screen has no heading.
  * Then, once the screen's title is known, it is announced politely. The heading is also the screen's
  * focus target for the overlay host (where focus goes when a closing layer's opener has gone).
  */
 import { useEffect, useRef, type RefObject } from 'react';
-import { useAnnounce, useScreenFocusTarget } from '../../../kit';
+import { useAnnounce, useInOpenLayer, useScreenFocusTarget } from '../../../kit';
 import { LOUNGE_ROW_ATTRIBUTE, rememberedRow } from '../../routeMemory';
 import { NavigationType, useNavigationType } from 'react-router-dom';
 
@@ -55,6 +55,7 @@ export interface RouteFocusProps {
 
 export function RouteFocus({ rootRef, pathname, title }: RouteFocusProps): null {
   const announce = useAnnounce();
+  const inOpenLayer = useInOpenLayer();
   // Back (a history pop) to a route inside the shell is "coming back" too: its remembered row takes focus,
   // as on entry from outside it (the chat's Back to the community home, design B6).
   const navigation = useNavigationType();
@@ -71,11 +72,12 @@ export function RouteFocus({ rootRef, pathname, title }: RouteFocusProps): null 
     if (root === null) return;
     target.current = screenTarget(root);
     const active = document.activeElement;
-    // A dialog or sheet is open (MUI marks the page behind it aria-hidden): never pull focus out of it, not even
-    // to a remembered row.
-    if (active !== null && active.closest('[role="dialog"], [aria-modal="true"]') !== null) {
-      return;
-    }
+    // A dialog, a sheet or a menu is open (MUI marks the page behind it aria-hidden): never pull focus out of it, not
+    // even to a remembered row. The path can change long after the press that asked for it (navigation is a
+    // transition), so the user may have opened a menu by then.
+    const taken = (element: Element | null) =>
+      element !== null && (element.closest('[role="dialog"], [aria-modal="true"]') !== null || inOpenLayer(element));
+    if (taken(active)) return;
 
     if (entry || navigation === NavigationType.Pop) {
       const id = rememberedRow(pathname);
@@ -95,7 +97,7 @@ export function RouteFocus({ rootRef, pathname, title }: RouteFocusProps): null 
         let frames = 0;
         let handle = 0;
         const retry = () => {
-          if (document.activeElement?.closest('[role="dialog"], [aria-modal="true"]')) return;
+          if (taken(document.activeElement)) return;
           if (focusable(row)) {
             row.focus();
             return;
@@ -113,7 +115,7 @@ export function RouteFocus({ rootRef, pathname, title }: RouteFocusProps): null 
     target.current?.focus({ preventScroll: true });
     // `navigation` is read for the pathname it came with, not a reason to run again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rootRef, pathname]);
+  }, [rootRef, pathname, inOpenLayer]);
 
   useEffect(() => {
     if (!announcePending.current || title === null) return;

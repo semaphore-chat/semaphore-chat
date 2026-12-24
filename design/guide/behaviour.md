@@ -40,7 +40,9 @@ called a host.
   a step to the screen's Escape chain (`ESCAPE_PRIORITY.panel` closes the docked
   panel, `ESCAPE_PRIORITY.conversation` marks as read), and
   `useScreenFocusTarget` names where focus goes when nothing else can take it
-  (the composer on a chat screen).
+  (the composer on a chat screen). A screen that moves focus on its own (the
+  shell, to the heading of a new page) asks `useInOpenLayer` first: focus in an
+  open layer stays there.
 - The web kit has the toast queue's host too. Screens show toasts with
   `useToasts()` (`show({id, tone, message, action})` and `dismiss(id)`) and
   never render a Toast themselves. `AppFrame` renders the toast region at the
