@@ -18,7 +18,7 @@ const DmTyping: React.FC = () => {
   return null;
 };
 
-/** The busy #general (see ChannelChatBusy) while someone is typing: the
+/** A busy #general while someone is typing: the
  * newest message must stay fully visible above the "is typing..." line. */
 export const ChannelTypingBusy = defineScreen(
   bigCommunityScenario,

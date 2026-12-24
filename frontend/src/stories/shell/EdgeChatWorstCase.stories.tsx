@@ -3,7 +3,7 @@
  * messages of one channel, plus the heaviest composer / thread states on top.
  */
 import React from 'react';
-import { defineScreen } from '../../fixtures/screenStory';
+import { defineScreen } from '../fixtures/screenStory';
 import {
   edgeChatManyMembersScenario,
   chatHandlers,
@@ -25,7 +25,7 @@ import {
   FIVE_FILES,
   FOUR_LINE_DRAFT,
   type DriverStep,
-} from '../../fixtures/edge/chat';
+} from '../fixtures/edge/chat';
 
 const WorstComposer: React.FC = () => {
   useInjectOptimisticMessages({ channelId: worstChannel.id }, [{ text: 'sending this before I lose it', status: 'failed' }]);

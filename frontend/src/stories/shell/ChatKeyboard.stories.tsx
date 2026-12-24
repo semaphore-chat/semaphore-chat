@@ -2,7 +2,7 @@ import { defineScreen } from '../fixtures/screenStory';
 import { bigCommunityScenario, primaryCommunity, generalChannel } from '../fixtures/scenarios';
 
 /**
- * Same screen as `ChannelChatBusy`, but the sweep captures this story ID at
+ * A busy #general. The sweep captures this story ID at
  * a SHORT viewport (390x500 — see `UX_SHOTS` "phone-short" logic keyed off
  * story ids containing "keyboard") to approximate an on-screen keyboard
  * covering the lower half of a phone. True iOS keyboard overlay behavior
