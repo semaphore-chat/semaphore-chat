@@ -6,6 +6,9 @@ vi.mock('../../utils/logger', () => ({
 }));
 
 const mockPost = vi.fn();
+const mockIo = vi.hoisted(() => vi.fn(() => ({ active: true })));
+vi.mock('socket.io-client', () => ({ io: mockIo }));
+
 vi.mock('axios', async (importOriginal) => {
   const actual = await importOriginal<typeof import('axios')>();
   return {
@@ -16,6 +19,7 @@ vi.mock('axios', async (importOriginal) => {
 
 import {
   refreshSession,
+  refreshSessionWithRetry,
   refreshToken,
   clearTokens,
   getAccessToken,
@@ -23,7 +27,9 @@ import {
   markServerSignOutOwed,
   isServerSignOutOwed,
   onTokenRefreshed,
+  SERVER_SIGN_OUT_OWED_KEY,
 } from '../../utils/tokenService';
+import { getSocketSingleton } from '../../utils/socketSingleton';
 
 /** An axios error with an HTTP response of `status`. */
 function httpError(status: number): AxiosError {
@@ -81,6 +87,90 @@ describe('tokenService refresh outcome', () => {
     expect(getAccessToken()).toBeNull();
     expect(isServerSignOutOwed()).toBe(true);
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  describe('signing out while the page is refreshing its session stays signed out', () => {
+    let answer!: (value: unknown) => void;
+
+    async function startRefresh() {
+      mockPost.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      const running = refreshSession();
+      await vi.waitFor(() => expect(mockPost).toHaveBeenCalled());
+      // Wrapped: an async function would otherwise wait for the answer itself
+      return { running };
+    }
+
+    it('drops the token, also for the next page load', async () => {
+      const listener = vi.fn();
+      const stop = onTokenRefreshed(listener);
+      const { running } = await startRefresh();
+
+      markServerSignOutOwed();
+      answer({ data: { accessToken: 'old-session' } });
+
+      await expect(running).resolves.toEqual({ status: 'rejected' });
+      stop();
+      expect(getAccessToken()).toBeNull();
+      expect(listener).not.toHaveBeenCalled();
+      expect(isServerSignOutOwed()).toBe(true);
+
+      // The tab closes before the logout is confirmed; the next one loads
+      vi.resetModules();
+      const nextPage = await import('../../utils/tokenService');
+      mockPost.mockClear();
+      await expect(nextPage.refreshSession()).resolves.toEqual({ status: 'rejected' });
+      expect(mockPost).not.toHaveBeenCalled();
+      expect(nextPage.getAccessToken()).toBeNull();
+    });
+
+    it('refuses every caller sharing the refresh', async () => {
+      const { running: first } = await startRefresh();
+      const second = refreshToken();
+      const third = refreshSessionWithRetry();
+
+      markServerSignOutOwed();
+      answer({ data: { accessToken: 'old-session' } });
+
+      await expect(Promise.all([first, second, third])).resolves.toEqual([
+        { status: 'rejected' },
+        null,
+        { status: 'rejected' },
+      ]);
+      expect(mockPost).toHaveBeenCalledTimes(1);
+      expect(isServerSignOutOwed()).toBe(true);
+    });
+
+    it('holds for a sign-out in another tab, and the socket does not reconnect with the dropped token', async () => {
+      setAccessToken('this-tab');
+      getSocketSingleton();
+      const { auth } = (mockIo.mock.calls[0] as unknown[])[1] as {
+        auth: (cb: (data: { token: string }) => void) => void;
+      };
+      const { running } = await startRefresh();
+
+      // Another tab shares only the stored flag
+      localStorage.setItem(SERVER_SIGN_OUT_OWED_KEY, '1');
+      answer({ data: { accessToken: 'old-session' } });
+
+      await expect(running).resolves.toEqual({ status: 'rejected' });
+      const sent = vi.fn();
+      auth(sent);
+      expect(sent).toHaveBeenCalledWith(expect.objectContaining({ token: 'Bearer this-tab' }));
+      expect(isServerSignOutOwed()).toBe(true);
+    });
+
+    it('keeps the token of a sign-in made right after the sign-out', async () => {
+      const { running } = await startRefresh();
+
+      markServerSignOutOwed();
+      clearTokens();
+      setAccessToken('from-login');
+      answer({ data: { accessToken: 'old-session' } });
+
+      await running;
+      expect(getAccessToken()).toBe('from-login');
+      expect(isServerSignOutOwed()).toBe(false);
+    });
   });
 
   it('returns the new token', async () => {
