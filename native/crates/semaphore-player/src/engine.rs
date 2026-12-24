@@ -25,6 +25,8 @@
 //!   and frames before it are dropped; the ring is flushed by the audio callback, which
 //!   acknowledges the generation, and nothing new is queued until it has. The first frame at the
 //!   target shows even when paused, and a [`PlayerEvent::Position`] reports where it landed.
+//!   Paused, the keyframe shows at once while the rest decodes, unless the picture already there
+//!   is nearer the target; only the target's frame counts as landing.
 //! - **Pause.** The pause is given to the output callback as a generation too, and reported only
 //!   once a callback has acknowledged it with a buffer of silence: no frame computed while
 //!   playing is written by the callback after [`PlayerEvent::State`] says Paused. A resampling
@@ -430,6 +432,8 @@ struct SeekPending {
     target: Duration,
     generation: u64,
     landed: bool,
+    /// The seek's first frame, the keyframe it decodes from, has come.
+    started: bool,
 }
 
 struct Engine {
@@ -461,6 +465,8 @@ struct Engine {
     frame_duration: Duration,
     frame_measured: bool,
     last_video_pts: Option<Duration>,
+    /// The time of the frame the surface has now.
+    shown: Option<Duration>,
     /// Where the audio queued so far ends on the media's timeline: the next audio frame is
     /// expected there (at `base` when nothing is queued since the last seek).
     audio_next: Option<Duration>,
@@ -534,6 +540,7 @@ impl Engine {
             frame_duration: DEFAULT_FRAME,
             frame_measured: false,
             last_video_pts: None,
+            shown: None,
             audio_next: None,
             base: initial,
             wall: WallClock::new(initial),
@@ -558,6 +565,7 @@ impl Engine {
                 target: initial,
                 generation: 0,
                 landed: false,
+                started: false,
             });
             (engine.context.events)(PlayerEvent::Seeking(true));
         }
@@ -793,6 +801,7 @@ impl Engine {
             target: position,
             generation,
             landed: false,
+            started: false,
         });
     }
 
@@ -980,10 +989,21 @@ impl Engine {
             }
         }
         self.last_video_pts = Some(at);
-        if let Some(seek) = &self.seek
+        if let Some(seek) = &mut self.seek
             && at + self.frame_duration / 2 < seek.target
         {
-            // Before the seek's target: decoded only to reach it.
+            // Before the seek's target: decoded only to reach it. The first of them is the
+            // keyframe, which paused stands in until the target's frame is decoded.
+            let first = !std::mem::replace(&mut seek.started, true);
+            let nearer = self
+                .shown
+                .is_some_and(|shown| shown >= at && shown <= seek.target);
+            if first && !self.playing && !nearer {
+                if let Some(sink) = &self.context.sink {
+                    sink.upload(&nv12(&image));
+                }
+                self.shown = Some(at);
+            }
             self.spare.push(image);
             return;
         }
@@ -994,6 +1014,7 @@ impl Engine {
                 if let Some(sink) = &self.context.sink {
                     sink.upload(&nv12(&image));
                 }
+                self.shown = Some(at);
                 self.spare.push(image);
             } else {
                 self.queue.push_back(image);
@@ -1189,6 +1210,7 @@ impl Engine {
                 FrameAction::Show => {
                     if let Some(sink) = &self.context.sink {
                         sink.upload(&nv12(front));
+                        self.shown = Some(at);
                     }
                     if let Some(image) = self.queue.pop_front() {
                         self.spare.push(image);

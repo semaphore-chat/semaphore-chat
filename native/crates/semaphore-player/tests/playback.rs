@@ -586,10 +586,11 @@ fn a_paused_seek_lands_within_a_frame_on_the_right_colour() {
         };
         let off = landed.as_millis().abs_diff(u128::from(target));
         assert!(off <= 100, "seek to {target} ms landed at {landed:?}");
-        assert_eq!(
-            surface.count(),
-            before + 1,
-            "one frame shown for the seek to {target}"
+        // The frame at the target, after the keyframe standing in for it at most.
+        assert!(
+            (before + 1..=before + 2).contains(&surface.count()),
+            "frames shown for the seek to {target}: {}",
+            surface.count() - before
         );
         assert_colour(&format!("seek to {target} ms"), surface.last(), colour);
     }
@@ -616,6 +617,39 @@ fn looking_for_a_picture_is_said_from_the_open_and_each_seek_until_it_is_shown()
     assert_eq!(surface.count(), 1, "out before it says so");
     player.seek(Duration::from_millis(1500));
     assert_eq!(looking(&until(&rx, "the seek", landed)), [true, false]);
+}
+
+#[test]
+fn a_paused_seek_shows_the_keyframe_first_and_lands_only_on_the_target() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    // Keyframes at 0 and 1 s; 10 frames a second.
+    let (player, rx) = rig.open("h264-aac.mp4", Some(surface.clone()));
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    until(&rx, "the first frame", landed);
+    let seek = |to: u64| {
+        let before = surface.count();
+        player.seek(Duration::from_millis(to));
+        let positions: Vec<_> = until(&rx, "the landing", landed)
+            .iter()
+            .filter_map(|e| match e {
+                PlayerEvent::Position(p) => Some(p.as_millis()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            positions,
+            [u128::from(to)],
+            "the keyframe is never a position"
+        );
+        surface.count() - before
+    };
+    assert_eq!(seek(800), 1, "the frame there was nearer than the keyframe");
+    assert_eq!(seek(1800), 2, "the next keyframe, then the target");
+    assert_colour("blue", surface.last(), BLUE);
+    assert_eq!(seek(500), 2, "backwards: the keyframe, then the target");
+    assert_colour("red", surface.last(), RED);
+    assert_eq!(seek(1000), 1, "the target is the keyframe");
 }
 
 #[test]
