@@ -102,6 +102,9 @@ interface ChatRules {
 /** How often the typing line is re-read while someone types: core expires names without an event. */
 const val TYPING_RECHECK_MS = 1_000L
 
+/** The special mentions whose chip is drawn as the reader's own. */
+private val EVERYONE = setOf("here", "channel", "everyone")
+
 /** What core's grouping reads of a row, its day counted in [zone]. */
 fun rowStamp(row: MessageRow, zone: ZoneId): RowStamp = RowStamp(
     authorId = row.author.id,
