@@ -25,7 +25,7 @@ import { matches, WIDTH } from '../../kit/layout/matchMedia';
 import { renderWithProviders } from '../../test-utils';
 
 vi.mock('../../../hooks/useAppearance', () => ({
-  useAppearance: () => ({ baseColor: '#0d9488', mode: 'light', intensity: 'vibrant', newDesign: true }),
+  useAppearance: () => ({ baseColor: '#0d9488', mode: 'light', intensity: 'vibrant' }),
 }));
 
 /** Mounts of the shell's pieces: a kind change must keep them. */

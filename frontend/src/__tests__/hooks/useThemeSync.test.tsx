@@ -50,7 +50,6 @@ function serverAppearance(overrides: Partial<AppearanceSettingsResponseDto> = {}
     intensity: 'minimal',
     baseColor: ACCENT_PRIMARY.teal,
     matchSystem: false,
-    newDesign: false,
     loadRemoteContent: true,
     createdAt: '2025-01-01T00:00:00Z',
     updatedAt: '2025-01-01T00:00:00Z',
@@ -99,7 +98,7 @@ describe('useThemeSync with the appearance fields', () => {
     vi.unstubAllGlobals();
   });
 
-  it('applies baseColor, matchSystem from the server on load, and ignores newDesign', async () => {
+  it('applies baseColor, matchSystem from the server on load', async () => {
     const matchMedia = vi.fn(() => ({
       matches: true,
       media: '(prefers-color-scheme: dark)',
@@ -114,7 +113,6 @@ describe('useThemeSync with the appearance fields', () => {
       intensity: 'balanced',
       baseColor: ACCENT_PRIMARY.purple,
       matchSystem: true,
-      newDesign: false,
     });
     renderSync();
 
@@ -122,7 +120,6 @@ describe('useThemeSync with the appearance fields', () => {
     expect(latest.baseColor).toBe(ACCENT_PRIMARY.purple);
     expect(latest.settings.accentColor).toBe('purple');
     expect(latest.settings.intensity).toBe('balanced');
-    expect(latest.settings).not.toHaveProperty('newDesign');
     // match-system is on, so the OS preference (dark) beats the server's own mode,
     // in the very render in which match-system turned on (no frame in light first).
     expect(latest.effectiveMode).toBe('dark');

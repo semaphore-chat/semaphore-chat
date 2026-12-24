@@ -346,7 +346,6 @@ function appearanceHandler(scenario: Scenario, theme: StoryTheme): HttpHandler {
       intensity: theme.intensity,
       baseColor: ACCENT_PRIMARY[theme.accentColor],
       matchSystem: false,
-      newDesign: true,
       loadRemoteContent: scenario.loadRemoteContent ?? true,
       createdAt: '2025-01-01T00:00:00Z',
       updatedAt: '2025-01-01T00:00:00Z',

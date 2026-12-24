@@ -17544,9 +17544,6 @@
           "matchSystem": {
             "type": "boolean"
           },
-          "newDesign": {
-            "type": "boolean"
-          },
           "loadRemoteContent": {
             "type": "boolean",
             "description": "Load pictures, site icons, GIFs and webhook avatars from other sites automatically."
@@ -17568,7 +17565,6 @@
           "intensity",
           "baseColor",
           "matchSystem",
-          "newDesign",
           "loadRemoteContent",
           "createdAt",
           "updatedAt"
@@ -17639,10 +17635,6 @@
           "matchSystem": {
             "type": "boolean",
             "description": "Follow the operating system light/dark setting"
-          },
-          "newDesign": {
-            "type": "boolean",
-            "description": "Use the new design"
           },
           "loadRemoteContent": {
             "type": "boolean",

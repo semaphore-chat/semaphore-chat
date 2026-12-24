@@ -23,7 +23,6 @@ export class AppearanceSettingsService {
         baseColor: DEFAULT_BASE_COLOR,
         accentColor: nearestAccent(DEFAULT_BASE_COLOR),
         matchSystem: false,
-        newDesign: true,
         loadRemoteContent: true,
       },
       update: {},

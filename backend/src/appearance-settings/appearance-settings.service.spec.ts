@@ -33,7 +33,6 @@ describe('AppearanceSettingsService', () => {
     intensity: 'minimal',
     baseColor: '#3b82f6',
     matchSystem: false,
-    newDesign: false,
     loadRemoteContent: true,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -44,7 +43,6 @@ describe('AppearanceSettingsService', () => {
     baseColor: '#8e75ff',
     accentColor: 'purple',
     matchSystem: false,
-    newDesign: true,
     loadRemoteContent: true,
   };
 
@@ -81,7 +79,7 @@ describe('AppearanceSettingsService', () => {
   });
 
   describe('getUserSettings', () => {
-    it('creates a new row with the violet base, purple accent, match system off and the new design on', async () => {
+    it('creates a new row with the violet base, purple accent, and match system off', async () => {
       upsert.mockResolvedValue(mockSettings);
 
       const result = await service.getUserSettings('user-1');
@@ -126,7 +124,7 @@ describe('AppearanceSettingsService', () => {
     it('passes the boolean flags through unchanged', async () => {
       upsert.mockResolvedValue(mockSettings);
 
-      const dto = { matchSystem: true, newDesign: true };
+      const dto = { matchSystem: true, loadRemoteContent: false };
       await service.updateUserSettings('user-1', dto);
 
       expect(upsert).toHaveBeenCalledWith({
