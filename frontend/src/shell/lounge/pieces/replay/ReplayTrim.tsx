@@ -14,13 +14,12 @@ export function ReplayTrim(props: UseReplayTrimOptions): JSX.Element {
 /** The trim drawn from its state (stories drive it with a fake). */
 export function ReplayTrimView({ trim }: { trim: ReturnType<typeof useReplayTrim> }): JSX.Element {
   const { error, maxDuration, startTime, endTime } = trim;
-  if (trim.sessionLoading) {
-    return (
-      <div role="status" aria-label="Loading replay preview">
-        <Spinner size="md" />
-      </div>
-    );
-  }
+  const spinner = (
+    <div role="status" aria-label="Loading replay preview">
+      <Spinner size="md" />
+    </div>
+  );
+  if (trim.sessionLoading) return spinner;
   if (!trim.hasActiveSession) {
     return <Alert severity="warning">No replay yet. Start screen sharing to record a replay.</Alert>;
   }
@@ -32,11 +31,12 @@ export function ReplayTrimView({ trim }: { trim: ReturnType<typeof useReplayTrim
         </Alert>
       );
     }
+    if (!trim.warmingUp) return spinner;
     return <Alert severity="info">Getting your replay ready — keep sharing your screen for a few seconds.</Alert>;
   }
   return (
     <Stack gap="sm">
-      <VideoPreview label="Replay buffer preview" videoRef={trim.videoRef} busy={trim.isLoading}>
+      <VideoPreview label="Replay buffer preview" videoRef={trim.videoRef} busy={!error && (trim.isLoading || trim.isBuffering)}>
         {error ? (
           <Alert severity="danger" action={{ label: 'Retry', onClick: trim.retry }}>
             {error}

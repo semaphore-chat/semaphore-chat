@@ -12,12 +12,85 @@ import { livekitControllerCreatePreviewSnapshot } from '../api-client/sdk.gen';
 import type { ReplaySnapshotResponseDto } from '../api-client/types.gen';
 import { useServerEvent } from '../socket-hub/useServerEvent';
 import { logger } from '../utils/logger';
-import { replayErrorMessage } from '../utils/replayRequest';
+import { abortableDelay, replayErrorMessage } from '../utils/replayRequest';
 
 /** The backend's 400 while the buffer has no footage yet (replay-passthrough.service warmingUp) */
 const WARMING_UP_MESSAGE = 'still warming up';
 /** Automatic warm-up re-snapshots, one per 5 s poll: 2 minutes */
 const MAX_WARMUP_SNAPSHOTS = 24;
+/** How long one snapshot request may take */
+const SNAPSHOT_TIMEOUT_MS = 60_000;
+/** The backend's 429 while it is still building this user's last one (replay-passthrough.service withSnapshotLock) */
+const BEING_MADE_MESSAGE = 'already being made';
+/** Quiet tries after that 429: 1 minute. The route allows 10 snapshots a minute. */
+const BEING_MADE_WAIT_MS = 10_000;
+const MAX_BEING_MADE_RETRIES = 6;
+/** How long to wait for the answer to why the video failed */
+const PROBE_TIMEOUT_MS = 10_000;
+/** A seek or a stall shorter than this shows no spinner */
+const BUFFERING_SPINNER_DELAY_MS = 300;
+
+export const PREVIEW_FAILED_MESSAGE = 'Could not load the video preview. Please try again.';
+export const PREVIEW_TOOK_TOO_LONG_MESSAGE = 'The preview took too long. Try again.';
+export const PREVIEW_EXPIRED_MESSAGE = 'This replay preview has expired.';
+export const PREVIEW_TOO_MANY_MESSAGE = 'Too many preview requests. Wait a minute, then try again.';
+
+class SnapshotTimeoutError extends Error {}
+
+const statusOf = (err: unknown) => (err as { statusCode?: unknown } | null)?.statusCode;
+
+function snapshotErrorMessage(err: unknown): string {
+  if (err instanceof SnapshotTimeoutError) return PREVIEW_TOOK_TOO_LONG_MESSAGE;
+  const message = replayErrorMessage(err, PREVIEW_FAILED_MESSAGE);
+  if (statusOf(err) === 429 && !message.includes(BEING_MADE_MESSAGE)) return PREVIEW_TOO_MANY_MESSAGE;
+  return message;
+}
+
+/** Takes a snapshot, giving each request a time limit and waiting out one the server is still building. */
+async function takeSnapshot(signal: AbortSignal): Promise<ReplaySnapshotResponseDto> {
+  for (let retries = 0; ; retries += 1) {
+    const request = new AbortController();
+    let timedOut = false;
+    const cancel = () => request.abort();
+    signal.addEventListener('abort', cancel, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      request.abort();
+    }, SNAPSHOT_TIMEOUT_MS);
+    try {
+      const { data } = await livekitControllerCreatePreviewSnapshot({ throwOnError: true, signal: request.signal });
+      return data;
+    } catch (err) {
+      if (timedOut) throw new SnapshotTimeoutError();
+      const beingMade = statusOf(err) === 429 && replayErrorMessage(err, '').includes(BEING_MADE_MESSAGE);
+      if (!beingMade || retries >= MAX_BEING_MADE_RETRIES) throw err;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+    }
+    await abortableDelay(BEING_MADE_WAIT_MS, signal);
+  }
+}
+
+/** A `<video>` error says nothing about why: ask for one byte of the snapshot. */
+async function videoErrorMessage(url: string, request: AbortController): Promise<string> {
+  const timer = setTimeout(() => request.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      headers: { Range: 'bytes=0-0' },
+      credentials: 'include',
+      signal: request.signal,
+    });
+    void response.body?.cancel();
+    if (response.status === 404) return PREVIEW_EXPIRED_MESSAGE;
+    if (response.status === 429) return PREVIEW_TOO_MANY_MESSAGE;
+  } catch (err) {
+    logger.dev('Replay preview probe failed:', err);
+  } finally {
+    clearTimeout(timer);
+  }
+  return PREVIEW_FAILED_MESSAGE;
+}
 
 export interface UseReplayTrimOptions {
   onRangeChange: (startSeconds: number, endSeconds: number) => void;
@@ -28,7 +101,12 @@ export interface UseReplayTrimOptions {
 
 export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrimOptions) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  // Until the first frame of a snapshot is there
   const [isLoading, setIsLoading] = useState(true);
+  // A seek or a stall that has lasted long enough to show
+  const [isBuffering, setIsBuffering] = useState(false);
+  // The server's last snapshot had nothing in it yet
+  const [warmingUp, setWarmingUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -39,6 +117,9 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
   const [endTime, setEndTime] = useState(60);
 
   const isInitializedRef = useRef(false);
+  // Wall time of the current snapshot's 0, and whether the next one keeps the same footage selected (Retry)
+  const bufferStartRef = useRef(0);
+  const keepRangeRef = useRef(false);
 
   // Refs to avoid stale closures in event handlers
   const startTimeRef = useRef(startTime);
@@ -123,7 +204,7 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
 
   // Take a snapshot on open and on "Refresh segments"
   useEffect(() => {
-    let cancelled = false;
+    const request = new AbortController();
     snapshotSettledRef.current = false;
     const isAuto = autoRequestRef.current;
     autoRequestRef.current = false;
@@ -135,16 +216,18 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
       if (wasStopped && snapshotRequest > 0) refetchSessionInfo();
       setIsLoading(true);
       setError(null);
+      setWarmingUp(false);
     }
-    livekitControllerCreatePreviewSnapshot({ throwOnError: true })
-      .then(({ data }) => {
-        if (cancelled) return;
+    takeSnapshot(request.signal)
+      .then((data) => {
+        if (request.signal.aborted) return;
         snapshotSettledRef.current = true;
         // The buffer's length is a sum of chunk lengths, with a fraction. A capture takes whole seconds and none
         // past the end, and the range and its sliders start from this.
         const newMax = Math.floor(data.durationSeconds);
         // A new snapshot replaces whatever the old one's player reported
         setError(null);
+        setWarmingUp(newMax === 0);
         if (newMax === 0) {
           // Under a second: still warming up, nothing to trim; the next snapshot initializes
           onSnapshotChange?.(null);
@@ -156,6 +239,12 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
         setSnapshot(data);
         onSnapshotChange?.(data.snapshotId);
         setMaxDuration(newMax);
+        // How far the buffer's start has moved since the last snapshot
+        const bufferStart = new Date(data.bufferStartTime).getTime();
+        const moved = (bufferStart - bufferStartRef.current) / 1000;
+        bufferStartRef.current = bufferStart;
+        const keepRange = keepRangeRef.current;
+        keepRangeRef.current = false;
         if (!isInitializedRef.current) {
           // Default to last 60 seconds or full buffer if less
           const defaultStart = Math.max(0, newMax - 60);
@@ -163,6 +252,13 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
           setEndTime(newMax);
           onRangeChange(defaultStart, newMax);
           isInitializedRef.current = true;
+        } else if (keepRange) {
+          // Retry: the same footage, as far as the buffer still has it
+          const length = Math.min(endTimeRef.current - startTimeRef.current, newMax);
+          const newStart = Math.max(0, Math.min(Math.round(startTimeRef.current - moved), newMax - length));
+          setStartTime(newStart);
+          setEndTime(newStart + length);
+          onRangeChange(newStart, newStart + length);
         } else {
           // A new snapshot covers a later stretch: keep the selection's length,
           // ending at the new end
@@ -174,18 +270,16 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
         }
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
+        if (request.signal.aborted) return;
         snapshotSettledRef.current = true;
         logger.error('Replay snapshot failed:', err);
-        const message = replayErrorMessage(err, 'Could not load the video preview. Please try again.');
+        const message = snapshotErrorMessage(err);
         // Only the backend's "still warming up" 400 is worth retrying by itself
         if (!message.includes(WARMING_UP_MESSAGE)) autoStoppedRef.current = true;
         setError(message);
         setIsLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => request.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshotRequest]);
 
@@ -193,21 +287,54 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !snapshot) return;
+    const url = getApiUrl(`/livekit/replay/preview/snapshot/${snapshot.snapshotId}`);
+    const probe = new AbortController();
+    let gone = false;
+    let spinnerTimer: ReturnType<typeof setTimeout> | undefined;
+    const startWaiting = () => {
+      spinnerTimer ??= setTimeout(() => setIsBuffering(true), BUFFERING_SPINNER_DELAY_MS);
+    };
+    const stopWaiting = () => {
+      clearTimeout(spinnerTimer);
+      spinnerTimer = undefined;
+      setIsBuffering(false);
+    };
     const handleLoadedMetadata = () => {
-      setIsLoading(false);
       video.currentTime = startTimeRef.current;
       setCurrentTime(startTimeRef.current);
     };
-    const handleError = () => {
-      setError('Could not load the video preview. Please try again.');
+    // The first one is the seek above landing: there is a frame to show
+    const handleSeeked = () => {
+      stopWaiting();
       setIsLoading(false);
     };
-    video.addEventListener('loadedmetadata', handleLoadedMetadata);
-    video.addEventListener('error', handleError);
-    video.src = getApiUrl(`/livekit/replay/preview/snapshot/${snapshot.snapshotId}`);
+    const handleError = () => {
+      stopWaiting();
+      setIsPlaying(false);
+      setIsLoading(true);
+      void videoErrorMessage(url, probe).then((message) => {
+        if (gone) return;
+        setError(message);
+        setIsLoading(false);
+      });
+    };
+    const listeners: [string, () => void][] = [
+      ['loadedmetadata', handleLoadedMetadata],
+      ['seeking', startWaiting],
+      ['waiting', startWaiting],
+      ['seeked', handleSeeked],
+      ['playing', stopWaiting],
+      // A stall that ends while paused fires no `playing`
+      ['canplay', stopWaiting],
+      ['error', handleError],
+    ];
+    listeners.forEach(([type, listener]) => video.addEventListener(type, listener));
+    video.src = url;
     return () => {
-      video.removeEventListener('loadedmetadata', handleLoadedMetadata);
-      video.removeEventListener('error', handleError);
+      gone = true;
+      probe.abort();
+      stopWaiting();
+      listeners.forEach(([type, listener]) => video.removeEventListener(type, listener));
       video.removeAttribute('src');
       video.load();
     };
@@ -320,6 +447,7 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
   // Retry loading the preview after an error: a fresh snapshot (the old one
   // may have expired or been tidied away on the server).
   const handleRetry = useCallback(() => {
+    keepRangeRef.current = true;
     setError(null);
     setIsLoading(true);
     setSnapshotRequest((n) => n + 1);
@@ -329,6 +457,7 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
   // maxDuration after initialization, so the timeline stays stable while the
   // user is actively trimming.
   const handleRefreshSegments = useCallback(() => {
+    keepRangeRef.current = false;
     setSnapshotRequest((n) => n + 1);
   }, []);
 
@@ -337,6 +466,8 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
     sessionLoading,
     hasActiveSession: !!sessionInfo?.hasActiveSession,
     isLoading,
+    isBuffering,
+    warmingUp,
     error,
     isPlaying,
     currentTime,

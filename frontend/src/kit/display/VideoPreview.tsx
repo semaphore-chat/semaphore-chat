@@ -56,7 +56,7 @@ export function VideoPreview({ label, videoRef, busy = false, children }: VideoP
       <Video ref={videoRef} playsInline crossOrigin="use-credentials" aria-label={label} />
       {busy && (
         <Centre>
-          <Spinner size="md" />
+          <Spinner size="md" label="Loading video" />
         </Centre>
       )}
       {children !== undefined && <Over>{children}</Over>}
