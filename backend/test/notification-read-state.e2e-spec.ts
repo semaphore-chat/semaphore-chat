@@ -234,4 +234,38 @@ describe('Notification read state (e2e)', () => {
       );
     });
   });
+
+  describe('unread counts', () => {
+    it("leaves out removed messages and the reader's own, but not webhooks'", async () => {
+      const read = await message();
+      await markRead(read.id);
+      await message({ deletedAt: new Date() });
+      await message({ author: 'reader' });
+      expect(await counts()).toEqual({ unread: 0, mentions: 0 });
+
+      await message({ author: null });
+      await message();
+      expect(await counts()).toEqual({ unread: 2, mentions: 0 });
+    });
+
+    it('does so without a read position too', async () => {
+      await message({ deletedAt: new Date() });
+      await message({ author: 'reader' });
+      expect(await counts()).toEqual({ unread: 0, mentions: 0 });
+
+      await message({ author: null });
+      expect(await counts()).toEqual({ unread: 1, mentions: 0 });
+    });
+
+    it('still lists the mentions of a channel with nothing else unread', async () => {
+      const parent = await message({ author: 'reader' });
+      const reply = await message({
+        mention: true,
+        parentMessageId: parent.id,
+      });
+      await fanOut(reply);
+
+      expect(await counts()).toEqual({ unread: 0, mentions: 1 });
+    });
+  });
 });

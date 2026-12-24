@@ -46,8 +46,15 @@ function isRawForeignKeyViolation(error: unknown): boolean {
   return meta?.driverAdapterError?.cause?.originalCode === '23503';
 }
 
-/** Filter to exclude thread replies from message counts. */
-const EXCLUDE_THREAD_REPLIES = { parentMessageId: null };
+/**
+ * What can be unread for `userId`: top-level messages that are still there and
+ * aren't their own. Webhook messages have no author.
+ */
+const countsAsUnread = (userId: string) => ({
+  parentMessageId: null,
+  deletedAt: null,
+  OR: [{ authorId: null }, { authorId: { not: userId } }],
+});
 
 @Injectable()
 export class ReadReceiptsService {
@@ -417,7 +424,7 @@ export class ReadReceiptsService {
         this.databaseService.message.count({
           where: {
             ...(channelId ? { channelId } : { directMessageGroupId }),
-            ...EXCLUDE_THREAD_REPLIES,
+            ...countsAsUnread(userId),
           },
         }),
         this.databaseService.notification.count({ where: notificationWhere }),
@@ -443,7 +450,7 @@ export class ReadReceiptsService {
         this.databaseService.message.count({
           where: {
             ...(channelId ? { channelId } : { directMessageGroupId }),
-            ...EXCLUDE_THREAD_REPLIES,
+            ...countsAsUnread(userId),
           },
         }),
         this.databaseService.notification.count({ where: notificationWhere }),
@@ -463,7 +470,7 @@ export class ReadReceiptsService {
         where: {
           ...(channelId ? { channelId } : { directMessageGroupId }),
           sentAt: { gt: lastReadMessage.sentAt },
-          ...EXCLUDE_THREAD_REPLIES,
+          ...countsAsUnread(userId),
         },
       }),
       this.databaseService.notification.count({ where: notificationWhere }),
@@ -600,7 +607,7 @@ export class ReadReceiptsService {
             by: ['channelId'],
             where: {
               channelId: { in: channelsWithoutReceipt },
-              ...EXCLUDE_THREAD_REPLIES,
+              ...countsAsUnread(userId),
             },
             _count: { channelId: true },
           })
@@ -610,29 +617,44 @@ export class ReadReceiptsService {
             by: ['directMessageGroupId'],
             where: {
               directMessageGroupId: { in: dmGroupsWithoutReceipt },
-              ...EXCLUDE_THREAD_REPLIES,
+              ...countsAsUnread(userId),
             },
             _count: { directMessageGroupId: true },
           })
         : Promise.resolve([]),
     ]);
 
-    // Add counts for channels/DMs without read receipts
-    for (const count of channelCounts) {
+    // Add entries for channels/DMs without read receipts that have something:
+    // messages, or a mention (in a thread, say) with nothing else unread
+    const channelCountMap = new Map<string, number>();
+    for (const c of channelCounts) {
+      channelCountMap.set(c.channelId!, c._count.channelId);
+    }
+    for (const channelId of channelsWithoutReceipt) {
+      const unreadCount = channelCountMap.get(channelId) ?? 0;
+      const mentionCount = channelMentionMap.get(channelId) ?? 0;
+      if (unreadCount === 0 && mentionCount === 0) continue;
       unreadCounts.push({
-        channelId: count.channelId!,
-        communityId: channelCommunities.get(count.channelId!) ?? null,
-        channelType: channelTypes.get(count.channelId!),
-        unreadCount: count._count.channelId,
-        mentionCount: channelMentionMap.get(count.channelId!) ?? 0,
+        channelId,
+        communityId: channelCommunities.get(channelId) ?? null,
+        channelType: channelTypes.get(channelId),
+        unreadCount,
+        mentionCount,
       });
     }
-    for (const count of dmGroupCounts) {
+    const dmCountMap = new Map<string, number>();
+    for (const c of dmGroupCounts) {
+      dmCountMap.set(c.directMessageGroupId!, c._count.directMessageGroupId);
+    }
+    for (const directMessageGroupId of dmGroupsWithoutReceipt) {
+      const unreadCount = dmCountMap.get(directMessageGroupId) ?? 0;
+      const mentionCount = dmMentionMap.get(directMessageGroupId) ?? 0;
+      if (unreadCount === 0 && mentionCount === 0) continue;
       unreadCounts.push({
-        directMessageGroupId: count.directMessageGroupId!,
+        directMessageGroupId,
         communityId: null,
-        unreadCount: count._count.directMessageGroupId,
-        mentionCount: dmMentionMap.get(count.directMessageGroupId!) ?? 0,
+        unreadCount,
+        mentionCount,
       });
     }
 
@@ -670,7 +692,7 @@ export class ReadReceiptsService {
         by: ['channelId'],
         where: {
           channelId: { in: channelReceiptsWithoutTimestamp },
-          ...EXCLUDE_THREAD_REPLIES,
+          ...countsAsUnread(userId),
         },
         _count: { channelId: true },
       });
@@ -696,7 +718,7 @@ export class ReadReceiptsService {
             where: {
               channelId: receipt.channelId,
               sentAt: { gt: receipt.lastReadAtDate },
-              ...EXCLUDE_THREAD_REPLIES,
+              ...countsAsUnread(userId),
             },
           });
           return {
@@ -748,7 +770,7 @@ export class ReadReceiptsService {
         by: ['directMessageGroupId'],
         where: {
           directMessageGroupId: { in: dmReceiptsWithoutTimestamp },
-          ...EXCLUDE_THREAD_REPLIES,
+          ...countsAsUnread(userId),
         },
         _count: { directMessageGroupId: true },
       });
@@ -776,7 +798,7 @@ export class ReadReceiptsService {
             where: {
               directMessageGroupId: receipt.directMessageGroupId,
               sentAt: { gt: receipt.lastReadAtDate },
-              ...EXCLUDE_THREAD_REPLIES,
+              ...countsAsUnread(userId),
             },
           });
           return {

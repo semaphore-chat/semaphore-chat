@@ -22,7 +22,11 @@ import {
 import { MarkAsReadDto } from './dto/mark-as-read.dto';
 import { Prisma } from '@prisma/client';
 
-const EXCLUDE_THREAD_REPLIES = { parentMessageId: null };
+const countsAsUnread = (userId: string) => ({
+  parentMessageId: null,
+  deletedAt: null,
+  OR: [{ authorId: null }, { authorId: { not: userId } }],
+});
 
 describe('ReadReceiptsService', () => {
   let service: ReadReceiptsService;
@@ -840,7 +844,7 @@ describe('ReadReceiptsService', () => {
         where: {
           channelId,
           sentAt: { gt: lastReadMessage.sentAt },
-          ...EXCLUDE_THREAD_REPLIES,
+          ...countsAsUnread('user-123'),
         },
       });
       expect(mockDatabase.notification.count).toHaveBeenCalledWith({
@@ -907,7 +911,7 @@ describe('ReadReceiptsService', () => {
         mentionCount: 0,
       });
       expect(mockDatabase.message.count).toHaveBeenCalledWith({
-        where: { channelId, ...EXCLUDE_THREAD_REPLIES },
+        where: { channelId, ...countsAsUnread('user-123') },
       });
     });
 
@@ -1275,7 +1279,7 @@ describe('ReadReceiptsService', () => {
       // Should use groupBy for batch counting instead of individual counts
       expect(mockDatabase.message.groupBy).toHaveBeenCalledWith({
         by: ['channelId'],
-        where: { channelId: { in: channelIds }, ...EXCLUDE_THREAD_REPLIES },
+        where: { channelId: { in: channelIds }, ...countsAsUnread('user-123') },
         _count: { channelId: true },
       });
       // Should NOT call count for each channel individually
