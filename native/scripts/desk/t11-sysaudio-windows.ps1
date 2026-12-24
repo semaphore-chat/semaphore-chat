@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File t11-sysaudio-windows.ps1 -Rejudge results\t11-windows-<time>
 #
 # Get rig-sysaudio.exe (and this script) from the "rig-sysaudio-windows" artifact of the
-# native-spike workflow's windows-link job. Needs Windows 10 2004 (build 19041) or later, and an
+# Native workflow's windows-link job (main and dispatched runs). Needs Windows 10 2004 (build 19041) or later, and an
 # output device. You will hear two quiet tones. Three runs, about 2 minutes in all:
 #   1. exclusion: a "game" (523 Hz, a second rig process) and our "call" (743 Hz, played by the
 #      capturing process itself). Pass: game in >= 95% of 1 s windows within 6 dB, and the call

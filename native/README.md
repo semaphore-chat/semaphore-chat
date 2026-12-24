@@ -103,6 +103,8 @@ Other directories: `contract/` (the pinned API contract; `PIN` says where it cam
 `scripts/verify.sh` runs the build, tests, formatting, lints, licence policy, the core boundary
 check and the Windows checks. CI runs it on Linux, links the app on Windows, and checks core
 for Android and iOS.
+`--part build|lint|main-only` runs one part, as CI's jobs do; pull requests skip `main-only`
+(the player without AAC and the release build with its checks), which runs on main.
 
 ## Rules
 

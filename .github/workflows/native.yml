@@ -1,8 +1,8 @@
-name: Native Spike
+name: Native
 
-# Checks for the native client spike on its long-lived branch. Not a required check, and
-# nothing here runs on main or on PRs. The workflow file only takes effect once the branch
-# is pushed, so as of Phase 0 NO JOB HERE HAS RUN, the Windows one included.
+# Checks for the native desktop client. None is a required check. Pull requests leave some slow
+# steps to main (verify.sh's main-only part, the player without AAC on Windows, the system audio
+# rig), so a failed run on main opens or updates an issue.
 on:
   push:
     branches: [main, spike/native-gpui]
@@ -15,7 +15,10 @@ on:
       - '!native/android/**'
       - 'native/android/screens/src/main/java/app/semaphorechat/android/screens/PermissionText.kt'
       - 'scripts/native-baseline/**'
-      - '.github/workflows/native-spike.yml'
+      - '.github/workflows/native.yml'
+      # Documents alone start nothing: nothing here reads them.
+      - '!native/docs/**'
+      - '!**/README.md'
   pull_request:
     paths:
       - 'native/**'
@@ -26,11 +29,14 @@ on:
       - '!native/android/**'
       - 'native/android/screens/src/main/java/app/semaphorechat/android/screens/PermissionText.kt'
       - 'scripts/native-baseline/**'
-      - '.github/workflows/native-spike.yml'
+      - '.github/workflows/native.yml'
+      # Documents alone start nothing: nothing here reads them.
+      - '!native/docs/**'
+      - '!**/README.md'
   workflow_dispatch:
 
 concurrency:
-  group: native-spike-${{ github.ref }}
+  group: native-${{ github.ref }}
   # Not on main: a cancelled run there saves no cargo cache.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -52,11 +58,9 @@ jobs:
   checks:
     name: Build, policy and headless render (Linux)
     runs-on: ubuntu-latest
-    # 60 minutes was enough for verify.sh; the native UI review below renders every story three
-    # times (about 80 CPU-minutes, so roughly 20 on the runner's 4 cores) on pull requests. A change
-    # that touches every story (a theme change, as in #863) also writes a composite for every shot:
-    # that compare alone ran past 35 minutes, so 180 leaves room for it.
-    timeout-minutes: 180
+    # Cold build, tests and probes, plus the release build on main: about 50 minutes, and slow
+    # runners take half as long again.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
         with:
@@ -90,11 +94,16 @@ jobs:
         run: native/scripts/in-image.sh scripts/test-release-assembly.sh
       - name: Windows installer compiles and unpacks
         run: native/scripts/test-package-windows.sh
-      # Same pinned image and the same script as local runs.
+      # Same pinned image and the same script as local runs. The lint part has its own job;
+      # main-only (the release build and its checks) is skipped on pull requests.
       - name: Verify
-        run: native/scripts/verify.sh
         env:
+          EVENT: ${{ github.event_name }}
           RESULT_SCHEMA_HOST: ${{ github.workspace }}/scripts/native-baseline/result.schema.json
+        run: |
+          parts=(--part build)
+          if [ "$EVENT" != "pull_request" ]; then parts+=(--part main-only); fi
+          native/scripts/verify.sh "${parts[@]}"
       # The backup-codec tests need a LiveKit server, so Verify's workspace run skips them. This
       # starts one (lk-stack.sh) and runs them with the pinned OpenH264; the test binary is the one
       # Verify just built, so it costs about the server's start and the tests' ~30 s.
@@ -125,7 +134,11 @@ jobs:
       # even if a webrtc-sys rebase drops that line. Needs no LiveKit and no network.
       - name: ICE interfaces
         run: native/crates/semaphore-media-livekit/proof/test-ice-interfaces.sh
-      # Right after Verify, which has fetched every crate the workspace builds.
+      # The lint job and the other targets' checks read this cache too, so fetch every platform's
+      # crates before it is saved, not only what this job built.
+      - name: Fetch every platform's crates
+        if: ${{ !cancelled() && env.NATIVE_CACHE_SAVE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        run: native/scripts/in-image.sh cargo fetch --locked
       - name: Save the cargo registry
         if: ${{ !cancelled() && env.NATIVE_CACHE_SAVE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
@@ -135,22 +148,65 @@ jobs:
             ${{ env.NATIVE_CARGO_CACHE }}/registry/cache
             ${{ env.NATIVE_CARGO_CACHE }}/git/db
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-      # Before/after renders of every story against the pull request's base, the same script and
-      # image as a local run (which the Verify step above has already built rig-shot for). Visual
-      # changes do not fail this: the report is the review. A story that won't render does.
-      # Docs: docs-site/docs/contributing/native-ui-review.md
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-results
+          path: native/results/
+
+  lint:
+    name: Format, lints, policy and cross-target checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # actions/cache refuses paths with `..`, and a job's env can't read the runner context, so
+      # the cache directory under the runner's temp directory is set here.
+      - name: Point the caches at the runner's temp directory
+        run: |
+          echo "NATIVE_CARGO_CACHE=$RUNNER_TEMP/native-cache/cargo" >> "$GITHUB_ENV"
+      - name: Restore the cargo registry
+        id: cargo-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.NATIVE_CARGO_CACHE }}/registry/index
+            ${{ env.NATIVE_CARGO_CACHE }}/registry/cache
+            ${{ env.NATIVE_CARGO_CACHE }}/git/db
+          key: native-cargo-desktop-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-cargo-desktop-
+      - name: Verify (lint part)
+        run: native/scripts/verify.sh --part lint
+        env:
+          RESULT_SCHEMA_HOST: ${{ github.workspace }}/scripts/native-baseline/result.schema.json
+
+  # Before/after renders of every story against the pull request's base, the same script and image
+  # as a local run. Visual changes do not fail this: the report is the review. A story that won't
+  # render does. Its own job beside the checks, so it builds rig-shot itself (both sides).
+  # Docs: docs-site/docs/contributing/native-ui-review.md
+  ui-review:
+    name: Native UI review (before/after story renders)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    # Every story renders three times (about 80 CPU-minutes, so roughly 35 on the runner's 4 cores).
+    # A change that touches every story (a theme change, as in #863) also writes a composite for
+    # every shot: that compare alone ran past 35 minutes, so 150 leaves room for it.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The base commit is checked out into a worktree.
+          fetch-depth: 0
+          persist-credentials: false
       # Only when the pull request touches something that can change what the desktop app draws
-      # (native/scripts/ui-review-needed.sh holds the list); pushes and manual runs always render.
+      # (native/scripts/ui-review-needed.sh holds the list).
       - name: Does the native UI review need to run?
         id: ui-review-needed
         env:
           BASE_REF: ${{ github.base_ref }}
-          EVENT: ${{ github.event_name }}
         run: |
-          if [ "$EVENT" != "pull_request" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           # fetch-depth: 0 above, so origin/$BASE_REF is already here.
           decision="$(git diff --name-only "origin/$BASE_REF"...HEAD | native/scripts/ui-review-needed.sh)"
           if [ "$decision" = "run" ]; then
@@ -159,29 +215,40 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "Native UI review skipped: no rendering paths changed (see native/scripts/ui-review-needed.sh for the list)." >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Point the caches at the runner's temp directory
+        if: steps.ui-review-needed.outputs.run == 'true'
+        run: |
+          echo "NATIVE_CARGO_CACHE=$RUNNER_TEMP/native-cache/cargo" >> "$GITHUB_ENV"
+      # Restored only: the checks job saves it.
+      - name: Restore the cargo registry
+        if: steps.ui-review-needed.outputs.run == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.NATIVE_CARGO_CACHE }}/registry/index
+            ${{ env.NATIVE_CARGO_CACHE }}/registry/cache
+            ${{ env.NATIVE_CARGO_CACHE }}/git/db
+          key: native-cargo-desktop-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-cargo-desktop-
       - name: Native UI review (before/after story renders)
-        if: github.event_name == 'pull_request' && steps.ui-review-needed.outputs.run == 'true'
+        if: steps.ui-review-needed.outputs.run == 'true'
         env:
           UI_REVIEW_SHARDS: 4
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set +e
-          native/scripts/ui-review.sh --base "${{ github.event.pull_request.base.sha }}"
+          native/scripts/ui-review.sh --base "$BASE_SHA"
           status=$?
           if [ -f native/.ui-review/out/pr-block.md ]; then
             cat native/.ui-review/out/pr-block.md >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
       - uses: actions/upload-artifact@v7
-        if: always() && github.event_name == 'pull_request' && steps.ui-review-needed.outputs.run == 'true'
+        if: always() && steps.ui-review-needed.outputs.run == 'true'
         with:
           name: native-ui-review
           path: native/.ui-review/out/
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: native-results
-          path: native/results/
 
   # native/fixtures/cache against a fresh export of the web client at contract/PIN: a fixture
   # edited by hand, or a pin moved without a re-export, fails here. Its own job: it needs only the
@@ -207,7 +274,7 @@ jobs:
           if [ "$EVENT" = "pull_request" ] && git diff --quiet "origin/$BASE_REF"...HEAD -- \
             native/fixtures/cache native/contract native/tools/web-export \
             native/scripts/gen-cache-vectors.sh native/scripts/export-web.sh \
-            .github/workflows/native-spike.yml; then
+            .github/workflows/native.yml; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "Cache vector check skipped: nothing it reads changed." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -410,11 +477,14 @@ jobs:
           path: native/target/release/semaphore-app.exe
           if-no-files-found: error
       # T11: system audio by WASAPI process loopback. Built here, run by hand on a real machine
-      # (scripts/desk/t11-sysaudio-windows.ps1); a hosted runner has no audio device.
+      # (scripts/desk/t11-sysaudio-windows.ps1); a hosted runner has no audio device. Not on pull
+      # requests: it is run by hand, from a main or dispatched run.
       - name: Build the T11 system audio rig
+        if: github.event_name != 'pull_request'
         shell: bash
         run: cargo build --locked --release -p rig-sysaudio
       - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
         with:
           name: rig-sysaudio-windows
           path: |
@@ -444,13 +514,48 @@ jobs:
       # The Linux image can't build this C for MSVC, so this is its only Windows proof.
       - name: Player fixtures decode (FFmpeg, libvpx, dav1d in libwebrtc)
         shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
-          # AAC is on by default now; the second run is the same tests without it (refusals).
           cargo test --locked --release -p semaphore-player
-          cargo test --locked --release -p semaphore-player --no-default-features
+          # AAC is on by default now; the second run is the same tests without it (refusals).
+          # Left to main, as on Linux (verify.sh's main-only part).
+          if [ "$EVENT" != "pull_request" ]; then
+            cargo test --locked --release -p semaphore-player --no-default-features
+          fi
       # For a real Windows GPU: the hosted runner only has the software adapter.
       - uses: actions/upload-artifact@v7
         with:
           name: rig-surface-smoke-windows
           path: native/target/release/rig-surface-smoke.exe
           if-no-files-found: error
+
+  # Pull requests skip some steps, so a break in one shows only here. One issue, found by its
+  # title, gets a comment for each further failed run.
+  report-main-failure:
+    name: Report a failed run on main
+    needs: [checks, lint, cache-vectors, core-mobile, windows-link]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          title="Native checks fail on main"
+          body="The Native workflow failed on main at $COMMIT: $RUN_URL"
+          number="$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
