@@ -77,7 +77,8 @@ const snapshot = (n = 1, movedSeconds = 0) =>
 const busyAnswer = (message: string) => HttpResponse.json({ statusCode: 429, message }, { status: 429 });
 const BEING_MADE = 'A replay preview is already being made. Wait for it to finish.';
 
-const spinner = () => screen.queryByRole('status', { name: 'Loading video' });
+const spinner = () => screen.queryByRole('status', { name: 'Loading preview' });
+const SLOW = 'Still loading, this is taking longer than usual';
 const video = () => screen.getByLabelText('Replay buffer preview') as HTMLVideoElement;
 const fire = (type: string) => act(() => void video().dispatchEvent(new Event(type)));
 /** Lets the faked clock and the requests move on. */
@@ -100,10 +101,70 @@ describe('ReplayTrim loading and errors', () => {
     renderInKit(<ReplayTrim onRangeChange={vi.fn()} />);
     await waitFor(() => expect(asked.count).toBe(1));
     await delay(50);
-    expect(screen.getByRole('status', { name: 'Loading replay preview' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading preview' })).toBeInTheDocument();
     // In the box the video will take
     expect(video()).toBeInTheDocument();
     expect(screen.queryByText(/Getting your replay ready/)).not.toBeInTheDocument();
+  });
+
+  it('shows one box from the moment it opens until the first frame: the same status and video throughout', async () => {
+    serveSnapshots(() => snapshot());
+    renderInKit(<ReplayTrim onRangeChange={vi.fn()} />);
+    // Before the session has answered
+    const status = screen.getByRole('status', { name: 'Loading preview' });
+    const element = video();
+    await screen.findByRole('slider', { name: 'Start' });
+    expect(spinner()).toBe(status);
+    expect(video()).toBe(element);
+    fire('loadedmetadata');
+    expect(spinner()).toBe(status);
+    fire('seeked');
+    expect(spinner()).not.toBeInTheDocument();
+    expect(video()).toBe(element);
+  });
+
+  it('says after ten seconds that the wait is long, and starts again for the next wait', async () => {
+    serveSnapshots(() => snapshot());
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openWithPreview();
+    const slow = () => screen.queryByRole('status', { name: SLOW });
+    await pass(9_000);
+    expect(slow()).not.toBeInTheDocument();
+    await pass(1_500);
+    expect(slow()).toBeInTheDocument();
+    fire('seeked');
+    expect(slow()).not.toBeInTheDocument();
+    fire('seeking');
+    await pass(200);
+    expect(spinner()).toBeInTheDocument();
+    expect(slow()).not.toBeInTheDocument();
+    fire('seeked');
+  });
+
+  it('keeps the box, not the keep-sharing line, once the buffer has time in it', async () => {
+    let answer = () => {};
+    const released = new Promise<void>((resolve) => (answer = resolve));
+    let recorded = 0;
+    server.use(
+      http.get(`${API}/livekit/replay/session-info`, () =>
+        HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: recorded }),
+      ),
+      http.post(`${API}/livekit/replay/preview/snapshot`, async () => {
+        if (recorded === 0) return HttpResponse.json({ snapshotId: 's', durationSeconds: 0, bufferStartTime: new Date(0).toISOString() });
+        await released;
+        return snapshot();
+      }),
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderInKit(<ReplayTrim onRangeChange={vi.fn()} />);
+    expect(await screen.findByText(/Getting your replay ready/)).toBeInTheDocument();
+    expect(spinner()).not.toBeInTheDocument();
+    recorded = 30;
+    await pass(5_000);
+    await waitFor(() => expect(spinner()).toBeInTheDocument());
+    expect(screen.queryByText(/Getting your replay ready/)).not.toBeInTheDocument();
+    answer();
+    await screen.findByRole('slider', { name: 'Start' });
   });
 
   it('spins until the first seek lands', async () => {
