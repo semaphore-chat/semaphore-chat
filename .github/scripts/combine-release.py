@@ -2,7 +2,7 @@
 """Turn the native build into the asset set of one vX.Y.Z GitHub release.
 
     .github/scripts/combine-release.py --version 0.17.0 --native <dir> [--require-signature] \\
-        --out <dir>
+        --out <dir> [--parts desktop|android --carried <dir>]
 
 <dir> for --native holds the native release folder native-build-release.yml assembled (its six
 packages, latest.json, SHA256SUMS and, from a signing run, latest.json.sig).
@@ -17,6 +17,11 @@ packages, latest.json, SHA256SUMS and, from a signing run, latest.json.sig).
     offers and the docs link these; no updater reads them;
   - one SHA256SUMS over every other asset (native's own is checked, then dropped).
 
+A release of one app (--parts) has only that app's packages in --native. --carried holds the other
+app's packages that have a fixed name, downloaded from the releases latest.json names; each is
+checked against its entry's size and SHA-256 and goes out under the fixed name only. All five fixed
+names are always there, and SHA256SUMS covers every asset.
+
 Refuses: a file named latest*.yml (ELECTRON_UPDATER_READS), a missing or extra file, a file built
 as another version, an empty file, a native SHA256SUMS that doesn't match, two files with the same
 name, a native file whose name doesn't look native, and a missing signature with
@@ -25,6 +30,7 @@ name, a native file whose name doesn't look native, and a missing signature with
 import argparse
 import fnmatch
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -85,17 +91,58 @@ def looks_native(name):
     return "native" in name.lower()
 
 
+def part_of(pattern):
+    return "android" if pattern.endswith(".apk") else "desktop"
+
+
+def carried_over(manifest_path, directory, left_out):
+    """{fixed name: path} of the left-out packages, each checked against the manifest's entry."""
+    with open(manifest_path, encoding="utf-8") as handle:
+        artifacts = json.load(handle)["artifacts"]
+    files = files_in(directory)
+    copies = {}
+    for pattern in left_out:
+        if pattern not in STABLE_COPIES:
+            continue
+        named = re.compile(re.escape(pattern).replace(re.escape("{v}"), r"\d+\.\d+\.\d+"), re.ASCII)
+        entries = [a for a in artifacts if named.fullmatch(a["url"].rsplit("/", 1)[-1])]
+        if len(entries) != 1:
+            fail(f"latest.json has {len(entries)} entries for {STABLE_COPIES[pattern]}")
+        name = entries[0]["url"].rsplit("/", 1)[-1]
+        path = files.pop(name, None)
+        if path is None:
+            fail(f"the carried file {name} is missing from {directory}")
+        if os.path.getsize(path) != entries[0]["size"]:
+            fail(f"the carried file {name} is not the size latest.json says")
+        if sha256(path) != entries[0]["sha256"]:
+            fail(f"the carried file {name} doesn't match latest.json's SHA-256")
+        copies[STABLE_COPIES[pattern]] = path
+    if files:
+        fail(f"unexpected carried files {sorted(files)}")
+    return copies
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--version", required=True)
     parser.add_argument("--native", required=True)
     parser.add_argument("--require-signature", action="store_true")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--parts", default="desktop,android")
+    parser.add_argument("--carried")
     args = parser.parse_args()
 
     version = args.version
     if not VERSION.match(version):
         fail(f"version {version!r} is not a plain semantic version (no 'v')")
+
+    parts = args.parts.split(",")
+    if not set(parts) <= {"desktop", "android"}:
+        fail(f"--parts {args.parts!r} is not desktop, android or both")
+    shipped = [pattern for pattern in NATIVE_PACKAGES if part_of(pattern) in parts]
+    left_out = [pattern for pattern in NATIVE_PACKAGES if pattern not in shipped]
+    if bool(left_out) != bool(args.carried):
+        fail("--carried is for a release that leaves an app out, and such a release needs it")
 
     plan = {}  # name on the release -> source path
 
@@ -104,7 +151,7 @@ def main():
         if fnmatch.fnmatchcase(name.lower(), ELECTRON_UPDATER_READS):
             fail(f"{name} would be read by the old Electron app's updater")
     native.pop("notes.md", None)  # the notes ride in the same artifact
-    packages = {pattern.format(v=version) for pattern in NATIVE_PACKAGES}
+    packages = {pattern.format(v=version) for pattern in shipped}
     allowed = packages | {"latest.json", "SHA256SUMS", "latest.json.sig"}
     required = packages | {"latest.json", "SHA256SUMS"}
     if args.require_signature:
@@ -123,7 +170,7 @@ def main():
             digest, _, name = line.rstrip("\n").partition("  ")
             listed[name] = digest
     if set(listed) != packages:
-        fail(f"native SHA256SUMS lists {sorted(listed)}, not the six packages")
+        fail(f"native SHA256SUMS lists {sorted(listed)}, not the {len(packages)} packages")
     for name in packages:
         if sha256(native[name]) != listed[name]:
             fail(f"{name} doesn't match native SHA256SUMS")
@@ -134,10 +181,13 @@ def main():
         if not looks_native(target):
             fail(f"the native file {target} isn't named as native")
         plan[target] = path
-    for pattern, copy in STABLE_COPIES.items():
+    copies = {copy: native[p.format(v=version)] for p, copy in STABLE_COPIES.items() if p in shipped}
+    if left_out:
+        copies.update(carried_over(native["latest.json"], args.carried, left_out))
+    for copy, source in copies.items():
         if copy in plan:
             fail(f"{copy} is both a build's file and a stable copy")
-        plan[copy] = native[pattern.format(v=version)]
+        plan[copy] = source
 
     os.makedirs(args.out, exist_ok=True)
     if os.listdir(args.out):

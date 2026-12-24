@@ -10,7 +10,8 @@
 # Prints key=value lines for $GITHUB_OUTPUT: server, desktop, android (true/false), apps
 # (desktop or android), partial, and server_tag, desktop_tag, android_tag: the release that holds
 # each part's current build (this one's tag if the part ships, else the newest lower v* tag that
-# shipped it).
+# shipped it). previous_tag, set only when exactly one of the apps ships: the left-out app's tag,
+# whose update manifest its entries are carried over from.
 #
 # Any subset of Server, Desktop, Android, in any letter case. No section or no line means all
 # three, and nothing else is checked. A partial release is refused unless it is a patch release,
@@ -25,8 +26,6 @@ set -euo pipefail
 die() { echo "release-parts: $*" >&2; exit 1; }
 
 PARTS=(server desktop android)
-# Desktop and Android go together until the release build can carry one app's package over from
-# an earlier release.
 ANDROID_OWN_VERSION_FROM=0.17.0 # the first Android app that reads its own version from the feed
 
 # The `## [X.Y.Z]` section of the CHANGELOG on stdin, without its heading.
@@ -174,6 +173,7 @@ plain='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 read_parts "$version" "$(<CHANGELOG.md)" || die "CHANGELOG.md, $version: $problem"
 declare -A wanted tag
 partial=false
+previous_tag=""
 for part in "${PARTS[@]}"; do
   wanted[$part]=${ships[$part]}
   tag[$part]="v$version"
@@ -241,7 +241,7 @@ if [ "$partial" = true ]; then
     [ -n "$android" ] || die "no earlier release shipped android"
     ! older "${android#v}" "$ANDROID_OWN_VERSION_FROM" \
       || die "the last Android app released is ${android#v}, older than $ANDROID_OWN_VERSION_FROM: it would offer itself again after a desktop-only release. Ship Desktop and Android together"
-    die "Desktop and Android can't be released separately yet: list both or neither"
+    if [ "${wanted[desktop]}" = true ]; then previous_tag=${tag[android]}; else previous_tag=${tag[desktop]}; fi
   fi
 
   for part in "${PARTS[@]}"; do
@@ -268,3 +268,4 @@ for part in "${PARTS[@]}"; do echo "$part=${wanted[$part]}"; done
 echo "apps=$apps"
 echo "partial=$partial"
 for part in "${PARTS[@]}"; do echo "${part}_tag=${tag[$part]}"; done
+echo "previous_tag=$previous_tag"
