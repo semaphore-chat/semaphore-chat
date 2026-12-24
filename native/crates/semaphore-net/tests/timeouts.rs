@@ -221,3 +221,24 @@ async fn a_capture_on_the_old_route_outwaits_the_usual_read_deadline() {
     // The stub's default answer is a 404: a response arrived, so no timeout cut the call short.
     assert_eq!(result.unwrap_err().status, 404);
 }
+
+/// The preview snapshot copies the whole buffer before it answers: the long read deadline too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_preview_snapshot_outwaits_the_usual_read_deadline() {
+    use semaphore_core::backend::ReplayBackend;
+    const SNAPSHOT: &str = "post /api/livekit/replay/preview/snapshot";
+    let stub = Stub::auth("a").await;
+    let (backend, _secrets) = backend(limits(Duration::from_millis(200), LONG));
+    signed_in(&backend, &stub).await;
+
+    stub.hold(SNAPSHOT);
+    let call = tokio::spawn({
+        let backend = backend.clone();
+        async move { backend.livekit_controller_create_preview_snapshot().await }
+    });
+    until("the request", || stub.count(SNAPSHOT) == 1).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    stub.release(SNAPSHOT);
+    let result = call.await.unwrap();
+    assert_eq!(result.unwrap_err().status, 404);
+}

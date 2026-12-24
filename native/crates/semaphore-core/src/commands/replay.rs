@@ -711,13 +711,17 @@ impl Core {
                     what: "the replay snapshot".into(),
                 });
             }
+            // The server's own 429 (one preview at a time) is worth asking again; the rate
+            // limiter's is not, and its words are not for showing.
             Err(ReplayFailure::Request(error)) if error.status == 429 => {
-                let message = match error.words() {
-                    "" => crate::model::REPLAY_BUSY_MESSAGE,
-                    words => words,
-                };
-                return Ok(ReplaySnapshotResult::Busy {
-                    message: message.to_owned(),
+                if error.message.contains("already being made") {
+                    return Ok(ReplaySnapshotResult::Busy {
+                        message: error.message,
+                    });
+                }
+                log::warn!("replay snapshot refused: rate limited");
+                return Err(CoreError::Failed {
+                    message: crate::model::REPLAY_THROTTLED_MESSAGE.into(),
                 });
             }
             Err(ReplayFailure::Request(error)) if preview_unsupported(&error) => {

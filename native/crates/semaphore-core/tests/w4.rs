@@ -3235,6 +3235,28 @@ async fn a_busy_capture_and_snapshot_are_retried_too() {
     assert_eq!(rig.backend.w4.count("snapshot"), 2);
 }
 
+#[tokio::test]
+async fn a_snapshot_already_being_made_is_busy_and_a_rate_limit_is_said_plainly() {
+    let rig = signed_in().await;
+    let mut making = refusal(429, "UNKNOWN");
+    making.message = "A replay preview is already being made. Wait for it to finish.".into();
+    rig.backend.w4.fail_next("snapshot", making.clone());
+    assert_eq!(
+        rig.core.replay_snapshot().await.unwrap(),
+        ReplaySnapshotResult::Busy {
+            message: making.message
+        }
+    );
+    let mut throttled = refusal(429, "UNKNOWN");
+    throttled.message = "ThrottlerException: Too Many Requests".into();
+    rig.backend.w4.fail_next("snapshot", throttled);
+    let error = rig.core.replay_snapshot().await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        semaphore_core::model::REPLAY_THROTTLED_MESSAGE
+    );
+}
+
 /// Closing the dialog while a busy (503) answer waits out its `Retry-After`: no retry is sent.
 #[tokio::test(start_paused = true)]
 async fn a_wait_called_off_before_the_retry_sends_nothing_more() {

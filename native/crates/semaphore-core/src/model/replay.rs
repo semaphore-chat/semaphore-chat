@@ -214,6 +214,10 @@ pub const REPLAY_BUSY_MESSAGE: &str = "Replay is busy, try again in a moment.";
 pub const REPLAY_SLOW_CLIP_MESSAGE: &str =
     "This clip is taking a while. Check your clip library before you try again.";
 
+/// Too many preview requests (429 from the server's rate limit).
+pub const REPLAY_THROTTLED_MESSAGE: &str =
+    "Too many preview requests. Wait a minute, then try again.";
+
 /// An older server can't make the trim's snapshot (no preview route, or an HLS buffer).
 pub const REPLAY_PREVIEW_UNSUPPORTED_MESSAGE: &str =
     "This server can't show a preview for trimming.";
