@@ -12,7 +12,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::lounge::{
-    LAYOUT_DOCK, LAYOUT_GUTTER, LAYOUT_LEFT_COLUMN, LAYOUT_RIGHT_COLUMN,
+    LAYOUT_DOCK, LAYOUT_GUTTER, LAYOUT_LEFT_COLUMN, LAYOUT_RIGHT_COLUMN, LAYOUT_THREAD_COLUMN,
 };
 use std::rc::Rc;
 
@@ -63,6 +63,7 @@ pub struct ThreeIslands {
     left_scroll: Option<ScrollHandle>,
     right_scroll: Option<ScrollHandle>,
     right_fill: bool,
+    right_wide: bool,
 }
 
 impl ThreeIslands {
@@ -90,6 +91,7 @@ impl ThreeIslands {
             left_scroll: None,
             right_scroll: None,
             right_fill: false,
+            right_wide: false,
         }
     }
 
@@ -155,6 +157,14 @@ impl ThreeIslands {
     /// scrolling (a [`super::PanelPane`] or a thread), as the web's `rightFill`.
     pub fn right_fill(mut self, fill: bool) -> Self {
         self.right_fill = fill;
+        self
+    }
+
+    /// The right content is a conversation to write in (a thread): at wide its island is
+    /// `layout.threadColumn` wide instead of `layout.rightColumn`, as the web's `rightWide`.
+    /// The Sheet below wide is unchanged.
+    pub fn right_wide(mut self, wide: bool) -> Self {
+        self.right_wide = wide;
         self
     }
 
@@ -234,7 +244,11 @@ impl RenderOnce for ThreeIslands {
                 island = Some(
                     pane("three-islands-right", &handles[RIGHT])
                         .flex_none()
-                        .w(px(LAYOUT_RIGHT_COLUMN))
+                        .w(px(if self.right_wide {
+                            LAYOUT_THREAD_COLUMN
+                        } else {
+                            LAYOUT_RIGHT_COLUMN
+                        }))
                         .child(
                             Island::new("three-islands-right-island")
                                 .aside(name.clone())

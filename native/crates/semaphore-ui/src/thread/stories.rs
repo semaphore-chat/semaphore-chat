@@ -100,9 +100,17 @@ fn replies() -> Vec<MessageRow> {
 }
 
 fn composer(window: &mut Window, cx: &mut App) -> AnyView {
+    composer_with(window, cx, |_, _, _| {})
+}
+
+fn composer_with(
+    window: &mut Window,
+    cx: &mut App,
+    setup: impl FnOnce(&mut Composer, &mut Window, &mut gpui_kit::Context<Composer>),
+) -> AnyView {
     let drafts = cx.new(|_| DraftStore::default());
     cx.new(|cx| {
-        Composer::new(
+        let mut composer = Composer::new(
             ComposerConfig {
                 conversation: Conversation::Thread {
                     parent_message_id: "parent-1".into(),
@@ -116,7 +124,9 @@ fn composer(window: &mut Window, cx: &mut App) -> AnyView {
             },
             window,
             cx,
-        )
+        );
+        setup(&mut composer, window, cx);
+        composer
     })
     .into()
 }
@@ -184,6 +194,26 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("thread-unsubscribed", |_, window, cx| {
             pane(ready(false, 3), replies(), window, cx)
+        }),
+        Story::new("thread-long-draft", |_, window, cx| {
+            let reply_rows = replies();
+            let count = reply_rows.len() as u32;
+            let list = list(parent_row(), reply_rows, count, cx);
+            let composer = composer_with(window, cx, |composer, window, cx| {
+                composer.insert_at_caret(
+                    "Agreed, and before we ship it can somebody check the migration on a copy of \
+                     the real database? Last time the index build took far longer than we expected.",
+                    window,
+                    cx,
+                )
+            });
+            let pane = cx.new(|cx| {
+                let mut pane = ThreadPane::new(list, composer, cx);
+                pane.set_channel(Some("#general".into()), cx);
+                pane.set_info(ready(true, count), cx);
+                pane
+            });
+            framed(pane.into(), cx)
         }),
         Story::new("thread-no-replies", |_, window, cx| {
             pane(ready(false, 0), Vec::new(), window, cx)

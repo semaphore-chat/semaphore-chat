@@ -1475,3 +1475,15 @@ fn a_phone_taps_into_a_tab_and_back(cx: &mut TestAppContext) {
     assert!(rig.has(cx, "voice-settings"));
     assert!(rig.has(cx, "settings-back"));
 }
+
+/// The Server section says the app is on one server at a time and what Change server does, and
+/// names the address.
+#[gpui_kit::test]
+fn the_server_section_says_what_change_server_does(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    let rig = desktop(cx, LinkHandler::Registered);
+    rig.with(cx, |_, window, _| {
+        window.find_by_label(super::desktop::SERVER_ABOUT);
+        window.find_by_label("Address: https://chat.example.org");
+    });
+}

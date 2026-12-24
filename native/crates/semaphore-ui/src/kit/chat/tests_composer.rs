@@ -1022,3 +1022,82 @@ fn the_counter_shows_only_when_given_and_is_announced(cx: &mut TestAppContext) {
     press(&rig, cx, "enter");
     assert!(logged(&log).is_empty(), "over the limit nothing is sent");
 }
+
+// ---------------------------------------------------------------------------------------------
+// A narrow box: the text takes a row of its own above the buttons.
+
+fn sized(cx: &mut TestAppContext, buttons: bool) -> (Rig<Host, ()>, Rc<Cell<f32>>) {
+    let width = Rc::new(Cell::new(600.));
+    let shown = width.clone();
+    let (rig, _) = host(cx, move |field, _, _, _| {
+        div()
+            .w(px(shown.get()))
+            .child(
+                Composer::new("composer", "Message #general", field.clone()).when(
+                    buttons,
+                    |composer| {
+                        composer
+                            .on_attach(|_, _| {})
+                            .emoji([Button::new("emoji", "Emoji")])
+                    },
+                ),
+            )
+            .into_any_element()
+    });
+    (rig, width)
+}
+
+fn resize_box(rig: &Rig<Host, ()>, cx: &mut TestAppContext, width: &Cell<f32>, to: f32) {
+    width.set(to);
+    for _ in 0..2 {
+        rig.with(cx, |view, _, cx| view.update(cx, |_, cx| cx.notify()));
+    }
+}
+
+fn box_of(rig: &Rig<Host, ()>, cx: &mut TestAppContext, id: ElementId) -> Bounds<Pixels> {
+    rig.with(cx, move |_, window, _| window.find(id).bounds())
+}
+
+fn input_bounds(rig: &Rig<Host, ()>, cx: &mut TestAppContext) -> Bounds<Pixels> {
+    rig.with(cx, |_, window, _| {
+        window.find_by_label("Message #general").bounds()
+    })
+}
+
+#[gpui_kit::test]
+fn a_narrow_box_puts_the_text_above_the_buttons_and_keeps_it(cx: &mut TestAppContext) {
+    let (rig, width) = sized(cx, true);
+    let attach = || id_of("composer", "attach");
+    let field_box = || id_of("composer", "field");
+    focus_field(&rig, cx);
+    typed(&rig, cx, "half a message");
+    press(&rig, cx, "shift-left");
+    let row = box_of(&rig, cx, field_box()).size.height;
+    assert!(input_bounds(&rig, cx).left() > box_of(&rig, cx, attach()).right());
+    for _ in 0..2 {
+        resize_box(&rig, cx, &width, 260.);
+        let input = input_bounds(&rig, cx);
+        assert!(input.bottom() <= box_of(&rig, cx, attach()).top());
+        assert!(box_of(&rig, cx, field_box()).size.height > row);
+        assert!(input.size.width > px(150.), "the row is the text's own");
+        resize_box(&rig, cx, &width, 600.);
+        assert!(input_bounds(&rig, cx).left() > box_of(&rig, cx, attach()).right());
+        assert_eq!(box_of(&rig, cx, field_box()).size.height, row);
+    }
+    let field = field(&rig, cx);
+    rig.with(cx, move |_, window, cx| {
+        let state = field.read(cx);
+        assert!(state.focus_handle(cx).is_focused(window));
+        assert_eq!(state.value().as_ref(), "half a message");
+        assert_eq!(state.selected_range(), 13..14);
+    });
+}
+
+#[gpui_kit::test]
+fn a_narrow_box_without_buttons_stays_one_row_high(cx: &mut TestAppContext) {
+    let (rig, width) = sized(cx, false);
+    let field_box = || id_of("composer", "field");
+    let row = box_of(&rig, cx, field_box()).size.height;
+    resize_box(&rig, cx, &width, 220.);
+    assert_eq!(box_of(&rig, cx, field_box()).size.height, row);
+}

@@ -1184,6 +1184,16 @@ pub fn stories() -> Vec<Story> {
                 cx,
             )
         }),
+        Story::new("settings-desktop-long-server", |_, _, cx| {
+            let state = DesktopAppState {
+                server_name: Some(
+                    "The Very Long-Winded Neighbourhood Board Game and Voice Chat Society".into(),
+                ),
+                server_url: "https://a-very-long-self-hosted-server-name.chat.example-community.org:8443/semaphore".into(),
+                ..sample_desktop(LinkHandler::Registered)
+            };
+            desktop_story(state, cx)
+        }),
         Story::new("settings-desktop-unknown", |_, _, cx| {
             let state = DesktopAppState {
                 server_name: None,

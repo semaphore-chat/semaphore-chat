@@ -1308,6 +1308,9 @@ impl Render for Shell {
                         .child(panel),
                 )
                 .right_fill(true)
+                // A thread is the panel that lies over the chat on a phone: it is written in, so
+                // its island is the wider one.
+                .right_wide(self.side_panel_covers_centre)
                 .right_label("Details");
         } else if let Some((element, label)) = aside {
             islands = islands.right(element).right_label(label);

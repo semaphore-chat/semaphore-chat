@@ -44,6 +44,11 @@ pub enum ComposerKey {
     Escape,
 }
 
+/// Under this width (the field box's own, inside its padding, not the window's) the text takes a
+/// row of its own above the buttons: beside them it would get too little to write in, as the web's
+/// `STACKED_BELOW`. A 320 px phone is this narrow.
+const STACKED_BELOW: f32 = 252.;
+
 type KeyHandler = Rc<dyn Fn(ComposerKey, &mut Window, &mut App) -> bool>;
 type PasteHandler = Rc<dyn Fn(Vec<PastedFile>, &mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu>;
@@ -713,7 +718,6 @@ impl RenderOnce for Composer {
         let context_menu = self.context_menu.clone();
         let field = div()
             .relative()
-            .flex_1()
             .min_w_0()
             .py(pad_y)
             .px(pad_x)
@@ -759,6 +763,29 @@ impl RenderOnce for Composer {
             .capture_action(move |_: &IndentInline, window, cx| tab(window, cx))
             .capture_action(move |_: &Escape, window, cx| escape(window, cx));
 
+        // Known once the box has been measured: the canvas below asks for another frame when the
+        // answer changes.
+        let narrow = window.use_keyed_state(child_id(&self.id, "narrow"), cx, |_, _| false);
+        let measure = {
+            let narrow = narrow.clone();
+            canvas(
+                move |bounds, window, cx| {
+                    let now = f32::from(bounds.size.width) - 2. * SPACE_XS < STACKED_BELOW;
+                    if *narrow.read(cx) != now {
+                        window.defer(cx, move |_, cx| {
+                            narrow.update(cx, |narrow, cx| {
+                                *narrow = now;
+                                cx.notify();
+                            })
+                        });
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        };
+
         let attach = self.on_attach.map(|on_attach| {
             let unavailable = self.attach_unavailable;
             let why = self.on_attach_unavailable_press.clone();
@@ -779,6 +806,38 @@ impl RenderOnce for Composer {
                 button.on_unavailable_press(move |_, window, cx| why(window, cx))
             })
         });
+        let counter = self.counter.map(|counter| {
+            let spoken = counter.spoken();
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .h(px(CONTROL_MD))
+                .px(px(SPACE_XS))
+                .child(
+                    type_text(TEXT_META, counter.remaining.to_string())
+                        .id(child_id(&self.id, "counter"))
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(spoken)
+                        .text_color(if counter.over() {
+                            sem.role.danger
+                        } else {
+                            secondary
+                        }),
+                )
+        });
+        // Without a button there is nothing to put under the text: one row at any width.
+        let buttons = attach.is_some() || counter.is_some() || !self.emoji.is_empty();
+        let stacked = *narrow.read(cx) && buttons;
+        let emoji = SurfaceScope::new(
+            inside,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_XS))
+                .children(self.emoji),
+        );
         let field_box = div()
             .id(child_id(&self.id, "field"))
             .test_support()
@@ -797,37 +856,22 @@ impl RenderOnce for Composer {
                 let state = state.clone();
                 move |_, window, cx| state.update(cx, |field, cx| field.focus(window, cx))
             })
-            .children(attach)
-            .child(field)
-            .children(self.counter.map(|counter| {
-                let spoken = counter.spoken();
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .h(px(CONTROL_MD))
-                    .px(px(SPACE_XS))
-                    .child(
-                        type_text(TEXT_META, counter.remaining.to_string())
-                            .id(child_id(&self.id, "counter"))
-                            .test_support()
-                            .role(Role::Status)
-                            .aria_label(spoken)
-                            .text_color(if counter.over() {
-                                sem.role.danger
-                            } else {
-                                secondary
-                            }),
-                    )
-            }))
-            .child(SurfaceScope::new(
-                inside,
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(SPACE_XS))
-                    .children(self.emoji),
-            ))
+            .child(measure)
+            .map(|field_box| {
+                if stacked {
+                    // The text on top, then attach at the start of its own row and the rest at
+                    // the end.
+                    field_box
+                        .flex_wrap()
+                        .child(field.flex_none().w_full())
+                        .children(attach)
+                        .child(div().flex_1())
+                } else {
+                    field_box.children(attach).child(field.flex_1())
+                }
+            })
+            .children(counter)
+            .child(emoji)
             .when(ring, |field_box| {
                 field_box.child(focus_ring(&p, RADIUS_ISLAND, 0.))
             });
