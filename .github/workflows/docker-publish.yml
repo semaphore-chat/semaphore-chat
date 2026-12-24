@@ -192,6 +192,9 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The runner is thrown away: don't spend time removing the builder.
+          cleanup: false
 
       - name: Extract metadata for Backend
         id: meta
@@ -310,6 +313,9 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The runner is thrown away: don't spend time removing the builder.
+          cleanup: false
 
       - name: Extract metadata for Frontend
         id: meta
@@ -422,6 +428,9 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The runner is thrown away: don't spend time removing the builder.
+          cleanup: false
 
       - name: Extract metadata for Recorder
         id: meta
