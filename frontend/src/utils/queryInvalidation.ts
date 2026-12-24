@@ -84,9 +84,10 @@ export function invalidateTimeoutQueries(queryClient: QueryClient) {
  */
 export function invalidateTimedOutStatuses(queryClient: QueryClient, communityId: string) {
   void queryClient.invalidateQueries({
+    queryKey: [{ _id: 'moderationControllerGetTimeoutStatus' }],
     predicate: ({ queryKey, state }) => {
-      const key = queryKey[0] as { _id?: string; path?: { communityId?: string } } | undefined;
-      if (key?._id !== 'moderationControllerGetTimeoutStatus' || key.path?.communityId !== communityId) return false;
+      const key = queryKey[0] as { path?: { communityId?: string } } | undefined;
+      if (key?.path?.communityId !== communityId) return false;
       const status = state.data as { isTimedOut?: boolean; expiresAt?: string } | undefined;
       if (status === undefined) return state.fetchStatus === 'fetching';
       return status.isTimedOut === true && !(status.expiresAt !== undefined && Date.parse(status.expiresAt) <= Date.now());

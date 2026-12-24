@@ -1194,6 +1194,7 @@ fn base_stories() -> Vec<Story> {
                 Body::default().text("that host?"),
             );
             reply.reply_to = Some(ReplyToView {
+                author_mark: String::new(),
                 message_id: quoted_id,
                 author: sam,
                 author_name: "sam".into(),
