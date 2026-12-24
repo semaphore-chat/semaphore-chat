@@ -15,7 +15,7 @@ name: Electron Smoke Build
 # which GitHub counts as passing.
 on:
   pull_request:
-    branches: [main]
+    branches: [electron-classic]
 
 # One in-flight run per PR ref; a newer push cancels the older run instead of
 # letting duplicate packaging builds pile up.
