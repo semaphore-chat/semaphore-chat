@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import android.app.Application
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -17,6 +18,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import uniffi.semaphore.MessageRow
 import uniffi.semaphore.ReplyToView
 import uniffi.semaphore.SendState
@@ -28,6 +30,8 @@ import uniffi.semaphore.WebhookView
  * through [rowStamp] and the bindings, so a row and its zone reach core as the app sends them.
  */
 @RunWith(RobolectricTestRunner::class)
+// A plain Application: the app's own loads the library the way a phone does.
+@Config(sdk = [34], application = Application::class)
 class RowFactsJvmTest {
     private fun row(v: JSONObject): MessageRow {
         val author = if (v.isNull("authorId")) "" else v.getString("authorId")
