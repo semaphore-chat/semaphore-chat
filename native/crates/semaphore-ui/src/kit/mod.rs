@@ -38,6 +38,7 @@ pub(crate) mod overlays;
 #[cfg(test)]
 mod password_field_tests;
 mod sheet;
+mod split;
 #[cfg(feature = "stories")]
 mod stories;
 #[cfg(feature = "stories")]
@@ -106,14 +107,15 @@ pub use list_separator::{ListSeparator, ListSeparatorVariant};
 pub use lists::{Align, ListRow, RowSize, Table, TableColumn, TableRow};
 pub use live::{HIDDEN_SIZE, LiveElement, Said, Speaker, live_node};
 pub use look::{ButtonVariant, ControlSize};
-pub(crate) use look::{focus_handle, outer_focus_ring, shows_focus};
+pub(crate) use look::{focus_handle, focus_ring, outer_focus_ring, shows_focus};
 pub use lounge::{
     Card, DOCK_FADE, Dock, DockDivider, DockEntry, DockItem, Island, Landmark, Padding, card_name,
     dock_fades, dock_item_name, reveal_scroll,
 };
 pub use media::{
-    MediaKind, MediaStatus, MediaStep, MediaTile, VideoFit, VideoSlot, media_step,
-    media_tile_breakpoints, media_tile_label, media_tile_status_label,
+    MediaKind, MediaStatus, MediaStep, MediaTile, VideoFit, VideoSlot, WatchStep, media_step,
+    media_tile_breakpoints, media_tile_label, media_tile_status_label, watch_step,
+    watch_tile_breakpoints,
 };
 pub use media_viewer::{MediaViewer, MediaViewerCloseReason, MediaViewerItem};
 pub(crate) use overlays::type_text;
@@ -123,6 +125,7 @@ pub use overlays::{
     tipped_mark, with_tip,
 };
 pub use sheet::{Drawer, Sheet, SheetCloseReason, SheetSize, sheet_is_bottom};
+pub use split::{SplitHandle, split_key};
 pub use surface::{Surface, SurfaceScope};
 pub use tabs::{TabItem, Tabs, TabsVariant};
 pub use tri_state::{SegmentPaint, TriState, TriStateValue, segment_paint};
@@ -152,5 +155,6 @@ pub fn stories() -> Vec<crate::stories::Story> {
     all.extend(chat::stories_row::stories());
     all.extend(chat::stories_composer::stories());
     all.extend(stories_layout::stories());
+    all.extend(split::stories());
     all
 }

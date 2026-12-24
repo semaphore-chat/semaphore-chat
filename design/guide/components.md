@@ -15,9 +15,9 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Sixty-one components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
-AvatarStack, MediaTile, VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
+AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
 LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
@@ -874,6 +874,46 @@ is live; an `avatar` tile never builds it. A blank label draws no line under the
 avatar and no chip over video. GPUI has no container queries, so the avatar
 steps are chosen from the tile's laid-out width in the same frame, at the same
 widths as the web's.
+
+**Pressing a tile and watching a stream (native).** `.on_press(handler)` is the
+web's `onPress`: the whole tile is one button named by its label, pressed with a
+click, Enter or Space, with the focus ring while the keyboard is on it (inside the
+edge while `speaking`, so both rings show);
+`.track_focus(handle)` lets the screen keep the focus on a tile it redraws
+elsewhere. `.watch(person, hint)` is for a `camera` or `screen` tile whose stream
+is not being received: the person's avatar, their name beside a camera or
+screen icon, and the hint ("Click to watch"); the label stays the tile's name. As
+the tile narrows the avatar steps down, then the hint goes, then the name.
+**Use it when** a call lists a stream the user has to ask for. **Do not use it
+when** the person has no stream (that is `avatar`). The web kit has `onPress`
+but no watch variant yet: the web app's own call view draws that tile. Stories:
+`kit-media-tile--watch`, `kit-media-tile--watch-light`.
+
+## SplitHandle
+
+The thin bar between two panes stacked one above the other, which sets how much
+of the height the upper one takes.
+
+**Use it when** the user chooses the split, as between a DM's call and its
+conversation. **Do not use it when** the sizes are the layout's to choose, or to
+break up a list (use ListSeparator or a menu divider).
+
+It is a Tab stop: Up and Down move it 5% at a time, Home and End go to the
+limits. It is named by its label and spoken as "<subject> takes 55% of the
+height". The pointer drag is the screen's (it measures the panes), begun by
+`on_drag_start`.
+
+|Option|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|The accessible name, such as "Resize the call".|
+|`subject`|text|none (required)|What the upper pane is, for the spoken value.|
+|`ratio`, `limits`|0 to 1|none (required)|The upper pane's share, and the range it stays in.|
+|`on_change`|callback|none|A key moved it: the new ratio. Saving it is the caller's job.|
+|`on_drag_start`|callback|none|The pointer took hold of it.|
+
+On the web the separator is part of ChatPane (`onCallRatio`); in the native
+client it is this component. Stories: `kit-split-handle`,
+`kit-split-handle-light`.
 
 ## VideoPreview
 

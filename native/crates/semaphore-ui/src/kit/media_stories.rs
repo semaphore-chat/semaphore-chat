@@ -271,6 +271,44 @@ fn long_label_body(_: &App) -> Vec<AnyElement> {
     ]
 }
 
+/// Watch tiles, pressable, from wide to the smallest: the hint goes, then the name.
+fn watch_body(_: &App) -> Vec<AnyElement> {
+    let watch = |id: &'static str, person: &'static str, kind: MediaKind| {
+        tile(id, "Watch their stream", kind)
+            .watch(person, "Click to watch")
+            .on_press(|_, _| {})
+    };
+    vec![
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(SPACE_LG))
+            .child(sized(320., watch("w-wide", "Maya Chen", MediaKind::Screen)))
+            .child(sized(
+                240.,
+                watch("w-camera", "Tobias Weber", MediaKind::Camera),
+            ))
+            .child(sized(
+                240.,
+                watch(
+                    "w-long",
+                    "Squad Up: dropbear with an extremely long display name",
+                    MediaKind::Screen,
+                ),
+            ))
+            .child(sized(
+                150.,
+                watch("w-small", "Priya Raman", MediaKind::Camera),
+            ))
+            .child(sized(
+                120.,
+                watch("w-strip", "Lucas Moreau", MediaKind::Screen),
+            ))
+            .child(sized(72., watch("w-tiny", "Ana Souza", MediaKind::Camera)))
+            .into_any_element(),
+    ]
+}
+
 fn sizes_body(cx: &App) -> Vec<AnyElement> {
     let mut rows: Vec<AnyElement> = [120., 160., 180., 220.]
         .into_iter()
@@ -532,6 +570,8 @@ pub fn stories() -> Vec<Story> {
         story!("kit-media-tile--small-tiles", Dark, sizes_body),
         story!("kit-media-tile--small-tiles-light", Light, sizes_body),
         story!("kit-media-tile--phone-pair", Dark, phone_pair_body),
+        story!("kit-media-tile--watch", Dark, watch_body),
+        story!("kit-media-tile--watch-light", Light, watch_body),
     ]
     .into_iter()
     .chain(viewer_stories())

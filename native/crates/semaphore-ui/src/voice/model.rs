@@ -328,6 +328,9 @@ pub trait VoiceController: Send + Sync {
     fn open_call_view(&self) {}
     /// The call bar's "Connection details": open the voice debug panel (never closes it).
     fn open_voice_debug(&self) {}
+    /// The solo panel's "Copy link": the app puts the voice channel's web link on the clipboard
+    /// and says so.
+    fn copy_channel_link(&self) {}
     /// Watch someone's camera or screen (`on`), or stop: the app keeps the one watch list the call
     /// view and the call surface share, and hands it back in [`VoiceStageModel::watched`].
     fn set_watching(&self, _watch: Watch, _on: bool) {}
@@ -563,7 +566,7 @@ impl Tile {
 
 /// The key of someone's tile for a stream, the same whether it's watched or not, so a pin or the
 /// rig's id survives Watch.
-fn stream_key(identity: &str, kind: StreamKind) -> String {
+pub(super) fn stream_key(identity: &str, kind: StreamKind) -> String {
     match kind {
         StreamKind::Camera => format!("{identity}-camera"),
         StreamKind::Screen => format!("{identity}-screen"),

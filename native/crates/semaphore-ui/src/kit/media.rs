@@ -13,15 +13,15 @@
 
 use super::display::{Avatar, AvatarSize, Icon, outset, shown_name, styled, weighted};
 use super::surface::{Surface, SurfaceScope, stand_out_fill, tint_base};
-use crate::kit::tipped_mark;
+use crate::kit::{focus_handle, focus_ring, shows_focus, tipped_mark};
 use crate::theme::SemTheme;
-use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::base::{self, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
-    BORDER_SELECTED, ICON_SM, RADIUS_CARD, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS,
-    TEXT_BODY_STRONG, TEXT_META,
+    BORDER_FOCUS, BORDER_FOCUS_OFFSET, BORDER_SELECTED, ICON_SM, RADIUS_CARD, RADIUS_SM, SPACE_MD,
+    SPACE_SM, SPACE_XS, TEXT_BODY_STRONG, TEXT_META,
 };
 
 /// What a tile shows.
@@ -204,6 +204,9 @@ pub struct MediaTile {
     on: Option<Surface>,
     fit: Option<VideoFit>,
     video: Option<VideoBuilder>,
+    press: Option<crate::kit::Action>,
+    focus: Option<FocusHandle>,
+    watch: Option<(SharedString, SharedString)>,
 }
 
 impl MediaTile {
@@ -221,7 +224,32 @@ impl MediaTile {
             on: None,
             fit: None,
             video: None,
+            press: None,
+            focus: None,
+            watch: None,
         }
+    }
+
+    /// The whole tile is a button named by its label (the web's `onPress`): a click, or Enter or
+    /// Space while it has the focus, calls this. It stops the click there.
+    pub fn on_press(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.press = Some(std::rc::Rc::new(handler));
+        self
+    }
+
+    /// The pressable tile's focus, for an owner that moves focus between tiles; otherwise it keeps
+    /// its own under its id.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    /// A `Screen` or `Camera` tile whose stream isn't being received: `person`'s avatar, their name
+    /// beside the camera or screen icon, and `hint` ("Click to watch") under it. The label stays the
+    /// tile's name. In a small tile the hint goes, then the name. Ignored once there is video.
+    pub fn watch(mut self, person: impl Into<SharedString>, hint: impl Into<SharedString>) -> Self {
+        self.watch = Some((person.into(), hint.into()));
+        self
     }
 
     /// Someone is talking: the speaking ring, and ", speaking" in the name.
@@ -292,8 +320,57 @@ fn label_text(label: SharedString) -> Div {
         .text_ellipsis()
 }
 
+/// How a watch tile steps down with its width: the avatar, the padding, the name, the hint.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WatchStep {
+    pub avatar: AvatarSize,
+    pub padding: f32,
+    pub name: bool,
+    pub hint: bool,
+}
+
+/// The widths at which a watch tile still holds: an `xl` avatar with name and hint, an `lg` one,
+/// an `md` one, an `md` one with the name alone, and a `sm` one with the name.
+pub fn watch_tile_breakpoints() -> [f32; 5] {
+    let line = TEXT_META.line_height;
+    let both = |avatar: AvatarSize, padding: f32| {
+        2. * padding + avatar.px() + SPACE_SM + line + SPACE_XS + line
+    };
+    let named = |avatar: AvatarSize, padding: f32| 2. * padding + avatar.px() + SPACE_SM + line;
+    [
+        both(AvatarSize::Xl, SPACE_MD),
+        both(AvatarSize::Lg, SPACE_MD),
+        both(AvatarSize::Md, SPACE_SM),
+        named(AvatarSize::Md, SPACE_SM),
+        named(AvatarSize::Sm, SPACE_XS),
+    ]
+    .map(|height| (height * RATIO).ceil())
+}
+
+/// A watch tile's parts at `width`.
+pub fn watch_step(width: f32) -> WatchStep {
+    let [xl, lg, md, named, small] = watch_tile_breakpoints();
+    let step = |avatar, padding, name, hint| WatchStep {
+        avatar,
+        padding,
+        name,
+        hint,
+    };
+    if width >= xl {
+        step(AvatarSize::Xl, SPACE_MD, true, true)
+    } else if width >= lg {
+        step(AvatarSize::Lg, SPACE_MD, true, true)
+    } else if width >= md {
+        step(AvatarSize::Md, SPACE_SM, true, true)
+    } else if width >= named {
+        step(AvatarSize::Md, SPACE_SM, true, false)
+    } else {
+        step(AvatarSize::Sm, SPACE_XS, width >= small, false)
+    }
+}
+
 impl RenderOnce for MediaTile {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let sem = cx.sem().clone();
         let on = Surface::or_current(self.on, cx);
         let behind = tint_base(&sem, on);
@@ -376,6 +453,11 @@ impl RenderOnce for MediaTile {
                 .children(status)
         });
 
+        let watch = self.watch.filter(|_| video.is_none());
+        let kind_icon = match self.kind {
+            MediaKind::Screen => LoungeIcon::ScreenShare,
+            _ => LoungeIcon::Video,
+        };
         let body: AnyElement = match video {
             Some(build) => {
                 let slot = VideoSlot {
@@ -410,6 +492,73 @@ impl RenderOnce for MediaTile {
                         )
                     })
                     .into_any_element()
+            }
+            None if watch.is_some() => {
+                let (person, hint) = watch.unwrap_or_default();
+                let file = self.avatar_file.clone();
+                let ink = sem.role.text_secondary;
+                let [xl, lg, md, named, small] = watch_tile_breakpoints();
+                let steps = [xl, lg, md, named, small, 0.].map(|width| {
+                    let step = watch_step(width);
+                    let centre = div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .p(px(step.padding))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "media-watch-avatar-{}",
+                                    step.avatar.name()
+                                )))
+                                .test_support()
+                                .child(
+                                    Avatar::new(person.clone())
+                                        .size(step.avatar)
+                                        .file(file.as_deref())
+                                        .decorative(true),
+                                ),
+                        )
+                        .when(step.name, |centre| {
+                            centre.child(
+                                div()
+                                    .id("media-watch-name")
+                                    .test_support()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(SPACE_XS))
+                                    .mt(px(SPACE_SM))
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .child(label_text(person.clone()))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .child(Icon::new(kind_icon).size(ICON_SM).color(ink)),
+                                    ),
+                            )
+                        })
+                        .when(step.hint, |centre| {
+                            centre.child(
+                                div()
+                                    .id("media-watch-hint")
+                                    .test_support()
+                                    .mt(px(SPACE_XS))
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .child(label_text(hint.clone()).text_color(ink)),
+                            )
+                        });
+                    (width, centre.into_any_element())
+                });
+                ByWidth {
+                    steps: steps.into(),
+                }
+                .into_any_element()
             }
             None => {
                 let [xl, lg, md] = media_tile_breakpoints();
@@ -460,34 +609,66 @@ impl RenderOnce for MediaTile {
             }
         };
 
-        div()
-            .id(self.id)
-            .test_support()
-            .role(Role::Group)
-            .aria_label(name)
-            .relative()
-            .w_full()
-            .aspect_ratio(RATIO)
+        let frame = div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
             .rounded(px(RADIUS_CARD))
-            .child(
-                // Clips the picture to the rounded corners; the ring outside is not clipped.
-                div()
-                    .absolute()
-                    .inset_0()
-                    .overflow_hidden()
+            .bg(stand_out_fill(&sem, on))
+            .text_color(sem.role.text)
+            // The frame is the stand-out fill of its layer; what is drawn on it (the
+            // avatar) sits one layer over.
+            .child(SurfaceScope::new(on.inside_fill(), body));
+        // The frame clips the picture to the rounded corners. The speaking ring comes after it,
+        // outside, so nothing in the tile (the corner masks) is ever painted over it; the focus
+        // ring comes last.
+        let mut parts: Vec<AnyElement> = vec![frame.into_any_element()];
+        parts.extend(top.map(IntoElement::into_any_element));
+        if self.speaking {
+            parts.extend(ring(sem.role.positive, behind));
+        }
+        match self.press {
+            Some(press) => {
+                let focus = self
+                    .focus
+                    .unwrap_or_else(|| focus_handle(&self.id, window, cx));
+                if shows_focus(&focus, window) {
+                    // The speaking ring sits where the focus ring would: while speaking, the
+                    // focus ring goes inside the edge, so both show.
+                    let offset = if self.speaking {
+                        -BORDER_FOCUS
+                    } else {
+                        BORDER_FOCUS_OFFSET
+                    };
+                    parts.push(focus_ring(&sem.roles, RADIUS_CARD, offset).into_any_element());
+                }
+                base::Button::new(self.id)
+                    .track_focus(&focus)
+                    .accessibility_label(name)
+                    .relative()
+                    .w_full()
+                    .aspect_ratio(RATIO)
                     .rounded(px(RADIUS_CARD))
-                    .bg(stand_out_fill(&sem, on))
-                    .text_color(sem.role.text)
-                    // The frame is the stand-out fill of its layer; what is drawn on it (the
-                    // avatar) sits one layer over.
-                    .child(SurfaceScope::new(on.inside_fill(), body)),
-            )
-            // After the frame, so it reads over any picture; before the ring, which is outside.
-            .children(top)
-            // Last, so nothing in the tile (the corner masks) is ever painted over it.
-            .when(self.speaking, |root| {
-                root.children(ring(sem.role.positive, behind))
-            })
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        press(window, cx);
+                    })
+                    .children(parts)
+                    .into_any_element()
+            }
+            None => div()
+                .id(self.id)
+                .test_support()
+                .role(Role::Group)
+                .aria_label(name)
+                .relative()
+                .w_full()
+                .aspect_ratio(RATIO)
+                .rounded(px(RADIUS_CARD))
+                .children(parts)
+                .into_any_element(),
+        }
     }
 }
 

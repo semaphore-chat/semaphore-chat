@@ -149,6 +149,8 @@ pub enum VoiceRequest {
     OpenMore,
     /// B11: the call bar's room name: the call view.
     OpenCallView,
+    /// The solo panel's Copy link: the voice channel's web link.
+    CopyChannelLink,
     /// The call bar's Connection details: the voice debug panel, opened (never toggled shut).
     OpenVoiceDebug,
     /// The call view's Watch or Stop watching on someone's tile.
@@ -296,6 +298,10 @@ impl VoiceController for AppVoice {
 
     fn open_call_view(&self) {
         let _ = self.requests.try_send(VoiceRequest::OpenCallView);
+    }
+
+    fn copy_channel_link(&self) {
+        let _ = self.requests.try_send(VoiceRequest::CopyChannelLink);
     }
 
     fn open_voice_debug(&self) {
