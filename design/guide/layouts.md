@@ -216,8 +216,8 @@ Phone (below 600): one pane at a time
 (At wide, the call bar is under the left island, as at compact; the diagram
 shows it once.) At wide and compact widths the left column is 288 px, and at
 wide the right island is 264 px, or 400 px
-while it holds a conversation to write in (a thread: `rightWide`, web only so
-far). The dock sits above the left island and is 60
+while it holds a conversation to write in (a thread: `rightWide`; `right_wide`
+in the native kit). The dock sits above the left island and is 60
 px tall. The centre takes the rest.
 
 **The left island's footer** (`leftFooter`) holds the user's own card at

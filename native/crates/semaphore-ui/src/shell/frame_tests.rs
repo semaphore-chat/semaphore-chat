@@ -15,6 +15,7 @@ use crate::messages::{ListData, ListOptions, ListStatus, MessageList, NoMedia};
 use crate::nav::Route;
 use core::prelude::v1::test;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{
@@ -2447,4 +2448,84 @@ fn a_row_says_whose_mute_it_is_and_that_you_muted_them() {
             ("di".into(), false, true),
         ]
     );
+}
+
+/// A thread's island is `layout.threadColumn` wide; the other panels keep `layout.rightColumn`.
+#[gpui_kit::test]
+fn only_a_threads_island_is_the_wider_one(cx: &mut TestAppContext) {
+    let (view, cx, _, _) = shell(cx, 1280., general());
+    let island = |cx: &mut VisualTestContext| bounds_of(cx, "three-islands-right").size.width;
+    assert_eq!(island(cx), px(264.), "the members");
+    open_pins(&view, cx);
+    assert_eq!(island(cx), px(264.), "pins");
+    cx.update(|_, cx| {
+        let thread = cx.new(|_| Pins);
+        view.update(cx, |shell, cx| {
+            shell.set_side_panel_over_chat(Some(thread.into()), cx)
+        });
+    });
+    draw(cx);
+    assert_eq!(island(cx), px(400.), "a thread");
+    open_pins(&view, cx);
+    assert_eq!(island(cx), px(264.), "pins after a thread");
+}
+
+/// The thread's island turns into the drawer below wide and back: the reply box keeps its focus,
+/// its text and its selection.
+#[gpui_kit::test]
+fn a_thread_reply_survives_the_width_crossing_the_island(cx: &mut TestAppContext) {
+    let (view, cx, _, _) = shell(cx, 1280., general());
+    let field = cx.update(|window, cx| {
+        let field = cx.new(|cx| TextareaState::new(window, cx));
+        let thread = cx.new(|_| Reply {
+            field: field.clone(),
+        });
+        view.update(cx, |shell, cx| {
+            shell.set_side_panel_over_chat(Some(thread.into()), cx)
+        });
+        field
+    });
+    draw(cx);
+    cx.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+    draw(cx);
+    cx.update(|window, cx| window.input("half a reply", cx));
+    draw(cx);
+    cx.update(|window, cx| {
+        window.press("shift-left", cx);
+        window.press("shift-left", cx);
+    });
+    draw(cx);
+    for width in [1100., 900., 1280.] {
+        cx.simulate_resize(size(px(width), px(800.)));
+        draw(cx);
+        draw(cx);
+        cx.update(|window, cx| {
+            let state = field.read(cx);
+            assert!(
+                state.focus_handle(cx).is_focused(window),
+                "focus at {width}"
+            );
+            assert_eq!(state.value().as_ref(), "half a reply", "text at {width}");
+            assert_eq!(state.selected_range(), 10..12, "selection at {width}");
+        });
+    }
+}
+
+struct Reply {
+    field: Entity<TextareaState>,
+}
+
+impl Render for Reply {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .child(crate::kit::Composer::new(
+                "reply",
+                "Reply in thread",
+                self.field.clone(),
+            ))
+    }
 }

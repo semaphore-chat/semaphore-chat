@@ -1872,8 +1872,8 @@ reader cannot write. It keeps toasts clear of itself.
 
 In a narrow box (a side panel, a 320 px phone: under 252 px inside the field
 box, measured on the box itself, not the window) the text takes a row of its own
-above the buttons. The placeholder is one line, cut with an ellipsis. Web only so
-far.
+above the buttons. Without any button it stays one row. The placeholder is one
+line, cut with an ellipsis. Both kits do this.
 
 `mode="save"` is for editing a message: the button is "Save changes" with a
 check. `inline` draws it inside a message row (the row's `body`): no outer

@@ -99,6 +99,24 @@ fn host(
     host_mode(window, cx, ComposerMode::Send, "Type a message...", setup)
 }
 
+/// A composer 260 px wide, as in a narrow side panel (an edit has no padding or Send beside its
+/// field, so it takes less to be narrow: 230).
+fn narrow_box(
+    window: &mut Window,
+    cx: &mut App,
+    mode: ComposerMode,
+    setup: impl FnOnce(&mut Composer, &mut Window, &mut Context<Composer>),
+) -> AnyView {
+    let placeholder = "Message #a-channel-with-a-very-long-name-that-will-not-fit";
+    let composer = new_composer(window, cx, mode, placeholder, setup);
+    let edit = matches!(composer.read(cx).mode(), ComposerMode::Edit { .. });
+    cx.new(|_| Host {
+        composer,
+        width: Some(if edit { 230. } else { 260. }),
+    })
+    .into()
+}
+
 /// A plain channel composer, for the shell's story of a toast over the composer.
 pub(crate) fn story_composer(window: &mut Window, cx: &mut App) -> Entity<Composer> {
     new_composer(
@@ -435,6 +453,25 @@ pub fn stories() -> Vec<Story> {
                 width: Some(280.),
             })
             .into()
+        }),
+        // A box too narrow for the text beside the buttons: the text takes a row of its own.
+        Story::new("composer-stacked-empty", |_, window, cx| {
+            narrow_box(window, cx, ComposerMode::Send, |_, _, _| {})
+        }),
+        Story::new("composer-stacked-long-text", |_, window, cx| {
+            narrow_box(window, cx, ComposerMode::Send, |c, window, cx| {
+                c.insert_at_caret(LONG, window, cx)
+            })
+        }),
+        Story::new("composer-stacked-edit", |_, window, cx| {
+            narrow_box(
+                window,
+                cx,
+                ComposerMode::Edit {
+                    message_id: "m1".into(),
+                },
+                |c, window, cx| fill_edit(c, false, window, cx),
+            )
         }),
         Story::new("composer-reply-files-draft", |_, window, cx| {
             build(window, cx, |c, window, cx| {
