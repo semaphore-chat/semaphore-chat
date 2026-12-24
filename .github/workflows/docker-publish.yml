@@ -78,14 +78,16 @@ jobs:
   # all) and manual dispatch `changes` is skipped, its outputs are empty, and
   # the images build, scan and publish.
   #
-  # Deny-list, deliberately not an allow-list: skip only PRs that cannot
-  # change either image or its Trivy result (the native apps, docs, the Helm
-  # chart, root-level and design Markdown, other CI config). Everything else —
+  # One output per image, so a PR builds only the images it can change.
+  # The backend and frontend filters are deny-lists, deliberately not
+  # allow-lists: they skip only what cannot change that image or its Trivy
+  # result (the native apps, docs, the Helm chart, root-level and design
+  # Markdown, other CI config, the other packages). Everything else —
   # Dockerfiles, lockfile, package.json files, patches/, shared/, .npmrc,
-  # .trivyignore, and any file a Dockerfile starts COPYing in the future —
-  # still builds + scans, so a Dockerfile or dependency change can't slip
-  # through. This workflow file is under the excluded .github/**, so it gets
-  # its own filter.
+  # .trivyignore, and any new root file or directory — still builds + scans.
+  # A Dockerfile that starts COPYing from an excluded path needs that path
+  # added back here. This workflow file is under the excluded .github/**, so
+  # it gets its own filter and builds all three.
   changes:
     name: Detect image changes
     if: github.event_name == 'pull_request'
@@ -93,7 +95,10 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      images: ${{ steps.filter.outputs.images }}
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      frontend_spec: ${{ steps.filter.outputs.frontend_spec }}
+      recorder: ${{ steps.filter.outputs.recorder }}
       workflow: ${{ steps.filter.outputs.workflow }}
     steps:
       # Lists the PR's files through the API (up to 3000), so no checkout is
@@ -105,7 +110,7 @@ jobs:
           # A file counts if it matches a pattern and none of the '!' ones.
           predicate-quantifier: some-with-excludes
           filters: |
-            images:
+            backend:
               - '**'
               - '!native/**'
               - '!design/**/*.md'
@@ -114,11 +119,32 @@ jobs:
               - '!helm/**'
               - '!*.md'
               - '!.github/**'
+              - '!frontend/**'
+              - '!recorder/**'
+            frontend:
+              - '**'
+              - '!native/**'
+              - '!design/**/*.md'
+              - '!docs/**'
+              - '!docs-site/**'
+              - '!helm/**'
+              - '!*.md'
+              - '!.github/**'
+              - '!backend/**'
+              - '!recorder/**'
+            # The one backend file the frontend image copies. A key of its own:
+            # a '!' pattern above cannot be overridden.
+            frontend_spec:
+              - 'backend/openapi.json'
+            # The recorder's build context is recorder/, so this list is complete.
+            recorder:
+              - 'recorder/**'
+              - '.trivyignore'
             workflow:
               - '.github/workflows/docker-publish.yml'
 
-  # The jobs below skip only when `changes` positively reported no image
-  # changes ('false'). If `changes` was skipped (not a PR) or failed, the
+  # The jobs below skip only when `changes` positively reported no change to
+  # their image ('false'). If `changes` was skipped (not a PR) or failed, the
   # outputs are empty and they run: a broken filter builds and scans rather
   # than skipping, which would count as passing. `!cancelled()` lets them
   # start after a skipped or failed `changes`.
@@ -127,7 +153,7 @@ jobs:
     name: Build Backend Image
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.images != 'false' || needs.changes.outputs.workflow == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.backend != 'false' || needs.changes.outputs.workflow == 'true') }}
     # packages: write is only used by the GHCR push (non-PR runs; job-level
     # permissions can't vary by event). No step creates GitHub attestations
     # or uses OIDC, so attestations/id-token are not requested.
@@ -245,7 +271,7 @@ jobs:
     name: Build Frontend Image
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.images != 'false' || needs.changes.outputs.workflow == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.frontend_spec == 'true' || needs.changes.outputs.workflow == 'true') }}
     # packages: write is only used by the GHCR push (non-PR runs; job-level
     # permissions can't vary by event). No step creates GitHub attestations
     # or uses OIDC, so attestations/id-token are not requested.
@@ -369,7 +395,7 @@ jobs:
     name: Build Recorder Image
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.images != 'false' || needs.changes.outputs.workflow == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.recorder != 'false' || needs.changes.outputs.workflow == 'true') }}
     permissions:
       contents: read
       packages: write
@@ -468,7 +494,7 @@ jobs:
     name: Build Summary
     runs-on: ubuntu-latest
     needs: [changes, build-backend, build-frontend, build-recorder]
-    if: ${{ always() && (needs.changes.outputs.images != 'false' || needs.changes.outputs.workflow == 'true') }}
+    if: ${{ always() }}
 
     steps:
       - name: Check build status
