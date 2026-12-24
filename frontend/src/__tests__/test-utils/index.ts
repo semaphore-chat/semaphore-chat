@@ -21,7 +21,5 @@ export { createAppearanceSettings, seedAppearanceSettings } from './appearanceSe
 export { createMockSocket } from './mockSocket';
 export type { MockSocket } from './mockSocket';
 export { createTestWrapper } from './wrappers';
-export { createFakeElectronAPI } from './fakeElectronAPI';
-export type { CompleteElectronAPI } from './fakeElectronAPI';
 export { renderWithProviders } from './renderWithProviders';
 export { runAxe, expectNoAxeViolations } from './a11y';

@@ -10,7 +10,7 @@ import { ErrorCode } from '@semaphore-chat/shared';
 import { server } from '../msw/server';
 import { createTestQueryClient, createTestWrapper } from '../test-utils';
 import { authErrorKind, isResetTokenShape, registrationErrorMessage, safeReturnTo, useAcceptInvite, useForgotPassword, useHasSession, useInvite, useRegister, useResetPassword, useSignIn, validatePassword, validateUsername, type AcceptInvite, type ForgotPassword, type Register, type ResetPassword, type SignIn } from '../../data/auth';
-import { getAccessToken, refreshSession, setAccessToken, storeElectronRefreshToken } from '../../utils/tokenService';
+import { getAccessToken, refreshSession, setAccessToken } from '../../utils/tokenService';
 
 vi.mock('../../api-client/client.gen', async (importOriginal) => {
   // vi.mock factories are hoisted above imports, so this module can only be
@@ -26,7 +26,6 @@ vi.mock('../../utils/tokenService', () => ({
   getAccessToken: vi.fn(() => null),
   refreshSession: vi.fn(async () => ({ status: 'rejected' })),
   setAccessToken: vi.fn(),
-  storeElectronRefreshToken: vi.fn(async () => {}),
 }));
 
 const loginUrl = 'http://localhost:3000/api/auth/login';
@@ -120,27 +119,14 @@ describe('safeReturnTo', () => {
 describe('useSignIn', () => {
   beforeEach(() => {
     vi.mocked(setAccessToken).mockClear();
-    vi.mocked(storeElectronRefreshToken).mockClear();
   });
 
-  it('stores the access token and the Electron refresh token the server returns', async () => {
-    server.use(
-      http.post(loginUrl, () => HttpResponse.json({ accessToken: 'at', refreshToken: 'rt' })),
-    );
-    const { result } = renderSignIn();
-
-    expect(await submitSignIn(result)).toBe(true);
-    expect(setAccessToken).toHaveBeenCalledWith('at');
-    expect(storeElectronRefreshToken).toHaveBeenCalledWith('rt');
-  });
-
-  it('does not store a refresh token when the response has none', async () => {
+  it('stores the access token the server returns', async () => {
     server.use(http.post(loginUrl, () => HttpResponse.json({ accessToken: 'at' })));
     const { result } = renderSignIn();
 
     expect(await submitSignIn(result)).toBe(true);
     expect(setAccessToken).toHaveBeenCalledWith('at');
-    expect(storeElectronRefreshToken).not.toHaveBeenCalled();
   });
 });
 
@@ -227,7 +213,6 @@ async function submitRegister(result: { current: Register }, code?: string) {
 describe('useRegister', () => {
   beforeEach(() => {
     vi.mocked(setAccessToken).mockClear();
-    vi.mocked(storeElectronRefreshToken).mockClear();
   });
 
   it('registers with the trimmed code, then signs in and stores the session', async () => {
@@ -237,7 +222,7 @@ describe('useRegister', () => {
         bodies.push((await request.json()) as Record<string, unknown>);
         return HttpResponse.json({ id: 'u1', username: 'alice' });
       }),
-      http.post(loginUrl, () => HttpResponse.json({ accessToken: 'at', refreshToken: 'rt' })),
+      http.post(loginUrl, () => HttpResponse.json({ accessToken: 'at' })),
     );
     const { result } = renderRegister();
 
@@ -249,7 +234,6 @@ describe('useRegister', () => {
       code: 'INVITE',
     });
     expect(setAccessToken).toHaveBeenCalledWith('at');
-    expect(storeElectronRefreshToken).toHaveBeenCalledWith('rt');
   });
 
   it('leaves the code out when there is none', async () => {

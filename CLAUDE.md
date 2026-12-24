@@ -50,7 +50,7 @@ Project documentation: [docs.semaphorechat.app](https://docs.semaphorechat.app) 
 
 `frontend/` is a web app only. The desktop and Android apps are native clients under `native/`: they talk to the same backend and share no web code. A change that both need is made in each.
 
-The old Electron desktop app is gone (0.16.1 was its last release). Don't add Electron branches, checks or files. What is left in the web code is the sign-in and token handling for it: `utils/electronBridge.ts`, `isElectron()` and `useElectronAPI()`, with `createFakeElectronAPI()` for their tests. It is to be removed; nothing new may use it.
+The old Electron desktop app is gone (0.16.1 was its last release). Don't add Electron branches, checks or files.
 
 - Put browser and device checks in `utils/platform.ts` (`isMobile()`, `isAndroid()`, `isMacPlatform()`, ...) or in hooks, not inline in components.
 - Never override browser APIs globally (for example `navigator.mediaDevices.getDisplayMedia`): it breaks LiveKit.

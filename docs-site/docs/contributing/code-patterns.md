@@ -111,7 +111,7 @@ Quick rules:
 
 - Browser and device checks live in `utils/platform.ts` (`isMobile()`, `isAndroid()`, `isMacPlatform()`, `isSecureContext()`) or in hooks. Keep them out of components.
 - Never override browser APIs globally (breaks LiveKit).
-- The old Electron desktop app is gone. Its bridge (`utils/electronBridge.ts`) is left for sign-in and token code only, until that is removed too. ESLint rejects `window.electronAPI` anywhere else; tests fake it with `createFakeElectronAPI()` and `setElectronAPIOverride()`.
+- The old Electron desktop app is gone. Don't add branches or checks for it.
 
 ---
 

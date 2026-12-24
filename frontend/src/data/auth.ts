@@ -35,7 +35,6 @@ import {
   getAccessToken,
   refreshSession,
   setAccessToken,
-  storeElectronRefreshToken,
   type SignOutReason,
 } from '../utils/tokenService';
 import { isAppRoutePath } from './appRoutes';
@@ -154,10 +153,6 @@ export function useSignIn(): SignIn {
       try {
         const response = await mutateAsync({ body: { username, password } });
         setAccessToken(response.accessToken);
-        // Store refresh token for Electron clients (secure storage)
-        if (response.refreshToken) {
-          await storeElectronRefreshToken(response.refreshToken);
-        }
         return true;
       } catch (err) {
         // Never the credentials: the kind is all the screen and the logs need.

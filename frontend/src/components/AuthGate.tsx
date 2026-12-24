@@ -43,8 +43,8 @@ enum AuthState {
 }
 
 /**
- * Get an access token through the refresh token (cookie, or Electron's
- * stored token). Only a refused session (401/403, no refresh token) means
+ * Get an access token through the refresh cookie. Only a refused session
+ * (401/403, or a server sign-out still owed) means
  * signing in again. When the server can't answer (network error, 5xx, 429),
  * AuthGate keeps "Connecting..." and tries again (refreshSessionUntilAnswered):
  * the login page would sign out a user whose session is fine. After
@@ -126,7 +126,7 @@ export function AuthGate() {
         return;
       }
       // No in-memory token (e.g. page refresh). Attempt silent refresh
-      // using httpOnly refresh_token cookie (web) or stored token (Electron).
+      // using the httpOnly refresh_token cookie.
       logger.dev("[AuthGate] No token in memory, attempting silent refresh...");
       const status = await refreshSessionOnLoad(refreshAbort);
       if (status === null) return;

@@ -5,18 +5,7 @@
  */
 import { setAccessToken } from '../../utils/tokenService';
 
-let configured = false;
-
 /** Idempotent — safe to call on every story render. */
 export function configureMockAuth(): void {
   setAccessToken('ladle-mock-access-token');
-  if (configured) return;
-  configured = true;
-  try {
-    // Keeps the token service's one-time "secure storage unavailable" notice out
-    // of the sandbox.
-    localStorage.setItem('semaphore:secureStorageWarningShown', 'true');
-  } catch {
-    // Storage may be unavailable (rare); harmless to skip.
-  }
 }

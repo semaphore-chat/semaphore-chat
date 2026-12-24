@@ -26,19 +26,14 @@ const WRAP = { overflowWrap: 'anywhere' } as const;
 
 function ClipVideo({ clip }: { clip: Clip }): JSX.Element {
   const [play, setPlay] = useState(false);
-  const { url, isLoading, refresh } = useVideoUrl(play ? clip.fileId : null);
+  const url = useVideoUrl(play ? clip.fileId : null);
   return (
     <AttachmentTile
       kind="video"
       name={clip.filename}
       src={play ? (url ?? undefined) : undefined}
       fill
-      // The desktop app asks for a signed address: busy while it does, and a press after a failure asks again.
-      busy={isLoading}
-      onOpen={() => {
-        if (play) refresh();
-        else setPlay(true);
-      }}
+      onOpen={() => setPlay(true)}
     />
   );
 }

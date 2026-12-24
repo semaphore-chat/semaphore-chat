@@ -68,7 +68,6 @@ const native = vi.hoisted(() => ({
     dismiss(): void;
   },
   open: vi.fn(),
-  move: null as null | { moved: boolean; text: string; actionLabel: string; onAction(): void; onLater(): void },
 }));
 vi.mock('../../../data/nativeAppNudge', () => ({
   useNativeAppNudge: () => native.nudge,

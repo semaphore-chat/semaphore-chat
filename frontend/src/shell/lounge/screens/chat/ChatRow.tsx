@@ -257,7 +257,7 @@ function FileAttachment({ file, message }: { file: AttachmentView; message?: Mes
  */
 function VideoAttachment({ file }: { file: AttachmentView }): JSX.Element {
   const [play, setPlay] = useState(false);
-  const { url } = useVideoUrl(play ? file.id : null);
+  const url = useVideoUrl(play ? file.id : null);
   const poster = useVideoPoster(file);
   return (
     <AttachmentTile

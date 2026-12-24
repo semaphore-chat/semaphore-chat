@@ -24,7 +24,7 @@ export interface ClearShellSessionStateOptions {
 }
 
 /**
- * Forgets this tab's test fixtures, the desktop sign-in notice, the desktop app's open dialog about the native app, the connection history,
+ * Forgets this tab's test fixtures, the desktop sign-in notice, the connection history,
  * which banners were read out, and the shell's route memory (the rows the user last activated: their community and
  * channel ids), the voice channels it has seen and where user settings were opened from.
  */
