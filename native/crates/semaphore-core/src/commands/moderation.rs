@@ -381,11 +381,14 @@ impl State {
                 self.invalidate(&shared::scoped(keys::BANS, &event.community_id));
                 self.invalidate(&shared::scoped(keys::LOGS, &event.community_id));
             }
+            // `TIMEOUT_STATUS` among these: a rank may have moved, and `canLift` with it.
             ServerEvent::RoleAssigned(event) => {
+                self.invalidate(&shared::scoped(keys::TIMEOUT_STATUS, &event.community_id));
                 self.invalidate(&key2(keys::USER_ROLES, &event.community_id, &event.user_id));
                 self.invalidate(&shared::scoped(keys::ROLE_USERS, &event.community_id));
             }
             ServerEvent::RoleUnassigned(event) => {
+                self.invalidate(&shared::scoped(keys::TIMEOUT_STATUS, &event.community_id));
                 self.invalidate(&key2(keys::USER_ROLES, &event.community_id, &event.user_id));
                 self.invalidate(&shared::scoped(keys::ROLE_USERS, &event.community_id));
             }
@@ -393,11 +396,13 @@ impl State {
                 self.invalidate(&shared::scoped(keys::ROLES, &event.community_id));
             }
             ServerEvent::RoleUpdated(event) => {
+                self.invalidate(&shared::scoped(keys::TIMEOUT_STATUS, &event.community_id));
                 // A role's actions or position: everyone's rank and actions may have moved.
                 self.invalidate(&shared::scoped(keys::USER_ROLES, &event.community_id));
                 self.invalidate(&shared::scoped(keys::ROLE_USERS, &event.community_id));
             }
             ServerEvent::RoleDeleted(event) => {
+                self.invalidate(&shared::scoped(keys::TIMEOUT_STATUS, &event.community_id));
                 self.invalidate(&shared::scoped(keys::USER_ROLES, &event.community_id));
                 self.invalidate(&shared::scoped(keys::ROLE_USERS, &event.community_id));
             }

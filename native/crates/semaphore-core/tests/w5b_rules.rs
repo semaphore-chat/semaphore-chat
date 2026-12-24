@@ -1311,3 +1311,48 @@ async fn a_merged_answer_after_sign_out_marks_nothing() {
     let _ = saving.await.unwrap();
     assert!(rig.core.roles(COMMUNITY.into()).op.actions.is_empty());
 }
+
+/// Who set a timeout decides who may lift it: the server says so (`canLift`), and the menu offers
+/// Remove timeout only then. A role change can move the answer, so it is read again.
+#[tokio::test]
+async fn remove_timeout_is_offered_only_when_the_server_would_lift_it() {
+    let mut rig = Rig::new().signed_in().await;
+    script(&rig, &[role_json("lead", 15, LEAD)]);
+    script_member(&rig, BOB, &[member_role()]);
+    let timed_out = |can_lift: Option<bool>| {
+        let mut status = json!({ "isTimedOut": true, "expiresAt": "2030-01-01T00:00:00.000Z" });
+        if let Some(can_lift) = can_lift {
+            status["canLift"] = json!(can_lift);
+        }
+        status
+    };
+    let read = |rig: &Rig| rig.core.moderation_target(COMMUNITY.into(), BOB.into());
+
+    rig.backend.w5b.answer(
+        &format!("timeout_status comm {BOB}"),
+        timed_out(Some(false)),
+    );
+    let view = settled(&mut rig, read).await;
+    assert!(view.timed_out_until_ms.is_some() && view.can_timeout);
+    assert!(!view.can_remove_timeout);
+
+    // The setter lost the higher role.
+    rig.backend
+        .w5b
+        .answer(&format!("timeout_status comm {BOB}"), timed_out(Some(true)));
+    rig.core.ingest(event(
+        "roleUnassigned",
+        json!({ "communityId": COMMUNITY, "userId": PAT, "roleId": "admin", "roleName": "admin" }),
+    ));
+    assert!(settled(&mut rig, read).await.can_remove_timeout);
+
+    // A server from before `canLift`: offered as before, and the server still refuses.
+    rig.backend
+        .w5b
+        .answer(&format!("timeout_status comm {BOB}"), timed_out(None));
+    rig.core.ingest(event(
+        "roleUpdated",
+        json!({ "communityId": COMMUNITY, "roleId": "lead", "roleName": "lead" }),
+    ));
+    assert!(settled(&mut rig, read).await.can_remove_timeout);
+}
