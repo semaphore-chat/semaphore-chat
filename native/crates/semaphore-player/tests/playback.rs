@@ -653,6 +653,50 @@ fn a_paused_seek_shows_the_keyframe_first_and_lands_only_on_the_target() {
 }
 
 #[test]
+fn dropping_a_player_in_the_middle_of_a_seek_lets_go_of_its_decoder() {
+    let rig = Rig::new();
+    for _ in 0..20 {
+        let surface = Arc::new(Surface::default());
+        let (player, rx) = rig.open("h264-aac.mp4", Some(surface.clone()));
+        until(&rx, "looking", |e| *e == PlayerEvent::Seeking(true));
+        player.seek(Duration::from_millis(1900));
+        drop(player);
+        let deadline = Instant::now() + DEADLINE;
+        while !surface.removed.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "the surface was never removed");
+            std::thread::yield_now();
+        }
+    }
+}
+
+#[test]
+fn a_large_video_at_two_frames_a_second_seeks_and_plays_to_its_end_on_several_threads() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    let (player, rx) = rig.open("h264-aac-1080p-2fps.mp4", Some(surface.clone()));
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    until(&rx, "the first frame", landed);
+    assert_colour("the poster", surface.last(), RED);
+    player.seek(Duration::from_millis(3000));
+    until(&rx, "blue", landed);
+    assert_colour("the seek", surface.last(), BLUE);
+    player.seek(Duration::from_millis(500));
+    until(&rx, "red again", landed);
+    assert_colour("back", surface.last(), RED);
+    // Past the last frame: the end of the file drains what the threads hold.
+    player.seek(Duration::from_millis(3900));
+    until(&rx, "the end of the file", landed);
+    player.seek(Duration::ZERO);
+    until(&rx, "the start", landed);
+    let before = surface.count();
+    player.play();
+    until(&rx, "the end", state(PlaybackState::Ended));
+    let shown = surface.count() - before;
+    assert!((6..=8).contains(&shown), "{shown} frames of 8");
+    assert_colour("the last frame", surface.last(), BLUE);
+}
+
+#[test]
 fn a_seek_while_playing_flushes_and_plays_on_from_there() {
     let rig = Rig::new();
     let surface = Arc::new(Surface::default());

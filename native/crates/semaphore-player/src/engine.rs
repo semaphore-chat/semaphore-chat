@@ -118,6 +118,12 @@ impl Cancel {
 
 const AUDIO_TARGET: Duration = Duration::from_millis(300);
 const AUDIO_CAP: Duration = Duration::from_secs(1);
+/// The most audio queued while no video frame is: a decoder on several threads gives a frame
+/// only some packets after it, and the audio between them has to be read to get there (longer at
+/// a low frame rate).
+const AUDIO_CAP_NO_VIDEO: Duration = Duration::from_secs(4);
+/// The same while a seek hasn't landed, when every frame so far was before its target.
+const AUDIO_CAP_SEEKING: Duration = Duration::from_secs(30);
 const VIDEO_TARGET: usize = 3;
 const VIDEO_CAP: usize = 8;
 const POSITION_EVERY: Duration = Duration::from_millis(250);
@@ -836,7 +842,12 @@ impl Engine {
         let audio_queued = self.audio_queued();
         let audio_short = self.audio.is_some() && audio_queued < Self::frames_for(AUDIO_TARGET);
         let video_short = self.video.is_some() && self.queue.len() < VIDEO_TARGET;
-        let audio_full = audio_queued >= Self::frames_for(AUDIO_CAP);
+        let cap = match (&self.seek, self.video) {
+            (Some(seek), Some(_)) if !seek.landed => AUDIO_CAP_SEEKING,
+            (_, Some(_)) if self.queue.is_empty() => AUDIO_CAP_NO_VIDEO,
+            _ => AUDIO_CAP,
+        };
+        let audio_full = audio_queued >= Self::frames_for(cap);
         (audio_short || video_short) && !audio_full && !self.video_full()
     }
 
@@ -904,12 +915,50 @@ impl Engine {
         while self.wants_more() {
             match self.media.next_frame() {
                 Ok(Some(Frame::Video(frame))) => {
+                    let at = pts(frame.pts_us).unwrap_or(Duration::ZERO);
+                    // The shortest gap seen between frames: the frame duration, for dropping
+                    // late ones.
+                    if let Some(previous) = self.last_video_pts
+                        && at > previous
+                    {
+                        let delta = (at - previous)
+                            .clamp(Duration::from_millis(5), Duration::from_millis(200));
+                        if !self.frame_measured || delta < self.frame_duration {
+                            self.frame_duration = delta;
+                            self.frame_measured = true;
+                        }
+                    }
+                    self.last_video_pts = Some(at);
+                    // Before the seek's target: decoded only to reach it, and not converted.
+                    // The first of them is the keyframe, which paused stands in until the
+                    // target's frame is decoded.
+                    let mut stand_in = false;
+                    if let Some(seek) = &mut self.seek
+                        && at + self.frame_duration / 2 < seek.target
+                    {
+                        let first = !std::mem::replace(&mut seek.started, true);
+                        let nearer = self
+                            .shown
+                            .is_some_and(|shown| shown >= at && shown <= seek.target);
+                        stand_in = first && !self.playing && !nearer;
+                        if !stand_in {
+                            continue;
+                        }
+                    }
                     let mut image = self.spare.pop().unwrap_or_default();
                     if let Err(error) = frame.to_nv12(&mut image) {
                         self.input(Input::Failed(player_error(error, &self.buffered)));
                         return;
                     }
-                    self.take_video(image);
+                    if stand_in {
+                        if let Some(sink) = &self.context.sink {
+                            sink.upload(&nv12(&image));
+                        }
+                        self.shown = Some(at);
+                        self.spare.push(image);
+                    } else {
+                        self.take_video(image);
+                    }
                 }
                 Ok(Some(Frame::Audio(frame))) => {
                     let (rate, channels, pts) = (
@@ -978,35 +1027,6 @@ impl Engine {
 
     fn take_video(&mut self, image: Nv12Image) {
         let at = pts(image.pts_us).unwrap_or(Duration::ZERO);
-        // The shortest gap seen between frames: the frame duration, for dropping late ones.
-        if let Some(previous) = self.last_video_pts
-            && at > previous
-        {
-            let delta = (at - previous).clamp(Duration::from_millis(5), Duration::from_millis(200));
-            if !self.frame_measured || delta < self.frame_duration {
-                self.frame_duration = delta;
-                self.frame_measured = true;
-            }
-        }
-        self.last_video_pts = Some(at);
-        if let Some(seek) = &mut self.seek
-            && at + self.frame_duration / 2 < seek.target
-        {
-            // Before the seek's target: decoded only to reach it. The first of them is the
-            // keyframe, which paused stands in until the target's frame is decoded.
-            let first = !std::mem::replace(&mut seek.started, true);
-            let nearer = self
-                .shown
-                .is_some_and(|shown| shown >= at && shown <= seek.target);
-            if first && !self.playing && !nearer {
-                if let Some(sink) = &self.context.sink {
-                    sink.upload(&nv12(&image));
-                }
-                self.shown = Some(at);
-            }
-            self.spare.push(image);
-            return;
-        }
         let landing = self.seek.as_ref().is_some_and(|s| !s.landed);
         if landing {
             if !self.playing {

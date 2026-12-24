@@ -523,8 +523,12 @@ impl FfmpegMedia {
             self.check_aac_config(stream)?;
         }
         let index = c_int::try_from(stream).map_err(|_| Error::BadStream)?;
+        let size = self.streams().get(stream).map(|s| (s.width, s.height));
+        let (width, height) = size.unwrap_or_default();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let threads = decode_threads(width, height, cores) as c_int;
         // SAFETY: an open media; the shim checks the index.
-        match unsafe { ffi::sp_enable(self.raw.as_ptr(), index) } {
+        match unsafe { ffi::sp_enable(self.raw.as_ptr(), index, threads) } {
             ffi::SP_OK => {}
             code => return Err(Error::from_code(code)),
         }
@@ -697,4 +701,33 @@ unsafe extern "C" fn seek(opaque: *mut c_void, offset: i64, whence: c_int) -> i6
         i64::try_from(source.seek(to).ok()?).ok()
     }));
     result.ok().flatten().unwrap_or(-1)
+}
+
+/// The threads a video decodes on: more for a larger picture, never more than the cores there
+/// are. Each frame thread holds a decoded frame, so a small video takes few.
+pub(crate) fn decode_threads(width: u32, height: u32, cores: usize) -> usize {
+    let wanted = match u64::from(width) * u64::from(height) {
+        ..=307_200 => 1,
+        307_201..=921_600 => 2,
+        // Eight were a tenth faster at 3440x1440 than four, for 270 MB more.
+        _ => 4,
+    };
+    wanted.min(cores).max(1)
+}
+
+#[cfg(test)]
+mod thread_tests {
+    use super::decode_threads;
+
+    #[test]
+    fn bigger_pictures_decode_on_more_threads_within_the_cores() {
+        assert_eq!(decode_threads(64, 64, 16), 1);
+        assert_eq!(decode_threads(640, 480, 16), 1);
+        assert_eq!(decode_threads(1280, 720, 16), 2);
+        assert_eq!(decode_threads(1920, 1080, 16), 4);
+        assert_eq!(decode_threads(3440, 1440, 16), 4);
+        assert_eq!(decode_threads(3440, 1440, 2), 2);
+        assert_eq!(decode_threads(1920, 1080, 1), 1);
+        assert_eq!(decode_threads(0, 0, 0), 1);
+    }
 }

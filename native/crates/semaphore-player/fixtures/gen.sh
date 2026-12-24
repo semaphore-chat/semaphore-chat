@@ -30,6 +30,11 @@ aac='-c:a aac -b:a 24k'
   av h264-aac.mp4 2 $x264 $aac -movflags +faststart
   av h264-aac-moov-at-end.mp4 2 $x264 $aac
   av h264-aac.mov 2 $x264 $aac
+  # Large enough to decode on several threads, with so few frames a second that the frames the
+  # decoder holds back span more than a second of audio.
+  ff -f lavfi -i 'color=c=red:s=1920x1080:r=2:d=2[r];color=c=blue:s=1920x1080:r=2:d=2[b];[r][b]concat=n=2:v=1:a=0,format=yuv420p' \
+    -f lavfi -i "$(tone 4)" -c:v libx264 -preset veryslow -bf 2 -g 4 -keyint_min 4 -sc_threshold 0 \
+    $aac -movflags +faststart h264-aac-1080p-2fps.mp4
   # Fragmented, a fragment a second, each storing its 10 video frames before its audio: the audio
   # is more than the engine's 8-frame video cap behind in the file. No B-frames, so the video
   # needs no edit list (a fragmented file has none).
