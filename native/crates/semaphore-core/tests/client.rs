@@ -8,7 +8,8 @@ use semaphore_core::Core;
 use semaphore_core::cache::{QueryKey, keys};
 use semaphore_core::lifecycle::{ConnectionState, NetworkState, ResyncPlan};
 use semaphore_core::model::{
-    ChannelKind, Conversation, ListOp, MentionKind, MessageDraft, SendState, SessionState, ViewKey,
+    ChannelKind, Conversation, Landing, ListOp, MentionKind, MessageDraft, SendState, SessionState,
+    ViewKey,
 };
 use semaphore_core::platform::{CoreError, CoreEvent, EventSink};
 use semaphore_core::realtime::{RealtimeError, RealtimeEvent};
@@ -2473,4 +2474,778 @@ async fn an_older_page_read_before_a_gap_is_read_again() {
     let ids = rig.ids();
     assert!(!ids.iter().any(|id| id == "m-20"), "{ids:?}");
     assert_eq!(ids.len(), 50, "{ids:?}");
+}
+
+// --- A failed catch-up is tried again, and a loaded message settles its send ---
+
+fn parent_thread() -> Conversation {
+    Conversation::Thread {
+        parent_message_id: "parent".into(),
+    }
+}
+
+fn unavailable_error() -> semaphore_core::backend::BackendError {
+    api_error(503, ErrorCode::Unknown("UNAVAILABLE".into()), "Unavailable")
+}
+
+fn fail_next_page(rig: &Rig, error: semaphore_core::backend::BackendError) {
+    *rig.backend.page_error.lock().unwrap() = Some(error);
+}
+
+fn tick(rig: &Rig, after_ms: u64) {
+    rig.clock.advance(after_ms);
+    rig.core.retry_due_queries();
+}
+
+async fn channel_of(count: usize) -> Rig {
+    let rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", count))
+        .await;
+    rig.core.run_until_idle().await;
+    rig
+}
+
+/// A channel whose catch-up after a gap that missed two messages has just failed.
+async fn behind(error: semaphore_core::backend::BackendError) -> Rig {
+    let mut rig = channel_of(3).await;
+    fail_next_page(&rig, error);
+    gap(&rig, 5);
+    rig.settle().await;
+    assert_eq!(rig.ids(), ["m-0", "m-1", "m-2"], "the read failed");
+    rig
+}
+
+fn landing_of(events: &[CoreEvent]) -> Option<u64> {
+    events.iter().rev().find_map(|event| match event {
+        CoreEvent::Landed { id, .. } => Some(*id),
+        _ => None,
+    })
+}
+
+fn marked_read(rig: &Rig) -> Vec<String> {
+    rig.realtime
+        .emitted
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name == "markAsRead")
+        .filter_map(|(_, payload)| payload["lastReadMessageId"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_failed_catch_up_is_tried_again_and_the_missed_rows_appear() {
+    let mut rig = behind(unavailable_error()).await;
+    tick(&rig, 1_100);
+    let events = rig.settle().await;
+    assert_eq!(rig.ids(), ["m-0", "m-1", "m-2", "m-3", "m-4"]);
+    let landing = landing_of(&events).expect("new rows land");
+    rig.core.set_at_newest(channel(), landing, true);
+    rig.settle().await;
+    assert_eq!(marked_read(&rig).last().map(String::as_str), Some("m-4"));
+}
+
+#[tokio::test]
+async fn a_failed_catch_up_of_a_thread_is_tried_again() {
+    let rig = Rig::new().signed_in().await;
+    let replies = |count: usize| {
+        (0..count)
+            .map(|n| message(&format!("r-{n}"), "someone", "reply"))
+            .collect::<Vec<_>>()
+    };
+    let set = |count: usize| {
+        rig.backend
+            .thread_replies
+            .lock()
+            .unwrap()
+            .insert("parent".into(), replies(count));
+    };
+    set(2);
+    rig.core.open_conversation(parent_thread()).await.unwrap();
+    rig.core.run_until_idle().await;
+    let mut rows = Vec::new();
+    apply_to(&mut rows, &rig.events.take(), &parent_thread());
+    *rig.backend.replies_error.lock().unwrap() = Some(unavailable_error());
+    rig.core.ingest(dropped());
+    set(4);
+    rig.core.ingest(connected());
+    rig.core.run_until_idle().await;
+    apply_to(&mut rows, &rig.events.take(), &parent_thread());
+    assert_eq!(rows.len(), 2, "the read failed");
+    tick(&rig, 1_100);
+    rig.core.run_until_idle().await;
+    apply_to(&mut rows, &rig.events.take(), &parent_thread());
+    assert_eq!(rows.len(), 4);
+}
+
+fn apply_to(
+    rows: &mut Vec<semaphore_core::model::MessageRow>,
+    events: &[CoreEvent],
+    wanted: &Conversation,
+) {
+    for event in events {
+        if let CoreEvent::MessagesChanged { conversation, ops } = event
+            && conversation == wanted
+        {
+            apply(rows, ops);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_reset_of_a_detached_window_is_tried_again() {
+    let mut rig = channel_of(120).await;
+    rig.core
+        .open_conversation_at(channel(), "m-10".into())
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(!rig.core.at_live_edge(channel()));
+    fail_next_page(&rig, unavailable_error());
+    gap(&rig, 122);
+    rig.settle().await;
+    assert!(!rig.core.at_live_edge(channel()), "the reset failed");
+    tick(&rig, 1_100);
+    rig.settle().await;
+    assert!(rig.core.at_live_edge(channel()));
+    assert_eq!(rig.ids().last().map(String::as_str), Some("m-121"));
+}
+
+/// A send whose ack never came. The server has the message all the same.
+async fn lost_ack(rig: &mut Rig, conversation: Conversation) -> String {
+    rig.realtime.ack(Ack::Now(Err(RealtimeError::AckTimedOut)));
+    let nonce = rig
+        .core
+        .send_message(conversation, draft("mine"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(matches!(
+        rig.core.send_state(&nonce),
+        Some(SendState::Failed { .. })
+    ));
+    nonce
+}
+
+fn saved(nonce: &str) -> semaphore_wire::types::MessageDto {
+    let mut dto = message("sent", ME, "mine");
+    dto.client_nonce = Some(nonce.to_owned());
+    dto
+}
+
+/// `history("m", count)` with the saved send `newer` messages from the newest.
+fn server_holds(rig: &Rig, count: usize, newer: usize, nonce: &str) {
+    let mut rows = history("m", count);
+    rows.insert(newer, saved(nonce));
+    rig.backend.set_messages(rows);
+}
+
+fn assert_settled_once(rig: &Rig, nonce: &str, between: (&str, Option<&str>)) {
+    let ids = rig.ids();
+    assert!(!ids.contains(&"<pending>".to_owned()), "{ids:?}");
+    let at: Vec<usize> = (0..ids.len()).filter(|i| ids[*i] == "sent").collect();
+    assert_eq!(at.len(), 1, "{ids:?}");
+    assert_eq!(ids[at[0] - 1], between.0, "{ids:?}");
+    assert_eq!(ids.get(at[0] + 1).map(String::as_str), between.1, "{ids:?}");
+    assert_eq!(rig.row("sent").send_state, SendState::Sent);
+    assert_eq!(rig.core.send_state(nonce), None);
+}
+
+#[tokio::test]
+async fn a_send_whose_ack_was_lost_is_settled_by_the_catch_up() {
+    let mut rig = channel_of(3).await;
+    let nonce = lost_ack(&mut rig, channel()).await;
+    rig.core.ingest(dropped());
+    // The send, then one more.
+    let mut rows = history("m", 4);
+    rows.insert(1, saved(&nonce));
+    rig.backend.set_messages(rows);
+    rig.core.ingest(connected());
+    rig.settle().await;
+    assert_settled_once(&rig, &nonce, ("m-2", Some("m-3")));
+}
+
+#[tokio::test]
+async fn a_send_whose_ack_was_lost_is_settled_by_an_older_page() {
+    let mut rig = channel_of(60).await;
+    let nonce = lost_ack(&mut rig, channel()).await;
+    server_holds(&rig, 60, 30, &nonce);
+    rig.core.load_older(channel()).await.unwrap();
+    rig.settle().await;
+    assert_settled_once(&rig, &nonce, ("m-29", Some("m-30")));
+}
+
+#[tokio::test]
+async fn a_send_whose_ack_was_lost_is_settled_by_a_newer_page() {
+    let mut rig = channel_of(120).await;
+    let nonce = lost_ack(&mut rig, channel()).await;
+    server_holds(&rig, 120, 0, &nonce);
+    rig.core
+        .open_conversation_at(channel(), "m-10".into())
+        .await
+        .unwrap();
+    while !rig.core.at_live_edge(channel()) {
+        rig.core.load_newer(channel()).await.unwrap();
+    }
+    rig.settle().await;
+    assert_settled_once(&rig, &nonce, ("m-119", None));
+}
+
+#[tokio::test]
+async fn a_send_whose_ack_was_lost_is_settled_by_a_jump() {
+    let mut rig = channel_of(120).await;
+    let nonce = lost_ack(&mut rig, channel()).await;
+    server_holds(&rig, 120, 109, &nonce);
+    rig.core
+        .open_conversation_at(channel(), "m-10".into())
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert_settled_once(&rig, &nonce, ("m-10", Some("m-11")));
+}
+
+#[tokio::test]
+async fn a_send_whose_ack_was_lost_is_settled_by_a_first_load() {
+    let mut rig = Rig::new().signed_in().await;
+    // Never opened: there's no row, only the send.
+    let nonce = lost_ack(&mut rig, channel()).await;
+    server_holds(&rig, 3, 0, &nonce);
+    rig.core.open_conversation(channel()).await.unwrap();
+    rig.settle().await;
+    assert_settled_once(&rig, &nonce, ("m-2", None));
+}
+
+#[tokio::test]
+async fn a_send_whose_ack_was_lost_is_settled_by_a_thread_read() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend
+        .thread_replies
+        .lock()
+        .unwrap()
+        .insert("parent".into(), vec![message("r-0", "someone", "reply")]);
+    rig.core.open_conversation(parent_thread()).await.unwrap();
+    let mut rows = Vec::new();
+    apply_to(&mut rows, &rig.events.take(), &parent_thread());
+    rig.realtime.ack(Ack::Now(Err(RealtimeError::AckTimedOut)));
+    let nonce = rig
+        .core
+        .send_message(parent_thread(), draft("mine"))
+        .await
+        .unwrap();
+    rig.core.run_until_idle().await;
+    rig.core.ingest(dropped());
+    rig.backend.thread_replies.lock().unwrap().insert(
+        "parent".into(),
+        vec![message("r-0", "someone", "reply"), saved(&nonce)],
+    );
+    rig.core.ingest(connected());
+    rig.core.run_until_idle().await;
+    apply_to(&mut rows, &rig.events.take(), &parent_thread());
+    let ids: Vec<Option<&str>> = rows.iter().map(|row| row.id.as_deref()).collect();
+    assert_eq!(ids, [Some("r-0"), Some("sent")]);
+    assert_eq!(rig.core.send_state(&nonce), None);
+}
+
+#[tokio::test]
+async fn an_echo_while_detached_leaves_one_row_after_the_reset() {
+    let mut rig = channel_of(120).await;
+    let (_ack, later) = tokio::sync::oneshot::channel();
+    rig.realtime.ack(Ack::Later(later));
+    let nonce = rig
+        .core
+        .send_message(channel(), draft("mine"))
+        .await
+        .unwrap();
+    rig.core
+        .open_conversation_at(channel(), "m-10".into())
+        .await
+        .unwrap();
+    rig.sync();
+    assert!(!rig.core.at_live_edge(channel()));
+    server_holds(&rig, 120, 0, &nonce);
+    rig.core.ingest(echo("sent", &nonce, "mine"));
+    // The send is in flight, so driving to idle would wait for its ack.
+    run_beside(&mut rig).await;
+    assert_settled_once(&rig, &nonce, ("m-119", None));
+}
+
+#[tokio::test]
+async fn someone_elses_message_with_my_nonce_settles_nothing() {
+    let mut rig = channel_of(3).await;
+    let nonce = lost_ack(&mut rig, channel()).await;
+    rig.core.ingest(dropped());
+    let mut theirs = saved(&nonce);
+    theirs.author_id = Some("someone".into());
+    let mut rows = history("m", 3);
+    rows.insert(0, theirs);
+    rig.backend.set_messages(rows);
+    rig.core.ingest(connected());
+    rig.settle().await;
+    assert_eq!(rig.ids(), ["m-0", "m-1", "m-2", "sent", "<pending>"]);
+    assert!(rig.core.send_state(&nonce).is_some());
+}
+
+#[tokio::test]
+async fn failed_catch_ups_back_off() {
+    let rig = behind(unavailable_error()).await;
+    let mut requests = page_requests(&rig);
+    // The waits are 1 s, 2 s and 4 s, each less up to a quarter.
+    for full in [1_000, 2_000, 4_000] {
+        fail_next_page(&rig, unavailable_error());
+        tick(&rig, full * 3 / 4 - 1);
+        rig.core.run_until_idle().await;
+        assert_eq!(page_requests(&rig), requests, "before {full}");
+        tick(&rig, full / 4 + 1);
+        rig.core.run_until_idle().await;
+        requests += 1;
+        assert_eq!(page_requests(&rig), requests, "after {full}");
+    }
+}
+
+#[tokio::test]
+async fn a_429_holds_back_the_timer_an_open_and_a_new_gap() {
+    let mut limited = api_error(429, ErrorCode::Unknown("TOO_MANY".into()), "Slow down");
+    limited.retry_after_ms = Some(30_000);
+    let mut rig = behind(limited).await;
+    let requests = page_requests(&rig);
+    tick(&rig, 10_000);
+    rig.core.open_conversation(channel()).await.unwrap();
+    gap(&rig, 5);
+    rig.settle().await;
+    assert_eq!(page_requests(&rig), requests);
+    tick(&rig, 21_000);
+    rig.settle().await;
+    assert_eq!(page_requests(&rig), requests + 1);
+    assert_eq!(rig.ids().len(), 5);
+}
+
+async fn refusal_ends_the_retries(status: u16) {
+    let mut rig = behind(api_error(status, ErrorCode::Unknown("NO".into()), "No")).await;
+    let requests = page_requests(&rig);
+    tick(&rig, 600_000);
+    rig.settle().await;
+    assert_eq!(page_requests(&rig), requests);
+    gap(&rig, 5);
+    rig.settle().await;
+    assert_eq!(page_requests(&rig), requests + 1);
+    assert_eq!(rig.ids().len(), 5);
+}
+
+#[tokio::test]
+async fn a_403_ends_the_retries_until_the_next_gap() {
+    refusal_ends_the_retries(403).await;
+}
+
+#[tokio::test]
+async fn a_404_ends_the_retries_until_the_next_gap() {
+    refusal_ends_the_retries(404).await;
+}
+
+#[tokio::test]
+async fn a_closed_conversation_is_not_retried_and_catches_up_on_open() {
+    let mut rig = behind(unavailable_error()).await;
+    rig.core.close_conversation(channel());
+    let requests = page_requests(&rig);
+    tick(&rig, 600_000);
+    rig.settle().await;
+    assert_eq!(page_requests(&rig), requests);
+    rig.core.open_conversation(channel()).await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.ids(), ["m-0", "m-1", "m-2", "m-3", "m-4"]);
+}
+
+#[tokio::test]
+async fn two_timer_ticks_start_one_read() {
+    let rig = behind(unavailable_error()).await;
+    let requests = page_requests(&rig);
+    tick(&rig, 5_000);
+    tick(&rig, 1_000);
+    rig.core.run_until_idle().await;
+    assert_eq!(page_requests(&rig), requests + 1);
+}
+
+#[tokio::test]
+async fn nothing_is_retried_while_disconnected_or_after_sign_out() {
+    let rig = behind(unavailable_error()).await;
+    let requests = page_requests(&rig);
+    rig.core.ingest(dropped());
+    tick(&rig, 600_000);
+    rig.core.run_until_idle().await;
+    assert_eq!(page_requests(&rig), requests);
+    rig.core.sign_out().await.unwrap();
+    tick(&rig, 600_000);
+    rig.core.run_until_idle().await;
+    assert_eq!(page_requests(&rig), requests);
+}
+
+#[tokio::test]
+async fn a_long_catch_up_stops_at_the_page_cap() {
+    let mut rig = channel_of(3).await;
+    let requests = page_requests(&rig);
+    gap(&rig, 403);
+    rig.settle().await;
+    // It couldn't join up with the rows held, so it opens again: here at the newest page, as
+    // nothing says any of it is unread.
+    assert_eq!(page_requests(&rig), requests + 6);
+    assert_eq!(rig.ids().len(), 25);
+    assert_eq!(rig.ids()[0], "m-378");
+}
+
+/// Rows the capped read didn't reach may have changed unheard, so it doesn't merge around them.
+#[tokio::test]
+async fn a_capped_catch_up_that_only_overlaps_the_rows_replaces_them() {
+    let mut rig = channel_of(25).await;
+    let requests = page_requests(&rig);
+    gap(&rig, 135);
+    rig.settle().await;
+    assert_eq!(page_requests(&rig), requests + 6);
+    assert_eq!(rig.ids().len(), 25);
+    assert_eq!(rig.ids()[0], "m-110");
+}
+
+#[tokio::test]
+async fn an_ack_in_history_leaves_no_hole_on_the_way_back() {
+    let mut rig = channel_of(120).await;
+    let ack = rig.realtime.ack_later();
+    rig.core
+        .send_message(channel(), draft("mine"))
+        .await
+        .unwrap();
+    rig.core
+        .open_conversation_at(channel(), "m-10".into())
+        .await
+        .unwrap();
+    let mut rows = history("m", 120);
+    rows.insert(0, message("sent", ME, "mine"));
+    rig.backend.set_messages(rows);
+    let running = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.run_until_idle().await }
+    });
+    ack.send(Ok(vec![json!({ "ok": true, "messageId": "sent" })]))
+        .unwrap();
+    running.await.unwrap();
+    for _ in 0..10 {
+        rig.core.load_newer(channel()).await.unwrap();
+    }
+    rig.settle().await;
+    assert!(rig.core.at_live_edge(channel()));
+    let ids = rig.ids();
+    let at = ids.iter().position(|id| id == "m-10").unwrap();
+    let mut expected: Vec<String> = (10..120).map(|n| format!("m-{n}")).collect();
+    expected.push("sent".into());
+    assert_eq!(ids[at..], expected);
+}
+
+/// Holds the next page read until the sender is used, once it has been asked for.
+async fn hold_catch_up(
+    rig: &Rig,
+    count: usize,
+) -> (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    let requests = page_requests(rig);
+    gap(rig, count);
+    let core = rig.core.clone();
+    let driving = tokio::spawn(async move { core.run_until_idle().await });
+    while page_requests(rig) == requests {
+        tokio::task::yield_now().await;
+    }
+    (release, driving)
+}
+
+async fn a_failed_jump_during_a_catch_up_lets_it_finish(
+    error: Option<semaphore_core::backend::BackendError>,
+) {
+    let mut rig = channel_of(60).await;
+    let (release, driving) = hold_catch_up(&rig, 62).await;
+    *rig.backend.around_error.lock().unwrap() = error;
+    let jump = rig
+        .core
+        .open_conversation_at(channel(), "m-gone".into())
+        .await;
+    assert!(jump.is_err());
+    release.send(()).unwrap();
+    driving.await.unwrap();
+    tick(&rig, 5_000);
+    let events = rig.settle().await;
+    assert_eq!(rig.ids().last().map(String::as_str), Some("m-61"));
+    let landing = landing_of(&events)
+        .or_else(|| landing_of(&rig.sync()))
+        .expect("new rows land");
+    rig.core.set_at_newest(channel(), landing, true);
+    rig.settle().await;
+    assert_eq!(marked_read(&rig).last().map(String::as_str), Some("m-61"));
+}
+
+#[tokio::test]
+async fn a_jump_to_a_deleted_message_during_a_catch_up_lets_it_finish() {
+    a_failed_jump_during_a_catch_up_lets_it_finish(None).await;
+}
+
+#[tokio::test]
+async fn a_jump_on_a_bad_network_during_a_catch_up_lets_it_finish() {
+    a_failed_jump_during_a_catch_up_lets_it_finish(Some(unavailable_error())).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_jump_during_a_catch_up_lets_it_finish() {
+    let mut rig = channel_of(60).await;
+    let (release, driving) = hold_catch_up(&rig, 62).await;
+    let (_never, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.around_gate.lock().unwrap() = Some(gate);
+    let core = rig.core.clone();
+    let _jump =
+        tokio::spawn(async move { core.open_conversation_at(channel(), "m-5".into()).await });
+    while rig
+        .backend
+        .around_requests
+        .load(std::sync::atomic::Ordering::SeqCst)
+        == 0
+    {
+        tokio::task::yield_now().await;
+    }
+    // A jump to a row on screen takes its place.
+    rig.core
+        .open_conversation_at(channel(), "m-50".into())
+        .await
+        .unwrap();
+    release.send(()).unwrap();
+    driving.await.unwrap();
+
+    rig.settle().await;
+    assert_eq!(rig.ids().last().map(String::as_str), Some("m-61"));
+}
+
+fn unread(rig: &Rig, last_read: &str, count: usize) {
+    *rig.backend.unread.lock().unwrap() = vec![json!({
+        "channelId": CHANNEL, "unreadCount": count, "mentionCount": 0,
+        "lastReadMessageId": last_read,
+    })];
+}
+
+/// A reader at the newest of 400 messages.
+async fn reading_400() -> Rig {
+    let rig = Rig::new();
+    unread(&rig, "m-399", 0);
+    let mut rig = rig.signed_in().await;
+    rig.backend.set_messages(history("m", 400));
+    rig.core.open_conversation_unread(channel()).await.unwrap();
+    let events = rig.settle().await;
+    let landing = landing_of(&events).unwrap();
+    rig.core.set_at_newest(channel(), landing, true);
+    rig.settle().await;
+    unread(&rig, "m-399", 200);
+    rig
+}
+
+fn assert_at_first_unread(rig: &Rig, events: &[CoreEvent]) {
+    let after = rig.row("m-399").seq;
+    let last = events.iter().rev().find_map(|event| match event {
+        CoreEvent::Landed { at, .. } => Some(at.clone()),
+        _ => None,
+    });
+    assert_eq!(last, Some(Landing::Unread { after_seq: after }));
+    assert!(rig.ids().contains(&"m-400".to_owned()));
+    assert_eq!(marked_read(rig).last().map(String::as_str), Some("m-399"));
+}
+
+#[tokio::test]
+async fn a_gap_too_long_to_join_up_opens_at_the_first_unread() {
+    let mut rig = reading_400().await;
+    gap(&rig, 600);
+    let events = rig.settle().await;
+    assert_at_first_unread(&rig, &events);
+    // And it's done: nothing asks again.
+    let requests = page_requests(&rig);
+    tick(&rig, 600_000);
+    rig.settle().await;
+    assert_eq!(page_requests(&rig), requests);
+}
+
+/// The rows held reach the first unread once a live message lands after the gap, which must not
+/// pass for having caught up, nor start the same catch-up over and over.
+#[tokio::test]
+async fn a_long_catch_up_is_read_once_however_its_reset_fares() {
+    let mut rig = reading_400().await;
+    let requests = page_requests(&rig);
+    *rig.backend.around_error.lock().unwrap() = Some(unavailable_error());
+    gap(&rig, 600);
+    rig.core.ingest(new_message("m-600", "someone", "m 600"));
+    rig.settle().await;
+    // 26 rows are two pages, and four to spare.
+    assert_eq!(page_requests(&rig), requests + 6);
+    assert!(!rig.ids().contains(&"m-599".to_owned()));
+    assert_eq!(marked_read(&rig).last().map(String::as_str), Some("m-399"));
+    rig.backend.set_messages(history("m", 601));
+    tick(&rig, 1_100);
+    let events = rig.settle().await;
+    assert_at_first_unread(&rig, &events);
+    assert_eq!(page_requests(&rig), requests + 6);
+}
+
+#[tokio::test]
+async fn a_long_catch_up_waits_for_a_selection_then_opens_at_the_first_unread() {
+    let mut rig = reading_400().await;
+    let held = rig.row("m-390").seq;
+    rig.core.hold_rows(channel(), Some((held, held)));
+    gap(&rig, 600);
+    rig.settle().await;
+    let requests = page_requests(&rig);
+    for _ in 0..3 {
+        tick(&rig, 70_000);
+        rig.settle().await;
+    }
+    assert_eq!(page_requests(&rig), requests, "it waits");
+    assert!(rig.ids().contains(&"m-390".to_owned()));
+    rig.core.hold_rows(channel(), None);
+    let events = rig.settle().await;
+    assert_at_first_unread(&rig, &events);
+}
+
+/// A jump with nothing to show opens as a visit when it fails, by what is unread then.
+#[tokio::test]
+async fn a_failed_jump_opens_at_what_became_unread_meanwhile() {
+    let rig = Rig::new();
+    unread(&rig, "m-399", 1);
+    rig.backend.set_messages(history("m", 401));
+    let mut rig = rig.signed_in().await;
+    rig.core.communities();
+    rig.core.run_until_idle().await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.around_gate.lock().unwrap() = Some(gate);
+    let core = rig.core.clone();
+    let jump =
+        tokio::spawn(async move { core.open_conversation_at(channel(), "m-gone".into()).await });
+    while rig.backend.around_requests.load(Ordering::SeqCst) == 0 {
+        tokio::task::yield_now().await;
+    }
+    unread(&rig, "m-399", 200);
+    gap(&rig, 600);
+    rig.core.communities();
+    rig.core.run_until_idle().await;
+    release.send(()).unwrap();
+    assert!(jump.await.unwrap().is_err());
+    rig.settle().await;
+    assert!(rig.ids().contains(&"m-400".to_owned()), "{:?}", rig.ids());
+}
+
+/// 25 rows loaded, `m-375` to `m-399`, then one missed and `m-375` deleted.
+#[tokio::test]
+async fn the_oldest_row_deleted_in_a_gap_moves_nobody() {
+    let mut rig = channel_of(400).await;
+    let kept = rig.row("m-376").seq;
+    let requests = page_requests(&rig);
+    rig.core.ingest(dropped());
+    let mut rows = history("m", 401);
+    rows.retain(|row| row.id != "m-375");
+    rig.backend.set_messages(rows);
+    rig.core.ingest(connected());
+    let events = rig.settle().await;
+    assert!(
+        !ops_of(&events)
+            .iter()
+            .flatten()
+            .any(|op| matches!(op, ListOp::Reset { .. }))
+    );
+    assert_eq!(page_requests(&rig), requests + 2);
+    assert_eq!(rig.row("m-376").seq, kept);
+    let ids = rig.ids();
+    assert!(!ids.contains(&"m-375".to_owned()), "{ids:?}");
+    assert!(ids.contains(&"m-374".to_owned()), "{ids:?}");
+    assert_eq!(ids.last().map(String::as_str), Some("m-400"));
+}
+
+#[tokio::test]
+async fn a_thread_that_answered_404_is_read_again_when_opened() {
+    let rig = Rig::new().signed_in().await;
+    let set = |count: usize| {
+        rig.backend.thread_replies.lock().unwrap().insert(
+            "parent".into(),
+            (0..count)
+                .map(|n| message(&format!("r-{n}"), "someone", "reply"))
+                .collect(),
+        );
+    };
+    set(2);
+    rig.core.open_conversation(parent_thread()).await.unwrap();
+    rig.core.run_until_idle().await;
+    let mut rows = Vec::new();
+    apply_to(&mut rows, &rig.events.take(), &parent_thread());
+    *rig.backend.replies_error.lock().unwrap() =
+        Some(api_error(404, ErrorCode::Unknown("NO".into()), "No"));
+    rig.core.ingest(dropped());
+    set(3);
+    rig.core.ingest(connected());
+    rig.core.run_until_idle().await;
+    tick(&rig, 600_000);
+    rig.core.run_until_idle().await;
+    apply_to(&mut rows, &rig.events.take(), &parent_thread());
+    assert_eq!(rows.len(), 0, "emptied, and not read again by itself");
+    rig.core.close_conversation(parent_thread());
+    rig.core.open_conversation(parent_thread()).await.unwrap();
+    rig.core.run_until_idle().await;
+    apply_to(&mut rows, &rig.events.take(), &parent_thread());
+    assert_eq!(rows.len(), 3);
+}
+
+/// A message noted for a slow read is older than a newest page asked for later: replayed onto
+/// that page, it would sit below messages sent after it.
+#[tokio::test]
+async fn a_message_older_than_a_newer_page_is_not_replayed_below_it() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 60))
+        .await;
+    rig.core.run_until_idle().await;
+    // `m-60` onwards arrive later: `history` numbers them in order.
+    let server = |rig: &Rig, count: usize| rig.backend.set_messages(history("m", count));
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    let requests = page_requests(&rig);
+    let core = rig.core.clone();
+    let older = tokio::spawn(async move { core.load_older(channel()).await });
+    while page_requests(&rig) == requests {
+        tokio::task::yield_now().await;
+    }
+    server(&rig, 61);
+    rig.core.ingest(new_message("m-60", "someone", "m 60"));
+    rig.core
+        .open_conversation_at(channel(), "m-5".into())
+        .await
+        .unwrap();
+    server(&rig, 100);
+    // Back to the newest, and a gap while that page is on its way.
+    let (release_newest, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    let requests = page_requests(&rig);
+    let core = rig.core.clone();
+    let newest = tokio::spawn(async move { core.jump_to_present(channel()).await });
+    while page_requests(&rig) == requests {
+        tokio::task::yield_now().await;
+    }
+    server(&rig, 101);
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    release_newest.send(()).unwrap();
+    newest.await.unwrap().unwrap();
+    release.send(()).unwrap();
+    older.await.unwrap().unwrap();
+    rig.settle().await;
+    let ids = rig.ids();
+    let numbers: Vec<u32> = ids
+        .iter()
+        .map(|id| id.strip_prefix("m-").unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(numbers.last(), Some(&100), "{numbers:?}");
+    assert!(
+        numbers.windows(2).all(|pair| pair[0] + 1 == pair[1]),
+        "{numbers:?}"
+    );
 }

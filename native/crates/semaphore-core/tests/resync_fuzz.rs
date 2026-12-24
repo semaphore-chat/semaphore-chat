@@ -1,23 +1,30 @@
-//! Random interleavings of resyncs with live events, gaps that hide edits and deletes, older
-//! pages and our own sends, checked against what the server holds at the end.
+//! Random interleavings of resyncs with live events, gaps that hide edits and deletes, older and
+//! newer pages, jumps, failing reads, and our own sends with a file whose acks and echoes get lost,
+//! retried by the timer. Checked after every step, and against what the server holds at the end.
 //!
 //! A few fixed seeds run as a normal test. `RESYNC_FUZZ_SEEDS=20000 cargo test -p semaphore-core
-//! --test resync_fuzz -- --nocapture` runs more; a failure names its seed, and
-//! `RESYNC_FUZZ_SEED=n` runs that one and prints what it did.
+//! --test resync_fuzz -- --nocapture` runs more, from `RESYNC_FUZZ_FIRST` when set; a failure names
+//! its seed, and `RESYNC_FUZZ_SEED=n` runs that one and prints what it did.
 
 mod common;
 
 use common::*;
-use semaphore_core::model::{ListOp, MessageDraft};
-use semaphore_core::platform::CoreEvent;
+use semaphore_core::backend::BackendError;
+use semaphore_core::model::{FileBody, Landing, ListOp, MessageDraft, OutgoingFile, SendState};
+use semaphore_core::platform::{Clock, CoreEvent};
+use semaphore_core::realtime::RealtimeError;
+use semaphore_wire::enums::ErrorCode;
+use semaphore_wire::types::MessageDto;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 const SEEDS: u64 = 100;
-const STEPS: usize = 24;
+const STEPS: usize = 40;
 
 struct Rand(u64);
 
@@ -35,7 +42,16 @@ impl Rand {
 struct Server {
     held: BTreeMap<u32, (String, String)>,
     next: u32,
+    /// The nonce each message was sent with.
+    nonces: BTreeMap<u32, String>,
+    /// Deleted messages, which a jump may still ask for.
+    gone: Vec<u32>,
+    /// The newest message this user marked as read.
+    read: u32,
 }
+
+/// A gap this long can always be joined up: a catch-up reads at least five pages of 25.
+const FEW: usize = 75;
 
 fn id(n: u32) -> String {
     format!("m-{n}")
@@ -55,17 +71,44 @@ impl Server {
 
     fn json(&self, n: u32) -> Value {
         let (author, text) = &self.held[&n];
-        message_json(&id(n), author, text)
+        let mut json = message_json(&id(n), author, text);
+        // Two messages to a time: the id breaks the tie, as on the server.
+        json["sentAt"] = json!(sent_at(n / 2));
+        if let Some(nonce) = self.nonces.get(&n) {
+            json["clientNonce"] = json!(nonce);
+        }
+        json
+    }
+
+    fn dto(&self, n: u32) -> MessageDto {
+        serde_json::from_value(self.json(n)).unwrap()
+    }
+
+    /// The server's unique key: its message with my nonce, deleted or not.
+    fn mine_with(&self, nonce: &str) -> Option<u32> {
+        self.nonces
+            .iter()
+            .find(|(n, held)| *held == nonce && self.held.get(n).is_none_or(|(a, _)| a == ME))
+            .map(|(n, _)| *n)
     }
 
     fn publish(&self, rig: &Rig) {
-        rig.backend.set_messages(
-            self.held
-                .iter()
-                .rev()
-                .map(|(n, (author, text))| message(&id(*n), author, text))
-                .collect(),
-        );
+        rig.backend
+            .set_messages(self.held.keys().rev().map(|n| self.dto(*n)).collect());
+        *rig.backend.unread.lock().unwrap() = vec![json!({
+            "channelId": CHANNEL,
+            "unreadCount": self.unread().count(),
+            "mentionCount": 0,
+            "lastReadMessageId": id(self.read),
+        })];
+    }
+
+    /// What others wrote after the message last read, oldest first.
+    fn unread(&self) -> impl Iterator<Item = u32> {
+        self.held
+            .range(self.read + 1..)
+            .filter(|(_, (author, _))| author != ME)
+            .map(|(n, _)| *n)
     }
 
     /// One of the newer messages, mostly, so that it's likely loaded.
@@ -86,15 +129,28 @@ impl Server {
     fn delete(&mut self, rnd: &mut Rand) -> Option<u32> {
         let n = self.pick(rnd)?;
         self.held.remove(&n);
+        self.gone.push(n);
         Some(n)
     }
 }
 
-/// A send the server hasn't processed: its nonce, text and answer.
+/// A send attempt the server hasn't answered.
 struct Unsent {
     nonce: String,
     text: String,
-    ack: oneshot::Sender<Result<Vec<Value>, semaphore_core::realtime::RealtimeError>>,
+    ack: oneshot::Sender<Result<Vec<Value>, RealtimeError>>,
+    /// The message the server holds for it.
+    stored: Option<u32>,
+    /// Its socket has closed since it was sent: an ack can't outlive that.
+    cut_off: bool,
+}
+
+/// When a send's own broadcast comes.
+#[derive(Debug, Clone, Copy)]
+enum Echo {
+    Now,
+    Later,
+    Lost,
 }
 
 #[derive(Default)]
@@ -104,20 +160,162 @@ struct Run {
     tasks: Vec<JoinHandle<()>>,
     unsent: Vec<Unsent>,
     mine: HashSet<u32>,
+    nonces: Vec<(String, String)>,
     /// The oldest message shown since the list was last replaced.
     floor: Option<u32>,
+    /// Opens and jumps still running.
+    opening: Arc<AtomicUsize>,
+    /// The user opened, jumped or closed, so the rows may be replaced for that.
+    moved: bool,
+    /// A gap opened in history, or while a jump was loading: only a reset recovers from it.
+    reset_due: bool,
+    /// Reads around a message that had failed by the last landing.
+    around_failures: u64,
+    /// The list ended at the newest when last looked at.
+    attached: bool,
+    /// Rows waiting for their message, by seq, and my own that settled where they were typed at
+    /// the live edge, which need not be the server's order. A row that is placed again, by a page
+    /// or a reset, gets another seq.
+    waiting: HashSet<i64>,
+    typed_here: HashSet<i64>,
+    /// Every message that has been on screen.
+    seen: HashSet<u32>,
+    marks: usize,
+    /// The reader passed over what was unread up to here: by a jump, by writing from history,
+    /// which takes them to the newest, or by a visit that had nowhere else to open.
+    skipped_to: u32,
+    /// Mine that settled at the live edge with their waiting row not on screen (closed, or its
+    /// rows on their way).
+    typed_unseen: HashSet<u32>,
+    closed: bool,
+    /// Broadcasts of my messages still on their way: the ack may come first. The next event
+    /// comes after them, and they are lost with the socket.
+    echoes: Vec<u32>,
+    /// The last landing, and whether the reader is at the newest.
+    landing: Option<u64>,
+    at_newest: bool,
+    /// Broken after some step.
+    broken: Vec<&'static str>,
+    faults: u32,
+    asked: u32,
     log: Vec<String>,
+}
+
+fn file() -> OutgoingFile {
+    OutgoingFile {
+        name: "a.txt".into(),
+        mime_type: "text/plain".into(),
+        body: FileBody::Bytes(vec![7; 4]),
+    }
+}
+
+fn ack_ok(n: u32) -> Vec<Value> {
+    vec![json!({ "ok": true, "messageId": id(n) })]
 }
 
 impl Run {
     /// Applies the list changes, and notes how far back the history has reached.
     fn sync(&mut self, rig: &mut Rig) {
+        let before: HashSet<u32> = rig
+            .rows
+            .iter()
+            .filter_map(|row| row.id.as_deref().and_then(number))
+            .collect();
         let events = rig.sync();
-        let reset = events.iter().any(|event| {
-            matches!(event, CoreEvent::MessagesChanged { ops, .. }
-                if ops.iter().any(|op| matches!(op, ListOp::Reset { .. })))
-        });
-        let oldest = rig.ids().iter().filter_map(|id| number(id)).min();
+        let anchor_held = self.server.held.contains_key(&self.server.read);
+        let mut reset = false;
+        for event in &events {
+            match event {
+                CoreEvent::MessagesChanged { ops, .. } => {
+                    for op in ops {
+                        let rows = match op {
+                            ListOp::Reset { rows } => {
+                                reset = true;
+                                &rows[..]
+                            }
+                            ListOp::Insert { rows, .. } => &rows[..],
+                            ListOp::Replace { rows, .. } => &rows[..],
+                            _ => &[],
+                        };
+                        self.seen
+                            .extend(rows.iter().filter_map(|row| number(row.id.as_deref()?)));
+                    }
+                }
+                CoreEvent::Landed { id, at, .. } => {
+                    self.landing = Some(*id);
+                    // With the message last read deleted, nothing says where the unread begin. On
+                    // a new visit, neither does one that can't be read just now: better the
+                    // newest than a blank screen.
+                    let failures = rig.backend.around_failures.load(Ordering::SeqCst);
+                    let failed = failures > self.around_failures;
+                    self.around_failures = failures;
+                    if *at == Landing::Newest
+                        && (!anchor_held || (failed && (self.moved || before.is_empty())))
+                    {
+                        self.skipped_to = self.server.next - 1;
+                    }
+                    self.log.push(format!(
+                        "  landed {at:?} read={} unread={}",
+                        self.server.read,
+                        self.server.unread().count()
+                    ));
+                    match at {
+                        Landing::Kept => {}
+                        at => self.at_newest = *at == Landing::Newest,
+                    }
+                    rig.core.set_at_newest(channel(), *id, self.at_newest);
+                }
+                _ => {}
+            }
+        }
+        if reset
+            && !self.moved
+            && !std::mem::take(&mut self.reset_due)
+            && self.attached
+            && let Some(oldest) = before.iter().filter(|n| !self.mine.contains(n)).min()
+        {
+            // Not only past the newest: one that came live after the gap lies past the hole.
+            let missed = self
+                .server
+                .held
+                .range(oldest..)
+                .filter(|(n, _)| !before.contains(n))
+                .count();
+            self.log.push(format!("  reset, {missed} missed"));
+            if missed <= FEW {
+                self.broken.push("replaced after a short gap");
+            } else if let Some(first) = self.server.unread().next()
+                && anchor_held
+                && !rig.ids().contains(&id(first))
+            {
+                self.broken.push("first unread not loaded");
+            }
+        }
+        self.read_marks(rig);
+        let attached = rig.core.at_live_edge(channel());
+        for row in &rig.rows {
+            let n = row.id.as_deref().and_then(number);
+            if n.is_some_and(|n| self.typed_unseen.remove(&n)) {
+                self.typed_here.insert(row.seq);
+            }
+            if row.id.is_none() {
+                self.waiting.insert(row.seq);
+            } else if self.waiting.remove(&row.seq) && (self.attached || attached) {
+                self.typed_here.insert(row.seq);
+            }
+        }
+        self.attached = attached;
+        if self.opening.load(Ordering::SeqCst) == 0 {
+            self.moved = false;
+        }
+        // My own rows may keep the place where they were typed, so they say nothing of how far
+        // back the history goes.
+        let oldest = rig
+            .ids()
+            .iter()
+            .filter_map(|id| number(id))
+            .filter(|n| !self.mine.contains(n))
+            .min();
         self.floor = if reset {
             oldest
         } else {
@@ -125,66 +323,300 @@ impl Run {
         };
     }
 
-    /// The server takes the oldest send that reached it, and answers.
-    fn process_send(&mut self, rig: &Rig, echoed: bool) {
-        let Some(send) = self.unsent.first() else {
+    /// What was marked as read must have been on screen, unless the reader passed over it.
+    fn read_marks(&mut self, rig: &Rig) {
+        let marks: Vec<u32> = rig
+            .realtime
+            .emitted
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| name == "markAsRead")
+            .filter_map(|(_, payload)| number(payload["lastReadMessageId"].as_str()?))
+            .collect();
+        for &mark in &marks[self.marks..] {
+            let unseen = self
+                .server
+                .unread()
+                .find(|n| *n <= mark && *n > self.skipped_to && !self.seen.contains(n));
+            if let Some(n) = unseen {
+                self.log.push(format!("  marked {mark} with {n} unseen"));
+                self.broken.push("marked read unseen");
+            }
+            self.server.read = self.server.read.max(mark);
+        }
+        if marks.len() > self.marks {
+            self.marks = marks.len();
+            self.server.publish(rig);
+        }
+    }
+
+    /// The socket closes. What was on its way over it is lost.
+    fn gap(&mut self, rig: &Rig) {
+        self.echoes.clear();
+        let sent = rig.realtime.sent_nonces();
+        for send in &mut self.unsent {
+            send.cut_off |= sent.contains(&send.nonce);
+        }
+        self.reset_due |=
+            !rig.core.at_live_edge(channel()) || self.opening.load(Ordering::SeqCst) > 0;
+    }
+
+    /// My message `n` is about to settle.
+    fn settling(&mut self, rig: &Rig, n: u32) {
+        let nonce = self.server.nonces.get(&n);
+        let on_screen = rig
+            .rows
+            .iter()
+            .any(|row| row.id.is_none() && row.client_nonce.as_ref() == nonce);
+        // A page to the newest on its way takes the waiting row with it, and then what came live
+        // since: the row is where it was typed there too.
+        let coming = self.reset_due || self.opening.load(Ordering::SeqCst) > 0;
+        if coming || (!on_screen && rig.core.at_live_edge(channel())) {
+            self.typed_unseen.insert(n);
+        }
+    }
+
+    /// The server saves the oldest send that reached it, with or without its echo.
+    fn store_send(&mut self, rig: &Rig, echo: Echo) {
+        let sent = rig.realtime.sent_nonces();
+        let Some(send) = self
+            .unsent
+            .iter_mut()
+            .find(|send| send.stored.is_none() && sent.contains(&send.nonce))
+        else {
             return;
         };
-        if !rig.realtime.sent_nonces().contains(&send.nonce) {
-            return;
-        }
-        let send = self.unsent.remove(0);
         let n = self.server.add(ME, send.text.clone());
+        self.server.nonces.insert(n, send.nonce.clone());
+        send.stored = Some(n);
         self.mine.insert(n);
         self.server.publish(rig);
-        let _ = send
-            .ack
-            .send(Ok(vec![json!({ "ok": true, "messageId": id(n) })]));
-        if echoed {
-            rig.core.ingest(echo(&id(n), &send.nonce, &send.text));
+        self.echoes.push(n);
+        match echo {
+            Echo::Now => self.flush_echoes(rig),
+            Echo::Later => {}
+            // A broadcast is only missed with its socket.
+            Echo::Lost => {
+                self.gap(rig);
+                rig.core.ingest(dropped());
+                rig.core.ingest(connected());
+            }
         }
-        self.log.push(format!("processed {n} echo={echoed}"));
+        self.log.push(format!("stored {n} echo={echo:?}"));
+    }
+
+    fn flush_echoes(&mut self, rig: &Rig) {
+        for n in std::mem::take(&mut self.echoes) {
+            if !self.server.held.contains_key(&n) {
+                continue;
+            }
+            self.settling(rig, n);
+            if !rig.core.at_live_edge(channel()) {
+                self.skipped_to = n;
+                self.reset_due = true;
+            }
+            rig.core.ingest(event(
+                "newMessage",
+                json!({ "message": self.server.json(n) }),
+            ));
+        }
+    }
+
+    /// Something the server broadcasts now, after what it sent before.
+    fn broadcast(&mut self, rig: &Rig, name: &str, payload: Value) {
+        self.flush_echoes(rig);
+        rig.core.ingest(event(name, payload));
+    }
+
+    /// The oldest unanswered send hears back, or gives up waiting. One the server never saved
+    /// gives up.
+    fn answer_send(&mut self, rig: &Rig, lost: bool) {
+        let sent = rig.realtime.sent_nonces();
+        let Some(at) = self
+            .unsent
+            .iter()
+            .position(|send| sent.contains(&send.nonce))
+        else {
+            return;
+        };
+        let send = self.unsent.remove(at);
+        let answer = match send.stored {
+            Some(n) if !lost && !send.cut_off => {
+                if self.server.held.contains_key(&n) {
+                    self.settling(rig, n);
+                    Ok(ack_ok(n))
+                } else {
+                    Ok(vec![json!({ "ok": false, "error": {
+                        "errorCode": "MESSAGE_DELETED", "message": "deleted", "retryable": false,
+                    } })])
+                }
+            }
+            _ => Err(RealtimeError::AckTimedOut),
+        };
+        self.log
+            .push(format!("answer {:?} lost={lost}", send.stored));
+        let _ = send.ack.send(answer);
+    }
+
+    /// Presses Retry on a failed send.
+    async fn retry(&mut self, rig: &mut Rig, rnd: &mut Rand) {
+        let failed: Vec<(String, String)> = self
+            .nonces
+            .iter()
+            .filter(|(nonce, _)| {
+                matches!(rig.core.send_state(nonce), Some(SendState::Failed { .. }))
+                    && !self.unsent.iter().any(|send| &send.nonce == nonce)
+            })
+            .cloned()
+            .collect();
+        if failed.is_empty() {
+            return;
+        }
+        let (nonce, text) = failed[rnd.below(failed.len() as u64) as usize].clone();
+        let (ack, later) = oneshot::channel();
+        rig.realtime.ack(Ack::Later(later));
+        let before = rig.realtime.sent.lock().unwrap().len();
+        rig.core.retry_send(nonce.clone()).await.unwrap();
+        self.drive(rig);
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        if rig.realtime.sent.lock().unwrap().len() == before {
+            // Settled before it could go.
+            rig.realtime.acks.lock().unwrap().pop_back();
+            self.log.push("retry of a settled send".into());
+            return;
+        }
+        let stored = self.server.mine_with(&nonce);
+        self.unsent.push(Unsent {
+            nonce,
+            text,
+            ack,
+            stored,
+            cut_off: false,
+        });
+        self.log.push(format!("retry {stored:?}"));
+    }
+
+    fn drive(&mut self, rig: &Rig) {
+        let core = rig.core.clone();
+        self.tasks
+            .push(tokio::spawn(async move { core.run_until_idle().await }));
+    }
+
+    fn fault(&mut self, rig: &Rig, rnd: &mut Rand) {
+        let (status, retry_after_ms) = match rnd.below(3) {
+            0 => (503, None),
+            1 => (429, Some(5_000)),
+            _ => (0, None),
+        };
+        let around = rnd.below(3) == 0;
+        let read = if around {
+            &rig.backend.around_error
+        } else {
+            &rig.backend.page_error
+        };
+        *read.lock().unwrap() = Some(BackendError {
+            status,
+            code: ErrorCode::Unknown("FAULT".into()),
+            message: "fault".into(),
+            retryable: true,
+            retry_after_ms,
+        });
+        self.faults += 1;
+        self.log.push(format!("fault {status} around={around}"));
+    }
+
+    /// What must hold whenever the rows are on screen.
+    fn check(&mut self, rig: &Rig) {
+        let ids: Vec<&str> = rig
+            .rows
+            .iter()
+            .filter_map(|row| row.id.as_deref())
+            .collect();
+        if ids.len() != ids.iter().collect::<HashSet<_>>().len() {
+            self.broken.push("id twice");
+        }
+        let nonces: Vec<&str> = rig
+            .rows
+            .iter()
+            .filter(|row| row.mine)
+            .filter_map(|row| row.client_nonce.as_deref())
+            .collect();
+        if nonces.len() != nonces.iter().collect::<HashSet<_>>().len() {
+            self.broken.push("nonce twice");
+        }
+        if rig.core.orphaned_placeholders() > 0 {
+            self.broken.push("placeholder without a send");
+        }
+    }
+
+    /// Opens the conversation, at a message or as it was.
+    fn open(&mut self, rig: &Rig, at: Option<u32>) {
+        self.asked += 1;
+        self.moved = true;
+        // As the apps do: a new visit opens at the first unread.
+        let visit = std::mem::take(&mut self.closed);
+        if at.is_some() {
+            self.skipped_to = self.server.next - 1;
+        }
+        self.opening.fetch_add(1, Ordering::SeqCst);
+        let core = rig.core.clone();
+        let opening = self.opening.clone();
+        self.tasks.push(tokio::spawn(async move {
+            let _ = match at {
+                Some(n) => core.open_conversation_at(channel(), id(n)).await,
+                None if visit => core.open_conversation_unread(channel()).await,
+                None => core.open_conversation(channel()).await,
+            };
+            opening.fetch_sub(1, Ordering::SeqCst);
+        }));
     }
 
     async fn step(&mut self, rig: &mut Rig, rnd: &mut Rand, step: usize) {
-        let op = rnd.below(16);
+        let op = rnd.below(29);
         match op {
             0 => {
                 let n = self.server.add("someone", format!("new {step}"));
                 self.server.publish(rig);
-                rig.core.ingest(event(
-                    "newMessage",
-                    json!({ "message": self.server.json(n) }),
-                ));
+                self.broadcast(rig, "newMessage", json!({ "message": self.server.json(n) }));
                 self.log.push(format!("new {n}"));
             }
             1 => {
                 if let Some(n) = self.server.edit(rnd, step) {
                     self.server.publish(rig);
-                    rig.core.ingest(event(
+                    self.broadcast(
+                        rig,
                         "updateMessage",
                         json!({ "message": self.server.json(n) }),
-                    ));
+                    );
                     self.log.push(format!("edit {n}"));
                 }
             }
             2 => {
                 if let Some(n) = self.server.delete(rnd) {
                     self.server.publish(rig);
-                    rig.core.ingest(event(
+                    self.broadcast(
+                        rig,
                         "deleteMessage",
                         json!({ "messageId": id(n), "channelId": CHANNEL, "directMessageGroupId": null }),
-                    ));
+                    );
                     self.log.push(format!("delete {n}"));
                 }
             }
             3 | 4 => {
+                self.gap(rig);
                 rig.core.ingest(dropped());
                 let mut what = String::from("gap:");
                 for _ in 0..rnd.below(4) {
                     match rnd.below(3) {
                         0 => {
-                            let many = if rnd.below(8) == 0 { 40 } else { 1 };
+                            let many = match rnd.below(8) {
+                                0 => 40,
+                                1 => 150,
+                                _ => 1,
+                            };
                             for _ in 0..many {
                                 self.server.add("someone", format!("missed {step}"));
                             }
@@ -199,6 +631,7 @@ impl Run {
                 self.log.push(what);
             }
             5 | 6 => {
+                self.asked += 1;
                 let core = rig.core.clone();
                 self.tasks.push(tokio::spawn(async move {
                     let _ = core.load_older(channel()).await;
@@ -211,17 +644,85 @@ impl Run {
                 let text = format!("mine {step}");
                 let draft = MessageDraft {
                     text: text.clone(),
+                    files: vec![file()],
                     ..MessageDraft::default()
                 };
                 match rig.core.send_message(channel(), draft).await {
-                    Ok(nonce) => self.unsent.push(Unsent { nonce, text, ack }),
+                    Ok(nonce) => {
+                        self.nonces.push((nonce.clone(), text.clone()));
+                        self.unsent.push(Unsent {
+                            nonce,
+                            text,
+                            ack,
+                            stored: None,
+                            cut_off: false,
+                        });
+                    }
                     Err(error) => panic!("send: {error}"),
                 }
                 self.log.push("send".into());
             }
             8 => {
-                let echoed = rnd.below(2) == 0;
-                self.process_send(rig, echoed);
+                let echo = [Echo::Now, Echo::Later, Echo::Lost][rnd.below(3) as usize];
+                self.store_send(rig, echo);
+            }
+            15 | 16 => self.answer_send(rig, rnd.below(3) == 0),
+            17 => self.fault(rig, rnd),
+            18 | 19 => {
+                let by = [500, 1_500, 5_000, 70_000][rnd.below(4) as usize];
+                // What was asked before the tick has gone out.
+                self.drive(rig);
+                for _ in 0..200 {
+                    tokio::task::yield_now().await;
+                }
+                rig.clock.advance(by);
+                let waiting = rig.core.catch_up_waits_until(&channel()) > rig.clock.now_ms();
+                let pages = rig.backend.page_requests.load(Ordering::SeqCst);
+                rig.core.retry_due_queries();
+                self.drive(rig);
+                for _ in 0..200 {
+                    tokio::task::yield_now().await;
+                }
+                if waiting && rig.backend.page_requests.load(Ordering::SeqCst) != pages {
+                    self.broken.push("read during a server wait");
+                }
+                self.log.push(format!("timer +{by}"));
+            }
+            20 => self.retry(rig, rnd).await,
+            21 => {
+                // Someone else's message that happens to carry one of my nonces.
+                if !self.nonces.is_empty() {
+                    let nonce = self.nonces[rnd.below(self.nonces.len() as u64) as usize]
+                        .0
+                        .clone();
+                    let n = self.server.add("someone", format!("theirs {step}"));
+                    self.server.nonces.insert(n, nonce);
+                    self.server.publish(rig);
+                    self.broadcast(rig, "newMessage", json!({ "message": self.server.json(n) }));
+                    self.log.push(format!("new {n} with my nonce"));
+                }
+            }
+            22 => {
+                let gone = rnd.below(3) == 0 && !self.server.gone.is_empty();
+                let n = if gone {
+                    let at = rnd.below(self.server.gone.len() as u64) as usize;
+                    Some(self.server.gone[at])
+                } else {
+                    let at = rnd.below(self.server.held.len() as u64) as usize;
+                    self.server.held.keys().nth(at).copied()
+                };
+                if let Some(n) = n {
+                    self.open(rig, Some(n));
+                    self.log.push(format!("jump {n} gone={gone}"));
+                }
+            }
+            23 => {
+                self.asked += 1;
+                let core = rig.core.clone();
+                self.tasks.push(tokio::spawn(async move {
+                    let _ = core.load_newer(channel()).await;
+                }));
+                self.log.push("newer".into());
             }
             9 | 10 => {
                 if !self.gates.is_empty() {
@@ -242,23 +743,39 @@ impl Run {
             13 => {
                 self.sync(rig);
                 rig.core.close_conversation(channel());
+                // The list is gone from the screen: the next open sends all of it.
+                rig.rows.clear();
+                self.closed = true;
+                self.moved = true;
                 self.log.push("close".into());
             }
+            28 => {
+                // The reader scrolls up from the newest, or back to it.
+                if let Some(landing) = self.landing {
+                    self.at_newest = !self.at_newest && rig.core.at_live_edge(channel());
+                    rig.core.set_at_newest(channel(), landing, self.at_newest);
+                    self.log.push(format!("at newest {}", self.at_newest));
+                }
+            }
             _ => {
-                let core = rig.core.clone();
-                self.tasks.push(tokio::spawn(async move {
-                    let _ = core.open_conversation(channel()).await;
-                }));
+                self.open(rig, None);
                 self.log.push("open".into());
             }
         }
-        let core = rig.core.clone();
-        self.tasks
-            .push(tokio::spawn(async move { core.run_until_idle().await }));
+        // The rail beside the conversation shows the unread counts, so they are kept up.
+        rig.core.communities();
+        self.drive(rig);
         for _ in 0..rnd.below(40) {
             tokio::task::yield_now().await;
         }
         self.sync(rig);
+        // The server hears of a read mark at once.
+        self.drive(rig);
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        self.read_marks(rig);
+        self.check(rig);
         self.log.push(format!(
             "  rows {:?}",
             rig.ids().join(" ").replace("m-", "")
@@ -267,18 +784,18 @@ impl Run {
 
     async fn finish(&mut self, rig: &mut Rig) -> Vec<&'static str> {
         rig.backend.gate.lock().unwrap().take();
+        rig.backend.page_error.lock().unwrap().take();
+        rig.backend.around_error.lock().unwrap().take();
         for gate in self.gates.drain(..) {
             let _ = gate.send(());
         }
         // `run_until_idle` doesn't end while a send waits for its answer: answer them beside it.
-        let core = rig.core.clone();
-        self.tasks
-            .push(tokio::spawn(async move { core.run_until_idle().await }));
+        self.drive(rig);
         for _ in 0..STEPS {
             for _ in 0..100 {
                 tokio::task::yield_now().await;
             }
-            self.process_send(rig, false);
+            self.answer_send(rig, false);
         }
         if !self.unsent.is_empty() {
             return vec!["send never went"];
@@ -291,15 +808,96 @@ impl Run {
                 return vec!["hang"];
             }
         }
-        rig.core.open_conversation(channel()).await.unwrap();
         rig.core.run_until_idle().await;
         self.sync(rig);
-
+        // Only what the user would do: rows on screen get no second open.
+        if rig.rows.is_empty() {
+            self.moved = true;
+            self.closed = false;
+            rig.core.open_conversation_unread(channel()).await.unwrap();
+        }
+        let pages = |rig: &Rig| rig.backend.page_requests.load(Ordering::SeqCst);
+        let before = pages(rig);
+        let mut last = before;
+        for _ in 0..8 {
+            rig.clock.advance(70_000);
+            rig.core.retry_due_queries();
+            rig.core.run_until_idle().await;
+            last = pages(rig);
+        }
+        rig.clock.advance(400_000);
+        rig.core.retry_due_queries();
+        rig.core.run_until_idle().await;
+        self.sync(rig);
         let mut wrong = Vec::new();
+        if pages(rig) != last {
+            wrong.push("still retrying");
+        }
+        // One catch-up is at most a handful of pages here.
+        if last - before > 20 {
+            wrong.push("too many reads");
+        }
+        for _ in 0..40 {
+            if rig.core.at_live_edge(channel()) {
+                break;
+            }
+            rig.core.load_newer(channel()).await.unwrap();
+            rig.core.run_until_idle().await;
+        }
+        self.sync(rig);
+        // Broadcasts still on their way come last, so that no reset hides how the pages left it.
+        self.flush_echoes(rig);
+        rig.core.run_until_idle().await;
+        self.sync(rig);
+        // The reader goes down to the newest: it's marked as read.
+        if let Some(landing) = self.landing {
+            rig.core.set_at_newest(channel(), landing, true);
+            rig.core.run_until_idle().await;
+            self.sync(rig);
+        }
+        let newest = rig
+            .rows
+            .iter()
+            .rev()
+            .find_map(|row| row.id.as_deref().and_then(number));
+        let marked = rig
+            .realtime
+            .emitted
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(name, _)| name == "markAsRead")
+            .and_then(|(_, payload)| number(payload["lastReadMessageId"].as_str()?));
+        if newest != marked {
+            wrong.push("newest not marked read");
+        }
+        self.check(rig);
+        let total = u64::from(self.asked + self.faults) * 2 + 2 * STEPS as u64;
+        if pages(rig) > total * 4 {
+            wrong.push("too many reads");
+        }
+        wrong.append(&mut self.broken);
         let mut shown = Vec::new();
+        let mut in_order = Vec::new();
+        let oldest_shown = rig
+            .rows
+            .iter()
+            .filter_map(|row| row.id.as_deref().and_then(number))
+            .filter(|n| !self.mine.contains(n))
+            .min();
         for row in &rig.rows {
             let Some(n) = row.id.as_deref().and_then(number) else {
-                wrong.push("unsettled row");
+                // Still pending or failed: fine only for a message the server doesn't have, or one
+                // older than what was read.
+                let held = row
+                    .client_nonce
+                    .as_deref()
+                    .and_then(|nonce| self.server.mine_with(nonce))
+                    .filter(|n| self.server.held.contains_key(n));
+                if held.is_some_and(|n| oldest_shown.is_some_and(|oldest| n >= oldest)) {
+                    wrong.push("unsettled row of a saved message");
+                }
                 continue;
             };
             match self.server.held.get(&n) {
@@ -312,14 +910,11 @@ impl Run {
                 }
             }
             shown.push(n);
+            if !self.typed_here.contains(&row.seq) {
+                in_order.push(n);
+            }
         }
-        // Our own rows sit where they were typed, which need not be the server's order.
-        let others: Vec<u32> = shown
-            .iter()
-            .copied()
-            .filter(|n| !self.mine.contains(n))
-            .collect();
-        if !others.is_sorted() {
+        if !in_order.is_sorted() {
             wrong.push("out of order");
         }
         let mut sorted = shown.clone();
@@ -327,7 +922,7 @@ impl Run {
         if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
             wrong.push("duplicate");
         }
-        if let Some(&oldest) = sorted.first() {
+        if let Some(oldest) = oldest_shown {
             if self
                 .server
                 .held
@@ -343,6 +938,27 @@ impl Run {
             }
         } else if !self.server.held.is_empty() {
             wrong.push("blank");
+        }
+        let uploads = rig.backend.uploads.lock().unwrap().clone();
+        let attaches = rig.backend.attaches.lock().unwrap().clone();
+        for (nonce, _) in &self.nonces {
+            let Some(n) = self.server.mine_with(nonce) else {
+                continue;
+            };
+            let held = self.server.held.contains_key(&n);
+            let message = id(n);
+            let uploaded = uploads
+                .iter()
+                .filter(|(_, _, to)| to.as_deref() == Some(message.as_str()))
+                .count();
+            let attached = attaches.iter().filter(|(to, _)| *to == message).count();
+            if uploaded > 1 || attached > 1 {
+                wrong.push("file sent twice");
+            }
+            // Settled, so the message's id was learned.
+            if held && rig.core.send_state(nonce).is_none() && (uploaded != 1 || attached != 1) {
+                wrong.push("file never sent");
+            }
         }
         wrong.sort_unstable();
         wrong.dedup();
@@ -361,8 +977,11 @@ async fn run(seed: u64) -> (Vec<&'static str>, Vec<String>) {
         let n = run.server.next;
         run.server.add("someone", format!("m {n}"));
     }
-    let mut rig = Rig::new().signed_in().await;
+    run.server.read = run.server.next - 1;
+    let rig = Rig::new();
     run.server.publish(&rig);
+    let mut rig = rig.signed_in().await;
+    rig.core.communities();
     rig.core.open_conversation(channel()).await.unwrap();
     rig.core.run_until_idle().await;
     run.sync(&mut rig);
@@ -382,7 +1001,10 @@ async fn interleaved_resyncs_end_with_what_the_server_holds() {
     };
     let seeds = match number("RESYNC_FUZZ_SEED") {
         Some(seed) => seed..=seed,
-        None => 1..=number("RESYNC_FUZZ_SEEDS").unwrap_or(SEEDS),
+        None => {
+            let first = number("RESYNC_FUZZ_FIRST").unwrap_or(1);
+            first..=first + number("RESYNC_FUZZ_SEEDS").unwrap_or(SEEDS) - 1
+        }
     };
     let one = seeds.start() == seeds.end();
     let total = seeds.end() - seeds.start() + 1;
@@ -393,6 +1015,9 @@ async fn interleaved_resyncs_end_with_what_the_server_holds() {
             println!("{}", log.join("\n"));
         }
         if !wrong.is_empty() {
+            if failures.is_empty() && !one {
+                println!("seed {seed}:\n{}", log.join("\n"));
+            }
             failures.entry(wrong).or_default().push(seed);
         }
     }

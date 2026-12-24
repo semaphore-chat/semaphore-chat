@@ -1071,3 +1071,38 @@ async fn signing_out_deletes_the_copy() {
     rig.core.sign_out().await.unwrap();
     assert!(!file.exists());
 }
+
+#[tokio::test]
+async fn files_of_a_send_whose_ack_was_lost_upload_once_after_the_catch_up() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let (ack, later) = oneshot::channel();
+    rig.realtime.ack(Ack::Later(later));
+    let nonce = rig
+        .core
+        .send_message(channel(), draft_with(&[("a.txt", 10)]))
+        .await
+        .unwrap();
+    let running = start(&rig);
+    wait_until(|| rig.realtime.sent_nonces().contains(&nonce)).await;
+    // The server saved it; the socket drops before its answer and its echo.
+    let mut saved = message("real", ME, "with files");
+    saved.client_nonce = Some(nonce.clone());
+    let mut rows = history("m", 1);
+    rows.insert(0, saved);
+    rig.core.ingest(dropped());
+    rig.backend.set_messages(rows);
+    rig.core.ingest(connected());
+    wait_until(|| rig.backend.attaches.lock().unwrap().len() == 1).await;
+    ack.send(Ok(vec![json!({ "ok": true, "messageId": "real" })]))
+        .unwrap();
+    rig.core.retry_send(nonce).await.unwrap();
+    running.await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.backend.uploads.lock().unwrap().len(), 1);
+    assert_eq!(rig.backend.attaches.lock().unwrap().len(), 1);
+    assert_eq!(rig.ids(), ["m-0", "real"]);
+}

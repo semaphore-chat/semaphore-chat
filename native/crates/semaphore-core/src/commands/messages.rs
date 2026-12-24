@@ -420,7 +420,11 @@ impl Core {
                         .windows
                         .get(&conversation)
                         .is_some_and(|window| !window.is_loaded() && window.load.is_none());
-                nothing.then(|| state.begin_open(&conversation, Want::Visit))
+                nothing.then(|| {
+                    // The jump took its divider when it began: more may be unread by now.
+                    state.retake_marker(&conversation);
+                    state.begin_open(&conversation, Want::Visit)
+                })
             });
             if let Some(step) = step
                 && let Err(error) = self.finish_open(&conversation, step).await
