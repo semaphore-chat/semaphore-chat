@@ -201,11 +201,24 @@ check "the app knows both shortcut names (identity.rs)" \
 
 # Installed files: both File lines carry /oname, and the uninstaller removes the install tree.
 files_installed="$(printf '%s\n' "$section_install" | grep -cE '^ *File "/oname=' || true)"
-check "two files installed (exe and licences)" test "$files_installed" -eq 2
+check "three files installed (exe and both licence files)" test "$files_installed" -eq 3
+check "the project licence is installed" grep -qF 'File "/oname=LICENSE.md" "${PROJECT_LICENCE}"' <<<"$section_install"
+check "it is the repository's LICENSE.md" grep -qF 'PROJECT_LICENCE_ABS="$(absolute "$ROOT/LICENSE.md")"' "$PACKAGE"
+delete_copy="$(awk '/^!macro DeleteCopyIn/{f=1} f{print} /^!macroend/{if(f)exit}' "$SCRIPT")"
+for installed in 'THIRD-PARTY-LICENCES.txt' 'LICENSE.md'; do
+  check "a move deletes the previous copy's $installed" grep -qF "Delete \"\${DIR}\\$installed\"" <<<"$delete_copy"
+done
+# The licence file's text is written by the Windows job, not by package-windows.sh.
+WORKFLOW="$ROOT/.github/workflows/native-package.yml"
+check "the Windows licences carry the font licence (OFL)" \
+  grep -qF '(Get-Content -Raw -Encoding utf8 crates/semaphore-ui/assets/fonts/LICENSE)' "$WORKFLOW"
+check "the Windows licences carry the Lucide licence" \
+  grep -qF '(Get-Content -Raw -Encoding utf8 ../design/icons/LICENSE)' "$WORKFLOW"
+check "the zip carries LICENSE.md" grep -qF 'Compress-Archive -Path "$out/semaphore-app.exe", "$out/LICENSE.md"' "$WORKFLOW"
 check "uninstaller is written into the install tree" grep -qF 'WriteUninstaller "$INSTDIR\${UNINSTALLER_NAME}"' "$SCRIPT"
 check "uninstall removes the directory only when empty" grep -qxF '  RMDir "$INSTDIR"' <<<"$section_uninstall"
 check "uninstall never deletes recursively" bash -c '! grep -qE "^ *RMDir /r" "$1"' _ "$SCRIPT"
-for installed in '${APP_EXE_NAME}' 'THIRD-PARTY-LICENCES.txt' '${UNINSTALLER_NAME}'; do
+for installed in '${APP_EXE_NAME}' 'THIRD-PARTY-LICENCES.txt' 'LICENSE.md' '${UNINSTALLER_NAME}'; do
   check "uninstall deletes $installed" grep -qF "Delete \"\$INSTDIR\\$installed\"" <<<"$section_uninstall"
 done
 
@@ -311,7 +324,7 @@ for version in 0.10.0 1.2.3-rc.1; do
   check "compiler used solid lzma" grep -qF 'Using lzma (compress whole) compression' "$log"
   check "installer is NSIS 3 Unicode" grep -qF 'SubType = NSIS-3 Unicode' <(7z l "$file")
   listing="$(7z l "$file")"
-  for entry in semaphore-app.exe THIRD-PARTY-LICENCES.txt "Uninstall Semaphore.exe"; do
+  for entry in semaphore-app.exe THIRD-PARTY-LICENCES.txt LICENSE.md "Uninstall Semaphore.exe"; do
     if grep -qF "$entry" <<<"$listing"; then
       ok "7z lists $entry"
     else
