@@ -37,8 +37,6 @@ const Pictures = () => (
 const never = () => URL.createObjectURL(new MediaSource());
 const noop = () => undefined;
 
-export default { title: 'Kit/MediaLoading' };
-
 export const OverPictures = () => (
   <KitStage>
     <Pictures />
