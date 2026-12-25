@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests release-parts.sh (the `Parts:` line, in temporary git repositories with tags),
-# release-version.sh, release-needs-build.sh, the release notes of a partial release, and that no
+# release-version.sh, previous-release.sh, release-needs-build.sh, the release notes of a partial release, and that no
 # app crate depends on a crate that counts for the other app only.
 #
 #   .github/scripts/test-release-parts.sh
@@ -345,6 +345,37 @@ for bad in 'v1.2.3-rc.1' 'v1.2' 'v01.2.3' 'v1.2.3;echo x' $'v1.2.3\nversion=9'; 
   if version branch main "$bad"; then fail "input $bad was accepted"; fi
 done
 ok "anything else is refused, from a tag or an input"
+
+echo "== previous-release.sh"
+# previous <version> <expected>
+previous() {
+  local got
+  got="$("$SCRIPTS/previous-release.sh" "$1")" || fail "previous-release.sh $1 failed"
+  [ "$got" = "$2" ] || fail "previous release of $1: got '$got', not '$2'"
+}
+newrepo 0.9.0
+previous 0.9.0 ""
+previous 0.1.0 ""
+git tag v0.14.0; git tag v0.14.1; git tag v0.9.10
+git tag v0.20.0-rc.1; git tag native-v0.19.0; git tag v0.19; git tag v0.019.0
+# Tagged off this branch's line, where `git describe` can't find it.
+git checkout -q -b side; change backend/a; git add -A; git commit -qm side; git tag v0.16.1
+git checkout -q -; change backend/b; git add -A; git commit -qm main
+previous 0.17.0 v0.16.1
+previous 0.16.1 v0.14.1
+previous 0.14.1 v0.14.0
+previous 0.14.0 v0.9.10
+previous 0.9.10 v0.9.0
+previous 99.0.0 v0.16.1
+ok "the highest lower plain tag, on any branch, compared as numbers"
+for bad in v1.2.3 1.2 '1.2.3;echo x' $'1.2.3\nv9'; do
+  if "$SCRIPTS/previous-release.sh" "$bad" >"$work/out" 2>"$work/err"; then fail "version $bad was accepted"; fi
+done
+ok "a version that isn't X.Y.Z is refused"
+# shellcheck disable=SC2016
+grep -qF '.github/scripts/previous-release.sh "$version"' "$ROOT/.github/workflows/release.yml" \
+  || fail "release.yml doesn't use previous-release.sh"
+ok "release.yml uses it"
 
 echo "== release-needs-build.sh"
 needs() {

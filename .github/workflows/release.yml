@@ -54,6 +54,7 @@ on:
       - '.github/scripts/release-parts.sh'
       - '.github/scripts/release-version.sh'
       - '.github/scripts/release-needs-build.sh'
+      - '.github/scripts/previous-release.sh'
       - '.github/scripts/test-release-parts.sh'
       - 'native/scripts/assemble-release.py'
       - 'native/scripts/release-notes.sh'
@@ -150,7 +151,7 @@ jobs:
           fi
           # The release this one follows, named explicitly for GitHub's generated notes:
           # left to itself GitHub may pick one of the retired native-v* pre-releases.
-          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "HEAD^" 2>/dev/null || true)"
+          previous="$(.github/scripts/previous-release.sh "$version")"
           {
             echo "version=$version"
             echo "tag=$tag"
