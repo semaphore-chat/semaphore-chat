@@ -33,8 +33,7 @@ export class PublicSettingsResponseDto {
   name: string;
 
   /**
-   * What the apps may count on from this server: raised when one has to tell
-   * that a server has something. Not the version.
+   * Raised when the server gains something apps must detect; not the version.
    */
   @ApiProperty({ type: 'integer' })
   apiLevel: number;

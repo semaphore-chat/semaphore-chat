@@ -12663,7 +12663,7 @@
           },
           "apiLevel": {
             "type": "integer",
-            "description": "What the apps may count on from this server: raised when one has to tell\nthat a server has something. Not the version."
+            "description": "Raised when the server gains something apps must detect; not the version."
           },
           "registrationMode": {
             "allOf": [
