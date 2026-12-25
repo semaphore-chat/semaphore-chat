@@ -160,7 +160,7 @@ internal fun rememberDeliveryCard(
 fun PushSetupHost(model: AppModel) {
     val context = LocalContext.current
     // Only while a registration is under way: nothing is pending in Choose until a pick.
-    val state = rememberPushFacts { facts -> setupStage(facts) is SetupStage.Connecting }
+    val state = rememberPushFacts(poll = { setupStage(it) is SetupStage.Connecting })
     // Back from installing or opening a distributor: run the decision so it registers now.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { PushController.refresh(context) }
     val stage = state.facts?.let { Load.Ready(setupStage(it)) } ?: Load.Loading

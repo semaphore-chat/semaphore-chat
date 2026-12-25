@@ -366,9 +366,12 @@ private fun VoiceSettingsHost(model: AppModel) {
     val ringing by model.ringing.collectOnMain()
     val inCall = room != null || ringing != null
     val test = remember(store) {
-        DeviceTest(AndroidMicSource(), AndroidCameraSource(context), { store.settings.value }) {
-            model.voice?.room?.value != null || model.ringing.value != null || phoneInCall(context)
-        }
+        DeviceTest(
+            AndroidMicSource(),
+            AndroidCameraSource(context),
+            settings = { store.settings.value },
+            busy = { model.voice?.room?.value != null || model.ringing.value != null || phoneInCall(context) },
+        )
     }
     DeviceTestEffects(test, inCall)
     val testing by test.state.collectOnMain()
