@@ -416,7 +416,7 @@ fn the_call_is_drawn_again_when_my_timeout_passes(cx: &mut TestAppContext) {
 }
 
 /// A connected call with push to talk on, in the app.
-fn talking_call(cx: &mut TestAppContext) -> App {
+pub(super) fn talking_call(cx: &mut TestAppContext) -> App {
     let mut app = sound_app(cx, |settings| {
         settings.voice.input_mode = crate::settings::InputMode::PushToTalk;
     });

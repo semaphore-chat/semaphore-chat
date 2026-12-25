@@ -1,7 +1,7 @@
 //! Quitting while files are on their way asks first: closing the window when that quits, Quit in
 //! the menu, its keys and the tray, and the updater's restart. Closing to the tray doesn't ask,
-//! and neither does anything the system does to end the app (shutdown, logout): those never come
-//! through here.
+//! and neither does a system shutdown, which never comes through here. A Linux desktop such as
+//! KDE closes windows at logout as the close button does, so that asks too (then "Log Out Anyway").
 
 use super::AppRoot;
 use gpui_kit::*;
@@ -18,19 +18,49 @@ pub enum QuitThen {
 
 /// Sends with files that core doesn't have yet: the composer's files are still being opened.
 #[derive(Default)]
-struct Preparing(Arc<()>);
+struct Preparing {
+    held: Arc<()>,
+    /// Who last asked, to be told when a send stops counting.
+    asked: Option<WeakEntity<AppRoot>>,
+}
 
 impl Global for Preparing {}
 
-/// Counts a send with files as on its way for as long as the result is held.
-pub(crate) fn preparing(cx: &mut App) -> Arc<()> {
-    cx.default_global::<Preparing>().0.clone()
+/// Dropped in this order: the count is down by the time the channel closes.
+pub(crate) struct PreparingSend {
+    _held: Arc<()>,
+    _dropped: async_channel::Sender<()>,
 }
 
-/// Quit, unless there is something to ask first.
+/// Counts a send with files as on its way for as long as the result is held. Letting go settles
+/// an open question, whether or not the send, or its pane, is still there to say anything.
+pub(crate) fn preparing(cx: &mut App) -> PreparingSend {
+    let held = cx.default_global::<Preparing>().held.clone();
+    let (sender, dropped) = async_channel::bounded::<()>(1);
+    cx.spawn(async move |cx| {
+        let _ = dropped.recv().await;
+        cx.update(|cx| {
+            if let Some(root) = cx.default_global::<Preparing>().asked.clone() {
+                root.update(cx, |root, cx| root.settle_quit_question(cx))
+                    .ok();
+            }
+        });
+    })
+    .detach();
+    PreparingSend {
+        _held: held,
+        _dropped: sender,
+    }
+}
+
+/// Quit, unless there is something to ask first. Asked again while the window is not in front,
+/// it quits: a question nobody can see must not keep the app running.
 pub(crate) fn request(root: &WeakEntity<AppRoot>, cx: &mut App) {
     let held = root
-        .update(cx, |root, cx| root.hold_quit(QuitThen::Quit, cx))
+        .update(cx, |root, cx| {
+            let unseen = root.quit_question.is_some() && cx.active_window() != Some(root.window);
+            !unseen && root.hold_quit(QuitThen::Quit, cx)
+        })
         .unwrap_or(false);
     if !held {
         quit(cx);
@@ -44,7 +74,7 @@ pub(crate) struct Quits(pub usize);
 #[cfg(test)]
 impl Global for Quits {}
 
-fn quit(cx: &mut App) {
+pub(crate) fn quit(cx: &mut App) {
     // The test platform's quit does nothing that can be seen.
     #[cfg(test)]
     {
@@ -58,7 +88,7 @@ impl AppRoot {
     /// waits for Retry is not.
     fn uploading(&self, cx: &App) -> bool {
         cx.try_global::<Preparing>()
-            .is_some_and(|preparing| Arc::strong_count(&preparing.0) > 1)
+            .is_some_and(|preparing| Arc::strong_count(&preparing.held) > 1)
             || self.core().is_some_and(|core| {
                 core.outgoing()
                     .files
@@ -74,6 +104,7 @@ impl AppRoot {
             return false;
         }
         self.quit_question = Some(then);
+        cx.default_global::<Preparing>().asked = Some(cx.entity().downgrade());
         // The caller may be inside the window's update: show it once that is over.
         cx.defer(crate::desktop::bring_up);
         cx.notify();

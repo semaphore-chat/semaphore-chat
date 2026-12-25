@@ -353,13 +353,21 @@ pub fn attach(services: DesktopServices, app: &Entity<AppRoot>, window: &mut Win
     .detach();
 }
 
-/// The window back on screen, for a question it has to ask.
+/// The window back on screen, for a question it has to ask, with no dropdown over it. A hidden
+/// window that can't be shown again can't ask: the app quits.
 pub(crate) fn bring_up(cx: &mut App) {
     let Some(shell) = cx.try_global::<DesktopShell>() else {
         return;
     };
     let (window, app, hidden) = (shell.window, shell.app.clone(), shell.hidden.clone());
-    let _ = window.update(cx, |_, window, _| show(window, &hidden, None));
+    let shown = window.update(cx, |_, window, cx| {
+        semaphore_ui::kit::close_dropdowns(window, cx);
+        show(window, &hidden, None);
+    });
+    if shown.is_err() || hidden.get() {
+        crate::root::quit::quit(cx);
+        return;
+    }
     let _ = app.update(cx, |root, cx| root.check_idle(cx));
 }
 
@@ -373,6 +381,12 @@ pub(crate) fn test_shell(app: &Entity<AppRoot>, window: AnyWindowHandle, cx: &mu
         app: app.downgrade(),
         hidden: Rc::default(),
     });
+}
+
+/// As if closed to the tray. The test platform can't show a window again.
+#[cfg(test)]
+pub(crate) fn test_hide(cx: &mut App) {
+    cx.global::<DesktopShell>().hidden.set(true);
 }
 
 /// Shows the window if it's hidden, and brings it to the front.

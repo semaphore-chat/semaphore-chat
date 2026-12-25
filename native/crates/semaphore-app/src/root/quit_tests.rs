@@ -4,9 +4,9 @@
 use super::AppRoot;
 use super::inbox::tests::test_config;
 use super::quit::{Quits, preparing};
-use super::reopen_tests::{App, app};
+use super::reopen_tests::{App, app, talking_call};
 use crate::conversation::reopen_tests::common::{CHANNEL, dropped};
-use crate::desktop::{close_or_hide, close_step, handle, test_shell};
+use crate::desktop::{close_or_hide, close_step, handle, test_hide, test_shell};
 use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
@@ -247,4 +247,125 @@ fn files_the_app_is_still_reading_count(cx: &mut TestAppContext) {
     drop(reading);
     tray_quit(cx);
     assert_eq!(quits(cx), 1);
+}
+
+/// The question is inside the root's key handlers: the release still closes the microphone.
+#[gpui_kit::test]
+fn push_to_talk_is_released_while_asked(cx: &mut TestAppContext) {
+    let mut app = talking_call(cx);
+    cx.update(|cx| {
+        crate::menu::init(cx);
+        test_shell(&app.app.root, app.app.window, cx);
+    });
+    app.app.root.update(cx, |root, cx| {
+        root.update_settings(cx, |settings| {
+            settings.voice.push_to_talk_key = Some("f8".into());
+        });
+    });
+    app.pump(cx);
+    let call = *app.core.media.last_call.lock().unwrap();
+    app.core.core.ingest_media(
+        call,
+        semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Connected,
+            local: semaphore_core::model::LocalMediaView {
+                may_speak: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    app.app.root.update(cx, |root, cx| root.refresh_stage(cx));
+    let engine = app
+        .app
+        .root
+        .read_with(cx, |root, _| root.voice.as_ref().unwrap().engine.clone());
+    let key = Keystroke::parse("f8").expect("a key");
+    // Out of the composer, where a key types.
+    cx.update_window(app.app.window, |_, window, cx| {
+        let focus = app.app.root.read(cx).root_focus.clone();
+        window.focus(&focus, cx);
+        window.render_frame(cx);
+        let keystroke = key.clone();
+        window.dispatch_event(
+            KeyDownEvent {
+                keystroke,
+                is_held: false,
+                prefer_character_input: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .expect("window");
+    assert!(engine.ptt_pressed(), "held");
+    let _reading = cx.update(preparing);
+    tray_quit(cx);
+    assert!(asks(&mut app, cx));
+    cx.update_window(app.app.window, |_, window, cx| {
+        window.dispatch_event(KeyUpEvent { keystroke: key }.to_platform_input(), cx);
+    })
+    .expect("window");
+    assert!(!engine.ptt_pressed(), "let go");
+}
+
+/// The window couldn't be brought up: the tray must still be able to end the app.
+#[gpui_kit::test]
+fn a_second_quit_behind_another_window_goes_through(cx: &mut TestAppContext) {
+    let mut app = quitting_app(cx);
+    let _reading = cx.update(preparing);
+    tray_quit(cx);
+    assert!(asks(&mut app, cx));
+    tray_quit(cx);
+    assert_eq!(quits(cx), 0, "the question is in front");
+    VisualTestContext::from_window(app.app.window, cx).deactivate_window();
+    tray_quit(cx);
+    assert_eq!(quits(cx), 1);
+}
+
+#[gpui_kit::test]
+fn a_hidden_window_that_cannot_be_shown_quits(cx: &mut TestAppContext) {
+    let mut app = quitting_app(cx);
+    let _reading = cx.update(preparing);
+    cx.update(test_hide);
+    tray_quit(cx);
+    app.pump(cx);
+    assert_eq!(quits(cx), 1);
+}
+
+/// With no event from core, and no pane to hear the send's answer.
+#[gpui_kit::test]
+fn the_question_goes_when_reading_the_files_ends(cx: &mut TestAppContext) {
+    let mut app = quitting_app(cx);
+    let reading = cx.update(preparing);
+    tray_quit(cx);
+    assert!(asks(&mut app, cx));
+    drop(reading);
+    cx.run_until_parked();
+    app.app
+        .root
+        .read_with(cx, |root, _| assert!(root.quit_question.is_none()));
+    assert_eq!(quits(cx), 0, "the app stays open");
+}
+
+/// Dropdowns are drawn above dialogs: they close for the question.
+#[gpui_kit::test]
+fn an_open_dropdown_closes_for_the_question(cx: &mut TestAppContext) {
+    let mut app = quitting_app(cx);
+    let _reading = cx.update(preparing);
+    let open = |app: &mut App, cx: &mut TestAppContext| {
+        app.pump(cx);
+        cx.update_window(app.app.window, |_, window, _| {
+            window.try_find("account-menu").is_some()
+        })
+        .expect("window")
+    };
+    press(&mut app, cx, "user-card-menu");
+    assert!(open(&mut app, cx));
+    tray_quit(cx);
+    assert!(asks(&mut app, cx));
+    assert!(!open(&mut app, cx));
+    // And the focus is the question's: Escape closes it.
+    cx.simulate_keystrokes(app.app.window, "escape");
+    assert!(!asks(&mut app, cx));
 }

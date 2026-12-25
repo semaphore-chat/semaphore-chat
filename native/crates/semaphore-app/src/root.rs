@@ -2243,7 +2243,6 @@ impl Render for AppRoot {
             .relative()
             .child(content)
             .children(self.crash_notice.dialog.clone())
-            .children(self.quit_dialog(cx))
             .when(toasts, |app| {
                 app.child(semaphore_ui::kit::ToastRegion::new())
             });
@@ -2272,7 +2271,9 @@ impl AppRoot {
             .size_full()
             .relative()
             .bg(sem.role.ground)
-            .text_color(sem.role.text);
+            .text_color(sem.role.text)
+            // Inside the root, so that push to talk's release is still heard while it is open.
+            .children(self.quit_dialog(cx));
         if let Restore::Unreachable { url, error } = self.restore.clone() {
             return root
                 .child(self.restore_screen(&url, &error, cx))
