@@ -208,6 +208,8 @@ pub(crate) struct State {
     /// Landings to send after this change's rows.
     pub landings: Vec<CoreEvent>,
     pub focused: bool,
+    /// The host's own "notify on this device" switch ([`Core::set_device_notifications`]).
+    pub device_notifications: Option<bool>,
     pub sends: HashMap<String, PendingSend>,
     /// Slow-mode waits, by channel.
     pub slowmode: crate::commands::slowmode::SlowmodeMarks,
@@ -328,6 +330,7 @@ impl State {
             next_landing: 0,
             landings: Vec::new(),
             focused: true,
+            device_notifications: None,
             sends: HashMap::new(),
             slowmode: Default::default(),
             ended_sends: Default::default(),
@@ -1131,6 +1134,13 @@ impl Core {
                 state.w2_withdraw_conversation(&conversation, None);
             }
         });
+    }
+
+    /// This device's own notification switch, for a host that keeps one (Android): from then on it
+    /// decides in place of the account's `desktopEnabled` whether notifications and their sounds
+    /// are raised here. Nothing is sent to the server.
+    pub fn set_device_notifications(&self, on: bool) {
+        self.write(|state, _| state.device_notifications = Some(on));
     }
 
     /// Whether a query is cached, and stale. For tests and diagnostics: a UI reads view models.

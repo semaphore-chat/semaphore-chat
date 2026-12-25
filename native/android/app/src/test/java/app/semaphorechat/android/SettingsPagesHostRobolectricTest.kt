@@ -17,6 +17,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -187,6 +188,8 @@ class SettingsPagesHostRobolectricTest {
     }
 
     private fun tap(tag: String) {
+        // The row is composed a moment after the store has the right that shows it.
+        until("one node tagged $tag") { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size == 1 }
         rule.onNodeWithTag(tag).performClick()
         rule.waitForIdle()
     }
