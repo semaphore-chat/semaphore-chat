@@ -41,6 +41,10 @@ struct DevTokens {
 }
 
 impl TokenSource for DevTokens {
+    fn room_close_ends_call(&self) -> bool {
+        false
+    }
+
     fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
         let token = token::dev_token(&self.room, &self.identity, &self.identity);
         Box::pin(async move { Ok(token) })

@@ -1219,6 +1219,13 @@ impl SemaphoreCore {
         })
     }
 
+    /// This device's own notification switch, in place of the account's `desktopEnabled`.
+    pub fn set_device_notifications(&self, on: bool) {
+        self.sync(move |core| {
+            core.set_device_notifications(on);
+        })
+    }
+
     pub fn session(&self) -> SessionState {
         self.sync(move |core| core.session())
     }
@@ -1598,6 +1605,10 @@ impl SemaphoreCore {
         self.sync(move |core| {
             core.ingest_media(call, media);
         })
+    }
+
+    pub fn room_close_ends_call(&self) -> bool {
+        self.sync(move |core| core.room_close_ends_call())
     }
 
     pub async fn voice_token(&self) -> Result<String, CoreError> {

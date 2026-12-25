@@ -7,15 +7,18 @@ harnesses emit.
 
 ## Run it
 
-```bash
-# Package this checkout and run everything (about 50 minutes, 30 of them scenario e, plus packaging)
-scripts/native-baseline/run.sh --build
+The Electron client has left this repository (0.16.1 was its last release), so the harness can't
+package it: pass `--app` an unpacked build of a release, the `linux-unpacked` layout.
 
-# Again without rebuilding, matching the native list test's history size
-scripts/native-baseline/run.sh --messages 100000 --out /tmp/baseline-100k
+```bash
+# Run everything (about 50 minutes, 30 of them scenario e)
+scripts/native-baseline/run.sh --app ~/semaphore-0.16.1/linux-unpacked
+
+# Matching the native list test's history size
+scripts/native-baseline/run.sh --app DIR --messages 100000 --out /tmp/baseline-100k
 
 # Some steps only, shortened: for working on the harness, not for numbers
-scripts/native-baseline/run.sh --steps a_idle,d_video_grid --window-scale 0.1 --keep
+scripts/native-baseline/run.sh --app DIR --steps a_idle,d_video_grid --window-scale 0.1 --keep
 
 scripts/test-stack.sh native-baseline down   # after --keep
 ```
@@ -131,7 +134,7 @@ don't move the pointer over the window, and keep it on an active workspace,
 visible and unobscured, because a hidden window throttles differently.
 
 ```bash
-scripts/native-baseline/run.sh --host --out /tmp/baseline-host \
+scripts/native-baseline/run.sh --app DIR --host --out /tmp/baseline-host \
   --steps disk,cold,a_idle,a_noinstrument,b_scroll,c_voice_audio,d_video_grid,e_idle_growth
 ```
 

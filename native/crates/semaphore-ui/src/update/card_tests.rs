@@ -76,3 +76,18 @@ fn a_package_with_no_command_offers_no_copy(cx: &mut TestAppContext) {
     rig.click(cx, "update-show-package");
     assert_eq!(rig.events(), [UpdateBannerEvent::ShowPackage]);
 }
+
+#[gpui_kit::test]
+fn an_available_update_offers_download_where_the_install_downloads(cx: &mut TestAppContext) {
+    let available = UpdateStatus::Available {
+        version: "1.4.0".into(),
+        notes_url: None,
+    };
+    let rig = card(cx, available.clone());
+    rig.click(cx, "update-download");
+    assert_eq!(rig.events(), [UpdateBannerEvent::Download]);
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |banner, cx| banner.set_manual(true, cx))
+    });
+    assert!(!rig.has(cx, "update-download"), "the zip only announces");
+}

@@ -1,6 +1,6 @@
 use super::*;
 use crate::panel::PanelClock;
-use semaphore_core::model::{LoadState, RemovalCause};
+use semaphore_core::model::RemovalCause;
 use std::prelude::rust_2024::test;
 
 // 2026-11-05 16:12:00 UTC
@@ -464,91 +464,6 @@ fn log_bylines_and_counts() {
     for (shown, total, label) in cases {
         assert_eq!(log_count(shown, total), label);
     }
-}
-
-// ---- What may be done to a member. ----
-
-fn target(
-    (ban, kick, timeout, lift, roles): (bool, bool, bool, bool, bool),
-    not_allowed: Option<NotAllowed>,
-) -> ModerationTargetView {
-    ModerationTargetView {
-        state: LoadState::Ready,
-        user_id: "u-4".into(),
-        can_ban: ban,
-        can_kick: kick,
-        can_timeout: timeout,
-        can_remove_timeout: lift,
-        can_change_roles: roles,
-        not_allowed,
-        timed_out_until_ms: lift.then_some(NOW + HOUR),
-        ..ModerationTargetView::default()
-    }
-}
-
-#[test]
-fn blocked_actions_carry_cores_reason() {
-    use MemberAction::*;
-    use NotAllowed::*;
-    const ALL: [MemberAction; 5] = [Kick, Timeout, RemoveTimeout, Ban, ChangeRoles];
-    let admin = target((true, true, true, true, true), None);
-    let outranked = target((false, false, false, false, false), Some(Rank));
-    let me = target((false, false, false, false, false), Some(SelfTarget));
-    let member = target((false, false, false, false, false), Some(Missing));
-    let kick_only = target((false, true, false, false, false), None);
-    let lifts_outranked = target((false, false, false, true, false), Some(Rank));
-    for action in ALL {
-        assert_eq!(blocked(&admin, action), None, "{action:?}");
-        assert_eq!(blocked(&me, action), Some(SelfTarget), "{action:?}");
-        assert_eq!(blocked(&member, action), Some(Missing), "{action:?}");
-    }
-    let cases = [
-        (&outranked, Kick, Some(Rank)),
-        (&outranked, Ban, Some(Rank)),
-        (&outranked, Timeout, Some(Rank)),
-        (&outranked, ChangeRoles, Some(Rank)),
-        (&outranked, RemoveTimeout, Some(Missing)),
-        (&kick_only, Kick, None),
-        (&kick_only, Ban, Some(Missing)),
-        (&kick_only, Timeout, Some(Missing)),
-        (&kick_only, ChangeRoles, Some(Missing)),
-        (&lifts_outranked, RemoveTimeout, None),
-    ];
-    for (target, action, reason) in cases {
-        assert_eq!(blocked(target, action), reason, "{action:?}");
-    }
-    assert_eq!(blocked_reason(Rank), "They rank the same as or above you");
-    assert_eq!(blocked_reason(SelfTarget), "You can't moderate yourself");
-    assert_eq!(blocked_reason(Missing), "You don't have permission");
-}
-
-#[test]
-fn per_action_reasons_win_over_the_shared_one() {
-    use MemberAction::*;
-    use NotAllowed::*;
-    // Kick allowed; ban outranked; timeout missing; roles outranked; no shared reason.
-    let mut mixed = target((false, true, false, false, false), None);
-    mixed.ban_not_allowed = Some(Rank);
-    mixed.timeout_not_allowed = Some(Missing);
-    mixed.roles_not_allowed = Some(Rank);
-    let cases = [
-        (Kick, None),
-        (Ban, Some(Rank)),
-        (Timeout, Some(Missing)),
-        (ChangeRoles, Some(Rank)),
-        (RemoveTimeout, Some(Missing)),
-    ];
-    for (action, reason) in cases {
-        assert_eq!(blocked(&mixed, action), reason, "{action:?}");
-    }
-    // A per-action reason beats the shared one; self beats everything.
-    let mut outranked = target((false, false, false, false, false), Some(Rank));
-    outranked.kick_not_allowed = Some(Missing);
-    assert_eq!(blocked(&outranked, Kick), Some(Missing));
-    assert_eq!(blocked(&outranked, Ban), Some(Rank));
-    let mut me = target((false, false, false, false, false), Some(SelfTarget));
-    me.ban_not_allowed = Some(Missing);
-    assert_eq!(blocked(&me, Ban), Some(SelfTarget));
 }
 
 #[test]

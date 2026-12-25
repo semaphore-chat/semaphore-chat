@@ -412,6 +412,8 @@ class IncomingCalls(
     rooms: StateFlow<*>? = null,
     /** The ring is answered from a headset, car or watch and waits to be joined: it shows and sounds nowhere. */
     private val answered: (Ring) -> Boolean = { false },
+    /** "Notifications on this phone" is off: a ring is for the app on screen only. */
+    private val phoneOff: () -> Boolean = { false },
 ) {
     val controller = IncomingCallController(outputs, scope, expire = expire)
 
@@ -437,6 +439,7 @@ class IncomingCalls(
     fun refresh() = controller.update {
         val view = runCatching { read() }.getOrNull()
         val ring = view?.let { Ring.of(it, RingTokens.get(it.dmGroupId)) }
+            ?.takeUnless { !foreground && phoneOff() }
         val room = callRoom()
         val inCall = room != null && room != DmCallRef(ring?.dmGroupId ?: "")
         telecom?.push(ring)

@@ -46,7 +46,7 @@ data class CallMediaDetails(
 )
 
 /** The last failed join, as the sheet shows it: never the error's own words (those may name a host). */
-data class FailedJoinDetails(val kind: JoinFailureKind, val durationMs: Long, val atMs: Long)
+data class FailedJoinDetails(val label: String, val durationMs: Long, val atMs: Long)
 
 /** One line of core's voice event log. */
 data class CallDetailsEvent(val atMs: Long, val message: String)
@@ -274,7 +274,7 @@ private fun CallDetailsBody(model: CallDetailsModel, zone: ZoneId) {
     }
     model.lastFailure?.let { failure ->
         Section("Last failed join") {
-            DetailRow("Why", joinFailureLabel(failure.kind))
+            DetailRow("Why", failure.label)
             DetailRow("After", durationText(failure.durationMs))
             DetailRow("At", detailsClock(failure.atMs, zone))
         }

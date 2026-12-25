@@ -117,6 +117,37 @@ class PushServiceRobolectricTest {
     )
 
     @Test
+    fun withThisPhonesNotificationsOffAMessagePushStillArrivingShowsNothing() {
+        PrefsPushStore(app).phoneOff = true
+        service().onMessage(PushMessage(payload(), true), INSTANCE_DEFAULT)
+        assertEquals(0, manager.activeNotifications.size)
+        PrefsPushStore(app).phoneOff = false
+        service().onMessage(PushMessage(payload(), true), INSTANCE_DEFAULT)
+        assertTrue(posted("channel:$channel") != null)
+    }
+
+    private fun callPush(type: String, extra: String) = """
+        {"title":"Priya","body":"","tag":"call",
+         "data":{"type":"$type","dmGroupId":"$group",$extra}}
+    """.trimIndent().toByteArray()
+
+    private fun offScreen(onScreen: Boolean = false) = service().apply { appOnScreen = { onScreen } }
+
+    @Test
+    fun switchedOffAndOffScreenAFriendRequestShowsNothing() {
+        val request = """{"title":"Priya","body":"Sent you a friend request","tag":"friend-request:$group",
+            "data":{"type":"FRIEND_REQUEST","v":1,"friendshipId":"$group","senderId":"$channel",
+                    "senderName":"Priya","sentAt":9}}""".toByteArray()
+        assertTrue(parsePush(request) is PushPayload.FriendRequest)
+        PrefsPushStore(app).phoneOff = true
+        offScreen().onMessage(PushMessage(request, true), INSTANCE_DEFAULT)
+        assertEquals(0, manager.activeNotifications.size)
+        PrefsPushStore(app).phoneOff = false
+        offScreen().onMessage(PushMessage(request, true), INSTANCE_DEFAULT)
+        assertEquals(1, manager.activeNotifications.size)
+    }
+
+    @Test
     fun aMentionPushPostsOnTheMentionsChannelPrivatelyWithItsPublicVersion() {
         service().onMessage(PushMessage(payload(), true), INSTANCE_DEFAULT)
         val shown = checkNotNull(posted("channel:$channel")) { "not posted" }

@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -235,8 +237,15 @@ class DmDetailsActions(
  * members, with "Add people" and "Leave group"; a 1:1's other person and whether they are online.
  */
 @Composable
-fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActions) {
-    Sheet(open = open, onClose = actions.onClose, title = if (model.isGroup) PeopleText.MEMBERS else model.name) {
+fun DmDetailsSheet(
+    open: Boolean,
+    model: DmDetailsModel,
+    actions: DmDetailsActions,
+    /** In the Wide window's side panel, not a sheet. */
+    inPanel: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
+) {
+    SheetOrPanel(inPanel, open = open, title = if (model.isGroup) PeopleText.MEMBERS else model.name, onClose = actions.onClose) {
         val subtitle = when {
             model.isGroup -> memberCountText(model.members.size)
             model.online == true && model.idle -> PeopleText.IDLE
@@ -250,6 +259,7 @@ fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActio
         }
         LazyColumn(
             Modifier.weight(1f, fill = false).fillMaxWidth().testTag(PeopleText.MEMBERS_TAG),
+            state = listState,
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
         ) {
             val groups = if (model.isGroup) dmMemberGroups(model.members) else listOf(null to model.members)

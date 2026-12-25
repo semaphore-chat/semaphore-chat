@@ -22,9 +22,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -35,6 +39,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.kit.KitPalette
 import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.LocalSheetWatch
+import app.semaphorechat.android.kit.SheetWatch
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.layout.LocalDetailBeside
@@ -117,6 +123,8 @@ class TabletLayoutRobolectricTest {
                 centre = { (frame.detail as? Route.Channel)?.let { Chat(it) } },
                 onRetry = {},
                 phonePane = phonePaneOf(frame),
+                right = if (panelOpen) ({ Panel() }) else null,
+                rightLabel = "Members",
             )
         }
     }
@@ -148,8 +156,21 @@ class TabletLayoutRobolectricTest {
     /** Enough rows that the list is not clamped at its oldest end in a tall window (then the newest in view moves). */
     private val MESSAGES = 600
 
+    private var panelOpen by mutableStateOf(false)
+    private val sheets = SheetWatch()
+
+    @Composable
+    private fun Panel() {
+        Text("Members", Modifier.semantics { heading() })
+        Text("a member")
+    }
+
     private fun show() {
-        rule.setContent { SemaphoreTheme(palette) { KitRoot { Lounge() } } }
+        rule.setContent {
+            SemaphoreTheme(palette) {
+                KitRoot { CompositionLocalProvider(LocalSheetWatch provides sheets) { Lounge() } }
+            }
+        }
         rule.waitForIdle()
     }
 
@@ -199,6 +220,43 @@ class TabletLayoutRobolectricTest {
         assertTrue("the same list state after unfolding", chat === scroll)
         assertEquals("the same newest message in view after unfolding", newest, scroll.firstVisibleItemIndex)
         rule.onNodeWithText("half a thought", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun theSidePanelSitsBesideTheChatWithoutResettingItAndCoversNothing() {
+        show()
+        rule.onNodeWithTag("draft").performTextInput("half a thought")
+        rule.onNodeWithTag("messages").performScrollToIndex(MESSAGES / 2)
+        rule.onNodeWithTag("message-menu").performClick()
+        rule.waitForIdle()
+        val chat = scroll
+        val newest = scroll.firstVisibleItemIndex
+
+        rule.runOnIdle { panelOpen = true }
+        rule.waitForIdle()
+        pane("Members").assertExists()
+        rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Members")).assertExists()
+        assertTrue(
+            "right of the conversation",
+            rule.onNodeWithText("a member").getUnclippedBoundsInRoot().left >= pane(LoungePaneText.CENTRE).getUnclippedBoundsInRoot().right,
+        )
+        assertFalse("a pane is not a sheet: the chat is read", sheets.covering)
+        rule.onNodeWithTag("draft").assertExists()
+        assertTrue(chat === scroll)
+        assertEquals(newest, scroll.firstVisibleItemIndex)
+        rule.onNodeWithText("message menu open").assertExists()
+
+        // Folding to two panes takes the island away and leaves the chat as it was.
+        rule.runOnIdle { width.value = WidthRange.Compact }
+        rule.waitForIdle()
+        pane("Members").assertDoesNotExist()
+        rule.onNodeWithText("a member").assertDoesNotExist()
+        assertEquals("half a thought", observedDraft?.text)
+        rule.onNodeWithText("message menu open").assertExists()
+
+        rule.runOnIdle { panelOpen = false; width.value = WidthRange.Wide }
+        rule.waitForIdle()
+        pane("Members").assertDoesNotExist()
     }
 
     @Test

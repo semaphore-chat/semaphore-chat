@@ -8,6 +8,10 @@
 package app.semaphorechat.android
 
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -83,7 +87,11 @@ fun DmSheetsHost(
     sheet: DmSheet,
     onSheet: (DmSheet) -> Unit,
     onOpenPerson: (String) -> Unit = {},
+    /** The details are in the Wide window's side panel, whatever [sheet] says; Close is [onClosePanel]. */
+    inPanel: Boolean = false,
+    onClosePanel: () -> Unit = {},
 ) {
+    val listState = rememberLazyListState()
     val dms by model.store.inbox.dms.collectOnMain()
     val watched = remember(dmId) { model.store.watchDmPresence(dmId) }
     DisposableEffect(watched) { onDispose { model.store.forgetDmPresence(dmId) } }
@@ -92,25 +100,33 @@ fun DmSheetsHost(
     val leave = remember(dmId) { model.leaveStore() }
     val phase by leave.phase.collectOnMain()
     val ui = rememberCoroutineScope()
-    if (details != null && sheet == DmSheet.Details) {
+    // What Add people was opened from, shown again when it closes: in the panel by the device's
+    // memory there was no Details sheet, and a narrower window must not find one.
+    var beforePicker by rememberSaveable(dmId) { mutableStateOf(DmSheet.Details) }
+    if (details != null && (inPanel || sheet == DmSheet.Details)) {
         DmDetailsSheet(
             open = true,
             model = details,
             actions = DmDetailsActions(
-                onAddPeople = { onSheet(DmSheet.AddPeople) },
+                onAddPeople = {
+                    beforePicker = sheet
+                    onSheet(DmSheet.AddPeople)
+                },
                 onLeave = leave::ask,
-                onClose = { onSheet(DmSheet.None) },
+                onClose = if (inPanel) onClosePanel else ({ onSheet(DmSheet.None) }),
                 onOpenPerson = onOpenPerson,
                 onSearch = {
                     onSheet(DmSheet.None)
                     model.openSearch(dmId = dmId)
                 },
             ),
+            inPanel = inPanel,
+            listState = listState,
         )
     }
     if (sheet == DmSheet.AddPeople) {
         val store = remember(dmId) { model.addPeoplePicker(dmId) }
-        PeoplePickerHost(store, onClose = { onSheet(DmSheet.Details) }, onDone = { onSheet(DmSheet.Details) })
+        PeoplePickerHost(store, onClose = { onSheet(beforePicker) }, onDone = { onSheet(beforePicker) })
     }
     if (details != null) {
         LeaveGroupDialog(
@@ -135,7 +151,16 @@ fun DmSheetsHost(
  * ([MemberActionsHost]).
  */
 @Composable
-fun MembersSheetHost(model: AppModel, communityId: String, channelId: String? = null, onOpen: (String) -> Unit = {}, onClose: () -> Unit) {
+fun MembersSheetHost(
+    model: AppModel,
+    communityId: String,
+    channelId: String? = null,
+    onOpen: (String) -> Unit = {},
+    /** In the Wide window's side panel, not a sheet. */
+    inPanel: Boolean = false,
+    onClose: () -> Unit,
+) {
+    val listState = rememberLazyListState()
     // Opening the sheet reads again (this host leaves the composition when it closes).
     val watched = remember(communityId, channelId) {
         if (channelId == null) model.store.watchMembers(communityId) else model.store.watchChannelMembers(communityId, channelId)
@@ -150,7 +175,16 @@ fun MembersSheetHost(model: AppModel, communityId: String, channelId: String? = 
     } else {
         null
     }
-    MembersSheet(open = true, model = members, onRetry = model.store::retry, onClose = onClose, onOpen = onOpen, onLongPress = onLongPress)
+    MembersSheet(
+        open = true,
+        model = members,
+        onRetry = model.store::retry,
+        onClose = onClose,
+        onOpen = onOpen,
+        onLongPress = onLongPress,
+        inPanel = inPanel,
+        listState = listState,
+    )
 }
 
 /**

@@ -10,6 +10,7 @@ use crate::panel::PanelClock;
 use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, px};
+use semaphore_core::channel_presets::{stored_choice, toggle_poster};
 use semaphore_core::commands::overwrites::{
     ACCESS_CONFLICT_NOTHING_LEFT, SAVED_CHANNEL_NOT_PERMISSIONS,
 };
@@ -499,95 +500,6 @@ fn stored_presets_show_as_their_card() {
     ] {
         assert_eq!(Card::of(preset), card, "{preset:?}");
     }
-    let stored = stored_choice(&detected(ChannelPreset::ReadOnly, &["b", "a", "a"], false));
-    assert_eq!(stored.post_role_ids, strings(&["a", "b"]));
-}
-
-#[test]
-fn custom_shows_only_when_stored_or_chosen() {
-    let base = vec![
-        Card::Normal,
-        Card::ReadOnly,
-        Card::Announcement,
-        Card::ModsOnly,
-    ];
-    assert_eq!(cards(Card::Normal, Card::ReadOnly), base);
-    let mut with_custom = base.clone();
-    with_custom.push(Card::Custom);
-    assert_eq!(cards(Card::Custom, Card::Normal), with_custom);
-    assert_eq!(cards(Card::Normal, Card::Custom), with_custom);
-}
-
-#[test]
-fn cards_say_why_they_are_off() {
-    for (card, chosen, missing, expected) in [
-        (Card::Normal, Card::Normal, &[][..], None),
-        (Card::ModsOnly, Card::Normal, &[], Some("Coming soon")),
-        (
-            Card::Custom,
-            Card::Normal,
-            &[],
-            Some("A custom set comes from the advanced editor"),
-        ),
-        (Card::Custom, Card::Custom, &[], None),
-        (
-            Card::ReadOnly,
-            Card::Normal,
-            &["ATTACH_FILES", "CREATE_REACTION"],
-            Some("You need attach files, add reactions to use this"),
-        ),
-        (
-            Card::Announcement,
-            Card::Normal,
-            &["X_NEW"],
-            Some("You need x_new to use this"),
-        ),
-    ] {
-        assert_eq!(
-            card_block(card, chosen, &strings(missing)).as_deref(),
-            expected,
-            "{card:?}"
-        );
-    }
-    let access = vec![PresetAccess {
-        preset: ChannelPreset::ReadOnly,
-        missing: strings(&["ATTACH_FILES"]),
-    }];
-    assert_eq!(
-        missing_for(&access, Card::ReadOnly),
-        strings(&["ATTACH_FILES"])
-    );
-    assert!(missing_for(&access, Card::Announcement).is_empty());
-}
-
-#[test]
-fn choosing_and_posting_and_saving() {
-    let stored = stored_choice(&detected(ChannelPreset::Normal, &[], true));
-    // Picking a read-only kind starts with the default posters.
-    let chosen = choose_card(&stored, Card::ReadOnly, &strings(&["mods", "admins"]));
-    assert_eq!(chosen.post_role_ids, strings(&["admins", "mods"]));
-    assert!(preset_dirty(&chosen, &stored));
-    // Posters already picked stay when switching between the read-only kinds.
-    let announce = choose_card(&chosen, Card::Announcement, &strings(&["other"]));
-    assert_eq!(announce.post_role_ids, chosen.post_role_ids);
-    // A chip toggles; twice is back where it was.
-    let toggled = toggle_poster(&announce, "zeta");
-    assert!(toggled.post_role_ids.contains(&"zeta".to_owned()));
-    assert_eq!(toggle_poster(&toggled, "zeta"), announce);
-    // Back to what's stored: nothing to save.
-    let back = choose_card(&stored, Card::Normal, &[]);
-    assert!(!preset_dirty(&back, &stored));
-    // Normal has no posters: those left from a read-only kind are no change.
-    let normal = choose_card(&chosen, Card::Normal, &[]);
-    assert!(!preset_dirty(&normal, &stored));
-    // Mods only and Custom never save.
-    let mut custom = stored.clone();
-    custom.card = Card::Custom;
-    assert!(!preset_dirty(&custom, &stored));
-    // The attach switch alone is a change.
-    let mut no_attach = stored.clone();
-    no_attach.members_can_attach = false;
-    assert!(preset_dirty(&no_attach, &stored));
 }
 
 #[test]
@@ -644,44 +556,6 @@ fn kept_roles_come_from_core_or_the_stored_allows() {
     assert_eq!(
         kept_roles(&roles, &rows, &changed, &stored, Some(&auto)),
         strings(&["peer"])
-    );
-}
-
-#[test]
-fn custom_sets_read_in_plain_words() {
-    let rows = vec![
-        OverwriteRow {
-            target: OverwriteTarget::Everyone,
-            allow: vec![],
-            deny: strings(&["CREATE_MESSAGE", "ATTACH_FILES"]),
-            role_missing: false,
-        },
-        OverwriteRow {
-            target: OverwriteTarget::Role {
-                role_id: "m".into(),
-                name: "Mods".into(),
-            },
-            allow: strings(&["CREATE_MESSAGE"]),
-            deny: strings(&["SPEAK"]),
-            role_missing: false,
-        },
-        OverwriteRow {
-            target: OverwriteTarget::Role {
-                role_id: "g".into(),
-                name: "g".into(),
-            },
-            allow: strings(&["X_NEW_THING"]),
-            deny: vec![],
-            role_missing: true,
-        },
-    ];
-    assert_eq!(
-        summarize(&rows),
-        strings(&[
-            "@everyone: can't send messages, attach files",
-            "Mods: can send messages; can't speak in voice",
-            "Deleted role: can X_NEW_THING",
-        ])
     );
 }
 
@@ -1368,23 +1242,6 @@ fn a_search_keeps_the_whole_group_behind_the_narrowed_rows() {
     );
 }
 
-#[test]
-fn the_attach_switch_belongs_to_normal() {
-    let read_only = stored_choice(&detected(ChannelPreset::ReadOnly, &["mods"], false));
-    assert!(read_only.members_can_attach, "not carried over to Normal");
-    let normal = choose_card(&read_only, Card::Normal, &[]);
-    assert!(normal.members_can_attach);
-    let off = stored_choice(&detected(ChannelPreset::Normal, &[], false));
-    assert!(!off.members_can_attach, "Normal's own off stays");
-    assert!(!choose_card(&off, Card::Normal, &[]).members_can_attach);
-    let back = choose_card(&choose_card(&off, Card::ReadOnly, &[]), Card::Normal, &[]);
-    assert!(back.members_can_attach);
-    // It is no difference on a card that has no such switch.
-    let mut chosen = read_only.clone();
-    chosen.members_can_attach = false;
-    assert!(!preset_dirty(&chosen, &read_only));
-}
-
 #[gpui_kit::test]
 fn normal_is_open_without_attach_files_but_attaching_cant_be_turned_off(cx: &mut TestAppContext) {
     let mut view = overrides_view(true, vec![]);
@@ -1985,19 +1842,4 @@ fn a_role_still_loading_is_said_and_can_be_tried_again(cx: &mut TestAppContext) 
     rig.clear();
     rig.click(cx, "overrides-save");
     assert_eq!(saved(&rig.events()).len(), 1, "the choice waited");
-}
-
-#[test]
-fn who_is_kept_reads_right_for_one_role_and_for_several() {
-    let kept = |names: &[&str]| {
-        super::matrix::kept_for(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>())
-    };
-    assert_eq!(
-        kept(&["Admin"]),
-        "Kept for Admin, which ranks at or above yours."
-    );
-    assert_eq!(
-        kept(&["Admin", "Owner"]),
-        "Kept for Admin, Owner, which rank at or above yours."
-    );
 }

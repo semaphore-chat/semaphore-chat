@@ -1315,6 +1315,7 @@ fn desktop_state(links: LinkHandler, open_links: bool) -> DesktopAppState {
         links_note: None,
         links_blocked: None,
         update_enabled: true,
+        auto_update: true,
         log_folder: true,
         debug_logging: false,
         logs_note: None,
@@ -1347,6 +1348,7 @@ fn each_desktop_control_sends_its_event(cx: &mut TestAppContext) {
     rig.click(cx, "desktop-close-to-tray");
     rig.click(cx, "desktop-open-links");
     rig.click(cx, "desktop-change-server");
+    rig.click(cx, "desktop-auto-update");
     rig.click(cx, "desktop-check-updates");
     rig.click(cx, "desktop-open-logs");
     rig.click(cx, "desktop-debug-logging");
@@ -1357,6 +1359,7 @@ fn each_desktop_control_sends_its_event(cx: &mut TestAppContext) {
             DesktopAppEvent::SetCloseToTray(false),
             DesktopAppEvent::SetOpenLinks(false),
             DesktopAppEvent::ChangeServer,
+            DesktopAppEvent::SetAutoUpdate(false),
             DesktopAppEvent::CheckForUpdates,
             DesktopAppEvent::OpenLogFolder,
             DesktopAppEvent::SetDebugLogging(true),
@@ -1374,6 +1377,43 @@ fn the_debug_switch_reflects_the_state_and_toggles_off(cx: &mut TestAppContext) 
     let rig = desktop_with(cx, state);
     rig.click(cx, "desktop-debug-logging");
     assert_eq!(rig.events(), [DesktopAppEvent::SetDebugLogging(false)]);
+}
+
+#[gpui_kit::test]
+fn the_update_switch_is_there_only_where_updates_apply(cx: &mut TestAppContext) {
+    let off = DesktopAppState {
+        auto_update: false,
+        ..desktop_state(LinkHandler::NotRegistered, false)
+    };
+    let rig = desktop_with(cx, off);
+    rig.click(cx, "desktop-auto-update");
+    assert_eq!(rig.events(), [DesktopAppEvent::SetAutoUpdate(true)]);
+    let development = DesktopAppState {
+        update_enabled: false,
+        ..desktop_state(LinkHandler::NotRegistered, false)
+    };
+    let rig = desktop_with(cx, development);
+    assert!(rig.has(cx, "desktop-check-updates"));
+    assert!(!rig.has(cx, "desktop-auto-update"));
+}
+
+#[gpui_kit::test]
+fn a_build_that_checks_says_when_it_has_not_checked_yet(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt as _;
+    for (update_enabled, line) in [
+        (true, "Not checked yet."),
+        (false, "Updates aren't checked in this build."),
+    ] {
+        let state = DesktopAppState {
+            update_enabled,
+            ..desktop_state(LinkHandler::NotRegistered, false)
+        };
+        let rig = desktop_with(cx, state);
+        let found = rig.with(cx, |_, window, _| {
+            !window.find_all_by_label(line).is_empty()
+        });
+        assert!(found, "{line}");
+    }
 }
 
 #[gpui_kit::test]

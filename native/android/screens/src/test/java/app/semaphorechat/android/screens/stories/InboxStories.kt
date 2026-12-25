@@ -245,6 +245,8 @@ internal fun WideInbox(
     selectedDmId: String? = null,
     friendsSelected: Boolean = false,
     phonePane: PhonePane = PhonePane.Left,
+    right: (@Composable () -> Unit)? = null,
+    rightLabel: String = "",
     centre: @Composable () -> Unit,
 ) = InboxScreen(
     communities = COMMUNITIES,
@@ -262,6 +264,8 @@ internal fun WideInbox(
     friendsSelected = friendsSelected,
     centre = centre,
     phonePane = phonePane,
+    right = right,
+    rightLabel = rightLabel,
 )
 
 /** Priya's conversation as the Lounge's centre. */

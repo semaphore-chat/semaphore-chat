@@ -1208,6 +1208,10 @@ async fn the_mic_is_heard_again_after_a_timeout_ends() {
 struct ListeningTokens(String);
 
 impl TokenSource for ListeningTokens {
+    fn room_close_ends_call(&self) -> bool {
+        false
+    }
+
     fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
         let token = token::dev_token_listening(&self.0, "a", "a");
         Box::pin(async move { Ok(token) })

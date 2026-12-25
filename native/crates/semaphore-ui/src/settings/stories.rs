@@ -369,6 +369,7 @@ pub(crate) fn sample_desktop(links: LinkHandler) -> DesktopAppState {
         links_blocked: None,
         update: crate::update::UpdateStatus::UpToDate,
         update_enabled: true,
+        auto_update: true,
         update_note: None,
         log_folder: true,
         debug_logging: false,
@@ -1027,6 +1028,19 @@ pub fn stories() -> Vec<Story> {
                         "Turned off for this computer (SEMAPHORE_REGISTER_SCHEME=0).".into(),
                     ),
                     ..sample_desktop(LinkHandler::NotRegistered)
+                },
+                cx,
+            )
+        }),
+        Story::new("settings-desktop-update-auto-on", |_, _, cx| {
+            desktop_story(sample_desktop(LinkHandler::PackageOwned), cx)
+        }),
+        Story::new("settings-desktop-update-auto-off", |_, _, cx| {
+            desktop_story(
+                DesktopAppState {
+                    auto_update: false,
+                    update: crate::update::UpdateStatus::Unknown,
+                    ..sample_desktop(LinkHandler::PackageOwned)
                 },
                 cx,
             )

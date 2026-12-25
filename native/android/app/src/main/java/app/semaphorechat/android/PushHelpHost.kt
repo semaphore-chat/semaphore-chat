@@ -8,6 +8,8 @@
 package app.semaphorechat.android
 
 import android.content.Context
+import androidx.compose.runtime.DisposableEffect
+import android.content.SharedPreferences
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -61,8 +63,13 @@ private const val ACCEPT_WAIT_MS = 6_000L
 private class FactsState(val facts: PushFacts?, val stalled: Boolean, val reload: () -> Unit)
 
 @Composable
-private fun rememberPushFacts(poll: (PushFacts) -> Boolean = { false }): FactsState {
+private fun rememberPushFacts(
+    poll: (PushFacts) -> Boolean = { false },
+    read: suspend (Context) -> PushFacts = { AndroidPushFacts.read(it, it.findActivity()) },
+): FactsState {
     val context = LocalContext.current
+    // Switching it changes what the facts say, on a page that stays resumed.
+    val phoneOn = rememberPhoneNotifications(context)
     var facts by remember { mutableStateOf<PushFacts?>(null) }
     var stalled by remember { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
@@ -72,10 +79,10 @@ private fun rememberPushFacts(poll: (PushFacts) -> Boolean = { false }): FactsSt
         generation++
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { resumed = false }
-    UiEffect(generation, resumed) {
+    UiEffect(generation, resumed, phoneOn) {
         if (!resumed) return@UiEffect
         stalled = false
-        var current = AndroidPushFacts.read(context, context.findActivity())
+        var current = read(context)
         facts = current
         var waited = 0L
         val delays = pollDelays().iterator()
@@ -87,24 +94,36 @@ private fun rememberPushFacts(poll: (PushFacts) -> Boolean = { false }): FactsSt
             val wait = delays.next()
             delay(wait)
             waited += wait
-            current = AndroidPushFacts.read(context, context.findActivity())
+            current = read(context)
             facts = current
         }
     }
     return FactsState(facts, stalled) { generation++ }
 }
 
+/** "Notifications on this phone" as it is now: whoever changes it (the switch, a sign-out). */
+@Composable
+internal fun rememberPhoneNotifications(context: Context): Boolean {
+    val app = context.applicationContext
+    var on by remember { mutableStateOf(!PrefsPushStore(app).phoneOff) }
+    DisposableEffect(app) {
+        val prefs = app.getSharedPreferences(PrefsPushStore.PREFS, Context.MODE_PRIVATE)
+        // Held here: the preferences keep only a weak reference to it.
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == PrefsPushStore.PHONE_OFF) on = !PrefsPushStore(app).phoneOff
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        on = !PrefsPushStore(app).phoneOff
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return on
+}
+
 /** The status card's state and actions for Settings > Notifications. */
 @Composable
 internal fun rememberDelivery(model: AppModel): Pair<Load<DeliveryCard>, DeliveryActions> {
+    val card = rememberDeliveryCard()
     val context = LocalContext.current
-    // Registration finishes a moment after the screen opens: follow it until push is on or
-    // nothing is left to wait for.
-    val state = rememberPushFacts { facts ->
-        facts.mode == PushMode.Socket && facts.saved != null && facts.pushEnabled == true
-    }
-    val facts = state.facts
-    val card = if (facts == null) Load.Loading else Load.Ready(deliveryCard(deliveryStatus(facts)))
     val actions = remember(model) {
         DeliveryActions(
             onAction = { action ->
@@ -121,12 +140,27 @@ internal fun rememberDelivery(model: AppModel): Pair<Load<DeliveryCard>, Deliver
     return card to actions
 }
 
+/** The status card, read again when the phone's switch changes. */
+@Composable
+internal fun rememberDeliveryCard(
+    read: suspend (Context) -> PushFacts = { AndroidPushFacts.read(it, it.findActivity()) },
+): Load<DeliveryCard> {
+    // Registration finishes a moment after the screen opens: follow it until push is on or
+    // nothing is left to wait for.
+    val state = rememberPushFacts(
+        poll = { it.mode == PushMode.Socket && it.saved != null && it.pushEnabled == true },
+        read = read,
+    )
+    val facts = state.facts
+    return if (facts == null) Load.Loading else Load.Ready(deliveryCard(deliveryStatus(facts)))
+}
+
 /** "Set up push": re-reads on every resume and moves to done by itself. */
 @Composable
 fun PushSetupHost(model: AppModel) {
     val context = LocalContext.current
     // Only while a registration is under way: nothing is pending in Choose until a pick.
-    val state = rememberPushFacts { facts -> setupStage(facts) is SetupStage.Connecting }
+    val state = rememberPushFacts(poll = { setupStage(it) is SetupStage.Connecting })
     // Back from installing or opening a distributor: run the decision so it registers now.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { PushController.refresh(context) }
     val stage = state.facts?.let { Load.Ready(setupStage(it)) } ?: Load.Loading

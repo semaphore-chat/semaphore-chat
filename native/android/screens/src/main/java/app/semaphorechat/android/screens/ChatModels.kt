@@ -300,6 +300,11 @@ data class ChatHeaderModel(
      * the list beside it, the header's Back is left out, as the list is what it would go to.
      */
     val firstLevel: Boolean = false,
+    /**
+     * Whether the members (or a DM's details) show beside the chat: Members (or Details) is then a
+     * toggle, pressed while they do. Null where it opens a sheet.
+     */
+    val listShown: Boolean? = null,
 )
 
 /**

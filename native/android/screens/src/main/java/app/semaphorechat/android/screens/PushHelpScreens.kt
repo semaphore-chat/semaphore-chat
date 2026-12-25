@@ -157,6 +157,9 @@ fun PushSetupScreen(stage: Load<SetupStage>, actions: SetupActions, onBack: () -
                     }
                     Button(PushHelpText.DONE_BUTTON, onClick = actions.onDone, variant = ButtonVariant.Primary, size = ButtonSize.Sm)
                 }
+                SetupStage.PhoneOff -> Card {
+                    Text(PushHelpText.NEEDS_SWITCH, variant = TextVariant.Body, tone = TextTone.Secondary)
+                }
                 SetupStage.NoServerPush -> Card {
                     Text(PushHelpText.NO_SERVER_PUSH_SETUP, variant = TextVariant.Body, tone = TextTone.Secondary)
                 }

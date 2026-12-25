@@ -252,6 +252,9 @@ pub struct MediaSnapshot {
 /// session went): the engine stops. Any other error is passing, and the old token is tried.
 pub trait TokenSource: Send + Sync {
     fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>>;
+    /// Whether the call in progress ends when its room is closed (`Core::room_close_ends_call`),
+    /// rather than being rejoined.
+    fn room_close_ends_call(&self) -> bool;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -3192,7 +3195,7 @@ impl Inner {
                     if our_own {
                         log::info!("thrown out by a connect of ours that we gave up on: rejoining");
                     }
-                    return if server_meant_it(reason) && !our_own {
+                    return if self.ends_the_call(reason) && !our_own {
                         RoomEnd::Ended(format!("{reason:?}"))
                     } else {
                         RoomEnd::Lost
@@ -3202,6 +3205,18 @@ impl Inner {
             }
             self.publish_snapshot();
         }
+    }
+
+    /// Whether `reason` ends the call in progress for good, rather than losing it.
+    fn ends_the_call(&self, reason: DisconnectReason) -> bool {
+        server_meant_it(reason)
+            || (reason == DisconnectReason::RoomClosed
+                && self
+                    .token_source
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .as_ref()
+                    .is_some_and(|source| source.room_close_ends_call()))
     }
 
     fn start_audio_track(
@@ -4307,7 +4322,8 @@ enum RoomEnd {
 /// (`useVoiceForegroundResync`'s `FINAL_DISCONNECT_REASONS`). Everything else rejoins:
 /// `ClientInitiated` here was never ours (our own leave ends the room as `RoomEnd::Left` before
 /// any event), and `RoomClosed` is a room that emptied, e.g. when everyone in it lost the
-/// server at once: rejoining opens it again.
+/// server at once: rejoining opens it again. A DM call is the exception
+/// ([`EngineInner::ends_the_call`]): joining its empty room starts a new call, which rings.
 fn server_meant_it(reason: DisconnectReason) -> bool {
     matches!(
         reason,
@@ -6399,6 +6415,38 @@ mod tests {
         }
     }
 
+    /// A call whose room closing ends it (a DM's), or doesn't (a voice channel's).
+    struct RoomClose(bool);
+
+    impl TokenSource for RoomClose {
+        fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
+            Box::pin(async { Ok("token".into()) })
+        }
+
+        fn room_close_ends_call(&self) -> bool {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_closed_room_ends_a_dm_call_and_a_channels_is_rejoined() {
+        let (engine, _) = engine();
+        let closed = DisconnectReason::RoomClosed;
+        assert!(!engine.inner.ends_the_call(closed), "no call to ask about");
+        engine.set_token_source(Arc::new(RoomClose(true)));
+        assert!(engine.inner.ends_the_call(closed), "a DM call ends");
+        assert!(
+            !engine.inner.ends_the_call(DisconnectReason::ServerShutdown),
+            "a lost DM call is still rejoined"
+        );
+        assert!(engine.inner.ends_the_call(DisconnectReason::RoomDeleted));
+        engine.set_token_source(Arc::new(RoomClose(false)));
+        assert!(
+            !engine.inner.ends_the_call(closed),
+            "a voice channel rejoins"
+        );
+    }
+
     /// Nothing listens here, so every rejoin attempt fails at once.
     const DEAD: &str = "ws://127.0.0.1:1";
 
@@ -6528,6 +6576,10 @@ mod tests {
     struct NoCall;
 
     impl TokenSource for NoCall {
+        fn room_close_ends_call(&self) -> bool {
+            false
+        }
+
         fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
             Box::pin(async {
                 Err(CoreError::Unavailable {

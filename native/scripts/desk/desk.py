@@ -327,9 +327,9 @@ def t2(args):
     v = verdict(worst <= BAR_FRAME_P99_MS, prov)
     notes = [
         "rig-list fling on the real Hyprland display, MALLOC_MMAP_THRESHOLD_=262144 as the memory bar needs.",
-        "Present time is when GPUI's present call returned, as in results/t2.json. On a display faster than 60 Hz the intervals are shorter; the bar is absolute.",
+        "Present time is when GPUI's present call returned, as in the T2 runs (docs/spike-results.md). On a display faster than 60 Hz the intervals are shorter; the bar is absolute.",
         "Input is injected in-process, once per frame; the pointer is not used.",
-        "Only the fling bar is rerun here; no-jump and memory are final in results/t2.json.",
+        "Only the fling bar is rerun here; no-jump and memory are final in docs/spike-results.md.",
     ]
     result = base_result(args, host, "0.0.0-rig-list", scenarios, notes)
     result["t2"] = {"verdict": v, "bars": {"fling_p99_le_16_7_ms": {"verdict": v, "bar": BAR_FRAME_P99_MS,

@@ -15,6 +15,8 @@ import app.semaphorechat.android.kit.chat.AttachmentThumbnail
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -28,7 +30,6 @@ import app.semaphorechat.android.kit.Avatar
 import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.ListRowSize
-import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
 import app.semaphorechat.android.kit.Text
@@ -117,8 +118,17 @@ fun previewLine(display: String): String {
 
 /** The pinned messages sheet, over the channel: who wrote each pin and when, its words or files, and Unpin for those who may. */
 @Composable
-fun PinsSheet(open: Boolean, model: PinsModel, format: ChatFormat, actions: PinsActions, onClose: () -> Unit) {
-    Sheet(open = open, onClose = onClose, title = PinsText.TITLE, modifier = Modifier.testTag(PinsText.SHEET_TAG)) {
+fun PinsSheet(
+    open: Boolean,
+    model: PinsModel,
+    format: ChatFormat,
+    actions: PinsActions,
+    onClose: () -> Unit,
+    /** In the Wide window's side panel, not a sheet. */
+    inPanel: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
+) {
+    SheetOrPanel(inPanel, open = open, title = PinsText.TITLE, onClose = onClose, modifier = Modifier.testTag(PinsText.SHEET_TAG)) {
         if (model.unpinFailed) {
             Alert(AlertSeverity.Danger, PinsText.UNPIN_FAILED, onClose = actions.onDismissError)
         }
@@ -137,9 +147,10 @@ fun PinsSheet(open: Boolean, model: PinsModel, format: ChatFormat, actions: Pins
             } else {
                 LazyColumn(
                     Modifier.fillMaxWidth().testTag(PinsText.LIST_TAG),
+                    state = listState,
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
                 ) {
-                    items(pins.value, key = { it.messageId }) { pin -> PinRow(pin, model.canUnpin, format, actions) }
+                    items(pins.value, key = { it.messageId }) { pin -> PinRow(pin, model.canUnpin, format, actions, inPanel) }
                 }
             }
         }
@@ -147,12 +158,14 @@ fun PinsSheet(open: Boolean, model: PinsModel, format: ChatFormat, actions: Pins
 }
 
 @Composable
-private fun PinRow(pin: PinItem, canUnpin: Boolean, format: ChatFormat, actions: PinsActions) {
+private fun PinRow(pin: PinItem, canUnpin: Boolean, format: ChatFormat, actions: PinsActions, inPanel: Boolean) {
+    val time = format.listTime(pin.sentAtMs)
     ListRow(
         pin.author,
-        primarySuffix = "· ${format.listTime(pin.sentAtMs)}",
+        // The panel is too narrow for both on one line: a long date would leave two letters of the name.
+        primarySuffix = if (inPanel) null else "· $time",
         primaryColour = authorColour(pin.authorId),
-        secondary = PinsText.secondary(pin),
+        secondary = if (inPanel) "$time · ${PinsText.secondary(pin)}" else PinsText.secondary(pin),
         size = ListRowSize.Lg,
         leading = {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs), verticalAlignment = Alignment.CenterVertically) {

@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import app.semaphorechat.android.screens.LocalAuthorColours
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.Route
@@ -23,7 +24,8 @@ import app.semaphorechat.android.screens.SearchScreen
  * A result jumps to its message ([AppModel.openMessage], which takes the search off the stack).
  */
 @Composable
-fun SearchHost(model: AppModel, route: Route.Search, format: ChatFormat) {
+fun SearchHost(model: AppModel, route: Route.Search, format: ChatFormat, inPanel: Boolean = false) {
+    val beside by rememberUpdatedState(inPanel)
     val store = remember(route) { model.store.search(route) }
     val state by store.model.collectOnMain()
     val actions = remember(store) {
@@ -36,13 +38,13 @@ fun SearchHost(model: AppModel, route: Route.Search, format: ChatFormat) {
             onLoadMore = store::loadMore,
             onOpen = { item ->
                 store.hit(item.messageId)?.let { hit ->
-                    model.openMessage(route.communityId, hit.conversation, item.messageId, hit.parentMessageId)
+                    model.openMessage(route.communityId, hit.conversation, item.messageId, hit.parentMessageId, besideChat = beside)
                 }
             },
         )
     }
     val colours by remember(route) { model.store.authorColours(route.communityId) }.collectOnMain()
     CompositionLocalProvider(LocalAuthorColours provides colours) {
-        SearchScreen(model = state, format = format, actions = actions)
+        SearchScreen(model = state, format = format, actions = actions, inPanel = inPanel)
     }
 }

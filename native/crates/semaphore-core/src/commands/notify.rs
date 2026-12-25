@@ -395,6 +395,16 @@ impl State {
         settings
     }
 
+    /// [`Self::effective_settings`] as the rules for raising here read them: a device with its own
+    /// switch has it in place of `desktopEnabled`.
+    fn delivery_settings(&self) -> NotificationSettings {
+        let mut settings = self.effective_settings();
+        if let Some(on) = self.device_notifications {
+            settings.desktop_enabled = on;
+        }
+        settings
+    }
+
     fn text_channels(&self, community_id: &str) -> Vec<String> {
         self.cache
             .channels(&keys::scoped(keys::CHANNELS, community_id))
@@ -607,7 +617,7 @@ impl State {
             return;
         };
         let kind = kind_from_wire(&event.type_);
-        let settings = self.effective_settings();
+        let settings = self.delivery_settings();
         let channel_level = match &conversation {
             Conversation::Channel { id } => self.shown_level(id).flatten(),
             _ => None,
@@ -776,7 +786,7 @@ impl State {
         if self.w2.friend_ended.contains(id) || self.w2.raised.contains(id) {
             return;
         }
-        if let Some(skip) = friend_request_skip(&self.effective_settings(), self.focused, now) {
+        if let Some(skip) = friend_request_skip(&self.delivery_settings(), self.focused, now) {
             log::debug!("not raising friend request {id}: {skip:?}");
             return;
         }

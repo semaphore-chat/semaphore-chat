@@ -539,6 +539,11 @@ class FakeCore : MediaEngineCore {
         reports += call to report
     }
 
+    /** Whether core says the call is a DM's. */
+    var dm = false
+
+    override fun inDmCall(): Boolean = dm
+
     override suspend fun voiceToken(): String {
         val token = "token-${tokens.size + 1}"
         tokens += token

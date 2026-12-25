@@ -144,7 +144,11 @@ impl Render for DesktopAppSettings {
                         ),
                 ),
             );
-        let (severity, summary) = state.update.summary();
+        let (severity, mut summary) = state.update.summary();
+        // A build that checks, before its first check (for good while automatic checks are off).
+        if state.update_enabled && state.update == UpdateStatus::Unknown {
+            summary = "Not checked yet.".into();
+        }
         let (icon, tone) = match severity {
             Severity::Danger => (LoungeIcon::CircleAlert, sem.role.danger),
             Severity::Warning => (LoungeIcon::TriangleAlert, sem.role.warning),
@@ -170,8 +174,28 @@ impl Render for DesktopAppSettings {
                     cx.notify();
                 }))
         });
+        let auto_view = view.clone();
+        let auto_update = state.update_enabled.then(|| {
+            switch_row(
+                Switch::new(
+                    "desktop-auto-update",
+                    "Check for updates automatically",
+                    state.auto_update,
+                )
+                .label_hidden()
+                .on_change(move |on, _, cx| {
+                    auto_view
+                        .update(cx, |_, cx| cx.emit(DesktopAppEvent::SetAutoUpdate(on)))
+                        .ok();
+                }),
+                "Check for updates automatically",
+                Some("Looks for a new version when the app opens and every hour.".into()),
+                cx,
+            )
+        });
         let updates =
             section("Updates", cx)
+                .children(auto_update)
                 .child(
                     div()
                         .id("desktop-update-status")

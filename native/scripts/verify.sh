@@ -67,6 +67,7 @@ step() { # <part> <name> <command...>
 step lint "every verify step is in a part" "$NATIVE_DIR/scripts/test-verify-parts.sh"
 step lint "CI: which app a change affects" "$NATIVE_DIR/scripts/test-ci-apps.sh"
 step lint "UI review: which stories render twice" "$NATIVE_DIR/scripts/test-ui-review-second-render.sh"
+step lint "UI review: the PR section splice" "$NATIVE_DIR/scripts/test-ui-review-splice.sh"
 step lint "vendored crates match series" "$NATIVE_DIR/third_party/vendor.sh" --check
 step lint "contract matches PIN" "$NATIVE_DIR/scripts/pin-contract.sh" --check
 step build "cargo build --workspace" "$IN_IMAGE" cargo build --locked --workspace

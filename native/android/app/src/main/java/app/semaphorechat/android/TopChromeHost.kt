@@ -77,6 +77,8 @@ internal fun TopChromeHost(
     model: AppModel,
     voice: VoiceStore,
     route: Route,
+    /** The page whose own ring prompt stands in for the banner ([SidePanelWiring.ringRoute]). */
+    ringRoute: Route = route,
     callInSlot: Boolean,
     call: VoiceCallModel?,
     callRoom: CallRoomRef?,
@@ -140,7 +142,7 @@ internal fun TopChromeHost(
         // A DM call ringing while the app is open: on every screen but its DM (whose header
         // prompt has it) and a call screen.
         ring?.let { ringing ->
-            if (incomingBannerVisible(route, ringing.dmGroupId)) {
+            if (incomingBannerVisible(ringRoute, ringing.dmGroupId)) {
                 IncomingCallBanner(
                     name = ringing.name,
                     isGroup = ringing.isGroup,

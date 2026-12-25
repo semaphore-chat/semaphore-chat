@@ -664,8 +664,8 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions, callsBlock
             }
         }
         header.call?.let { call -> DmCallButtons(call, actions, enabled = !callsBlocked) }
-        if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = actions.onOpenDetails)
-        if (dm == null && header.members) IconButton(Icons.Users, label = MembersText.OPEN, onClick = actions.onOpenMembers)
+        if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = actions.onOpenDetails, selected = header.listShown)
+        if (dm == null && header.members) IconButton(Icons.Users, label = MembersText.OPEN, onClick = actions.onOpenMembers, selected = header.listShown)
         if (dm == null && header.menu) IconButton(Icons.Ellipsis, label = ChannelMenuText.OPEN, onClick = actions.onOpenChannelMenu)
     }
 }

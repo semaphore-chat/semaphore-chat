@@ -121,6 +121,7 @@ class SearchActions(
 
 object SearchText {
     const val OPEN = "Search messages"
+    const val TITLE = "Search"
     const val BACK = "Back"
     const val FIELD = "Search"
     const val HERE = "This channel"
@@ -177,6 +178,8 @@ fun SearchScreen(
     focusRequester: FocusRequester = remember { FocusRequester() },
     /** Put focus in the field on the first draw (just opened). */
     focusOnOpen: Boolean = true,
+    /** In the Wide window's side panel: a heading and Close, in place of Back. */
+    inPanel: Boolean = false,
 ) {
     LaunchedEffect(Unit) { if (focusOnOpen) runCatching { focusRequester.requestFocus() } }
     // A new search starts at its newest result, not where the last one was scrolled to.
@@ -187,12 +190,13 @@ fun SearchScreen(
     // In a pane (Compact and Wide) the template has drawn the safe area; a phone's search is bare.
     val framed = if (LocalInPane.current) Modifier else Modifier.safeDrawingPadding().imePadding()
     Column(Modifier.fillMaxSize().then(framed).padding(Tokens.Space.Sm)) {
+        if (inPanel) PanelHeader(SearchText.TITLE, actions.onBack)
         Row(
             Modifier.fillMaxWidth().padding(bottom = Tokens.Space.Sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
         ) {
-            IconButton(Icons.ArrowLeft, label = SearchText.BACK, onClick = actions.onBack)
+            if (!inPanel) IconButton(Icons.ArrowLeft, label = SearchText.BACK, onClick = actions.onBack)
             TextField(
                 value = model.query,
                 onValueChange = actions.onQueryChange,

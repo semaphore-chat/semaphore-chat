@@ -228,8 +228,11 @@ private fun ChatStory(
     dock: Boolean = true,
     call: Boolean = false,
     rows: Int = 4,
+    right: Boolean = false,
 ) {
     ThreeIslands(
+        right = if (right) ({ Text("Members", variant = TextVariant.Title, heading = true, modifier = Modifier.padding(Tokens.Space.Sm)) }) else null,
+        rightLabel = "Members",
         left = { Channels(rows) },
         leftLabel = "Channels",
         centre = { Conversation() },
@@ -297,6 +300,7 @@ val LAYOUT_KIT_STORIES: List<Story> = listOf(
     Story("kit-three-islands-phone-left", sizes = ALL_STORY_SIZES) { ChatStory(phonePane = PhonePane.Left) },
     Story("kit-three-islands-in-call", sizes = ALL_STORY_SIZES) { ChatStory(call = true) },
     Story("kit-three-islands-no-dock", sizes = ALL_STORY_SIZES) { ChatStory(dock = false) },
+    Story("kit-three-islands-right-open", sizes = ALL_STORY_SIZES) { ChatStory(right = true) },
     Story("kit-three-islands-long-left", sizes = ALL_STORY_SIZES) { ChatStory(rows = 40) },
     Story("kit-settings-layout-section", sizes = ALL_STORY_SIZES) {
         SettingsStory(phonePane = PhonePane.Centre)

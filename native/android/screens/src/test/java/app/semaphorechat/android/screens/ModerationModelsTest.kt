@@ -11,7 +11,10 @@ import org.junit.Test
 /** Moderation's pure rules: which rows show and why one is off, reasons, lengths and the dialog. */
 class ModerationModelsTest {
     private val now = 1_800_000_000_000L
-    private val all = ModerationTarget(canKick = true, canTimeout = true, canRemoveTimeout = true, canBan = true)
+    private val all = ModerationTarget(kick = null, timeout = null, removeTimeout = null, ban = null)
+
+    /** Core's answer when one reason stops kick, timeout and ban. */
+    private fun off(why: Blocked) = ModerationTarget(kick = why, timeout = why, ban = why)
 
     @Test
     fun everyActionAllowedShowsKickTimeoutBanInOrder() {
@@ -32,42 +35,27 @@ class ModerationModelsTest {
 
     @Test
     fun yourselfGetsNoGroup() {
-        val me = ModerationTarget(notAllowed = Blocked.SelfTarget, kickNotAllowed = Blocked.SelfTarget, banNotAllowed = Blocked.SelfTarget)
+        val me = off(Blocked.SelfTarget).copy(removeTimeout = Blocked.SelfTarget)
         assertEquals(emptyList<ModerationRow>(), moderationRows(me))
-        assertEquals(Blocked.SelfTarget, blocked(me.copy(canKick = true), ModAction.Kick))
     }
 
     @Test
     fun aMissingPermissionHidesTheRowAndRankDisablesIt() {
         // Ban and timeout but not kick: kick is hidden.
-        val noKick = all.copy(canKick = false, kickNotAllowed = Blocked.Missing)
+        val noKick = all.copy(kick = Blocked.Missing)
         assertEquals(listOf(ModAction.Timeout, ModAction.Ban), moderationRows(noKick).map { it.action })
         // They outrank: every action shows, off, with why.
-        val higher = ModerationTarget(notAllowed = Blocked.Rank)
         assertEquals(
             listOf(ModerationRow(ModAction.Kick, Blocked.Rank), ModerationRow(ModAction.Timeout, Blocked.Rank), ModerationRow(ModAction.Ban, Blocked.Rank)),
-            moderationRows(higher),
+            moderationRows(off(Blocked.Rank)),
         )
         // Nothing at all: no group.
-        assertEquals(emptyList<ModerationRow>(), moderationRows(ModerationTarget(notAllowed = Blocked.Missing)))
+        assertEquals(emptyList<ModerationRow>(), moderationRows(ModerationTarget()))
     }
 
     @Test
-    fun anActionsOwnReasonWinsOverTheSharedOne() {
-        val target = ModerationTarget(canKick = false, kickNotAllowed = Blocked.Missing, notAllowed = Blocked.Rank)
-        assertEquals(Blocked.Missing, blocked(target, ModAction.Kick))
-        assertEquals(Blocked.Rank, blocked(target, ModAction.Ban))
-        // Core gave no reason at all: a missing permission.
-        assertEquals(Blocked.Missing, blocked(ModerationTarget(), ModAction.Timeout))
-    }
-
-    @Test
-    fun liftingATimeoutHasNoRankRule() {
-        val target = ModerationTarget(notAllowed = Blocked.Rank, canRemoveTimeout = false, timedOutUntilMs = now + 1)
-        assertEquals(Blocked.Missing, blocked(target, ModAction.RemoveTimeout))
-        assertNull(blocked(target.copy(canRemoveTimeout = true), ModAction.RemoveTimeout))
-        // A higher-ranked member who is timed out: Remove timeout works, kick and ban are off.
-        val rows = moderationRows(target.copy(canRemoveTimeout = true))
+    fun aHigherRankedTimedOutMemberCanStillBeLetOut() {
+        val rows = moderationRows(off(Blocked.Rank).copy(removeTimeout = null, timedOutUntilMs = now + 1))
         assertEquals(
             listOf(ModerationRow(ModAction.Kick, Blocked.Rank), ModerationRow(ModAction.RemoveTimeout), ModerationRow(ModAction.Ban, Blocked.Rank)),
             rows,

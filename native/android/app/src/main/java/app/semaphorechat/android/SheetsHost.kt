@@ -19,8 +19,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +35,7 @@ import app.semaphorechat.android.screens.open
 import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.SidePanel
 import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.screens.Frame
 import app.semaphorechat.android.screens.VoiceCallModel
@@ -115,6 +114,9 @@ internal fun SheetsHost(
     soundboardState: CallSoundboardState,
     soundboardShown: Boolean,
     openProfile: (String) -> Unit,
+    /** What the Wide side panel shows: that is not drawn as a sheet too. */
+    panel: SidePanel?,
+    contents: PanelContents,
 ) {
     val details by voice.details.collectOnMain()
     val context = LocalContext.current
@@ -199,8 +201,8 @@ internal fun SheetsHost(
     // The picker belongs to the inbox list, which stays shown beside Friends or a DM.
     NewMessageHost(model, open = composing && isInboxPlace(frame), onClose = { composing = false })
     val profileShown = profileUser
-    if (sheetRoute is Route.Dm && profileShown == null) {
-        DmSheetsHost(model, sheetRoute.id, dmSheet, onSheet = { dmSheet = it }, onOpenPerson = openProfile)
+    if (sheetRoute is Route.Dm && profileShown == null && panel !is SidePanel.Details) {
+        contents.dm(sheetRoute.id, false)
     }
     // A community's members and channel menu: at two-pane the frame's place supplies the
     // community even beside a call, thread or search; on a phone it is the top route as before.
@@ -214,31 +216,23 @@ internal fun SheetsHost(
             menuChannel,
             onOpenPins = {
                 channelMenuFor = null
-                pinsFor = menuChannel
+                openPinsFromMenu(model, shown, menuChannel)
             },
             onOpenSearch = {
                 channelMenuFor = null
-                model.openSearch(communityId = membersCommunity, channelId = menuChannel)
+                openSearchFromMenu(model, shown, membersCommunity, menuChannel)
             },
         ) { channelMenuFor = null }
     }
     // A channel's pinned messages, over the channel (or its community's home, from a row's long press).
     val pinsChannel = pinsFor
-    if (pinsChannel != null && membersCommunity != null && profileShown == null) {
-        PinsHost(model, membersCommunity, pinsChannel, rememberChatFormat(context)) { pinsFor = null }
+    if (pinsChannel != null && membersCommunity != null && profileShown == null && panel == null) {
+        contents.pins(membersCommunity, pinsChannel, false)
     }
     // A member's long-press actions (#1190) stand in for the members sheet, which shows again after.
-    val memberMenu by model.store.moderation.menu.collectOnMain()
-    val menuOver = memberMenu?.key?.communityId?.takeIf { membersOpen && it == membersCommunity && profileShown == null }
-    // The members sheet closed (or another screen's started closed): its member's sheet goes too.
-    LaunchedEffect(membersOpen) { if (!membersOpen) model.store.moderation.closeMenu() }
-    if (membersOpen && membersCommunity != null && profileShown == null && menuOver == null) {
-        val membersChannel = (sheetRoute as? Route.Channel)?.channelId
-        // A host of its own for each channel: a collected flow shows its last value for a frame after
-        // a change, which would be another channel's people.
-        key(membersCommunity, membersChannel) {
-            MembersSheetHost(model, membersCommunity, channelId = membersChannel, onOpen = openProfile) { membersOpen = false }
-        }
+    val menuOver = memberMenuOver(model, shown, panel, membersCommunity)
+    if (membersOpen && membersCommunity != null && profileShown == null && menuOver == null && panel == null) {
+        contents.members(membersCommunity, (sheetRoute as? Route.Channel)?.channelId, false)
     }
     if (menuOver != null) MemberActionsHost(model, menuOver, rememberChatFormat(context), onProfile = openProfile)
     if (profileShown != null) {

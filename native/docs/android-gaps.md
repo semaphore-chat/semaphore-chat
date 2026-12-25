@@ -35,7 +35,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Auth | Password sign-in | done: a failure is named in core's words (wrong password, too many tries, no connection, banned) | `screens/AuthScreens.kt:205` | |
 | Auth | Session restore; unreachable and expired handling | done: while the app is on screen an unreachable start tries again after 2 s, then longer waits up to 60 s, and at once when the network or the app is back; sign-in says why a session ended | `screens/AuthScreens.kt:273`, `app/AppModel.kt` (`restore`) | |
 | Auth | Sign out (with confirm) | done | `screens/SettingsScreens.kt:284` | |
-| Auth | Registration (server mode, invite code) | done: in the app, with the server's mode, core's field rules and the server's refusal; an opened invite link fills the code (#1202) | `screens/AuthScreens.kt` (`RegisterScreen`), `app/AuthStore.kt` | #1170 |
+| Auth | Registration (server mode, invite code) | done: in the app, with the server's mode, core's field rules and the server's refusal; an opened invite link fills the code (#1202), and sign-in and Create an account say "You have an invite waiting" (the public lookup names no community) | `screens/AuthScreens.kt` (`RegisterScreen`), `app/AuthStore.kt` | #1170 |
 | Auth | Forgot / reset password | done: in the app: send the mail, then paste the link or token, or open `semaphore://reset-password`; another server's link never sends its token (#1202) | `screens/AuthScreens.kt` (`ForgotPasswordScreen`, `ResetPasswordScreen`), `app/AuthStore.kt` | #1170 |
 | Auth | Sign in with the browser (PKCE) | done: a Custom Tab opens the server's page; it hands the code back in an `app.semaphorechat.android://sign-in` link to `BrowserSignInActivity`, not a loopback listener, which a frozen background app can't answer; shown only where the server says `appBrowserLogin` | `screens/AuthScreens.kt` (`BrowserSignInPanel`), `app/AuthStore.kt`, `app/BrowserSignInActivity.kt` | #1170 |
 | Auth | Warning when a desktop app signs in | done: a banner with Review sessions and Dismiss, on whatever screen is up, per account | `app/AccountNoticeStore.kt`, `screens/TopChrome.kt` | |
@@ -132,7 +132,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
 | Voice | Connection quality indicator | done: your bars always in the call's header (and on the call bar when poor); a tile's only when poor or lost | `kit/kit/voice/QualityBars.kt`, `screens/VoiceScreens.kt` | #1183 |
 | Voice | Audio output choice (speaker, earpiece, Bluetooth) | done | `kit/kit/voice/AudioOutputSheet.kt:29` | |
-| Voice | Mic test and level meter | done | `screens/SettingsScreens.kt:526` | |
+| Voice | Mic test and level meter; camera test | done: Settings > Voice & video, before a call: Test mic moves the call's meter (its own processor, so the same scale and gate) and Test camera shows a preview, with Flip on a phone with two cameras. Nothing is recorded or sent; both are released on Stop, on leaving the page or the app and when a call rings or starts, and are refused during one | `app/DeviceTest.kt`, `app/DeviceTestHost.kt`, `screens/SettingsScreens.kt` | |
 | Voice | Voice processing, mic quality, voice-activity threshold | done | `app/voice/MicProcessor.kt:28`, `screens/SettingsScreens.kt:443` | |
 | Voice | Push to talk (hold-to-talk button); camera flip | done: Settings > Voice & video > Input mode (voice activity or push to talk, stored on the phone); with push to talk the call bar's talk button opens the mic only while held (the hold lasts until that finger lifts, wherever it slid to, with a short vibration on open and close unless a screen reader explores by touch), a muted mic stays muted, and the ring follows the gate; with the camera on, the call bar's flip switches the phone's camera for the call (a rejoin and a camera off/on keep it) | `app/voice/MicProcessor.kt`, `app/voice/LiveKitMediaEngine.kt`, `screens/VoiceScreens.kt`, `screens/SettingsScreens.kt` | #1057 |
 | Voice | Per-user volume, mute for me, stream volume | done (a tap or long press of a tile; kept on the phone per signed-in account) | `screens/ParticipantSheet.kt`, `app/ParticipantVolumes.kt` | #1181 |
@@ -147,6 +147,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Screen share publish | n/a: the phone only watches shares | — | |
 | Voice | Replay capture, trim, share; clip library | missing (FFI replay calls unused but `retry_replay`) | — | #1184 |
 | Voice | Voice diagnostics sheet, join-failure report | done: Call options › Call details (engine stats through `MediaEngineHost.diagnostics`, Copy report); classified failed-join alert with Retry and Details; core sends the join-failure report | `screens/CallDetails.kt`, `app/voice/StatsSummary.kt` | #1185 |
+| Voice | Why a call ended, and why a join failed | done: core's words for every ending (joined from another device, removed, channel closed, access lost, declined, connection lost) and failed join, the same as desktop; Retry only where it can help; a room closed because everyone lost the server is rejoined | `screens/CallNotices.kt`, `app/CallNoticeAdapter.kt`, `app/voice/LiveKitRoomGateway.kt` | #907 |
 | Voice | Keep awake during a call | done | `app/KeepAwake.kt:24` | |
 | Voice | Call notification with mute / camera | done (Android only) | `app/CallNotification.kt:101` | |
 
@@ -166,7 +167,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Notifications | Older notifications; dismiss one | done: Mentions and All read older pages as the list nears its end (a spinner row; a failed page shows the server's words with Try again); a mention's long press or its options button opens a sheet with Mark as read (while unread) and Dismiss, which takes it off once the server agrees (no undo, as on web and desktop; the system notification stays, since a dismiss is not a read) | `screens/InboxScreen.kt` (`MentionOptionsSheet`), `app/InboxStore.kt` (`loadMore`, `dismiss`) | #1180 |
 | Notifications | System notifications for DMs, mentions and channels; tap opens | done | `app/Notifications.kt:224`, `app/MainActivity.kt:762` | |
 | Notifications | Reply and Mark as read actions; conversation style | done: Reply (inline text) and Mark as read on messaging-style notifications | `app/NotificationActions.kt`, `app/Notifications.kt:382` (#1210) | #1179 |
-| Notifications | Push (UnifiedPush) and the connection service | done; a chat read on another device takes its pushed notification down, also while the app is closed, and messages sent after the one read stay (#1367) | `app/Push.kt:721`, `app/ConnectionService.kt:35` | |
+| Notifications | Push (UnifiedPush) and the connection service | done; a chat read on another device takes its pushed notification down, also while the app is closed, and messages sent after the one read stay (#1367). "Notifications on this phone" is the phone's own switch (on until turned off here, back on after a sign-out; the account's Desktop notifications no longer apply to the phone): off drops its push and background connection, works offline, and a call rings only while the app is on screen | `app/Push.kt:721`, `app/ConnectionService.kt:35` | |
 | Notifications | Push setup and troubleshooting | done (Android only) | `screens/PushHelpScreens.kt:119`, `:216` | |
 | Notifications | Notification settings: quiet hours, defaults; sounds | done; sounds are chosen in Android's own notification settings, which a row opens (the in-app choice did nothing here) | `screens/SettingsScreens.kt:301` | |
 | Notifications | Bundled notification sounds | done: bundled DM, mention and channel sounds, quiet by ringer mode, in the v2 channels | `app/MessageChannels.kt:51` (#1210) | #1158 |
@@ -232,7 +233,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Platform | Invite links open the join flow | done: `semaphore://join/CODE` opens the invite's check (after sign-in when signed out; Create an account gets the code); https links can't be App Links on self-hosted servers, so they are pasted | `app/src/main/AndroidManifest.xml`, `app/AppModel.kt` (`openInviteLink`) | |
 | Platform | Share target (receive from other apps) | done: `SEND`/`SEND_MULTIPLE` for text, images, video, audio and `application/*` (no `*/*`); `ShareActivity` checks the share (no `file:`, none of the app's own providers, at most 10 files) and hands it to `MainActivity` with the grant; files copied into the cache at once (the server's limit a file, 1 GB in all, free-space margin, 30 s stall), as picked files are, and uploads stream from the copy (#1222), held through a sign-in, dropped at sign-out; direct-share shortcuts for recent conversations | `app/ShareActivity.kt`, `app/ShareIntake.kt`, `app/ShareCopier.kt`, `app/ShareStore.kt`, `res/xml/shortcuts.xml` | #1178 |
 | Platform | Finish an upload after leaving the app | done: core stays connected while something sent is unfinished, push mode included; files upload under a `dataSync` foreground service with progress and Cancel, and a file that can't be sent leaves a notification; missing: an upload lost with a killed process isn't cleared up or said (#1622) | `app/UploadService.kt`, `app/UploadWatch.kt`, `app/UploadNotification.kt` | #1622 |
-| Platform | Tablet, foldable and landscape layouts | done: the list beside the chat, and the section list beside the open page in settings, community settings and the instance admin; rotating or folding without the activity restarting (a change of screen density still restarts it) (`MainActivity` configChanges; `DeviceUnfoldTest` on an emulator checks the same activity, typed text and focus; open menus, the draft and a zoomed picture are checked in unit tests); missing: the right panel (#1378) | `screens/Panes.kt`, `app/LoungeHost.kt`, `app/SettingsPagesHost.kt` | #1192 |
+| Platform | Tablet, foldable and landscape layouts | done: the list beside the chat, and the section list beside the open page in settings, community settings and the instance admin; rotating or folding without the activity restarting (a change of screen density still restarts it) (`MainActivity` configChanges; `DeviceUnfoldTest` on an emulator checks the same activity, typed text and focus; open menus, the draft and a zoomed picture are checked in unit tests). From 1200 dp the members (or a DM's details), the pins and the search are a third pane beside the chat, moving to and from their sheets (and the search page) with their text, results and scroll place; whether the members show is kept on the device | `screens/Panes.kt`, `app/LoungeHost.kt`, `app/SidePanelHost.kt`, `app/SettingsPagesHost.kt` | #1192, #1378 |
 | Platform | Single instance, tray, app menu, window state | n/a (desktop only) | — | |
 
 ### Counts
@@ -245,14 +246,14 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Communities and channels | 13 | 0 | 0 | 0 | 0 |
 | Messaging | 37 | 0 | 0 | 0 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 26 | 0 | 1 | 0 | 1 |
+| Voice, video, replay | 27 | 0 | 1 | 0 | 1 |
 | Presence | 3 | 0 | 0 | 0 | 0 |
 | Notifications | 10 | 0 | 0 | 0 | 1 |
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 7 | 0 | 0 | 0 | 1 |
 | Platform | 9 | 0 | 0 | 0 | 1 |
-| **Total** | **144** | **0** | **1** | **0** | **8** |
+| **Total** | **145** | **0** | **1** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 

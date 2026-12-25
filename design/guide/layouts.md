@@ -395,11 +395,22 @@ inbox is the left island, the conversation, call stage or Friends the centre, an
 the call bar goes in the call slot at compact and wide. A sheet that belongs to a
 pane is drawn over the whole frame, not inside its island. The centre of a
 community with no channel open is `CommunityHomeCentre`. A header's Back is left out
-beside the list for a page directly over it. There is no right island yet: at every
-width the right content stays the existing Sheet and a thread is a centre pane. Stories:
+beside the list for a page directly over it.
+
+`right` and `rightLabel` are the right island, at wide only: below it the slot is
+not composed and the app shows the same content as its own Sheet (or, for search,
+as the centre page). In the Lounge it holds one thing at a time: the members (a
+channel, a community's home), a direct message's details, the pinned messages or
+the search. A search comes before pins, and pins before members. The Members and
+Info buttons show and hide the members or details, and the device remembers
+which (open at first); below wide they open the Sheet, and a list that is only
+open by that memory opens no Sheet when the window narrows. Back closes the
+search and the pins, not the members. Threads stay a centre pane. The content
+moves between island and Sheet with its text, results and scroll place, and the
+island is not a sheet: the chat beside it is read. Stories:
 `kit-three-islands-chat`, `kit-three-islands-phone-left`,
-`kit-three-islands-in-call`, `kit-three-islands-no-dock`,
-`kit-three-islands-long-left`.
+`kit-three-islands-in-call`, `kit-three-islands-right-open`,
+`kit-three-islands-no-dock`, `kit-three-islands-long-left`.
 
 ## Settings with side navigation
 

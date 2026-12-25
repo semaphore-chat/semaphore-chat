@@ -7,9 +7,16 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.screens.CallEndedModel
+import app.semaphorechat.android.screens.CallNoticeModel
 import app.semaphorechat.android.screens.VoiceCallModel
+import uniffi.semaphore.CallNotice
+import uniffi.semaphore.CallNoticeSeverity
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.callEndedNotice
+import uniffi.semaphore.joinFailedNotice
+import uniffi.semaphore.joinFailureLabel
 import uniffi.semaphore.VoiceEnded
 import uniffi.semaphore.JoinFailure
 import uniffi.semaphore.JoinFailureClass
@@ -18,24 +25,27 @@ import app.semaphorechat.android.screens.CallDetailsEvent
 import app.semaphorechat.android.screens.CallDetailsModel
 import app.semaphorechat.android.screens.CallMediaDetails
 import app.semaphorechat.android.screens.FailedJoinDetails
-import app.semaphorechat.android.screens.JoinFailureKind
 import app.semaphorechat.android.screens.JoinFailureNotice
 import app.semaphorechat.android.screens.serverHostShown
 
+private fun CallNotice.toModel(): CallNoticeModel = CallNoticeModel(
+    severity = when (severity) {
+        CallNoticeSeverity.ERROR -> AlertSeverity.Danger
+        CallNoticeSeverity.WARNING -> AlertSeverity.Warning
+        CallNoticeSeverity.INFO -> AlertSeverity.Info
+    },
+    title = title,
+    message = message,
+    retry = retry,
+)
+
 /** The call that ended, as the notice draws it; the room's name is the one the app last knew. */
 fun voiceEndedModel(ended: VoiceEnded, roomName: String): CallEndedModel =
-    CallEndedModel(roomName = roomName, whileReconnecting = ended.whileReconnecting)
+    CallEndedModel(roomName = roomName, notice = callEndedNotice(ended.reason).toModel())
 
-/** Core's failure class as the screens name it. */
-fun JoinFailureClass.toKind(): JoinFailureKind = when (this) {
-    JoinFailureClass.MEDIA_UNREACHABLE -> JoinFailureKind.MediaUnreachable
-    JoinFailureClass.SERVER_UNREACHABLE -> JoinFailureKind.ServerUnreachable
-    JoinFailureClass.PERMISSION -> JoinFailureKind.Permission
-    JoinFailureClass.NOT_FOUND -> JoinFailureKind.NotFound
-    JoinFailureClass.SESSION -> JoinFailureKind.Session
-    JoinFailureClass.SERVER_ERROR -> JoinFailureKind.ServerError
-    JoinFailureClass.UNKNOWN -> JoinFailureKind.Unknown
-}
+/** A failed join core gave no class: core's words for an unknown one, with [why] as the text. */
+internal fun unclassifiedFailure(why: String): JoinFailureNotice =
+    JoinFailureNotice(joinFailedNotice(JoinFailureClass.UNKNOWN).toModel().copy(message = why))
 
 private const val JOIN_FAILED = "Couldn't join the call."
 
@@ -49,10 +59,8 @@ internal fun leftWhileJoining(failure: Throwable): Boolean =
  * A join that failed before core got to it (or was superseded) keeps only its own words.
  */
 fun joinFailureNotice(failure: Throwable, before: JoinFailure?, after: JoinFailure?): JoinFailureNotice =
-    JoinFailureNotice(
-        kind = after?.takeIf { it != before }?.`class`?.toKind(),
-        fallback = (failure as? CoreException)?.let { failureText(it, JOIN_FAILED) } ?: failure.message ?: JOIN_FAILED,
-    )
+    after?.takeIf { it != before }?.let { JoinFailureNotice(joinFailedNotice(it.`class`).toModel()) }
+        ?: unclassifiedFailure((failure as? CoreException)?.let { failureText(it, JOIN_FAILED) } ?: failure.message ?: JOIN_FAILED)
 
 /**
  * The call details sheet's model, from core's debug view and the call on screen. The last failed
@@ -75,7 +83,7 @@ fun callDetailsModel(view: VoiceDiagnosticsView, call: VoiceCallModel?): CallDet
         )
     },
     lastFailure = view.lastFailure?.let {
-        FailedJoinDetails(it.`class`.toKind(), it.durationMs.toLong(), it.atMs.toLong())
+        FailedJoinDetails(joinFailureLabel(it.`class`), it.durationMs.toLong(), it.atMs.toLong())
     },
     events = view.events.map { CallDetailsEvent(it.atMs.toLong(), it.message) },
 )

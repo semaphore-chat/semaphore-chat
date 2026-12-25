@@ -9,9 +9,8 @@ package app.semaphorechat.android.screens
 
 /**
  * Moderating a member (#1190): kick, time out (or lift a timeout) and ban, from their profile and
- * from a long press on their row in the members sheet. The rules are the desktop's
- * (`semaphore-ui/src/moderation/format.rs`, `menu.rs`) and the web's `components/Moderation`.
- * What may be done comes from core (`ModerationTargetView`), never from ranks worked out here.
+ * from a long press on their row in the members sheet. What may be done, and why not, comes from
+ * core (`moderation::member_blocked`), never from ranks worked out here.
  */
 
 /** A moderation action on a member, in the menu's order. */
@@ -21,45 +20,28 @@ enum class ModAction { Kick, Timeout, RemoveTimeout, Ban }
 enum class Blocked { Missing, Rank, SelfTarget }
 
 /**
- * What core says this user may do to one member (`ModerationTargetView`, its parts a screen
- * reads). [notAllowed] is the reason shared by kick, timeout and ban; each has its own too.
+ * Why each action is off for one member, null when it's on (core's `member_blocked`).
+ * [changeRoles] is giving and taking their roles.
  */
 data class ModerationTarget(
-    val canKick: Boolean = false,
-    val canTimeout: Boolean = false,
-    val canRemoveTimeout: Boolean = false,
-    val canBan: Boolean = false,
-    val notAllowed: Blocked? = null,
-    val kickNotAllowed: Blocked? = null,
-    val timeoutNotAllowed: Blocked? = null,
-    val banNotAllowed: Blocked? = null,
-    /** Giving and taking their roles (UPDATE_MEMBER and rank): core's answer and why not. */
-    val canChangeRoles: Boolean = false,
-    val rolesNotAllowed: Blocked? = null,
+    val kick: Blocked? = Blocked.Missing,
+    val timeout: Blocked? = Blocked.Missing,
+    val removeTimeout: Blocked? = Blocked.Missing,
+    val ban: Blocked? = Blocked.Missing,
+    val changeRoles: Blocked? = Blocked.Missing,
     /** When their timeout ends, while they are timed out. */
     val timedOutUntilMs: Long? = null,
-)
+) {
+    fun blocked(action: ModAction): Blocked? = when (action) {
+        ModAction.Kick -> kick
+        ModAction.Timeout -> timeout
+        ModAction.RemoveTimeout -> removeTimeout
+        ModAction.Ban -> ban
+    }
+}
 
 /** One row of the moderation group: [blocked] non-null draws it disabled with the reason under it. */
 data class ModerationRow(val action: ModAction, val blocked: Blocked? = null)
-
-/**
- * Why [action] is off for this member, or null when it's on (the desktop's `blocked`): core's own
- * reason for it, else the shared one, else a missing permission. Lifting a timeout has no rank
- * rule, so only self and a missing permission stop it.
- */
-fun blocked(target: ModerationTarget, action: ModAction): Blocked? {
-    if (target.notAllowed == Blocked.SelfTarget) return Blocked.SelfTarget
-    val (allowed, own) = when (action) {
-        ModAction.Kick -> target.canKick to target.kickNotAllowed
-        ModAction.Timeout -> target.canTimeout to target.timeoutNotAllowed
-        ModAction.Ban -> target.canBan to target.banNotAllowed
-        ModAction.RemoveTimeout -> target.canRemoveTimeout to null
-    }
-    if (allowed) return null
-    val shared = if (action == ModAction.RemoveTimeout) null else target.notAllowed
-    return own ?: shared ?: Blocked.Missing
-}
 
 /**
  * The rows a member's moderation group shows: Kick, Timeout (Remove timeout while they are timed
@@ -69,11 +51,10 @@ fun blocked(target: ModerationTarget, action: ModAction): Blocked? {
  * does. Empty: no group at all.
  */
 fun moderationRows(target: ModerationTarget): List<ModerationRow> {
-    if (target.notAllowed == Blocked.SelfTarget) return emptyList()
     val timedOut = target.timedOutUntilMs != null
     val actions = listOf(ModAction.Kick, if (timedOut) ModAction.RemoveTimeout else ModAction.Timeout, ModAction.Ban)
     return actions.mapNotNull { action ->
-        when (val why = blocked(target, action)) {
+        when (val why = target.blocked(action)) {
             null -> ModerationRow(action)
             Blocked.Rank -> ModerationRow(action, why)
             else -> null
@@ -83,11 +64,8 @@ fun moderationRows(target: ModerationTarget): List<ModerationRow> {
 
 // ----- reasons ---------------------------------------------------------------------------------
 
-/**
- * The reason's soft cap, in characters. The server sets none (its DTOs take any string, the
- * column is text); the desktop's 512 keeps the log readable, for every action alike.
- */
-const val REASON_MAX = 512
+/** The reason's soft cap, in characters (core's `REASON_MAX`). */
+const val REASON_MAX = SharedWords.REASON_MAX
 
 /** How long a reason is, as the counter counts it: what is sent, trimmed, in characters (graphemes). */
 fun reasonLength(raw: String): Int {
@@ -111,10 +89,10 @@ fun reasonForSend(raw: String): String? = raw.trim().takeIf { it.isNotEmpty() }
 // ----- lengths ---------------------------------------------------------------------------------
 
 /** The ban dialog's temporary length until one is picked (the web's 1 day). */
-const val BAN_DEFAULT_SECONDS = 86_400
+const val BAN_DEFAULT_SECONDS = SharedWords.BAN_DEFAULT_SECONDS
 
 /** The timeout dialog's length until one is picked (the web's 10 minutes). */
-const val TIMEOUT_DEFAULT_SECONDS = 600
+const val TIMEOUT_DEFAULT_SECONDS = SharedWords.TIMEOUT_DEFAULT_SECONDS
 
 /**
  * A length as the web's presets name it: "60 seconds", "5 minutes", "1 hour", "1 day", "1 week",
@@ -199,9 +177,9 @@ object ModerationText {
     const val BAN = "Ban"
     const val VIEW_PROFILE = "View profile"
     const val MORE_ACTIONS = "More actions"
-    const val RANK = "They rank the same as or above you"
-    const val SELF = "You can't moderate yourself"
-    const val MISSING = "You don't have permission"
+    const val RANK = SharedWords.BLOCKED_RANK
+    const val SELF = SharedWords.BLOCKED_SELF
+    const val MISSING = SharedWords.BLOCKED_MISSING
     const val CHECKING = "Checking what you can do"
     const val CHECK_FAILED = "Couldn't check what you can do"
     const val TRY_AGAIN = "Try again"
@@ -300,9 +278,8 @@ data class ManageRolesEntry(val blocked: Blocked? = null)
  */
 fun manageRolesEntry(target: ModerationTarget?, assignRoles: Boolean): ManageRolesEntry? {
     if (!assignRoles || target == null) return null
-    if (target.notAllowed == Blocked.SelfTarget) return ManageRolesEntry()
-    return when (val why = if (target.canChangeRoles) null else target.rolesNotAllowed ?: Blocked.Missing) {
-        null -> ManageRolesEntry()
+    return when (val why = target.changeRoles) {
+        null, Blocked.SelfTarget -> ManageRolesEntry()
         Blocked.Rank -> ManageRolesEntry(why)
         else -> null
     }

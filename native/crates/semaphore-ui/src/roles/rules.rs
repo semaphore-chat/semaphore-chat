@@ -4,12 +4,13 @@
 //!
 //! Permission and rank rules are core's: these read its flags and turn its reasons into words.
 
-use semaphore_core::commands::overwrites::VIEW;
+use semaphore_core::channel_presets::{
+    PresetChoice, preset_builds, preset_has_posters, presets_offered,
+};
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelPreset, ColourChange,
-    DetectedPreset, ErrorView, LockReason, NotAllowed, OverwriteRoleOption, OverwriteRow,
-    OverwriteTarget, PERMISSION_GROUP_LABELS, PermissionGroup, PresetAccess, RoleBlock, RolePatch,
-    RoleRow, RolesView, permission,
+    ErrorView, NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget,
+    PERMISSION_GROUP_LABELS, PermissionGroup, RoleBlock, RolePatch, RoleRow, RolesView, permission,
 };
 use std::collections::BTreeSet;
 
@@ -559,134 +560,21 @@ impl Card {
 
     /// Whether choosing it builds a set (Normal, Read-only, Announcement).
     pub fn builds(self) -> bool {
-        matches!(self, Self::Normal | Self::ReadOnly | Self::Announcement)
+        preset_builds(self.preset())
     }
 
     /// Whether it has posters to choose.
     pub fn has_posters(self) -> bool {
-        matches!(self, Self::ReadOnly | Self::Announcement)
+        preset_has_posters(self.preset())
     }
 }
 
 /// The cards in the web's order, with Custom only when the stored set (or the choice) is one.
 pub fn cards(stored: Card, chosen: Card) -> Vec<Card> {
-    let mut cards = vec![
-        Card::Normal,
-        Card::ReadOnly,
-        Card::Announcement,
-        Card::ModsOnly,
-    ];
-    if stored == Card::Custom || chosen == Card::Custom {
-        cards.push(Card::Custom);
-    }
-    cards
-}
-
-/// `presetDenies`: what a preset takes from everyone.
-pub fn preset_denies(card: Card, members_can_attach: bool) -> Vec<&'static str> {
-    match card {
-        Card::Normal if members_can_attach => Vec::new(),
-        Card::Normal => vec!["ATTACH_FILES"],
-        Card::ReadOnly => vec!["CREATE_MESSAGE", "ATTACH_FILES", "CREATE_REACTION"],
-        Card::Announcement => vec!["CREATE_MESSAGE", "ATTACH_FILES"],
-        Card::ModsOnly | Card::Custom => Vec::new(),
-    }
-}
-
-/// What the user picks: the preset, who may post (sorted), and the attach switch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PresetChoice {
-    pub card: Card,
-    pub post_role_ids: Vec<String>,
-    pub members_can_attach: bool,
-}
-
-impl PresetChoice {
-    pub fn normalized(mut self) -> Self {
-        self.post_role_ids.sort();
-        self.post_role_ids.dedup();
-        self
-    }
-}
-
-/// The stored set as a choice (core's `DetectedPreset`). The attach switch belongs to Normal: a
-/// read-only kind reads back as "no attaching", which must not carry over (#1307).
-pub fn stored_choice(detected: &DetectedPreset) -> PresetChoice {
-    PresetChoice {
-        card: Card::of(detected.preset),
-        post_role_ids: detected.post_role_ids.clone(),
-        members_can_attach: detected.members_can_attach
-            || Card::of(detected.preset) != Card::Normal,
-    }
-    .normalized()
-}
-
-/// What this user lacks to apply a card's preset (core's `PresetAccess`).
-pub fn missing_for(access: &[PresetAccess], card: Card) -> Vec<String> {
-    access
-        .iter()
-        .find(|entry| Card::of(entry.preset) == card)
-        .map(|entry| entry.missing.clone())
-        .unwrap_or_default()
-}
-
-/// Whether the choice differs from what's stored (the web's `dirty`): only a preset that builds
-/// a set can be saved.
-pub fn preset_dirty(choice: &PresetChoice, stored: &PresetChoice) -> bool {
-    if !choice.card.builds() {
-        return false;
-    }
-    choice.card != stored.card
-        || (choice.card.has_posters() && choice.post_role_ids != stored.post_role_ids)
-        || (choice.card == Card::Normal && choice.members_can_attach != stored.members_can_attach)
-}
-
-/// Why a card can't be chosen: Mods only isn't offered yet, Custom only shows what's stored, and
-/// a preset needs every action it denies (`missing`, by core).
-pub fn card_block(card: Card, chosen: Card, missing: &[String]) -> Option<String> {
-    match card {
-        Card::ModsOnly => Some("Coming soon".into()),
-        Card::Custom if chosen != Card::Custom => {
-            Some("A custom set comes from the advanced editor".into())
-        }
-        // Normal itself denies nothing: only turning the attach switch off needs the permission.
-        Card::Custom | Card::Normal => None,
-        _ if !missing.is_empty() => Some(format!(
-            "You need {} to use this",
-            missing
-                .iter()
-                .map(|a| label_of(a))
-                .collect::<Vec<_>>()
-                .join(", ")
-                .to_lowercase()
-        )),
-        _ => None,
-    }
-}
-
-/// The choice after a card is pressed: a read-only kind with no posters yet starts with the
-/// default ones, and Normal picked from another card lets members attach.
-pub fn choose_card(choice: &PresetChoice, card: Card, default_posters: &[String]) -> PresetChoice {
-    let mut next = choice.clone();
-    if card == Card::Normal && choice.card != Card::Normal {
-        next.members_can_attach = true;
-    }
-    next.card = card;
-    if card.has_posters() && next.post_role_ids.is_empty() {
-        next.post_role_ids = default_posters.to_vec();
-    }
-    next.normalized()
-}
-
-/// A poster chip pressed.
-pub fn toggle_poster(choice: &PresetChoice, role_id: &str) -> PresetChoice {
-    let mut next = choice.clone();
-    if let Some(index) = next.post_role_ids.iter().position(|id| id == role_id) {
-        next.post_role_ids.remove(index);
-    } else {
-        next.post_role_ids.push(role_id.to_owned());
-    }
-    next.normalized()
+    presets_offered(stored.preset(), chosen.preset())
+        .into_iter()
+        .map(Card::of)
+        .collect()
 }
 
 /// The roles drawn as locked "Kept automatically" chips: those at or above the user that the set
@@ -716,63 +604,7 @@ pub fn kept_roles(
         .collect()
 }
 
-/// A row's name in the summary: "@everyone", the role's name, or "Deleted role".
-pub fn target_name(row: &OverwriteRow) -> String {
-    match &row.target {
-        OverwriteTarget::Everyone => "@everyone".into(),
-        OverwriteTarget::Role { .. } if row.role_missing => "Deleted role".into(),
-        OverwriteTarget::Role { name, .. } => name.clone(),
-    }
-}
-
-/// `summarizeOverwrites`: "@everyone: can't send messages, attach files".
-pub fn summarize(overwrites: &[OverwriteRow]) -> Vec<String> {
-    overwrites
-        .iter()
-        .map(|row| {
-            let list = |actions: &[String]| {
-                actions
-                    .iter()
-                    .map(|a| {
-                        if a == VIEW {
-                            "view channel".into()
-                        } else {
-                            action_label(a).map_or_else(|| a.clone(), str::to_lowercase)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            let parts: Vec<String> = [
-                (!row.allow.is_empty()).then(|| format!("can {}", list(&row.allow))),
-                (!row.deny.is_empty()).then(|| format!("can't {}", list(&row.deny))),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            format!("{}: {}", target_name(row), parts.join("; "))
-        })
-        .collect()
-}
-
-// ---- Channel permissions: who sees it, and the advanced editor (`channelAccessDraft.ts`). ----
-
-/// An action's name in the channel's permissions.
-pub fn channel_action_label(action: &str) -> String {
-    if action == VIEW {
-        "View channel".into()
-    } else {
-        label_of(action)
-    }
-}
-
-/// What it lets someone do, in the channel's words for viewing and core's otherwise.
-pub fn channel_action_description(action: &str) -> &'static str {
-    match action {
-        VIEW => "See the channel and everything in it.",
-        other => permission(other).map_or("", |info| info.description),
-    }
-}
+// ---- Channel permissions: the advanced editor (`channelAccessDraft.ts`). ----
 
 pub fn action_group_label(id: &str) -> &'static str {
     match id {
@@ -780,64 +612,5 @@ pub fn action_group_label(id: &str) -> &'static str {
         "chat" => "Chat",
         "voice" => "Voice",
         _ => "Other",
-    }
-}
-
-/// Why a control is locked.
-pub fn lock_text(reason: LockReason, action: &str) -> String {
-    match reason {
-        LockReason::MissingAction => format!(
-            "You need the \"{}\" permission to change this.",
-            channel_action_label(action)
-        ),
-        LockReason::CannotView => {
-            "Only people who can see this channel can change who sees it.".into()
-        }
-        LockReason::HigherRoleHasDeny => "Only someone above this role can change it.".into(),
-        LockReason::HigherRoleDeny => "You can't deny this to a role at or above yours.".into(),
-        LockReason::OnlySourceAbove => "Only someone above this role can take this away.".into(),
-    }
-}
-
-/// "A, B and C".
-pub fn name_list(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [most @ .., last] => format!("{} and {last}", most.join(", ")),
-    }
-}
-
-/// Plain words for who sees a channel: the roles its View entries allow and deny.
-pub fn audience_text(allowed: &[String], denied: &[String], private: bool) -> String {
-    let allowed = name_list(allowed);
-    if private {
-        return if allowed.is_empty() {
-            "Only people added in Private channels can see this channel.".into()
-        } else {
-            format!(
-                "Only people added in Private channels and people with {allowed} can see this channel."
-            )
-        };
-    }
-    let denied = name_list(denied);
-    if denied.is_empty() {
-        return "Everyone in the community can see this channel.".into();
-    }
-    let still = if allowed.is_empty() {
-        String::new()
-    } else {
-        format!(" People who also have {allowed} still see it.")
-    };
-    format!("Everyone in the community can see this channel, except people with {denied}.{still}")
-}
-
-/// What making a channel private keeps of its list. An older server doesn't count it.
-pub fn list_kept(count: Option<u32>) -> String {
-    match count {
-        Some(0) => "No one already on its list keeps seeing it.".into(),
-        Some(1) => "1 person already on its list keeps seeing it.".into(),
-        Some(count) => format!("{count} people already on its list keep seeing it."),
-        None => "People already on its list keep seeing it.".into(),
     }
 }

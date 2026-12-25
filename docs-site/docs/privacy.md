@@ -39,7 +39,7 @@ address.
 
 | What | Goes to | Turning it off |
 |---|---|---|
-| **Desktop app update check**, a few seconds after start and then every hour. The request carries the app's version. When there is a new version, installed copies (installer, AppImage, .deb, .rpm) download it. The portable Windows zip only tells you. | GitHub | **The desktop app has no setting for this yet** |
+| **Desktop app update check**, a few seconds after start and then every hour. The request carries the app's version. When there is a new version, installed copies (installer, AppImage, .deb, .rpm) download it. The portable Windows zip only tells you. | GitHub | Settings > Desktop app > turn off **Check for updates automatically** |
 | **Android app update check**, when the app starts and while it runs, at most every six hours. The request carries the app and Android versions. | GitHub | Settings > Updates > turn off **Check for updates automatically** |
 | **H.264 encoder** (desktop only): on a computer without one of its own, the app downloads Cisco's OpenH264 | Cisco (`ciscobinary.openh264.org`) | Settings > Voice & video > turn off **Use Cisco's H.264 encoder (OpenH264)** |
 | **Pictures from other sites**: link preview pictures and site icons, GIFs, webhook avatars | The site that hosts each picture, including Giphy | Settings > Privacy > turn off **Load pictures and previews from other sites** |
