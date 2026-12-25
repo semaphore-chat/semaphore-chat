@@ -18,6 +18,7 @@ import app.semaphorechat.android.screens.MatrixActionGroup
 import app.semaphorechat.android.screens.MatrixActionRow
 import app.semaphorechat.android.screens.MatrixModel
 import app.semaphorechat.android.screens.PresetCard
+import app.semaphorechat.android.screens.PresetCardState
 import app.semaphorechat.android.screens.PresetChoice
 import app.semaphorechat.android.screens.PresetRole
 import app.semaphorechat.android.screens.ViewRoleRow

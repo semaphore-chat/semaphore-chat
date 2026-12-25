@@ -77,12 +77,12 @@ class CommunitySettingsModelsTest {
     fun rowsWriteTheirDatesOut() {
         val zone = ZoneOffset.UTC
         // 1_800_000_000_000 is 15 Jan 2027, 08:00 UTC.
-        val row = inviteRow(invite(uses = 3), InviteStatus.Active, "link", zone)
+        val row = inviteRow(invite(uses = 3), InviteStatus.Active, "link", now, zone)
         assertEquals("Uses 3/10 · Expires Jan 21, 2027", row.details)
         assertEquals("By Ada · Jan 14, 2027", row.createdBy)
         assertEquals("Uses 2 · Never expires", inviteDetails(invite(uses = 2, maxUses = null, validUntil = null), now, zone))
         assertEquals("Uses 0/10 · Expired Jan 14, 2027", inviteDetails(invite(validUntil = now - day), now, zone))
-        assertEquals("By Deleted user · Jan 14, 2027", inviteRow(invite().copy(createdBy = null), InviteStatus.Active, null, zone).createdBy)
+        assertEquals("By Deleted user · Jan 14, 2027", inviteRow(invite().copy(createdBy = null), InviteStatus.Active, null, now, zone).createdBy)
     }
 
     @Test

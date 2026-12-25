@@ -172,6 +172,7 @@ abstract class OverlayFrameCases(private val range: WidthRange) {
         InviteItem("aB3x9Q", 2, 10, 1_800_000_000_000L + 86_400_000L, false, 1_800_000_000_000L, "Ada Moreno", deletable = true),
         InviteStatus.Active,
         "https://chat.lumen.example/#/join/aB3x9Q",
+        1_800_000_000_000L,
         ZoneOffset.UTC,
     )
     private var invitesModel by mutableStateOf(InvitesPageModel(Load.Ready(listOf(invite)), open = invite))

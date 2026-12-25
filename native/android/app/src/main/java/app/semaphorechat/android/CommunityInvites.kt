@@ -32,9 +32,8 @@ internal fun reusableInvite(invites: List<InviteItem>, nowMs: Long): InviteItem?
             invite.mine &&
                 communityInviteStatus(invite, nowMs) == InviteStatus.Active &&
                 invite.maxUses == defaults.maxUses.count &&
-                invite.validUntilMs != null &&
                 // Made with "7 days": its end is a week after it was made, give or take the trip.
-                kotlin.math.abs(invite.validUntilMs - invite.createdAtMs - lifetime) <= MINUTE_MS
+                invite.validUntilMs?.let { kotlin.math.abs(it - invite.createdAtMs - lifetime) <= MINUTE_MS } == true
         }
         .maxByOrNull { it.createdAtMs }
 }

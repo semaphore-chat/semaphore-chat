@@ -252,7 +252,7 @@ fun inviteDetails(invite: InviteItem, nowMs: Long, zone: ZoneId): String {
 }
 
 /** The page's row for [invite]: newest first is the list's order, core's. */
-fun inviteRow(invite: InviteItem, status: InviteStatus, link: String?, zone: ZoneId = ZoneId.systemDefault()) = InviteRowModel(
+fun inviteRow(invite: InviteItem, status: InviteStatus, link: String?, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()) = InviteRowModel(
     code = invite.code,
     link = link,
     status = status,
