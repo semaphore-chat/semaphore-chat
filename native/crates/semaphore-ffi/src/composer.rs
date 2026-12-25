@@ -60,28 +60,15 @@ pub trait MentionLookup: Send + Sync {
     fn lookup(&self, token: String) -> Option<MentionCandidate>;
 }
 
-/// A mention in a draft: where it is in UTF-16 units, and as core sends it (bytes).
-#[derive(uniffi::Record)]
-pub struct FoundDraftMention {
-    pub start: u32,
-    pub end: u32,
-    pub mention: DraftMention,
-}
-
+/// The mentions of a draft as core sends them: their ranges are UTF-8 bytes, as in every
+/// [`DraftMention`].
 #[uniffi::export]
 pub fn resolve_mentions(
     text: String,
     picked: Vec<MentionCandidate>,
     lookup: Arc<dyn MentionLookup>,
-) -> Vec<FoundDraftMention> {
+) -> Vec<DraftMention> {
     text::resolve_mentions(&text, &picked, |token| lookup.lookup(token.to_owned()))
-        .into_iter()
-        .map(|mention| FoundDraftMention {
-            start: utf16_at(&text, mention.start as usize),
-            end: utf16_at(&text, mention.end as usize),
-            mention,
-        })
-        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -176,26 +163,5 @@ mod tests {
         assert_eq!(current_mention_start("@a".into(), 5), None);
         let edit = mention_edit("😀".into(), 1, "@a".into());
         assert_eq!((edit.from, edit.to), (0, 0));
-    }
-
-    struct Nobody;
-    impl MentionLookup for Nobody {
-        fn lookup(&self, _: String) -> Option<MentionCandidate> {
-            None
-        }
-    }
-
-    #[test]
-    fn found_mentions_carry_both_positions() {
-        let pick = MentionCandidate {
-            kind: semaphore_core::model::MentionKind::User,
-            id: "u".into(),
-            label: "Priya".into(),
-            insert_text: "@priya".into(),
-            avatar_file_id: None,
-        };
-        let found = resolve_mentions("😀 @priya".into(), vec![pick], Arc::new(Nobody));
-        assert_eq!((found[0].start, found[0].end), (3, 9));
-        assert_eq!((found[0].mention.start, found[0].mention.end), (5, 11));
     }
 }

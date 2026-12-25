@@ -162,39 +162,6 @@ fun wellFormed(text: String): String {
     return out.toString()
 }
 
-/** A mention found in outgoing text: UTF-16 [start] and [end], and what it names. */
-data class FoundMention(val start: Int, val end: Int, val suggestion: MentionSuggestion)
-
-/**
- * The mentions in [text], by core's `resolve_mentions`: each as core sends it and, for this app,
- * what was picked or what [lookup] knew.
- */
-private fun resolved(
-    text: String,
-    picked: List<MentionSuggestion>,
-    lookup: (String) -> MentionSuggestion?,
-): List<Pair<FoundMention, DraftMention>> {
-    val clean = wellFormed(text)
-    val typed = HashMap<String, MentionSuggestion>()
-    val known = object : MentionLookup {
-        override fun lookup(token: String): MentionCandidate? =
-            lookup(token)?.also { typed[token] = it }?.let(::candidateOf)
-    }
-    return resolveMentions(clean, picked.map(::candidateOf), known).map { found ->
-        val words = clean.substring(found.start.toInt(), found.end.toInt())
-        val suggestion = picked.lastOrNull {
-            it.insertText == words && it.id == found.mention.id && suggestionKind(found.mention.kind) == it.kind
-        } ?: typed.getValue(words)
-        FoundMention(found.start.toInt(), found.end.toInt(), suggestion) to found.mention
-    }
-}
-
-fun findMentions(
-    text: String,
-    picked: List<MentionSuggestion>,
-    lookup: (String) -> MentionSuggestion? = { null },
-): List<FoundMention> = resolved(text, picked, lookup).map { it.first }
-
 /**
  * The UTF-16 index of UTF-8 byte offset [byte] in [text] (a surrogate pair is 4 bytes): core's
  * draft ranges are bytes. Null when [byte] is past the end or inside a character.
@@ -224,7 +191,7 @@ fun utf16Index(text: String, byte: Int): Int? {
 
 /**
  * The mentions of an edit's draft as the composer tracks them: each range of [text] with its id,
- * its words as the pick's insert text (so [findMentions] finds it again where it is left whole).
+ * its words as the pick's insert text (so [draftMentions] finds it again where it is left whole).
  */
 fun editPicks(text: String, mentions: List<DraftMention>): List<MentionSuggestion> =
     mentions.mapNotNull { mention ->
@@ -238,12 +205,20 @@ fun editPicks(text: String, mentions: List<DraftMention>): List<MentionSuggestio
 /** The first line of a replied message's words, for the reply bar. */
 fun replyLine(text: String): String = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
 
-/** The mentions of [text] as core takes them: byte ranges into the UTF-8 text. */
+/**
+ * The mentions of [text], by core's `resolve_mentions`: byte ranges into the UTF-8 text, of what was
+ * [picked] and what [lookup] knows of the names typed out in full.
+ */
 fun draftMentions(
     text: String,
     picked: List<MentionSuggestion>,
     lookup: (String) -> MentionSuggestion? = { null },
-): List<DraftMention> = resolved(text, picked, lookup).map { it.second }
+): List<DraftMention> {
+    val known = object : MentionLookup {
+        override fun lookup(token: String): MentionCandidate? = lookup(token)?.let(::candidateOf)
+    }
+    return resolveMentions(wellFormed(text), picked.map(::candidateOf), known)
+}
 
 private fun candidateOf(suggestion: MentionSuggestion) = MentionCandidate(
     kind = when (suggestion.kind) {
@@ -515,7 +490,9 @@ class ComposerStore(
     fun pick(suggestion: MentionSuggestion) {
         val (text, caret) = insertMention(draft.text, draft.selection.end, suggestion.insertText)
         synchronized(lock) {
-            if (picked.none { it == suggestion }) picked += suggestion
+            // Last again when picked before: of two with the same words, core takes the last.
+            picked -= suggestion
+            picked += suggestion
         }
         setField(TextFieldValue(text, TextRange(caret)), signal = true)
     }

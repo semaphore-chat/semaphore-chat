@@ -81,6 +81,22 @@ class ComposerRulesTest {
         }
     }
 
+    private data class FoundMention(val start: Int, val end: Int, val suggestion: MentionSuggestion)
+
+    /** [draftMentions] in this test's terms: UTF-16 positions, and the suggestion each came from. */
+    private fun findMentions(
+        text: String,
+        picked: List<MentionSuggestion>,
+        lookup: (String) -> MentionSuggestion? = { null },
+    ): List<FoundMention> = draftMentions(text, picked, lookup).map { found ->
+        val start = checkNotNull(utf16Index(text, found.start.toInt()))
+        val end = checkNotNull(utf16Index(text, found.end.toInt()))
+        val words = text.substring(start, end)
+        val from = (picked + listOfNotNull(lookup(words)))
+            .last { it.insertText == words && it.id == found.id && it.kind == suggestionKind(found.kind) }
+        FoundMention(start, end, from)
+    }
+
     private fun bytesTo(text: String, index: Int) = text.substring(0, index).toByteArray(Charsets.UTF_8).size
 
     @Test

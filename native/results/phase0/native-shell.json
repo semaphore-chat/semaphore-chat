@@ -1,13 +1,15 @@
 {
  "schema_version": 1,
  "client": "native",
- "generated_at": "2026-12-25T12:41:20.348668+00:00",
+ "generated_at": "2026-11-22T03:54:12.771849+00:00",
  "ok": true,
- "provisional": false,
- "provisional_reasons": [],
+ "provisional": true,
+ "provisional_reasons": [
+  "load1 peaked at 22.8, above 16.0"
+ ],
  "build": {
   "version": "0.0.0-phase0",
-  "commit": "147f680cdd51993325b1a0af2e7fca4a8be1d096",
+  "commit": "8f1174e0c47211294ab2f660747917d2b6f799cd",
   "stripped": true
  },
  "window_scale": 1,
@@ -32,16 +34,16 @@
   }
  },
  "disk": {
-  "unpacked_bytes": 108494552,
+  "unpacked_bytes": 97571216,
   "file_count": 1,
   "top_level": [
    {
     "path": "semaphore-app",
-    "bytes": 108494552
+    "bytes": 97571216
    }
   ],
   "binary": {
-   "bytes": 108494552,
+   "bytes": 97571216,
    "stripped": true
   },
   "artifacts": []
@@ -51,28 +53,28 @@
   "phase0_shell_idle": {
    "title": "Shell window idle, signed in to nothing (Phase 0 format check)",
    "ok": true,
-   "provisional": false,
+   "provisional": true,
    "load": {
-    "start": "11.81 10.00 8.24 2/1963 8",
-    "end": "8.12 9.25 8.05 1/1956 164",
-    "peak_load1": 11.81,
+    "start": "22.83 14.06 8.65 2/1661 8",
+    "end": "14.45 12.86 8.42 2/1776 199",
+    "peak_load1": 22.83,
     "threshold_load1": 16.0,
-    "provisional": false,
-    "reason": null
+    "provisional": true,
+    "reason": "load1 peaked at 22.8, above 16.0"
    },
    "errors": [],
    "window_s": 30,
    "cpu_pct_core": {
-    "avg": 32.36,
-    "p95": 51.75
+    "avg": 14.32,
+    "p95": 13.95
    },
    "memory_mb": {
     "primary_metric": "pss",
-    "pss": 215.3,
-    "rss": 224.9,
-    "anon": 59.2,
+    "pss": 204.6,
+    "rss": 214.9,
+    "anon": 59.4,
     "private_working_set": null,
-    "pss_peak": 215.3
+    "pss_peak": 204.6
    }
   }
  },
