@@ -13,10 +13,9 @@
  * under way, and a send the server refused because they blocked you (the failed row says only that it was not
  * delivered).
  */
-import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
+import { useEffect, useRef, type JSX, type ReactNode } from 'react';
 import type { Room } from 'livekit-client';
 import { http, HttpResponse, delay, type HttpHandler } from 'msw';
-import { useNavigate } from 'react-router-dom';
 import { IncomingCallProvider, useIncomingCall } from '../../contexts/IncomingCallContext';
 import { VoiceSessionType, type VoiceState } from '../../contexts/VoiceContext';
 import { dmPlaceKey } from '../../data/callPlace';
@@ -35,6 +34,7 @@ import { bigCommunityScenario } from '../fixtures/scenarios';
 import { loungeBulkPresence, loungeCommunityHandlers } from '../fixtures/loungeCommunityHandlers';
 import { loungeInboxHandlers } from '../fixtures/loungeInbox';
 import { useInjectOptimisticMessages } from '../fixtures/edge/chat';
+import { useRouterAt } from '../fixtures/useRouterAt';
 import { describeSendFailure, SendFailedError } from '../../utils/sendAck';
 import { ErrorCode } from '@semaphore-chat/shared';
 
@@ -247,12 +247,7 @@ function InRoom({ room, children }: { room: Room | undefined; children: ReactNod
 
 /** The story's router on the conversation's path (so the inbox marks its row current), then the frame. */
 function Frame({ mode, dmGroupId, call }: { mode: ModeName; dmGroupId: string; call: CallStory }): JSX.Element {
-  const navigate = useNavigate();
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    navigate(`/direct-messages/${dmGroupId}`, { replace: true });
-    setReady(true);
-  }, [dmGroupId, navigate]);
+  const ready = useRouterAt(`/direct-messages/${dmGroupId}`);
   return ready ? <FrameOnly mode={mode} dmGroupId={dmGroupId} call={call} /> : <></>;
 }
 
