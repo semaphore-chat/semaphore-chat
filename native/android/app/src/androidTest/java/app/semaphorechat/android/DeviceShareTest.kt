@@ -137,6 +137,8 @@ class DeviceShareTest {
             .putExtra(Intent.EXTRA_STREAM, uri)
             .putExtra(Intent.EXTRA_TEXT, "Look at this file")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        var launched: Intent? = null
+        scenario.onActivity { launched = it.intent }
         context.startActivity(share)
 
         // The picker: the file named, once copied; #general under Couch Co-op.
@@ -207,6 +209,9 @@ class DeviceShareTest {
             assertEquals(listOf(name), composer.state.value.files.map { it.name })
         }
         composer.removeFile(0)
+        // The share reaches this activity and replaces its intent, which is how ActivityScenario
+        // knows it: without the launch intent back, close() never hears it was destroyed.
+        scenario.onActivity { it.intent = launched }
         scenario.close()
         runBlocking { SemaphoreHost.shutdownForTest() }
     }
