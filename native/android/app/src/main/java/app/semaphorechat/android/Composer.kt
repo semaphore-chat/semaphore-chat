@@ -7,11 +7,13 @@
 
 package app.semaphorechat.android
 
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import app.semaphorechat.android.kit.chat.ReceivedContent
 import app.semaphorechat.android.screens.BlockedDmText
 import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.ComposerAccess
@@ -87,6 +89,18 @@ private const val PREPARING_STEP_BYTES = 256L * 1024
 
 /** Where a provider's blocking calls are left when they don't return. */
 private val readers = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+/** The composer's problem line when something pasted or sent by the keyboard isn't a picture. */
+const val ONLY_PICTURES = "Only pictures can be pasted here"
+
+/** The composer's problem line when a picture is pasted into an open edit, which takes no files. */
+const val NO_PICTURES_IN_EDIT = "Pictures can't be added to an edit"
+
+/**
+ * How what is pasted or sent by the keyboard gets in: [sources] reads the content URIs that may be
+ * read as picked files, and says how many it refused; the copies go into [dir].
+ */
+class ContentIntake(val dir: File, val sources: (List<Uri>) -> Pair<List<() -> ShareSource>, Int>)
 
 /** The composer's problem line after a picked GIF couldn't be sent (no pending row to retry from). */
 const val GIF_NOT_SENT = "Couldn't send the GIF"
@@ -396,6 +410,8 @@ class ComposerStore(
     private val copierFor: (limit: Long, dir: File) -> ShareCopier = { limit, dir -> pickCopier(limit, dir) },
     /** Told of each send while it is being prepared. */
     private val sends: SendWatch = SendWatch.None,
+    /** Reads pasted and keyboard pictures; null where there is no phone to read them from. */
+    private val intake: ContentIntake? = null,
     /** Last, so a test's trailing lambda is the clock. */
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -412,6 +428,10 @@ class ComposerStore(
     private var problemUnseen = false
     /** The picks being copied in, and what the one in turn has come to. Under [lock]. */
     private val preparing = LinkedHashSet<Job>()
+    /** What keeps each paste's read permission alive until its pictures are copied. Under [lock]. */
+    private val holds = HashMap<Job, Any>()
+    /** One instance, so the model that carries it stays equal. */
+    private val onContent: ((ReceivedContent) -> Unit)? = intake?.let { { content -> receive(content) } }
     private var preparingNow: PreparingModel? = null
     /** One pick's files are copied at a time, so free space is checked against what is there. */
     private val copying = Mutex()
@@ -659,10 +679,18 @@ class ComposerStore(
      * copying, and on the copy. Send waits meanwhile; [cancelPreparing] stops it. It runs on the
      * composer's own scope, so a rotation or leaving the screen doesn't stop it.
      */
-    fun prepare(picks: List<() -> ShareSource>, dir: File, maxFileBytes: Long? = null) {
+    fun prepare(
+        picks: List<() -> ShareSource>,
+        dir: File,
+        maxFileBytes: Long? = null,
+        /** Refuse what isn't a picture (a paste, or the keyboard's). */
+        picturesOnly: Boolean = false,
+        /** Held until the copying is over: the picks can't be read once it is let go. */
+        hold: Any? = null,
+    ) {
         if (picks.isEmpty()) return
         val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
-            copying.withLock { copyIn(picks, dir, maxFileBytes) }
+            copying.withLock { copyIn(picks, dir, maxFileBytes, picturesOnly) }
         }
         synchronized(lock) {
             if (closed || mode is ComposerMode.Editing) {
@@ -670,12 +698,14 @@ class ComposerStore(
                 return
             }
             preparing += job
+            if (hold != null) holds[job] = hold
             if (preparingNow == null) preparingNow = PreparingModel(null, 1, picks.size, 0, null)
             newPick()
             publish()
         }
         job.invokeOnCompletion {
             synchronized(lock) {
+                holds.remove(job)
                 if (preparing.remove(job)) {
                     if (preparing.isEmpty()) preparingNow = null
                     publish()
@@ -683,6 +713,32 @@ class ComposerStore(
             }
         }
         job.start()
+    }
+
+    /**
+     * Pictures were pasted, dropped or sent by the keyboard into the field: they are copied in as
+     * picked files are. An edit takes none, and says so.
+     */
+    private fun receive(content: ReceivedContent) {
+        val intake = intake ?: return
+        synchronized(lock) {
+            if (closed) return
+            if (mode is ComposerMode.Editing) {
+                // Ending the edit restores the line put aside, so this one goes with it.
+                fileProblem = NO_PICTURES_IN_EDIT
+                publish()
+                return
+            }
+        }
+        val (sources, refused) = intake.sources(content.uris)
+        prepare(sources, intake.dir, picturesOnly = true, hold = content.hold)
+        if (refused > 0) {
+            synchronized(lock) {
+                if (sources.isEmpty()) newPick()
+                note(refusedText(refused))
+                publish()
+            }
+        }
     }
 
     /** Stops the copying: those picks' copies, finished or not, are deleted. */
@@ -694,9 +750,21 @@ class ComposerStore(
         publish()
     }
 
-    private suspend fun copyIn(picks: List<() -> ShareSource>, dir: File, maxFileBytes: Long?) {
+    private suspend fun copyIn(picks: List<() -> ShareSource>, dir: File, maxFileBytes: Long?, picturesOnly: Boolean) {
         val job = currentCoroutineContext().job
-        val sources = picks.map { sourceOf(it) }
+        var sources = picks.map { sourceOf(it) }
+        if (picturesOnly) {
+            val pictures = sources.filter { it.mimeType.startsWith("image/") }
+            if (pictures.size < sources.size) {
+                synchronized(lock) {
+                    if (!job.isActive) return
+                    note(ONLY_PICTURES)
+                    publish()
+                }
+            }
+            if (pictures.isEmpty()) return
+            sources = pictures
+        }
         val limit = maxFileBytes ?: shareReceiveLimit(core)
         synchronized(lock) {
             if (!job.isActive) return
@@ -1266,6 +1334,7 @@ class ComposerStore(
             preparing = preparingNow,
             slowmode = slowmode,
             refusedEdit = refused.values.lastOrNull()?.let { replyLine(it.text) },
+            onContent = onContent,
         )
     }
 

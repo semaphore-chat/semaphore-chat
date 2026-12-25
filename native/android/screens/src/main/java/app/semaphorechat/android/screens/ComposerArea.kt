@@ -261,6 +261,7 @@ internal fun ComposerArea(
                     value = draft,
                     onValueChange = actions.onDraftChange,
                     onShown = actions.onDraftShown,
+                    onContent = composer.onContent,
                     placeholder = when {
                         mode is ComposerMode.Editing -> ComposerText.EDIT_PLACEHOLDER
                         placeholder != null -> placeholder

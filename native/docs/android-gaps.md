@@ -88,7 +88,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Message search | done (a screen from the channel sheet's "Search messages" and the DM details sheet's "Search messages" (Info), as Discord mobile: "This channel" / "All channels", results a page at a time, kept per conversation for the session; a result jumps through `AppModel.openMessage`) | `screens/SearchScreen.kt`, `app/SearchStore.kt`, `app/SearchHost.kt` | #1171 |
 | Messaging | Attachments: send photos/videos and files, progress, retry, remove | done: pictures show small in the tray and while they go up, with the percent | `screens/ChatScreen.kt:419`, `screens/MessageAttachments.kt`, `kit/kit/chat/FilePictures.kt` | |
 | Messaging | Attachments: take a photo or video; share into the app from other apps | done: the attach sheet's Take a photo and Record a video (the camera app through the FileProvider, after the camera permission the app's call camera already declares); a share's text and files land in the chosen conversation's composer, unsent, through a "Share to" picker (recent, DMs, channels, search) | `screens/ChatScreen.kt` (`AttachSheet`), `screens/ShareSheet.kt`, `app/CameraCapture.kt`, `app/ShareHost.kt` | #1178 |
-| Messaging | Paste a picture, or send one from the keyboard | missing: the message field is Compose's value-based `BasicTextField`, which never takes pictures (`contentReceiver` and `commitContent` work only with a `TextFieldState` field), so the field has to move first | `kit/kit/chat/Composer.kt` | |
+| Messaging | Paste a picture, or send one from the keyboard | done: a picture pasted from the clipboard or sent by the keyboard (its GIFs and stickers) joins the tray as a picked file does, several at once; other files are refused in words, words in the same paste go into the field, and an edit takes no pictures and says so | `kit/kit/chat/Composer.kt`, `app/Composer.kt` | |
 | Messaging | Server's `max_file_bytes` in the composer | done: the picker and share use the server's `maxFileBytes`, capped by Android's own limit | `app/Attachments.kt:61`, `screens/ChatModels.kt:320` (#1198) | #1160 |
 | Messaging | Images inline, file cards | done: files and sounds have a Save button, also in the message's actions (the system's save dialog) | `kit/kit/chat/Attachment.kt`, `screens/MessageAttachments.kt` | |
 | Messaging | In-app image and video viewer, video playback | done: zoom, swipe, swipe to close, Share, Save, videos play in it; deep zoom is soft (tiled decoding: #1232) | `kit/kit/chat/MediaViewer.kt`, `app/MediaViewerHost.kt` | #1159 |
@@ -243,7 +243,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 |---|---|---|---|---|---|
 | Auth and onboarding | 11 | 0 | 0 | 0 | 1 |
 | Communities and channels | 13 | 0 | 0 | 0 | 0 |
-| Messaging | 36 | 0 | 1 | 0 | 1 |
+| Messaging | 37 | 0 | 0 | 0 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
 | Voice, video, replay | 26 | 0 | 1 | 0 | 1 |
 | Presence | 3 | 0 | 0 | 0 | 0 |
@@ -252,7 +252,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 7 | 0 | 0 | 0 | 1 |
 | Platform | 9 | 0 | 0 | 0 | 1 |
-| **Total** | **143** | **0** | **2** | **0** | **8** |
+| **Total** | **144** | **0** | **1** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 

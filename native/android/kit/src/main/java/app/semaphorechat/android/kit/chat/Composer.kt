@@ -7,8 +7,13 @@
 
 package app.semaphorechat.android.kit.chat
 
+import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -24,10 +29,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +54,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
@@ -101,11 +112,25 @@ object ComposerText {
 }
 
 /**
+ * What was pasted, dropped or sent by the keyboard into the field that isn't words: the [uris] to
+ * read, and what keeps them readable, to [hold] until they have been copied.
+ */
+class ReceivedContent(val uris: List<Uri>, val hold: Any)
+
+/** What the field and its caller last agreed the field holds. */
+private class Agreed(var value: TextFieldValue)
+
+/**
  * The message field (the web kit's `Composer` at phone width): a rounded box in the stand-out
  * fill that grows with its lines up to [maxLines], then scrolls, with Send at its end. Enter adds a
  * new line, as on a phone keyboard; Send is enabled while [canSend]. With [onAttach], a paperclip
- * at the start picks files.
+ * at the start picks files. With [onContent], pictures can be pasted into it, dropped on it, or
+ * sent by the keyboard (its GIFs and stickers); words in the same paste go into the field.
+ *
+ * The caller holds the words and the caret ([value]); the field tells it what is typed
+ * ([onValueChange]), and takes over whatever the caller sets instead.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ComposerField(
     value: TextFieldValue,
@@ -137,8 +162,59 @@ fun ComposerField(
      * caller decides when: core's `draft_length`); negative, over it, in the danger colour.
      */
     counter: Int? = null,
+    onContent: ((ReceivedContent) -> Unit)? = null,
 ) {
-    if (onShown != null) SideEffect { onShown(value) }
+    val state = remember { TextFieldState(value.text, value.selection) }
+    val agreed = remember { Agreed(value) }
+    val change by rememberUpdatedState(onValueChange)
+    // Tells the caller what was typed, or where the caret went, since the two last agreed.
+    val report = remember {
+        {
+            val text = state.text.toString()
+            val selection = state.selection
+            if (text != agreed.value.text || selection != agreed.value.selection) {
+                agreed.value = TextFieldValue(text, selection)
+                change(agreed.value)
+            }
+        }
+    }
+    LaunchedEffect(state) { snapshotFlow { state.text.toString() to state.selection }.collect { report() } }
+    SideEffect {
+        // The caller set something else (a picked mention, a sent draft, another conversation's).
+        if (value.text != agreed.value.text || value.selection != agreed.value.selection) {
+            agreed.value = value
+            state.edit {
+                if (!asCharSequence().contentEquals(value.text)) replace(0, length, value.text)
+                selection = value.selection
+            }
+        }
+        onShown?.invoke(value)
+    }
+    val receive by rememberUpdatedState(onContent)
+    val receiver = remember {
+        ReceiveContentListener { content ->
+            val uris = mutableListOf<Uri>()
+            val words = StringBuilder()
+            val rest = content.consume { item ->
+                val uri = item.uri?.takeIf { it.scheme == "content" || it.scheme == "file" }
+                if (uri != null) {
+                    uris += uri
+                    // Words that came on the picture's own item would be lost with it.
+                    item.text?.toString()?.takeIf { it != uri.toString() }?.let(words::append)
+                }
+                uri != null
+            }
+            if (uris.isNotEmpty()) receive?.invoke(ReceivedContent(uris, content))
+            if (words.isNotEmpty()) {
+                state.edit {
+                    val at = selection.min
+                    replace(at, selection.max, words)
+                    selection = TextRange(at + words.length)
+                }
+            }
+            rest
+        }
+    }
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -157,16 +233,13 @@ fun ComposerField(
     ) {
         onAttach?.let { IconButton(Icons.Paperclip, label = AttachmentText.ATTACH, onClick = it) }
         Box(Modifier.weight(1f).padding(vertical = Tokens.Space.Sm)) {
-            if (value.text.isEmpty()) {
+            if (state.text.isEmpty()) {
                 // A long channel name ends in an ellipsis rather than wrapping out of sight.
                 BasicText(text = placeholder, style = text.copy(color = palette.textDim), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
             BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = false,
-                minLines = 1,
-                maxLines = maxLines.coerceAtLeast(1),
+                state = state,
+                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = maxLines.coerceAtLeast(1)),
                 textStyle = text.copy(color = palette.text),
                 cursorBrush = SolidColor(palette.accent),
                 keyboardOptions = KeyboardOptions(
@@ -176,6 +249,7 @@ fun ComposerField(
                 interactionSource = interaction,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (onContent != null) Modifier.contentReceiver(receiver) else Modifier)
                     .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                     .then(if (onFocusChanged != null) Modifier.onFocusChanged { onFocusChanged(it.isFocused) } else Modifier)
                     .testTag(ComposerText.FIELD_TAG)
@@ -204,7 +278,11 @@ fun ComposerField(
         IconButton(
             sendIcon,
             label = sendLabel,
-            onClick = onSend,
+            // A keystroke the caller hasn't heard of yet goes first.
+            onClick = {
+                report()
+                onSend()
+            },
             variant = if (canSend) IconButtonVariant.Primary else IconButtonVariant.Ghost,
             enabled = canSend,
         )
