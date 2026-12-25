@@ -22,8 +22,8 @@ import org.robolectric.annotation.Config
 
 /**
  * What LiveKit's adaptive stream is told of a picture's view. The SDK looks 2 s after a layout of
- * the whole window, and pauses the stream of a view that has no size yet: a view Compose lays out
- * by itself, as in the call's small window, may never be looked at again.
+ * the window, and pauses the stream of a view that has no size yet: a new picture started late, and
+ * in the call's small window sometimes not at all.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -47,13 +47,15 @@ class VideoSurfaceVisibilityTest {
     fun aViewIsReportedAsSoonAsItIsLaidOut() {
         val stop = visibility.followLayout(view)
         attach()
-        // By itself, as Compose does it: no layout of the window. And no time passes.
+        // No time passes, so the SDK's own look can't be what is seen.
         view.layout(0, 0, 90, 160)
         assertEquals(listOf(Track.Dimensions(90, 160)), seen)
         view.layout(0, 0, 90, 160)
         assertEquals("the same size says nothing", 1, seen.size)
         view.layout(0, 0, 45, 80)
         assertEquals(Track.Dimensions(45, 80), seen.last())
+        view.layout(0, 0, 45, 0)
+        assertEquals("a size with nothing to draw isn't asked for", 2, seen.size)
         stop()
         view.layout(0, 0, 90, 160)
         assertEquals("detached", 2, seen.size)

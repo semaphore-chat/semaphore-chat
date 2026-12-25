@@ -55,16 +55,19 @@ class LiveKitVideoSurface(
 internal fun PictureSize.blank(): Boolean = width <= 8 && height <= 8
 
 /**
- * Looks at [view] again whenever it gets another size, until the returned function is called.
+ * Looks at [view] again whenever it gets another size, until the returned function is called. A size
+ * with nothing to draw is left to the SDK's own look: a view passing through it (entering the call's
+ * small window) would ask the server for a picture of no height.
  *
  * The adaptive stream pauses a track no renderer shows, and a new renderer has no size, so every
- * stream starts paused. By itself the SDK looks again only 2 s after a layout of the whole window.
- * Compose lays a view out without one: in the call's small window, already at its size, none may
- * ever come, and the stream stayed paused, with no picture and the window's shape never known.
+ * stream starts paused. By itself the SDK looks again only 2 s after the window's last layout, so
+ * every picture started late, and in the call's small window that look sometimes never came: the
+ * stream stayed paused, with no picture and the window's shape never known.
  */
 internal fun ViewVisibility.followLayout(view: View): () -> Unit {
     val listener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-        if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) recalculate()
+        val resized = right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop
+        if (resized && right > left && bottom > top) recalculate()
     }
     view.addOnLayoutChangeListener(listener)
     return { view.removeOnLayoutChangeListener(listener) }

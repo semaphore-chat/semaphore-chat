@@ -923,9 +923,11 @@ private suspend fun LazyListState.goTo(index: Int, offset: Int = 0) {
 private suspend fun placeAtTop(listState: LazyListState, index: Int) {
     val height = listState.layoutInfo.viewportEndOffset
     listState.goTo(index + 1, -height)
-    // Laid out at another height (the keyboard came in that measure): once more, from a frame, as
-    // the list drops a request made inside its own measure.
-    if (listState.layoutInfo.viewportEndOffset != height) {
+    // Laid out at another height (the keyboard came in that measure), or moved by a finger before
+    // it was laid out: once more, from a frame, as the list drops a request made inside its own
+    // measure.
+    val info = listState.layoutInfo
+    if (info.viewportEndOffset != height || info.visibleItemsInfo.none { it.index == index }) {
         withFrameNanos {}
         listState.goTo(index + 1, -listState.layoutInfo.viewportEndOffset)
     }
