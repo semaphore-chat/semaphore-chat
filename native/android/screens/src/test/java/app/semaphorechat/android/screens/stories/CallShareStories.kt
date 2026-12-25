@@ -21,6 +21,10 @@ private fun cameras(people: List<VoiceParticipant>, on: Set<Int>): List<VoicePar
         if (i in on) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true) else p
     }
 
+/** The sharers' audio, played here at [percent]. */
+private fun withSound(people: List<VoiceParticipant>, percent: Int): List<VoiceParticipant> =
+    people.map { if (it.screenTrack != null) it.copy(shareAudio = true, streamVolumePercent = percent) else it }
+
 val CALL_SHARE_STORIES: List<Story> = listOf(
     Story("screen-voice-share-remote") {
         Call(call(people = sharing(CLEAN(3), 1)))
@@ -33,6 +37,50 @@ val CALL_SHARE_STORIES: List<Story> = listOf(
     },
     Story("screen-voice-share-remote-crowd") {
         Call(call(people = sharing(sharing(voiceRoom(9), 3), 6)))
+    },
+    // "Only show people sharing": the avatars go, from the grid and from the large view's strip.
+    Story("screen-voice-only-sharing") {
+        Call(call(people = sharing(cameras(CLEAN(8), setOf(2)), 4)).copy(onlySharing = true))
+    },
+    Story("screen-voice-only-sharing-large-camera") {
+        val people = sharing(cameras(CLEAN(8), setOf(2)), 4)
+        Call(call(people = people).copy(onlySharing = true), camera = people[2].id)
+    },
+    // A share with sound has a speaker button, crossed out once muted here.
+    Story("screen-voice-share-focused-sound") {
+        Call(call(people = withSound(sharing(CLEAN(3), 1), 100)), focused = "u-1")
+    },
+    Story("screen-voice-share-focused-muted") {
+        Call(call(people = withSound(sharing(CLEAN(3), 1), 0)), focused = "u-1")
+    },
+    Story("screen-voice-share-fullscreen-muted") {
+        val people = withSound(sharing(CLEAN(3), 1), 0)
+        FullscreenShare(
+            call(people = people),
+            people[1],
+            onExit = none,
+            onMute = none,
+            onDeafen = none,
+            onLeave = none,
+            onResume = none,
+            onStopWatching = none,
+            onMuteStream = {},
+        )
+    },
+    // Every mark at once, in a crowd: a camera and avatars, each muted for you.
+    Story("screen-voice-every-mark-crowd") {
+        val people = cameras(voiceRoom(12), setOf(1)).mapIndexed { i, p ->
+            if (i in 1..4) p.copy(serverMuted = i % 2 == 1, deafened = i <= 2, muted = true, volumePercent = 0) else p
+        }
+        Call(call(people = people))
+    },
+    // The same with a share too: the camera's owner is muted by a moderator, deafened and muted for
+    // you, and the Live mark keeps its room beside the three marks.
+    Story("screen-voice-every-mark-share-crowd") {
+        val people = cameras(voiceRoom(12), setOf(1)).mapIndexed { i, p ->
+            if (i == 1) p.copy(serverMuted = true, deafened = true, muted = true, volumePercent = 0) else p
+        }
+        Call(call(people = sharing(people, 1)))
     },
     Story("screen-voice-share-focused") {
         Call(call(people = sharing(CLEAN(3), 1)), focused = "u-1")

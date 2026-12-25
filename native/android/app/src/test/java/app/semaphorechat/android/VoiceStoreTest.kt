@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.CallModeration
+import app.semaphorechat.android.screens.LargeStream
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.voice.TileSound
@@ -84,7 +85,7 @@ import uniffi.semaphore.VoiceView
 class VoiceStoreTest {
     private val events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 16)
 
-    private class FakeVoiceCore(
+    internal class FakeVoiceCore(
         var view: VoiceView = connected(),
         var prejoin: VoicePreJoinView = prejoinView(),
         val log: MutableList<String> = mutableListOf(),
@@ -321,7 +322,7 @@ class VoiceStoreTest {
         override fun meId(): String? = me
     }
 
-    private class FakePlatform(val log: MutableList<String> = mutableListOf()) : CallPlatform {
+    internal class FakePlatform(val log: MutableList<String> = mutableListOf()) : CallPlatform {
         val starts = mutableListOf<Triple<String, Boolean, Boolean>>()
         var stops = 0
         val updates = mutableListOf<Boolean>()
@@ -388,6 +389,7 @@ class VoiceStoreTest {
         override val startsRefused = kotlinx.coroutines.flow.MutableStateFlow(0)
 
         override val volumes: ParticipantVolumeStorage = MemoryParticipantVolumes()
+        override val callView: CallViewStorage = MemoryCallView()
     }
 
     private fun TestScope.voice(
@@ -1475,6 +1477,109 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals(listOf("user u-sam 0", "user u-sam 100"), core.volumes)
         assertTrue(platform.volumes.load(ACCOUNT).user.isEmpty())
+    }
+
+    @Test
+    fun mutingAStreamSilencesItAndUnmutingGoesBackToFullAndBothAreKept() = runTest {
+        val core = FakeVoiceCore(view = samCall())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.setStreamMuted("u-sam", true)
+        runCurrent()
+        assertEquals(mapOf("u-sam" to 0), platform.volumes.load(ACCOUNT).stream)
+        assertTrue("their voice is left alone", platform.volumes.load(ACCOUNT).user.isEmpty())
+        voice.setStreamMuted("u-sam", false)
+        runCurrent()
+        assertEquals(listOf("stream u-sam 0", "stream u-sam 100"), core.volumes)
+        assertTrue(platform.volumes.load(ACCOUNT).stream.isEmpty())
+    }
+
+    /** Sam with their voice and their share at these volumes, as core reports them. */
+    private fun samAt(user: Int = 100, stream: Int = 100) = connected(
+        participants = listOf(
+            participant("u-me", "Me", self = true),
+            participant("u-sam", "Sam").copy(volumePercent = user.toUInt(), screenShareVolumePercent = stream.toUInt()),
+        ),
+    )
+
+    @Test
+    fun unmutingAStreamGoesBackToTheVolumeFromBeforeTheMute() = runTest {
+        val core = FakeVoiceCore(view = samAt(stream = 40))
+        val platform = FakePlatform()
+        platform.volumes.saveStream(ACCOUNT, "u-sam", 40)
+        val voice = voice(core, platform)
+        voice.setStreamMuted("u-sam", true)
+        runCurrent()
+        core.view = samAt(stream = 0)
+        // A second mute of a muted stream forgets nothing.
+        voice.setStreamMuted("u-sam", true)
+        voice.setStreamMuted("u-sam", false)
+        runCurrent()
+        assertEquals("stream u-sam 40", core.volumes.last())
+        assertEquals(mapOf("u-sam" to 40), platform.volumes.load(ACCOUNT).stream)
+    }
+
+    @Test
+    fun unmutingSomeoneMutedForYouGoesBackToTheVolumeFromBefore() = runTest {
+        val core = FakeVoiceCore(view = samAt(user = 140))
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.setMutedForMe("u-sam", true)
+        runCurrent()
+        core.view = samAt(user = 0)
+        voice.setMutedForMe("u-sam", false)
+        runCurrent()
+        assertEquals("user u-sam 140", core.volumes.last())
+        assertEquals(mapOf("u-sam" to 140), platform.volumes.load(ACCOUNT).user)
+    }
+
+    @Test
+    fun aSliderDraggedToZeroIsUnmutedToWhereTheDragStarted() = runTest {
+        val core = FakeVoiceCore(view = samAt(user = 0, stream = 0))
+        val platform = FakePlatform()
+        platform.volumes.saveUser(ACCOUNT, "u-sam", 60)
+        platform.volumes.saveStream(ACCOUNT, "u-sam", 40)
+        val voice = voice(core, platform)
+        voice.saveVolume("u-sam")
+        voice.saveStreamVolume("u-sam")
+        voice.setMutedForMe("u-sam", false)
+        voice.setStreamMuted("u-sam", false)
+        runCurrent()
+        assertEquals(mapOf("u-sam" to 60), platform.volumes.load(ACCOUNT).user)
+        assertEquals(mapOf("u-sam" to 40), platform.volumes.load(ACCOUNT).stream)
+    }
+
+    @Test
+    fun theLargeStreamIsKeptForItsCallAndDroppedWithItsStreamOrTheCall() = runTest {
+        val core = FakeVoiceCore(view = samStreaming())
+        val voice = voice(core)
+        runCurrent()
+        val sam = LargeStream("u-sam", StreamKind.Screen)
+        voice.focus.show(sam)
+        voiceChanged(core, samStreaming(camera = false))
+        assertEquals(sam, voice.focus.large)
+        voiceChanged(core, samStreaming(screen = false))
+        assertNull("the share ended", voice.focus.large)
+
+        voiceChanged(core, samStreaming())
+        voice.focus.show(sam)
+        voiceChanged(core, disconnected())
+        assertNull("the call ended", voice.focus.large)
+    }
+
+    @Test
+    fun onlyShowPeopleSharingReachesTheCallAndIsRememberedOnTheDevice() = runTest {
+        val platform = FakePlatform()
+        val voice = voice(FakeVoiceCore(view = samCall()), platform)
+        runCurrent()
+        assertFalse(voice.call.value!!.onlySharing)
+        voice.setOnlySharing(true)
+        runCurrent()
+        assertTrue(voice.call.value!!.onlySharing)
+        // A later call, and another account's, on the same device.
+        val next = voice(FakeVoiceCore(view = samCall()).apply { me = "u-other" }, platform)
+        runCurrent()
+        assertTrue(next.call.value!!.onlySharing)
     }
 
     @Test
@@ -3742,7 +3847,7 @@ class VoiceStoreTest {
 private const val SERVER = "https://chat.example"
 private val ACCOUNT = accountKey(SERVER, "u-me")
 
-private fun disconnected(ended: VoiceEnded? = null) = VoiceView(
+internal fun disconnected(ended: VoiceEnded? = null) = VoiceView(
     status = VoiceStatus.DISCONNECTED,
     channelId = null,
     room = null,
@@ -3759,7 +3864,7 @@ private fun disconnected(ended: VoiceEnded? = null) = VoiceView(
     ended = ended,
 )
 
-private fun connected(
+internal fun connected(
     muted: Boolean = false,
     deafened: Boolean = false,
     participants: List<ParticipantView> = emptyList(),
@@ -3797,7 +3902,7 @@ private fun media(camera: LocalShare = LocalShare.Off) = LocalMediaView(
     soundboard = null,
 )
 
-private fun participant(
+internal fun participant(
     id: String,
     name: String,
     self: Boolean = false,

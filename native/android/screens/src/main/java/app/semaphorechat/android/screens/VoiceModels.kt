@@ -51,6 +51,8 @@ data class VoiceCallModel(
     val moderation: CallModeration = CallModeration(),
     /** A channel room has a soundboard; a DM call does not. */
     val hasSoundboard: Boolean = true,
+    /** "Only show people sharing", remembered on this device. */
+    val onlySharing: Boolean = false,
     /** Android lets the call use the microphone; false for a listen-only join. */
     val micAllowed: Boolean = true,
     /** Someone's options sheet, while it is open ([ParticipantSheet]). */

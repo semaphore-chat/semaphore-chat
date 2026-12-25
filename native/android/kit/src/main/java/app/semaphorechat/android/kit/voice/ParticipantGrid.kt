@@ -100,6 +100,7 @@ fun ParticipantTile(
             muted = person.muted,
             deafened = person.deafened,
             serverMuted = person.serverMuted,
+            mutedForYou = person.mutedForYou,
             ring = false,
             picture = person.picture,
             // The badges hang past the avatar's corner; keep them inside the tile.
@@ -136,8 +137,13 @@ sealed interface CallTile {
  * The grid's tiles: the screen shares first, as Discord puts streams on top, so a new one is seen
  * without scrolling; then everyone. Never your own share: the phone does not share.
  */
-fun callTiles(people: List<VoiceParticipant>): List<CallTile> =
-    people.filter { it.live }.map { CallTile.Screen(it) } + people.map { CallTile.Person(it) }
+fun callTiles(people: List<VoiceParticipant>, onlySharing: Boolean = false): List<CallTile> {
+    val tiles = people.filter { it.live }.map { CallTile.Screen(it) } + people.map { CallTile.Person(it) }
+    if (!onlySharing) return tiles
+    // "Only show people sharing", desktop's rule (`filter_tiles`): a tile with nothing but an
+    // avatar goes, a camera or share not watched yet stays, and when nothing is left everyone shows.
+    return tiles.filter { it !is CallTile.Person || it.person.cameraTrack != null }.ifEmpty { tiles }
+}
 
 /**
  * The room's people as tiles ([gridBucket]): 1 to 12 and more at phone width. The tiles split the
@@ -164,8 +170,10 @@ fun ParticipantGrid(
     onOpenPerson: ((String) -> Unit)? = null,
     onWatch: ((String, StreamKind) -> Unit)? = null,
     onOpenCamera: ((String) -> Unit)? = null,
+    /** Leaves out the tiles of people with no camera or share ([callTiles]). */
+    onlySharing: Boolean = false,
 ) {
-    val tiles = callTiles(people)
+    val tiles = callTiles(people, onlySharing)
     val bucket = gridBucket(tiles.size)
     val gap = Tokens.Space.Sm
     val cols = bucket.columns

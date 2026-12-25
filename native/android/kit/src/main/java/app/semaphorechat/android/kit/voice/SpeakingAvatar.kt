@@ -46,8 +46,9 @@ fun SpeakingAvatar(
     ring: Boolean = true,
     /** Their avatar file id ([Avatar]'s `picture`). */
     picture: String? = null,
+    mutedForYou: Boolean = false,
 ) {
-    val badges = voiceBadges(serverMuted, deafened, muted)
+    val badges = voiceBadges(serverMuted, deafened, muted, mutedForYou)
     Box(
         modifier = modifier.clearAndSetSemantics { contentDescription = voiceDescription(name, speaking, badges) },
     ) {
@@ -86,6 +87,7 @@ internal fun VoiceBadgeChip(badge: VoiceBadge, side: androidx.compose.ui.unit.Dp
         VoiceBadge.ServerMuted -> Triple(Icons.MicOff, palette.danger, palette.onDanger)
         VoiceBadge.Deafened -> Triple(Icons.HeadphoneOff, palette.text, palette.ground)
         VoiceBadge.Muted -> Triple(Icons.MicOff, palette.text, palette.ground)
+        VoiceBadge.MutedForYou -> Triple(Icons.VolumeX, palette.textSecondary, palette.ground)
     }
     Box(
         modifier = Modifier

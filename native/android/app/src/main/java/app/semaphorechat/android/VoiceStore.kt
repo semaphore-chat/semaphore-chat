@@ -16,6 +16,7 @@ import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.screens.ControlAction
 import app.semaphorechat.android.screens.ControlState
 import app.semaphorechat.android.screens.CallEndedModel
+import app.semaphorechat.android.screens.CallFocus
 import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.JoinAction
@@ -269,6 +270,9 @@ interface CallPlatform {
     /** Where this device keeps the volumes set per person; null keeps them in memory only. */
     val volumes: ParticipantVolumeStorage? get() = null
 
+    /** Where this device keeps how the call view is shown; null keeps it in memory only. */
+    val callView: CallViewStorage? get() = null
+
     companion object {
         /** A platform with no call service: the tests that do not start one. */
         val None = object : CallPlatform {
@@ -288,6 +292,7 @@ private const val START_ANSWER_MS = 5_000L
 /** [CallPlatform] over [CallService] and this process (the app's one). */
 class AndroidCallPlatform(private val context: Context) : CallPlatform {
     override val volumes: ParticipantVolumeStorage = PrefsParticipantVolumes(context)
+    override val callView: CallViewStorage = PrefsCallView(context)
 
     /** On the main thread, while the activity is visible (the store calls it from the join press). */
     override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean, onHold: Boolean): Boolean =
@@ -524,6 +529,16 @@ class VoiceStore(
     /** The engine gave up publishing the mic (#1481). */
     val micUnpublished: StateFlow<Boolean> get() = engineControls.micUnpublished
 
+    /** The stream of this call shown large, if any: cleared when the call or that stream ends. */
+    val focus = CallFocus()
+
+    /** The room [focus] and the volumes from before a mute belong to. */
+    private var focusRoom: String? = null
+
+    /** What a mute silenced, per person: their voice's and their share's volume (desktop's `muted_from`). */
+    private val userMutedFrom = mutableMapOf<String, Int>()
+    private val streamMutedFrom = mutableMapOf<String, Int>()
+
     /** Where a joined (or retried) call opens: the app pushes `Route.Voice` or `Route.DmCall`. */
     @Volatile
     var onJoined: (CallRoomRef) -> Unit = {}
@@ -702,6 +717,7 @@ class VoiceStore(
 
     /** The volumes kept per person on this device, pushed into core before every join. */
     private val volumes: ParticipantVolumeStorage = platform.volumes ?: MemoryParticipantVolumes()
+    private val callView: CallViewStorage = platform.callView ?: MemoryCallView()
 
     /**
      * The server signed in to (AppModel sets it, as it does the community-add store's): with our
@@ -1303,6 +1319,8 @@ class VoiceStore(
         work.launch {
             val now = participant(id)?.volumePercent?.toInt() ?: return@launch
             val account = account() ?: return@launch
+            // Dragged to 0: unmuting goes back to where the drag started, still the kept one.
+            if (now == 0) rememberMuted(userMutedFrom, id, runCatching { volumes.load(account).user[id] }.getOrNull() ?: 100)
             runCatching { volumes.saveUser(account, id, now) }
         }
     }
@@ -1315,17 +1333,50 @@ class VoiceStore(
         work.launch {
             val now = participant(id)?.screenShareVolumePercent?.toInt() ?: return@launch
             val account = account() ?: return@launch
+            if (now == 0) rememberMuted(streamMutedFrom, id, runCatching { volumes.load(account).stream[id] }.getOrNull() ?: 100)
             runCatching { volumes.saveStream(account, id, now) }
         }
     }
 
-    /** "Mute for me": silence, or back to 100% (desktop's and the web's toggle), kept at once. */
+    private fun rememberMuted(from: MutableMap<String, Int>, id: String, percent: Int) {
+        if (percent > 0) from[id] = percent
+    }
+
+    /** "Mute for me": silence, or back to the volume from before it (else 100%), kept at once. */
     fun setMutedForMe(id: String, muted: Boolean) {
-        val percent = if (muted) 0 else 100
         work.launch {
+            val percent = if (muted) {
+                participant(id)?.volumePercent?.toInt()?.let { rememberMuted(userMutedFrom, id, it) }
+                0
+            } else {
+                userMutedFrom.remove(id) ?: 100
+            }
             core.setParticipantVolume(id, percent)
             val account = account() ?: return@launch
             runCatching { volumes.saveUser(account, id, percent) }
+        }
+    }
+
+    /** "Only show people sharing" (Call options): the call view's tiles follow at once. */
+    fun setOnlySharing(on: Boolean) {
+        work.launch {
+            runCatching { callView.onlySharing = on }
+            refresh()
+        }
+    }
+
+    /** "Mute stream": their share's sound at 0%, or back to the volume from before (else 100%), kept at once. */
+    fun setStreamMuted(id: String, muted: Boolean) {
+        work.launch {
+            val percent = if (muted) {
+                participant(id)?.screenShareVolumePercent?.toInt()?.let { rememberMuted(streamMutedFrom, id, it) }
+                0
+            } else {
+                streamMutedFrom.remove(id) ?: 100
+            }
+            core.setScreenShareVolume(id, percent)
+            val account = account() ?: return@launch
+            runCatching { volumes.saveStream(account, id, percent) }
         }
     }
 
@@ -1864,12 +1915,21 @@ class VoiceStore(
         }
         // A refused Resume only matters while the call is held.
         if (!onHold) resumeRefused = false
+        // The large stream and the volumes from before a mute are one call's.
+        if (room?.id != focusRoom) {
+            focusRoom = room?.id
+            focus.toGrid()
+            userMutedFrom.clear()
+            streamMutedFrom.clear()
+        }
+        focus.forgetIfGone(model)
         callState.value = model?.copy(
             error = model.error ?: RESUME_REFUSED_TEXT.takeIf { resumeRefused },
             moderation = moderation,
             sheet = sheet,
             pushToTalk = pushToTalkMode,
             pushToTalkHeld = pushToTalkHeld,
+            onlySharing = runCatching { callView.onlySharing }.getOrDefault(false),
         )
         if (detailsLoop != null) publishDetails()
         scheduleReplayRetry(view.replayRetryAtMs)

@@ -342,7 +342,7 @@ class AppModel(
             voice.onCallOver = { linkNoticeState.value = CALL_OVER }
             scope.launch {
                 voice.call.collect { call ->
-                    if (call == null) navigator.popIf { it is Route.Voice || it is Route.DmCall }
+                    if (call == null) navigator.closeCalls()
                 }
             }
         }
@@ -875,7 +875,7 @@ class AppModel(
             is VoiceRoomRef -> Route.Voice(room.communityId ?: navigator.community ?: return, room.channelId)
             is DmCallRef -> Route.DmCall(room.dmGroupId)
         }
-        if (navigator.top != route) navigator.push(route)
+        navigator.openCall(route)
     }
 
     /**

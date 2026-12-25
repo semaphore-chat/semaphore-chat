@@ -54,6 +54,8 @@ class ParticipantActions(
     val saveVolume: (String) -> Unit = {},
     val setStreamVolume: (String, Int) -> Unit = { _, _ -> },
     val saveStreamVolume: (String) -> Unit = {},
+    /** The share's speaker button: its sound at 0% (true) or back to 100%, kept at once. */
+    val muteStream: (String, Boolean) -> Unit = { _, _ -> },
     /** "Mute for me": silence (0%) or back to 100%, kept at once. */
     val setMutedForMe: (String, Boolean) -> Unit = { _, _ -> },
     /** "Mute soundboard": their sounds are silent on this device, kept at once. */

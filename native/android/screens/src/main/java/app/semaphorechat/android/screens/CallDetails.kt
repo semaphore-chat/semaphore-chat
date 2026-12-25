@@ -19,6 +19,7 @@ import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.ListRow
+import app.semaphorechat.android.kit.Switch
 import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.PillTone
 import app.semaphorechat.android.kit.Sheet
@@ -128,6 +129,8 @@ private fun isIpLiteral(text: String): Boolean {
 object CallDetailsText {
     const val TITLE = "Call details"
     const val MENU_TITLE = "Call options"
+    const val VOICE_SETTINGS = "Voice and video settings"
+    const val ONLY_SHARING = "Only show people sharing"
     const val MORE = "More call options"
     const val COPY = "Copy report"
     const val COPIED = "Report copied"
@@ -174,10 +177,33 @@ fun mediaRows(media: CallMediaDetails): List<Pair<String, String>> {
 /** "1.2 s": how long a failed join took. */
 fun durationText(durationMs: Long): String = String.format(Locale.ENGLISH, "%.1f s", durationMs / 1000.0)
 
-/** The call view's overflow: one sheet of call options (Call details). */
+/**
+ * The call view's overflow: one sheet of call options (who the call view shows, the voice settings,
+ * Call details).
+ */
 @Composable
-fun CallMenuSheet(open: Boolean, onCallDetails: () -> Unit, onClose: () -> Unit) {
+fun CallMenuSheet(
+    open: Boolean,
+    onCallDetails: () -> Unit,
+    onClose: () -> Unit,
+    onlySharing: Boolean,
+    onOnlySharing: (Boolean) -> Unit,
+    /** Opens Settings > Voice and video; the caller closes the sheet. */
+    onVoiceSettings: () -> Unit,
+) {
     Sheet(open = open, onClose = onClose, title = CallDetailsText.MENU_TITLE) {
+        Switch(
+            checked = onlySharing,
+            onCheckedChange = onOnlySharing,
+            label = CallDetailsText.ONLY_SHARING,
+            description = "Hide people with no camera or screen share",
+        )
+        ListRow(
+            primary = CallDetailsText.VOICE_SETTINGS,
+            leading = { app.semaphorechat.android.kit.Icon(Icons.Mic) },
+            onClick = onVoiceSettings,
+            chevron = true,
+        )
         ListRow(
             primary = CallDetailsText.TITLE,
             secondary = "Connection numbers and a report to copy",

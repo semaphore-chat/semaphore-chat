@@ -234,6 +234,24 @@ class Navigator(
     }
 
     /**
+     * Shows a call's page [route]: back to it if it is on the stack, else pushed. Another call's
+     * pages leave the stack with it (there is one call, so they would show this one).
+     */
+    fun openCall(route: Route) = change { stack ->
+        val next = withoutCalls(stack, keep = route)
+        val at = next.lastIndexOf(route)
+        if (at < 0) next + route else next.take(at + 1)
+    }
+
+    /** The call is over: its pages leave the stack, from under other pages too. The top page stays put. */
+    fun closeCalls() = change { stack -> withoutCalls(stack, keep = null).ifEmpty { stack } }
+
+    private fun withoutCalls(stack: List<Route>, keep: Route?): List<Route> = stack
+        .filterNot { it != keep && (it is Route.Voice || it is Route.DmCall) }
+        // Never the same page twice in a row, where a call's page stood between the two.
+        .fold(emptyList()) { kept, route -> if (kept.lastOrNull() == route) kept else kept + route }
+
+    /**
      * A channel went away: its search and then its chat, when they are what's on top, leave the
      * stack (Back's place is what was under them).
      */

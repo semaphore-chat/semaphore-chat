@@ -297,7 +297,7 @@ private fun AppRoot() {
 }
 
 @Composable
-private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Unit) {
+internal fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Unit) {
     val stack by model.navigator.stack.collectOnMain()
     val frame = frameOf(stack)
     val voice = requireNotNull(model.voice) { "the app starts voice with the core" }
@@ -471,6 +471,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             saveVolume = voice::saveVolume,
             setStreamVolume = voice::setStreamVolume,
             saveStreamVolume = voice::saveStreamVolume,
+            muteStream = voice::setStreamMuted,
             setMutedForMe = voice::setMutedForMe,
             setSoundboardMuted = voice::setSoundboardMuted,
             viewProfile = { id ->
