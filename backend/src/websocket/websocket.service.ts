@@ -81,12 +81,6 @@ export class WebsocketService {
     return true;
   }
 
-  /**
-   * Emits once to the union of several rooms: Socket.IO delivers one copy per
-   * socket even when the socket is in more than one of them. No-op for an
-   * empty list. Skips mention redaction, so only for payloads without
-   * channel mentions (e.g. presence).
-   */
   /** As sendToRoom, but not to the sockets also in `except`. */
   sendToRoomExcept<E extends keyof ServerToClientEvents>(
     room: string,
@@ -117,6 +111,12 @@ export class WebsocketService {
     }
   }
 
+  /**
+   * Emits once to the union of several rooms: Socket.IO delivers one copy per
+   * socket even when the socket is in more than one of them. No-op for an
+   * empty list. Skips mention redaction, so only for payloads without
+   * channel mentions (e.g. presence).
+   */
   sendToRooms<E extends keyof ServerToClientEvents>(
     rooms: string[],
     event: E,
