@@ -372,7 +372,7 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
             signInPage(
                 Load.Ready(
                     listOf(InfoLine("Issuer URL", "https://a-very-long-subdomain.of-a-long-domain.example.com/application/o/semaphore-chat-production-instance/")) +
-                        SIGN_IN_ROWS + InfoLine("Button text", "Sign in with the Northwind Makers Guild single sign-on service"),
+                        SIGN_IN_ROWS.filter { it.label != "Issuer URL" } + InfoLine("Button text", "Sign in with the Northwind Makers Guild single sign-on service"),
                 ),
             ),
         )
