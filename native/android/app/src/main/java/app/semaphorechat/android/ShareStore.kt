@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import uniffi.semaphore.fileTooLarge
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -263,7 +264,7 @@ fun failureText(failures: List<Pair<String, ShareFailure>>, perFileLimit: Long):
     val shown = displayName(name)
     val first = when (why) {
         ShareFailure.Unreadable, ShareFailure.Stalled -> "Couldn't read \"$shown\""
-        ShareFailure.TooLarge -> "File \"$shown\" exceeds the ${fileSizeText(perFileLimit)} size limit"
+        ShareFailure.TooLarge -> fileTooLarge(shown, fileSizeText(perFileLimit))
         ShareFailure.TotalTooLarge -> "These files are too large to share at once (max ${fileSizeText(SHARE_TOTAL_BYTES)})"
         ShareFailure.NoSpace -> "Not enough free space on this phone for \"$shown\""
     }

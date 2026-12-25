@@ -565,7 +565,7 @@ private fun VoicePersonRow(person: PersonItem, isLive: Boolean, onWatchLive: ((S
     // A muted person shows no ring: who is talking can lag their mute.
     val talking = person.speaking && !person.muted && !person.serverMuted
     ListRow(
-        person.name,
+        if (person.you) person.name + SharedWords.YOU_SUFFIX else person.name,
         size = ListRowSize.Sm,
         leading = {
             Avatar(

@@ -1,5 +1,5 @@
-// Generated from semaphore-core's moderation.rs and channel_presets.rs. Don't edit: change
-// those, then run `SEMAPHORE_WRITE_WORDS=1 cargo test -p semaphore-core --test shared_words`.
+// Generated from semaphore-core's moderation.rs, channel_presets.rs and wording.rs. Don't edit:
+// change those, then run `SEMAPHORE_WRITE_WORDS=1 cargo test -p semaphore-core --test shared_words`.
 package app.semaphorechat.android.screens
 
 internal object SharedWords {
@@ -11,6 +11,7 @@ internal object SharedWords {
     const val TIMEOUT_DEFAULT_SECONDS = 600
     const val VIEW_LABEL = "View channel"
     const val VIEW_DESCRIPTION = "See the channel and everything in it."
+    const val YOU_SUFFIX = " (you)"
     const val LOG_BAN = "Ban User"
     const val LOG_UNBAN = "Unban User"
     const val LOG_KICK = "Kick User"

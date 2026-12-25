@@ -1451,7 +1451,9 @@ class AppFlowJvmTest {
                 row("odd", ChannelKind.UNKNOWN),
                 row("room", ChannelKind.VOICE),
             ),
+            me = "v",
         )
+        assertEquals(listOf(false, true), mapped.voice.single().people.map { it.you })
         assertEquals(listOf(ChannelIcon.Megaphone, ChannelIcon.Lock), mapped.text.map { it.icon })
         assertEquals(listOf("Priya", "sam"), mapped.voice.single().people.map { it.name })
         assertEquals(listOf(true, false), mapped.voice.single().people.map { it.deafened })

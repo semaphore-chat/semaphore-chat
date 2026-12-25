@@ -148,6 +148,8 @@ data class PersonItem(
     val muted: Boolean = false,
     val deafened: Boolean = false,
     val serverMuted: Boolean = false,
+    /** The signed-in user's own row in a voice room. */
+    val you: Boolean = false,
 )
 
 /** [live]: who is sharing their screen, known only for the room you are in. */

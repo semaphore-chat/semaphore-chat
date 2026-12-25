@@ -65,6 +65,13 @@ class VoiceRoomCardTest {
     }
 
     @Test
+    fun yourOwnRowSaysYou() {
+        show(VoiceRoomItem("v", "Lounge", listOf(sam, ivan.copy(you = true))))
+        rule.onNodeWithText("Ivan (you)").assertExists()
+        rule.onNodeWithText("Sam").assertExists()
+    }
+
+    @Test
     fun theRoomSaysHowManyAreInIt() {
         show(VoiceRoomItem("v", "Lounge", listOf(sam, noor, ivan)))
         rule.onNodeWithContentDescription(LoungeText.peopleInRoom(3)).assertExists()
