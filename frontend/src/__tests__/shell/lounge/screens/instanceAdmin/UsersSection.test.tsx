@@ -395,6 +395,40 @@ describe('UsersSection', () => {
       expect(screen.getByText('@bo')).toBeInTheDocument();
     });
 
+    it('keeps a phone row short: the sign-in notes, and only an unusual role or status', () => {
+      const original = window.matchMedia;
+      // A 390 px screen, for the kit's width queries
+      window.matchMedia = ((query: string) => {
+        const min = /min-width:\s*([\d.]+)px/.exec(query);
+        const max = /max-width:\s*([\d.]+)px/.exec(query);
+        const matches = query.startsWith('not all')
+          ? 390 < Number(min?.[1])
+          : !/pointer|hover|prefers-/.test(query) &&
+            Boolean(min || max) &&
+            (!min || 390 >= Number(min[1])) &&
+            (!max || 390 <= Number(max[1])) &&
+            !query.includes('not (');
+        return { matches, media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} };
+      }) as unknown as typeof window.matchMedia;
+      try {
+        show(
+          user({ linked: true, hasPassword: false }),
+          user({ id: 'u-bo', username: 'bo', displayName: 'Bo', banned: true }),
+          user({ id: 'u-cy', username: 'cy', displayName: 'Cy', role: 'OWNER' }),
+        );
+        render();
+        expect(screen.getByText('@ada · Linked to the provider · No password')).toBeInTheDocument();
+        expect(screen.getByText(/^@bo · Joined /)).toBeInTheDocument();
+        expect(screen.queryByText('Active')).toBeNull();
+        expect(screen.queryByText('User')).toBeNull();
+        const list = within(screen.getByRole('list', { name: 'Users' }));
+        expect(list.getByText('Banned')).toBeInTheDocument();
+        expect(list.getByText('Owner')).toBeInTheDocument();
+      } finally {
+        window.matchMedia = original;
+      }
+    });
+
     it('removes a link after saying it signs them out', async () => {
       m.removeLink.mockResolvedValue(undefined);
       show(user({ linked: true }));

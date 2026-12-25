@@ -283,10 +283,11 @@ export function UsersSection({ rights, onBack }: { rights: AdminUsersRights; onB
     setAnchor(button);
   };
 
+  // A phone's row has room for the unusual only: an owner, a ban.
   const rowTrailing = (user: AdminUserEntity) => (
     <>
-      <UserRolePill user={user} />
-      <UserStatus user={user} />
+      {(!phone || user.role === 'OWNER') && <UserRolePill user={user} />}
+      {(!phone || user.banned) && <UserStatus user={user} />}
       {hasUserActions(user, rights) && (
         <IconButton
           icon="Ellipsis"
@@ -318,8 +319,10 @@ export function UsersSection({ rights, onBack }: { rights: AdminUsersRights; onB
               secondary={[
                 `@${user.username}`,
                 ...signInNotes(user),
-                `Joined ${dateLabel(user.createdAt)}`,
-                `Last seen ${dateLabel(user.lastSeen)}`,
+                // On a phone, how someone signs in takes the dates' place.
+                ...(phone && signInNotes(user).length > 0
+                  ? []
+                  : [`Joined ${dateLabel(user.createdAt)}`, `Last seen ${dateLabel(user.lastSeen)}`]),
               ].join(' · ')}
               wrap={signInNotes(user).length > 0}
               leading={<UserAvatar user={user} />}

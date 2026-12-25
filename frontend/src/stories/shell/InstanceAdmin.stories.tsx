@@ -657,6 +657,7 @@ const PROVIDER_USERS: AdminUserEntity[] = [
   adminUser({ id: 'u-grace', username: 'grace', displayName: 'Grace Hopper', linked: true }),
   adminUser({ id: 'u-long', username: 'maximilian_the_extraordinarily_long_username', displayName: 'Maximilian', hasPassword: false }),
   adminUser({ id: 'u-samira', username: 'samira', displayName: 'Samira' }),
+  adminUser({ id: 'u-bo', username: 'bo', displayName: 'Bo', banned: true, linked: true }),
 ];
 
 const providerUsers = (clicks?: () => DriverStep[], passwordSignIn = true) =>
