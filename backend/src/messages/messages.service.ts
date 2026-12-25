@@ -24,11 +24,7 @@ import {
   releaseMessageFiles,
   releaseRemovedAttachments,
 } from '@/common/utils/file-release.utils';
-import { flattenSpansToText } from '@/common/utils/text.utils';
-import { sanitizeEmojiSpans } from '@/common/utils/emoji-span.utils';
-import { sanitizeChannelMentionSpans } from '@/common/utils/channel-mention-span.utils';
 import { assertFilesAttachable } from '@/common/utils/attachable-files.utils';
-import { assertMessageLength } from '@/common/utils/message-length.utils';
 import {
   afterPageKey,
   encodePageToken,
@@ -38,6 +34,9 @@ import { isPrismaError } from '@/common/utils/prisma.utils';
 import { Prisma, SpanType } from '@prisma/client';
 import { MESSAGE_INCLUDE_WITH_REPLY, toMessageDto } from './message.mapper';
 import { ErrorCode } from '@semaphore-chat/shared';
+import { type ContentDeps, prepareContent } from './posting/message-content';
+import { insertMessage } from './posting/message-insert';
+import type { PreparedContent } from './posting/post.types';
 
 /** Postgres aborted the transaction to break a lock cycle. */
 @Injectable()
@@ -139,64 +138,36 @@ export class MessagesService {
     }
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { id, spans: rawSpans, attachments, ...data } = createMessageDto;
+    const { id, spans, attachments, ...data } = createMessageDto;
 
-    // Convert EMOJI spans with unknown/foreign emojiIds to plaintext so a
-    // hand-crafted payload can't trip the FK (P2003 -> 500) or reference
-    // another community's emoji.
-    const emojiSafe = await sanitizeEmojiSpans(
-      this.databaseService,
-      rawSpans,
-      createMessageDto.channelId,
-    );
-    // #channel mentions: same community, visible to the author, no name stored
-    const spans = await sanitizeChannelMentionSpans(
-      this.databaseService,
-      emojiSafe,
-      createMessageDto.channelId,
-      createMessageDto.authorId,
-      (userId, channelId) =>
-        this.channelAccessService.canViewChannel(userId, channelId),
+    const content = await prepareContent(
+      this.contentDeps,
+      { kind: 'readable', spans, attachments: attachments ?? [] },
+      {
+        channelId: data.channelId ?? null,
+        directMessageGroupId: data.directMessageGroupId ?? null,
+        parent: null,
+      },
+      data.authorId
+        ? { userId: data.authorId }
+        : { webhookId: data.webhookId ?? '' },
     );
 
-    // After sanitizing: a downgraded channel mention can change the text.
-    assertMessageLength(spans);
-
-    const searchText = flattenSpansToText(spans);
     const insert = (db: Prisma.TransactionClient) =>
-      db.message.create({
-        data: {
-          ...data,
-          searchText,
-          parentMessageId: data.parentMessageId ?? null,
-          spans: {
-            create: spans.map((span, i) => ({ position: i, ...span })),
-          },
-          ...(attachments && attachments.length > 0
-            ? {
-                attachments: {
-                  create: attachments.map((fileId, i) => ({
-                    fileId,
-                    position: i,
-                  })),
-                },
-              }
-            : {}),
-        },
-        include: MESSAGE_INCLUDE_WITH_REPLY,
+      insertMessage(db, {
+        ...data,
+        ...content,
+        parentMessageId: data.parentMessageId ?? null,
       });
 
     try {
-      const message =
-        attachments && attachments.length > 0
-          ? await this.databaseService.$transaction(async (tx) => {
-              const created = await insert(tx);
-              await assertFilesStillLive(tx, attachments);
-              return created;
-            })
-          : await insert(this.databaseService);
-
-      return toMessageDto(message);
+      return content.attachments.length > 0
+        ? await this.databaseService.$transaction(async (tx) => {
+            const created = await insert(tx);
+            await assertFilesStillLive(tx, content.attachments);
+            return created;
+          })
+        : await insert(this.databaseService);
     } catch (error) {
       // What the message goes into or refers to was deleted meanwhile
       if (isPrismaError(error, 'P2003')) {
@@ -204,6 +175,14 @@ export class MessagesService {
       }
       throw error;
     }
+  }
+
+  private get contentDeps(): ContentDeps {
+    return {
+      db: this.databaseService,
+      canViewChannel: (userId, channelId) =>
+        this.channelAccessService.canViewChannel(userId, channelId),
+    };
   }
 
   /** 404 for whichever of a message's targets no longer exists. */
@@ -470,32 +449,29 @@ export class MessagesService {
     updateMessageDto: UpdateMessageDto,
     originalAttachments?: string[],
   ) {
-    // Validate EMOJI spans against the message's community (see create()).
-    // Only fetch the message when the edit actually contains EMOJI spans.
-    let sanitizedSpans = updateMessageDto.spans;
-    if (
-      sanitizedSpans?.some(
-        (s) =>
-          s.type === 'EMOJI' || s.type === 'CHANNEL_MENTION' || !!s.channelId,
-      )
-    ) {
+    // The same clean-up and length limit as a new message, for the message's
+    // place. An edit must also fit the limit, even if the message was longer
+    // when the limit was introduced.
+    let content: PreparedContent | undefined;
+    if (updateMessageDto.spans) {
       const existing = await this.databaseService.message.findUnique({
         where: { id },
-        select: { channelId: true, authorId: true },
+        select: {
+          channelId: true,
+          directMessageGroupId: true,
+          authorId: true,
+        },
       });
-      sanitizedSpans = await sanitizeEmojiSpans(
-        this.databaseService,
-        sanitizedSpans,
-        existing?.channelId ?? null,
-      );
-      // Edits are by the author (MessageOwnershipGuard): same rule as create
-      sanitizedSpans = await sanitizeChannelMentionSpans(
-        this.databaseService,
-        sanitizedSpans,
-        existing?.channelId ?? null,
-        existing?.authorId ?? null,
-        (userId, channelId) =>
-          this.channelAccessService.canViewChannel(userId, channelId),
+      content = await prepareContent(
+        this.contentDeps,
+        { kind: 'readable', spans: updateMessageDto.spans, attachments: [] },
+        {
+          channelId: existing?.channelId ?? null,
+          directMessageGroupId: existing?.directMessageGroupId ?? null,
+          parent: null,
+        },
+        // Edits are by the author (MessageOwnershipGuard)
+        existing?.authorId ? { userId: existing.authorId } : { webhookId: '' },
       );
     }
 
@@ -509,18 +485,14 @@ export class MessagesService {
           : [];
         await lockForEdit(tx, id, removedAttachments.length > 0);
 
-        if (sanitizedSpans) {
-          // An edit must also fit the limit, even if the message was longer
-          // when the limit was introduced.
-          assertMessageLength(sanitizedSpans);
-
-          dataToUpdate.searchText = flattenSpansToText(sanitizedSpans);
+        if (content) {
+          dataToUpdate.searchText = content.searchText;
           dataToUpdate.editedAt = new Date();
 
           // Delete old spans, create new ones
           await tx.messageSpan.deleteMany({ where: { messageId: id } });
           await tx.messageSpan.createMany({
-            data: sanitizedSpans.map((span, i) => ({
+            data: content.spans.map((span, i) => ({
               messageId: id,
               position: i,
               ...span,

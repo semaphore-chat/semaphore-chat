@@ -14,11 +14,13 @@ import {
   EpochBump,
   PermissionsCacheService,
 } from '@/roles/permissions-cache.service';
-import { InstanceRole, Prisma, User } from '@prisma/client';
+import { InstanceRole, Prisma, SpanType, User } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
 import { generateInviteCode } from '@/invite/invite-code.util';
 import { SetupInstanceDto } from './dto/setup-instance.dto';
+import { insertMessage } from '@/messages/posting/message-insert';
+import { flattenSpansToText } from '@/common/utils/text.utils';
 
 /**
  * Transaction-scoped Postgres advisory lock key for first-run setup.
@@ -368,20 +370,14 @@ export class OnboardingService implements OnApplicationBootstrap {
         );
 
         // Create welcome message
-        await tx.message.create({
-          data: {
-            channelId: generalChannel.id,
-            authorId: adminUser.id,
-            spans: {
-              create: [
-                {
-                  position: 0,
-                  type: 'PLAINTEXT',
-                  text: `Welcome to ${dto.instanceName}! 🎉\n\nThis is your new Semaphore Chat instance. You can start by:\n• Inviting other users to join\n• Creating more communities and channels\n• Customizing your community settings\n\nEnjoy your new chat platform!`,
-                },
-              ],
-            },
-          },
+        const welcome = `Welcome to ${dto.instanceName}! 🎉\n\nThis is your new Semaphore Chat instance. You can start by:\n• Inviting other users to join\n• Creating more communities and channels\n• Customizing your community settings\n\nEnjoy your new chat platform!`;
+        const spans = [{ type: SpanType.PLAINTEXT, text: welcome }];
+        await insertMessage(tx, {
+          channelId: generalChannel.id,
+          authorId: adminUser.id,
+          spans,
+          searchText: flattenSpansToText(spans),
+          attachments: [],
         });
 
         this.logger.log(

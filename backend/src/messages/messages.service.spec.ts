@@ -269,7 +269,7 @@ describe('MessagesService', () => {
           parentMessageId: null,
           spans: {
             create: [
-              {
+              expect.objectContaining({
                 position: 0,
                 type: SpanType.PLAINTEXT,
                 text: 'Hello world',
@@ -278,7 +278,7 @@ describe('MessagesService', () => {
                 channelId: null,
                 communityId: null,
                 aliasId: null,
-              },
+              }),
             ],
           },
         }),
@@ -722,7 +722,7 @@ describe('MessagesService', () => {
       });
       expect(mockDatabase.messageSpan.createMany).toHaveBeenCalledWith({
         data: [
-          {
+          expect.objectContaining({
             messageId,
             position: 0,
             type: SpanType.PLAINTEXT,
@@ -732,7 +732,7 @@ describe('MessagesService', () => {
             channelId: null,
             communityId: null,
             aliasId: null,
-          },
+          }),
         ],
       });
       const updateCall = mockDatabase.message.update.mock.calls[0][0];

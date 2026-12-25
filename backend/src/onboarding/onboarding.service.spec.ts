@@ -324,6 +324,10 @@ describe('OnboardingService', () => {
             id: 'msg-1',
             channelId: mockChannels[0].id,
             authorId: mockAdmin.id,
+            sentAt: new Date(),
+            spans: [],
+            reactions: [],
+            attachments: [],
           });
 
           // Mock invite creation
@@ -399,7 +403,15 @@ describe('OnboardingService', () => {
     it('should create welcome message in general channel', async () => {
       await service.completeSetup(validSetupDto, 'valid-token');
 
-      expect(mockDatabase.$transaction).toHaveBeenCalled();
+      expect(setupTx.message.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            channelId: mockChannels[0].id,
+            authorId: mockAdmin.id,
+            searchText: expect.stringContaining('welcome to') as string,
+          }) as object,
+        }),
+      );
     });
 
     it('should create permanent instance invite with a full random code', async () => {
