@@ -9,6 +9,8 @@ import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.kit.stories.storyImage
 import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.screens.UpdateUploadDialog
+import app.semaphorechat.android.screens.UpdateText
 import app.semaphorechat.android.screens.AboutActions
 import app.semaphorechat.android.screens.AboutModel
 import app.semaphorechat.android.screens.AboutScreen
@@ -391,6 +393,8 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-updates-failed-check") {
         Updates(UpdateSettingsModel(state = UpdateState.Failed(null, "The update feed couldn't be reached.")))
     },
+    Story("update-upload-running-dialog") { UpdateUploadDialog(true, {}, {}) },
+    Story("update-banner-call-refused") { UpdateBanner(UpdateState.Failed(UPDATE, UpdateText.LEAVE_CALL), {}, {}, {}) },
     Story("update-banner-available") { UpdateBanner(UpdateState.Available(UPDATE), {}, {}, {}) },
     Story("update-banner-downloading") { UpdateBanner(UpdateState.Downloading(UPDATE, 12_000_000, UPDATE.size), {}, {}, {}) },
     Story("update-banner-needs-permission") { UpdateBanner(UpdateState.NeedsPermission(UPDATE), {}, {}, {}) },

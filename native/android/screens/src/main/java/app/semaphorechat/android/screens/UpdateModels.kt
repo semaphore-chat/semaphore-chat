@@ -80,6 +80,11 @@ class UpdateMachine(initial: UpdateState = UpdateState.Idle) {
         state = UpdateState.Available(waiting.update)
     }
 
+    /** The install waits for the reader's answer: the release stays offered. */
+    fun heldBack(update: UpdateInfo) {
+        state = UpdateState.Available(update)
+    }
+
     fun downloadStarted(update: UpdateInfo) {
         state = UpdateState.Downloading(update, 0, update.size)
     }
@@ -141,6 +146,12 @@ object UpdateText {
     const val OPEN_SETTINGS = "Open settings"
 
     const val FAILED = "The update failed"
+
+    /** The desktop's words for the same refusal, about installing rather than restarting. */
+    const val LEAVE_CALL = "Leave the call first: installing now would end it. Try again afterwards."
+    const val INSTALL_TITLE = "Install update?"
+    const val UPLOAD_RUNNING = "An upload is still running."
+    const val INSTALL = "Install"
 
     fun failed(message: String): String = "$FAILED. $message"
 }

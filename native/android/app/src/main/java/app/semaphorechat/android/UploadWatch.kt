@@ -109,6 +109,11 @@ class UploadWatch(
     private var alertShown = true
     private var closed = false
 
+    /** A file is on its way, or a send with files is being prepared: ending the process loses it. */
+    @Synchronized
+    fun uploading(): Boolean =
+        composing.any { it.files } || host.outgoing().files.any { it.state !is OutgoingState.Failed }
+
     /** Core's view changed. */
     @Synchronized
     fun changed() = evaluate()
