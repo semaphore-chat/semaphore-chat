@@ -462,16 +462,19 @@ export class MessagesService {
           authorId: true,
         },
       });
+      if (!existing) {
+        throw new NotFoundException('Message not found');
+      }
       content = await prepareContent(
         this.contentDeps,
         { kind: 'readable', spans: updateMessageDto.spans, attachments: [] },
         {
-          channelId: existing?.channelId ?? null,
-          directMessageGroupId: existing?.directMessageGroupId ?? null,
+          channelId: existing.channelId,
+          directMessageGroupId: existing.directMessageGroupId,
           parent: null,
         },
         // Edits are by the author (MessageOwnershipGuard)
-        existing?.authorId ? { userId: existing.authorId } : { webhookId: '' },
+        existing.authorId ? { userId: existing.authorId } : { webhookId: '' },
       );
     }
 
@@ -486,7 +489,8 @@ export class MessagesService {
         await lockForEdit(tx, id, removedAttachments.length > 0);
 
         if (content) {
-          dataToUpdate.searchText = content.searchText;
+          // Null, not undefined: no text left means no old text to find it by
+          dataToUpdate.searchText = content.searchText ?? null;
           dataToUpdate.editedAt = new Date();
 
           // Delete old spans, create new ones
@@ -502,7 +506,7 @@ export class MessagesService {
 
         // Handle attachment updates via junction table
         if (updateMessageDto.attachments) {
-          const newAttachmentIds = updateMessageDto.attachments;
+          const newAttachmentIds = [...new Set(updateMessageDto.attachments)];
 
           // Delete removed attachments from junction table
           await tx.messageAttachment.deleteMany({

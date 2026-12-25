@@ -31,7 +31,7 @@ function toSpanFields(span: CreateMessageSpanDto): PreparedSpan {
     communityId: span.communityId ?? null,
     channelId: span.channelId ?? null,
     aliasId: span.aliasId ?? null,
-    emojiId: span.emojiId ?? null,
+    emojiId: span.type === SpanType.EMOJI ? (span.emojiId ?? null) : null,
     bold: span.bold ?? null,
     italic: span.italic ?? null,
     strikethrough: span.strikethrough ?? null,

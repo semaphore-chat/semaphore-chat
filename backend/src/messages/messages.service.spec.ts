@@ -629,6 +629,23 @@ describe('MessagesService', () => {
       },
     ];
 
+    beforeEach(() => {
+      mockDatabase.message.findUnique.mockResolvedValue({
+        channelId: 'channel-1',
+        directMessageGroupId: null,
+        authorId: 'user-1',
+      });
+    });
+
+    it('refuses an edit of a message that is gone, before writing', async () => {
+      mockDatabase.message.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.update('msg-123', { spans: plainSpans('x') }),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+    });
+
     it('accepts an edit of exactly the maximum length', async () => {
       mockDatabase.messageSpan.deleteMany.mockResolvedValue({ count: 1 });
       mockDatabase.messageSpan.createMany.mockResolvedValue({ count: 1 });

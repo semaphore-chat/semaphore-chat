@@ -1015,6 +1015,33 @@ describe('Message paths (e2e)', () => {
       },
     );
 
+    it('stores a mention of a group that does not resolve here as plain text', async () => {
+      const place = await db.community.create({
+        data: { name: `Groups ${randomUUID()}` },
+      });
+      try {
+        const group = await db.aliasGroup.create({
+          data: { name: 'team', communityId: place.id },
+        });
+        const spans = [
+          span({ type: 'ALIAS_MENTION', text: '@team', aliasId: group.id }),
+        ];
+        for (const send of [toChannel, toDm]) {
+          const { messageId } = await send({ spans });
+          const [stored] = await db.messageSpan.findMany({
+            where: { messageId },
+          });
+          expect([stored.type, stored.text, stored.aliasId]).toEqual([
+            'PLAINTEXT',
+            '@team',
+            null,
+          ]);
+        }
+      } finally {
+        await db.community.delete({ where: { id: place.id } });
+      }
+    });
+
     // --- one file twice --------------------------------------------------
 
     it.each(userPaths)(
@@ -1031,6 +1058,32 @@ describe('Message paths (e2e)', () => {
         ]);
       },
     );
+
+    it('edit: attaches a new file listed twice once', async () => {
+      const own = (await toChannel()).messageId!;
+      const file = await makeFile(1);
+      const edit = await http()
+        .patch(`/api/messages/${own}`)
+        .set('Authorization', auth('sender'))
+        .send({ attachments: [file, file] });
+      expect(edit.status).toBe(200);
+      expect(
+        await db.messageAttachment.count({ where: { messageId: own } }),
+      ).toBe(1);
+    });
+
+    it('edit: a message left without text is not found by its old text', async () => {
+      const own = (await toChannel()).messageId!;
+      const edit = await http()
+        .patch(`/api/messages/${own}`)
+        .set('Authorization', auth('sender'))
+        .send({ spans: [span({ text: '' })] });
+      expect(edit.status).toBe(200);
+      const { searchText } = await db.message.findUniqueOrThrow({
+        where: { id: own },
+      });
+      expect(searchText).toBeNull();
+    });
 
     // --- a webhook deleted during its own post ---------------------------
 

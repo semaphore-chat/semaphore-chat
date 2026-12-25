@@ -128,6 +128,14 @@ describe('prepareContent', () => {
     });
   });
 
+  it('leaves no emoji id on another span', async () => {
+    const { spans } = await prepare([
+      { type: SpanType.PLAINTEXT, text: 'x', emojiId: 'emoji-1' },
+    ]);
+
+    expect(spans).toEqual([{ ...empty, type: SpanType.PLAINTEXT, text: 'x' }]);
+  });
+
   it('looks for alias groups only in the community of the channel', async () => {
     await prepare([
       { type: SpanType.ALIAS_MENTION, text: '@team', aliasId: 'alias-1' },
