@@ -3,6 +3,17 @@ import { AdminUserEntity } from './admin-user-response.dto';
 import { InstanceRole } from '@prisma/client';
 
 describe('AdminUserEntity', () => {
+  it('says whether the account has a password, not what it is', () => {
+    for (const [hashedPassword, hasPassword] of [
+      ['hashed', true],
+      [null, false],
+    ] as const) {
+      const plain = instanceToPlain(new AdminUserEntity({ hashedPassword }));
+      expect(plain.hasPassword).toBe(hasPassword);
+      expect(plain).not.toHaveProperty('hashedPassword');
+    }
+  });
+
   describe('BigInt serialization', () => {
     it('should transform storageQuotaBytes BigInt to Number', () => {
       const user = new AdminUserEntity({

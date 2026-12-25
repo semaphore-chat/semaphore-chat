@@ -297,6 +297,34 @@ describe('AuthService', () => {
     });
   });
 
+  describe('an account without a password', () => {
+    const user = UserFactory.build({ hashedPassword: null });
+
+    it('fails a sign-in after the same bcrypt work as any other', async () => {
+      userService.findByUsername.mockResolvedValue(user);
+      mockBcrypt.compare.mockClear();
+
+      await expect(
+        service.validateUser(user.username, 'guess'),
+      ).resolves.toBeNull();
+      // Against the dummy hash: bcrypt throws on a null one
+      expect(mockBcrypt.compare).toHaveBeenCalledWith(
+        'guess',
+        expect.any(String),
+      );
+    });
+
+    it('answers a password check with NO_PASSWORD', async () => {
+      userService.findById.mockResolvedValue(user);
+
+      await expect(
+        service.checkPassword(user.id, 'guess'),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ errorCode: 'NO_PASSWORD' }),
+      });
+    });
+  });
+
   describe('validateUser', () => {
     it('should return user entity when credentials are valid', async () => {
       const mockUser = UserFactory.build({
@@ -1317,6 +1345,39 @@ describe('AuthService', () => {
         replacedSessionIds: [],
       });
       jest.spyOn(service, 'login').mockReturnValue('new-access-token');
+    });
+
+    describe('a provider sign-in', () => {
+      const current = { hashedPassword: null, banned: false };
+      const signIn = () =>
+        service.issueLoginTokens(
+          new UserEntity(UserFactory.build({ hashedPassword: null })),
+          {},
+          { identityId: 'identity-1' },
+        );
+
+      it('is refused once its link is gone', async () => {
+        mockDatabase.$queryRaw
+          .mockResolvedValueOnce([current])
+          .mockResolvedValueOnce([]);
+
+        await expect(signIn()).rejects.toThrow(UnauthorizedException);
+        expect(service.generateRefreshToken).not.toHaveBeenCalled();
+      });
+
+      it('locks the link after the user', async () => {
+        mockDatabase.$queryRaw
+          .mockResolvedValueOnce([current])
+          .mockResolvedValueOnce([{}]);
+
+        await expect(signIn()).resolves.toMatchObject({
+          refreshToken: 'new-refresh-token',
+        });
+        expect(rawQueries()).toEqual([
+          expect.stringContaining('FROM "User"'),
+          expect.stringMatching(/FROM "UserIdentity"[\s\S]*FOR SHARE/),
+        ]);
+      });
     });
 
     describe('sessions the sign-in replaces (same device id, #563)', () => {

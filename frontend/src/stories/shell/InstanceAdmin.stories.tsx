@@ -75,6 +75,7 @@ const adminUser = (overrides: Partial<AdminUserEntity> = {}): AdminUserEntity =>
   bannedById: null,
   storageQuotaBytes: 5 * GB,
   storageUsedBytes: 1 * GB,
+  hasPassword: true,
   role: 'USER',
   ...overrides,
 });
@@ -287,6 +288,7 @@ const SETTINGS: InstanceSettingsResponseDto = {
   updatedAt: AT,
   vapidPublicKey: null,
   vapidSubject: null,
+  passwordSignIn: true,
 };
 
 const statsHandler = (overrides: Record<string, unknown> = {}): HttpHandler =>

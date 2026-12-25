@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -14,10 +15,12 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma, RefreshToken } from '@prisma/client';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { randomUUID } from 'crypto';
+import { ErrorCode } from '@semaphore-chat/shared';
 import { SessionRevocationService } from './session-revocation.service';
 import {
   lockRefreshToken,
   lockUserForLogin,
+  lockUserIdentity,
   lockUserForSessionRevocation,
 } from './session-lock.util';
 import { RefreshTokenGraceService } from './refresh-token-grace.service';
@@ -155,13 +158,14 @@ export class AuthService {
     }
 
     const user = await this.userService.findByUsername(normalized);
-    if (user) {
+    if (user?.hashedPassword) {
       if (await bcrypt.compare(pass, user.hashedPassword)) {
         await this.attemptLimiter.clear(failures);
         return new UserEntity(user);
       }
     } else {
-      // Always run bcrypt.compare to prevent timing-based user enumeration
+      // Always run bcrypt.compare to prevent timing-based user enumeration.
+      // An account without a password answers like no account at all.
       await bcrypt.compare(pass, this.DUMMY_HASH);
     }
 
@@ -180,10 +184,17 @@ export class AuthService {
    * attempt is counted before the password is checked (and the count cleared
    * by a right one), so guesses sent at once can't all pass the limit.
    * @throws HttpException (429) once the limit is reached
+   * @throws ForbiddenException (403 NO_PASSWORD) for an account without one
    */
   async checkPassword(userId: string, password: string): Promise<boolean> {
     const user = await this.userService.findById(userId);
     if (!user) return false;
+    if (user.hashedPassword === null) {
+      throw new ForbiddenException('This account has no password', {
+        description: 'Forbidden',
+        errorCode: ErrorCode.NO_PASSWORD,
+      });
+    }
 
     const failures = passwordCheckFailureKey(userId);
     // In the sign-in group: a password reset lifts this limit too
@@ -229,7 +240,8 @@ export class AuthService {
 
   /**
    * Issue the tokens of a new session for a user whose password was just
-   * checked (LocalStrategy).
+   * checked (LocalStrategy), or who just signed in at the provider
+   * (`identityId`).
    *
    * Serialized with password resets through the user row lock (see
    * session-lock.util): a reset that commits first changed the password, so
@@ -237,11 +249,15 @@ export class AuthService {
    * account's); one that comes second deletes the refresh token issued here
    * and sets its cutoff after this access token was signed.
    * @param user - The user as loaded when the password was checked, with
-   *   the password hash it was checked against
+   *   the password hash it was checked against (null: no password). For a
+   *   provider sign-in, the whole row too: its hash is compared the same way
+   * @param options.identityId - The UserIdentity the provider sign-in matched:
+   *   refused if it is no longer this user's
    */
   async issueLoginTokens(
     user: UserEntity,
     deviceInfo: DeviceInfo,
+    options: { identityId?: string } = {},
   ): Promise<{ refreshToken: string; accessToken: string }> {
     // bcrypt before the transaction: nothing waits on its locks meanwhile
     const prepared = await this.prepareRefreshToken(user.id);
@@ -256,6 +272,15 @@ export class AuthService {
       if (current.banned) {
         this.logger.warn(`Login refused: user ${user.id} is banned`);
         throw accountBannedException();
+      }
+      if (
+        options.identityId !== undefined &&
+        !(await lockUserIdentity(tx, user.id, options.identityId))
+      ) {
+        this.logger.warn(
+          `Login refused: the provider link of user ${user.id} was removed while signing in`,
+        );
+        throw new UnauthorizedException();
       }
       const { refreshToken, sessionId, replacedSessionIds } =
         await this.generateRefreshToken(

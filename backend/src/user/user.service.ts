@@ -52,6 +52,7 @@ import {
   AuthAttemptLimiter,
   loginFailureGroup,
 } from '@/auth/auth-attempt-limiter.service';
+import { passwordSignInOffException } from '@/auth/account-status.util';
 import { lockUserForSessionRevocation } from '@/auth/session-lock.util';
 import { lockCommunityShared } from '@/channels/channel-lock.util';
 
@@ -61,6 +62,20 @@ const SEARCH_MAX_LIMIT = 50;
 
 /** A password hashed for storing (UserService.hashPassword). */
 export type HashedPassword = string & { readonly __hashedPassword: true };
+
+/** What UserService.createAccount stores; the caller has checked it all. */
+export interface NewAccount {
+  /** Stored in lower case. */
+  username: string;
+  displayName: string;
+  email?: string | null;
+  /** Null: the account signs in at the provider only. */
+  hashedPassword: string | null;
+  /** The instance invite to redeem: it names the communities to join. */
+  invite: InstanceInvite | null;
+  /** The person at the provider the account belongs to. */
+  identity?: { issuer: string; subject: string; label?: string | null };
+}
 
 /**
  * The event a friendship's own remove path emits, for a row a block deleted: an
@@ -128,7 +143,12 @@ export class UserService {
     password: string,
     email?: string,
   ): Promise<User> {
-    const { registrationMode } = await this.instanceService.getSettings();
+    const { registrationMode, passwordSignIn } =
+      await this.instanceService.getSettings();
+
+    if (!passwordSignIn) {
+      throw passwordSignInOffException();
+    }
 
     // Closed means closed: refusing before the invite lookup keeps a valid
     // code from being redeemed on a server that takes no registrations.
@@ -148,15 +168,37 @@ export class UserService {
     }
     await this.checkForFieldConflicts(username, email);
 
+    return this.createAccount({
+      username,
+      displayName: username.toLowerCase(),
+      email,
+      hashedPassword: await bcrypt.hash(password, 10),
+      invite,
+    });
+  }
+
+  /**
+   * Store a new account, redeem its invite and join that invite's communities,
+   * in one transaction. Whether registering is allowed, and whether the name
+   * and email are free, is the caller's to check first.
+   */
+  async createAccount({
+    username,
+    displayName,
+    email,
+    hashedPassword,
+    invite,
+    identity,
+  }: NewAccount): Promise<User> {
     const userCount = await this.databaseService.user.count();
     // The first account on an empty instance becomes its owner, but only when
     // it came in on an invite, as before. Open registration without a code
     // never makes an owner: if an instance were ever left with no users while
-    // open, the first passer-by would otherwise own it.
-    const firstUser = userCount === 0 && invite !== null;
+    // open, the first passer-by would otherwise own it. Neither does the
+    // provider: an owner can't be made from outside.
+    const firstUser = userCount === 0 && invite !== null && !identity;
     const role = firstUser ? InstanceRole.OWNER : InstanceRole.USER;
     const verified = firstUser;
-    const hashedPassword = await bcrypt.hash(password, 10);
 
     // Epoch bumps from the tx-nested role mutations below are collected here
     // and executed only after the transaction commits (see
@@ -180,17 +222,26 @@ export class UserService {
           }
         }
 
-        const lowerName = username.toLowerCase();
         const createdUser = await tx.user.create({
           data: {
-            username: lowerName,
-            displayName: lowerName,
+            username: username.toLowerCase(),
+            displayName,
             email,
             hashedPassword,
             verified,
             role,
           },
         });
+        if (identity) {
+          await tx.userIdentity.create({
+            data: {
+              userId: createdUser.id,
+              issuer: identity.issuer,
+              subject: identity.subject,
+              label: identity.label,
+            },
+          });
+        }
 
         // An open registration without a code joins no communities: the invite
         // is the only thing that adds a new user to any.

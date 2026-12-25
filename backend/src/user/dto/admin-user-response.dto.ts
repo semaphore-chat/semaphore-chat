@@ -42,10 +42,14 @@ export class AdminUserEntity implements User {
 
   @Exclude()
   @ApiHideProperty()
-  hashedPassword: string;
+  hashedPassword: string | null;
+
+  /** False: the account signs in at the provider only. */
+  hasPassword: boolean;
 
   constructor(partial: Partial<AdminUserEntity>) {
     Object.assign(this, partial);
     this.lastSeen = partial.lastActiveAt ?? null;
+    this.hasPassword = !!partial.hashedPassword;
   }
 }

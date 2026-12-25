@@ -56,6 +56,7 @@ export type MockDatabaseService = {
   file: MockPrismaModel;
   refreshToken: MockPrismaModel;
   passwordResetToken: MockPrismaModel;
+  userIdentity: MockPrismaModel;
   instanceInvite: MockPrismaModel;
   instanceSettings: MockPrismaModel;
   aliasGroup: MockPrismaModel;
@@ -134,6 +135,7 @@ export function createMockDatabase(): MockDatabaseService {
     file: createMockPrismaModel(),
     refreshToken: createMockPrismaModel(),
     passwordResetToken: createMockPrismaModel(),
+    userIdentity: createMockPrismaModel(),
     instanceInvite: createMockPrismaModel(),
     instanceSettings: createMockPrismaModel(),
     aliasGroup: createMockPrismaModel(),

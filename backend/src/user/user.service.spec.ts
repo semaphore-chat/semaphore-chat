@@ -57,6 +57,7 @@ function instanceSettings(
     vapidPublicKey: null,
     vapidPrivateKey: null,
     vapidSubject: null,
+    passwordSignIn: true,
   };
 }
 
@@ -258,7 +259,59 @@ describe('UserService', () => {
     });
   });
 
+  describe('createAccount', () => {
+    it('never makes an owner of a provider account', async () => {
+      const invite = InstanceInviteFactory.build();
+      mockDatabase.user.count.mockResolvedValue(0);
+      inviteService.redeemInviteWithTx.mockResolvedValue({
+        ...invite,
+        defaultCommunities: [],
+      } as any);
+      mockDatabase.user.create.mockResolvedValue(UserFactory.build());
+
+      await service.createAccount({
+        username: 'First',
+        displayName: 'First Person',
+        hashedPassword: null,
+        invite: invite,
+        identity: { issuer: 'https://id.test', subject: 'sub-1' },
+      });
+
+      expect(mockDatabase.user.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          username: 'first',
+          displayName: 'First Person',
+          hashedPassword: null,
+          role: InstanceRole.USER,
+          verified: false,
+        }),
+      });
+      expect(mockDatabase.userIdentity.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          issuer: 'https://id.test',
+          subject: 'sub-1',
+        }),
+      });
+    });
+  });
+
   describe('createUser', () => {
+    it('refuses while password sign-in is off', async () => {
+      instanceService.getSettings.mockResolvedValue({
+        ...instanceSettings(),
+        passwordSignIn: false,
+      });
+
+      await expect(
+        service.createUser('invite-code', 'user', 'password'),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          errorCode: 'PASSWORD_SIGN_IN_OFF',
+        }),
+      });
+      expect(mockDatabase.user.create).not.toHaveBeenCalled();
+    });
+
     it('should create first user as OWNER', async () => {
       const invite = InstanceInviteFactory.build();
       const newUser = UserFactory.build({

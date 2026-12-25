@@ -11277,6 +11277,10 @@
           "storageUsedBytes": {
             "format": "int64",
             "type": "integer"
+          },
+          "hasPassword": {
+            "type": "boolean",
+            "description": "False: the account signs in at the provider only."
           }
         },
         "required": [
@@ -11297,7 +11301,8 @@
           "bannedAt",
           "bannedById",
           "storageQuotaBytes",
-          "storageUsedBytes"
+          "storageUsedBytes",
+          "hasPassword"
         ]
       },
       "AdminUserListResponseDto": {
@@ -12225,6 +12230,10 @@
           "vapidSubject": {
             "type": "string",
             "nullable": true
+          },
+          "passwordSignIn": {
+            "type": "boolean",
+            "description": "Read-only here: PATCH instance/settings can't change it."
           }
         },
         "required": [
@@ -12237,7 +12246,8 @@
           "createdAt",
           "updatedAt",
           "vapidPublicKey",
-          "vapidSubject"
+          "vapidSubject",
+          "passwordSignIn"
         ]
       },
       "UpdateInstanceSettingsDto": {
@@ -19238,7 +19248,15 @@
           "ACCOUNT_DELETED",
           "SOUNDBOARD_NOT_IN_CALL",
           "SOUNDBOARD_SERVER_MUTED",
-          "SOUNDBOARD_DEAFENED"
+          "SOUNDBOARD_DEAFENED",
+          "PASSWORD_SIGN_IN_OFF",
+          "NO_PASSWORD",
+          "OIDC_OFF",
+          "OIDC_FLOW_EXPIRED",
+          "OIDC_PROVIDER_FAILED",
+          "OIDC_ALREADY_LINKED",
+          "OIDC_NO_NEW_ACCOUNTS",
+          "USERNAME_TAKEN"
         ]
       },
       "SendAckErrorDto": {

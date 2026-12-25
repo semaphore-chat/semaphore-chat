@@ -164,6 +164,7 @@ const settings = (overrides: Partial<InstanceSettingsResponseDto> = {}): Instanc
   updatedAt: AT,
   vapidPublicKey: null,
   vapidSubject: null,
+  passwordSignIn: true,
   ...overrides,
 });
 

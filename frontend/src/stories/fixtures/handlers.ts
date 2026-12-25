@@ -140,6 +140,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         maxFileSizeBytes: 25 * 1024 * 1024,
         vapidPublicKey: null,
         vapidSubject: null,
+        passwordSignIn: true,
       } satisfies InstanceSettingsResponseDto)),
 
     http.get('/api/instance/stats', () =>

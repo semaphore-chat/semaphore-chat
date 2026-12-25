@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'crypto';
 import { DatabaseService } from '@/database/database.service';
 import { UserService } from '@/user/user.service';
 import { MailerService } from '@/mailer/mailer.service';
+import { InstanceService } from '@/instance/instance.service';
 import { SessionRevocationService } from './session-revocation.service';
 import {
   AuthAttemptLimiter,
@@ -38,6 +39,7 @@ export class PasswordResetService {
     private readonly configService: ConfigService,
     private readonly sessionRevocationService: SessionRevocationService,
     private readonly attemptLimiter: AuthAttemptLimiter,
+    private readonly instanceService: InstanceService,
   ) {}
 
   private hashToken(token: string): string {
@@ -76,10 +78,16 @@ export class PasswordResetService {
       return;
     }
 
+    // No reset while passwords don't sign anyone in, and none for an account
+    // that has no password: someone removed at the provider must not get back
+    // in by email. Silent, like an unknown address.
+    if (!(await this.instanceService.getSettings()).passwordSignIn) {
+      return;
+    }
     const user = await this.databaseService.user.findUnique({
       where: { email },
     });
-    if (!user) {
+    if (!user?.hashedPassword) {
       return;
     }
 

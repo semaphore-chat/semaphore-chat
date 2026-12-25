@@ -34,6 +34,7 @@ describe('PasswordResetService', () => {
   };
   let redis: ReturnType<typeof createFakeRedis>;
   let limiter: AuthAttemptLimiter;
+  let settings: { passwordSignIn: boolean };
 
   const hashToken = (token: string) =>
     createHash('sha256').update(token).digest('hex');
@@ -72,6 +73,8 @@ describe('PasswordResetService', () => {
       } as unknown as ConfigService,
     );
 
+    settings = { passwordSignIn: true };
+
     service = new PasswordResetService(
       mockDatabase as never,
       mockUserService as unknown as UserService,
@@ -79,11 +82,38 @@ describe('PasswordResetService', () => {
       mockConfigService,
       mockSessionRevocationService as unknown as SessionRevocationService,
       limiter,
+      { getSettings: () => Promise.resolve(settings) } as never,
     );
   });
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  describe('requestReset: nothing to reset', () => {
+    const request = () =>
+      service.requestReset('victim@example.com', '203.0.113.5');
+
+    it('sends nothing for an account without a password', async () => {
+      mockDatabase.user.findUnique.mockResolvedValue(
+        UserFactory.build({ hashedPassword: null }),
+      );
+
+      await request();
+
+      expect(mockDatabase.passwordResetToken.create).not.toHaveBeenCalled();
+      expect(mockMailerService.sendPasswordResetEmail).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing while password sign-in is off', async () => {
+      settings.passwordSignIn = false;
+      mockDatabase.user.findUnique.mockResolvedValue(UserFactory.build());
+
+      await request();
+
+      expect(mockDatabase.passwordResetToken.create).not.toHaveBeenCalled();
+      expect(mockMailerService.sendPasswordResetEmail).not.toHaveBeenCalled();
+    });
   });
 
   describe('requestReset: per-email limits', () => {

@@ -32,6 +32,9 @@ export class InstanceSettingsResponseDto implements InstanceSettings {
 
   vapidSubject: string | null;
 
+  /** Read-only here: PATCH instance/settings can't change it. */
+  passwordSignIn: boolean;
+
   constructor(partial: Partial<InstanceSettingsResponseDto>) {
     Object.assign(this, partial);
   }

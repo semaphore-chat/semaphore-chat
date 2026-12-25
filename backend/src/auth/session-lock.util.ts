@@ -44,12 +44,29 @@ export async function lockUserForTokenRotation(
 export async function lockUserForLogin(
   tx: Prisma.TransactionClient,
   userId: string,
-): Promise<{ hashedPassword: string; banned: boolean } | null> {
+): Promise<{ hashedPassword: string | null; banned: boolean } | null> {
   const rows = await tx.$queryRaw<
-    { hashedPassword: string; banned: boolean }[]
+    { hashedPassword: string | null; banned: boolean }[]
   >`
     SELECT "hashedPassword", "banned" FROM "User" WHERE "id" = ${userId} FOR SHARE`;
   return rows[0] ?? null;
+}
+
+/**
+ * Lock a user's link to the provider (shared) for a sign-in through it, so it
+ * can't be removed before the sign-in's tokens are stored. Take it after the
+ * user lock. A removal that commits first leaves nothing to lock.
+ * @returns Whether the user still has this link
+ */
+export async function lockUserIdentity(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  identityId: string,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<unknown[]>`
+    SELECT 1 FROM "UserIdentity"
+    WHERE "id" = ${identityId} AND "userId" = ${userId} FOR SHARE`;
+  return rows.length > 0;
 }
 
 /**
