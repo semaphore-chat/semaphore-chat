@@ -1,5 +1,5 @@
 /** The kit's MediaLoading: the wait for a picture, over white and over a dark picture. */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AttachmentTile, MediaLoading, Stack } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
 import { KitStage } from '../fixtures/kitStory';
@@ -47,7 +47,7 @@ export const OverPicturesLight = () => (
     <Pictures />
   </KitStage>
 );
-/** Video players after Play, nothing to show yet: the browser's controls stay uncovered. */
+/** Video players after Play, nothing to show yet: the view covers the box (the controls appear under it after 10 s). */
 export const VideoAttachments = () => {
   const poster = svg('white');
   return (
@@ -58,6 +58,26 @@ export const VideoAttachments = () => {
         <AttachmentTile kind="video" name="small.mp4" src={never()} width={160} height={120} onOpen={noop} />
         <AttachmentTile kind="video" name="asking.mp4" poster={poster} width={1280} height={720} onOpen={noop} busy />
       </Stack>
+    </KitStage>
+  );
+};
+
+/**
+ * A video to press Play on, for the browser test of a slow response: it sets `window.slowVideoUrl` to its server.
+ * Without one the player waits for ever.
+ */
+export const PressToPlay = () => {
+  const [src, setSrc] = useState<string>();
+  return (
+    <KitStage>
+      <AttachmentTile
+        kind="video"
+        name="slow.mp4"
+        src={src}
+        width={1280}
+        height={720}
+        onOpen={() => setSrc((window as { slowVideoUrl?: string }).slowVideoUrl ?? never())}
+      />
     </KitStage>
   );
 };

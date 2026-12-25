@@ -8,7 +8,7 @@ import { standOutFill, tintBase, useSurface, type Surface } from '../theme/onSur
 import { transientProps } from '../theme/transientProps';
 import { Icon } from '../display/Icon';
 import { Spinner } from '../display/Spinner';
-import { CONTROLS_HEIGHT, MediaLoading } from '../display/MediaLoading';
+import { CONTROLS_HEIGHT, MediaLoading, MediaStatus } from '../display/MediaLoading';
 import { useVideoWait } from '../display/videoWait';
 import { LinearProgress } from '../display/LinearProgress';
 import { Button } from '../controls/Button';
@@ -155,13 +155,18 @@ const VideoBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Sur
   }),
 );
 
-/** A box under either of these has no room for the loading view's words above the browser's controls. */
-const WORDS_MIN = { width: tokens.space['3xl'] * 5, height: CONTROLS_HEIGHT + tokens.control.lg * 2 };
+/**
+ * A box under either of these has no room for the loading view's words. With the browser's controls in the box (a
+ * later wait) they take their height from it too.
+ */
+const WORDS_MIN = { width: tokens.space['3xl'] * 5, height: tokens.control.lg * 2 };
 
-/** The browser's player in its box, under the loading view until it has a picture, and again while it buffers. */
-function VideoPlayer({ box, compact, on, fill, name, src, poster, tabIndex, player }: {
+/**
+ * The browser's player in its box, under the loading view until it has a picture, and again while it buffers. Its
+ * controls appear with the first frame, when playback is held back, or on an error.
+ */
+function VideoPlayer({ box, on, fill, name, src, poster, tabIndex, player }: {
   box: { width: number; height: number };
-  compact: boolean;
   on: Surface;
   fill: boolean;
   name: string;
@@ -171,11 +176,22 @@ function VideoPlayer({ box, compact, on, fill, name, src, poster, tabIndex, play
   player: (element: HTMLVideoElement | null) => void;
 }): JSX.Element {
   const wait = useVideoWait();
+  const { ref: waitRef } = wait;
+  const attach = useCallback(
+    (element: HTMLVideoElement | null) => {
+      waitRef(element);
+      player(element);
+    },
+    [waitRef, player],
+  );
+  // A `fill` box is a card's width: room for the words.
+  const compact = !fill && (box.width < WORDS_MIN.width || box.height < WORDS_MIN.height + (wait.controls ? CONTROLS_HEIGHT : 0));
   return (
     <VideoBox $on={on} $w={box.width} $h={box.height} $fill={fill}>
       {/* eslint-disable-next-line jsx-a11y/media-has-caption -- a file someone sent has no caption track to give */}
-      <video ref={player} src={src} poster={poster} controls autoPlay playsInline preload="metadata" aria-label={name} tabIndex={tabIndex} {...wait.handlers} />
-      {wait.waiting && <MediaLoading words="Loading" compact={compact} clearOfControls />}
+      <video ref={attach} src={src} poster={poster} controls={wait.controls} playsInline preload="metadata" aria-label={name} tabIndex={tabIndex} {...wait.handlers} />
+      {wait.waiting && <MediaLoading words="Loading" compact={compact} clearOfControls={wait.controls} />}
+      <MediaStatus words={wait.waiting ? 'Loading' : undefined} />
     </VideoBox>
   );
 }
@@ -356,14 +372,11 @@ function Tile({
   const sized = detail ? `${name}, ${detail}` : name;
   if (kind === 'video') {
     const box = imageBox(width, height);
-    // A `fill` box is a card's width: room for the words.
-    const compact = !fill && (box.width < WORDS_MIN.width || box.height < WORDS_MIN.height);
     if (src !== undefined) {
       return (
         <VideoPlayer
           key={src}
           box={box}
-          compact={compact}
           on={on}
           fill={fill}
           name={name}
@@ -391,7 +404,7 @@ function Tile({
         )}
         {busy ? (
           // The button says it is busy.
-          <MediaLoading words="Loading" compact={compact} silent />
+          <MediaLoading words="Loading" compact={!fill && (box.width < WORDS_MIN.width || box.height < WORDS_MIN.height)} />
         ) : (
           <PlayBadge aria-hidden="true">
             <Icon name="Play" size="lg" />

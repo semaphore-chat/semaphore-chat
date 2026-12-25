@@ -18,11 +18,7 @@ states. Copy from them, not from a picture.
 Sixty-two components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
-<<<<<<< HEAD
-MediaLoading (native kit only so far), LevelMeter, Skeleton, Alert, LoadState,
-=======
 MediaLoading, LevelMeter, Skeleton, Alert, LoadState,
->>>>>>> 65a126212 (feat(web): a clear loading view over the trim preview and the video players)
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
@@ -1122,16 +1118,22 @@ taking a while leaves an older frame on screen (which would otherwise look finis
 **Do not use it when** the wait is in a button or a small panel (use Spinner) or you know the shape
 of what is coming (use Skeleton).
 
-It takes no clicks. It is a polite `status` named by its words; a screen that shows it in more than
-one box in turn makes it `silent` and announces the wait itself, once. AttachmentTile and
-VideoPreview draw it themselves. On the web the video player's also goes when the browser holds a
-paused video back until a press (iOS Safari).
+It takes no clicks. The two clients differ in how it is heard:
+
+- **Web:** it is only seen. Each player keeps one visually hidden `status` mounted and changes its
+  text (a repeat wait under 1 s is not said). AttachmentTile and VideoPreview do both themselves.
+- **Native:** it is a polite `status` named by its words. A screen that shows it in more than one box
+  in turn makes it `silent` and announces the wait itself, once.
+
+On the web a video attachment has no browser controls until its first frame; they also appear when
+playback is held back until a press (iOS Safari), on an error, or, under the view, after 10 s with no
+data. They then stay.
 
 |Option|Values|Default|Meaning|
 |---|---|---|---|
-|words|text|none (required)|What is loading. Also the accessible name.|
+|words|text|none (required)|What is loading.|
 |`compact`|true, false|false|For a box too small for the words: the spinner alone on its backing.|
-|`silent`|true, false|false|Not a `status` of its own.|
+|`silent` (native)|true, false|false|Not a `status` of its own.|
 |`radius` (native)|a length|0|The box's corner radius. The web takes it from the parent.|
 |`clearOfControls` (web), `clear_of` (native)|true, false; a length|false; 0|A control bar runs along the bottom of the box. The web leaves it uncovered; native puts the badge above it.|
 

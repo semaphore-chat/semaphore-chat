@@ -4,7 +4,7 @@ import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
 import { standOutFill, useSurface, type Surface } from '../theme/onSurface';
 import { transientProps } from '../theme/transientProps';
-import { MediaLoading } from './MediaLoading';
+import { MediaLoading, MediaStatus } from './MediaLoading';
 
 export interface VideoPreviewProps {
   /** Names the video for assistive technology. */
@@ -48,6 +48,7 @@ export function VideoPreview({ label, videoRef, busy = false, busyLabel = 'Loadi
       {/* The owner's video: a replay of a screen share has no caption track to give. */}
       <Video ref={videoRef} playsInline crossOrigin="use-credentials" aria-label={label} />
       {busy && <MediaLoading words={busyLabel} />}
+      <MediaStatus words={busy ? busyLabel : undefined} />
       {children !== undefined && <Over>{children}</Over>}
     </Box>
   );

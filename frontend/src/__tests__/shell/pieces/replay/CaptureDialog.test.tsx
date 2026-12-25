@@ -151,7 +151,7 @@ describe('CaptureDialog', () => {
     );
     const { user } = open();
     await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
-    expect(await screen.findByRole('status', { name: 'Loading preview' })).toBeInTheDocument();
+    expect(await screen.findByTestId('media-loading')).toHaveTextContent('Loading preview');
     expect(capture()).toBeDisabled();
     // A preset turns the trim off again.
     await user.click(screen.getByRole('radio', { name: '2 min' }));

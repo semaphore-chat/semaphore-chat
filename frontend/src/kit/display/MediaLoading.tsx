@@ -1,20 +1,24 @@
-import type { JSX } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { alpha, styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
+import { visuallyHidden } from '../theme/a11y';
 import { transientProps } from '../theme/transientProps';
 import { Ring } from './Spinner';
 
 export interface MediaLoadingProps {
-  /** What is loading. Also the accessible name. */
+  /** What is loading. */
   words: string;
   /** For a box too small for the words: the spinner alone on its backing. */
   compact?: boolean;
-  /** Not a `status` of its own: what is around it says the wait. */
-  silent?: boolean;
   /** The box has the browser's control bar along its bottom: it stays uncovered. */
   clearOfControls?: boolean;
 }
+
+/** How long a player's status is in the page, empty, before its first wait is put in it. */
+export const SAY_FIRST_MS = 100;
+/** A later wait shorter than this is not said: a seek would repeat itself at every step. */
+export const SAY_AGAIN_MS = 1_000;
 
 /** The browser's video controls: the row of buttons and the timeline under it. */
 export const CONTROLS_HEIGHT = tokens.control.lg + tokens.control.sm;
@@ -57,18 +61,43 @@ const Backing = styled('div', { shouldForwardProp: transientProps })<{ $compact:
 
 /**
  * The wait for a picture, over the whole of its box (the parent is positioned): the picture dimmed, and in the
- * middle a large spinner and words on a dark backing. A polite `status` named by its words. It takes no clicks.
+ * middle a large spinner and words on a dark backing. It takes no clicks. It is only seen: put a `MediaStatus`
+ * beside it, which stays in the page, to have it heard.
  */
-export function MediaLoading({ words, compact = false, silent = false, clearOfControls = false }: MediaLoadingProps): JSX.Element {
-  const accessibility = silent
-    ? ({ 'aria-hidden': true } as const)
-    : ({ role: 'status', 'aria-live': 'polite', 'aria-label': words } as const);
+export function MediaLoading({ words, compact = false, clearOfControls = false }: MediaLoadingProps): JSX.Element {
   return (
-    <Over {...accessibility} $clear={clearOfControls}>
+    <Over aria-hidden data-testid="media-loading" $clear={clearOfControls}>
       <Backing $compact={compact} $tight={clearOfControls}>
         <Ring side={compact ? tokens.control.sm : tokens.control.md} />
         {!compact && <span>{words}</span>}
       </Backing>
     </Over>
+  );
+}
+
+const Said = styled('div')({ ...visuallyHidden });
+
+/**
+ * A player's wait, said: one polite `status` that is mounted with the player and whose text changes (a region added
+ * already filled is often not announced). Give `words` while waiting, nothing otherwise.
+ */
+export function MediaStatus({ words }: { words?: string }): JSX.Element {
+  const [said, setSaid] = useState('');
+  const spoke = useRef(false);
+  const saying = useRef(false);
+  useEffect(() => {
+    // New words within a wait, and its end, are told at once.
+    const delay = words === undefined || saying.current ? 0 : spoke.current ? SAY_AGAIN_MS : SAY_FIRST_MS;
+    const timer = setTimeout(() => {
+      saying.current = words !== undefined;
+      spoke.current ||= saying.current;
+      setSaid(words ?? '');
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [words]);
+  return (
+    <Said role="status" aria-live="polite">
+      {said}
+    </Said>
   );
 }
