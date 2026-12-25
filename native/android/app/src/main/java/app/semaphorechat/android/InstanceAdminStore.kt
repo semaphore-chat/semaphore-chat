@@ -95,6 +95,8 @@ import uniffi.semaphore.AttentionTarget as CoreAttentionTarget
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.InstanceAdminCaps
 import uniffi.semaphore.InstanceInviteDraft
+import uniffi.semaphore.InviteStatus as CoreInviteStatus
+import uniffi.semaphore.inviteStatus
 import uniffi.semaphore.InstanceRoleDraft
 import uniffi.semaphore.InstanceRoleRow as CoreInstanceRoleRow
 import uniffi.semaphore.InstanceRoleUsersView
@@ -429,16 +431,13 @@ internal fun storageRow(row: CoreStorageRow): StorageRowModel = StorageRowModel(
     fileCount = row.fileCount.toLong(),
 )
 
-private fun statusOf(row: CoreInstanceInviteRow, now: Long): InstanceInviteStatus {
-    val expired = row.validUntilMs?.let { now > it } == true
-    val maxed = row.maxUses?.let { it > 0u && row.uses >= it } == true
-    return when {
-        expired -> InstanceInviteStatus.Expired
-        maxed -> InstanceInviteStatus.UsedUp
-        row.disabled -> InstanceInviteStatus.Disabled
-        else -> InstanceInviteStatus.Active
+private fun statusOf(row: CoreInstanceInviteRow, now: Long): InstanceInviteStatus =
+    when (inviteStatus(row.uses, row.maxUses, row.validUntilMs, row.disabled, now)) {
+        CoreInviteStatus.ACTIVE -> InstanceInviteStatus.Active
+        CoreInviteStatus.EXPIRED -> InstanceInviteStatus.Expired
+        CoreInviteStatus.MAXED_OUT -> InstanceInviteStatus.UsedUp
+        CoreInviteStatus.DISABLED -> InstanceInviteStatus.Disabled
     }
-}
 
 /** Core's instance invite as the screens name it. */
 internal fun inviteRow(row: CoreInstanceInviteRow, now: Long, form: ChatFormat, link: String?, deletable: Boolean): InstanceInviteRow {

@@ -1,7 +1,7 @@
 //! Scenario loading and the mutable state the fake answers from.
 //!
-//! The files are the ones the web client's Ladle stories use; see
-//! `native/docs/slice-units/U3-scenarios.md`. Every field is decoded through
+//! The files are the ones the web client's Ladle stories use, exported by
+//! `native/scripts/gen-scenarios.sh`. Every field is decoded through
 //! `semaphore-wire`'s generated types, so a scenario that drifts from the
 //! contract fails to load instead of being served as something else.
 

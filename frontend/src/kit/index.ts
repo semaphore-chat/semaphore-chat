@@ -48,6 +48,8 @@ export { AvatarStack } from './display/AvatarStack';
 export type { AvatarStackProps } from './display/AvatarStack';
 export { ProfileCover } from './display/ProfileCover';
 export type { ProfileCoverProps } from './display/ProfileCover';
+export { MediaLoading } from './display/MediaLoading';
+export type { MediaLoadingProps } from './display/MediaLoading';
 export { VideoPreview } from './display/VideoPreview';
 export type { VideoPreviewProps } from './display/VideoPreview';
 export { MediaTile } from './display/MediaTile';

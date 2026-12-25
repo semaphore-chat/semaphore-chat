@@ -28,6 +28,11 @@
 //!
 //! **Schedule** (Electron's, from `electron/main.ts`): once three seconds after start, then every
 //! hour. [`Schedule`] is data so tests and rigs don't wait an hour; [`drive`] is the loop.
+//!
+//! **Automatic checks can be switched off** ([`Updater::set_automatic`]): the loop then makes no
+//! request at all until they are switched on again, which checks at once. A check already running
+//! when they are switched off finishes but starts no download; a download already running
+//! finishes. A check the user asks for checks and downloads either way.
 
 use crate::update::download::{self, DownloadError, DownloadRequest, Stall};
 use crate::update::install::{InstallKind, ReadyAction};
@@ -205,6 +210,8 @@ struct BadArtifact {
 #[derive(Default)]
 struct Inner {
     state: Mutex<UpdateState>,
+    /// Automatic checks are switched off. A channel, so [`drive`] wakes when it changes.
+    paused: tokio::sync::watch::Sender<bool>,
     manifest: Mutex<Option<ReleaseManifest>>,
     sink: Mutex<Option<UpdateSink>>,
     /// Held by the one check or download in progress.
@@ -272,6 +279,20 @@ impl Updater {
         *lock(&self.inner.sink) = Some(sink);
     }
 
+    /// Whether [`drive`] checks by itself (on until switched off). See the module's
+    /// "Automatic checks can be switched off".
+    pub fn set_automatic(&self, on: bool) {
+        self.inner.paused.send_if_modified(|paused| {
+            let changed = *paused == on;
+            *paused = !on;
+            changed
+        });
+    }
+
+    pub fn automatic(&self) -> bool {
+        !*self.inner.paused.borrow()
+    }
+
     /// Only the operation holding [`Busy`] calls this.
     fn set_state(&self, state: UpdateState) {
         *lock(&self.inner.state) = state.clone();
@@ -334,7 +355,12 @@ impl Updater {
             return self.state();
         };
         let checked = self.check_held().await;
-        if matches!(checked, UpdateState::Available { .. }) && self.config.install.downloads() {
+        // Switched off while the schedule's check ran: nothing is downloaded by itself.
+        let wanted = trigger == Trigger::Manual || self.automatic();
+        if wanted
+            && matches!(checked, UpdateState::Available { .. })
+            && self.config.install.downloads()
+        {
             return self.download_held(trigger).await;
         }
         checked
@@ -736,34 +762,31 @@ fn failure(error: &DownloadError) -> UpdateState {
 }
 
 /// Checks after `settle`, then every `interval`, until `stop` says otherwise (or the app's
-/// runtime goes away with it). An artifact that failed as wrong isn't fetched again by this loop.
+/// runtime goes away with it). While automatic checks are off it only waits, and switching them
+/// on checks at once. An artifact that failed as wrong isn't fetched again by this loop.
 pub async fn drive(
     updater: Updater,
     schedule: Schedule,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) {
-    if !wait(&mut stop, schedule.settle).await {
-        return;
-    }
+    let mut paused = updater.inner.paused.subscribe();
+    let mut next = schedule.settle;
     loop {
+        let off = *paused.borrow();
+        tokio::select! {
+            // In this order, so a timer that is due doesn't win over a stop or a switch.
+            biased;
+            // Stopped, or whoever could stop it is gone.
+            _ = stop.wait_for(|stop| *stop) => return,
+            // The updater holds the sender, so this only ever means "switched".
+            _ = paused.changed() => {
+                next = Duration::ZERO;
+                continue;
+            }
+            () = tokio::time::sleep(next), if !off => {}
+        }
         updater.run(Trigger::Schedule).await;
-        if !wait(&mut stop, schedule.interval).await {
-            return;
-        }
-    }
-}
-
-/// Waits for `duration`, or returns false at once when the updater was asked to stop.
-async fn wait(stop: &mut tokio::sync::watch::Receiver<bool>, duration: Duration) -> bool {
-    if *stop.borrow_and_update() {
-        return false;
-    }
-    tokio::select! {
-        () = tokio::time::sleep(duration) => true,
-        changed = stop.changed() => {
-            let _ = changed;
-            false
-        }
+        next = schedule.interval;
     }
 }
 
@@ -2027,6 +2050,113 @@ mod tests {
             .await
             .expect("the loop kept going after stop")
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_switched_off_schedule_asks_nothing_until_switched_on() {
+        let fixture = Fixture::new("switch").await;
+        fixture.server.route(
+            "/latest.json",
+            Response::ok(manifest_json("0.9.0", &fixture.server.url("/a"), BODY)),
+        );
+        let updater = fixture.updater();
+        updater.set_automatic(false);
+        let (sink_tx, mut sink_rx) = mpsc::unbounded_channel();
+        updater.set_sink(Arc::new(move |state| {
+            let _ = sink_tx.send(state.clone());
+        }));
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        // Simulated hours: the clock is paused and moved by hand. A check would show at once, as
+        // it says `Checking` before it asks.
+        tokio::time::pause();
+        let task = tokio::spawn(drive(updater.clone(), Schedule::default(), stop_rx));
+        for _ in 0..6 {
+            tokio::task::yield_now().await;
+            tokio::time::advance(INTERVAL).await;
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            sink_rx.try_recv().is_err(),
+            "a switched-off schedule checked"
+        );
+        tokio::time::resume();
+
+        // Switched on: a check at once, well inside the hour.
+        updater.set_automatic(true);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while sink_rx.recv().await.unwrap() != UpdateState::UpToDate {}
+        })
+        .await
+        .expect("switching on didn't check");
+
+        // Off again: the hours pass quietly.
+        updater.set_automatic(false);
+        tokio::task::yield_now().await;
+        tokio::time::pause();
+        for _ in 0..3 {
+            tokio::time::advance(INTERVAL).await;
+            tokio::task::yield_now().await;
+        }
+        assert!(sink_rx.try_recv().is_err(), "it kept checking after off");
+        tokio::time::resume();
+        stop_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect("the loop kept going after stop")
+            .unwrap();
+    }
+
+    /// One poll of `future`, without waiting for it.
+    async fn poll_once<F: std::future::Future<Output = ()>>(
+        mut future: std::pin::Pin<&mut F>,
+    ) -> std::task::Poll<()> {
+        std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await
+    }
+
+    /// The timer is due when the switch goes off, or when the app stops: neither checks. Many
+    /// rounds, as an unbiased `select!` would pick the timer only some of the time.
+    #[tokio::test(start_paused = true)]
+    async fn a_due_timer_does_not_beat_off_or_stop() {
+        let fixture = Fixture::new("due").await;
+        for stopping in [false, true] {
+            for _ in 0..32 {
+                let updater = fixture.updater();
+                let (sink_tx, mut sink_rx) = mpsc::unbounded_channel();
+                updater.set_sink(Arc::new(move |state| {
+                    let _ = sink_tx.send(state.clone());
+                }));
+                let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+                let mut driving =
+                    std::pin::pin!(drive(updater.clone(), Schedule::default(), stop_rx));
+                assert!(poll_once(driving.as_mut()).await.is_pending());
+                tokio::time::advance(INTERVAL).await;
+                if stopping {
+                    stop_tx.send(true).unwrap();
+                } else {
+                    updater.set_automatic(false);
+                }
+                assert_eq!(poll_once(driving.as_mut()).await.is_ready(), stopping);
+                assert!(sink_rx.try_recv().is_err(), "it checked (stop={stopping})");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_scheduled_check_downloads_nothing_once_switched_off() {
+        let fixture = Fixture::new("switch-download").await;
+        fixture.serve(BODY);
+        let updater = fixture.updater();
+        updater.set_automatic(false);
+        // The check that was already running when the switch went off.
+        let state = updater.run(Trigger::Schedule).await;
+        assert!(matches!(state, UpdateState::Available { .. }), "{state:?}");
+        assert_eq!(
+            std::fs::read(&fixture.appimage).unwrap(),
+            b"the running build"
+        );
+        // A check the user asks for downloads as before.
+        let state = updater.check_and_download().await;
+        assert!(matches!(state, UpdateState::Ready { .. }), "{state:?}");
     }
 
     #[test]

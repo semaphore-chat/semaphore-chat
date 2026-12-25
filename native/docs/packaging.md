@@ -586,7 +586,8 @@ GPL-licensed code.
   to its source: the app downloads Cisco's binary at runtime, and condition 4 of that licence
   requires the text wherever licences are shown (the Windows zip and installer get the same
   section from `native-package.yml`);
-- the Figtree and Bricolage Grotesque (SIL OFL-1.1), and Lucide (ISC) licence texts.
+- the Figtree and Bricolage Grotesque (SIL OFL-1.1), and Lucide (ISC) licence texts (the Windows
+  file gets them from `native-package.yml` too).
 
 libwebrtc is statically linked. Its components are permissive except FFmpeg, which WebRTC builds
 with `ffmpeg_branding = "Chrome"` and without GPL code: the H.264 decoder, a little libavutil and
@@ -678,7 +679,9 @@ it again.
 
 There is no license page, matching the commented-out `license` option in
 `frontend/electron-builder.yml`; the third-party licences are installed as
-`THIRD-PARTY-LICENCES.txt` next to the exe (the zip and the Linux packages carry the same file).
+`THIRD-PARTY-LICENCES.txt` next to the exe, with the project's licence as `SEMAPHORE-LICENSE.md`
+(a distinct name, so a `LICENSE.md` already in the chosen folder is left alone). The zip carries both
+under the same names; the Linux packages have the licence as `LICENSE.md`.
 
 ### Not done
 
@@ -722,8 +725,8 @@ stock NSIS 3.08, `7z`) with no network:
 - compiles the script with `-WX` (warnings are errors) for `0.10.0` and a prerelease
   `1.2.3-rc.1`;
 - checks the artifact name, the `.sha256` content and `sha256sum -c`;
-- lists the installer with `7z` and requires the exe, `THIRD-PARTY-LICENCES.txt` and
-  `Uninstall Semaphore.exe` inside, solid LZMA and NSIS-3 Unicode;
+- lists the installer with `7z` and requires the exe, `THIRD-PARTY-LICENCES.txt`,
+  `SEMAPHORE-LICENSE.md` and `Uninstall Semaphore.exe` inside, solid LZMA and NSIS-3 Unicode;
 - from the script text: every registry key written by the install section is deleted by the
   uninstall section (directly or through a parent key), every shortcut that can be created is
   removed, and only when it starts this copy, each installed file has its own `Delete` and the directory is removed only if empty, `%APPDATA%` is never touched,

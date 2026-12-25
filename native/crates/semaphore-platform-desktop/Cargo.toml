@@ -24,7 +24,7 @@ semver = "1"
 sha2 = "0.10"
 url = "2"
 # The sign-in-with-browser listener (`loopback`). Not zbus: see the Linux section below.
-tokio = { workspace = true, features = ["io-util", "net", "rt", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
 
 # logind, NetworkManager, notifications and the tray. async-io only, never `tokio`: see src/lifecycle.rs.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -34,6 +34,11 @@ futures-util.workspace = true
 # The tray, as a StatusNotifierItem (Unlicense). async-io like zbus here, never tokio.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 libc = "0.2"
+# The computer's idle time (`src/idle.rs`): ext-idle-notify-v1 on Wayland, the screensaver
+# extension on X11. Both crates are already in the tree through gpui-pre.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+x11rb = { version = "0.13", features = ["screensaver"] }
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -52,8 +57,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
@@ -76,11 +83,15 @@ windows = { version = "=0.62.2", features = [
 proptest.workspace = true
 # `signature::fake`, for the update tests that cannot link ring.
 semaphore-update = { workspace = true, features = ["test-support"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util", "time"] }
 
 # The updater's tests build an HTTP client. In a workspace build reqwest is compiled with
 # semaphore-net's `rustls-no-provider`, so a client needs a crypto provider installed first --
 # which the app does in `services::start` and no test process does. ring is what net picks.
 # Linux only: ring needs MSVC headers, which the Windows checks in `verify.sh` don't have.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# Input for tests/idle_linux.rs: XTEST on Xvfb, a virtual pointer on headless sway. Both crates are
+# already in the tree.
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+x11rb = { version = "0.13", features = ["xtest"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }

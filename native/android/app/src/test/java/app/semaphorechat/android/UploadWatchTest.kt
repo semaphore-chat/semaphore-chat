@@ -386,4 +386,20 @@ class UploadWatchTest {
         files()
         assertEquals(listOf<UploadNotice?>(null), host.alerts)
     }
+
+    @Test
+    fun uploadingWhileAFileIsOnItsWayOrBeingPrepared() {
+        assertEquals(false, watch.uploading())
+        // A send of words only holds no file.
+        val words = watch.composing(0)
+        assertEquals(false, watch.uploading())
+        words(null)
+        val over = watch.composing(1)
+        assertTrue(watch.uploading())
+        over(null)
+        files(outgoingFile(1, state = failedState(retryable = false)))
+        assertEquals(false, watch.uploading())
+        files(outgoingFile(1))
+        assertTrue(watch.uploading())
+    }
 }

@@ -45,6 +45,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -549,7 +550,9 @@ class AppFlowJvmTest {
             val add = model.store.communityAdd
             // A web link is #1177's (and could be another server's); only semaphore://join waits.
             model.openInviteLink("https://elsewhere.example/#/join/$code")
+            assertFalse("a web link waits for nothing", model.inviteWaiting.value)
             model.openInviteLink("semaphore://join/$code")
+            assertTrue("sign-in and Create an account say an invite waits", model.inviteWaiting.value)
             // A new account of its own (the shared server's "me" keeps its communities as they are),
             // made with another invite: Create an account starts with the link's code in its field.
             assertNull(probe(model, url))
@@ -618,6 +621,7 @@ class AppFlowJvmTest {
             // The session's arrival opens the Lounge and decides the held link in the same step.
             until("the Lounge") { model.navigator.top is Route.Community }
             assertNull("registering redeemed the code: no join sheet for it", model.store.communityAdd.state.value)
+            assertFalse(model.inviteWaiting.value)
         } finally {
             run.close()
         }

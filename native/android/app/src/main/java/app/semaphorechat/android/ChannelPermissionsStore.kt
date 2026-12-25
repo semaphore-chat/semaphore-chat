@@ -17,16 +17,11 @@ import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.MatrixActionGroup
 import app.semaphorechat.android.screens.MatrixActionRow
 import app.semaphorechat.android.screens.MatrixModel
-import app.semaphorechat.android.screens.OverrideRow
-import app.semaphorechat.android.screens.OverrideTarget
 import app.semaphorechat.android.screens.PresetCard
+import app.semaphorechat.android.screens.PresetCardState
 import app.semaphorechat.android.screens.PresetChoice
 import app.semaphorechat.android.screens.PresetRole
 import app.semaphorechat.android.screens.ViewRoleRow
-import app.semaphorechat.android.screens.canTurnOffAttach
-import app.semaphorechat.android.screens.choosePreset
-import app.semaphorechat.android.screens.presetBlock
-import app.semaphorechat.android.screens.togglePoster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,8 +39,23 @@ import uniffi.semaphore.LockReason
 import uniffi.semaphore.OverrideState
 import uniffi.semaphore.OverwriteRow
 import uniffi.semaphore.OverwriteTarget
+import uniffi.semaphore.PresetChoice as CorePresetChoice
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.ViewKey
+import uniffi.semaphore.allowAboveWarning
+import uniffi.semaphore.audienceNow
+import uniffi.semaphore.audienceWarning
+import uniffi.semaphore.canTurnOffAttach
+import uniffi.semaphore.choosePreset
+import uniffi.semaphore.keptFor
+import uniffi.semaphore.lockText
+import uniffi.semaphore.presetBlock
+import uniffi.semaphore.presetBuilds
+import uniffi.semaphore.presetHasPosters
+import uniffi.semaphore.presetsOffered
+import uniffi.semaphore.storedSetLines
+import uniffi.semaphore.summarizeOverwrites
+import uniffi.semaphore.togglePoster
 
 /** The calls a channel's Permissions makes on core; a fake in the unit tests. The rules are core's. */
 interface ChannelPermissionsBackend {
@@ -217,10 +227,10 @@ class ChannelPermissionsStore(
         val matrix = backend.matrix(draft, current.target) ?: return current
         return current.copy(
             unsaved = preview.dirty,
-            access = accessModel(draft, preview),
+            access = accessModel(draft, preview, current.info.value),
             // A role deleted meanwhile falls back to @everyone.
             target = matrix.roleId,
-            matrix = matrixModel(draft, preview, matrix),
+            matrix = matrixModel(draft, preview, matrix, current.info.value.roles.firstOrNull { it.id == matrix.roleId }?.name.orEmpty()),
         )
     }
 
@@ -278,21 +288,26 @@ class ChannelPermissionsStore(
 
     /** A preset picked: one that can't be chosen (Mods only, Custom, one the user lacks the actions for) does nothing. */
     fun pick(card: PresetCard) = choose { info, choice ->
-        if (!card.builds || presetBlock(card, choice.card, info.missing[card].orEmpty()) != null) {
+        val preset = card.core()
+        if (!presetBuilds(preset) || presetBlock(preset, choice.card.core(), info.missing[card].orEmpty()) != null) {
             null
         } else {
-            choosePreset(choice, card, info.defaultPosters)
+            choosePreset(choice.core(), preset, info.defaultPosters).screens()
         }
     }
 
     /** A poster's switch: only a role below the user's. */
     fun poster(roleId: String) = choose { info, choice ->
-        if (!choice.card.hasPosters || info.roles.none { it.id == roleId && it.belowMe }) null else togglePoster(choice, roleId)
+        if (!presetHasPosters(choice.card.core()) || info.roles.none { it.id == roleId && it.belowMe }) {
+            null
+        } else {
+            togglePoster(choice.core(), roleId).screens()
+        }
     }
 
     /** Normal's attach switch: off only when the user holds Attach files. */
     fun setAttach(on: Boolean) = choose { info, choice ->
-        if (choice.card != PresetCard.Normal || (!on && !canTurnOffAttach(info))) null else choice.copy(membersCanAttach = on)
+        if (choice.card != PresetCard.Normal || (!on && !info.canTurnOffAttach)) null else choice.copy(membersCanAttach = on)
     }
 
     fun setPrivate(on: Boolean) = edit { _, draft -> draft.copy(isPrivate = on.takeIf { it != draft.base.isPrivate }) }
@@ -372,16 +387,8 @@ fun permissionsInfo(view: ChannelOverwritesView) = ChannelPermissionsInfo(
     roles = view.roles.sortedWith(compareBy({ it.position }, { it.name })).map { PresetRole(it.id, it.name, it.belowMe) },
     missing = view.presetAccess.associate { presetCard(it.preset) to it.missing },
     defaultPosters = view.defaultPostRoleIds,
-    overrides = view.overwrites.map(::overrideRow),
-)
-
-private fun overrideRow(row: OverwriteRow) = OverrideRow(
-    target = when (val target = row.target) {
-        is OverwriteTarget.Everyone -> OverrideTarget.Everyone
-        is OverwriteTarget.Role -> OverrideTarget.Role(target.roleId, target.name, row.roleMissing)
-    },
-    allow = row.allow,
-    deny = row.deny,
+    canTurnOffAttach = canTurnOffAttach(view.presetAccess),
+    storedSummary = summarizeOverwrites(view.overwrites),
 )
 
 /** What a stored set says, without the role names: a renamed role isn't a change of permissions. */
@@ -392,28 +399,42 @@ private fun AccessBase.permissions() =
 private fun choiceOf(draft: AccessDraft) =
     PresetChoice(presetCard(draft.preset), draft.postRoleIds, draft.membersCanAttach).normalized()
 
-private fun accessModel(draft: AccessDraft, preview: AccessPreview) = AccessModel(
-    choice = choiceOf(draft),
-    storedCard = presetCard(draft.base.detected.preset),
-    storedPrivate = draft.base.isPrivate,
-    dirty = preview.dirty,
-    isPrivate = preview.isPrivate,
-    privacyChanged = preview.privacyChanged,
-    viewChanged = preview.viewChanged,
-    viewSupported = preview.viewSupported,
-    viewAllowed = preview.viewAllowed,
-    viewDenied = preview.viewDenied,
-    newlyAllowed = preview.newlyAllowed,
-    hidesMe = preview.hidesMe,
-    viewRoles = preview.viewRoles.map { role ->
-        ViewRoleRow(role.roleId, role.name, role.checked, role.locked, role.reason?.let { lockText(it, "READ_CHANNEL") })
-    },
-    keptOnList = preview.keptOnList?.toInt(),
-    keptRoleIds = preview.keptRoleIds,
-    overrides = preview.overwrites.map(::overrideRow),
-)
+private fun PresetChoice.core() = CorePresetChoice(card.core(), postRoleIds, membersCanAttach)
 
-private fun matrixModel(draft: AccessDraft, preview: AccessPreview, matrix: AccessMatrix) = MatrixModel(
+private fun CorePresetChoice.screens() = PresetChoice(presetCard(preset), postRoleIds, membersCanAttach)
+
+private fun accessModel(draft: AccessDraft, preview: AccessPreview, info: ChannelPermissionsInfo): AccessModel {
+    val choice = choiceOf(draft)
+    val stored = presetCard(draft.base.detected.preset)
+    val kept = info.roles.filter { it.id in preview.keptRoleIds }.map { it.name }
+    return AccessModel(
+        choice = choice,
+        storedCard = stored,
+        storedPrivate = draft.base.isPrivate,
+        dirty = preview.dirty,
+        isPrivate = preview.isPrivate,
+        privacyChanged = preview.privacyChanged,
+        viewChanged = preview.viewChanged,
+        cards = presetsOffered(stored.core(), choice.card.core()).map { preset ->
+            val card = presetCard(preset)
+            PresetCardState(card, presetBlock(preset, choice.card.core(), info.missing[card].orEmpty()))
+        },
+        storedLines = storedSetLines(info.storedSummary, stored.title.takeIf { stored != PresetCard.Custom }, draft.base.isPrivate),
+        audienceWarning = audienceWarning(preview),
+        audienceNow = audienceNow(preview),
+        summary = summarizeOverwrites(preview.overwrites),
+        keptNote = kept.takeIf { it.isNotEmpty() }?.let(::keptFor),
+        viewSupported = preview.viewSupported,
+        viewDenied = preview.viewDenied,
+        hidesMe = preview.hidesMe,
+        viewRoles = preview.viewRoles.map { role ->
+            ViewRoleRow(role.roleId, role.name, role.checked, role.locked, role.reason?.let { lockText(it, "READ_CHANNEL") })
+        },
+        keptRoleIds = preview.keptRoleIds,
+    )
+}
+
+private fun matrixModel(draft: AccessDraft, preview: AccessPreview, matrix: AccessMatrix, roleName: String) = MatrixModel(
     roleId = matrix.roleId,
     groups = matrix.groups.map { group ->
         MatrixActionGroup(
@@ -426,7 +447,7 @@ private fun matrixModel(draft: AccessDraft, preview: AccessPreview, matrix: Acce
                     blocked = row.lock.blocked.mapTo(HashSet()) { it.kit() },
                     reason = row.lock.reason?.let { lockText(it, row.action) },
                     inheritedAllowed = row.inheritedAllowed,
-                    needsAllowFor = row.needsAllowFor,
+                    allowAboveWarning = row.needsAllowFor.takeIf { it.isNotEmpty() }?.let { allowAboveWarning(roleName, it) },
                 )
             },
         )
@@ -435,14 +456,6 @@ private fun matrixModel(draft: AccessDraft, preview: AccessPreview, matrix: Acce
     clearable = matrix.clearable,
     customTargets = (draft.rows ?: preview.overwrites).mapTo(HashSet()) { (it.target as? OverwriteTarget.Role)?.roleId },
 )
-
-private fun lockText(reason: LockReason, action: String): String = when (reason) {
-    LockReason.MISSING_ACTION -> ChannelPermissionsText.lockedMissing(action)
-    LockReason.CANNOT_VIEW -> ChannelPermissionsText.LOCK_CANNOT_VIEW
-    LockReason.HIGHER_ROLE_HAS_DENY -> ChannelPermissionsText.LOCK_HIGHER_HAS_DENY
-    LockReason.HIGHER_ROLE_DENY -> ChannelPermissionsText.LOCK_HIGHER_DENY
-    LockReason.ONLY_SOURCE_ABOVE -> ChannelPermissionsText.LOCK_ONLY_SOURCE
-}
 
 private fun OverrideState.kit() = when (this) {
     OverrideState.ALLOW -> TriStateValue.Allow

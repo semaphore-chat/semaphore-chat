@@ -87,6 +87,15 @@ val AUTH_STORIES: List<Story> = listOf(
     ),
     Story("screen-sign-in-browser-long-name", signIn(SignInState(LONG.copy(browserSignIn = true)), BrowserSignIn.Waiting)),
     Story("screen-sign-in-browser-insecure", signIn(SignInState(PLAIN.copy(browserSignIn = true)))),
+    Story("screen-sign-in-invite") {
+        SignInScreen(SignInState(SERVER), ignore, ignore, none, none, none, none, inviteWaiting = true)
+    },
+    Story("screen-register-invite-waiting") {
+        RegisterScreen(
+            RegisterState(SERVER, Registration.InviteOnly, inviteCode = "abc123"),
+            ignore, ignore, ignore, ignore, none, none, inviteWaiting = true,
+        )
+    },
     Story("screen-register-open", register(RegisterState(SERVER, Registration.Open))),
     Story("screen-register-invite-only", register(RegisterState(SERVER, Registration.InviteOnly))),
     Story("screen-register-filled", register(FILLED)),

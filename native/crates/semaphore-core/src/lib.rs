@@ -8,6 +8,7 @@
 pub mod auth_forms;
 pub mod backend;
 pub mod cache;
+pub mod channel_presets;
 pub mod client;
 pub mod commands;
 pub mod community_forms;
@@ -18,6 +19,7 @@ pub mod invites;
 pub mod lifecycle;
 pub mod links;
 pub mod model;
+pub mod moderation;
 pub mod notify;
 pub mod password;
 mod pkce;

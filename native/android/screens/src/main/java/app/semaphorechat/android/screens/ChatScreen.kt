@@ -400,28 +400,32 @@ fun ChatScreen(
     /** The audio attachment playing (or loading, paused or failed), if any: its row shows this. */
     audio: AudioPlayback = AudioPlayback(),
 ) {
-    // The message whose actions are open, by its row key, and whether Delete's question shows.
-    var actionKey by rememberSaveable { mutableStateOf(initialActionsFor) }
+    // The message whose actions are open, and whether Delete's question shows. Saved by message id
+    // (as the picker's and Select text's), not row key: keys start over in a new process.
+    fun savedIdOf(key: Long?) = key?.let { wanted -> chat.messages.firstOrNull { it.key == wanted }?.savedId }
+    var actionId by rememberSaveable { mutableStateOf(savedIdOf(initialActionsFor)) }
     var confirming by rememberSaveable { mutableStateOf(initialConfirming) }
     // The message the reaction picker is for, and whether the composer's emoji panel is open.
-    var reactKey by rememberSaveable { mutableStateOf(initialReactFor) }
-    var selectKey by rememberSaveable { mutableStateOf<Long?>(null) }
+    var reactId by rememberSaveable { mutableStateOf(savedIdOf(initialReactFor)) }
+    var selectId by rememberSaveable { mutableStateOf<String?>(null) }
     var emojiPanel by rememberSaveable { mutableStateOf(initialEmojiPanel) }
-    val reactMessage = reactKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
-    val actionMessage = actionKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
+    val reactMessage = chat.messages.saved(reactId)
+    val actionMessage = chat.messages.saved(actionId)
+    // A restored screen loads first: only a loaded list can say a saved message is not there.
+    val ready = chat.face == ChatFace.Ready
     val canPost = composer.access == ComposerAccess.Open
     val actionModel = actionMessage?.let { messageActions(it, chat.rights, canPost) }
     // The message went (deleted, or its window reset) or lost every action: close the sheet.
-    val stale = actionKey != null && (actionMessage == null || actionModel == null)
+    val stale = actionId != null && ready && (actionMessage == null || actionModel == null)
     LaunchedEffect(stale) {
         if (stale) {
-            actionKey = null
+            actionId = null
             confirming = false
         }
     }
     // The same for the picker: its message went, or the reader may no longer react to it.
-    val reactStale = reactKey != null && (reactMessage?.id == null || !chat.rights.canReact || emoji == null)
-    LaunchedEffect(reactStale) { if (reactStale) reactKey = null }
+    val reactStale = reactId != null && ready && (reactMessage?.id == null || !chat.rights.canReact || emoji == null)
+    LaunchedEffect(reactStale) { if (reactStale) reactId = null }
     // The message being edited went (deleted, removed, its window reset): the edit ends, and the
     // chat says why on its problem line.
     val editing = composer.mode as? ComposerMode.Editing
@@ -510,7 +514,7 @@ fun ChatScreen(
                     ChatFace.Ready -> if (chat.messages.isEmpty()) {
                         StateMessage(ChatText.EMPTY_TITLE, ChatText.EMPTY_LINE)
                     } else {
-                        ChatList(chatStartLine(header), chat, format, actions, listState, away, audio) { actionKey = it.key }
+                        ChatList(chatStartLine(header), chat, format, actions, listState, away, audio) { actionId = it.savedId }
                     }
                 }
             }
@@ -557,20 +561,17 @@ fun ChatScreen(
         confirming,
         onConfirmingChange = { confirming = it },
         onClose = {
-            actionKey = null
+            actionId = null
             confirming = false
         },
         actions,
-        onMoreReactions = emoji?.let { { key -> reactKey = key } },
+        onMoreReactions = emoji?.let { { key -> reactId = savedIdOf(key) } },
         onReplyInThread = { message -> actions.onOpenThread(message) },
         emoji = emoji,
-        onSelectText = { selectKey = it.key },
+        onSelectText = { selectId = it.savedId },
     )
-    SelectTextSheet(
-        selectKey?.let { key -> chat.messages.firstOrNull { it.key == key && !it.removed }?.copyText },
-        onClose = { selectKey = null },
-    )
-    ReactionPickerSheet(emoji, reactMessage, onClose = { reactKey = null }, actions)
+    SelectTextSheet(selectId, chat.messages, ready, onClose = { selectId = null })
+    ReactionPickerSheet(emoji, reactMessage, onClose = { reactId = null }, actions)
     ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
     }
 }

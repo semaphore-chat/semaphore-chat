@@ -9,6 +9,8 @@ import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.kit.stories.storyImage
 import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.screens.UpdateUploadDialog
+import app.semaphorechat.android.screens.UpdateText
 import app.semaphorechat.android.screens.AboutActions
 import app.semaphorechat.android.screens.AboutModel
 import app.semaphorechat.android.screens.AboutScreen
@@ -55,6 +57,11 @@ import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.InputModeChoice
 import app.semaphorechat.android.screens.MicQualityChoice
 import app.semaphorechat.android.screens.VoiceSettingsActions
+import app.semaphorechat.android.screens.CameraTest
+import app.semaphorechat.android.screens.DeviceTestModel
+import app.semaphorechat.android.screens.MicTest
+import app.semaphorechat.android.screens.TestProblem
+import app.semaphorechat.android.kit.stories.FakeVideoSurface
 import app.semaphorechat.android.screens.VoiceSettingsModel
 import app.semaphorechat.android.screens.UpdateBanner
 import app.semaphorechat.android.screens.UpdateInfo
@@ -65,6 +72,7 @@ import app.semaphorechat.android.screens.UpdatesScreen
 import app.semaphorechat.android.screens.VoiceSettingsScreen
 
 private val none: () -> Unit = {}
+private val IN_CALL = DeviceTestModel(inCall = true)
 private val ACCOUNT = SettingsAccount("u-me", "Alex Rivera", "alex")
 
 @Composable
@@ -89,6 +97,16 @@ private fun Appearance(model: AppearanceModel) = AppearanceScreen(model, Appeara
 
 @Composable
 private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(model, VoiceSettingsActions(), none)
+
+@Composable
+private fun MicTestStory(model: VoiceSettingsModel) = SettingsFrame(SettingsSection.Voice.title, none) {
+    MicTest(model, VoiceSettingsActions())
+}
+
+@Composable
+private fun CameraTestStory(test: DeviceTestModel) = SettingsFrame(SettingsSection.Voice.title, none) {
+    CameraTest(test, VoiceSettingsActions())
+}
 
 @Composable
 private fun CallSounds(model: CallSoundsModel, previewSilenced: Boolean = false) =
@@ -221,7 +239,7 @@ val SETTINGS_STORIES: List<Story> = listOf(
         Notifications(
             notifications(
                 NotificationsForm(
-                    NotificationValues(enabled = false, dmNotifications = false, channelLevel = ChannelLevel.Nothing, playSound = false),
+                    NotificationValues(dmNotifications = false, channelLevel = ChannelLevel.Nothing, playSound = false),
                 ),
             ),
         )
@@ -231,14 +249,30 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-voice-telecom-on") { Voice(VoiceSettingsModel(telecom = true)) },
     Story("settings-voice-telecom-off") { Voice(VoiceSettingsModel(telecom = false)) },
     // Absent (Telecom did not register) is "settings-voice" above.
-    Story("settings-voice-in-call-sending") { Voice(VoiceSettingsModel(sensitivity = 30, level = 58f, sending = true)) },
-    Story("settings-voice-in-call-gated") { Voice(VoiceSettingsModel(sensitivity = 45, level = 22f)) },
-    Story("settings-voice-in-call-hangover") { Voice(VoiceSettingsModel(sensitivity = 30, level = 27f, sending = true)) },
-    Story("settings-voice-in-call-no-gate") { Voice(VoiceSettingsModel(level = 12f, sending = true)) },
+    Story("settings-voice-in-call-sending") { Voice(VoiceSettingsModel(sensitivity = 30, level = 58f, sending = true, test = IN_CALL)) },
+    Story("settings-voice-in-call-gated") { Voice(VoiceSettingsModel(sensitivity = 45, level = 22f, test = IN_CALL)) },
+    Story("settings-voice-in-call-hangover") { Voice(VoiceSettingsModel(sensitivity = 30, level = 27f, sending = true, test = IN_CALL)) },
+    Story("settings-voice-in-call-no-gate") { Voice(VoiceSettingsModel(level = 12f, sending = true, test = IN_CALL)) },
+    Story("settings-voice-mic-test") { MicTestStory(VoiceSettingsModel(sensitivity = 30, level = 58f, sending = true, test = DeviceTestModel(micOn = true))) },
+    Story("settings-voice-mic-test-idle") { MicTestStory(VoiceSettingsModel(sensitivity = 30)) },
+    Story("settings-voice-mic-test-denied") { MicTestStory(VoiceSettingsModel(test = DeviceTestModel(micProblem = TestProblem.Denied))) },
+    Story("settings-voice-mic-test-failed") { MicTestStory(VoiceSettingsModel(test = DeviceTestModel(micProblem = TestProblem.Failed))) },
+    Story("settings-voice-mic-test-busy") { MicTestStory(VoiceSettingsModel(test = DeviceTestModel(micProblem = TestProblem.Busy))) },
+    Story("settings-voice-mic-test-in-call") {
+        MicTestStory(VoiceSettingsModel(sensitivity = 30, level = 58f, sending = true, test = DeviceTestModel(inCall = true)))
+    },
+    Story("settings-voice-camera-test-idle") { CameraTestStory(DeviceTestModel()) },
+    Story("settings-voice-camera-test") { CameraTestStory(DeviceTestModel(cameraOn = true, video = FakeVideoSurface, canFlip = true)) },
+    Story("settings-voice-camera-test-one-camera") {
+        CameraTestStory(DeviceTestModel(cameraOn = true, video = FakeVideoSurface))
+    },
+    Story("settings-voice-camera-test-denied") { CameraTestStory(DeviceTestModel(cameraProblem = TestProblem.Denied)) },
+    Story("settings-voice-camera-test-failed") { CameraTestStory(DeviceTestModel(cameraProblem = TestProblem.Failed)) },
+    Story("settings-voice-camera-test-in-call") { CameraTestStory(DeviceTestModel(inCall = true)) },
     Story("settings-voice-soundboard-off") { Voice(VoiceSettingsModel(soundboardVolume = 0)) },
     Story("settings-voice-push-to-talk") { Voice(VoiceSettingsModel(inputMode = InputModeChoice.PushToTalk)) },
     Story("settings-voice-push-to-talk-in-call") {
-        Voice(VoiceSettingsModel(inputMode = InputModeChoice.PushToTalk, level = 58f, sending = false))
+        Voice(VoiceSettingsModel(inputMode = InputModeChoice.PushToTalk, level = 58f, sending = false, test = IN_CALL))
     },
     // The section's last group, by itself: below the fold of the whole section.
     Story("settings-voice-call-sounds") { CallSounds(CallSoundsModel()) },
@@ -391,6 +425,8 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-updates-failed-check") {
         Updates(UpdateSettingsModel(state = UpdateState.Failed(null, "The update feed couldn't be reached.")))
     },
+    Story("update-upload-running-dialog") { UpdateUploadDialog(true, {}, {}) },
+    Story("update-banner-call-refused") { UpdateBanner(UpdateState.Failed(UPDATE, UpdateText.LEAVE_CALL), {}, {}, {}) },
     Story("update-banner-available") { UpdateBanner(UpdateState.Available(UPDATE), {}, {}, {}) },
     Story("update-banner-downloading") { UpdateBanner(UpdateState.Downloading(UPDATE, 12_000_000, UPDATE.size), {}, {}, {}) },
     Story("update-banner-needs-permission") { UpdateBanner(UpdateState.NeedsPermission(UPDATE), {}, {}, {}) },

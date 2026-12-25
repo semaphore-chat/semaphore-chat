@@ -31,6 +31,8 @@ export enum VoiceEndReason {
   SessionExpired = 'session_expired',
   /** The other person declined our 1:1 DM call, so it never happened. */
   CallDeclined = 'call_declined',
+  /** A DM call's room emptied and was closed: rejoining would start a new call and ring again. */
+  CallEnded = 'call_ended',
 }
 
 /** What a voice join was for, so a notice can offer Retry. */

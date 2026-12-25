@@ -3,7 +3,10 @@
 pub mod encoder_choice;
 pub mod local;
 pub mod platform;
+#[cfg(target_os = "linux")]
+mod portal_bus;
 pub mod publish;
+mod screen_loop;
 
 use crate::{VideoFrameRef, VideoSink};
 use futures_util::StreamExt;

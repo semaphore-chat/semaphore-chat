@@ -94,8 +94,9 @@ int64_t sp_duration_us(const sp_media *media); /* -1 when unknown */
 int64_t sp_start_us(const sp_media *media);
 int sp_stream_count(const sp_media *media);
 int sp_stream_info_get(const sp_media *media, int index, sp_stream_info *out);
-/* Opens the stream's decoder. Frames come only from enabled streams. */
-int sp_enable(sp_media *media, int index);
+/* Opens the stream's decoder, a video one on up to `threads` threads. Frames come only from
+ * enabled streams. */
+int sp_enable(sp_media *media, int index, int threads);
 /* The stream's extradata (an AAC track's AudioSpecificConfig): 0, *data NULL and *size 0 when it
  * has none. Valid while the media is open. */
 int sp_stream_extradata(const sp_media *media, int index, const uint8_t **data, int *size);

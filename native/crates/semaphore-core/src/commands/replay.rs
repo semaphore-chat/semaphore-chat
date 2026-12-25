@@ -697,27 +697,45 @@ impl Core {
         let services = self
             .services()
             .ok_or_else(|| unavailable("the replay preview"))?;
-        let snapshot = match self
+        let started = std::time::Instant::now();
+        let answer = self
             .replay_request(wait, || {
                 services
                     .backend
                     .livekit_controller_create_preview_snapshot()
             })
-            .await
-        {
+            .await;
+        match &answer {
+            Ok(snapshot) => log::info!(
+                "replay snapshot: {}s of video, made in {:?}",
+                snapshot.duration_seconds.floor(),
+                started.elapsed()
+            ),
+            Err(ReplayFailure::Request(error)) => log::warn!(
+                "replay snapshot failed after {:?}: status {}",
+                started.elapsed(),
+                error.status
+            ),
+            Err(ReplayFailure::Cancelled) => {}
+        }
+        let snapshot = match answer {
             Ok(snapshot) => snapshot,
             Err(ReplayFailure::Cancelled) => {
                 return Err(CoreError::Cancelled {
                     what: "the replay snapshot".into(),
                 });
             }
+            // The server's own 429 (one preview at a time) is worth asking again; the rate
+            // limiter's is not, and its words are not for showing.
             Err(ReplayFailure::Request(error)) if error.status == 429 => {
-                let message = match error.words() {
-                    "" => crate::model::REPLAY_BUSY_MESSAGE,
-                    words => words,
-                };
-                return Ok(ReplaySnapshotResult::Busy {
-                    message: message.to_owned(),
+                if error.message.contains("already being made") {
+                    return Ok(ReplaySnapshotResult::Busy {
+                        message: error.message,
+                    });
+                }
+                log::warn!("replay snapshot refused: rate limited");
+                return Err(CoreError::Failed {
+                    message: crate::model::REPLAY_THROTTLED_MESSAGE.into(),
                 });
             }
             Err(ReplayFailure::Request(error)) if preview_unsupported(&error) => {

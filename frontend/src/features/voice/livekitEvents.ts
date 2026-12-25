@@ -170,6 +170,8 @@ export const DISCONNECT_REASON_DUPLICATE_IDENTITY: DisconnectReason.DUPLICATE_ID
 export const DISCONNECT_REASON_PARTICIPANT_REMOVED: DisconnectReason.PARTICIPANT_REMOVED = 4;
 /** The room was deleted on the server. */
 export const DISCONNECT_REASON_ROOM_DELETED: DisconnectReason.ROOM_DELETED = 5;
+/** The room emptied and the server closed it, e.g. when everyone in it lost the server at once. */
+export const DISCONNECT_REASON_ROOM_CLOSED: DisconnectReason.ROOM_CLOSED = 10;
 
 // ---- ConnectionErrorReason (numeric enum, see DisconnectReason above) ----
 

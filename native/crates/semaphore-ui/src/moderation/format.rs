@@ -7,16 +7,15 @@ use crate::dms::names::user_name;
 use crate::messages::TimeFormat;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, BAN_PRESETS_SECONDS, BanDuration, BanRequest,
-    ModerationActionKind, ModerationLogRow, ModerationTargetView, NotAllowed,
-    TIMEOUT_PRESETS_SECONDS, TimeoutRequest, UserView,
+    ModerationActionKind, ModerationLogRow, TIMEOUT_PRESETS_SECONDS, TimeoutRequest, UserView,
+};
+pub use semaphore_core::moderation::{
+    BAN_DEFAULT_SECONDS, MemberAction, REASON_MAX, TIMEOUT_DEFAULT_SECONDS, blocked_reason,
+    log_action_label as action_label, member_blocked as blocked,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
 // ---- Reasons. ----
-
-/// The reason's soft cap, in characters (grapheme clusters). The server sets none; this keeps the
-/// log readable.
-pub const REASON_MAX: usize = 512;
 
 /// How long a reason is, as the counter counts it: what is sent, trimmed, in characters.
 pub fn reason_len(raw: &str) -> usize {
@@ -55,11 +54,6 @@ pub fn reason_preview(reason: &str, max: usize) -> String {
 }
 
 // ---- Lengths and presets. ----
-
-/// The ban dialog's temporary length until one is picked (the web's 1 day).
-pub const BAN_DEFAULT_SECONDS: u32 = 86_400;
-/// The timeout dialog's length until one is picked (the web's 10 minutes).
-pub const TIMEOUT_DEFAULT_SECONDS: u32 = 600;
 
 /// A length as the web's presets name it: "60 seconds", "5 minutes", "1 hour", "1 day", "1 week",
 /// "1 month" (30 days). Under two minutes, and anything no larger unit divides, stays in seconds.
@@ -269,21 +263,6 @@ pub const LOG_KINDS: [ModerationActionKind; 8] = [
     ModerationActionKind::UnpinMessage,
 ];
 
-/// The web's `ACTION_CONFIG` label, for the chip and the filter.
-pub fn action_label(kind: ModerationActionKind) -> &'static str {
-    match kind {
-        ModerationActionKind::Ban => "Ban User",
-        ModerationActionKind::Unban => "Unban User",
-        ModerationActionKind::Kick => "Kick User",
-        ModerationActionKind::Timeout => "Timeout User",
-        ModerationActionKind::RemoveTimeout => "Remove Timeout",
-        ModerationActionKind::DeleteMessage => "Delete Message",
-        ModerationActionKind::PinMessage => "Pin Message",
-        ModerationActionKind::UnpinMessage => "Unpin Message",
-        ModerationActionKind::Unknown => "Other Action",
-    }
-}
-
 /// The colour an action's chip and icon take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -365,58 +344,11 @@ pub fn log_count(shown: usize, total: u32) -> String {
 
 // ---- What may be done to a member. ----
 
-/// An action the moderation menu offers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemberAction {
-    Kick,
-    Timeout,
-    RemoveTimeout,
-    Ban,
-    ChangeRoles,
-}
-
-/// Why `action` is off for this member, or `None` when it's on: core's reason for that action.
-/// Where core gives none for an action that is off, its shared reason stands in, and failing that
-/// the permission is taken to be missing. Lifting a timeout has no rank rule, so only self and a
-/// missing permission stop it.
-pub fn blocked(target: &ModerationTargetView, action: MemberAction) -> Option<NotAllowed> {
-    if target.not_allowed == Some(NotAllowed::SelfTarget) {
-        return Some(NotAllowed::SelfTarget);
-    }
-    let (allowed, own) = match action {
-        MemberAction::Kick => (target.can_kick, target.kick_not_allowed),
-        MemberAction::Timeout => (target.can_timeout, target.timeout_not_allowed),
-        MemberAction::Ban => (target.can_ban, target.ban_not_allowed),
-        MemberAction::ChangeRoles => (target.can_change_roles, target.roles_not_allowed),
-        MemberAction::RemoveTimeout => (target.can_remove_timeout, None),
-    };
-    if allowed {
-        return None;
-    }
-    let shared = match action {
-        MemberAction::RemoveTimeout => None,
-        MemberAction::ChangeRoles => target
-            .not_allowed
-            .filter(|reason| *reason == NotAllowed::Rank),
-        _ => target.not_allowed,
-    };
-    Some(own.or(shared).unwrap_or(NotAllowed::Missing))
-}
-
 /// The op entry for `action` on `user_id`.
 pub fn admin_action(kind: AdminActionKind, user_id: &str) -> AdminAction {
     AdminAction {
         kind,
         target_id: Some(user_id.to_owned()),
-    }
-}
-
-/// What a disabled item says under its label.
-pub fn blocked_reason(reason: NotAllowed) -> &'static str {
-    match reason {
-        NotAllowed::Rank => "They rank the same as or above you",
-        NotAllowed::SelfTarget => "You can't moderate yourself",
-        NotAllowed::Missing => "You don't have permission",
     }
 }
 

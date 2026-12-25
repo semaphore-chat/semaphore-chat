@@ -929,6 +929,119 @@ mod preview {
     }
 
     #[gpui_kit::test]
+    fn the_preview_spins_until_the_first_frame_and_over_a_slow_seek(cx: &mut TestAppContext) {
+        let spins = |rig: &TrimRig, cx: &mut TestAppContext| rig.has(cx, "trim-preview-loading");
+        let fake = FakeOpener::new(Script::video().no_frame());
+        let rig = timeline(cx, Some(&fake));
+        assert!(spins(&rig, cx), "open, no frame yet");
+        fake.handle().frame([1, 2, 3]);
+        fake.handle().emit(PlayerEvent::Seeking(false));
+        cx.run_until_parked();
+        assert!(!spins(&rig, cx));
+
+        fake.handle().emit(PlayerEvent::Seeking(true));
+        cx.run_until_parked();
+        assert!(!spins(&rig, cx), "not at once over an old frame");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.run_until_parked();
+        assert!(spins(&rig, cx));
+        fake.handle().emit(PlayerEvent::Seeking(false));
+        cx.run_until_parked();
+        assert!(!spins(&rig, cx));
+    }
+
+    #[gpui_kit::test]
+    fn the_box_waits_for_the_server_and_only_a_recording_too_short_says_so(
+        cx: &mut TestAppContext,
+    ) {
+        let rig = rig(cx, 1000., |_, cx| TrimTimeline::new(cx));
+        let set = |rig: &TrimRig, cx: &mut TestAppContext, view: ReplaySessionView| {
+            rig.with(cx, move |trim, _, cx| {
+                trim.update(cx, |trim, cx| {
+                    trim.set_session(view, cx);
+                    trim.set_session_id(Some("s".into()), cx);
+                    trim.set_shown(true, cx);
+                })
+            })
+        };
+        set(&rig, cx, ReplaySessionView::default());
+        assert!(rig.has(cx, "trim-loading"), "the session is being read");
+        // Nothing recorded: no snapshot to ask for yet.
+        set(&rig, cx, session(0));
+        assert!(!rig.has(cx, "trim-loading"));
+        assert!(!rig.has(cx, "trim-loading-status"));
+        assert_eq!(asks(&rig.events()), 0);
+        set(&rig, cx, session(2));
+        assert!(rig.has(cx, "trim-loading"));
+        assert_eq!(asks(&rig.events()), 1);
+    }
+
+    #[gpui_kit::test]
+    fn the_wait_is_announced_once_and_says_after_ten_seconds_that_it_is_long(
+        cx: &mut TestAppContext,
+    ) {
+        let fake = FakeOpener::new(Script::video().no_frame());
+        let rig = timeline(cx, Some(&fake));
+        let words = |rig: &TrimRig, cx: &mut TestAppContext| {
+            rig.with(cx, |_, window, _| {
+                window
+                    .try_find("trim-loading-status")
+                    .and_then(|found| found.label().map(str::to_owned))
+            })
+        };
+        assert_eq!(words(&rig, cx).as_deref(), Some("Loading preview"));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(9_900));
+        cx.run_until_parked();
+        assert_eq!(words(&rig, cx).as_deref(), Some("Loading preview"));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        assert_eq!(
+            words(&rig, cx).as_deref(),
+            Some("Still loading, this is taking longer than usual")
+        );
+        fake.handle().frame([1, 2, 3]);
+        fake.handle().emit(PlayerEvent::Seeking(false));
+        cx.run_until_parked();
+        assert!(!rig.has(cx, "trim-loading-status"));
+        // The next wait starts again.
+        fake.handle().emit(PlayerEvent::Seeking(true));
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.run_until_parked();
+        assert_eq!(words(&rig, cx).as_deref(), Some("Loading preview"));
+    }
+
+    #[gpui_kit::test]
+    fn a_dragged_start_seeks_a_few_times_and_ends_where_the_drag_did(cx: &mut TestAppContext) {
+        let fake = opened_at_start();
+        let rig = timeline(cx, Some(&fake));
+        fake.clear();
+        // Twenty moves of the start handle, each past the playhead, faster than the player
+        // is asked.
+        for seconds in 51..=70 {
+            rig.with(cx, move |trim, _, cx| {
+                trim.update(cx, |trim, cx| {
+                    trim.set_handle(model::Handle::Start, seconds, cx)
+                })
+            });
+        }
+        assert_eq!(fake.calls(), [Call::Seek(51 * S)], "the first at once");
+        assert_eq!(position(&rig, cx), 70 * S, "the playhead keeps up");
+        cx.executor()
+            .advance_clock(crate::replay::preview::SCRUB_EVERY);
+        cx.run_until_parked();
+        assert_eq!(fake.calls(), [Call::Seek(51 * S), Call::Seek(70 * S)]);
+        cx.executor()
+            .advance_clock(crate::replay::preview::SCRUB_EVERY * 3);
+        cx.run_until_parked();
+        assert_eq!(fake.calls().len(), 2, "nothing more");
+    }
+
+    #[gpui_kit::test]
     fn loop_on_wraps_to_the_start(cx: &mut TestAppContext) {
         let fake = opened_at_start();
         let rig = timeline(cx, Some(&fake));

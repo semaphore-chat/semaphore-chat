@@ -14,7 +14,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{ScreenShareRequest, ShareResolution};
-use semaphore_core::platform::{CaptureKind, CaptureSource, Thumbnail};
+use semaphore_core::platform::{CaptureKind, CaptureSource, LAST_SYSTEM_PICK, Thumbnail};
 use semaphore_design::lounge::{RADIUS_CARD, RADIUS_MD, SPACE_MD, SPACE_XS};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -243,6 +243,9 @@ pub struct ShareDialogModel {
     /// Whether this build has a system-audio capturer (`LiveKitEngine::can_share_system_audio`).
     pub audio_supported: bool,
     pub mode: ShareMode,
+    /// Wayland, after a share the portal can restore: whether to share that again (`Some(true)`,
+    /// as it opens) or have the portal ask. `None`: nothing to offer.
+    pub portal_again: Option<bool>,
     /// The upload line's figures, which the owner fills in (`None`: it can't know yet, as for
     /// Source before the portal has picked).
     pub upload: Option<UploadEstimate>,
@@ -262,7 +265,22 @@ impl ShareDialogModel {
             audio,
             audio_supported,
             mode,
+            portal_again: None,
             upload: None,
+        }
+    }
+
+    /// The portal's last choice can be shared again. Does nothing to our own grid.
+    pub fn offer_again(&mut self) {
+        if self.is_portal() {
+            self.portal_again = Some(true);
+        }
+    }
+
+    /// Ignored with nothing offered.
+    pub fn set_portal_again(&mut self, again: bool) {
+        if let Some(offered) = &mut self.portal_again {
+            *offered = again;
         }
     }
 
@@ -298,7 +316,9 @@ impl ShareDialogModel {
     pub fn source_id(&self) -> Option<String> {
         match &self.mode {
             ShareMode::Listed(picker) => picker.selected.clone(),
-            ShareMode::Portal => None,
+            ShareMode::Portal => {
+                (self.portal_again == Some(true)).then(|| LAST_SYSTEM_PICK.to_owned())
+            }
         }
     }
 
@@ -382,6 +402,8 @@ pub struct ShareDialogActions {
     pub on_audio: Handler<bool>,
     pub on_tab: Handler<CaptureKind>,
     pub on_select: Handler<String>,
+    /// `true`: share the portal's last choice again.
+    pub on_portal_again: Handler<bool>,
     pub on_share: Action,
     pub on_cancel: Action,
 }
@@ -663,9 +685,35 @@ pub fn share_dialog(
         );
 
     let content = match &model.mode {
-        ShareMode::Portal => div()
-            .child(text(Variant::Body2, "You'll choose a window or screen next.").text_color(muted))
-            .into_any_element(),
+        ShareMode::Portal => {
+            let what = model.portal_again.map(|again| {
+                let on_again = actions.on_portal_again.clone();
+                RadioGroup::new(
+                    "share-what",
+                    "What to share",
+                    vec![
+                        RadioOption::new("Same as last time"),
+                        RadioOption::new("Something else"),
+                    ],
+                    Some(usize::from(!again)),
+                )
+                .orientation(Orientation::Horizontal)
+                .on_change(move |index, window, cx| on_again(index == 0, window, cx))
+            });
+            // A repeat can still end in the system's dialog: a closed window, say.
+            let next = if model.portal_again == Some(true) {
+                "If it's no longer available, you'll be asked to choose."
+            } else {
+                "You'll choose a window or screen next."
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_MD))
+                .children(what)
+                .child(text(Variant::Body2, next).text_color(muted))
+                .into_any_element()
+        }
         ShareMode::Listed(picker) => div()
             .flex()
             .flex_col()
@@ -798,6 +846,23 @@ mod tests {
         // Values the settings file might hold, brought into what the dialog offers.
         assert_eq!(normalize_fps(7), 30);
         assert_eq!(normalize_fps(60), 60);
+    }
+
+    #[test]
+    fn the_last_system_choice_is_offered_first_and_can_be_swapped_for_another() {
+        let mut model = portal(ShareResolution::P1080, 30, false, false);
+        assert_eq!(model.portal_again, None, "nothing to offer");
+        model.set_portal_again(true);
+        assert_eq!(model.portal_again, None, "still nothing");
+        model.offer_again();
+        assert_eq!(model.portal_again, Some(true));
+        assert_eq!(model.request().source_id.as_deref(), Some(LAST_SYSTEM_PICK));
+        model.set_portal_again(false);
+        assert_eq!(model.request().source_id, None, "the portal asks");
+        assert!(model.can_share());
+        let mut listed = grid(false);
+        listed.offer_again();
+        assert_eq!(listed.portal_again, None, "our grid has its own selection");
     }
 
     #[test]

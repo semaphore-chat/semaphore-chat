@@ -29,7 +29,7 @@ mod tests;
 pub use assign::{RoleAssignmentDialog, RoleAssignmentEvent};
 pub use list::{RolesEvent, RolesPanel};
 pub use overrides::{ChannelOverrides, ChannelOverridesEvent};
-pub use rules::{Card, PresetChoice};
+pub use rules::Card;
 
 #[cfg(feature = "stories")]
 pub fn stories() -> Vec<crate::stories::Story> {

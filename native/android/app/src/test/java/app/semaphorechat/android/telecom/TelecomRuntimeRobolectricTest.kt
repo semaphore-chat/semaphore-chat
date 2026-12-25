@@ -156,6 +156,21 @@ class TelecomRuntimeRobolectricTest {
     }
 
     @Test
+    fun withThePhonesNotificationsOffARingIsForTheAppOnScreenOnly() = runTest {
+        val outputs = Outputs()
+        val calls = IncomingCalls(
+            { ringing.value }, emptyFlow(), MutableStateFlow(null), { null }, backgroundScope, outputs, {},
+            foreground = false, phoneOff = { true },
+        )
+        runCurrent()
+        assertNull(calls.ring.value)
+        assertTrue("nothing off screen: ${outputs.log}", "show" !in outputs.log && "ringer" !in outputs.log)
+        calls.setForeground(true)
+        runCurrent()
+        until("the ringer in the app") { "ringer" in outputs.log && calls.ring.value?.dmGroupId == "dm-1" }
+    }
+
+    @Test
     fun anAnsweredRingShowsNowhereWhileTelecomStillHearsOfIt() = runTest {
         val outputs = Outputs()
         var answered = false

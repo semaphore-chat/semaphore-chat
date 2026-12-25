@@ -65,6 +65,7 @@ object ConnectText {
 }
 
 object SignInText {
+    const val INVITE_WAITING = "You have an invite waiting"
     const val USERNAME = "Username"
     const val PASSWORD = "Password"
     const val SIGN_IN = "Sign in"
@@ -256,6 +257,8 @@ fun SignInScreen(
     browser: BrowserSignIn = BrowserSignIn.Idle,
     onBrowser: () -> Unit = {},
     onCancelBrowser: () -> Unit = {},
+    /** An opened invite link waits for this sign-in. */
+    inviteWaiting: Boolean = false,
 ) {
     // Core is signing in with the browser's code: nothing else may start.
     val redeeming = browser == BrowserSignIn.Redeeming
@@ -263,6 +266,7 @@ fun SignInScreen(
     AuthFrame {
         AuthHeading(SignInText.SIGN_IN, state.server)
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
+        if (inviteWaiting) Alert(AlertSeverity.Info, SignInText.INVITE_WAITING, announce = false)
         if (state.server.insecure) Alert(AlertSeverity.Warning, INSECURE_NOTICE, announce = false)
         TextField(
             state.username,
@@ -406,6 +410,8 @@ fun RegisterScreen(
     onInviteCodeChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onBack: () -> Unit,
+    /** An opened invite link waits for this account. */
+    inviteWaiting: Boolean = false,
 ) {
     AuthFrame {
         if (state.registration == Registration.Closed) {
@@ -415,6 +421,7 @@ fun RegisterScreen(
             return@AuthFrame
         }
         AuthHeading(RegisterText.TITLE, state.server)
+        if (inviteWaiting) Alert(AlertSeverity.Info, SignInText.INVITE_WAITING, announce = false)
         if (state.server.insecure) Alert(AlertSeverity.Warning, INSECURE_NOTICE, announce = false)
         state.error?.let { Alert(AlertSeverity.Danger, it) }
         val errors = state.fieldErrors

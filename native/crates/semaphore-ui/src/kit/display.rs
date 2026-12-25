@@ -1219,6 +1219,8 @@ pub struct Spinner {
     size: IconSize,
     label: Option<SharedString>,
     color: Option<Hsla>,
+    /// Over `size`: [`MediaLoading`]'s larger ring.
+    side: Option<f32>,
 }
 
 impl Spinner {
@@ -1228,6 +1230,7 @@ impl Spinner {
             size: IconSize::Sm,
             label: None,
             color: None,
+            side: None,
         }
     }
 
@@ -1278,7 +1281,7 @@ fn spinner_arc(bounds: Bounds<Pixels>, turn: f32) -> Option<Path<Pixels>> {
 
 impl RenderOnce for Spinner {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let side = self.size.px();
+        let side = self.side.unwrap_or_else(|| self.size.px());
         let color = self.color.unwrap_or_else(|| window.text_style().color);
         let ring = move |turn: f32| {
             canvas(
@@ -1310,6 +1313,107 @@ impl RenderOnce for Spinner {
                 move |this, delta| this.child(ring(delta)),
             ))
             .into_any_element()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// MediaLoading
+
+/// The wait for a picture, over the whole of its box (the parent is `relative`): the picture
+/// dimmed, and in the middle a large spinner and words on a dark backing, readable on any
+/// picture. A named, polite `status`. It takes no clicks.
+#[derive(IntoElement)]
+pub struct MediaLoading {
+    id: ElementId,
+    words: SharedString,
+    compact: bool,
+    silent: bool,
+    radius: Pixels,
+    clear_of: Pixels,
+}
+
+impl MediaLoading {
+    pub fn new(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            words: words.into(),
+            compact: false,
+            silent: false,
+            radius: px(0.),
+            clear_of: px(0.),
+        }
+    }
+
+    /// For a box too small for the words: the spinner on its backing. The words still name it.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    /// Not a `status` of its own: the screen announces the wait itself ([`super::live_node`]).
+    pub fn silent(mut self) -> Self {
+        self.silent = true;
+        self
+    }
+
+    /// The box's corner radius.
+    pub fn radius(mut self, radius: Pixels) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    /// The height of a bar drawn over the bottom of the box: the badge sits above it.
+    pub fn clear_of(mut self, height: Pixels) -> Self {
+        self.clear_of = height;
+        self
+    }
+}
+
+impl RenderOnce for MediaLoading {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scrim = cx.sem().role.scrim;
+        let badge = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .max_w_full()
+            .p(px(if self.compact { SPACE_SM } else { SPACE_MD }))
+            .rounded(px(RADIUS_MD))
+            // The scrim's own dark, near solid.
+            .bg(Hsla { a: 0.9, ..scrim })
+            .text_color(white())
+            .child({
+                let mut spinner = Spinner::new("media-loading-spinner").color(white());
+                spinner.side = Some(if self.compact { CONTROL_SM } else { CONTROL_MD });
+                spinner
+            })
+            .when(!self.compact, |badge| {
+                badge.child(
+                    div()
+                        .max_w_full()
+                        .text_center()
+                        .child(super::text(super::Variant::Body2, self.words.clone())),
+                )
+            });
+        div()
+            .id(self.id)
+            .test_support()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(SPACE_XS))
+            .pb(px(SPACE_XS) + self.clear_of)
+            .rounded(self.radius)
+            .bg(scrim)
+            .when(!self.silent, |wait| {
+                wait.role(Role::Status)
+                    .aria_label(self.words.clone())
+                    .aria_live(Live::Polite)
+            })
+            .child(badge)
     }
 }
 

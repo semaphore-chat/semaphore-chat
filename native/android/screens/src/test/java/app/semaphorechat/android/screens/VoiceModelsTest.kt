@@ -284,18 +284,6 @@ class VoiceModelsTest {
     }
 
     @Test
-    fun callEnded() {
-        val lost = CallEndedModel("Lounge", whileReconnecting = true)
-        val over = CallEndedModel("Lounge", whileReconnecting = false)
-        assertEquals("Lost connection to voice and could not reconnect", callEndedTitle(lost))
-        assertEquals("Check your connection, then try again.", callEndedMessage(lost))
-        assertEquals(true, lost.retry())
-        assertEquals("The call ended", callEndedTitle(over))
-        assertEquals("You're no longer in the voice call.", callEndedMessage(over))
-        assertEquals(false, over.retry())
-    }
-
-    @Test
     fun outputLabels() {
         assertEquals("Speaker", AudioOutputOption("s", AudioOutputKind.Speaker).label())
         assertEquals("Earpiece", AudioOutputOption("e", AudioOutputKind.Earpiece).label())

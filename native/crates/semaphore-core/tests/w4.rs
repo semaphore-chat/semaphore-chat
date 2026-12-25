@@ -12,7 +12,7 @@ use semaphore_core::model::{
     LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
     ReplayClipResult, ReplayMinutes, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim,
     ReplayWait, ScreenShareRequest, ShareTracks, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason,
-    SoundCue, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
+    SoundCue, VoiceEndReason, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
@@ -396,6 +396,62 @@ async fn my_own_join_event_while_my_answer_joins_does_not_end_the_ring_for_good(
     rig.settle().await;
     let ringing = rig.core.incoming_call().expect("rings again");
     assert_eq!(ringing.dm_group_id, DM);
+}
+
+/// Accept on two devices at once: LiveKit drops this one with `DuplicateIdentity` before the join
+/// finishes. It must not ring while the other device talks.
+#[tokio::test]
+async fn an_answer_dropped_for_a_named_reason_while_joining_does_not_ring_again() {
+    let mut rig = ringing(DM, "bob").await;
+    let hold = rig.backend.w4.hold("dm_refresh");
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    assert!(
+        rig.backend.w4.calls().contains(&format!("dm_refresh {DM}")),
+        "held"
+    );
+    rig.core.ingest(dm_joined(DM, ME));
+    rig.core.ingest_media(1, ended_report("DuplicateIdentity"));
+    hold.send(()).unwrap();
+    join.await.unwrap().unwrap_err();
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    assert_eq!(
+        rig.core.voice().ended.map(|ended| ended.reason),
+        Some(VoiceEndReason::DuplicateIdentity)
+    );
+    assert_eq!(rig.core.voice_diagnostics().last_failure, None);
+}
+
+#[tokio::test]
+async fn an_answer_dropped_with_no_named_reason_while_joining_rings_again() {
+    let mut rig = ringing(DM, "bob").await;
+    let hold = rig.backend.w4.hold("dm_refresh");
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    assert!(
+        rig.backend.w4.calls().contains(&format!("dm_refresh {DM}")),
+        "held"
+    );
+    rig.core
+        .ingest_media(1, ended_report("the network went away"));
+    hold.send(()).unwrap();
+    join.await.unwrap().unwrap_err();
+    rig.settle().await;
+    assert_eq!(
+        rig.core.incoming_call().map(|call| call.dm_group_id),
+        Some(DM.to_string())
+    );
+}
+
+fn ended_report(error: &str) -> VoiceView {
+    VoiceView {
+        status: VoiceStatus::Disconnected,
+        error: Some(error.into()),
+        ..VoiceView::default()
+    }
 }
 
 #[tokio::test]
@@ -3235,6 +3291,28 @@ async fn a_busy_capture_and_snapshot_are_retried_too() {
     assert_eq!(rig.backend.w4.count("snapshot"), 2);
 }
 
+#[tokio::test]
+async fn a_snapshot_already_being_made_is_busy_and_a_rate_limit_is_said_plainly() {
+    let rig = signed_in().await;
+    let mut making = refusal(429, "UNKNOWN");
+    making.message = "A replay preview is already being made. Wait for it to finish.".into();
+    rig.backend.w4.fail_next("snapshot", making.clone());
+    assert_eq!(
+        rig.core.replay_snapshot().await.unwrap(),
+        ReplaySnapshotResult::Busy {
+            message: making.message
+        }
+    );
+    let mut throttled = refusal(429, "UNKNOWN");
+    throttled.message = "ThrottlerException: Too Many Requests".into();
+    rig.backend.w4.fail_next("snapshot", throttled);
+    let error = rig.core.replay_snapshot().await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        semaphore_core::model::REPLAY_THROTTLED_MESSAGE
+    );
+}
+
 /// Closing the dialog while a busy (503) answer waits out its `Retry-After`: no retry is sent.
 #[tokio::test(start_paused = true)]
 async fn a_wait_called_off_before_the_retry_sends_nothing_more() {
@@ -4488,4 +4566,46 @@ async fn rejoining_at_once_is_not_undone_by_the_slow_leave() {
     rig.settle().await;
     // The last word the server has is that we're in.
     assert_eq!(voice_calls(&rig), ["leave", "join"]);
+}
+
+#[tokio::test]
+async fn only_a_dm_call_ends_when_its_room_is_closed() {
+    let rig = in_dm_call(&["me"]).await;
+    assert!(rig.core.room_close_ends_call());
+    rig.core.leave_voice().await.unwrap();
+    assert!(!rig.core.room_close_ends_call());
+
+    let rig = in_channel_call(&["me"]).await;
+    assert!(!rig.core.room_close_ends_call());
+}
+
+/// Also when it was reconnecting: no "could not reconnect" with a Retry, which would ring the other
+/// person.
+#[tokio::test]
+async fn a_dm_call_whose_room_closed_just_ended() {
+    for reconnecting in [false, true] {
+        let rig = in_dm_call(&["me"]).await;
+        if reconnecting {
+            rig.core.ingest_media(
+                *rig.media.last_call.lock().unwrap(),
+                VoiceView {
+                    status: VoiceStatus::Reconnecting,
+                    ..VoiceView::default()
+                },
+            );
+        }
+        // Android's engine writes LiveKit's name in capitals.
+        for error in ["RoomClosed", "ROOM_CLOSED"] {
+            assert_eq!(
+                VoiceEndReason::from_engine_error(error),
+                Some(VoiceEndReason::Other)
+            );
+        }
+        rig.core.ingest_media(
+            *rig.media.last_call.lock().unwrap(),
+            ended_report("RoomClosed"),
+        );
+        let ended = rig.core.voice().ended.expect("ended");
+        assert_eq!(ended.reason, VoiceEndReason::Other, "{reconnecting}");
+    }
 }

@@ -8,9 +8,12 @@
 # - Cameras: libwebrtc's PipeWire camera module, over our own connection to a private PipeWire
 #   (with WirePlumber, which links the capture), against `rig-fake-camera`: a node with one fixed
 #   YUY2 mode, as WirePlumber presents a real webcam.
+# - "Same as last time" (#1034): the Wayland capturer against a fake ScreenCast portal on a private
+#   session bus, with the same PipeWire and a test screen node
+#   (crates/semaphore-media-livekit/tests/portal_restore.rs, which plain `cargo test` skips).
 #
 # Runs in the T11 image (the build image plus PipeWire and WirePlumber). No network, no devices.
-# Exit 0 only if both probes pass.
+# Exit 0 only if every probe passes.
 set -euo pipefail
 
 NATIVE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,7 +23,9 @@ if [ "${1:-}" != --inner ]; then
   NATIVE_IMAGE="$image" exec "$NATIVE_DIR/scripts/in-image.sh" bash scripts/capture-probe.sh --inner
 fi
 
-nice -n 10 cargo build --locked -q -p semaphore-media-livekit --example capture_probe -p rig-fake-camera
+nice -n 10 cargo build --locked -q -p semaphore-media-livekit --example capture_probe
+# On its own: `--example` leaves every binary out.
+nice -n 10 cargo build --locked -q -p rig-fake-camera
 PROBE=/cache/target/debug/examples/capture_probe
 
 export XDG_RUNTIME_DIR="/tmp/capture-probe-$$"
@@ -57,3 +62,13 @@ wireplumber >"$LOGS/wireplumber.log" 2>&1 & pids+=($!)
 /cache/target/debug/rig-fake-camera >"$LOGS/fake-camera.log" 2>&1 & pids+=($!)
 wait_for "the camera node" sh -c 'pw-cli ls Node | grep -q "Rig camera"'
 "$PROBE" cameras --frames 30 --expect-device "Rig camera"
+
+echo "=== the portal's restore token, on a private session bus"
+/cache/target/debug/rig-fake-camera screen >"$LOGS/fake-screen.log" 2>&1 & pids+=($!)
+wait_for "the screen node" grep -q '^node ' "$LOGS/fake-screen.log"
+# The test starts the bus at this address itself. Nothing listens at WAYLAND_DISPLAY: libwebrtc only
+# looks whether it is set.
+env -u DISPLAY XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=none \
+  DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/portal-bus" \
+  SEMAPHORE_PORTAL_TEST_NODE="$(sed -n 's/^node //p' "$LOGS/fake-screen.log" | tail -1)" \
+  nice -n 10 timeout 300 cargo test --locked -q -p semaphore-media-livekit --test portal_restore -- --nocapture

@@ -44,17 +44,17 @@ data class TimeoutItem(
     val canLift: Boolean,
 )
 
-/** What a log entry records (core's `ModerationActionKind`), with the desktop's label and tone. */
+/** What a log entry records (core's `ModerationActionKind`), with core's label and the desktop's tone. */
 enum class LogKind(val label: String, val tone: PillTone) {
-    Ban("Ban User", PillTone.Danger),
-    Unban("Unban User", PillTone.Positive),
-    Kick("Kick User", PillTone.Warning),
-    Timeout("Timeout User", PillTone.Warning),
-    RemoveTimeout("Remove Timeout", PillTone.Positive),
-    DeleteMessage("Delete Message", PillTone.Danger),
-    PinMessage("Pin Message", PillTone.Accent),
-    UnpinMessage("Unpin Message", PillTone.Neutral),
-    Unknown("Other Action", PillTone.Neutral),
+    Ban(SharedWords.LOG_BAN, PillTone.Danger),
+    Unban(SharedWords.LOG_UNBAN, PillTone.Positive),
+    Kick(SharedWords.LOG_KICK, PillTone.Warning),
+    Timeout(SharedWords.LOG_TIMEOUT, PillTone.Warning),
+    RemoveTimeout(SharedWords.LOG_REMOVE_TIMEOUT, PillTone.Positive),
+    DeleteMessage(SharedWords.LOG_DELETE_MESSAGE, PillTone.Danger),
+    PinMessage(SharedWords.LOG_PIN_MESSAGE, PillTone.Accent),
+    UnpinMessage(SharedWords.LOG_UNPIN_MESSAGE, PillTone.Neutral),
+    Unknown(SharedWords.LOG_UNKNOWN, PillTone.Neutral),
     ;
 
     companion object {

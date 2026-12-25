@@ -144,6 +144,7 @@ class AndroidPushSources(private val app: Context, private val activity: Activit
         .map { DistributorOption(it, AndroidPushFacts.appLabel(app, it)) }
     override fun saved(): String? = runCatching { distributor.saved() }.getOrNull()
     override suspend fun vapidKey(): String? = checkNotNull(core) { "no core" }.pushVapidKey()
+    override fun phoneOff(): Boolean = PrefsPushStore(app).phoneOff
     override fun accepted(): Boolean = session?.model?.server?.let { PrefsPushStore(app).acceptedFor(it) } == true
 }
 

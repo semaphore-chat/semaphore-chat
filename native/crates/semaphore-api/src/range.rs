@@ -8,7 +8,7 @@ use progenitor_client::{ClientInfo, Error, ResponseValue, encode_path};
 use reqwest::header::{CONTENT_RANGE, RANGE};
 
 /// The largest file taken from a server that ignores `Range` (200). Readers ask for 256 KiB or
-/// 1 MiB at a time and each such answer starts at the file's first byte, so the cost grows with
+/// 2 MiB at a time and each such answer starts at the file's first byte, so the cost grows with
 /// the square of the size: at this size, at most 16 answers and 64 MiB for a whole file.
 pub const MAX_WHOLE_FILE: u64 = 4 << 20;
 

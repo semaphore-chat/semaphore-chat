@@ -37,7 +37,6 @@ import app.semaphorechat.android.screens.CallDetailsSheet
 import app.semaphorechat.android.screens.CallMediaDetails
 import app.semaphorechat.android.screens.CallMenuSheet
 import app.semaphorechat.android.screens.FailedJoinDetails
-import app.semaphorechat.android.screens.JoinFailureKind
 import app.semaphorechat.android.screens.CallSound
 import app.semaphorechat.android.screens.CallSoundboardModel
 import app.semaphorechat.android.screens.CallSoundboardSheet
@@ -308,7 +307,7 @@ val VOICE_STORIES: List<Story> = listOf(
                 call = trouble,
                 status = CallStatus.Reconnecting,
                 media = CallMediaDetails(listOf("relay"), 412, 12.4f, 48, null, "opus", 18, 4),
-                lastFailure = FailedJoinDetails(JoinFailureKind.MediaUnreachable, 15_200, AT),
+                lastFailure = FailedJoinDetails("Media server unreachable", 15_200, AT),
             ),
         )
     },
@@ -316,7 +315,7 @@ val VOICE_STORIES: List<Story> = listOf(
         Details(
             CallDetailsModel(
                 serverHost = "livekit.example.org",
-                lastFailure = FailedJoinDetails(JoinFailureKind.MediaUnreachable, 10_412, AT + 9_000),
+                lastFailure = FailedJoinDetails("Media server unreachable", 10_412, AT + 9_000),
                 events = listOf(
                     CallDetailsEvent(AT, "joining channel"),
                     CallDetailsEvent(AT + 9_000, "join failed (MediaUnreachable): could not reach wss://10.0.0.7:7880"),

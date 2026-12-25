@@ -62,6 +62,7 @@ mod actions;
 mod admin_w5a;
 mod admin_w5b;
 mod admin_w6;
+mod call_words;
 mod chat;
 mod design;
 mod dms;
@@ -527,6 +528,10 @@ pub struct VoiceView {
     pub channel_id: Option<String>,
     pub room: Option<VoiceRoom>,
     pub muted: bool,
+    #[uniffi(default = false)]
+    pub mic_off: bool,
+    #[uniffi(default = false)]
+    pub rights_known: bool,
     pub deafened: bool,
     pub participants: Vec<ParticipantView>,
     pub reconnect_attempt: Option<u32>,
@@ -1214,6 +1219,13 @@ impl SemaphoreCore {
         })
     }
 
+    /// This device's own notification switch, in place of the account's `desktopEnabled`.
+    pub fn set_device_notifications(&self, on: bool) {
+        self.sync(move |core| {
+            core.set_device_notifications(on);
+        })
+    }
+
     pub fn session(&self) -> SessionState {
         self.sync(move |core| core.session())
     }
@@ -1255,6 +1267,12 @@ impl SemaphoreCore {
 
     pub fn voice(&self) -> VoiceView {
         self.sync(move |core| core.voice())
+    }
+
+    /// When my community timeout ends, while I'm in a channel's call and one runs; `None` once it
+    /// has passed. Core keeps no timer, so the app sets its own for this time.
+    pub fn voice_timed_out_until_ms(&self) -> Option<i64> {
+        self.sync(|core| core.voice_timed_out_until_ms())
     }
 
     pub fn members(&self, community_id: String) -> Option<MemberList> {
@@ -1589,6 +1607,10 @@ impl SemaphoreCore {
         })
     }
 
+    pub fn room_close_ends_call(&self) -> bool {
+        self.sync(move |core| core.room_close_ends_call())
+    }
+
     pub async fn voice_token(&self) -> Result<String, CoreError> {
         self.run(move |core| async move { core.voice_token().await })
             .await
@@ -1651,6 +1673,7 @@ mod tests {
             ("admin_w5a.rs", include_str!("admin_w5a.rs")),
             ("admin_w5b.rs", include_str!("admin_w5b.rs")),
             ("admin_w6.rs", include_str!("admin_w6.rs")),
+            ("call_words.rs", include_str!("call_words.rs")),
             ("design.rs", include_str!("design.rs")),
             ("dms.rs", include_str!("dms.rs")),
             ("emoji.rs", include_str!("emoji.rs")),

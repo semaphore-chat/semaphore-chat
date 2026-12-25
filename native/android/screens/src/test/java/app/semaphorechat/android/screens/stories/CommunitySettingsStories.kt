@@ -28,6 +28,7 @@ import app.semaphorechat.android.screens.OverviewScreen
 import app.semaphorechat.android.screens.OverviewText
 import app.semaphorechat.android.screens.PictureKind
 import app.semaphorechat.android.screens.PictureState
+import app.semaphorechat.android.screens.InviteStatus
 import app.semaphorechat.android.screens.inviteRow
 import java.time.ZoneOffset
 
@@ -61,7 +62,11 @@ private val ITEMS = listOf(
     item("paused", disabled = true, lifetimeDays = 30),
 )
 
-private fun rows(items: List<InviteItem> = ITEMS) = items.map { inviteRow(it, "https://chat.lumen.example/#/join/${it.code}", NOW, ZoneOffset.UTC) }
+private val STATUSES = mapOf("oldLink" to InviteStatus.Expired, "fullUp" to InviteStatus.UsedUp, "paused" to InviteStatus.Disabled)
+
+private fun rows(items: List<InviteItem> = ITEMS) = items.map {
+    inviteRow(it, STATUSES[it.code] ?: InviteStatus.Active, "https://chat.lumen.example/#/join/${it.code}", NOW, ZoneOffset.UTC)
+}
 
 private val READY = InviteLinkState.Ready("aB3x9Q", LINK, InviteOptions())
 

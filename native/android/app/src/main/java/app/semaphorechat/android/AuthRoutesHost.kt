@@ -50,9 +50,11 @@ internal fun SignInRoute(model: AppModel) {
     val ui = rememberCoroutineScope()
     val state by model.signIn.collectOnMain()
     val browser by model.auth.browser.collectOnMain()
+    val inviteWaiting by model.inviteWaiting.collectOnMain()
     state?.let {
         SignInScreen(
             it,
+            inviteWaiting = inviteWaiting,
             onUsernameChange = model::onUsernameChange,
             onPasswordChange = model::onPasswordChange,
             onSignIn = model::signIn,
@@ -85,9 +87,11 @@ internal fun SignInRoute(model: AppModel) {
 @Composable
 internal fun RegisterRoute(model: AppModel) {
     val state by model.auth.register.collectOnMain()
+    val inviteWaiting by model.inviteWaiting.collectOnMain()
     state?.let {
         RegisterScreen(
             it,
+            inviteWaiting = inviteWaiting,
             onUsernameChange = model.auth::onUsernameChange,
             onEmailChange = model.auth::onEmailChange,
             onPasswordChange = model.auth::onRegisterPasswordChange,

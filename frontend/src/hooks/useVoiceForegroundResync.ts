@@ -16,6 +16,7 @@ import {
   DISCONNECT_REASON_DUPLICATE_IDENTITY,
   DISCONNECT_REASON_PARTICIPANT_REMOVED,
   DISCONNECT_REASON_ROOM_DELETED,
+  DISCONNECT_REASON_ROOM_CLOSED,
 } from '../features/voice/livekitEvents';
 import { isCallMicMuted } from '../features/voice/callMic';
 import { setVoiceReconnectCanceller } from '../features/voice/reconnectControl';
@@ -109,7 +110,9 @@ function isReadyToRejoin(): boolean {
  * resume, online) skip the current wait.
  *
  * A room-level disconnect with DUPLICATE_IDENTITY, PARTICIPANT_REMOVED or
- * ROOM_DELETED ends the call (with that reason) instead of rejoining.
+ * ROOM_DELETED ends the call (with that reason) instead of rejoining. So does
+ * ROOM_CLOSED in a DM call: joining its empty room starts a new call, which
+ * rings the other person again. A voice channel rejoins.
  *
  * Room connected but audio playback blocked (suspended AudioContext /
  * autoplay block after backgrounding) → room.startAudio(). livekit only does
@@ -404,7 +407,14 @@ export function useVoiceForegroundResync({ room, getRoom, state, actions }: UseV
         // reconciled on the next foreground transition instead.
         return;
       }
-      const finalReason = reason !== undefined ? FINAL_DISCONNECT_REASONS.get(reason) : undefined;
+      const dmRoomClosed =
+        reason === DISCONNECT_REASON_ROOM_CLOSED &&
+        latestRef.current.state.contextType === VoiceSessionType.Dm;
+      const finalReason = dmRoomClosed
+        ? VoiceEndReason.CallEnded
+        : reason !== undefined
+          ? FINAL_DISCONNECT_REASONS.get(reason)
+          : undefined;
       if (finalReason) {
         logger.warn('[Voice] Disconnected for good:', finalReason, '— not rejoining');
         void latestRef.current.actions.endVoiceSession(finalReason);

@@ -314,11 +314,21 @@ pub enum PickerKind {
     Listed,
 }
 
+/// The `ScreenShareRequest::source_id` that asks a `PickerKind::System` picker to share what was
+/// picked there last, offered while `ScreenCapture::can_repeat`.
+pub const LAST_SYSTEM_PICK: &str = "system:last";
+
 pub trait ScreenCapture: Send + Sync {
     fn picker(&self) -> PickerKind;
     /// Screens and windows to offer, with thumbnails that fit `thumbnail_px` on their long side (0:
     /// none). Empty with `PickerKind::System`.
     fn sources(&self, thumbnail_px: u32) -> Result<Vec<CaptureSource>, CoreError>;
+    /// Whether the system picker's last choice can be shared again without it (`LAST_SYSTEM_PICK`).
+    fn can_repeat(&self) -> bool {
+        false
+    }
+    /// Drops that choice: the account signed out.
+    fn forget_pick(&self) {}
 }
 
 /// A screen share that started.
@@ -463,6 +473,23 @@ pub trait MediaEngine: Send + Sync {
 /// `Core::set_keep_awake`.
 pub trait KeepAwake: Send + Sync {
     fn set(&self, on: bool) -> Result<(), CoreError>;
+}
+
+/// What the OS says about the whole computer, for idle presence. Only how long since any input
+/// and whether the screen is locked: never what was typed, or which program is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdleReading {
+    /// Since the last input anywhere on the computer. `None` where the platform can't say.
+    pub idle_ms: Option<u64>,
+    /// The screen is locked. `false` where the platform can't say.
+    pub locked: bool,
+}
+
+/// How long has the computer been idle? Called from the UI thread, so it must not block.
+/// Desktop: `semaphore-platform-desktop`'s `idle`. The rule is `commands::social::user_is_idle`.
+pub trait SystemIdle: Send + Sync {
+    /// `None` when there is nothing to report now: the app then counts only its own window.
+    fn read(&self) -> Option<IdleReading>;
 }
 
 /// Sign in with browser's one-shot HTTP listener on the loopback interface (RFC 8252 section 7.3).

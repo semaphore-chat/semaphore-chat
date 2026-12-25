@@ -2,7 +2,7 @@
 
 Goal: the native client (`native/`) does everything the web/Electron client does. Nothing is cut.
 Built from the code on `spike/native-gpui` at `3bbd528a` (web client, Electron main and preload, docs-site) and the
-native crates, `docs/slice-app.md` and `docs/slice-units/README.md`. "Native" below means what the
+native crates and `docs/slice-app.md`. "Native" below means what the
 app actually does, not what core could do: a core command with no UI counts as partial.
 
 Paths: web paths are relative to `frontend/src/` unless they start with `electron/`, `backend/` or
@@ -313,22 +313,22 @@ The UI freeze (on `native/ui-plan`) lets screens and their wiring be built in pa
 
 | Lane | Owns | Copies | Size | Built by |
 |---|---|---|---|---|
-| UA1 admin shell and settings | `ui/src/admin/{mod.rs, layout, settings}` | `community_settings/shell.rs`, `overview.rs` | M | DeepSeek (`lane-briefs/ua1-admin-shell-settings.md`) |
+| UA1 admin shell and settings | `ui/src/admin/{mod.rs, layout, settings}` | `community_settings/shell.rs`, `overview.rs` | M | DeepSeek |
 | UA2 dashboard | `ui/src/admin/dashboard` | new | S-M | Claude |
-| UA3 users | `ui/src/admin/users` | `community_settings/members.rs`, `moderation/dialogs.rs` | L | DeepSeek (`ua3-admin-users.md`) |
-| UA4 communities, invites | `ui/src/admin/{communities, invites}` | `community_settings/invites.rs` | M | DeepSeek (`ua4-admin-communities-invites.md`) |
-| UA5 roles, storage | `ui/src/admin/{roles, storage}` | `roles/list.rs`, `roles/editor.rs` | M | DeepSeek (`ua5-admin-roles-storage.md`) |
-| UG GIF picker | `ui/src/gifs`, the GIF button in `ui/src/composer` | `ui/src/emoji` grid, composer palette | M | DeepSeek (`ug-gif-picker.md`); moves to Claude if UA1/UA3 needed heavy fixes |
+| UA3 users | `ui/src/admin/users` | `community_settings/members.rs`, `moderation/dialogs.rs` | L | DeepSeek |
+| UA4 communities, invites | `ui/src/admin/{communities, invites}` | `community_settings/invites.rs` | M | DeepSeek |
+| UA5 roles, storage | `ui/src/admin/{roles, storage}` | `roles/list.rs`, `roles/editor.rs` | M | DeepSeek |
+| UG GIF picker | `ui/src/gifs`, the GIF button in `ui/src/composer` | `ui/src/emoji` grid, composer palette | M | DeepSeek; moves to Claude if UA1/UA3 needed heavy fixes |
 | UM message media, seen-by | `ui/src/messages/*`, the switch label in `ui/src/settings/desktop.rs` | — | M | Claude |
 | UV voice pre-join | `ui/src/voice/prejoin.rs` | — | S-M | Claude |
-| US1 auth extras | `ui/src/auth/{mod.rs, register.rs, invite.rs}` | edits | S-M | DeepSeek (`us1-auth-extras.md`) |
-| US2 inbox items | `ui/src/notifications/page.rs`, `ui/src/dms/{mod.rs, header.rs}`, `ui/src/panel/{mod.rs, search.rs}` | `notifications/center.rs`, `dms/picker.rs` | M | DeepSeek (`us2-inbox-items.md`) |
-| UK shortcut sheet | `ui/src/shortcuts` | — | S | DeepSeek (`uk-shortcut-sheet.md`) |
-| WA admin wiring | `app/src/root/admin.rs`, `rigs/slice/scripts/w6.steps` | `root/community.rs` | M-L | DeepSeek (`wa-admin-wiring.md`) |
+| US1 auth extras | `ui/src/auth/{mod.rs, register.rs, invite.rs}` | edits | S-M | DeepSeek |
+| US2 inbox items | `ui/src/notifications/page.rs`, `ui/src/dms/{mod.rs, header.rs}`, `ui/src/panel/{mod.rs, search.rs}` | `notifications/center.rs`, `dms/picker.rs` | M | DeepSeek |
+| UK shortcut sheet | `ui/src/shortcuts` | — | S | DeepSeek |
+| WA admin wiring | `app/src/root/admin.rs`, `rigs/slice/scripts/w6.steps` | `root/community.rs` | M-L | DeepSeek |
 | WM media wiring | `app/src/root/media.rs`, `app/src/conversation/media.rs`, `app/src/files.rs`, `rigs/slice/scripts/w7.steps` | — | M | Claude |
-| WU U9 wiring | `app/src/root/u9.rs`, `app/src/conversation/side.rs`, `rigs/slice/scripts/w9.steps` | `root/inbox.rs` | M-L | DeepSeek (`wu-u9-wiring.md`) |
+| WU U9 wiring | `app/src/root/u9.rs`, `app/src/conversation/side.rs`, `rigs/slice/scripts/w9.steps` | `root/inbox.rs` | M-L | DeepSeek |
 | WP pre-join, seen-by wiring | `app/src/root/prejoin.rs`, `app/src/conversation/seen.rs`, `rigs/slice/scripts/voice-w9.steps` | `root/calls.rs` | S-M | Claude |
-| WT thumbnails proof | stories in `ui/src/messages/stories.rs` (after UM), `rigs/slice/scripts/w7-thumbs.steps` | — | S | DeepSeek (`wt-thumbnails-proof.md`) |
+| WT thumbnails proof | stories in `ui/src/messages/stories.rs` (after UM), `rigs/slice/scripts/w7-thumbs.steps` | — | S | DeepSeek |
 
 Order: the freeze; then UA1, UA3 (DeepSeek, at most two at once on the Ollama plan) with UA2, UM
 (Claude); then UA4, UA5 with UV; then US1, US2, then UG, UK; then the wiring (WA and WU need their
@@ -374,7 +374,7 @@ So each wave runs as: **one core-lane unit** (owns every file in the first six r
 **UI units** in their own `ui/src/<feature>` directories against fixtures (the U8-U10 pattern), and
 **one app-wiring unit** that lands after them (owns `semaphore-app` and the wave's steps file).
 A wave's app wiring runs in parallel with the next wave's core lane and UI units: disjoint files.
-At most three UI units build at once (`slice-units/README.md` rule). A wave starts with a **model
+At most three UI units build at once. A wave starts with a **model
 freeze**: the core lane's first commit lands the wave's view models, command signatures (returning
 `CoreError::Unavailable`), the ffi mirror, and `pub mod` plus story lines for the wave's new UI
 directories; UI units branch after it.
@@ -604,17 +604,16 @@ delegate there. Changes show on their view's `AdminOp` through W5-A's machinery 
 itself: `InstancePermissionsView::admin` (`InstanceAdminCaps`, from my instance roles; the owner gets
 everything) and `ServerInfo::gif_search`. The fake server has one state module and lock per lane
 (`src/w6/*.rs`, `src/gifs.rs`) and `crate::w6::allows(inner, user, action)` for instance guards
-(the owner only until W6-E adds assigned instance roles). Briefs for the spelled-out lanes:
-`docs/lane-briefs/`.
+(the owner only until W6-E adds assigned instance roles).
 
 | Lane | Owns (besides its freeze stubs) | Depends on | Size | Who |
 |---|---|---|---|---|
-| W6-A instance | `core/src/commands/instance_admin/instance.rs`, `core/src/backend/instance_admin.rs`, `net/src/backend/instance_admin.rs`, `fake-server/src/{http/instance_admin.rs, w6/instance.rs}`, `core/tests/{w6_instance.rs, common/w6_instance.rs}`, `net/tests/w6_instance.rs`, `fake-server/tests/w6_instance.rs` | freeze | S-M | DeepSeek: `lane-briefs/w6-a-instance.md` |
-| W6-B users | the same set named `users` / `admin_users` / `w6_users` (the fake's ban, password and delete use `accounts.rs`'s existing session methods; the owner role goes through `Accounts::users`) | freeze | M | DeepSeek: `w6-b-users.md` |
-| W6-C storage | the same set named `storage` / `admin_storage` / `w6_storage` | freeze | S | DeepSeek: `w6-c-storage.md` |
-| W6-D content | the same set named `content` / `admin_content` / `w6_content` | freeze | M | DeepSeek: `w6-d-content.md` |
-| W6-E instance roles | the same set named `roles` / `instance_roles` / `w6_roles` (the fake's `w6/roles.rs` also answers `GET /roles/my/instance` and `GET /roles/user/{id}/instance`, and serves instance role assignment for W6-B) | freeze | S-M | DeepSeek: `w6-e-roles.md` |
-| W7-A gifs core | `core/src/{commands/gifs.rs, text/gif.rs, backend/gifs.rs}`, the `MessageRow::gif` fill in `core/src/store.rs` and `scenario.rs` (one line each), `net/src/backend/gifs.rs`, `fake-server/src/{http/gifs.rs, gifs.rs}`, `core/tests/{w7_gifs.rs, common/w7_gifs.rs}`, `net/tests/w7_gifs.rs`, `fake-server/tests/w7_gifs.rs` | freeze | S-M | DeepSeek: `w7-a-gifs.md` |
+| W6-A instance | `core/src/commands/instance_admin/instance.rs`, `core/src/backend/instance_admin.rs`, `net/src/backend/instance_admin.rs`, `fake-server/src/{http/instance_admin.rs, w6/instance.rs}`, `core/tests/{w6_instance.rs, common/w6_instance.rs}`, `net/tests/w6_instance.rs`, `fake-server/tests/w6_instance.rs` | freeze | S-M | DeepSeek |
+| W6-B users | the same set named `users` / `admin_users` / `w6_users` (the fake's ban, password and delete use `accounts.rs`'s existing session methods; the owner role goes through `Accounts::users`) | freeze | M | DeepSeek |
+| W6-C storage | the same set named `storage` / `admin_storage` / `w6_storage` | freeze | S | DeepSeek |
+| W6-D content | the same set named `content` / `admin_content` / `w6_content` | freeze | M | DeepSeek |
+| W6-E instance roles | the same set named `roles` / `instance_roles` / `w6_roles` (the fake's `w6/roles.rs` also answers `GET /roles/my/instance` and `GET /roles/user/{id}/instance`, and serves instance role assignment for W6-B) | freeze | S-M | DeepSeek |
+| W7-A gifs core | `core/src/{commands/gifs.rs, text/gif.rs, backend/gifs.rs}`, the `MessageRow::gif` fill in `core/src/store.rs` and `scenario.rs` (one line each), `net/src/backend/gifs.rs`, `fake-server/src/{http/gifs.rs, gifs.rs}`, `core/tests/{w7_gifs.rs, common/w7_gifs.rs}`, `net/tests/w7_gifs.rs`, `fake-server/tests/w7_gifs.rs` | freeze | S-M | DeepSeek |
 | W7-thumbnails | core fills `AttachmentView::{width,height}`; `ui/src/messages` sizing | backend #715, then a repin | S | Done: `ui/src/messages` sizes from the DTO and `app/src/files.rs` fetches `/thumbnail` |
 | W6-ui-shell | `ui/src/admin/{mod.rs, layout, dashboard, settings}` | freeze | M | Claude |
 | W6-ui-users | `ui/src/admin/users/*` | freeze | L | Claude |

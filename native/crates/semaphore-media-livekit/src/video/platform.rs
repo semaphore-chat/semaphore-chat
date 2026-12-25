@@ -8,12 +8,10 @@
 //! - **Cameras:** libwebrtc's capture module: PipeWire over our own connection to the daemon, else
 //!   V4L2, on Linux; DirectShow on Windows.
 
-use super::local::{
-    Capturing, Ended, OnEnded, OnFrame, SourceFrame, VideoCaptureSource, VideoSources,
-};
+use super::local::{Capturing, OnEnded, OnFrame, SourceFrame, VideoCaptureSource, VideoSources};
+use super::screen_loop::{OnResult, Picked, PortalPicks, ScreenCapturer, ScreenKind, capture};
 use livekit::webrtc::desktop_capturer::{
-    CaptureError, CaptureSource as LkSource, DesktopCaptureSourceType, DesktopCapturer,
-    DesktopCapturerOptions,
+    CaptureSource as LkSource, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
 };
 use livekit::webrtc::native::camera_capturer::{
     CameraBackend, CameraCapability, CameraCapturer, CameraFormat,
@@ -21,14 +19,16 @@ use livekit::webrtc::native::camera_capturer::{
 use livekit::webrtc::video_frame::VideoBuffer as _;
 use semaphore_core::model::ScreenShareRequest;
 use semaphore_core::platform::{
-    CaptureKind, CaptureSource, CoreError, PickerKind, ScreenCapture, Thumbnail,
+    CaptureKind, CaptureSource, CoreError, LAST_SYSTEM_PICK, PickerKind, ScreenCapture, Thumbnail,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long the camera backend may take to list its devices.
 const CAMERA_INIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The portal's last choice, for this run of the app: one, as libwebrtc's token store is.
+static PORTAL_PICKS: PortalPicks = PortalPicks::new();
 
 /// Whether screens come from the xdg portal: libwebrtc's own test.
 pub fn uses_portal() -> bool {
@@ -48,7 +48,9 @@ impl VideoSources for PlatformVideoSources {
 
     fn screen(&self, request: &ScreenShareRequest) -> Result<Box<dyn VideoCaptureSource>, String> {
         let kind = if uses_portal() {
-            ScreenKind::Portal
+            ScreenKind::Portal {
+                again: request.source_id.as_deref() == Some(LAST_SYSTEM_PICK),
+            }
         } else {
             let id = request
                 .source_id
@@ -73,13 +75,6 @@ impl VideoSources for PlatformVideoSources {
             })
             .unwrap_or_default()
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ScreenKind {
-    Portal,
-    Screen(u64),
-    Window(u64),
 }
 
 fn parse_source_id(id: &str) -> Option<ScreenKind> {
@@ -145,23 +140,6 @@ impl Drop for ScreenThread {
     }
 }
 
-/// Why a screen capture stopped: the portal's picker closed before any frame is a cancel, the
-/// rest (a closed window, a lost screen, a portal stopped later) is lost.
-///
-/// A trade-off: the portal answers its request with a response code (1: the user cancelled, 2:
-/// anything else), but libwebrtc folds every portal end into `ErrorPermanent` and passes no code
-/// on. So a portal that refuses before the first frame (no ScreenCast backend, permission denied,
-/// a PipeWire stream that won't start) reads as a cancel too: no "failed" sound, no error text.
-/// `run_screen` logs it at warn, so such a refusal can still be told apart from the log. Errors
-/// that surface while starting (no capturer, a failed start) are still failures.
-fn ended_why(portal: bool, framed: bool) -> Ended {
-    if portal && !framed {
-        Ended::Cancelled
-    } else {
-        Ended::Lost("the shared screen or window went away".into())
-    }
-}
-
 fn run_screen(
     source: ScreenSource,
     on_frame: OnFrame,
@@ -169,86 +147,84 @@ fn run_screen(
     ready: &mpsc::Sender<Result<(), String>>,
     stop: mpsc::Receiver<()>,
 ) {
-    // The portal's picker is the one the user can close before any frame: that's a cancel.
-    let portal = matches!(source.kind, ScreenKind::Portal);
-    let (kind, wanted) = match source.kind {
+    let kind = match source.kind {
         // The portal's generic capturer; only Linux has one, and only Wayland gets here.
         #[cfg(target_os = "linux")]
-        ScreenKind::Portal => (DesktopCaptureSourceType::Generic, None),
+        ScreenKind::Portal { .. } => DesktopCaptureSourceType::Generic,
         #[cfg(not(target_os = "linux"))]
-        ScreenKind::Portal => (DesktopCaptureSourceType::Screen, None),
-        ScreenKind::Screen(id) => (DesktopCaptureSourceType::Screen, Some(id)),
-        ScreenKind::Window(id) => (DesktopCaptureSourceType::Window, Some(id)),
+        ScreenKind::Portal { .. } => DesktopCaptureSourceType::Screen,
+        ScreenKind::Screen(_) => DesktopCaptureSourceType::Screen,
+        ScreenKind::Window(_) => DesktopCaptureSourceType::Window,
     };
-    let Some(mut capturer) = capturer(kind, true) else {
+    let Some(capturer) = capturer(kind, true) else {
         let _ = ready.send(Err("screen capture isn't available here".into()));
         return;
     };
-    let selected = match wanted {
-        None => None,
-        Some(id) => match capturer
-            .get_source_list()
-            .into_iter()
-            .find(|s| s.id() == id)
-        {
-            Some(found) => Some(found),
-            None => {
-                let _ = ready.send(Err("that screen or window is gone".into()));
-                return;
-            }
+    capture(
+        LkCapturer {
+            capturer,
+            #[cfg(target_os = "linux")]
+            portal: None,
         },
-    };
-    let ended = Arc::new(AtomicBool::new(false));
-    let framed = Arc::new(AtomicBool::new(false));
-    let on_frame = Arc::new(Mutex::new(on_frame));
-    let callback_ended = ended.clone();
-    let callback_framed = framed.clone();
-    let callback_frame = on_frame.clone();
-    capturer.set_max_frame_rate(source.fps);
-    capturer.start_capture(selected, move |result| match result {
-        Ok(frame) => {
-            callback_framed.store(true, Ordering::Relaxed);
-            let mut on_frame = callback_frame.lock().unwrap_or_else(|p| p.into_inner());
-            on_frame(SourceFrame::Bgra {
-                width: frame.width().max(0) as u32,
-                height: frame.height().max(0) as u32,
-                stride: frame.stride(),
-                data: frame.data(),
+        &PORTAL_PICKS,
+        source.kind,
+        source.fps,
+        on_frame,
+        on_ended,
+        ready,
+        stop,
+    );
+}
+
+struct LkCapturer {
+    capturer: DesktopCapturer,
+    #[cfg(target_os = "linux")]
+    portal: Option<super::portal_bus::PortalAnswer>,
+}
+
+impl ScreenCapturer for LkCapturer {
+    fn open_portal(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            self.portal = super::portal_bus::PortalAnswer::listen();
+        }
+    }
+
+    fn sources(&self) -> Vec<u64> {
+        self.capturer
+            .get_source_list()
+            .iter()
+            .map(LkSource::id)
+            .collect()
+    }
+
+    fn select(&self, id: u64) {
+        self.capturer.select_source_id(id);
+    }
+
+    fn start(&mut self, fps: u32, mut on_result: OnResult) {
+        self.capturer.set_max_frame_rate(fps);
+        self.capturer
+            .start_capture(None, move |result| match result {
+                Ok(frame) => on_result(Ok(SourceFrame::Bgra {
+                    width: frame.width().max(0) as u32,
+                    height: frame.height().max(0) as u32,
+                    stride: frame.stride(),
+                    data: frame.data(),
+                })),
+                Err(error) => on_result(Err(error)),
             });
-        }
-        // Nothing new yet, or a portal still waiting for the user.
-        Err(CaptureError::Temporary) => {}
-        Err(CaptureError::Permanent) => callback_ended.store(true, Ordering::Relaxed),
-    });
-    let _ = ready.send(Ok(()));
-    // The pacer: one `capture_frame` per tick. It waits on the stop channel, so a stop is
-    // immediate; the timeout is the next frame's due time.
-    let period = Duration::from_secs_f64(1.0 / source.fps as f64);
-    let mut due = Instant::now();
-    loop {
-        capturer.capture_frame();
-        if ended.load(Ordering::Relaxed) {
-            let why = ended_why(portal, framed.load(Ordering::Relaxed));
-            if why == Ended::Cancelled {
-                log::warn!(
-                    "screen share: the portal ended before its first frame; taken as its picker \
-                     cancelled (libwebrtc gives no response code, so a refusing portal looks the \
-                     same)"
-                );
-            }
-            on_ended(why);
-            return;
-        }
-        due += period;
-        let now = Instant::now();
-        if due < now {
-            // Behind: skip the ticks that are already gone rather than burst to catch up.
-            due = now;
-        }
-        match stop.recv_timeout(due - now) {
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
-        }
+    }
+
+    fn capture_frame(&mut self) {
+        self.capturer.capture_frame();
+    }
+
+    fn picked(&self) -> Option<Picked> {
+        #[cfg(target_os = "linux")]
+        return self.portal.as_ref().and_then(|portal| portal.picked());
+        #[cfg(not(target_os = "linux"))]
+        None
     }
 }
 
@@ -257,6 +233,14 @@ fn run_screen(
 pub struct DesktopScreenCapture;
 
 impl ScreenCapture for DesktopScreenCapture {
+    fn can_repeat(&self) -> bool {
+        uses_portal() && PORTAL_PICKS.can_repeat()
+    }
+
+    fn forget_pick(&self) {
+        PORTAL_PICKS.forget();
+    }
+
     fn picker(&self) -> PickerKind {
         if uses_portal() {
             PickerKind::System
@@ -447,16 +431,6 @@ impl Drop for CameraRunning {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_portal_closed_before_any_frame_is_a_cancel() {
-        use super::{Ended, ended_why};
-        assert_eq!(ended_why(true, false), Ended::Cancelled);
-        // Shared, then the portal stopped: the share ended, it wasn't cancelled.
-        assert!(matches!(ended_why(true, true), Ended::Lost(_)));
-        // Our own picker has no system dialog to close: a gone window is lost.
-        assert!(matches!(ended_why(false, false), Ended::Lost(_)));
-    }
-
     use super::*;
 
     fn mode(width: u32, height: u32, max_fps: u32, format: CameraFormat) -> CameraCapability {

@@ -15,10 +15,10 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty-one components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Sixty-two components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
-LevelMeter, Skeleton, Alert, LoadState,
+MediaLoading, LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
@@ -1023,8 +1023,8 @@ Play) or a call participant (MediaTile).
 |---|---|---|---|
 |`label`|text|none (required)|Names the video.|
 |`videoRef`|a ref to the `<video>`|none|The owner's handle on it.|
-|`busy`|boolean|false|A spinner over the box, a status.|
-|`busyLabel`|text|"Loading video"|What that status is called.|
+|`busy`|boolean|false|There is no picture yet: a MediaLoading over the box.|
+|`busyLabel`|text|"Loading"|Its words.|
 |`children`|a node|none|Drawn over the top of the box, such as an Alert for a video that could not load.|
 
 Stories: `kit-video-preview--idle`, `kit-video-preview--busy`, `kit-video-preview--failed`.
@@ -1105,6 +1105,40 @@ sign that something is busy.
 |`label`|text|none|Names the busy state for screen readers.|
 
 Stories: `kit-spinner--sizes`.
+
+## MediaLoading
+
+The wait for a picture, over the whole of the picture's box: what is there is dimmed, and in the
+middle a large spinner and a few words sit on a dark rounded backing, so they read on any picture,
+white or black.
+
+**Use it when** a video or preview is on its way: before its first frame, or while a seek that is
+taking a while leaves an older frame on screen (which would otherwise look finished).
+
+**Do not use it when** the wait is in a button or a small panel (use Spinner) or you know the shape
+of what is coming (use Skeleton).
+
+It takes no clicks. The two clients differ in how it is heard:
+
+- **Web:** it is only seen. Each player keeps one visually hidden `status` mounted and changes its
+  text (a repeat wait under 1 s is not said). AttachmentTile and VideoPreview do both themselves.
+- **Native:** it is a polite `status` named by its words. A screen that shows it in more than one box
+  in turn makes it `silent` and announces the wait itself, once.
+
+On the web a video attachment has no browser controls until its first frame; they also appear when
+playback is held back until a press (iOS Safari), on an error, or, under the view, after 10 s with no
+data. They then stay.
+
+|Option|Values|Default|Meaning|
+|---|---|---|---|
+|words|text|none (required)|What is loading.|
+|`compact`|true, false|false|For a box too small for the words: the spinner alone on its backing.|
+|`silent` (native)|true, false|false|Not a `status` of its own.|
+|`radius` (native)|a length|0|The box's corner radius. The web takes it from the parent.|
+|`clearOfControls` (web), `clear_of` (native)|true, false; a length|false; 0|A control bar runs along the bottom of the box. The web leaves it uncovered; native puts the badge above it.|
+
+Stories: `kit-media-loading--over-pictures`, `kit-media-loading--over-pictures-light` (both
+clients); `kit-media-loading--video-attachments`, `kit-media-loading--press-to-play` (web).
 
 ## LinearProgress
 

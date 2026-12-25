@@ -23,7 +23,6 @@
 //! `chat` holds the chat pieces' pure rules (ports of `frontend/src/kit/chat/*.ts`).
 //!
 //! No dependencies, and no GPUI: this is the data, not the mapping onto a renderer (see unit U8).
-//! See `native/docs/slice-units/U2-design.md`.
 
 pub mod behaviour;
 #[cfg(test)]

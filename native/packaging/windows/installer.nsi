@@ -7,6 +7,7 @@
 ;     -DVERSION=0.10.0 -DVERSION_QUAD=0.10.0.0 \
 ;     -DAPP_EXE=<built semaphore-app.exe> \
 ;     -DLICENCES=<THIRD-PARTY-LICENCES.txt> \
+;     -DPROJECT_LICENCE=<LICENSE.md> \
 ;     -DOUT_FILE=<.../Semaphore-Chat-Native-Setup-0.10.0-x64.exe> \
 ;     packaging/windows/installer.nsi
 ;
@@ -51,6 +52,9 @@
 !endif
 !ifndef LICENCES
   !error "LICENCES is required (THIRD-PARTY-LICENCES.txt)"
+!endif
+!ifndef PROJECT_LICENCE
+  !error "PROJECT_LICENCE is required (the repository's LICENSE.md)"
 !endif
 ; Where makensis writes the installer. package-windows.sh passes a full path; on its own the
 ; script still derives the artifact name from VERSION, in the current directory.
@@ -343,6 +347,7 @@ FunctionEnd
     Delete "${DIR}\${APP_EXE_NAME}.new"
     Delete "${DIR}\${APP_EXE_NAME}.old"
     Delete "${DIR}\THIRD-PARTY-LICENCES.txt"
+    Delete "${DIR}\SEMAPHORE-LICENSE.md"
     Delete "${DIR}\${UNINSTALLER_NAME}"
   ${EndIf}
 !macroend
@@ -485,6 +490,7 @@ Section "Install" INSTALL
   ${EndIf}
   Delete "$INSTDIR\${APP_EXE_NAME}.old"
   File "/oname=THIRD-PARTY-LICENCES.txt" "${LICENCES}"
+  File "/oname=SEMAPHORE-LICENSE.md" "${PROJECT_LICENCE}"
   ClearErrors
   WriteUninstaller "$INSTDIR\${UNINSTALLER_NAME}"
   ${If} ${Errors}
@@ -569,6 +575,7 @@ Section "Uninstall"
   Delete "$INSTDIR\${APP_EXE_NAME}.new"
   Delete "$INSTDIR\${APP_EXE_NAME}.old"
   Delete "$INSTDIR\THIRD-PARTY-LICENCES.txt"
+  Delete "$INSTDIR\SEMAPHORE-LICENSE.md"
   Delete "$INSTDIR\${UNINSTALLER_NAME}"
   RMDir "$INSTDIR"
 

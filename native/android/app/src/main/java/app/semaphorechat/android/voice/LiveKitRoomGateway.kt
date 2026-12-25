@@ -65,6 +65,37 @@ import livekit.org.webrtc.RTCStatsReport
 import uniffi.semaphore.ConnectionQuality
 
 /**
+ * Whether a disconnect is worth rejoining: not our own leave
+ * ([DisconnectReason.CLIENT_INITIATED]), not a join that never took
+ * ([DisconnectReason.JOIN_FAILURE]), and not one of the reasons the server ends a call for good
+ * (see [serverMeantIt]). A closed room is rejoined: it means the room emptied, for example when
+ * everyone lost the server at once (desktop and web rejoin too).
+ */
+internal fun rejoinable(reason: DisconnectReason): Boolean = when (reason) {
+    DisconnectReason.CLIENT_INITIATED,
+    DisconnectReason.JOIN_FAILURE,
+    DisconnectReason.DUPLICATE_IDENTITY,
+    DisconnectReason.PARTICIPANT_REMOVED,
+    DisconnectReason.ROOM_DELETED -> false
+    else -> true
+}
+
+/**
+ * Whether the room decided this, not us and not the network. A kick has to stick, a deleted room
+ * is gone, and with the same user on two devices, rejoining would make them throw each other out
+ * forever. The desktop engine's `server_meant_it`
+ * (`native/crates/semaphore-media-livekit/src/engine.rs`), minus
+ * [DisconnectReason.CLIENT_INITIATED]: on Android that is our own disconnect, which the engine
+ * tracks itself.
+ */
+internal fun serverMeantIt(reason: DisconnectReason): Boolean = when (reason) {
+    DisconnectReason.DUPLICATE_IDENTITY,
+    DisconnectReason.PARTICIPANT_REMOVED,
+    DisconnectReason.ROOM_DELETED -> true
+    else -> false
+}
+
+/**
  * [RoomGateway] over the LiveKit Android SDK: one room for the engine's life, its events turned
  * into ours, and the audio settings a call wants.
  *
@@ -556,38 +587,6 @@ class LiveKitRoomGateway(
             }
             else -> {}
         }
-    }
-
-    /**
-     * Whether a disconnect is worth rejoining: not our own leave
-     * ([DisconnectReason.CLIENT_INITIATED]), not a join that never took
-     * ([DisconnectReason.JOIN_FAILURE]), and not one of the reasons the server ends a call for
-     * good (see [serverMeantIt]).
-     */
-    private fun rejoinable(reason: DisconnectReason): Boolean = when (reason) {
-        DisconnectReason.CLIENT_INITIATED,
-        DisconnectReason.JOIN_FAILURE,
-        DisconnectReason.DUPLICATE_IDENTITY,
-        DisconnectReason.PARTICIPANT_REMOVED,
-        DisconnectReason.ROOM_DELETED,
-        DisconnectReason.ROOM_CLOSED -> false
-        else -> true
-    }
-
-    /**
-     * Whether the room decided this, not us and not the network. A kick has to stick, a deleted
-     * room is gone, and with the same user on two devices, rejoining would make them throw each
-     * other out forever. The desktop engine's `server_meant_it`
-     * (`native/crates/semaphore-media-livekit/src/engine.rs`), minus
-     * [DisconnectReason.CLIENT_INITIATED]: on Android that is our own [disconnect], which the
-     * engine tracks itself.
-     */
-    private fun serverMeantIt(reason: DisconnectReason): Boolean = when (reason) {
-        DisconnectReason.DUPLICATE_IDENTITY,
-        DisconnectReason.PARTICIPANT_REMOVED,
-        DisconnectReason.ROOM_DELETED,
-        DisconnectReason.ROOM_CLOSED -> true
-        else -> false
     }
 
     override fun playSoundboard(clip: SoundboardClip, onEnd: () -> Unit) = soundboard.play(clip, onEnd)

@@ -134,6 +134,12 @@ const libraryStory = (handlers: HttpHandler[], { own = true, mode = 'dark' as Mo
     { maxWidth: false, extraHandlers: [...handlers, ...captureRoutes('ok')] },
   );
 
+const WHITE =
+  'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="white"/></svg>';
+const showWhite = (video: HTMLVideoElement | null) => {
+  if (video) video.poster = WHITE;
+};
+
 /** A fake trim state: a story cannot play a snapshot, so the video box stays blank. */
 function TrimDialog({
   mode = 'dark',
@@ -141,6 +147,8 @@ function TrimDialog({
   isLoading = false,
   isBuffering = false,
   maxDuration = 120,
+  isSlow = false,
+  white = false,
 }: {
   mode?: ModeName;
   error?: string | null;
@@ -148,6 +156,9 @@ function TrimDialog({
   isBuffering?: boolean;
   /** 0: no snapshot yet */
   maxDuration?: number;
+  isSlow?: boolean;
+  /** A white picture in the video box, as of a white screen share */
+  white?: boolean;
 }): JSX.Element {
   const [loop, setLoop] = useState(false);
   const [range, setRange] = useState({ start: 60, end: 120 });
@@ -172,12 +183,13 @@ function TrimDialog({
         <Stack gap="md">
           <ReplayTrimView
             trim={{
-              videoRef: noop,
+              videoRef: white ? showWhite : noop,
               sessionLoading: false,
               hasActiveSession: true,
               isLoading,
               isBuffering,
-              warmingUp: false,
+              isSlow,
+              nothingRecorded: false,
               error,
               isPlaying: false,
               currentTime: 0,
@@ -244,7 +256,9 @@ export const TrimFirstLoad = dialogStory({
 });
 /** The snapshot is there, its first frame is not. */
 export const TrimFirstFrame = () => <TrimDialog isLoading />;
-export const TrimSeeking = () => <TrimDialog isBuffering />;
+export const TrimSeeking = () => <TrimDialog isBuffering white />;
+/** Ten seconds on, the words say the wait is long. */
+export const TrimSlow = () => <TrimDialog isBuffering isSlow white />;
 export const TrimTookTooLong = () => <TrimDialog maxDuration={0} error={PREVIEW_TOOK_TOO_LONG_MESSAGE} />;
 export const TrimExpired = () => <TrimDialog error={PREVIEW_EXPIRED_MESSAGE} />;
 export const TrimTooManyRequests = () => <TrimDialog error={PREVIEW_TOO_MANY_MESSAGE} />;

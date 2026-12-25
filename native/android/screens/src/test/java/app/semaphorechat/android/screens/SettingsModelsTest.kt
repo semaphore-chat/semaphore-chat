@@ -44,9 +44,9 @@ class SettingsModelsTest {
     fun changesCountEachDifferingField() {
         val saved = NotificationValues()
         assertEquals(0, saved.changesFrom(saved))
-        val edited = saved.copy(enabled = false, channelLevel = ChannelLevel.All, dndEnd = "09:00")
+        val edited = saved.copy(playSound = false, channelLevel = ChannelLevel.All, dndEnd = "09:00")
         assertEquals(3, edited.changesFrom(saved))
-        assertEquals(7, NotificationValues(false, false, ChannelLevel.Nothing, false, true, "01:00", "02:00").changesFrom(saved))
+        assertEquals(7, NotificationValues(false, ChannelLevel.Nothing, false, true, "01:00", "02:00", true).changesFrom(saved))
     }
 
     @Test

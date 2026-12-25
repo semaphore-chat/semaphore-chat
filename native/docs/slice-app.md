@@ -3,8 +3,7 @@
 `crates/semaphore-app` is the real client: sign-in, the community and channel lists, a live message
 list with selection, a composer with mentions, send with a nonce and a typed ack, and reconnect with
 resync, session restore, the OS's sleep and network events, and voice with video tiles. Attachments
-come in a later phase (see the U13 list
-in [slice-units](slice-units/README.md)).
+come in a later phase.
 
 ## Launch it on the desktop
 
