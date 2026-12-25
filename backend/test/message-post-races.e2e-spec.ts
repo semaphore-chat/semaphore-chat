@@ -235,9 +235,7 @@ describe('Posting while rows are deleted (e2e)', () => {
 
       await Promise.all([one, two]);
       const [reply, deleted] = (
-        first === 'the reply'
-          ? [await one, await two]
-          : [await two, await one]
+        first === 'the reply' ? [await one, await two] : [await two, await one]
       ) as [Awaited<ReturnType<typeof replying>>, request.Response];
       expect(deleted.status).toBeLessThan(300);
       const spansStored = await db.messageSpan.findMany({

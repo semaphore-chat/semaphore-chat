@@ -1,3 +1,5 @@
+import { getQueueToken } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
 import { replyId, threadReply } from './helpers/thread-reply';
 import * as request from 'supertest';
 import { createHash, randomUUID } from 'crypto';
@@ -24,6 +26,7 @@ import { LivekitService } from '@/livekit/livekit.service';
 import { LivekitException } from '@/livekit/exceptions/livekit.exception';
 import { ReplayPassthroughService } from '@/livekit/replay-passthrough.service';
 import { ROOM_SERVICE_CLIENT } from '@/livekit/providers/room-service.provider';
+import { MESSAGE_FANOUT_QUEUE } from '@/jobs/jobs.constants';
 import { MessagePostService } from '@/messages/posting/message-post.service';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
@@ -898,6 +901,17 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
         },
       });
 
+    /** Waits for the fan-out that posting queued. */
+    async function fannedOut(messageId: string) {
+      const queue = app.get<Queue>(getQueueToken(MESSAGE_FANOUT_QUEUE));
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const job = await queue.getJob(`fanout-${messageId}`);
+        if (job && (await job.isCompleted())) return;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error(`fan-out of ${messageId} did not complete`);
+    }
+
     it('stops opening a DM, in both directions', async () => {
       const { blocker, blocked } = await blockedPair();
       await block(blocker, blocked);
@@ -982,10 +996,8 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
       await block(blocker, blocked);
 
       const sent = await directMessage(blocked.id, groupId);
-      await app.get(NotificationsService).processMessageForNotifications({
-        ...(await db.message.findUniqueOrThrow({ where: { id: sent.id } })),
-        spans: [],
-      });
+      // One insert per recipient: only the finished job says who got none
+      await fannedOut(sent.id);
 
       expect(
         await db.notification.count({

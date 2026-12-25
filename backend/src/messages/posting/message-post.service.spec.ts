@@ -604,8 +604,8 @@ describe('MessagePostService', () => {
     it('a concurrent send winning by slow mode returns the winner, unannounced', async () => {
       const log = logged();
       lateWinner();
-      db.channel.findUnique.mockResolvedValue({ slowmodeSeconds: 60 } as never);
-      db.message.findFirst.mockResolvedValue({ sentAt: new Date() } as never);
+      db.channel.findUnique.mockResolvedValue({ slowmodeSeconds: 60 });
+      db.message.findFirst.mockResolvedValue({ sentAt: new Date() });
 
       await expect(service.post(retry)).resolves.toMatchObject({
         id: 'msg-old',
@@ -624,7 +624,9 @@ describe('MessagePostService', () => {
         id: 'msg-old',
       });
       expect(log.mock.calls).toEqual([
-        ['Send of message msg-old failed (Error) but it is stored; not announced'],
+        [
+          'Send of message msg-old failed (Error) but it is stored; not announced',
+        ],
       ]);
     });
 
