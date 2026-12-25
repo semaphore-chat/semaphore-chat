@@ -2,10 +2,15 @@
 
 package app.semaphorechat.android.kit.voice
 
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -43,17 +49,71 @@ import livekit.org.webrtc.RendererCommon
 /** Test tag of the pill of mute marks on a video tile. */
 const val VIDEO_BADGES_TAG = "video-badges"
 
+/** A picture's size in pixels, upright (after the frames' rotation). */
+data class PictureSize(val width: Int, val height: Int)
+
+/** True where the tiles draw no picture, only their placeholder, so no stream is kept at their size. */
+val LocalPicturesOff = compositionLocalOf { false }
+
 /**
  * A video track a [VideoTile] draws. The app implements it over LiveKit's
  * `LocalVideoTrack`/`RemoteVideoTrack`; a story hands in its own, so the layout, the mirror and the
  * avatar fallback render without a room.
  */
 interface VideoSurface {
+    /** The frames' size once a renderer has reported one; Compose state in the app's version. */
+    val size: PictureSize?
+
+    /** A renderer saw frames of [size]. Called on the main thread. No default: a wrapper must pass both on. */
+    fun sized(size: PictureSize)
+
     /** Initialises [renderer] and attaches it to the track's frames. Called once per tile. */
     fun attach(renderer: TextureViewRenderer)
 
     /** Detaches the renderer and releases it. Called when the tile leaves. */
     fun detach(renderer: TextureViewRenderer)
+}
+
+/** A [TextureViewRenderer] that also reports the frames' upright size, on the main thread. */
+// Made in code only, never from a layout file.
+@SuppressLint("ViewConstructor")
+internal class PictureRenderer(context: Context, private val onSize: (PictureSize) -> Unit) : TextureViewRenderer(context) {
+    private val main = Handler(Looper.getMainLooper())
+
+    // Called on the render thread.
+    override fun onFrameResolutionChanged(videoWidth: Int, videoHeight: Int, rotation: Int) {
+        super.onFrameResolutionChanged(videoWidth, videoHeight, rotation)
+        val sideways = rotation % 180 != 0
+        val size = PictureSize(if (sideways) videoHeight else videoWidth, if (sideways) videoWidth else videoHeight)
+        main.post { onSize(size) }
+    }
+}
+
+/**
+ * [video]'s frames. [fit] shows the whole picture, letterboxed: the renderer crops to whatever exact
+ * size it is given, whatever its scaling type, so a fitted one is left to size itself to the
+ * picture's shape within the box. Otherwise it fills the box and crops.
+ */
+@Composable
+internal fun BoxScope.PictureView(video: VideoSurface, fit: Boolean, mirror: Boolean = false) {
+    val context = LocalContext.current
+    // Keyed by the track: a new track gets a new renderer and a new view node, since the old
+    // renderer was released by detach and an AndroidView keeps the view its factory made.
+    key(video) {
+        val renderer = remember { PictureRenderer(context, video::sized) }
+        DisposableEffect(renderer) {
+            video.attach(renderer)
+            onDispose { video.detach(renderer) }
+        }
+        AndroidView(
+            factory = { renderer },
+            modifier = if (fit) Modifier.align(Alignment.Center) else Modifier.fillMaxSize(),
+            update = {
+                it.setMirror(mirror)
+                if (fit) it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+            },
+        )
+    }
 }
 
 /** A mute mark's size on a video tile. */
@@ -84,7 +144,6 @@ fun VideoTile(
     }
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
-    val context = LocalContext.current
     Box(
         modifier = modifier
             .clip(shape)
@@ -101,25 +160,7 @@ fun VideoTile(
                 .size(Tokens.Icon.Xl)
                 .alpha(Tokens.State.Disabled),
         )
-        // Keyed by the track: a new track gets a new renderer and a new view node, since the old
-        // renderer was released by detach and an AndroidView keeps the view its factory made.
-        key(video) {
-            val renderer = remember { TextureViewRenderer(context) }
-            DisposableEffect(renderer) {
-                video.attach(renderer)
-                onDispose { video.detach(renderer) }
-            }
-            AndroidView(
-                factory = { renderer },
-                // The renderer crops to whatever exact size it is given, so a fitted one is left
-                // to size itself to the picture's shape within the tile.
-                modifier = if (fit) Modifier.align(Alignment.Center) else Modifier.fillMaxSize(),
-                update = {
-                    it.setMirror(mirror)
-                    if (fit) it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-                },
-            )
-        }
+        if (!LocalPicturesOff.current) PictureView(video, fit, mirror)
         val badges = person.badges()
         if (badges.isNotEmpty()) {
             // An opaque pill (the name strip's fill) so the marks read over any video.

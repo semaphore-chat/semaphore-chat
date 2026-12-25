@@ -844,4 +844,14 @@ class CallServiceRobolectricTest {
         assertTrue("the service is the new call's", CallService.running)
         assertFalse(shadowOf(service).isStoppedBySelf)
     }
+
+    /** The small window's Unmute is this intent: with the mic refused it must open nothing. */
+    @Test
+    fun anUnmuteFromTheWindowOpensNothingWhenAndroidRefusedTheMic() {
+        val service = Robolectric.buildService(ThrowingMicService::class.java).create()
+        service.get().onStartCommand(startIntent(), 0, 1)
+        shadowOf(CallIntents.toggleMute(app)).savedIntent.let { service.get().onStartCommand(it, 0, 2) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(emptyList<Boolean>(), controls.mutes)
+    }
 }

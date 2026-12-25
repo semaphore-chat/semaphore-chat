@@ -106,6 +106,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|colorMode"
             android:exported="true"
             android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -148,12 +149,15 @@
         <!-- Share into the app from other apps (#1178): text, pictures, videos, audio and files
              (no */*, which would put the app in every share sheet, contacts and events included).
              It shows nothing: it checks the share and hands it to MainActivity in the app's own
-             task (ShareActivity.forward), with the files' read grant, and finishes. -->
+             task (ShareActivity.forward), with the files' read grant, and finishes. No task affinity:
+             in a task of the app's own it would take MainActivity with it, and a second one would
+             start beside the call's floating window. -->
         <activity
             android:name=".ShareActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
+            android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

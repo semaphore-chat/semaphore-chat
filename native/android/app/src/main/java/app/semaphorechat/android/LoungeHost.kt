@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.voice.VideoTileRequest
+import app.semaphorechat.android.screens.CallPage
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
@@ -410,6 +412,9 @@ internal class LoungeCalls(
     val openShare: String?,
     val onWatchLive: (String) -> Unit,
     val onShareOpened: () -> Unit,
+    /** What the call page shows, for the picture-in-picture window; null when the page goes. */
+    val onPage: (CallPage?) -> Unit = {},
+    val onVideoTiles: (List<VideoTileRequest>) -> Unit = voice::setVideoDemands,
 )
 
 /** The Lounge's detail pane: a channel, DM, thread, search, Friends, voice room or DM call. */
@@ -482,7 +487,8 @@ internal fun LoungeDetail(
                 onCamera = calls.onCamera,
                 onOutput = calls.onOutput,
                 onLeave = calls.voice::leave,
-                onVideoTiles = calls.voice::setVideoDemands,
+                onVideoTiles = calls.onVideoTiles,
+                onPage = calls.onPage,
                 participants = calls.participantActions,
                 onMore = calls.onMore,
                 onPushToTalk = calls.voice::setPushToTalkHeld,
@@ -575,7 +581,8 @@ internal fun LoungeDetail(
                 onCamera = calls.onCamera,
                 onOutput = calls.onOutput,
                 onLeave = calls.voice::leave,
-                onVideoTiles = calls.voice::setVideoDemands,
+                onVideoTiles = calls.onVideoTiles,
+                onPage = calls.onPage,
                 participants = calls.participantActions,
                 onMore = calls.onMore,
                 onSoundboard = calls.onSoundboard,

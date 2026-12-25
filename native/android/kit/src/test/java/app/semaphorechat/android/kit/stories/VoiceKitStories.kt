@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
 import app.semaphorechat.android.kit.voice.CallTile
+import app.semaphorechat.android.kit.voice.CallWindowTile
 import app.semaphorechat.android.kit.voice.FocusedStream
 import app.semaphorechat.android.kit.voice.IncomingCallBanner
 import app.semaphorechat.android.kit.voice.IncomingCallScreen
@@ -45,6 +47,15 @@ private val none: () -> Unit = {}
 private val hold: (Boolean) -> Unit = {}
 
 private val VideoParticipant = VoiceParticipant("u-1", "Priya Raman", speaking = true)
+
+/** The call's small window, wide and tall, at about the sizes Android gives it. */
+@Composable
+private fun Window(tile: CallTile?, fallback: VoiceParticipant? = null, line: String? = null, micOff: Boolean = false) {
+    Column(Modifier.padding(Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+        CallWindowTile(tile, fallback, line, micOff, Modifier.size(240.dp, 135.dp))
+        CallWindowTile(tile, fallback, line, micOff, Modifier.size(108.dp, 240.dp))
+    }
+}
 
 @Composable
 private fun Labelled(label: String, content: @Composable () -> Unit) {
@@ -333,6 +344,20 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     Story("kit-participant-grid-long-names-12") {
         val long = "An extraordinarily long display name"
         Grid(12, voiceRoom(12).map { it.copy(name = long) })
+    },
+    Story("kit-call-window-picture") {
+        val person = VideoParticipant.copy(screenTrack = "screen-1", screenVideo = FakeVideoSurface, screenWatched = true)
+        Window(CallTile.Screen(person))
+    },
+    Story("kit-call-window-avatar") { Window(null, fallback = VideoParticipant, line = VideoParticipant.name) },
+    Story("kit-call-window-reconnecting") { Window(null, fallback = VideoParticipant, line = "Reconnecting voice\u2026") },
+    Story("kit-call-window-on-hold") { Window(null, fallback = VideoParticipant, line = "On hold", micOff = true) },
+    Story("kit-call-window-mic-off") {
+        Window(CallTile.Person(VideoParticipant.copy(video = FakeVideoSurface)), micOff = true)
+    },
+    Story("kit-call-window-long-name") {
+        val person = VideoParticipant.copy(name = "Bartholomew Maximilian Featherstonehaugh")
+        Window(null, fallback = person, line = person.name, micOff = true)
     },
     Story("kit-video-tile-on") {
         val person = VideoParticipant.copy(video = FakeVideoSurface)

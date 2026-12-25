@@ -61,6 +61,8 @@ fun FocusedStream(
     onMuteStream: ((Boolean) -> Unit)? = null,
     /** Filters the strip as the grid ([callTiles]); the large one shows whatever it says. */
     onlySharing: Boolean = false,
+    /** On the large stream's box alone, without the strip: where the app finds its bounds. */
+    largeModifier: Modifier = Modifier,
 ) {
     val person = stream.person
     val share = stream is CallTile.Screen
@@ -99,7 +101,7 @@ fun FocusedStream(
             strip.mapNotNull { tileDemand(it, stripPx, stripPx) }
         LaunchedEffect(demands) { onVideoTiles(demands) }
         // The large tile keeps its place in the tree when the strip moves, so its video stays.
-        Box(Modifier.size(width, height)) {
+        Box(largeModifier.size(width, height)) {
             key(stream.key) {
                 when (stream) {
                     is CallTile.Screen -> ScreenShareTile(

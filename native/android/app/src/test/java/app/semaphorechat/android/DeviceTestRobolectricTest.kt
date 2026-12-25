@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.voice.PictureSize
 import android.app.Application
 import android.media.AudioManager
 import androidx.activity.ComponentActivity
@@ -58,6 +59,10 @@ class DeviceTestRobolectricTest {
         val log = mutableListOf<String>()
         var events: CameraEvents? = null
         val surface = object : VideoSurface {
+            override val size: PictureSize? get() = null
+
+            override fun sized(size: PictureSize) = Unit
+
             override fun attach(renderer: TextureViewRenderer) = Unit
             override fun detach(renderer: TextureViewRenderer) = Unit
         }

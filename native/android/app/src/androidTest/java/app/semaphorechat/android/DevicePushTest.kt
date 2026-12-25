@@ -190,6 +190,8 @@ class DevicePushTest {
         listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         context.getSharedPreferences("unifiedpush.connector", Context.MODE_PRIVATE).edit().clear().commit()
         PrefsPushStore(context).clear()
+        // The fake server counts its ids afresh for each test; the app remembers the ones it alerted.
+        context.getSharedPreferences("friend-request-alerts", Context.MODE_PRIVATE).edit().clear().commit()
         manager.cancelAll()
         if (Build.VERSION.SDK_INT >= 33) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
