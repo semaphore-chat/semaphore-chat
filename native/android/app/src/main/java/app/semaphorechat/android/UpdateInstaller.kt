@@ -44,6 +44,30 @@ class UpdateInstaller(
 ) {
     private var receiver: BroadcastReceiver? = null
 
+    /** The committed session, and whether Android asked the reader to confirm it. */
+    @Volatile
+    private var session: Int? = null
+
+    @Volatile
+    private var asked = false
+
+    /**
+     * Whether this install has come to nothing without a status saying so: its session is gone, or
+     * sits idle waiting for a confirmation (dismissed, never answered, or never shown).
+     */
+    fun stalled(): Boolean {
+        val id = session ?: return false
+        val info = context.packageManager.packageInstaller.getSessionInfo(id) ?: return true
+        return asked && !info.isActive
+    }
+
+    /** Gives this install up: no status of its session is heard any more. */
+    fun discard() {
+        stopWatching()
+        session?.let { runCatching { context.packageManager.packageInstaller.abandonSession(it) } }
+        session = null
+    }
+
     fun install(apk: File) {
         var session: PackageInstaller.Session? = null
         try {
@@ -79,6 +103,8 @@ class UpdateInstaller(
 
     internal fun watch(sessionId: Int) {
         stopWatching()
+        session = sessionId
+        asked = false
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(source: Context, intent: Intent) {
                 if (intent.action != ACTION_INSTALL_STATUS) return
@@ -96,6 +122,7 @@ class UpdateInstaller(
                             intent.getParcelableExtra(Intent.EXTRA_INTENT)
                         }
                         if (confirm != null) {
+                            asked = true
                             launchConfirmation(confirm)
                             onResult(InstallResult.AwaitingUser)
                         } else {

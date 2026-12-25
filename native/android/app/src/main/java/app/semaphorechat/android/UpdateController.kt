@@ -272,6 +272,8 @@ class UpdateController(
             openInstallPermission(activity)
             return
         }
+        // A prompt given up on may still have its session.
+        installer?.discard()
         val installing = UpdateInstaller(
             context = context,
             launchConfirmation = { confirm ->
@@ -300,6 +302,17 @@ class UpdateController(
             machine.failed(update, failure.message ?: "Android couldn't start the install.")
             publish()
         }
+    }
+
+    /**
+     * The app has the screen again. An install Android is no longer working on is offered again:
+     * only the reader starts it.
+     */
+    fun onBackInFront() {
+        val installing = machine.state as? UpdateState.Installing ?: return
+        if (installer?.stalled() != true) return
+        machine.heldBack(installing.update)
+        publish()
     }
 
     /** Settings > Updates' "Open settings": the same page [beginInstall] opens when needed. */

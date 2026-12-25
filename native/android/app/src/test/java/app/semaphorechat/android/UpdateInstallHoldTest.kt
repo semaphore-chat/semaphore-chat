@@ -4,6 +4,9 @@ package app.semaphorechat.android
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.os.Looper
 import app.semaphorechat.android.screens.UpdateInfo
 import app.semaphorechat.android.screens.UpdateState
 import app.semaphorechat.android.screens.UpdateText
@@ -12,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,8 +55,76 @@ class UpdateInstallHoldTest {
                 File(context.cacheDir, "update.apk").apply { writeText("x") }
             },
             verify = { _, _ -> null },
-            handOver = { _, _ -> installs++ },
+            handOver = { installer, _ ->
+                session = context.packageManager.packageInstaller.createSession(
+                    PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+                )
+                installer.watch(session)
+                installs++
+            },
         )
+    }
+
+    @Volatile
+    private var session = 0
+
+    /** Android asks the reader to confirm the install. */
+    private fun androidAsks() {
+        context.sendBroadcast(
+            Intent(UpdateInstaller.ACTION_INSTALL_STATUS).setPackage(context.packageName)
+                .putExtra(PackageInstaller.EXTRA_SESSION_ID, session)
+                .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+                .putExtra(Intent.EXTRA_INTENT, Intent("confirm")),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** The shadow has no setter that reaches the session's info. */
+    private fun sessionActive(active: Boolean) {
+        val info = context.packageManager.packageInstaller.getSessionInfo(session)!!
+        info.javaClass.getField("active").setBoolean(info, active)
+    }
+
+    private fun installing() {
+        controller.beginInstall(activity, update)
+        waitFor { installs == 1 }
+        assertEquals(UpdateState.Installing(update), controller.state.value)
+    }
+
+    @Test
+    fun aDismissedOrUnansweredPromptOffersInstallAgainAndStartsNothing() {
+        installing()
+        androidAsks()
+        // As Android leaves a session that waits for the reader.
+        sessionActive(false)
+        controller.onBackInFront()
+        assertEquals(UpdateState.Available(update), controller.state.value)
+        assertEquals(1, installs)
+        // Install again: the old session goes, a new one starts.
+        val old = session
+        controller.beginInstall(activity, update)
+        waitFor { installs == 2 }
+        assertNull(context.packageManager.packageInstaller.getSessionInfo(old))
+    }
+
+    @Test
+    fun aSessionThatIsGoneOffersInstallAgain() {
+        installing()
+        context.packageManager.packageInstaller.abandonSession(session)
+        controller.onBackInFront()
+        assertEquals(UpdateState.Available(update), controller.state.value)
+    }
+
+    @Test
+    fun anInstallStillGoingOnIsLeftAlone() {
+        installing()
+        // Nothing was asked of the reader: Android is at work.
+        controller.onBackInFront()
+        assertEquals(UpdateState.Installing(update), controller.state.value)
+        androidAsks()
+        sessionActive(true)
+        controller.onBackInFront()
+        assertEquals(UpdateState.Installing(update), controller.state.value)
     }
 
     @Before
