@@ -22,7 +22,8 @@ import { KitFrameStage } from '../fixtures/kitStory';
 import { makeHandlers } from '../fixtures/handlers';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 import { withHangingEndpoint } from '../fixtures/edge/states';
-import { CleanTab, oidcSettings } from '../fixtures/oidc';
+import { CleanTab } from '../fixtures/oidc';
+import { oidcSettings } from '../fixtures/oidcSettings';
 
 const SETTINGS: PublicSettingsResponseDto = {
   name: bigCommunityScenario.instanceName,

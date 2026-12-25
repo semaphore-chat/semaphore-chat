@@ -22,7 +22,8 @@ import { buildScenario } from '../fixtures/builder';
 import type { Scenario } from '../fixtures/types';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 import { withHangingEndpoint } from '../fixtures/edge/states';
-import { CleanTab, oidcSettings } from '../fixtures/oidc';
+import { CleanTab } from '../fixtures/oidc';
+import { oidcSettings } from '../fixtures/oidcSettings';
 import { saveApproval } from '../../data/oidc';
 
 const LINK = `/desktop-login?challenge=${'c'.repeat(43)}&state=${'s'.repeat(43)}&port=51234`;
