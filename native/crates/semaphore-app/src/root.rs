@@ -2256,7 +2256,14 @@ impl AppRoot {
         semaphore_ui::kit::Toasts::for_window(self.window)
     }
 
+    /// The quit question is inside the root, so that push to talk's release is still heard while it
+    /// is open, and its last child, so that it is over any dialog that was open already.
     fn render_app(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let question = self.quit_dialog(cx);
+        self.render_screen(window, cx).children(question)
+    }
+
+    fn render_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         self.reconcile(window, cx);
         // Window keys (push to talk above all) dispatch along the focus path. Nothing focused means
         // the window's root node, outside this view: give the root the focus so they reach here.
@@ -2271,9 +2278,7 @@ impl AppRoot {
             .size_full()
             .relative()
             .bg(sem.role.ground)
-            .text_color(sem.role.text)
-            // Inside the root, so that push to talk's release is still heard while it is open.
-            .children(self.quit_dialog(cx));
+            .text_color(sem.role.text);
         if let Restore::Unreachable { url, error } = self.restore.clone() {
             return root
                 .child(self.restore_screen(&url, &error, cx))

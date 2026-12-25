@@ -369,3 +369,22 @@ fn an_open_dropdown_closes_for_the_question(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(app.app.window, "escape");
     assert!(!asks(&mut app, cx));
 }
+
+#[gpui_kit::test]
+fn the_question_is_over_a_dialog_that_was_open(cx: &mut TestAppContext) {
+    let mut app = quitting_app(cx);
+    upload(&mut app, cx);
+    let root = app.app.root.clone();
+    cx.update_window(app.app.window, |_, window, cx| {
+        root.update(cx, |root, cx| root.open_about(window, cx))
+    })
+    .expect("window");
+    app.pump(cx);
+    menu_quit(&app, cx);
+    assert!(asks(&mut app, cx));
+    // A real press at the button's place: it goes to whatever is on top there.
+    press(&mut app, cx, "quit-keep");
+    assert!(!asks(&mut app, cx), "the press reached the question");
+    assert!(app.app.root.read_with(cx, |root, _| root.about.is_some()));
+    assert_eq!(quits(cx), 0);
+}
