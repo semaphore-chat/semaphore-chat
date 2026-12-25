@@ -148,7 +148,7 @@ describe('EditChannelDialog permissions, two admins', () => {
     expect(screen.getByRole('checkbox', { name: 'Xray' })).toBeChecked();
     await user.click(save());
     await waitFor(() => expect(db.puts).toHaveLength(2));
-    expect(db.puts[1]).toEqual({ preset: 'READ_ONLY', overwrites: readOnly('r-x').overwrites, expectedRevision: 'r2' });
+    expect(db.puts[1]).toEqual({ preset: 'READ_ONLY', overwrites: readOnly('r-x').overwrites, includesView: true, expectedRevision: 'r2' });
     expect(allowed(db.puts[1])).toEqual([null, 'r-x']);
   });
 
@@ -230,7 +230,8 @@ describe('EditChannelDialog permissions, two admins', () => {
     );
     const { user } = renderWithProviders(<Harness />);
     await openPermissions(user);
-    await user.click(screen.getByRole('switch', { name: /Private channel/ }));
+    await user.click(screen.getByRole('tab', { name: 'General' }));
+    await user.type(await screen.findByRole('textbox', { name: /Channel name/ }), '-2');
     await user.click(save());
     expect(await screen.findByText('The channel just changed. Try again.')).toBeInTheDocument();
     expect(screen.queryByText(/already exists/)).not.toBeInTheDocument();

@@ -10,7 +10,6 @@
 import { useEffect, lazy, Suspense, startTransition, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon, ListRow, Stack, useScreenEscape, useWidthRange, ESCAPE_PRIORITY } from '../../../kit';
-import { usePrivacySettings } from '../../../data/privacySettings';
 import { useSettingsChrome, type LoungeParams, type LoungeScreenProps, type SettingsScreen } from '../screen';
 import { ProfileSection } from './settings/ProfileSection';
 import { NotificationsSection } from './settings/NotificationsSection';
@@ -60,7 +59,6 @@ function UserSettingsNav({ params }: LoungeScreenProps): JSX.Element {
     if (hasFooter) flagFooter();
     else startTransition(() => void navigate(to));
   };
-  const { supported: privacy } = usePrivacySettings();
   const phone = useWidthRange() === 'phone';
   // After the frame noted this path (its layout effect), so the path before it is where settings were opened from.
   useEffect(() => noteSettingsEntry(), []);
@@ -70,13 +68,13 @@ function UserSettingsNav({ params }: LoungeScreenProps): JSX.Element {
     return true;
   }, ESCAPE_PRIORITY.conversation);
   const app = useAppSection().shown;
-  const current = sectionFor(params.section, privacy, app);
+  const current = sectionFor(params.section, app);
   // The list path names no section: a phone shows only the list, so nothing is chosen.
   const chosen = params.section !== undefined || !phone;
   return (
     <Stack gap="xs">
       <ListRow primary="Back" leading={<Icon name="ArrowLeft" size="md" />} onClick={leave} />
-      {shownSections(privacy, app).map((section) => (
+      {shownSections(app).map((section) => (
         <ListRow
           key={section.id}
           primary={section.name}
@@ -90,9 +88,8 @@ function UserSettingsNav({ params }: LoungeScreenProps): JSX.Element {
 }
 
 function UserSettingsContent({ params }: LoungeScreenProps): JSX.Element {
-  const { supported: privacy } = usePrivacySettings();
   const app = useAppSection().shown;
-  const section = sectionFor(params.section, privacy, app);
+  const section = sectionFor(params.section, app);
   switch (section.id) {
     case 'profile':
       return <ProfileSection />;
@@ -122,10 +119,9 @@ function UserSettingsContent({ params }: LoungeScreenProps): JSX.Element {
  * (the header beside Back).
  */
 function useUserSettingsTitle(params: LoungeParams): string {
-  const { supported: privacy } = usePrivacySettings();
   const phone = useWidthRange() === 'phone';
   const app = useAppSection().shown;
-  return params.section === undefined || !phone ? 'Settings' : sectionFor(params.section, privacy, app).name;
+  return params.section === undefined || !phone ? 'Settings' : sectionFor(params.section, app).name;
 }
 
 /** The list path's screen: a phone shows the list. */

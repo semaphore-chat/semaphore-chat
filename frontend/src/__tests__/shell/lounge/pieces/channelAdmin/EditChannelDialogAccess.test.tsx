@@ -1,6 +1,6 @@
 /**
  * The Lounge's channel editor and who may see and do what (#1306): the roles that can see a private channel, the
- * advanced permissions, the save order, what an older server gets, and what the user may not change.
+ * advanced permissions, the save order, and what the user may not change.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -35,8 +35,6 @@ const ROLES = [role('r-admin', 'Admin', 10), role('r-crew', 'Crew', 50)];
 interface Options {
   isPrivate?: boolean;
   overwrites?: object[];
-  /** False: a server without View support. */
-  view?: boolean;
   /** Not the instance owner: the user's role and its actions. */
   as?: { roleId: string; position: number; actions: string[] };
   preset?: string;
@@ -48,9 +46,9 @@ interface Options {
   roles?: ReturnType<typeof role>[];
 }
 
-function open({ isPrivate = false, overwrites = [], view = true, as, preset = 'NORMAL', keptOnListCount, roles = ROLES, saysPrivacy = false, listed = false }: Options = {}) {
+function open({ isPrivate = false, overwrites = [], as, preset = 'NORMAL', keptOnListCount, roles = ROLES, saysPrivacy = false, listed = false }: Options = {}) {
   const calls: { method: string; body: Record<string, unknown> }[] = [];
-  const stored = { channelId: 'ch-1', preset, overwrites, revision: 'r1', keptOnListCount, ...(saysPrivacy ? { isPrivate } : {}), ...(view ? { overridableActions: ALL } : {}) };
+  const stored = { channelId: 'ch-1', preset, overwrites, revision: 'r1', keptOnListCount, ...(saysPrivacy ? { isPrivate } : {}), overridableActions: ALL };
   const record = async (method: string, request: Request) => {
     const body = (await request.json()) as Record<string, unknown>;
     calls.push({ method, body });
@@ -295,22 +293,6 @@ describe('EditChannelDialog, who can see a private channel', () => {
     expect(calls.map((c) => c.method)).toEqual(['PATCH', 'PUT']);
     expect(calls[0].body).toEqual({ name: 'news-2' });
     expect(calls[1].body.isPrivate).toBe(true);
-  });
-
-  it('offers nothing about View on an older server, and keeps the old order', async () => {
-    const { user, calls, onClose } = open({ view: false });
-    await permissions(user);
-    await user.click(privacy());
-    expect(screen.queryByRole('checkbox', { name: 'Crew' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('radio', { name: /Announcement/ }));
-    await advanced(user, 'Crew');
-    expect(screen.queryByRole('radiogroup', { name: 'View channel' })).not.toBeInTheDocument();
-    await user.click(save());
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(calls.map((c) => c.method)).toEqual(['PATCH', 'PUT']);
-    expect(calls[0].body).toEqual({ isPrivate: true });
-    expect(calls[1].body).not.toHaveProperty('includesView');
-    expect(calls[1].body).not.toHaveProperty('isPrivate');
   });
 
   it('says why a refused save saved nothing, and sends all of it again', async () => {

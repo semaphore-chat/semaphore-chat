@@ -31,7 +31,7 @@ describe('presenceHandlers', () => {
     it('updates bulk presence cache', () => {
       const queryClient = new QueryClient();
       const key = presenceControllerGetBulkPresenceQueryKey();
-      queryClient.setQueryData(key, { presence: { u1: false, u2: true } });
+      queryClient.setQueryData(key, { presence: { u1: false, u2: true }, idleUserIds: [] });
 
       handleUserOnline({ userId: 'u1' }, queryClient);
 
@@ -82,42 +82,15 @@ describe('presenceHandlers', () => {
       expect(queryClient.getQueryData(key)).toMatchObject({ idleUserIds: [] });
     });
 
-    it('treats an old-server userOnline with no status as online, not idle', () => {
-      const queryClient = new QueryClient();
-      const singleKey = presenceControllerGetUserPresenceQueryKey({ path: { userId: 'u1' } });
-      const bulkKey = presenceControllerGetBulkPresenceQueryKey();
-      const communityKey = presenceControllerGetCommunityPresenceQueryKey({ path: { communityId: 'c-1' } });
-      queryClient.setQueryData(singleKey, { isOnline: false });
-      queryClient.setQueryData(bulkKey, { presence: { u1: false } });
-      queryClient.setQueryData(communityKey, { onlineUserIds: ['u1'], onlineCount: 1, memberCount: 1 });
-
-      handleUserOnline({ userId: 'u1' }, queryClient);
-
-      expect(queryClient.getQueryData(singleKey)).toEqual({ isOnline: true, status: 'online' });
-      expect(queryClient.getQueryData(bulkKey)).toEqual({ presence: { u1: true } });
-      expect(queryClient.getQueryData(communityKey)).toMatchObject({ onlineUserIds: ['u1'] });
-      expect(queryClient.getQueryData<{ idleUserIds?: string[] }>(communityKey)!.idleUserIds).toBeUndefined();
-    });
-
-    it('treats a cache with no idleUserIds as nobody idle, and adds the id when it goes idle', () => {
-      const queryClient = new QueryClient();
-      const bulkKey = presenceControllerGetBulkPresenceQueryKey();
-      queryClient.setQueryData(bulkKey, { presence: { u1: true } });
-
-      handleUserOnline({ userId: 'u1', status: 'idle' }, queryClient);
-
-      expect(queryClient.getQueryData(bulkKey)).toEqual({ presence: { u1: true }, idleUserIds: ['u1'] });
-    });
-
     it('patches cached multi-presence queries in place without invalidating', () => {
       const queryClient = new QueryClient();
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
       const key = presenceControllerGetMultipleUserPresenceQueryKey({ path: { userIds: 'u1,u2' } });
-      queryClient.setQueryData(key, { presence: { u1: false, u2: true } });
+      queryClient.setQueryData(key, { presence: { u1: false, u2: true }, idleUserIds: [] });
 
       handleUserOnline({ userId: 'u1' }, queryClient);
 
-      expect(queryClient.getQueryData(key)).toEqual({ presence: { u1: true, u2: true } });
+      expect(queryClient.getQueryData(key)).toEqual({ presence: { u1: true, u2: true }, idleUserIds: [] });
       // The multi-presence query itself is patched, never refetched (the
       // community presence cache it also invalidates is a different query).
       expect(invalidateSpy).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: key }));
@@ -126,7 +99,7 @@ describe('presenceHandlers', () => {
     it('leaves multi-presence queries that do not include the user untouched', () => {
       const queryClient = new QueryClient();
       const key = presenceControllerGetMultipleUserPresenceQueryKey({ path: { userIds: 'u3,u4' } });
-      const original = { presence: { u3: false, u4: false } };
+      const original = { presence: { u3: false, u4: false }, idleUserIds: [] };
       queryClient.setQueryData(key, original);
 
       handleUserOnline({ userId: 'u1' }, queryClient);
@@ -141,7 +114,7 @@ describe('presenceHandlers', () => {
       // (e.g. a future/alternate query shape) — the handler must not silently
       // skip it, it must fall back to invalidating just that query.
       const unparseableKey = [{ _id: 'presenceControllerGetMultipleUserPresence', baseUrl: 'http://x' }] as const;
-      queryClient.setQueryData(unparseableKey, { presence: { u1: false } });
+      queryClient.setQueryData(unparseableKey, { presence: { u1: false }, idleUserIds: [] });
 
       handleUserOnline({ userId: 'u1' }, queryClient);
 
@@ -152,7 +125,7 @@ describe('presenceHandlers', () => {
       const queryClient = new QueryClient();
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
       const key = presenceControllerGetCommunityPresenceQueryKey({ path: { communityId: 'c-1' } });
-      queryClient.setQueryData(key, { onlineUserIds: ['u2'], onlineCount: 1, memberCount: 2 });
+      queryClient.setQueryData(key, { onlineUserIds: ['u2'], idleUserIds: [], onlineCount: 1, memberCount: 2 });
 
       handleUserOnline({ userId: 'u1' }, queryClient);
 
@@ -185,7 +158,6 @@ describe('presenceHandlers', () => {
       queryClient.setQueryData(multiKey, { presence: { u1: true, u2: true }, idleUserIds: ['u1', 'u2'] });
       queryClient.setQueryData(communityKey, { onlineUserIds: ['u1', 'u2'], idleUserIds: ['u1', 'u2'], onlineCount: 2, memberCount: 2 });
 
-      // An old-server userOffline has no status field.
       handleUserOffline({ userId: 'u1' }, queryClient);
 
       expect(queryClient.getQueryData(singleKey)).toEqual({ isOnline: false, status: 'offline' });
@@ -194,25 +166,15 @@ describe('presenceHandlers', () => {
       expect(queryClient.getQueryData(communityKey)).toMatchObject({ idleUserIds: ['u2'] });
     });
 
-    it('handles an old-server cache with no idleUserIds', () => {
-      const queryClient = new QueryClient();
-      const bulkKey = presenceControllerGetBulkPresenceQueryKey();
-      queryClient.setQueryData(bulkKey, { presence: { u1: true } });
-
-      handleUserOffline({ userId: 'u1' }, queryClient);
-
-      expect(queryClient.getQueryData(bulkKey)).toEqual({ presence: { u1: false } });
-    });
-
     it('patches cached multi-presence queries in place without invalidating', () => {
       const queryClient = new QueryClient();
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
       const key = presenceControllerGetMultipleUserPresenceQueryKey({ path: { userIds: 'u1,u2' } });
-      queryClient.setQueryData(key, { presence: { u1: true, u2: true } });
+      queryClient.setQueryData(key, { presence: { u1: true, u2: true }, idleUserIds: [] });
 
       handleUserOffline({ userId: 'u1' }, queryClient);
 
-      expect(queryClient.getQueryData(key)).toEqual({ presence: { u1: false, u2: true } });
+      expect(queryClient.getQueryData(key)).toEqual({ presence: { u1: false, u2: true }, idleUserIds: [] });
       expect(invalidateSpy).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: key }));
     });
 
@@ -220,7 +182,7 @@ describe('presenceHandlers', () => {
       const queryClient = new QueryClient();
       const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
       const unparseableKey = [{ _id: 'presenceControllerGetMultipleUserPresence', baseUrl: 'http://x' }] as const;
-      queryClient.setQueryData(unparseableKey, { presence: { u1: true } });
+      queryClient.setQueryData(unparseableKey, { presence: { u1: true }, idleUserIds: [] });
 
       handleUserOffline({ userId: 'u1' }, queryClient);
 
@@ -244,7 +206,7 @@ describe('presenceHandlers', () => {
     function cacheCommunityPresence(queryClient: QueryClient): void {
       queryClient.setQueryData(
         presenceControllerGetCommunityPresenceQueryKey({ path: { communityId: 'c-1' } }),
-        { onlineUserIds: [], onlineCount: 0, memberCount: 1 },
+        { onlineUserIds: [], idleUserIds: [], onlineCount: 0, memberCount: 1 },
       );
     }
 

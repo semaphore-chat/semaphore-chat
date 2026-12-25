@@ -396,33 +396,6 @@ describe('IncomingCallListener', () => {
       expect(voice.endVoiceSession).not.toHaveBeenCalled();
     });
 
-    it('stays in the call when neither the server nor the cache says it is 1:1', async () => {
-      connectToDmCall('dm-1');
-      const { queryClient } = renderWithProviders(<IncomingCallListener />);
-      queryClient.setQueryData(
-        dmVoicePresenceControllerGetDmPresenceQueryKey({ path: { dmGroupId: 'dm-1' } }),
-        presenceOf('me'),
-      );
-
-      await fire(ServerEvents.DM_VOICE_CALL_DECLINED, { dmGroupId: 'dm-1', userId: 'other-user' });
-
-      expect(voice.endVoiceSession).not.toHaveBeenCalled();
-    });
-
-    it('stays in a group call', async () => {
-      connectToDmCall('dm-1');
-      const { queryClient } = renderWithProviders(<IncomingCallListener />);
-      cacheDm(queryClient, true);
-      queryClient.setQueryData(
-        dmVoicePresenceControllerGetDmPresenceQueryKey({ path: { dmGroupId: 'dm-1' } }),
-        presenceOf('me'),
-      );
-
-      await fire(ServerEvents.DM_VOICE_CALL_DECLINED, { dmGroupId: 'dm-1', userId: 'other-user' });
-
-      expect(voice.endVoiceSession).not.toHaveBeenCalled();
-    });
-
     it('does nothing when the call is not mine', async () => {
       const { queryClient } = renderWithProviders(<IncomingCallListener />);
       cacheDm(queryClient, false);

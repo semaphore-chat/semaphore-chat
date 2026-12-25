@@ -26,7 +26,7 @@ const show = (id: string, answer: () => Response | Promise<Response>, voiceState
     voiceState,
     extraHandlers: [
       http.get(`/api/users/${id}`, answer),
-      http.get('/api/presence/user/:id', ({ params }) => HttpResponse.json({ userId: params.id, isOnline: true })),
+      http.get('/api/presence/user/:id', ({ params }) => HttpResponse.json({ userId: params.id, isOnline: true, status: 'online' })),
       http.get('/api/friends/status/:id', () => HttpResponse.json({ status: null, direction: null, friendshipId: null })),
     ],
   });

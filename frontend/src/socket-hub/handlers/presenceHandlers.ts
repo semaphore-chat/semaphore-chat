@@ -33,34 +33,26 @@ function parseMultiPresenceUserIds(queryKey: QueryKey): string[] | null {
 
 interface BulkPresenceCache {
   presence: Record<string, boolean>;
-  /** Absent from an older server: nobody is idle. */
-  idleUserIds?: string[];
+  idleUserIds: string[];
 }
 
 interface SinglePresenceCache {
   isOnline: boolean;
-  /** Absent from an older server (and its cached responses). */
-  status?: string;
+  status: string;
 }
 
 interface CommunityPresenceCache {
   onlineUserIds: string[];
-  /** Absent from an older server: nobody is idle. */
-  idleUserIds?: string[];
+  idleUserIds: string[];
 }
 
-/** The idle id list with `userId` added or removed; a missing list means nobody is idle. */
-function nextIdleUserIds(
-  ids: readonly string[] | undefined,
-  userId: string,
-  idle: boolean,
-): string[] | undefined {
-  const current = ids ?? [];
+/** The idle id list with `userId` added or removed; the same list when nothing moved. */
+function nextIdleUserIds(ids: string[], userId: string, idle: boolean): string[] {
   if (idle) {
-    return current.includes(userId) ? (ids as string[]) : [...current, userId];
+    return ids.includes(userId) ? ids : [...ids, userId];
   }
-  if (!current.includes(userId)) return ids as string[] | undefined;
-  return current.filter((id) => id !== userId);
+  if (!ids.includes(userId)) return ids;
+  return ids.filter((id) => id !== userId);
 }
 
 /** Patch a bulk/multi presence cache value in place (no object change when nothing moved). */
@@ -74,7 +66,7 @@ function patchBulkPresenceData<T extends BulkPresenceCache>(
   const presence = old.presence[userId] === isOnline ? old.presence : { ...old.presence, [userId]: isOnline };
   const idleUserIds = nextIdleUserIds(old.idleUserIds, userId, isOnline && idle);
   if (presence === old.presence && idleUserIds === old.idleUserIds) return old;
-  return { ...old, presence, ...(idleUserIds === undefined ? {} : { idleUserIds }) };
+  return { ...old, presence, idleUserIds };
 }
 
 function patchSinglePresenceCache(
@@ -154,7 +146,7 @@ function patchCommunityPresenceCaches(queryClient: QueryClient, userId: string, 
       const wantsIdle = idle && old.onlineUserIds.includes(userId);
       const idleUserIds = nextIdleUserIds(old.idleUserIds, userId, wantsIdle);
       if (idleUserIds === old.idleUserIds) return old;
-      return { ...old, ...(idleUserIds === undefined ? {} : { idleUserIds }) };
+      return { ...old, idleUserIds };
     });
   }
 }
@@ -224,7 +216,6 @@ export const handleUserOnline: SocketEventHandler<typeof ServerEvents.USER_ONLIN
   data: UserPresenceInfo,
   queryClient: QueryClient,
 ) => {
-  // An older server sends no status: online, not idle.
   const idle = data.status === 'idle';
   patchSinglePresenceCache(queryClient, data.userId, true, idle ? 'idle' : 'online');
   patchBulkPresenceCache(queryClient, data.userId, true, idle);

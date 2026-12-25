@@ -1,8 +1,7 @@
 /**
  * Sending over the socket and reading the answer. Clients connect with
- * `auth.protocol` (socketSingleton.ts), so a current server answers with a
- * SendAck and a failure arrives at once. An older self-hosted server acks a
- * plain message id and says nothing on failure, which the timeout covers.
+ * `auth.protocol` (socketSingleton.ts), so the server answers with a
+ * SendAck and a failure arrives at once. The timeout covers no answer at all.
  */
 import type { Socket } from "socket.io-client";
 import { ErrorCode, type SendAck } from "@semaphore-chat/shared";
@@ -24,8 +23,7 @@ export class SendFailedError extends Error {
   }
 }
 
-export function readSendAck(ack: string | SendAck): SendResult {
-  if (typeof ack === "string") return { success: true, messageId: ack };
+export function readSendAck(ack: SendAck): SendResult {
   if (ack.ok) return { success: true, messageId: ack.messageId };
   const { errorCode, message } = ack.error;
   return { success: false, error: new SendFailedError(errorCode, message) };
@@ -48,7 +46,7 @@ export function emitSend(
       });
     }, SEND_ACK_TIMEOUT_MS);
 
-    socket.emit(event, payload, (ack: string | SendAck) => {
+    socket.emit(event, payload, (ack: SendAck) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeoutId);

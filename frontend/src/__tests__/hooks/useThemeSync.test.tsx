@@ -1,15 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { useTheme as useMuiTheme, type Theme } from '@mui/material/styles';
 import { http, HttpResponse } from 'msw';
-import { ACCENT_PRIMARY, nearestAccent } from '@semaphore-chat/shared';
+import { ACCENT_PRIMARY } from '@semaphore-chat/shared';
 import { server } from '../msw/server';
 import { createTestQueryClient } from '../test-utils';
 import { ThemeProvider, useTheme, type ThemeContextValue } from '../../contexts/ThemeContext';
 import { useThemeSync } from '../../hooks/useThemeSync';
 import { STORAGE_KEY } from '../../theme/constants';
-import { generateTheme } from '../../theme/themeConfig';
 import type {
   AppearanceSettingsResponseDto,
   UpdateAppearanceSettingsDto,
@@ -27,7 +25,6 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
 });
 
 let latest: ThemeContextValue;
-let latestMuiTheme: Theme;
 let patches: UpdateAppearanceSettingsDto[];
 /** The effective mode of every render in which match-system was on. */
 let modesSeenWithMatchSystem: string[];
@@ -35,7 +32,6 @@ let modesSeenWithMatchSystem: string[];
 function Probe() {
   useThemeSync();
   latest = useTheme();
-  latestMuiTheme = useMuiTheme();
   if (latest.matchSystem) modesSeenWithMatchSystem.push(latest.effectiveMode);
   return null;
 }
@@ -149,43 +145,6 @@ describe('useThemeSync with the appearance fields', () => {
     expect(latest.matchSystem).toBe(false);
   });
 
-  it('adopts the accent an older server holds when it sends no baseColor', async () => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ mode: 'dark', accentColor: 'rose', intensity: 'minimal', baseColor: ACCENT_PRIMARY.rose }),
-    );
-    serverAppearance({
-      accentColor: 'teal',
-      baseColor: undefined,
-      matchSystem: undefined,
-    });
-
-    renderSync();
-
-    await waitFor(() => expect(latest.settings.accentColor).toBe('teal'));
-    expect(latest.baseColor).toBe(ACCENT_PRIMARY.teal);
-    expect(nearestAccent(latest.baseColor)).toBe('teal');
-    expect(latestMuiTheme.palette.primary.main).toBe(
-      generateTheme('dark', 'teal', 'minimal').palette.primary.main,
-    );
-    expect(patches).toEqual([]);
-  });
-
-  it('keeps a local base colour that already maps to the older server accent', async () => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ mode: 'dark', accentColor: 'teal', intensity: 'minimal', baseColor: '#0d9489' }),
-    );
-    serverAppearance({ themeMode: 'light', accentColor: 'teal', baseColor: undefined });
-
-    renderSync();
-
-    await waitFor(() => expect(latest.settings.mode).toBe('light'));
-    expect(latest.baseColor).toBe('#0d9489');
-    expect(latest.settings.accentColor).toBe('teal');
-    expect(patches).toEqual([]);
-  });
-
   it('sends no PATCH on the first load even when local storage was migrated', async () => {
     localStorage.setItem(
       STORAGE_KEY,
@@ -214,20 +173,18 @@ describe('useThemeSync with the appearance fields', () => {
     await waitFor(() => expect(patches).toHaveLength(3));
     expect(patches[2]).toEqual({ matchSystem: true });
 
-    // A named accent goes out as the accent alone: the server derives its primary,
-    // and a server without `baseColor` still understands it.
+    // A named accent goes out as its primary.
     act(() => latest.setAccentColor('rose'));
     await waitFor(() => expect(patches).toHaveLength(4));
-    expect(patches[3]).toEqual({ accentColor: 'rose' });
+    expect(patches[3]).toEqual({ baseColor: ACCENT_PRIMARY.rose });
 
     act(() => latest.setBaseColor('#123456'));
     await waitFor(() => expect(patches).toHaveLength(5));
     expect(patches[4]).toEqual({ baseColor: '#123456' });
 
-    // Picking a primary as a custom base is a named pick too.
     act(() => latest.setBaseColor(ACCENT_PRIMARY.lime));
     await waitFor(() => expect(patches).toHaveLength(6));
-    expect(patches[5]).toEqual({ accentColor: 'lime' });
+    expect(patches[5]).toEqual({ baseColor: ACCENT_PRIMARY.lime });
 
     // Choosing a mode explicitly overrides match-system, so both go out together.
     act(() => latest.toggleMode());

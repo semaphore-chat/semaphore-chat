@@ -2,9 +2,8 @@
  * Presence as the data layer reads it: online, away (online and idle) or offline. The kit's Avatar already draws
  * `away` (the amber dot with a bar); the screens pass these values straight through.
  *
- * The server's bulk and community presence payloads carry `idleUserIds`, a subset of the online ids; `idleUserIds`
- * is absent from an older server and then nobody is idle. The single-user payload carries `status`; absent means
- * online when `isOnline` is true. The presence handlers patch these caches in place.
+ * The server's bulk and community presence payloads carry `idleUserIds`, a subset of the online ids; the
+ * single-user payload carries `status`. The presence handlers patch these caches in place.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
@@ -25,7 +24,7 @@ export function presenceWord(presence: UserPresence): string {
   return presence === 'away' ? 'idle' : presence;
 }
 
-/** The presence payload shapes the data layer reads (`idleUserIds` may be absent on an older server). */
+/** The presence payload shapes the data layer reads. */
 export interface PresencePayload {
   presence?: Readonly<Record<string, boolean>>;
   idleUserIds?: readonly string[];
@@ -42,13 +41,10 @@ export function isIdleIn(data: { idleUserIds?: readonly string[] } | undefined, 
   return data?.idleUserIds?.includes(userId) === true;
 }
 
-/** One person's presence from the single-user presence payload (a missing `status` is an older server: online iff `isOnline`). */
-export function userPresenceOf(
-  data: { isOnline?: boolean; status?: string } | undefined,
-): UserPresence | undefined {
+/** One person's presence from the single-user presence payload. */
+export function userPresenceOf(data: { status: string } | undefined): UserPresence | undefined {
   if (!data) return undefined;
-  const online = data.status === undefined ? data.isOnline === true : data.status !== 'offline';
-  return presenceOf(online, data.status === 'idle');
+  return presenceOf(data.status !== 'offline', data.status === 'idle');
 }
 
 /** One person's presence, live from the single-user presence cache; undefined until answered. */

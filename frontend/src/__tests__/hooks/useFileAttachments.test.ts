@@ -219,7 +219,7 @@ describe('useFileAttachments', () => {
     });
   });
 
-  describe('without attachmentTypeCaps from an older server', () => {
+  describe('without attachmentTypeCaps', () => {
     it('checks only the overall limit', async () => {
       const { result } = renderFileAttachments();
       await act(async () => {

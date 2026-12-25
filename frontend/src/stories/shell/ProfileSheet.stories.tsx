@@ -132,7 +132,7 @@ const handlers = (friend: Friend): HttpHandler[] => [
     const found = PEOPLE[String(params.id)];
     return found ? HttpResponse.json(found) : undefined;
   }),
-  http.get('/api/presence/user/:id', ({ params }) => HttpResponse.json({ userId: params.id, isOnline: params.id !== 'u-plain' })),
+  http.get('/api/presence/user/:id', ({ params }) => HttpResponse.json({ userId: params.id, isOnline: params.id !== 'u-plain', status: params.id === 'u-plain' ? 'offline' : 'online' })),
   http.get('/api/friends/status/:id', () => HttpResponse.json(FRIENDSHIP[friend])),
 ];
 

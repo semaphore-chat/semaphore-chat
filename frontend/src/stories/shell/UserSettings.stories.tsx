@@ -242,14 +242,6 @@ export const NotificationsFriendRequestsOff = settingsStory('notifications', {
   ],
 });
 
-/** Notifications on a server without the friend request setting: no switch for it. */
-export const NotificationsOldServer = settingsStory('notifications', {
-  handlers: [
-    http.get('/api/notifications/settings', () =>
-      HttpResponse.json(notificationRow({ friendRequestNotifications: undefined }))),
-  ],
-});
-
 /** Notifications while they load. */
 export const NotificationsLoading = settingsStory('notifications', { handlers: [pending('/api/notifications/settings')] });
 
@@ -267,25 +259,6 @@ export const Appearance = settingsStory('appearance');
 
 /** Privacy: the one switch, on. */
 export const Privacy = settingsStory('privacy');
-
-/** Privacy on a server without the setting: no Privacy row, and its path shows Notifications. */
-export const PrivacyOldServer = settingsStory('privacy', {
-  handlers: [
-    http.get('/api/appearance-settings', () =>
-      HttpResponse.json({
-        id: 'appearance-1',
-        userId: bigCommunityScenario.me.id,
-        themeMode: 'dark',
-        accentColor: 'blue',
-        intensity: 'balanced',
-        baseColor: '#3b82f6',
-        matchSystem: false,
-        createdAt: '2025-01-01T00:00:00Z',
-        updatedAt: '2025-01-01T00:00:00Z',
-      }),
-    ),
-  ],
-});
 
 /** Sessions: this device, three others, and "Sign out of all other devices". */
 /** Settings > Clips: your replay clips. */

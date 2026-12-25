@@ -141,10 +141,6 @@ export function roleSaveMessage(error: unknown, verb: 'create' | 'save'): string
   return verb === 'create' ? "Couldn't create the role. Try again." : "Couldn't save the role. Try again.";
 }
 
-/** Pure: whether the server's roles carry a name colour and grouping. An older server leaves both out. */
-export const hasRoleDisplayFields = (roles: readonly Partial<Pick<RoleDto, 'colour' | 'hoist'>>[]): boolean =>
-  roles.some((role) => role.colour !== undefined || role.hoist !== undefined);
-
 /** Pure: whether a role is the fixed default everyone gets. It stays last, and cannot be renamed or deleted. */
 export function isMemberRole(role: Pick<RoleDto, 'isDefault' | 'name'>): boolean {
   return role.isDefault && role.name === 'Member';
@@ -195,7 +191,7 @@ export function useRoleMemberCounts(
 export interface RoleDraft {
   name: string;
   actions: string[];
-  /** Left out when the role cannot have one (Member, an older server). */
+  /** Left out when the role cannot have one (Member). */
   colour?: string | null;
   hoist?: boolean;
 }

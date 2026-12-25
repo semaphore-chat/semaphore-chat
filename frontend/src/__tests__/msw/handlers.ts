@@ -331,9 +331,8 @@ const backgroundHandlers = [
     return HttpResponse.json<BulkPresenceResponseDto>({ presence: {}, idleUserIds: [] });
   }),
 
-  // Community presence only exists on newer backends; the 404 is what a
-  // client of an older one sees, so screens that don't test the endpoint keep
-  // the page-based "N online" fallback instead of a made-up count.
+  // Community presence answers 404 by default, so screens that don't test the
+  // endpoint keep the page-based "N online" fallback instead of a made-up count.
   http.get(`${BASE_URL}/api/presence/community/:communityId`, () => {
     return HttpResponse.json(
       { statusCode: 404, message: 'Not Found', error: 'Not Found' },
@@ -342,7 +341,7 @@ const backgroundHandlers = [
   }),
 ];
 
-// Role styles and online members (#1285): none by default, as from an older server.
+// Role styles and online members (#1285): none by default.
 const roleStylesHandlers = [
   http.get(`${BASE_URL}/api/roles/community/:communityId/styles`, () => HttpResponse.json({ statusCode: 404 }, { status: 404 })),
   http.get(`${BASE_URL}/api/membership/community/:communityId/online`, () => HttpResponse.json({ statusCode: 404 }, { status: 404 })),

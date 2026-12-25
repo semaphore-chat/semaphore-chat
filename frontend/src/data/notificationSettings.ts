@@ -90,7 +90,7 @@ export interface NotificationSettingsForm {
   /** How many fields differ (for "2 unsaved changes"). */
   changes: number;
   loading: boolean;
-  /** The server has the friend request setting (an older one does not: hide its switch). */
+  /** The friend request setting has loaded: without it, neither show its switch nor send it. */
   hasFriendRequests: boolean;
   /** The settings could not be loaded. */
   error: boolean;
@@ -149,7 +149,7 @@ export function useNotificationSettingsForm(): NotificationSettingsForm {
     const sent = values;
     const dndTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const { friendRequestNotifications, ...rest } = sent;
-    // An older server rejects a field it does not know
+    // Never loaded: don't overwrite the stored choice with the default
     await update({ body: { ...rest, ...(hasFriendRequests && { friendRequestNotifications }), dndTimezone } });
     setSaved(sent);
   }, [update, values, setSaved, hasFriendRequests]);

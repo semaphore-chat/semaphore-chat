@@ -19,7 +19,7 @@ describe('useMemberModeration: Remove timeout', () => {
   it.each([
     ['the server says no', { canLift: false }, false],
     ['the server says yes', { canLift: true }, true],
-    ['an older server says nothing', {}, true],
+    ['the server says nothing about lifting', {}, true],
   ])('%s', async (_name, extra, offered) => {
     server.use(
       http.get(`${BASE}/membership/community/:communityId/user/:userId`, () => HttpResponse.json({ roles: [] })),

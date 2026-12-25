@@ -1,7 +1,6 @@
 /**
  * Settings > Privacy: whether pictures from other sites load on their own (`usePrivacySettings`).
- * The switch saves at once and goes back if the save fails. The nav leaves the section out
- * on a server without the setting.
+ * The switch saves at once and goes back if the save fails.
  */
 import type { JSX } from 'react';
 import { Alert, Stack, Switch, Text } from '../../../../kit';

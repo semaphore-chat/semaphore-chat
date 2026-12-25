@@ -46,18 +46,6 @@ describe('useLoadRemoteContent', () => {
     expect(result.current).toBe(false);
   });
 
-  it('answers true when an older server sends settings without the field', async () => {
-    server.use(
-      http.get(URL, () => {
-        const { loadRemoteContent: _omit, ...old } = createAppearanceSettings();
-        return HttpResponse.json(old);
-      }),
-    );
-    const { result } = setup();
-    expect(result.current).toBe(false);
-    await waitFor(() => expect(result.current).toBe(true));
-  });
-
   it('stays false when the settings request failed, and a mounting row does not refetch it', async () => {
     let requests = 0;
     server.use(

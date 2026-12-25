@@ -2,7 +2,7 @@
  * The role editor (#848 C4, U3b), from Roles' Create and Edit: the name (fixed for the default roles), every permission
  * as a switch row with a plain label and a one-line description, grouped under headings and filtered by a search
  * field, and the role's people when the user may assign it (`UPDATE_MEMBER`). A count of the chosen permissions is
- * shown once. A role that can have them (not Member, not on an older server) also has a name colour with a preview
+ * shown once. A role that can have them (not Member) also has a name colour with a preview
  * on both themes, and the switch to show its members separately. Save sends the
  * permission set with the one it opened with, and the name, colour and grouping if they changed; the sheet stays open with the server's words
  * on failure.
@@ -30,7 +30,6 @@ import {
 import {
   PERMISSION_ACTIONS,
   ROLE_NAME_MAX,
-  hasRoleDisplayFields,
   isMemberRole,
   permissionGroups,
   useCommunityRoles,
@@ -208,9 +207,9 @@ export function RoleEditorDialog({ communityId, role, open, onClose, canAssign }
   const [search, setSearch] = useState('');
   const [actions, setActions] = useState<ReadonlySet<string>>(() => new Set(role?.actions ?? []));
   const [failure, setFailure] = useState<string | null>(null);
-  const { roles, query: rolesQuery } = useCommunityRoles(communityId);
-  // Member has neither, and an older server would drop both without saying so.
-  const showDisplay = (role === null || !isMemberRole(role)) && hasRoleDisplayFields(role === null ? roles : [role]);
+  const { query: rolesQuery } = useCommunityRoles(communityId);
+  // Member has neither
+  const showDisplay = role === null || !isMemberRole(role);
   // What the colour and grouping were when the editor opened; a refused save moves it to what is stored now.
   const [base, setBase] = useState(() => ({ colour: role?.colour ?? null, hoist: role?.hoist ?? false }));
   const [colour, setColour] = useState(base.colour);

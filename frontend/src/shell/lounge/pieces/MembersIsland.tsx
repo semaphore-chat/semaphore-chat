@@ -209,10 +209,10 @@ export function MembersIsland({
   );
 }
 
-/** The membership pages hold nobody (the envelope or the pre-0.4.0 plain array). */
+/** The membership pages hold nobody. */
 function noMemberships(data: unknown): boolean {
-  const pages = (data as { pages?: unknown[] } | undefined)?.pages ?? [];
-  return pages.every((page) => (Array.isArray(page) ? page : ((page as { members?: unknown[] })?.members ?? [])).length === 0);
+  const pages = (data as { pages?: { members?: unknown[] }[] } | undefined)?.pages ?? [];
+  return pages.every((page) => (page?.members ?? []).length === 0);
 }
 
 export interface MembersIslandConnectedProps {

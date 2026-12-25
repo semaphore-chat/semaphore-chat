@@ -161,10 +161,9 @@ function isOptimisticRow(message: Message): boolean {
  *    echo for a row that timed out means the server did receive it, so the real
  *    message replaces the row, and there is nothing left to retry.
  *
- * With no match (someone else's message, or a server too old to echo the nonce)
+ * With no match (someone else's message, or one sent without a nonce)
  * this is a plain insert. An unreconciled optimistic row is still safe: its own
- * ack resolves it, by clientId. On an old server that means two rows for a moment
- * when the echo arrives first.
+ * ack resolves it, by clientId.
  */
 export function prependOrReconcileOptimistic(
   old: MessagesInfiniteData | undefined,

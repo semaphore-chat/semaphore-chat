@@ -65,6 +65,7 @@ describe('role styles and online caches: socket wiring', () => {
   it('someone in the community ids who comes online refetches the list', async () => {
     queryClient.setQueryData(presenceControllerGetCommunityPresenceQueryKey({ path: { communityId: 'c-1' } }), {
       onlineUserIds: ['u1', 'u2', 'u3'],
+      idleUserIds: [],
       onlineCount: 3,
       memberCount: 3,
     });

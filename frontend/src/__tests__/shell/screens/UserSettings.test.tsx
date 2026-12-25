@@ -263,14 +263,6 @@ describe('User settings: the nav', () => {
     expect(await screen.findByRole('heading', { name: 'Voice & video' })).toBeInTheDocument();
   });
 
-  it('on a server without the privacy setting there is no Privacy row, and its path shows the first section', async () => {
-    const { loadRemoteContent: _omit, ...old } = createAppearanceSettings();
-    appearance = old;
-    renderAt('/settings/privacy');
-    expect(await screen.findByRole('heading', { name: 'Profile', level: 2 })).toBeInTheDocument();
-    await waitFor(() => expect(within(nav()).queryByRole('button', { name: /^Privacy/ })).toBeNull());
-  });
-
   it('Back leaves settings to where they were opened from', async () => {
     notePathname('/community/c-1/channel/ch-1');
     notePathname('/settings/appearance');
@@ -452,11 +444,11 @@ describe('User settings: Notifications', () => {
 });
 
 describe('User settings: Appearance', () => {
-  it('a ready-made colour saves as its accent; the old shell shows that accent', async () => {
+  it('a ready-made colour saves as its primary; the old shell shows that accent', async () => {
     const { user } = renderAt('/settings/appearance');
     await waitFor(() => expect(screen.getByTestId('classic')).toHaveTextContent('purple'));
     await user.click(await screen.findByRole('radio', { name: 'Rose' }));
-    await waitFor(() => expect(last()).toEqual({ method: 'PATCH', path: 'appearance', body: { accentColor: 'rose' } }));
+    await waitFor(() => expect(last()).toEqual({ method: 'PATCH', path: 'appearance', body: { baseColor: '#f43f5e' } }));
     expect(screen.getByTestId('classic')).toHaveTextContent('rose #f43f5e');
     expect(screen.queryByText(/unsaved/)).toBeNull();
   });

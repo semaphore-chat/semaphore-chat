@@ -23,8 +23,8 @@ import { presenceControllerGetCommunityPresenceQueryKey } from '../../api-client
 const BASE = 'http://localhost:3000';
 
 const memberRole = { id: 'r-member', name: 'Member', position: 100, isDefault: true };
-const admin = { id: 'r-admin', name: 'admin', position: 1, isDefault: false };
-const mod = { id: 'r-mod', name: 'mod', position: 5, isDefault: false };
+const admin = { id: 'r-admin', name: 'admin', position: 1, isDefault: false, hoist: true };
+const mod = { id: 'r-mod', name: 'mod', position: 5, isDefault: false, hoist: true };
 
 function membership(n: number, roles: unknown[] = [memberRole], extra: Record<string, unknown> = {}) {
   const id = `user-${n}`;
@@ -60,7 +60,7 @@ function memberPages(total: number, rolesFor: (n: number) => unknown[] = () => [
   });
 }
 
-function bulkPresence(online: Record<string, boolean>, idleUserIds?: string[]) {
+function bulkPresence(online: Record<string, boolean>, idleUserIds: string[] = []) {
   return http.get(`${BASE}/api/presence/users/bulk`, () =>
     HttpResponse.json(idleUserIds === undefined ? { presence: online } : { presence: online, idleUserIds }),
   );
@@ -156,7 +156,7 @@ describe('useCommunityMembers', () => {
       memberPages(250),
       http.get(`${BASE}/api/presence/users/:userIds`, ({ params }) => {
         presenceRequests.push(String(params.userIds));
-        return HttpResponse.json({ presence: { 'user-250': true } });
+        return HttpResponse.json({ presence: { 'user-250': true }, idleUserIds: [] });
       }),
       noRooms(),
     );
@@ -182,7 +182,7 @@ describe('useCommunityMembers', () => {
     server.use(
       memberPages(250),
       bulkPresence({ 'user-1': true }),
-      communityPresence({ onlineUserIds: ['user-1', 'user-250'], onlineCount: 2, memberCount: 250 }),
+      communityPresence({ onlineUserIds: ['user-1', 'user-250'], idleUserIds: [], onlineCount: 2, memberCount: 250 }),
       noRooms(),
     );
     const { result } = renderMembers();
@@ -195,8 +195,8 @@ describe('useCommunityMembers', () => {
     expect(inGroup(result.current, 'online').map((m) => m.id)).toEqual(['user-1']);
   });
 
-  it('falls back to the loaded pages when the endpoint is missing (404)', async () => {
-    // The shared handler answers 404: an older backend, no community count.
+  it('falls back to the loaded pages when the endpoint answers 404', async () => {
+    // The shared handler answers 404: no community count.
     server.use(memberPages(120), bulkPresence({ 'user-1': true }), noRooms());
     const { result } = renderMembers();
 
@@ -209,7 +209,7 @@ describe('useCommunityMembers', () => {
     expect(result.current.loadedAroundCount).toBe(1);
   });
 
-  it('asks the community presence endpoint once when an older backend answers 404', async () => {
+  it('asks the community presence endpoint once when it answers 404', async () => {
     let requests = 0;
     server.use(
       memberPages(3),
@@ -257,6 +257,7 @@ describe('useCommunityMembers', () => {
       http.get(`${BASE}/api/presence/community/c-1`, () =>
         HttpResponse.json({
           onlineUserIds: Array.from({ length: onlineCount }, (_, i) => `user-${i + 1}`),
+          idleUserIds: [],
           onlineCount,
           memberCount: 250,
         }),
@@ -282,6 +283,7 @@ describe('useCommunityMembers', () => {
       http.get(`${BASE}/api/presence/community/c-1`, () =>
         HttpResponse.json({
           onlineUserIds: Array.from({ length: onlineCount }, (_, i) => `user-${i + 1}`),
+          idleUserIds: [],
           onlineCount,
           memberCount: 250,
         }),
@@ -656,7 +658,7 @@ describe('useCommunityMembers with role styles and the online list (#1285)', () 
       memberPages(150),
       bulkPresence({ 'user-1': true, 'user-150': true }),
       noRooms(),
-      communityPresence({ onlineUserIds: ['user-1', 'user-150'], onlineCount: 2000, memberCount: 3000 }),
+      communityPresence({ onlineUserIds: ['user-1', 'user-150'], idleUserIds: [], onlineCount: 2000, memberCount: 3000 }),
       http.get(`${BASE}/api/roles/community/c-1/styles`, () =>
         HttpResponse.json({
           roles: [{ id: 'r-mod', name: 'mod', position: 5, colour: '#ff0000', hoist: true, userIds: ['user-150'] }],

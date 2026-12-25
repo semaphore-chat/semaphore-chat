@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { MAX_MESSAGE_LENGTH, messageTextLength, type MessageLengthSpan } from '@semaphore-chat/shared';
 import { instanceControllerGetPublicSettingsOptions } from '../../api-client/@tanstack/react-query.gen';
 
-/** The server's limit, or the shared default while the settings load (or an older server leaves it out). */
+/** The server's limit, or the shared default while the settings load or can't be read. */
 export function useMessageLimit(): number {
   const { data } = useQuery(instanceControllerGetPublicSettingsOptions());
   return messageLimitFrom(data?.maxMessageLength);

@@ -14,8 +14,8 @@ export interface UserSettingsSection {
 }
 
 /**
- * In the nav's order, the old Settings page's, after Profile (first, as Discord's; #848 C4, U2). Privacy is left out on a server without the setting
- * (`usePrivacySettings().supported`), and Get the app where there is neither a native app nor a web install (`useAppSection`).
+ * In the nav's order, the old Settings page's, after Profile (first, as Discord's; #848 C4, U2). Get the app is left
+ * out where there is neither a native app nor a web install (`useAppSection`).
  */
 export const USER_SETTINGS_SECTIONS: readonly UserSettingsSection[] = [
   { id: 'profile', name: 'Profile' },
@@ -40,15 +40,15 @@ export function userSettingsPath(section: string): string {
 export const CLASSIC_VOICE_SETTINGS_PATH = '/settings/voice';
 
 /** The sections listed. */
-export function shownSections(privacy: boolean, app: boolean): UserSettingsSection[] {
+export function shownSections(app: boolean): UserSettingsSection[] {
   return USER_SETTINGS_SECTIONS.filter(
-    (section) => (privacy || section.id !== 'privacy') && (app || section.id !== 'app'),
+    (section) => app || section.id !== 'app',
   );
 }
 
 /** The section a path names; an unknown (or hidden) one is the first. */
-export function sectionFor(id: string | undefined, privacy: boolean, app = false): UserSettingsSection {
-  const shown = shownSections(privacy, app);
+export function sectionFor(id: string | undefined, app = false): UserSettingsSection {
+  const shown = shownSections(app);
   return shown.find((section) => section.id === id) ?? shown[0];
 }
 

@@ -167,10 +167,6 @@ export const IncomingCallListener: React.FC = () => {
 
       // A 1:1 call the other person declined is over for the caller: leave
       // and say why. A group call keeps going.
-      const cachedGroups = queryClient.getQueryData<DirectMessageGroup[]>(
-        directMessagesControllerFindUserDmGroupsQueryKey(),
-      );
-      const group = cachedGroups?.find((g) => g.id === payload.dmGroupId);
       const presence = queryClient.getQueryData<DmVoicePresenceResponseDto>(
         dmVoicePresenceControllerGetDmPresenceQueryKey({
           path: { dmGroupId: payload.dmGroupId },
@@ -180,9 +176,7 @@ export const IncomingCallListener: React.FC = () => {
       const ended = declineEndsMyCall({
         declinedBy: payload.userId,
         myUserId: user.id,
-        // The server says; the cache is only for servers that do not yet
-        isGroupFromServer: payload.isGroup,
-        isGroupFromCache: group?.isGroup,
+        isGroup: payload.isGroup,
         inThisCall:
           voiceState.isConnected &&
           voiceState.contextType === VoiceSessionType.Dm &&

@@ -495,8 +495,6 @@ async function connectToLiveKitRoom(
     pending?: PendingJoin;
     attempt?: AttemptStart;
     deps?: VoiceActionDeps;
-    /** The server takes soundboard presses for this room (#1309). */
-    soundEvents?: boolean;
   } = {},
 ): Promise<Room> {
   logger.info('[Voice] Creating new LiveKit room instance');
@@ -515,8 +513,6 @@ async function connectToLiveKitRoom(
   installLivekitWorkerTimers();
   throwIfCancelled(options.pending);
   const room = new Room(getRoomOptions());
-  // Marked before anyone can reach the room: it is published (setRoom) while the mic is still opening.
-  if (options.soundEvents) roomsWithSoundEvents.add(room);
   if (options.pending) {
     // A hang-up from here on disconnects this room, which aborts connect().
     options.pending.room = room;
@@ -714,9 +710,6 @@ async function connectToLiveKitRoom(
   return room;
 }
 
-/** Rooms whose token answer had `soundEvents`: a server that takes presses (#1309). Others play the old way. */
-const roomsWithSoundEvents = new WeakSet<Room>();
-
 /** True except when an E2E test plays an old client (`window.__lkWithoutSoundEvents`). */
 function canPlaySoundEvents(): boolean {
   return !(isVoiceTestHookEnabled() && (window as unknown as VoiceTestHookWindow).__lkWithoutSoundEvents);
@@ -842,8 +835,7 @@ export async function joinVoiceChannel(
     logger.info('[Voice] Connecting to LiveKit room...');
     throwIfCancelled(join);
     const isDeafened = deps.getVoiceState().isDeafened;
-    const soundEvents = !!tokenResponse.soundEvents && canPlaySoundEvents();
-    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps, soundEvents });
+    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps });
     throwIfCancelled(join);
 
     dispatch({
@@ -1225,7 +1217,7 @@ export async function toggleMicrophone(deps: VoiceActionDeps) {
   }
 }
 
-/** The old way: fetch the file and publish it as the `soundboard` track (an old server, or `carrier: 'track'`). */
+/** The old way: fetch the file and publish it as the `soundboard` track (`carrier: 'track'`). */
 async function playSoundboardTrack(
   room: Room,
   fileId: string,
@@ -1261,10 +1253,10 @@ interface PlayRefusal {
 /**
  * Play a soundboard sound to everyone in the voice channel (#1309).
  *
- * With a server that takes presses: POST, then play what the answer says (never
+ * POST the press, then play what the answer says (never
  * from the event). `carrier: 'event'`: every client plays the file itself.
  * `carrier: 'track'` (someone in the call has an old client): publish it as a
- * track, the old way. With an old server: the old way, without the POST. A 429
+ * track, the old way. A 429
  * disables the board for `retryAfterMs`; nothing is retried.
  */
 export async function playSoundboard(sound: { id: string; fileId: string }, deps: VoiceActionDeps) {
@@ -1276,11 +1268,6 @@ export async function playSoundboard(sound: { id: string; fileId: string }, deps
     return;
   }
   if (state.isDeafened) return;
-
-  if (!roomsWithSoundEvents.has(room)) {
-    await playSoundboardTrack(room, sound.fileId, deps);
-    return;
-  }
 
   const canSendTrack =
     room.state === 'connected' &&

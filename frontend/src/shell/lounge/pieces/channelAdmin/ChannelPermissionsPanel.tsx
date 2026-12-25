@@ -41,11 +41,11 @@ const CARDS: readonly { id: PresetCard; label: string; description: string }[] =
   { id: 'ANNOUNCEMENT', label: 'Announcement', description: 'Only chosen roles post. Everyone can react.' },
 ];
 
-/** What making a channel private keeps of its list. An older server does not count it. */
-function listKept(count: number | undefined): string {
+/** What making a channel private keeps of its list. */
+function listKept(count: number): string {
   if (count === 0) return 'No one already on its list keeps seeing it.';
   if (count === 1) return '1 person already on its list keeps seeing it.';
-  return `${count === undefined ? 'People' : `${count} people`} already on its list keep seeing it.`;
+  return `${count} people already on its list keep seeing it.`;
 }
 
 export interface ChannelPermissionsPanelProps {
@@ -78,11 +78,11 @@ export function ChannelPermissionsPanel({
   disabled = false,
 }: ChannelPermissionsPanelProps): JSX.Element {
   const [advanced, setAdvanced] = useState(false);
-  const viewSupported = data.overridableActions?.includes(VIEW) === true;
   const privacy = (
     <Switch
       label="Private channel"
-      description={viewSupported ? 'Only people you add and roles you choose can see it.' : 'Only members you add can see it.'}
+      // Not known until the permissions load
+      description={data.overridableActions ? 'Only people you add and roles you choose can see it.' : 'Only members you add can see it.'}
       checked={isPrivate}
       onChange={onPrivateChange}
       // How it is saved depends on what the server says it accepts
@@ -132,11 +132,11 @@ export function ChannelPermissionsPanel({
       <Alert severity="warning">
         <span style={{ overflowWrap: 'anywhere' }}>
           {`After you save: ${audience}`}
-          {privacyChanged && isPrivate && ` ${listKept(data.keptOnListCount)} The instance owner always sees it.`}
+          {privacyChanged && isPrivate && ` ${listKept(data.keptOnListCount ?? 0)} The instance owner always sees it.`}
           {history && ` ${history}`}
         </span>
       </Alert>
-    ) : viewSupported && (isPrivate || splitView(set.rows).view.length > 0) ? (
+    ) : isPrivate || splitView(set.rows).view.length > 0 ? (
       <Text tone="secondary" as="p">
         <span style={{ overflowWrap: 'anywhere' }}>{audience}</span>
       </Text>
@@ -197,7 +197,7 @@ export function ChannelPermissionsPanel({
     <Stack gap="lg">
       {privacy}
       {audienceNote}
-      {viewSupported && isPrivate && (
+      {isPrivate && (
         <Stack gap="sm">
           <Text variant="section" tone="secondary" as="h3">
             Roles that can see this channel
@@ -234,7 +234,7 @@ export function ChannelPermissionsPanel({
             </Text>
           ))}
           <Text variant="meta" tone="secondary" as="p">
-            {viewSupported ? 'Choosing a preset above replaces these, except who can see the channel.' : 'Choosing a preset above replaces these.'}
+            Choosing a preset above replaces these, except who can see the channel.
           </Text>
         </Stack>
       )}

@@ -23,13 +23,11 @@ describe('bulkPresenceOf and isIdleIn', () => {
 });
 
 describe('userPresenceOf', () => {
-  it('reads status, and an old server without status means online iff isOnline', () => {
+  it('reads status', () => {
     expect(userPresenceOf(undefined)).toBeUndefined();
-    expect(userPresenceOf({ isOnline: true })).toBe('online');
-    expect(userPresenceOf({ isOnline: false })).toBe('offline');
-    expect(userPresenceOf({ isOnline: true, status: 'online' })).toBe('online');
-    expect(userPresenceOf({ isOnline: true, status: 'idle' })).toBe('away');
-    expect(userPresenceOf({ isOnline: false, status: 'offline' })).toBe('offline');
+    expect(userPresenceOf({ status: 'online' })).toBe('online');
+    expect(userPresenceOf({ status: 'idle' })).toBe('away');
+    expect(userPresenceOf({ status: 'offline' })).toBe('offline');
   });
 });
 

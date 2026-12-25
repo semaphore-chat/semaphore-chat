@@ -159,7 +159,7 @@ beforeEach(() => {
       await record(request, `channels/${String(params.id)}/move-down`);
       return HttpResponse.json(channels);
     }),
-    http.get(`${API}/channels/:id/overwrites`, ({ params }) => HttpResponse.json({ channelId: params.id, preset: 'NORMAL', overwrites: [] })),
+    http.get(`${API}/channels/:id/overwrites`, ({ params }) => HttpResponse.json({ channelId: params.id, preset: 'NORMAL', overwrites: [], overridableActions: ['READ_CHANNEL', 'CREATE_MESSAGE'] })),
     http.put(`${API}/channels/:id/overwrites`, async ({ request, params }) => {
       await record(request, `channels/${String(params.id)}/overwrites`);
       if (failPut) return HttpResponse.json({ statusCode: 500, message: 'nope' }, { status: 500 });
@@ -359,6 +359,7 @@ describe('The channel editor', () => {
     const { user } = renderAt('/community/c-1/settings/channels');
     await user.click(await screen.findByRole('button', { name: 'Edit #clips' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit #clips' });
+    await user.type(within(dialog).getByRole('textbox', { name: /Channel name/ }), '-2');
     await user.click(within(dialog).getByRole('tab', { name: 'Permissions' }));
     await user.click(await within(dialog).findByRole('radio', { name: /Read-only/ }));
     // Moderator is the user's own rank: kept automatically; Admin above it too. Member is pickable.
@@ -367,9 +368,9 @@ describe('The channel editor', () => {
     await user.click(within(dialog).getByRole('switch', { name: /Private channel/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     expect(await within(dialog).findByText("The channel was saved, but its permissions weren't. Try again.")).toBeInTheDocument();
-    expect(requests.filter((r) => r.method === 'PATCH')).toEqual([{ method: 'PATCH', path: 'channels/ch-clips', body: { isPrivate: true } }]);
+    expect(requests.filter((r) => r.method === 'PATCH')).toEqual([{ method: 'PATCH', path: 'channels/ch-clips', body: { name: 'clips-2' } }]);
     const put = requests.find((r) => r.method === 'PUT');
-    expect(put?.body).toMatchObject({ preset: 'READ_ONLY' });
+    expect(put?.body).toMatchObject({ preset: 'READ_ONLY', isPrivate: true });
     expect((put?.body as { overwrites: { roleId: string | null }[] }).overwrites.map((o) => o.roleId)).toEqual([null, 'r-admin', 'r-mod', 'r-member']);
 
     failPut = false;

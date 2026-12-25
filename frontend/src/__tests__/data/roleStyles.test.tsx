@@ -15,7 +15,7 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
 });
 
 import { indexRoleStyles, useAuthorColour, useRoleStyles } from '../../data/roleStyles';
-import { joinOnlineMembers, computeDisplayRole, computeColourRole } from '../../data/members';
+import { joinOnlineMembers } from '../../data/members';
 import {
   dropMember,
   invalidateRoleStyles,
@@ -73,12 +73,6 @@ describe('indexRoleStyles', () => {
 
   it('an answer that is not styles (an HTML page with a 200) is no styles', () => {
     expect(indexRoleStyles('<!doctype html>' as never).colourOf('u1')).toBeNull();
-  });
-
-  it('without the fields of a newer server every role groups and none colours', () => {
-    const role = { id: 'r', name: 'r', position: 1, isDefault: false } as never;
-    expect(computeDisplayRole([role])?.id).toBe('r');
-    expect(computeColourRole([role])).toBeUndefined();
   });
 });
 

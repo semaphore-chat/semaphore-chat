@@ -5,7 +5,6 @@
  * `KitProvider` takes `base`, `mode` and `intensity`.
  */
 
-import { ACCENT_NAMES, ACCENT_PRIMARY } from '@semaphore-chat/shared';
 import { useTheme } from '../contexts/ThemeContext';
 import type { IntensityName, ModeName } from '../theme/derive/derivePalette';
 
@@ -34,10 +33,7 @@ export interface AppearanceSettings {
   /** Sets the mode and turns "match system" off. */
   setMode(mode: ModeName): void;
   setMatchSystem(matchSystem: boolean): void;
-  /**
-   * Sets the base colour. A named accent's own primary goes out as that accent, which an older server understands too;
-   * any other colour as the base colour. False for anything not `#rrggbb`.
-   */
+  /** Sets the base colour. False for anything not `#rrggbb`. */
   setBaseColor(hex: string): boolean;
   setIntensity(intensity: IntensityName): void;
 }
@@ -47,7 +43,7 @@ export interface AppearanceSettings {
  * app's ThemeProvider, so `useThemeSync` stays the one path to the server.
  */
 export function useAppearanceSettings(): AppearanceSettings {
-  const { settings, baseColor, effectiveMode, matchSystem, setMode, setMatchSystem, setBaseColor, setAccentColor, setIntensity } =
+  const { settings, baseColor, effectiveMode, matchSystem, setMode, setMatchSystem, setBaseColor, setIntensity } =
     useTheme();
   return {
     mode: settings.mode,
@@ -57,15 +53,7 @@ export function useAppearanceSettings(): AppearanceSettings {
     intensity: settings.intensity,
     setMode,
     setMatchSystem,
-    setBaseColor: (hex: string) => {
-      const lower = hex.toLowerCase();
-      const named = ACCENT_NAMES.find((name) => ACCENT_PRIMARY[name] === lower);
-      if (named) {
-        setAccentColor(named);
-        return true;
-      }
-      return setBaseColor(lower);
-    },
+    setBaseColor: (hex: string) => setBaseColor(hex.toLowerCase()),
     setIntensity,
   };
 }

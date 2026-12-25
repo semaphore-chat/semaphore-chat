@@ -34,6 +34,7 @@ import {
   createMessage,
   createInfiniteData,
 } from '../test-utils';
+import type { SendAck } from '@semaphore-chat/shared';
 import type { MockSocket } from '../test-utils';
 import type { Message } from '../../types/message.type';
 import type { NewMessagePayload, SendMessageResult } from '../../hooks/useSendMessage';
@@ -114,9 +115,9 @@ describe('useOptimisticSendMessage', () => {
 
   describe('reconciliation races (both orders)', () => {
     it('ack-first: ack settles before the WS echo arrives', async () => {
-      let ack: ((id: string) => void) | undefined;
+      let ack: ((ack: SendAck) => void) | undefined;
       mockSocket.emit.mockImplementation((_event, _p, ackFn) => {
-        ack = ackFn as (id: string) => void;
+        ack = ackFn as (ack: SendAck) => void;
       });
       const { result } = renderHook(() => useOptimisticSendMessage(VoiceSessionType.Channel, 'ch-1'), {
         wrapper: createTestWrapper({ queryClient, socket: mockSocket }),
@@ -133,7 +134,7 @@ describe('useOptimisticSendMessage', () => {
 
       // Step 2: ack arrives first — promotes the optimistic row in place.
       await act(async () => {
-        ack!('real-1');
+        ack!({ ok: true, messageId: 'real-1' });
         await sendPromise;
       });
       let messages = cacheMessages();
@@ -162,9 +163,9 @@ describe('useOptimisticSendMessage', () => {
     });
 
     it('echo-first: the WS echo arrives before the ack settles', async () => {
-      let ack: ((id: string) => void) | undefined;
+      let ack: ((ack: SendAck) => void) | undefined;
       mockSocket.emit.mockImplementation((_event, _p, ackFn) => {
-        ack = ackFn as (id: string) => void;
+        ack = ackFn as (ack: SendAck) => void;
       });
       const { result } = renderHook(() => useOptimisticSendMessage(VoiceSessionType.Channel, 'ch-1'), {
         wrapper: createTestWrapper({ queryClient, socket: mockSocket }),
@@ -203,7 +204,7 @@ describe('useOptimisticSendMessage', () => {
 
       // Step 3: ack arrives after — must be a no-op (its clientId is already gone).
       await act(async () => {
-        ack!('real-1');
+        ack!({ ok: true, messageId: 'real-1' });
         await sendPromise;
       });
       messages = cacheMessages();
@@ -217,9 +218,9 @@ describe('useOptimisticSendMessage', () => {
         qc.setQueryData(userControllerGetProfileQueryKey(), { id: 'me', username: 'me' });
         qc.setQueryData(queryKey, createInfiniteData([]));
         const socket = createMockSocket();
-        let ack: ((id: string) => void) | undefined;
+        let ack: ((ack: SendAck) => void) | undefined;
         socket.emit.mockImplementation((_event, _p, ackFn) => {
-          ack = ackFn as (id: string) => void;
+          ack = ackFn as (ack: SendAck) => void;
         });
         const { result } = renderHook(() => useOptimisticSendMessage(VoiceSessionType.Channel, 'ch-1'), {
           wrapper: createTestWrapper({ queryClient: qc, socket }),
@@ -245,7 +246,7 @@ describe('useOptimisticSendMessage', () => {
 
         if (order === 'ack-first') {
           await act(async () => {
-            ack!('real-1');
+            ack!({ ok: true, messageId: 'real-1' });
             await sendPromise;
           });
           await act(async () => {
@@ -256,7 +257,7 @@ describe('useOptimisticSendMessage', () => {
             await echo();
           });
           await act(async () => {
-            ack!('real-1');
+            ack!({ ok: true, messageId: 'real-1' });
             await sendPromise;
           });
         }
@@ -276,9 +277,9 @@ describe('useOptimisticSendMessage', () => {
     });
 
     it('ack-first enrichment (fix round 1, Important 2): a later echo with resolved replyTo MERGES into the row instead of being dropped', async () => {
-      let ack: ((id: string) => void) | undefined;
+      let ack: ((ack: SendAck) => void) | undefined;
       mockSocket.emit.mockImplementation((_event, _p, ackFn) => {
-        ack = ackFn as (id: string) => void;
+        ack = ackFn as (ack: SendAck) => void;
       });
       const { result } = renderHook(() => useOptimisticSendMessage(VoiceSessionType.Channel, 'ch-1'), {
         wrapper: createTestWrapper({ queryClient, socket: mockSocket }),
@@ -291,7 +292,7 @@ describe('useOptimisticSendMessage', () => {
 
       // Ack-first: promotes the row to the real id using only locally-known content.
       await act(async () => {
-        ack!('real-1');
+        ack!({ ok: true, messageId: 'real-1' });
         await sendPromise;
       });
       let messages = cacheMessages();
@@ -407,12 +408,12 @@ describe('useOptimisticSendMessage', () => {
       });
       queryClient.setQueryData(queryKey, createInfiniteData([failed]));
 
-      let resolveAck: ((id: string) => void) | undefined;
-      const ackPromise = new Promise<string>((resolve) => {
+      let resolveAck: ((ack: SendAck) => void) | undefined;
+      const ackPromise = new Promise<SendAck>((resolve) => {
         resolveAck = resolve;
       });
       mockSocket.emit.mockImplementation((_event, _p, ackFn) => {
-        void ackPromise.then((id) => (ackFn as (id: string) => void)(id));
+        void ackPromise.then(ackFn as (ack: SendAck) => void);
       });
 
       const { result } = renderHook(() => useOptimisticMessageRetry(failed), {
@@ -427,7 +428,7 @@ describe('useOptimisticSendMessage', () => {
       });
 
       await act(async () => {
-        resolveAck!('real-1');
+        resolveAck!({ ok: true, messageId: 'real-1' });
         await Promise.all([firstRetry, secondRetry]);
       });
 
@@ -473,9 +474,9 @@ describe('useOptimisticSendMessage', () => {
       expect(messages[0].clientId).toBe(clientId);
 
       // Retry — same clientId, no duplicate row, and this time it acks.
-      let retryAck: ((id: string) => void) | undefined;
+      let retryAck: ((ack: SendAck) => void) | undefined;
       mockSocket.emit.mockImplementation((_event, _p, ackFn) => {
-        retryAck = ackFn as (id: string) => void;
+        retryAck = ackFn as (ack: SendAck) => void;
       });
 
       const failedMessage = messages[0];
@@ -495,7 +496,7 @@ describe('useOptimisticSendMessage', () => {
       expect(messages[0].clientId).toBe(clientId);
 
       await act(async () => {
-        retryAck!('real-1');
+        retryAck!({ ok: true, messageId: 'real-1' });
         await retryPromise;
       });
 
@@ -536,9 +537,9 @@ describe('useOptimisticSendMessage', () => {
       const anchoredData = createInfiniteData([createMessage({ id: 'anchor-msg-1' })]);
       queryClient.setQueryData(anchorKey, anchoredData);
 
-      let ack: ((id: string) => void) | undefined;
+      let ack: ((ack: SendAck) => void) | undefined;
       mockSocket.emit.mockImplementation((_event, _p, ackFn) => {
-        ack = ackFn as (id: string) => void;
+        ack = ackFn as (ack: SendAck) => void;
       });
       const { result } = renderHook(() => useOptimisticSendMessage(VoiceSessionType.Channel, 'ch-1'), {
         wrapper: createTestWrapper({ queryClient, socket: mockSocket }),
@@ -558,7 +559,7 @@ describe('useOptimisticSendMessage', () => {
       expect(cacheMessages()).toHaveLength(1);
 
       await act(async () => {
-        ack!('real-1');
+        ack!({ ok: true, messageId: 'real-1' });
         await sendPromise;
       });
       expect(queryClient.getQueryData(anchorKey)).toBe(anchoredData);
@@ -570,9 +571,9 @@ describe('useOptimisticSendMessage', () => {
       const existing = createMessage({ id: 'stale-1', channelId: 'ch-1' });
       queryClient.setQueryData(queryKey, { ...createInfiniteData([existing]), pageParams: ['cursor-uuid'] });
 
-      let ack: ((id: string) => void) | undefined;
+      let ack: ((ack: SendAck) => void) | undefined;
       mockSocket.emit.mockImplementation((_event, _p, ackFn) => {
-        ack = ackFn as (id: string) => void;
+        ack = ackFn as (ack: SendAck) => void;
       });
       const { result } = renderHook(() => useOptimisticSendMessage(VoiceSessionType.Channel, 'ch-1'), {
         wrapper: createTestWrapper({ queryClient, socket: mockSocket }),
@@ -589,7 +590,7 @@ describe('useOptimisticSendMessage', () => {
 
       // The underlying send still happens normally (just no optimistic UI).
       await act(async () => {
-        ack!('real-1');
+        ack!({ ok: true, messageId: 'real-1' });
         await sendPromise;
       });
       expect(mockSocket.emit).toHaveBeenCalled();
@@ -625,7 +626,7 @@ describe('a failed send with attachments', () => {
     let emitted: Record<string, unknown> | undefined;
     mockSocket.emit.mockImplementation((_event, p, ackFn) => {
       emitted = p as Record<string, unknown>;
-      (ackFn as (id: string) => void)('real-1');
+      (ackFn as (ack: SendAck) => void)({ ok: true, messageId: 'real-1' });
     });
     const { result } = renderHook(() => useOptimisticMessageRetry(failed), {
       wrapper: createTestWrapper({ queryClient, socket: mockSocket }),
@@ -646,9 +647,9 @@ describe('a failed send with attachments', () => {
     const leaveWarns = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
     const failed = await failedAttachmentRow();
     expect(leaveWarns()).toBe(false);
-    let answer: (id: string) => void = () => {};
+    let answer: (ack: SendAck) => void = () => {};
     mockSocket.emit.mockImplementation((_event, _payload, ackFn) => {
-      answer = ackFn as (id: string) => void;
+      answer = ackFn as (ack: SendAck) => void;
     });
     const { result } = renderHook(() => useOptimisticMessageRetry(failed), {
       wrapper: createTestWrapper({ queryClient, socket: mockSocket }),
@@ -660,7 +661,7 @@ describe('a failed send with attachments', () => {
     });
     expect(leaveWarns()).toBe(true);
     await act(async () => {
-      answer('real-1');
+      answer({ ok: true, messageId: 'real-1' });
       await retried;
     });
     // Uploading by now.
@@ -686,7 +687,7 @@ describe('a failed send with attachments', () => {
     let emitted: Record<string, unknown> | undefined;
     mockSocket.emit.mockImplementation((_event, p, ackFn) => {
       emitted = p as Record<string, unknown>;
-      (ackFn as (id: string) => void)('real-t');
+      (ackFn as (ack: SendAck) => void)({ ok: true, messageId: 'real-t' });
     });
     const { result } = renderHook(() => useOptimisticMessageRetry(failed), {
       wrapper: createTestWrapper({ queryClient, socket: mockSocket }),
