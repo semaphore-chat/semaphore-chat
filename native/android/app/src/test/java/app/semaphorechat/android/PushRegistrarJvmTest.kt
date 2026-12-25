@@ -67,7 +67,7 @@ class PushRegistrarJvmTest {
         override var owner: PushOwner? = null
         override var pending: PushEndpointKeys? = null
         override var playSound: Boolean = true
-        override var accountOff: Boolean = false
+        override var phoneOff: Boolean = false
         override var stale: List<PushStale> = emptyList()
 
         override fun clear() {
@@ -458,7 +458,7 @@ class PushRegistrarJvmTest {
         runBlocking { registrar.onEndpoint(phone, server, chat) }
         assertEquals(setOf(phone.url), server.subscriptions)
 
-        store.accountOff = true
+        store.phoneOff = true
         runBlocking { registrar.mute(server, chat) }
         assertEquals("the server forgot this phone", emptySet<String>(), server.subscriptions)
         assertNull(store.endpoint)
@@ -469,7 +469,7 @@ class PushRegistrarJvmTest {
         runBlocking { registrar.onEndpoint(phone, server, chat) }
         assertEquals(emptySet<String>(), server.subscriptions)
 
-        store.accountOff = false
+        store.phoneOff = false
         runBlocking { registrar.register(server, chat) }
         assertEquals(setOf(phone.url), server.subscriptions)
         assertEquals(phone.url, store.endpoint)
@@ -483,10 +483,10 @@ class PushRegistrarJvmTest {
         val registrar = PushRegistrar(store, FakeDistributor(listOf("org.example.a")), "test")
         runBlocking { registrar.onEndpoint(phone, server, chat) }
 
-        store.accountOff = true
+        store.phoneOff = true
         server.offline = true
         runBlocking { registrar.mute(server, chat) }
-        assertTrue("the switch is not lost", store.accountOff)
+        assertTrue("the switch is not lost", store.phoneOff)
         assertEquals(listOf(PushStale(chat, phone.url)), store.stale)
         assertNull("nothing claims push still works", store.endpoint)
 
@@ -511,12 +511,12 @@ class PushRegistrarJvmTest {
     fun theSwitchGoesWithTheAccountThatLeaves() {
         val store = MemoryPushStore()
         val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
-        store.accountOff = true
+        store.phoneOff = true
         runBlocking { registrar.sessionEnded() }
-        assertFalse(store.accountOff)
-        store.accountOff = true
+        assertFalse(store.phoneOff)
+        store.phoneOff = true
         runBlocking { registrar.signOut(MemoryPushCore()) }
-        assertFalse(store.accountOff)
+        assertFalse(store.phoneOff)
     }
 
     @Test
@@ -527,12 +527,12 @@ class PushRegistrarJvmTest {
             saved = "org.example.a",
             pushEnabled = true,
             accepted = true,
-            accountOff = true,
+            phoneOff = true,
         )
         assertEquals(PushMode.Off, facts.mode)
-        assertEquals(DeliveryStatus.AccountOff, deliveryStatus(facts))
+        assertEquals(DeliveryStatus.PhoneOff, deliveryStatus(facts))
         assertEquals(DeliveryStatus.Off, deliveryStatus(facts.copy(notificationsAllowed = false)))
-        assertEquals(SetupStage.AccountOff, setupStage(facts))
+        assertEquals(SetupStage.PhoneOff, setupStage(facts))
         val calls = mutableListOf<String>()
         runBlocking {
             applyDelivery({ facts }, { true }, { calls += "start" }, { calls += "stop" }, { calls += "register" }, { calls += "mute" })

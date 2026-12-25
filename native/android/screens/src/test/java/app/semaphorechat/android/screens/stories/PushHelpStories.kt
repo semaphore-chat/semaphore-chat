@@ -33,6 +33,7 @@ private fun notificationsWith(status: DeliveryStatus?) = @androidx.compose.runti
         back,
         delivery = status?.let { Load.Ready(deliveryCard(it)) } ?: Load.Loading,
         deliveryActions = DeliveryActions(),
+        phoneNotifications = status != DeliveryStatus.PhoneOff,
     )
 }
 
@@ -95,7 +96,7 @@ val PUSH_HELP_STORIES: List<Story> = listOf(
     Story("settings-notifications-background-choose", content = notificationsWith(DeliveryStatus.Background(BackgroundReason.ChooseDistributor))),
     Story("settings-notifications-background-not-finished", content = notificationsWith(DeliveryStatus.Background(BackgroundReason.NotFinished))),
     Story("settings-notifications-off", content = notificationsWith(DeliveryStatus.Off)),
-    Story("settings-notifications-account-off", content = notificationsWith(DeliveryStatus.AccountOff)),
+    Story("settings-notifications-phone-off", content = notificationsWith(DeliveryStatus.PhoneOff)),
     Story("push-setup-install", content = setup(Load.Ready(SetupStage.Install))),
     Story("push-setup-choose", content = setup(Load.Ready(SetupStage.Choose(listOf(NTFY, SUNUP), null)))),
     Story("push-setup-choose-chosen", content = setup(Load.Ready(SetupStage.Choose(listOf(NTFY, SUNUP), NTFY.packageName)))),
@@ -103,7 +104,7 @@ val PUSH_HELP_STORIES: List<Story> = listOf(
     Story("push-setup-connecting-stalled", content = setup(Load.Ready(SetupStage.Connecting("ntfy")), stalled = true)),
     Story("push-setup-done", content = setup(Load.Ready(SetupStage.Done("ntfy")))),
     Story("push-setup-no-server-push", content = setup(Load.Ready(SetupStage.NoServerPush))),
-    Story("push-setup-account-off", content = setup(Load.Ready(SetupStage.AccountOff))),
+    Story("push-setup-phone-off", content = setup(Load.Ready(SetupStage.PhoneOff))),
     Story("push-setup-loading", content = setup(Load.Loading)),
     Story(
         "push-troubleshoot-running",

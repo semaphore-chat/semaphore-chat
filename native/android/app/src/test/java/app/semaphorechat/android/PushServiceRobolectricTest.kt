@@ -117,13 +117,33 @@ class PushServiceRobolectricTest {
     )
 
     @Test
-    fun withTheAccountsNotificationsOffAMessagePushStillArrivingShowsNothing() {
-        PrefsPushStore(app).accountOff = true
+    fun withThisPhonesNotificationsOffAMessagePushStillArrivingShowsNothing() {
+        PrefsPushStore(app).phoneOff = true
         service().onMessage(PushMessage(payload(), true), INSTANCE_DEFAULT)
         assertEquals(0, manager.activeNotifications.size)
-        PrefsPushStore(app).accountOff = false
+        PrefsPushStore(app).phoneOff = false
         service().onMessage(PushMessage(payload(), true), INSTANCE_DEFAULT)
         assertTrue(posted("channel:$channel") != null)
+    }
+
+    private fun callPush(type: String, extra: String) = """
+        {"title":"Priya","body":"","tag":"call",
+         "data":{"type":"$type","dmGroupId":"$group",$extra}}
+    """.trimIndent().toByteArray()
+
+    private fun offScreen(onScreen: Boolean = false) = service().apply { appOnScreen = { onScreen } }
+
+    @Test
+    fun switchedOffAndOffScreenAFriendRequestShowsNothing() {
+        val request = """{"title":"Priya","body":"Sent you a friend request","tag":"friend-request:f-1",
+            "data":{"type":"FRIEND_REQUEST","friendshipId":"f-1"}}""".toByteArray()
+        assertTrue(parsePush(request) is PushPayload.FriendRequest)
+        PrefsPushStore(app).phoneOff = true
+        offScreen().onMessage(PushMessage(request, true), INSTANCE_DEFAULT)
+        assertEquals(0, manager.activeNotifications.size)
+        PrefsPushStore(app).phoneOff = false
+        offScreen().onMessage(PushMessage(request, true), INSTANCE_DEFAULT)
+        assertEquals(1, manager.activeNotifications.size)
     }
 
     @Test

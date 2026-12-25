@@ -153,11 +153,19 @@ fun SettingsHost(
                     onSave = settings.notifications::save,
                     onRetry = model.store::retry,
                     onFlag = settings.notifications::flag,
+                    onPhoneNotifications = { PushController.setPhoneNotifications(context, it) },
                     onOpenSystemSettings = { PushIntents.open(context, PushIntents.appNotificationSettings(context)) },
                 )
             }
             val (delivery, deliveryActions) = rememberDelivery(model)
-            NotificationsScreen(form, actions, onBack = model::back, delivery = delivery, deliveryActions = deliveryActions)
+            NotificationsScreen(
+                form,
+                actions,
+                onBack = model::back,
+                delivery = delivery,
+                deliveryActions = deliveryActions,
+                phoneNotifications = rememberPhoneNotifications(context),
+            )
         }
         SettingsSection.Appearance -> {
             val appearance by model.store.appearance.collectOnMain()

@@ -42,8 +42,8 @@ data class PushFacts(
     val pushEnabled: Boolean? = true,
     /** The server accepted this phone's subscription. */
     val accepted: Boolean = false,
-    /** The account's notification switch is off. */
-    val accountOff: Boolean = false,
+    /** This phone's own notification switch is off. */
+    val phoneOff: Boolean = false,
 ) {
     val mode: PushMode
         get() = PushMode.decide(
@@ -53,7 +53,7 @@ data class PushFacts(
             anyDistributorInstalled = installed.isNotEmpty(),
             registrationAccepted = accepted,
             pushEnabled = pushEnabled == true,
-            accountOff = accountOff,
+            phoneOff = phoneOff,
         )
 
     /** The saved distributor's name, or its package when it has no label. */
@@ -79,8 +79,8 @@ interface PushFactSources {
     /** The server accepted the stored endpoint (for this session's server). */
     fun accepted(): Boolean
 
-    /** The account's notification switch is off. */
-    fun accountOff(): Boolean = false
+    /** This phone's own notification switch is off. */
+    fun phoneOff(): Boolean = false
 }
 
 /**
@@ -102,7 +102,7 @@ suspend fun gatherPushFacts(sources: PushFactSources): PushFacts {
         saved = sources.saved()?.takeIf { pkg -> installed.any { it.packageName == pkg } },
         pushEnabled = pushEnabled,
         accepted = sources.accepted(),
-        accountOff = sources.accountOff(),
+        phoneOff = sources.phoneOff(),
     )
 }
 
@@ -156,7 +156,7 @@ const val PUSH_TEST_WAIT_MS = 30_000L
 
 /** The status at the top of Settings > Notifications, from the same decision that applies it. */
 fun deliveryStatus(facts: PushFacts): DeliveryStatus = when (facts.mode) {
-    PushMode.Off -> if (facts.signedIn && facts.notificationsAllowed && facts.accountOff) DeliveryStatus.AccountOff else DeliveryStatus.Off
+    PushMode.Off -> if (facts.signedIn && facts.notificationsAllowed && facts.phoneOff) DeliveryStatus.PhoneOff else DeliveryStatus.Off
     PushMode.Push -> DeliveryStatus.Push(facts.savedLabel ?: "")
     PushMode.Socket -> DeliveryStatus.Background(
         when {
@@ -170,7 +170,7 @@ fun deliveryStatus(facts: PushFacts): DeliveryStatus = when (facts.mode) {
 
 /** Where the setup guide is, from the same facts. */
 fun setupStage(facts: PushFacts): SetupStage = when {
-    facts.accountOff -> SetupStage.AccountOff
+    facts.phoneOff -> SetupStage.PhoneOff
     facts.pushEnabled == false -> SetupStage.NoServerPush
     facts.installed.isEmpty() -> SetupStage.Install
     facts.mode == PushMode.Push -> SetupStage.Done(facts.savedLabel ?: "")
@@ -231,7 +231,7 @@ fun pushChecks(facts: PushFacts, test: TestOutcome?): List<PushCheck> {
     }
 
     val registered = when {
-        facts.accountOff -> PushCheck(PushCheckId.Registered, CheckStatus.NotRun, PushHelpText.NEEDS_SWITCH)
+        facts.phoneOff -> PushCheck(PushCheckId.Registered, CheckStatus.NotRun, PushHelpText.NEEDS_SWITCH)
         facts.saved == null || facts.pushEnabled != true ->
             PushCheck(PushCheckId.Registered, CheckStatus.NotRun, PushHelpText.NEEDS_PUSH_SETUP)
         facts.accepted -> PushCheck(PushCheckId.Registered, CheckStatus.Passed, PushHelpText.REGISTERED)
@@ -239,7 +239,7 @@ fun pushChecks(facts: PushFacts, test: TestOutcome?): List<PushCheck> {
     }
 
     val testCheck = when {
-        facts.accountOff -> PushCheck(PushCheckId.Test, CheckStatus.NotRun, PushHelpText.NEEDS_SWITCH)
+        facts.phoneOff -> PushCheck(PushCheckId.Test, CheckStatus.NotRun, PushHelpText.NEEDS_SWITCH)
         !allowed -> PushCheck(PushCheckId.Test, CheckStatus.NotRun, PushHelpText.NEEDS_PERMISSION)
         else -> testRow(test, facts)
     }

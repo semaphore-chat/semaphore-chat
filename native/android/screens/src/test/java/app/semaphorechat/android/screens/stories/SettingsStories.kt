@@ -237,7 +237,7 @@ val SETTINGS_STORIES: List<Story> = listOf(
         Notifications(
             notifications(
                 NotificationsForm(
-                    NotificationValues(enabled = false, dmNotifications = false, channelLevel = ChannelLevel.Nothing, playSound = false),
+                    NotificationValues(dmNotifications = false, channelLevel = ChannelLevel.Nothing, playSound = false),
                 ),
             ),
         )
@@ -255,6 +255,7 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-voice-mic-test-idle") { MicTestStory(VoiceSettingsModel(sensitivity = 30)) },
     Story("settings-voice-mic-test-denied") { MicTestStory(VoiceSettingsModel(test = DeviceTestModel(micProblem = TestProblem.Denied))) },
     Story("settings-voice-mic-test-failed") { MicTestStory(VoiceSettingsModel(test = DeviceTestModel(micProblem = TestProblem.Failed))) },
+    Story("settings-voice-mic-test-busy") { MicTestStory(VoiceSettingsModel(test = DeviceTestModel(micProblem = TestProblem.Busy))) },
     Story("settings-voice-mic-test-in-call") {
         MicTestStory(VoiceSettingsModel(sensitivity = 30, level = 58f, sending = true, test = DeviceTestModel(inCall = true)))
     },

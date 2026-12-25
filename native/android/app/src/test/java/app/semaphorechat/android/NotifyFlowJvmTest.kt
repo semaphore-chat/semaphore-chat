@@ -281,6 +281,73 @@ class NotifyFlowJvmTest {
     }
 
     @Test
+    fun thePhonesOwnSwitchDecidesInPlaceOfTheAccounts() {
+        assumeTrue("android.sh passes the fake server", server != null && channelId != null && authorId != null)
+        val pipe = EventPipe()
+        val host = runBlocking {
+            start(
+                MobileConfig(
+                    dataDir = Files.createTempDirectory("semaphore-phone-switch").toFile().path,
+                    userAgent = "Semaphore-Android/0.0.0 (JVM test)",
+                    deviceName = "JVM phone switch test",
+                    appVersion = "0.0.0",
+                ),
+                MemorySecrets(),
+                Clock,
+                pipe,
+                null,
+            )
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val notifier = FakeNotifier()
+        val core = host.core()
+        fun account(on: Boolean) = runBlocking {
+            core.updateNotificationSettings(
+                NotificationSettingsPatch(
+                    desktopEnabled = on,
+                    playSound = null,
+                    sound = null,
+                    dnd = null,
+                    dndStart = null,
+                    dndEnd = null,
+                    dndTimezone = null,
+                    defaultLevel = null,
+                    dmNotifications = null,
+                ),
+            )
+        }
+        try {
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("sign-in, the socket and the settings") {
+                core.session() is SessionState.SignedIn && core.connection() == ConnectionState.CONNECTED &&
+                    core.notificationSettings().state == LoadState.Ready
+            }
+            val me = (core.session() as SessionState.SignedIn).me.id
+            account(false)
+            val phone = java.util.concurrent.atomic.AtomicBoolean(true)
+            CoreStore(core, scope, pipe.events, notifier = notifier, phoneNotifications = phone::get).refresh()
+
+            mention(channelId!!, me, "the phone is on, the account's desktop is off")
+            until("the phone's notification") { notifier.shown.any { "desktop is off" in it.body } }
+
+            account(true)
+            phone.set(false)
+            core.setDeviceNotifications(false)
+            mention(channelId, me, "the phone is off")
+            phone.set(true)
+            core.setDeviceNotifications(true)
+            mention(channelId, me, "and on again")
+            until("the one after") { notifier.shown.any { "on again" in it.body } }
+            assertTrue("nothing while off", notifier.shown.none { "phone is off" in it.body })
+        } finally {
+            runCatching { account(true) }
+            scope.cancel()
+            pipe.close()
+            host.shutdown()
+        }
+    }
+
+    @Test
     fun thePushSoundCacheFollowsCoreSettings() {
         assumeTrue("android.sh passes the fake server", server != null)
         val pipe = EventPipe()
@@ -322,33 +389,9 @@ class NotifyFlowJvmTest {
 
             // The push payload cannot carry settings, so CoreStore hands its read to the cache.
             val cached = AtomicReference<Boolean?>()
-            val enabled = AtomicReference<Boolean?>()
-            val store = CoreStore(core, scope, pipe.events, onPlaySound = { cached.set(it) }, onNotificationsEnabled = { enabled.set(it) })
+            val store = CoreStore(core, scope, pipe.events, onPlaySound = { cached.set(it) })
             store.refresh()
             until("the cached sound setting") { cached.get() == false }
-            // The switch is forwarded both ways: the phone's push follows it.
-            fun switch(on: Boolean) = runBlocking {
-                core.updateNotificationSettings(
-                    NotificationSettingsPatch(
-                        desktopEnabled = on,
-                        playSound = null,
-                        sound = null,
-                        dnd = null,
-                        dndStart = null,
-                        dndEnd = null,
-                        dndTimezone = null,
-                        defaultLevel = null,
-                        dmNotifications = null,
-                    ),
-                )
-            }
-            try {
-                switch(false)
-                until("the switch off forwarded") { enabled.get() == false }
-            } finally {
-                switch(true)
-            }
-            until("the switch on forwarded") { enabled.get() == true }
         } finally {
             scope.cancel()
             pipe.close()

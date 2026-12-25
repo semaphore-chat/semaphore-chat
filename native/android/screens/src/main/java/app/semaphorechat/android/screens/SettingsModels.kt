@@ -58,8 +58,10 @@ object SettingsText {
 
     // The sections' fields.
     const val GENERAL = "General"
-    const val NOTIFICATIONS_LABEL = "Notifications"
-    const val NOTIFICATIONS_DESCRIPTION = "Show notifications for new messages and mentions."
+    const val THIS_PHONE = "This phone"
+    const val PHONE_NOTIFICATIONS = "Notifications on this phone"
+    const val PHONE_NOTIFICATIONS_DESCRIPTION =
+        "Notify this phone about messages, mentions and calls. Your other devices aren't changed."
     const val DIRECT_MESSAGES = "Direct messages"
     const val DIRECT_MESSAGES_DESCRIPTION = "Get notified for every direct message."
     const val FRIEND_REQUESTS = "Friend requests"
@@ -242,7 +244,6 @@ enum class ChannelLevel(val label: String, val description: String) {
 
 /** The fields the form edits (the web's `NotificationSettingsValues`); every one is always set. */
 data class NotificationValues(
-    val enabled: Boolean = true,
     val dmNotifications: Boolean = true,
     val channelLevel: ChannelLevel = ChannelLevel.Mentions,
     val playSound: Boolean = true,
@@ -257,7 +258,6 @@ data class NotificationValues(
 
     /** How many fields differ from [saved] ("2 unsaved changes"). */
     fun changesFrom(saved: NotificationValues): Int = listOf(
-        enabled != saved.enabled,
         dmNotifications != saved.dmNotifications,
         channelLevel != saved.channelLevel,
         playSound != saved.playSound,
@@ -302,6 +302,8 @@ data class NotificationsForm(
 
 class NotificationsActions(
     val onChange: (NotificationValues) -> Unit = {},
+    /** "Notifications on this phone": at once, apart from the form. */
+    val onPhoneNotifications: (Boolean) -> Unit = {},
     val onReset: () -> Unit = {},
     val onSave: () -> Unit = {},
     val onRetry: () -> Unit = {},
@@ -514,7 +516,8 @@ data class VoiceSettingsModel(
 )
 
 /** Why a test could not start. */
-enum class TestProblem { Denied, Failed }
+/** [Busy]: something else (a call of any kind) has the phone's audio. */
+enum class TestProblem { Denied, Failed, Busy }
 
 /** Settings > Voice & video's mic and camera test, before a call. Nothing is recorded or sent. */
 data class DeviceTestModel(

@@ -151,6 +151,25 @@ async fn no_alert_in_do_not_disturb_switched_off_or_focused() {
 }
 
 #[tokio::test]
+async fn a_devices_own_switch_decides_in_place_of_the_accounts() {
+    let on_account = rig_with(settings(json!({ "desktopEnabled": true }))).await;
+    on_account.core.set_device_notifications(false);
+    assert!(alerts(&take(&on_account, notify()).await).is_empty());
+
+    let off_account = rig_with(settings(json!({ "desktopEnabled": false }))).await;
+    off_account.core.set_device_notifications(true);
+    assert_eq!(alerts(&take(&off_account, notify()).await).len(), 1);
+    assert!(
+        !off_account
+            .core
+            .notification_settings()
+            .settings
+            .desktop_enabled,
+        "the account's own setting is as the server has it"
+    );
+}
+
+#[tokio::test]
 async fn a_server_without_the_setting_still_alerts_and_offers_no_switch() {
     let mut old = settings(json!({}));
     old.as_object_mut()

@@ -594,6 +594,7 @@ object SemaphoreHost {
             telecom = telecomFeed,
             rooms = voice.room.takeIf { telecom != null },
             answered = { ring -> telecom?.answering?.answered(ring) == true },
+            phoneOff = { PrefsPushStore(app).phoneOff },
         )
         telecom?.incomingCalls(incoming)
         // Cleared when a session really ends, not on the signed-out read a cold start makes.
@@ -601,7 +602,7 @@ object SemaphoreHost {
         val recentEmoji = RecentEmoji(PrefsRecentEmoji(app)) { (core.session() as? SessionState.SignedIn)?.me?.id }
         val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
             onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
-            onNotificationsEnabled = { on -> mainScope.launch { PushController.accountNotifications(app, on) } },
+            phoneNotifications = { !PrefsPushStore(app).phoneOff },
             inForeground = { SemaphoreHost.inForeground },
             assets = AssetPlatform(previewer = { AndroidSoundPreviewer(app) }, decode = ::decodeEmojiPicture, durationMs = ::audioDurationMs),
             sends = { count ->

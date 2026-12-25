@@ -465,6 +465,8 @@ fun NotificationsScreen(
     onBack: () -> Unit,
     delivery: Load<DeliveryCard>? = null,
     deliveryActions: DeliveryActions = DeliveryActions(),
+    /** This phone's own switch: not part of the form, so it works with no settings loaded. */
+    phoneNotifications: Boolean = true,
 ) {
     val ready = (form as? Load.Ready)?.value
     SettingsFrame(
@@ -490,6 +492,14 @@ fun NotificationsScreen(
             }
         },
     ) {
+        SettingsGroup(SettingsText.THIS_PHONE) {
+            Switch(
+                checked = phoneNotifications,
+                onCheckedChange = actions.onPhoneNotifications,
+                label = SettingsText.PHONE_NOTIFICATIONS,
+                description = SettingsText.PHONE_NOTIFICATIONS_DESCRIPTION,
+            )
+        }
         if (delivery != null) DeliveryGroup(delivery, deliveryActions)
         when (form) {
             Load.Loading -> SectionSkeleton(SettingsText.NOTIFICATIONS_LOADING)
@@ -510,13 +520,6 @@ fun NotificationsScreen(
 private fun NotificationsFields(values: NotificationValues, actions: NotificationsActions, enabled: Boolean) {
     fun edit(change: NotificationValues) = actions.onChange(change)
     SettingsGroup(SettingsText.GENERAL) {
-        Switch(
-            checked = values.enabled,
-            onCheckedChange = { edit(values.copy(enabled = it)) },
-            label = SettingsText.NOTIFICATIONS_LABEL,
-            description = SettingsText.NOTIFICATIONS_DESCRIPTION,
-            enabled = enabled,
-        )
         Switch(
             checked = values.dmNotifications,
             onCheckedChange = { edit(values.copy(dmNotifications = it)) },
@@ -773,7 +776,7 @@ fun CameraTest(test: DeviceTestModel, actions: VoiceSettingsActions) {
 @Composable
 private fun TestNotes(inCall: Boolean, problem: TestProblem?, denied: String, failed: String, actions: VoiceSettingsActions) {
     when {
-        inCall -> Text(VoiceSettingsText.TEST_IN_CALL, variant = TextVariant.Meta, tone = TextTone.Secondary)
+        inCall || problem == TestProblem.Busy -> Text(VoiceSettingsText.TEST_IN_CALL, variant = TextVariant.Meta, tone = TextTone.Secondary)
         problem == TestProblem.Denied -> {
             Alert(AlertSeverity.Warning, denied, announce = true)
             Button(VoiceSettingsText.OPEN_APP_SETTINGS, onClick = actions.onAppSettings, variant = ButtonVariant.Text)

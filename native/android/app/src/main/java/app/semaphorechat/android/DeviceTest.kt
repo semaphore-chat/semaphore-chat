@@ -24,21 +24,30 @@ import app.semaphorechat.android.voice.MicState
 import io.livekit.android.LiveKit
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.Room
-import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
-import io.livekit.android.room.track.LocalVideoTrackOptions
 import java.nio.FloatBuffer
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import livekit.org.webrtc.Camera2Enumerator
+import livekit.org.webrtc.CameraVideoCapturer
 
 private const val TAG = "SemaphoreDeviceTest"
 
 /** The microphone for a test: frames in 16-bit sample range, from another thread. */
 interface MicSource {
-    /** False when it could not be opened; nothing is then held. */
-    fun start(onFrame: (FloatArray, Int) -> Unit): Boolean
+    /**
+     * False when it could not be opened; nothing is then held. [onEnd] says the recording stopped by
+     * itself (an audio server restart); the mic is still held then, until [stop].
+     */
+    fun start(onFrame: (FloatArray, Int) -> Unit, onEnd: () -> Unit): Boolean
 
     /** Returns once the microphone is released. */
     fun stop()
@@ -49,41 +58,89 @@ interface CameraSource {
     /** Whether there is a front and a back camera. */
     fun canFlip(): Boolean
 
-    /** The preview, or null when it could not be opened; nothing is then held. */
-    fun start(front: Boolean): VideoSurface?
+    /**
+     * Asks for the camera; how it went comes through [events], from another thread. False when it
+     * could not even be asked for; nothing is then held.
+     */
+    fun start(front: Boolean, events: CameraEvents): Boolean
 
     /** Releases the camera. */
     fun stop()
 }
 
+/** What the camera says after [CameraSource.start]. */
+interface CameraEvents {
+    /** The first frame: [video] is the preview. */
+    fun on(video: VideoSurface)
+
+    /** It would not open, was disconnected or froze. */
+    fun failed()
+
+    /** It closed without being asked to. */
+    fun stopped()
+}
+
+/**
+ * One thread's worth of work for every test: a camera opens and closes slowly, so never on the main
+ * thread, and in order, so one page's release is over before the next page's open.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private val DEVICE_WORK: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
+
 /**
  * Settings > Voice & video's mic and camera test. It runs only while its page is on screen (see
  * [DeviceTestHost]'s effects) and no call does ([busy]); nothing is kept, written or sent. The mic
  * goes through a [MicProcessor] of its own, so the level and the gate are the call meter's scale.
- * Main thread only, except the mic's frames.
+ *
+ * Called on the main thread. The devices are opened and released on [work], one after another; each
+ * start has a number, and anything that happens for an overtaken one is dropped.
  */
 class DeviceTest(
     private val mic: MicSource,
     private val camera: CameraSource,
     private val settings: () -> MediaSettings,
     private val busy: () -> Boolean,
+    work: CoroutineDispatcher = DEVICE_WORK,
 ) {
     private val processor = MicProcessor()
     private val model = MutableStateFlow(DeviceTestModel())
+    private val scope = CoroutineScope(SupervisorJob() + work)
+    private val lock = Any()
+    private var micRun = 0
+    private var cameraRun = 0
 
     val state: StateFlow<DeviceTestModel> = model
 
     /** The mic's level and gate while its test runs, else null. */
     fun level(): MicState? = if (model.value.micOn) processor.state() else null
 
-    fun startMic() {
-        if (model.value.micOn || busy()) return
-        processor.newCall()
-        applySettings()
-        val started = runCatching {
-            mic.start { frame, count -> processor.process(FloatBuffer.wrap(frame), count) }
-        }.onFailure { AppLog.w(TAG, "mic test: ${it.javaClass.simpleName}") }.getOrDefault(false)
-        model.update { it.copy(micOn = started, micProblem = if (started) null else TestProblem.Failed) }
+    fun startMic(): Unit = synchronized(lock) {
+        if (model.value.micOn) return
+        if (busy()) {
+            model.update { it.copy(micProblem = TestProblem.Busy) }
+            return
+        }
+        val run = ++micRun
+        model.update { it.copy(micOn = true, micProblem = null) }
+        scope.launch {
+            if (synchronized(lock) { run != micRun }) return@launch
+            processor.newCall()
+            applySettings()
+            val started = runCatching {
+                mic.start(
+                    { frame, count -> processor.process(FloatBuffer.wrap(frame), count) },
+                    { micFailed(run) },
+                )
+            }.onFailure { AppLog.w(TAG, "mic test: ${it.javaClass.simpleName}") }.getOrDefault(false)
+            if (!started) micFailed(run)
+        }
+    }
+
+    private fun micFailed(run: Int): Unit = synchronized(lock) {
+        if (run != micRun) return
+        micRun++
+        model.update { it.copy(micOn = false, micProblem = TestProblem.Failed) }
+        releaseMic()
     }
 
     /** The sliders apply to a running test at once. */
@@ -92,33 +149,70 @@ class DeviceTest(
         processor.update(now.inputVolume, now.sensitivity)
     }
 
-    fun stopMic() {
+    fun stopMic(): Unit = synchronized(lock) {
         if (!model.value.micOn) return
-        runCatching { mic.stop() }.onFailure { AppLog.w(TAG, "mic test stop: ${it.javaClass.simpleName}") }
+        micRun++
         model.update { it.copy(micOn = false) }
+        releaseMic()
     }
 
-    fun startCamera() {
-        if (model.value.cameraOn || busy()) return
-        val front = model.value.front
-        val surface = runCatching { camera.start(front) }
-            .onFailure { AppLog.w(TAG, "camera test: ${it.javaClass.simpleName}") }
-            .getOrNull()
-        val canFlip = surface != null && runCatching { camera.canFlip() }.getOrDefault(false)
-        model.update {
-            it.copy(
-                cameraOn = surface != null,
-                video = surface,
-                canFlip = canFlip,
-                cameraProblem = if (surface != null) null else TestProblem.Failed,
-            )
+    private fun releaseMic() {
+        scope.launch {
+            runCatching { mic.stop() }.onFailure { AppLog.w(TAG, "mic test stop: ${it.javaClass.simpleName}") }
         }
     }
 
-    fun stopCamera() {
+    fun startCamera(): Unit = synchronized(lock) {
+        if (model.value.cameraOn) return
+        if (busy()) {
+            model.update { it.copy(cameraProblem = TestProblem.Busy) }
+            return
+        }
+        val run = ++cameraRun
+        val front = model.value.front
+        model.update { it.copy(cameraOn = true, video = null, canFlip = false, cameraProblem = null) }
+        scope.launch {
+            if (synchronized(lock) { run != cameraRun }) return@launch
+            val asked = runCatching { camera.start(front, events(run)) }
+                .onFailure { AppLog.w(TAG, "camera test: ${it.javaClass.simpleName}") }
+                .getOrDefault(false)
+            if (!asked) {
+                cameraEnded(run, TestProblem.Failed)
+                return@launch
+            }
+            val canFlip = runCatching { camera.canFlip() }.getOrDefault(false)
+            synchronized(lock) { if (run == cameraRun) model.update { it.copy(canFlip = canFlip) } }
+        }
+    }
+
+    private fun events(run: Int) = object : CameraEvents {
+        override fun on(video: VideoSurface): Unit = synchronized(lock) {
+            if (run == cameraRun) model.update { it.copy(video = video) }
+        }
+
+        override fun failed() = cameraEnded(run, TestProblem.Failed)
+
+        override fun stopped() = cameraEnded(run, null)
+    }
+
+    private fun cameraEnded(run: Int, problem: TestProblem?): Unit = synchronized(lock) {
+        if (run != cameraRun) return
+        cameraRun++
+        model.update { it.copy(cameraOn = false, video = null, cameraProblem = problem) }
+        releaseCamera()
+    }
+
+    fun stopCamera(): Unit = synchronized(lock) {
         if (!model.value.cameraOn) return
-        runCatching { camera.stop() }.onFailure { AppLog.w(TAG, "camera test stop: ${it.javaClass.simpleName}") }
+        cameraRun++
         model.update { it.copy(cameraOn = false, video = null) }
+        releaseCamera()
+    }
+
+    private fun releaseCamera() {
+        scope.launch {
+            runCatching { camera.stop() }.onFailure { AppLog.w(TAG, "camera test stop: ${it.javaClass.simpleName}") }
+        }
     }
 
     /** The other camera: the one open is released first. */
@@ -150,7 +244,7 @@ class AndroidMicSource : MicSource {
 
     /** The permission was asked before; without it the recorder does not initialise. */
     @SuppressLint("MissingPermission")
-    override fun start(onFrame: (FloatArray, Int) -> Unit): Boolean {
+    override fun start(onFrame: (FloatArray, Int) -> Unit, onEnd: () -> Unit): Boolean {
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (min <= 0) return false
         val opened = AudioRecord(
@@ -176,7 +270,11 @@ class AndroidMicSource : MicSource {
             val frame = FloatArray(FRAME)
             while (running) {
                 val count = opened.read(samples, 0, FRAME)
-                if (count <= 0) break
+                if (count <= 0) {
+                    // Not our own stop: the recorder died under us.
+                    if (running) onEnd()
+                    break
+                }
                 for (i in 0 until count) frame[i] = samples[i].toFloat()
                 onFrame(frame, count)
             }
@@ -219,21 +317,40 @@ class AndroidCameraSource(context: Context) : CameraSource {
         return CameraCharacteristics.LENS_FACING_FRONT in facing && CameraCharacteristics.LENS_FACING_BACK in facing
     }
 
-    override fun start(front: Boolean): VideoSurface? {
+    override fun start(front: Boolean, events: CameraEvents): Boolean {
         stop()
         return try {
+            val cameras = Camera2Enumerator(app)
+            val name = cameras.deviceNames.firstOrNull { if (front) cameras.isFrontFacing(it) else cameras.isBackFacing(it) }
+                ?: cameras.deviceNames.firstOrNull()
+                ?: return false
             val opened = LiveKit.create(app).also { room = it }
-            val created = opened.localParticipant.createVideoTrack(
-                name = "camera-test",
-                options = LocalVideoTrackOptions(position = if (front) CameraPosition.FRONT else CameraPosition.BACK),
+            var shown: Preview? = null
+            val capturer = cameras.createCapturer(
+                name,
+                object : CameraVideoCapturer.CameraEventsHandler {
+                    override fun onCameraOpening(camera: String) = Unit
+                    override fun onFirstFrameAvailable() {
+                        shown?.let(events::on)
+                    }
+                    override fun onCameraError(error: String) {
+                        AppLog.w(TAG, "camera test: camera error")
+                        events.failed()
+                    }
+                    override fun onCameraDisconnected() = events.failed()
+                    override fun onCameraFreezed(error: String) = events.failed()
+                    override fun onCameraClosed() = events.stopped()
+                },
             )
+            val created = opened.localParticipant.createVideoTrack(name = "camera-test", capturer = capturer)
             track = created
+            shown = Preview(opened, created).also { preview = it }
             created.startCapture()
-            Preview(opened, created).also { preview = it }
+            true
         } catch (failed: Exception) {
             AppLog.w(TAG, "camera test: ${failed.javaClass.simpleName}")
             stop()
-            null
+            false
         }
     }
 
@@ -254,6 +371,7 @@ class AndroidCameraSource(context: Context) : CameraSource {
         private val renderers = mutableSetOf<TextureViewRenderer>()
         private var closed = false
 
+        @Synchronized
         override fun attach(renderer: TextureViewRenderer) {
             if (closed) return
             room.initVideoRenderer(renderer)
@@ -261,12 +379,14 @@ class AndroidCameraSource(context: Context) : CameraSource {
             renderers += renderer
         }
 
+        @Synchronized
         override fun detach(renderer: TextureViewRenderer) {
             if (!renderers.remove(renderer)) return
             track.removeRenderer(renderer)
             renderer.release()
         }
 
+        @Synchronized
         fun close() {
             renderers.toList().forEach(::detach)
             closed = true
