@@ -219,6 +219,25 @@ class AuthScreensTest {
         rule.onNodeWithText(StartText.SIGN_IN_AGAIN).assertDoesNotExist()
     }
 
+    @Test
+    fun aServerTooOldOffersToTryAgainOrChangeServer() {
+        var retried = 0
+        var other = 0
+        show {
+            StartScreen(
+                StartState.TooOld(server.url, "Title", "Why."),
+                onRetry = { retried++ },
+                onOtherServer = { other++ },
+            )
+        }
+        rule.onNodeWithText("Title").assertExists()
+        rule.onNodeWithText("Why.").assertExists()
+        rule.onNodeWithText(StartText.TRY_AGAIN).performClick()
+        rule.onNodeWithText(StartText.CHANGE_SERVER).performClick()
+        assertEquals(1, retried)
+        assertEquals(1, other)
+    }
+
     private fun holds(label: String, type: ContentType) =
         rule.onNodeWithContentDescription(label).assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentType, type))
 

@@ -63,6 +63,8 @@ sealed interface ConnectFailure {
     data object TlsRefused : ConnectFailure
     /** Something answered, but not a Semaphore server. */
     data object NotSemaphore : ConnectFailure
+    /** The server is older than this app works with; both lines are core's. */
+    data class ServerTooOld(val title: String, val message: String) : ConnectFailure
     /** The server has no users yet: it is set up in a browser first. */
     data class NeedsSetup(val url: String) : ConnectFailure
     /** The server answered with an error. */
@@ -110,6 +112,12 @@ sealed interface StartState {
      * server error, whose [message] is safe to show.
      */
     data class Unreachable(val server: String, val code: String, val message: String) : StartState
+
+    /**
+     * The server is older than this app works with; [title] and [message] are core's. The stored
+     * session is kept, to try again once the server is updated.
+     */
+    data class TooOld(val server: String, val title: String, val message: String) : StartState
 
     companion object {
         const val STORE_UNREADABLE = "STORE_UNREADABLE"

@@ -200,6 +200,9 @@ pub enum ProbeOutcome {
     TlsRefused { message: String },
     /// Something answered, but not as a Semaphore server does.
     NotSemaphore,
+    /// A Semaphore server, older than this app works with ([`crate::compat`]). `name` is its
+    /// own, when it has one.
+    TooOld { url: String, name: Option<String> },
     /// The server answered with an error.
     Failed { error: ErrorView },
 }
@@ -215,6 +218,9 @@ pub enum RestoreOutcome {
     Refused,
     /// The server didn't answer, or failed. The stored session is kept: try again.
     Unreachable { error: ErrorView },
+    /// The server is older than this app works with ([`crate::compat`]). The stored session is
+    /// untouched, to try again once the server is updated.
+    TooOld { url: String, name: Option<String> },
 }
 
 #[cfg(test)]

@@ -290,10 +290,22 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         // a control of `passwordSignIn: null` is an older server.
         "passwordSignIn": true,
         "oidc": null,
+        // Sent from 0.18.0; a control of `apiLevel: null` is 0.16.x or 0.17.x.
+        "apiLevel": 1,
     });
     if let Some(object) = settings.as_object_mut() {
-        for (key, value) in &crate::lock(&inner.accounts).public_settings {
+        let accounts = crate::lock(&inner.accounts);
+        for (key, value) in &accounts.public_settings {
             object.insert(key.clone(), value.clone());
+        }
+        if accounts.old_server {
+            object.insert("apiLevel".into(), serde_json::Value::Null);
+        }
+        // Fields a server may be too old to send at all.
+        for key in ["apiLevel", "attachmentTypeCaps"] {
+            if object.get(key).is_some_and(|value| value.is_null()) {
+                object.remove(key);
+            }
         }
         // An older server sends neither field.
         if object

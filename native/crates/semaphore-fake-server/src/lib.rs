@@ -985,6 +985,11 @@ impl FakeServer {
 
     /// From now on an upload's bytes are only counted and hashed ([`Self::upload_digests`]), so a
     /// test can send a large file without this server holding it.
+    /// Whether it is a server older than the apps work with (`old_server` on the control).
+    pub fn set_old_server(&self, old: bool) {
+        lock(&self.inner.accounts).old_server = old;
+    }
+
     pub fn set_count_uploads(&self, count: bool) {
         self.inner
             .count_uploads

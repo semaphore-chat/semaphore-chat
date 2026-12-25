@@ -48,6 +48,18 @@ pub fn sign_out_notice(reason: SignOutReason) -> Option<String> {
     semaphore_core::auth_forms::sign_out_notice(reason).map(str::to_owned)
 }
 
+/// The title said for a server older than this app works with (`semaphore_core::compat`).
+#[uniffi::export]
+pub fn server_too_old_title() -> String {
+    semaphore_core::compat::SERVER_TOO_OLD_TITLE.to_owned()
+}
+
+/// The line under it, naming the server by `name`, or else by its address.
+#[uniffi::export]
+pub fn server_too_old_text(url: String, name: Option<String>) -> String {
+    semaphore_core::compat::server_too_old_text(&url, name.as_deref())
+}
+
 /// How long to wait before the next try at restoring a session after `failures` failed ones.
 #[uniffi::export]
 pub fn retry_delay(failures: u32, retry_after_ms: Option<u64>) -> std::time::Duration {
@@ -187,6 +199,7 @@ pub enum ProbeOutcome {
     Unreachable { message: String },
     TlsRefused { message: String },
     NotSemaphore,
+    TooOld { url: String, name: Option<String> },
     Failed { error: ErrorView },
 }
 

@@ -10,6 +10,7 @@ pub mod backend;
 pub mod cache;
 pub mod channel_presets;
 pub mod client;
+pub mod compat;
 pub mod commands;
 pub mod community_forms;
 pub mod composer;

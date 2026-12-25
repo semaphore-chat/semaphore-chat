@@ -1,12 +1,14 @@
-//! The screen that stands in for the app while the stored session can't be checked: the server
-//! didn't answer. The session is still there; the app tries again by itself (`app/root/startup.rs`)
-//! and says so. Drawn by the owner, which keeps the timers.
+//! The screens that stand in for the app while the stored session can't be used: the server
+//! didn't answer, or is older than this app works with. The session is still there; for a server
+//! that didn't answer the app tries again by itself (`app/root/startup.rs`) and says so. Drawn by
+//! the owner, which keeps the timers.
 
 use crate::kit::{Button, Variant, spacing, text};
 use crate::theme::SemTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::auth_forms::{SignInProblem, sign_in_problem, sign_in_problem_text};
+use semaphore_core::compat::{SERVER_TOO_OLD_TITLE, server_too_old_text};
 use semaphore_core::model::ErrorView;
 
 /// The line under the title: what the app is doing about it. By the error's code alone; never the
@@ -73,6 +75,54 @@ pub fn restore_unreachable(
         )
 }
 
+/// "This server needs an update", naming it, and the two ways on: another server, or try again.
+/// While `retrying`, the button spins.
+pub fn restore_server_too_old(
+    url: &str,
+    name: Option<&str>,
+    retrying: bool,
+    change_server: impl Fn(&mut Window, &mut App) + 'static,
+    try_again: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Stateful<Div> {
+    let sem = cx.sem().clone();
+    div()
+        .id("restore-too-old")
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(spacing(1.5))
+        .p(spacing(2.))
+        .child(text(Variant::H5, SERVER_TOO_OLD_TITLE).text_center())
+        .child(
+            div()
+                .w_full()
+                .max_w(px(480.))
+                .text_color(sem.role.text_secondary)
+                .child(text(Variant::Body2, server_too_old_text(url, name)).text_center()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .gap(spacing(1.))
+                .child(
+                    Button::new("restore-change-server", "Change server")
+                        .text()
+                        .on_click(move |_, window, cx| change_server(window, cx)),
+                )
+                .child(
+                    Button::new("restore-retry", "Try again")
+                        .primary()
+                        .loading(retrying)
+                        .on_click(move |_, window, cx| try_again(window, cx)),
+                ),
+        )
+}
+
 #[cfg(feature = "stories")]
 pub(super) fn stories() -> Vec<crate::stories::Story> {
     use crate::stories::Story;
@@ -106,7 +156,46 @@ pub(super) fn stories() -> Vec<crate::stories::Story> {
         }
     }
 
+    struct TooOld {
+        url: &'static str,
+        name: Option<&'static str>,
+        retrying: bool,
+    }
+
+    impl Render for TooOld {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .bg(cx.sem().role.ground)
+                .text_color(cx.sem().role.text)
+                .child(restore_server_too_old(
+                    self.url,
+                    self.name,
+                    self.retrying,
+                    |_, _| {},
+                    |_, _| {},
+                    cx,
+                ))
+        }
+    }
+
     vec![
+        Story::new("restore-server-too-old", |_, _, cx| {
+            cx.new(|_| TooOld {
+                url: "https://chat.example.com",
+                name: Some("Couch Co-op"),
+                retrying: false,
+            })
+            .into()
+        }),
+        Story::new("restore-server-too-old-long-address", |_, _, cx| {
+            cx.new(|_| TooOld {
+                url: "https://a-rather-long-server-name-for-the-weekend-crew.chat.example.community:8443",
+                name: None,
+                retrying: true,
+            })
+            .into()
+        }),
         Story::new("restore-unreachable-waiting", |_, _, cx| {
             cx.new(|_| Waiting {
                 server: "chat.example.com",

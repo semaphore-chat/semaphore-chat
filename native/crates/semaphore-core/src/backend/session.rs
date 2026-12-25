@@ -70,6 +70,13 @@ pub trait SessionBackend: Send + Sync {
     async fn user_controller_get_user_by_id(&self, id: String) -> BackendResult<wire::UserEntity>;
 
     // Instance
+    /// Asks the server set last for `GET /roles/community/{id}/styles` with no token and any
+    /// id, for [`crate::compat::server_is_too_old`]: only how it is refused matters. A backend
+    /// that has no such call says so, which counts as not known.
+    async fn role_styles_anonymously(&self) -> BackendResult<()> {
+        Err(unsupported("asking how old a server is"))
+    }
+
     /// Before sign-in, against the server URL set last. A backend that has no such call says so.
     async fn instance_controller_get_public_settings(
         &self,

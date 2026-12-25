@@ -715,6 +715,69 @@ class AppFlowJvmTest {
     }
 
     @Test
+    fun aServerTooOldKeepsTheSessionAndTryAgainGoesInAfterTheUpdate() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-too-old").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        runBlocking { first.host.core().signIn(server!!, "me", "pw") }
+        until("the first session") { first.host.core().session() is SessionState.SignedIn }
+        first.close()
+
+        control("old_server", """{"old":true}""")
+        val second = launch(dir, secrets, last)
+        try {
+            val state = { second.model.start.value }
+            until("the too-old start") { state() is StartState.TooOld }
+            assertEquals("This server needs an update", (state() as StartState.TooOld).title)
+            assertEquals(Route.Start, second.model.navigator.top)
+            second.model.retryRestore()
+            until("the retry to say the same") { second.core.restores.get() >= 2 && state() is StartState.TooOld }
+            // "Change server": the connect screen, where connecting says it inline.
+            second.model.useAnotherServer()
+            assertEquals(Route.Connect, second.model.navigator.top)
+            second.model.connect()
+            until("the inline message") { second.model.connect.value.failure is ConnectFailure.ServerTooOld }
+        } finally {
+            second.close()
+            control("old_server", """{"old":false}""")
+        }
+
+        // The stored session outlived all of it.
+        val third = launch(dir, secrets, last)
+        try {
+            until("the restored Lounge") { (third.model.navigator.top as? Route.Community)?.id != null }
+        } finally {
+            third.close()
+        }
+    }
+
+    @Test
+    fun tryAgainAfterTheServerWasUpdatedGoesIn() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-updated").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        runBlocking { first.host.core().signIn(server!!, "me", "pw") }
+        until("the first session") { first.host.core().session() is SessionState.SignedIn }
+        first.close()
+
+        control("old_server", """{"old":true}""")
+        val second = launch(dir, secrets, last)
+        try {
+            until("the too-old start") { second.model.start.value is StartState.TooOld }
+            control("old_server", """{"old":false}""")
+            second.model.retryRestore()
+            until("the Lounge") { (second.model.navigator.top as? Route.Community)?.id != null }
+        } finally {
+            control("old_server", """{"old":false}""")
+            second.close()
+        }
+    }
+
+    @Test
     fun retryRestoreByHandAndUseAnotherServerFromUnreachable() {
         assumeTrue("android.sh passes the fake server", server != null)
         val dir = Files.createTempDirectory("semaphore-flow-offline2").toFile()

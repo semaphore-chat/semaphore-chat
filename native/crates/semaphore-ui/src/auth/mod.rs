@@ -34,8 +34,9 @@ pub use reset::{
     TOO_LONG as RESET_TOO_LONG, TOO_SHORT as RESET_TOO_SHORT, can_submit as can_submit_reset,
     target_line as reset_target_line, validate_reset,
 };
-pub use restore::{restore_hint, restore_unreachable};
+pub use restore::{restore_hint, restore_server_too_old, restore_unreachable};
 
+use semaphore_core::compat::{SERVER_TOO_OLD_TITLE, server_too_old_text};
 use crate::kit::{
     Alert, Button, ButtonSize, LiveElement, SelectField, Severity, Spinner, TextField, Variant,
     link, select_state, spacing, submit_on_enter, text, text_state,
@@ -89,6 +90,10 @@ pub fn probe_problem_text(outcome: &ProbeOutcome) -> Option<String> {
             "Can't reach that server. Check the address and your connection, then try again.".into()
         }
         ProbeOutcome::TlsRefused { .. } => "The connection isn't secure. This computer doesn't trust the server's certificate, or the server doesn't use HTTPS at that address.".into(),
+        ProbeOutcome::TooOld { url, name } => format!(
+            "{SERVER_TOO_OLD_TITLE}. {}",
+            server_too_old_text(url, name.as_deref())
+        ),
         ProbeOutcome::NotSemaphore => "That isn't a Semaphore Chat server. Something answered at that address, but not Semaphore Chat. Check the address.".into(),
         // With nothing of the server's to add, the line says it all.
         ProbeOutcome::Failed { error } if error.message.trim().is_empty() => error.line().into(),
@@ -1394,6 +1399,22 @@ pub fn stories() -> Vec<crate::stories::Story> {
                     ),
                 },
                 SessionState::SignedOut,
+                window,
+                cx,
+            )
+        }),
+        // A server too old for this app, its name the longest part.
+        Story::new("auth-server-too-old", |_, window, cx| {
+            screen_at(
+                AuthStep::ServerUrl {
+                    testing: false,
+                    error: probe_problem_text(&semaphore_core::model::ProbeOutcome::TooOld {
+                        url: "https://chat.example.com".into(),
+                        name: Some("The weekend crew's rather long server name".into()),
+                    }),
+                },
+                SessionState::SignedOut,
+                "https://chat.example.com",
                 window,
                 cx,
             )
