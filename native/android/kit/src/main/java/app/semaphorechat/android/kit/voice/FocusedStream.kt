@@ -4,18 +4,23 @@ package app.semaphorechat.android.kit.voice
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,20 +29,23 @@ import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.IconButtonVariant
+import app.semaphorechat.android.kit.Kit
 
 /**
- * Someone's screen share, large (the web's focused layout): the share fills the space above, and
- * everyone in the call sits in a strip under it that scrolls sideways. The share's demand is
- * [VideoTileRequest.focused], at its real size; the strip's cameras are demanded too. A press of
- * the share, or [onBack], goes back to the grid, and the share's corner has that button: the grid
- * icon, beside [onFullscreen]'s fullscreen button and [onStopWatching]'s Stop watching when there
- * are. The strip draws only the cameras we watch; the others are avatars (their options sheet
- * offers Watch camera). A long press of the share, or
- * a press of someone in the strip, calls [onOpenPerson] with their id.
+ * One stream large (the web's focused layout): someone's screen share, or a camera (your own
+ * included, mirrored), with the whole picture visible. Everyone else is in a strip under it that
+ * scrolls sideways, or beside it where the space is much wider than it is tall. The large tile's demand
+ * is [VideoTileRequest.focused], at its real size; the strip's watched cameras are demanded small.
+ *
+ * A press of the large tile, or [onBack], goes back to the grid, and its corner has that button:
+ * the grid icon; on a share also [onFullscreen]'s fullscreen button and [onStopWatching]'s Stop
+ * watching when there are. A long press of the large tile calls [onOpenPerson] with their id. In
+ * the strip a press of a share ([onOpenShare]) or of a camera ([onOpenCamera], which Watch calls
+ * too) shows that one large instead; a press of an avatar, or a long press of anyone, opens options.
  */
 @Composable
-fun FocusedShare(
-    sharer: VoiceParticipant,
+fun FocusedStream(
+    stream: CallTile,
     people: List<VoiceParticipant>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -47,75 +55,141 @@ fun FocusedShare(
     onStopWatching: (() -> Unit)? = null,
     /** Another share in the strip, or someone's Live mark, was pressed: show theirs large. */
     onOpenShare: ((String) -> Unit)? = null,
+    /** A camera in the strip was pressed, or its Watch: show it large. */
+    onOpenCamera: ((String) -> Unit)? = null,
 ) {
-    val others = people.filter { it.live && it.id != sharer.id }
+    val person = stream.person
+    val share = stream is CallTile.Screen
+    // The large one is not repeated in the strip: the same track would be drawn and demanded twice.
+    val shares = people.filter { it.live }.map { CallTile.Screen(it) }.filter { it.key != stream.key }
+    val others = people.map { CallTile.Person(it) }.filter { it.key != stream.key }
+    val strip: List<CallTile> = shares + others
     val gap = Tokens.Space.Sm
     val stripTile = 88.dp
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val density = LocalDensity.current
-        val shareHeight = maxHeight - stripTile - gap
-        val shareWidthPx = with(density) { maxWidth.roundToPx() }
-        val shareHeightPx = with(density) { shareHeight.roundToPx() }
-        val stripPx = with(density) { stripTile.roundToPx() }
-        val demands = listOfNotNull(tileDemand(CallTile.Screen(sharer), shareWidthPx, shareHeightPx, focused = true)) +
-            (others.map { CallTile.Screen(it) } + people.map { CallTile.Person(it) })
-                .mapNotNull { tileDemand(it, stripPx, stripPx) }
-        LaunchedEffect(demands) { onVideoTiles(demands) }
-        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-            ScreenShareTile(
-                sharer,
-                Modifier.fillMaxWidth().height(shareHeight),
-                focused = true,
-                // Real buttons take the corner the tile's own icon would use.
-                showActionIcon = false,
-                onClick = onBack,
-                onLongClick = onOpenPerson?.let { open -> { open(sharer.id) } },
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
-            ) {
-                // The other shares lead the strip, so a press moves between them.
-                others.forEach { other ->
-                    key("screen:" + other.id) {
-                        CallTileView(CallTile.Screen(other), GridBucket.Crowd, Modifier.size(stripTile), onOpenShare, onOpenPerson)
-                    }
-                }
-                people.forEach { person ->
-                    key(person.id) {
+    val stripTiles = remember {
+        movableContentOf { tiles: List<CallTile>, openShare: ((String) -> Unit)?, openCamera: ((String) -> Unit)?, openPerson: ((String) -> Unit)? ->
+            // The other shares lead the strip, so a press moves between them.
+            tiles.forEach { tile ->
+                key(tile.key) {
+                    if (tile is CallTile.Screen) {
+                        CallTileView(tile, GridBucket.Crowd, Modifier.size(stripTile), openShare, openPerson)
+                    } else {
                         // No Live mark down here: it would cover the avatar, and the shares lead the strip.
-                        val unmarked = person.copy(screenTrack = null)
-                        CallTileView(CallTile.Person(unmarked), GridBucket.Crowd, Modifier.size(stripTile), null, onOpenPerson)
+                        val unmarked = CallTile.Person(tile.person.copy(screenTrack = null))
+                        val watch = openCamera?.let { open -> { id: String, _: StreamKind -> open(id) } }
+                        CallTileView(unmarked, GridBucket.Crowd, Modifier.size(stripTile), null, openPerson, watch, openCamera)
                     }
                 }
             }
         }
-        Row(
-            modifier = Modifier.align(Alignment.TopEnd).padding(Tokens.Space.Xs),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            onStopWatching?.let { stop ->
+    }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        // Only where the space is clearly wide (a phone on its side): a squarish one keeps the strip under.
+        val beside = maxWidth > maxHeight * 1.5f
+        val taken = if (strip.isEmpty()) 0.dp else stripTile + gap
+        val width = if (beside) maxWidth - taken else maxWidth
+        val height = if (beside) maxHeight else maxHeight - taken
+        val widthPx = with(density) { width.roundToPx() }
+        val heightPx = with(density) { height.roundToPx() }
+        val stripPx = with(density) { stripTile.roundToPx() }
+        val demands = listOfNotNull(tileDemand(stream, widthPx, heightPx, focused = true)) +
+            strip.mapNotNull { tileDemand(it, stripPx, stripPx) }
+        LaunchedEffect(demands) { onVideoTiles(demands) }
+        // The large tile keeps its place in the tree when the strip moves, so its video stays.
+        Box(Modifier.size(width, height)) {
+            key(stream.key) {
+                when (stream) {
+                    is CallTile.Screen -> ScreenShareTile(
+                        person,
+                        Modifier.fillMaxSize(),
+                        focused = true,
+                        // Real buttons take the corner the tile's own icon would use.
+                        showActionIcon = false,
+                        onClick = onBack,
+                        onLongClick = onOpenPerson?.let { open -> { open(person.id) } },
+                    )
+                    is CallTile.Person -> LargeCamera(person, onBack, onOpenPerson)
+                }
+            }
+            Row(
+                modifier = Modifier.align(Alignment.TopEnd).padding(Tokens.Space.Xs),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                onStopWatching?.takeIf { share }?.let { stop ->
+                    IconButton(
+                        icon = Icons.EyeOff,
+                        label = WatchText.STOP_WATCHING_STREAM,
+                        onClick = stop,
+                        variant = IconButtonVariant.Soft,
+                    )
+                }
+                onFullscreen?.takeIf { share }?.let { fullscreen ->
+                    IconButton(
+                        icon = Icons.Maximize,
+                        label = FocusedShareText.FULLSCREEN,
+                        onClick = fullscreen,
+                        variant = IconButtonVariant.Soft,
+                    )
+                }
                 IconButton(
-                    icon = Icons.EyeOff,
-                    label = WatchText.STOP_WATCHING_STREAM,
-                    onClick = stop,
+                    icon = Icons.LayoutGrid,
+                    label = shareTileAction(focused = true),
+                    onClick = onBack,
                     variant = IconButtonVariant.Soft,
                 )
             }
-            onFullscreen?.let { fullscreen ->
-                IconButton(
-                    icon = Icons.Maximize,
-                    label = FocusedShareText.FULLSCREEN,
-                    onClick = fullscreen,
-                    variant = IconButtonVariant.Soft,
-                )
+        }
+        if (strip.isNotEmpty()) {
+            if (beside) {
+                Column(
+                    modifier = Modifier.align(Alignment.TopEnd).width(stripTile).fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
+                ) {
+                    stripTiles(strip, onOpenShare, onOpenCamera, onOpenPerson)
+                }
+            } else {
+                Row(
+                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                ) {
+                    stripTiles(strip, onOpenShare, onOpenCamera, onOpenPerson)
+                }
             }
-            IconButton(
-                icon = Icons.LayoutGrid,
-                label = shareTileAction(focused = true),
-                onClick = onBack,
-                variant = IconButtonVariant.Soft,
+        }
+    }
+}
+
+/** A camera filling the large view, whole: its video, or the avatar until the first one is in. */
+@Composable
+private fun LargeCamera(person: VoiceParticipant, onBack: () -> Unit, onOpenPerson: ((String) -> Unit)?) {
+    PersonPress(
+        person,
+        Modifier.fillMaxSize(),
+        onOpenPerson,
+        onView = onBack,
+        viewLabel = shareTileAction(focused = true),
+    ) { inner ->
+        // The grid button sits in the top corner the mute marks have.
+        val inset = Kit.density.hitArea + Tokens.Space.Xs
+        Box(inner) {
+            VideoTile(
+                person,
+                GridBucket.Solo,
+                person.video,
+                Modifier.fillMaxSize(),
+                mirror = person.self,
+                fit = true,
+                badgesEndInset = inset,
+            )
+            TileMarks(
+                person.copy(screenTrack = null),
+                GridBucket.Solo,
+                Modifier.align(Alignment.TopStart),
+                badgesEndInset = inset,
             )
         }
     }

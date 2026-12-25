@@ -26,7 +26,8 @@ import app.semaphorechat.android.kit.voice.CallBar
 import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
-import app.semaphorechat.android.kit.voice.FocusedShare
+import app.semaphorechat.android.kit.voice.CallTile
+import app.semaphorechat.android.kit.voice.FocusedStream
 import app.semaphorechat.android.kit.voice.IncomingCallBanner
 import app.semaphorechat.android.kit.voice.IncomingCallScreen
 import app.semaphorechat.android.kit.voice.ParticipantGrid
@@ -415,7 +416,7 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
             if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface, screenWatched = true) else p
         }
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
-            FocusedShare(people[1], people, onBack = none, onFullscreen = none, onStopWatching = none)
+            FocusedStream(CallTile.Screen(people[1]), people, onBack = none, onFullscreen = none, onStopWatching = none)
         }
     },
     // The Live mark over a picture: sharers whose camera is watched, one on a poor connection too.
@@ -462,7 +463,7 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         val people = voiceRoom(6).mapIndexed { i, p ->
             if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface, screenWatched = true) else p
         }
-        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { FocusedShare(people[1], people, onBack = none) }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { FocusedStream(CallTile.Screen(people[1]), people, onBack = none) }
     },
     Story("kit-audio-output-sheet") {
         Column(Modifier.fillMaxWidth().padding(Tokens.Space.Md)) { Text("The call under the sheet") }

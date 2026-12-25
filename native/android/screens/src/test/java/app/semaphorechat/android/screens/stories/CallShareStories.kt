@@ -7,10 +7,18 @@ import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.FakeVideoSurface
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.voiceRoom
+import app.semaphorechat.android.kit.voice.TileSound
+import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.FullscreenShare
 import app.semaphorechat.android.screens.VoiceCallScreen
 
 private val none: () -> Unit = {}
+
+/** [people] with watched cameras, their pictures in, at [on]. */
+private fun cameras(people: List<VoiceParticipant>, on: Set<Int>): List<VoiceParticipant> =
+    people.mapIndexed { i, p ->
+        if (i in on) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true) else p
+    }
 
 val CALL_SHARE_STORIES: List<Story> = listOf(
     Story("screen-voice-share-remote") {
@@ -40,12 +48,46 @@ val CALL_SHARE_STORIES: List<Story> = listOf(
         }
         Call(call(people = people), focused = "u-1")
     },
-    // Several shares: the others lead the strip under the large one. Also at tablet sizes.
-    Story("screen-voice-share-focused-several") {
+    // Several shares: the others lead the strip under the large one (beside it where the space is
+    // much wider than tall).
+    Story("screen-voice-share-focused-several", ALL_STORY_SIZES) {
         val people = sharing(sharing(sharing(CLEAN(4), 1), 2), 3).map {
             if (it.id == "u-3") it.copy(screenVideo = null, screenWatched = false) else it
         }
         Call(call(people = people), focused = "u-1")
+    },
+    // A camera shown large: yours alone (no strip), one of twelve, one of twelve with a long name,
+    // one whose picture isn't in yet, and in the Lounge frame.
+    Story("screen-voice-camera-focused-one", ALL_STORY_SIZES) {
+        val people = cameras(CLEAN(1), setOf(0))
+        Call(call(people = people).copy(cameraOn = true), camera = people[0].id)
+    },
+    Story("screen-voice-camera-focused-twelve", ALL_STORY_SIZES) {
+        val people = sharing(cameras(voiceRoom(12), setOf(1, 3, 5)), 2)
+        Call(call(people = people), camera = people[1].id)
+    },
+    Story("screen-voice-camera-focused-long-name") {
+        val people = cameras(CLEAN(4), setOf(1)).map {
+            if (it.self) it else it.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder", muted = true, deafened = true)
+        }
+        Call(call(people = people), camera = people[1].id)
+    },
+    // A sound with the longest name the server takes, beside the mute marks.
+    Story("screen-voice-camera-focused-sound") {
+        val people = cameras(CLEAN(3), setOf(1)).map {
+            if (it.self) it else it.copy(muted = true, deafened = true, sound = TileSound("\uD83D\uDCEF", "Airhorn from the back of the room, very loud indeed"))
+        }
+        Call(call(people = people), camera = people[1].id)
+    },
+    Story("screen-voice-camera-focused-loading") {
+        val people = cameras(CLEAN(3), setOf(1)).map { it.copy(video = null) }
+        Call(call(people = people), camera = people[1].id)
+    },
+    Story("screen-voice-camera-focused-wide", ALL_STORY_SIZES) {
+        val people = cameras(CLEAN(5), setOf(1, 3))
+        WideLounge(phonePane = PhonePane.Centre) {
+            VoiceCallScreen(call(people = people), none, none, none, none, none, onResume = none, focusedCamera = people[1].id)
+        }
     },
     Story("screen-voice-share-several-long-names") {
         val people = sharing(sharing(CLEAN(3), 1), 2).map {
