@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -335,7 +336,8 @@ const val TILE_SOUND_TAG = "tile-sound"
 /**
  * The tile's top-start row (desktop's): a poor or lost connection, then the sound they are playing,
  * cut with an ellipsis before it reaches a video tile's mute marks in the other corner; where that
- * leaves no readable part of the name, its emoji alone ([TileSound.chipText]). Silent: the tile's
+ * leaves no readable part of the name, its emoji alone ([TileSound.chipText]). A sharer's Live chip
+ * leads the row, or goes under it where the mute marks leave it too little. Silent: the tile's
  * description says both.
  */
 @Composable
@@ -353,30 +355,42 @@ internal fun TileMarks(
     } else {
         videoBadgeSize(bucket) * marks + Tokens.Space.Xs * (marks + 2)
     }
-    Row(
-        modifier = modifier.padding(Tokens.Space.Sm).padding(end = clear + badgesEndInset),
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
-        // The Live mark's touch area is taller than the marks beside it: keep them level with it.
-        verticalAlignment = if (person.live && onOpenShare != null) Alignment.Top else Alignment.CenterVertically,
-    ) {
-        if (person.live) LiveMark(onOpenShare)
-        TileQuality(person.quality)
-        person.sound?.let { sound ->
-            val measurer = rememberTextMeasurer()
-            val style = kitTextStyle(TextVariant.Small)
-            BoxWithConstraints(Modifier.weight(1f, fill = false)) {
-                val room = with(LocalDensity.current) { (maxWidth - Tokens.Space.Xs * 2).roundToPx() }
-                val text = sound.chipText(room) { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width }
-                Box(
-                    Modifier
-                        .clearAndSetSemantics { testTag = TILE_SOUND_TAG }
-                        .clip(RoundedCornerShape(Tokens.Radius.Sm))
-                        .background(Kit.palette.surface)
-                        .padding(horizontal = Tokens.Space.Xs, vertical = Tokens.Space.TwoXs),
-                ) {
-                    Text(text, variant = TextVariant.Small, tone = TextTone.Default, truncate = true)
+    BoxWithConstraints(modifier.padding(Tokens.Space.Sm)) {
+        // Beside the mute marks where the chip fits whole, else on a line of its own under them.
+        val liveWidth = rememberTextMeasurer().measure(LIVE_MARK, kitTextStyle(TextVariant.Tag), softWrap = false, maxLines = 1).size.width
+        val liveBelow = person.live && marks > 0 &&
+            maxWidth - clear - badgesEndInset < with(LocalDensity.current) { liveWidth.toDp() } + Tokens.Space.Sm * 2
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+            Row(
+                modifier = Modifier
+                    .padding(end = clear + badgesEndInset)
+                    // The marks' line stays, so the Live chip under it is clear of them.
+                    .heightIn(min = if (liveBelow) videoBadgeSize(bucket) else 0.dp),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+                // The Live mark's touch area is taller than the marks beside it: keep them level with it.
+                verticalAlignment = if (person.live && !liveBelow && onOpenShare != null) Alignment.Top else Alignment.CenterVertically,
+            ) {
+                if (person.live && !liveBelow) LiveMark(onOpenShare)
+                TileQuality(person.quality)
+                person.sound?.let { sound ->
+                    val measurer = rememberTextMeasurer()
+                    val style = kitTextStyle(TextVariant.Small)
+                    BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                        val room = with(LocalDensity.current) { (maxWidth - Tokens.Space.Xs * 2).roundToPx() }
+                        val text = sound.chipText(room) { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width }
+                        Box(
+                            Modifier
+                                .clearAndSetSemantics { testTag = TILE_SOUND_TAG }
+                                .clip(RoundedCornerShape(Tokens.Radius.Sm))
+                                .background(Kit.palette.surface)
+                                .padding(horizontal = Tokens.Space.Xs, vertical = Tokens.Space.TwoXs),
+                        ) {
+                            Text(text, variant = TextVariant.Small, tone = TextTone.Default, truncate = true)
+                        }
+                    }
                 }
             }
+            if (liveBelow) LiveMark(onOpenShare)
         }
     }
 }

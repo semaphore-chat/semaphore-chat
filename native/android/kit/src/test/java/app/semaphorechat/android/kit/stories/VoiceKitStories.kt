@@ -58,6 +58,15 @@ private fun Window(tile: CallTile?, fallback: VoiceParticipant? = null, line: St
 }
 
 @Composable
+private fun SmallestWindows(line: String) {
+    Column(Modifier.padding(Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+        CallWindowTile(null, VideoParticipant, line, micOff = true, Modifier.size(108.dp, 192.dp))
+        CallWindowTile(null, VideoParticipant, line, micOff = true, Modifier.size(192.dp, 108.dp))
+        CallWindowTile(null, VideoParticipant, line, micOff = true, Modifier.size(258.dp, 108.dp))
+    }
+}
+
+@Composable
 private fun Labelled(label: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         Text(label, variant = app.semaphorechat.android.kit.TextVariant.Meta, tone = app.semaphorechat.android.kit.TextTone.Secondary)
@@ -351,6 +360,9 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     },
     Story("kit-call-window-avatar") { Window(null, fallback = VideoParticipant, line = VideoParticipant.name) },
     Story("kit-call-window-reconnecting") { Window(null, fallback = VideoParticipant, line = "Reconnecting voice\u2026") },
+    // The smallest windows Android makes (108 dp on the short side), at the usual and the largest text.
+    Story("kit-call-window-reconnecting-smallest") { SmallestWindows("Reconnecting\u2026") },
+    Story("kit-call-window-reconnecting-large-text") { LargeText { SmallestWindows("Reconnecting\u2026") } },
     Story("kit-call-window-on-hold") { Window(null, fallback = VideoParticipant, line = "On hold", micOff = true) },
     Story("kit-call-window-mic-off") {
         Window(CallTile.Person(VideoParticipant.copy(video = FakeVideoSurface)), micOff = true)

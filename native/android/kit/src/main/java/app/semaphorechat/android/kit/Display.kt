@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -121,7 +122,8 @@ fun Pill(
     }
     Row(
         modifier = modifier
-            .height(if (small) Tokens.Icon.Lg else Tokens.Icon.Xl)
+            // At least this tall: large text makes the chip taller rather than cut.
+            .heightIn(min = if (small) Tokens.Icon.Lg else Tokens.Icon.Xl)
             .clip(CircleShape)
             .background(background)
             .padding(horizontal = Tokens.Space.Sm),

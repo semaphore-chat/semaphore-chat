@@ -110,6 +110,9 @@ open class CallService : Service() {
     private var muted = false
     private var cameraOn = false
 
+    /** The foreground type the service holds now has the camera in it. */
+    private var cameraTypeHeld = false
+
     /** Telecom tracks the call now (the controller's tracked set is non-empty). */
     private var tracked = false
 
@@ -247,33 +250,53 @@ open class CallService : Service() {
     }
 
     /**
-     * Enters the foreground with the type the call has. If the system refuses it, the camera type
-     * goes first (see [dropCamera]); if it still refuses, the mic type goes: it falls back to
-     * media playback alone and records the downgrade. False only when even that fails: no
-     * foreground.
+     * Enters the foreground with the type the call has. The system doesn't say which type it
+     * refused, so with the camera on, each is tried without the other: without the camera (see
+     * [dropCamera]), then without the mic, which keeps the camera. If it still refuses, the call
+     * falls back to media playback alone and records the downgrade. False only when even that
+     * fails: no foreground.
      */
     private fun enterForeground(): Boolean {
-        try {
-            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn, phoneCall = phoneCall))
-            return true
-        } catch (failed: RuntimeException) {
-            if (phoneCall) {
-                // Telecom no longer tracks the call (or the system refuses the type): the types it had before.
-                phoneCall = false
-                AppLog.w(TAG, "phoneCall foreground type refused (${failed.javaClass.simpleName}); without it")
-                return enterForeground()
-            }
-            if (cameraOn) {
-                dropCamera(failed)
-                try {
-                    startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, false))
-                    return true
-                } catch (failedAgain: RuntimeException) {
-                    return enterListenOnly(failedAgain)
-                }
-            }
-            return enterListenOnly(failed)
+        val failed = refusal() ?: return true
+        if (phoneCall) {
+            // Telecom no longer tracks the call (or the system refuses the type): the types it had before.
+            phoneCall = false
+            AppLog.w(TAG, "phoneCall foreground type refused (${failed.javaClass.simpleName}); without it")
+            return enterForeground()
         }
+        if (cameraOn) {
+            if (tryTypes(mic = micAllowed, camera = false)) {
+                dropCamera(failed)
+                return true
+            }
+            if (micAllowed && tryTypes(mic = false, camera = true)) {
+                AppLog.w(TAG, "mic foreground type refused (${failed.javaClass.simpleName}); listen-only")
+                return true
+            }
+            dropCamera(failed)
+        }
+        return enterListenOnly(failed)
+    }
+
+    /** Asks for the foreground with the types as they are: what refused it, or null. */
+    private fun refusal(): RuntimeException? = try {
+        startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn, phoneCall = phoneCall))
+        cameraTypeHeld = cameraOn
+        null
+    } catch (failed: RuntimeException) {
+        failed
+    }
+
+    /** [refusal] with [mic] and [camera], which stay only if the system took them. */
+    private fun tryTypes(mic: Boolean, camera: Boolean): Boolean {
+        val hadMic = micAllowed
+        val hadCamera = cameraOn
+        micAllowed = mic
+        cameraOn = camera
+        if (refusal() == null) return true
+        micAllowed = hadMic
+        cameraOn = hadCamera
+        return false
     }
 
     private fun enterListenOnly(failed: RuntimeException): Boolean {
@@ -299,34 +322,29 @@ open class CallService : Service() {
      */
     private fun dropCamera(failed: RuntimeException) {
         cameraOn = false
-            AppLog.w(TAG, "camera foreground type refused (${failed.javaClass.simpleName}); turning the camera off")
+        AppLog.w(TAG, "camera foreground type refused (${failed.javaClass.simpleName}); turning the camera off")
         scope.launch { controls.setCamera(false) }
     }
 
     /**
      * Re-enters the foreground with the type the call has now, after the camera changed. A refused
      * camera type turns the camera off and keeps the call up with the type it had; Android only
-     * lets the type change through another `startForeground`.
+     * lets the type change through another `startForeground`. A camera the service already holds
+     * stays on when the call is refused without it too: the camera isn't what was refused.
      */
     private fun refreshForeground() {
-        try {
-            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn, phoneCall = phoneCall))
-        } catch (failed: RuntimeException) {
-            if (phoneCall) {
-                // Telecom stopped tracking the call (or the system refuses the type): the types it had before.
-                phoneCall = false
-                AppLog.w(TAG, "phoneCall foreground type refused (${failed.javaClass.simpleName}); without it")
-                refreshForeground()
-                return
-            }
-            if (cameraOn) {
-                dropCamera(failed)
-                runCatching {
-                    startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, false, phoneCall = phoneCall))
-                }
-            } else {
-                AppLog.w(TAG, "foreground type not changed: ${failed.javaClass.simpleName}")
-            }
+        val failed = refusal() ?: return
+        if (phoneCall) {
+            // Telecom stopped tracking the call (or the system refuses the type): the types it had before.
+            phoneCall = false
+            AppLog.w(TAG, "phoneCall foreground type refused (${failed.javaClass.simpleName}); without it")
+            refreshForeground()
+            return
+        }
+        if (cameraOn && (tryTypes(mic = micAllowed, camera = false) || !cameraTypeHeld)) {
+            dropCamera(failed)
+        } else {
+            AppLog.w(TAG, "foreground type not changed: ${failed.javaClass.simpleName}")
         }
     }
 

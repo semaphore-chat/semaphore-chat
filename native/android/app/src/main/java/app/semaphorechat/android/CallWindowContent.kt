@@ -19,7 +19,7 @@ import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.ControlAction
 import app.semaphorechat.android.screens.ControlState
 import app.semaphorechat.android.screens.VoiceCallModel
-import app.semaphorechat.android.screens.callStatusLine
+import app.semaphorechat.android.screens.VoiceCallText
 import app.semaphorechat.android.screens.windowPicture
 import kotlinx.coroutines.delay
 
@@ -67,8 +67,8 @@ internal fun CallWindowContent(
     val fallback = call.participants.firstOrNull { it.id == lastSpeaker } ?: call.participants.firstOrNull { !it.self }
     val line = when {
         call.onHold -> "On hold"
-        call.status == CallStatus.Reconnecting -> callStatusLine(call.status, call.reconnectAttempt)
-        tile == null && fallback == null -> call.roomName
+        // Short: the window is as narrow as 108 dp, and the call page has the rest.
+        call.status == CallStatus.Reconnecting -> VoiceCallText.RECONNECTING
         else -> null
     }
     val mic = call.controls.mic
@@ -88,6 +88,7 @@ internal fun CallWindowContent(
             fallback = fallback,
             line = line,
             micOff = mic.action != ControlAction.TurnOff || mic.state == ControlState.Failed,
+            name = call.roomName.takeIf { tile == null && fallback == null },
         )
     }
 }

@@ -113,6 +113,19 @@ class CallServiceRobolectricTest {
         }
     }
 
+    /** Refuses the mic type from when [refuseMic] is set, and everything from [refuseAll]. */
+    private class LaterRefusingService : CallService() {
+        var refuseMic = false
+        var refuseAll = false
+
+        override fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
+            if (refuseAll || (refuseMic && type and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE != 0)) {
+                throw SecurityException("not now")
+            }
+            super.startForegroundCompat(id, notification, type)
+        }
+    }
+
     /** Refuses a foreground type with `phoneCall` in it, as a system without the Telecom call would. */
     private class NoPhoneCallTypeService : CallService() {
         override fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
@@ -310,6 +323,37 @@ class CallServiceRobolectricTest {
         )
         assertTrue(CallService.running)
         assertEquals(listOf<String>(), cameraActions(checkNotNull(shadowOf(service).lastForegroundNotification)))
+    }
+
+    @Test
+    fun aRestartThatLosesTheMicTypeKeepsTheCamera() {
+        val service = Robolectric.buildService(LaterRefusingService::class.java, startIntent(cameraOn = true)).create().get()
+        service.onStartCommand(startIntent(cameraOn = true), 0, 1)
+        service.refuseMic = true
+
+        service.onStartCommand(startIntent(cameraOn = true), 0, 2)
+        idle()
+
+        assertEquals("the camera was not what was refused", emptyList<Boolean>(), controls.cameras)
+        assertEquals(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA,
+            foregroundType(service),
+        )
+        assertTrue("listen-only is said", CallService.micDowngraded.value)
+        assertTrue(CallService.running)
+    }
+
+    @Test
+    fun aRefusedUpdateLeavesACameraTheServiceAlreadyHoldsOn() {
+        val service = Robolectric.buildService(LaterRefusingService::class.java, startIntent(cameraOn = true)).create().get()
+        service.onStartCommand(startIntent(cameraOn = true), 0, 1)
+        service.refuseAll = true
+
+        service.onStartCommand(cameraIntent(true), 0, 2)
+        idle()
+
+        assertEquals(emptyList<Boolean>(), controls.cameras)
+        assertEquals(listOf(app.getString(R.string.call_camera_off)), cameraActions(checkNotNull(shadowOf(service).lastForegroundNotification)))
     }
 
     @Test

@@ -13,6 +13,7 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.FakeVideoSurface
+import app.semaphorechat.android.kit.stories.LargeText
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.voiceRoom
 import app.semaphorechat.android.kit.voice.CallQuality
@@ -318,6 +319,11 @@ val VOICE_STORIES: List<Story> = listOf(
         val text = "The microphone isn't available, so you're listening only."
         val mic = ControlModel(ControlState.Failed, ControlAction.TurnOff, "Mute", text)
         Box(Modifier.requiredWidth(320.dp)) { Call(call(people = CLEAN(4)).copy(controls = CallControlsModel(mic = mic))) }
+    },
+    Story("screen-voice-controls-long-reason-large-text") {
+        val text = "The microphone isn't available, so you're listening only."
+        val mic = ControlModel(ControlState.Failed, ControlAction.TurnOff, "Mute", text)
+        LargeText { Box(Modifier.requiredWidth(320.dp)) { Call(call(people = CLEAN(4)).copy(controls = CallControlsModel(mic = mic))) } }
     },
     Story("screen-voice-call-listen-only-allow-mic") {
         Call(call(people = CLEAN(4)).copy(muted = true, controls = CallControlsModel(mic = MicAsk)))
