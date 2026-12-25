@@ -2,9 +2,14 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.FakeVideoSurface
+import app.semaphorechat.android.kit.stories.LargeText
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.voiceRoom
 import app.semaphorechat.android.kit.voice.TileSound
@@ -75,12 +80,18 @@ val CALL_SHARE_STORIES: List<Story> = listOf(
         Call(call(people = people))
     },
     // The same with a share too: the camera's owner is muted by a moderator, deafened and muted for
-    // you, and the Live mark keeps its room beside the three marks.
+    // you, so the Live mark goes under the three marks.
     Story("screen-voice-every-mark-share-crowd") {
         val people = cameras(voiceRoom(12), setOf(1)).mapIndexed { i, p ->
             if (i == 1) p.copy(serverMuted = true, deafened = true, muted = true, volumePercent = 0) else p
         }
         Call(call(people = sharing(people, 1)))
+    },
+    Story("screen-voice-every-mark-share-crowd-large-text") {
+        val people = cameras(voiceRoom(12), setOf(1)).mapIndexed { i, p ->
+            if (i == 1) p.copy(serverMuted = true, deafened = true, muted = true, volumePercent = 0) else p
+        }
+        LargeText { Box(Modifier.requiredWidth(320.dp)) { Call(call(people = sharing(people, 1))) } }
     },
     Story("screen-voice-share-focused") {
         Call(call(people = sharing(CLEAN(3), 1)), focused = "u-1")

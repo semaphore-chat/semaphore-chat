@@ -113,6 +113,19 @@ class CallServiceRobolectricTest {
         }
     }
 
+    /** Refuses the types in [refused] from when they are set, and everything from [refuseAll]. */
+    private class LaterRefusingService : CallService() {
+        var refused = 0
+        var refuseAll = false
+
+        override fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
+            if (refuseAll || type and refused != 0) {
+                throw SecurityException("not now")
+            }
+            super.startForegroundCompat(id, notification, type)
+        }
+    }
+
     /** Refuses a foreground type with `phoneCall` in it, as a system without the Telecom call would. */
     private class NoPhoneCallTypeService : CallService() {
         override fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
@@ -310,6 +323,68 @@ class CallServiceRobolectricTest {
         )
         assertTrue(CallService.running)
         assertEquals(listOf<String>(), cameraActions(checkNotNull(shadowOf(service).lastForegroundNotification)))
+    }
+
+    @Test
+    fun aRestartThatLosesTheMicTypeKeepsTheCamera() {
+        val service = Robolectric.buildService(LaterRefusingService::class.java, startIntent(cameraOn = true)).create().get()
+        service.onStartCommand(startIntent(cameraOn = true), 0, 1)
+        service.refused = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+
+        service.onStartCommand(startIntent(cameraOn = true), 0, 2)
+        idle()
+
+        assertEquals("the camera was not what was refused", emptyList<Boolean>(), controls.cameras)
+        assertEquals(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA,
+            foregroundType(service),
+        )
+        assertTrue("listen-only is said", CallService.micDowngraded.value)
+        assertTrue(CallService.running)
+    }
+
+    @Test
+    fun aRestartThatLosesBothTypesHoldsNoCameraAfterwards() {
+        val service = Robolectric.buildService(LaterRefusingService::class.java, startIntent(cameraOn = true)).create().get()
+        service.onStartCommand(startIntent(cameraOn = true), 0, 1)
+        service.refused = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+
+        service.onStartCommand(startIntent(cameraOn = true), 0, 2)
+        idle()
+        assertEquals(listOf(false), controls.cameras)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK, foregroundType(service))
+        assertTrue(CallService.micDowngraded.value)
+
+        service.refuseAll = true
+        service.onStartCommand(cameraIntent(true), 0, 3)
+        idle()
+        assertEquals("a camera without its type goes off", listOf(false, false), controls.cameras)
+    }
+
+    @Test
+    fun aRefusedUpdateLeavesACameraTheServiceAlreadyHoldsOn() {
+        val service = Robolectric.buildService(LaterRefusingService::class.java, startIntent(cameraOn = true)).create().get()
+        service.onStartCommand(startIntent(cameraOn = true), 0, 1)
+        service.refuseAll = true
+
+        service.onStartCommand(cameraIntent(true), 0, 2)
+        idle()
+
+        assertEquals(emptyList<Boolean>(), controls.cameras)
+        assertEquals(listOf(app.getString(R.string.call_camera_off)), cameraActions(checkNotNull(shadowOf(service).lastForegroundNotification)))
+    }
+
+    @Test
+    fun aRefusedUpdateStillUpdatesTheNotification() {
+        val service = Robolectric.buildService(LaterRefusingService::class.java, startIntent(cameraOn = true)).create().get()
+        service.onStartCommand(startIntent(cameraOn = true), 0, 1)
+        service.refuseAll = true
+
+        service.onStartCommand(cameraIntent(false), 0, 2)
+        idle()
+
+        val shown = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.single()
+        assertEquals("no camera left to turn off", emptyList<String>(), cameraActions(shown))
     }
 
     @Test

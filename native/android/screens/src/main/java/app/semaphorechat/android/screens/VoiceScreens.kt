@@ -60,6 +60,9 @@ import app.semaphorechat.android.kit.voice.offersCameraWatch
 
 /** The call screen's control names and states, shared with the tests. */
 object VoiceCallText {
+    /** The floating window's status while the call rejoins: the whole line would not fit there. */
+    const val RECONNECTING = "Reconnecting\u2026"
+
     const val AUDIO_OUTPUT = "Audio output"
     const val MUTE = "Mute"
     const val MUTED = "Muted"
