@@ -289,7 +289,7 @@ class CallModerationRobolectricTest {
     @Test
     fun aProfileOpenedFromACallShowsTheCallsCommunityNotTheListedOne() {
         lateinit var shown: OpenSheets
-        rule.setContent { shown = rememberOpenSheets(Route.Voice("c-call", "voice")) }
+        rule.setContent { shown = rememberOpenSheets(Route.Voice("c-call", "voice"), "me") }
         rule.runOnIdle { shown.openCallProfile("u-bob", "c-call") }
         rule.runOnIdle {
             assertEquals("c-call", profileCommunityOf(shown.profileFromCall, "c-listed", Route.Voice("c-call", "voice")))

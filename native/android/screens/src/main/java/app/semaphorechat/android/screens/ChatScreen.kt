@@ -902,19 +902,6 @@ private fun ChatList(
 }
 
 /**
- * Scrolls to [index] and returns once the list is laid out there. `scrollToItem` measures the list
- * at once, which Compose refuses while it is measuring: a Compose test rule starts effects right
- * there (#1717). This leaves it to the list's next measure, before anything more is drawn. A list
- * that is being scrolled still goes through `scrollToItem`, which gives way to a finger.
- */
-private suspend fun LazyListState.goTo(index: Int, offset: Int = 0) {
-    if (isScrollInProgress) return scrollToItem(index, offset)
-    val before = layoutInfo
-    requestScrollToItem(index, offset)
-    snapshotFlow { layoutInfo }.first { it !== before }
-}
-
-/**
  * Brings the list's [index] to the top of the screen, the newer rows below it. The list is
  * reversed and an item's offset counts from the bottom, so that is the item after it (an older row,
  * or the list's top) standing just above the screen: no need to know how tall [index] is. With less

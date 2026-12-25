@@ -136,7 +136,7 @@ class SidePanelMovesRobolectricTest {
     private fun Lounge() {
         val stack by model.navigator.stack.collectAsState()
         val range by width
-        val shown = rememberOpenSheets(Route.Community("c1"))
+        val shown = rememberOpenSheets(Route.Community("c1"), "me")
         val contents = rememberPanelContents(
             model,
             shown,

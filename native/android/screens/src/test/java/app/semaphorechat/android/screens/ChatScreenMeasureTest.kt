@@ -9,15 +9,20 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.chat.ChatPiece
+import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import java.time.Duration
 import org.junit.Assert.assertEquals
@@ -43,7 +48,14 @@ private fun rows(count: Int) = (0 until count).map { n ->
  * measures (the keyboard opens) with a change not composed yet, since its root ([KitRoot])
  * composes the screen while measuring.
  */
-private class Screen(val activity: ComponentActivity, val first: ChatModel, val next: ChatModel) {
+private class Screen(
+    val activity: ComponentActivity,
+    val first: ChatModel,
+    val next: ChatModel,
+    val content: @Composable (ChatModel, LazyListState) -> Unit = { model, list ->
+        ChatScreen(ChatHeaderModel("general"), model, ChatFormat.fixed(NOW), ChatActions(), list)
+    },
+) {
     val list = LazyListState()
     private var changed = false
 
@@ -53,7 +65,7 @@ private class Screen(val activity: ComponentActivity, val first: ChatModel, val 
                 BoxWithConstraints {
                     val model = if (maxHeight < 700.dp) next else first
                     SideEffect { changed = model === next }
-                    ChatScreen(ChatHeaderModel("general"), model, ChatFormat.fixed(NOW), ChatActions(), list)
+                    content(model, list)
                 }
             }
         }
@@ -159,5 +171,53 @@ class ChatScreenRuleMeasureTest {
     @Test
     fun aMentionedMessageIsShownFromInsideAMeasure() {
         assertTrue(change(chat, chat.copy(focusKey = 19)).firstVisibleItemIndex > 0)
+    }
+}
+
+/** The thread's scrolls, inside the same measure ([ChatScreenRuleMeasureTest]). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
+class ThreadScreenRuleMeasureTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val parent = rows(1).first()
+    private val chat = ChatModel(ChatFace.Ready, rows(61).drop(1), atStart = true)
+
+    /** [before] runs on the shown thread, then [next] takes [chat]'s place inside a measure. */
+    private fun change(next: ChatModel, before: () -> Unit = {}): LazyListState {
+        val screen = Screen(rule.activity, chat, next) { model, list ->
+            ThreadScreen(
+                thread = ThreadHeaderModel(replyCount = model.messages.size),
+                channelName = "general",
+                parent = parent,
+                chat = model,
+                format = ChatFormat.fixed(NOW),
+                actions = ChatActions(),
+                listState = list,
+                draft = TextFieldValue("a reply"),
+            )
+        }
+        rule.runOnUiThread { screen.show() }
+        rule.waitForIdle()
+        before()
+        rule.waitForIdle()
+        rule.runOnUiThread { screen.measureShorter() }
+        rule.onNodeWithTag(ThreadText.LIST_TAG).assertIsDisplayed()
+        return screen.list
+    }
+
+    @Test
+    fun aFocusedReplyIsShownFromInsideAMeasure() {
+        // The parent and the count are above the replies: m20 is the twentieth.
+        assertEquals(21, change(chat.copy(focusKey = 20)).firstVisibleItemIndex)
+    }
+
+    @Test
+    fun yourOwnReplyArrivingInsideAMeasureIsFollowedToTheBottom() {
+        val list = change(chat.copy(messages = rows(62).drop(1))) {
+            rule.onNodeWithContentDescription(ComposerText.SEND).performClick()
+        }
+        assertFalse("at the bottom", list.canScrollForward)
     }
 }
