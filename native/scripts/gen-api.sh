@@ -3,7 +3,9 @@
 #
 #   native/scripts/gen-api.sh            write the three generated files
 #   native/scripts/gen-api.sh --check    regenerate to a temp directory and fail on any
-#                                        difference, plus check the contract matches PIN
+#                                        difference, plus check the contract matches PIN.
+#                                        GEN_API_COMMITTED names another native/ folder to read
+#                                        the committed files from (test-gen-api.sh).
 #
 # Everything runs in the build image, so the rustfmt version that shapes the output (and
 # therefore the diff) is the pinned one.
@@ -32,16 +34,21 @@ case "${1:-}" in
     generate "$work/generated-wire.rs" "$work/generated-api.rs" "$work/events.rs"
 
     status=0
+    committed="${GEN_API_COMMITTED:-$NATIVE_DIR}"
     check() { # <committed file> <regenerated file>
-      if ! diff -u "$1" "$2"; then
-        echo "out of date: ${1#"$NATIVE_DIR"/}" >&2
+      local name="${1#"$NATIVE_DIR"/}"
+      if ! diff -u "$committed/$name" "$2"; then
+        echo "out of date: $name" >&2
         status=1
       fi
     }
     check "$WIRE" "$work/generated-wire.rs"
     check "$API" "$work/generated-api.rs"
     check "$EVENTS" "$work/events.rs"
-    [ "$status" -eq 0 ] || { echo "run native/scripts/gen-api.sh to regenerate" >&2; exit 1; }
+    [ "$status" -eq 0 ] || {
+      echo "don't edit generated code: change contract/ or tools/gen-api, then run native/scripts/gen-api.sh" >&2
+      exit 1
+    }
     echo "generated code matches the contract"
     ;;
   "")

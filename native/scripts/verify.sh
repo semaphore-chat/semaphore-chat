@@ -70,6 +70,11 @@ step lint "UI review: which stories render twice" "$NATIVE_DIR/scripts/test-ui-r
 step lint "UI review: the PR section splice" "$NATIVE_DIR/scripts/test-ui-review-splice.sh"
 step lint "vendored crates match series" "$NATIVE_DIR/third_party/vendor.sh" --check
 step lint "contract matches PIN" "$NATIVE_DIR/scripts/pin-contract.sh" --check
+# A sentence both apps need lives in core; the list of old copies only shrinks.
+step lint "shared text: the check's tests" python3 -B -m unittest discover -s "$NATIVE_DIR/scripts" -p 'test_check_shared_text.py'
+step lint "no sentence typed in both apps" python3 -B "$NATIVE_DIR/scripts/check-shared-text.py"
+step lint "generated client matches the contract" "$NATIVE_DIR/scripts/gen-api.sh" --check
+step lint "an edited generated file is refused" "$NATIVE_DIR/scripts/test-gen-api.sh"
 step build "cargo build --workspace" "$IN_IMAGE" cargo build --locked --workspace
 # Cisco's OpenH264 for the encoder smoke test (crates/semaphore-media-livekit/tests/openh264_smoke.rs),
 # downloaded here on the host and checked against its pinned hashes; REQUIRED makes the test fail

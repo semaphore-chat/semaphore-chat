@@ -95,6 +95,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # Here as well as in verify.sh: a change to the Android app alone doesn't start native.yml.
+      - name: No sentence typed in both apps
+        run: python3 -B scripts/check-shared-text.py
       # actions/cache refuses paths with `..`, and a job's env can't read the runner context, so
       # the cache directories under the runner's temp directory are set here.
       - name: Point the caches at the runner's temp directory
