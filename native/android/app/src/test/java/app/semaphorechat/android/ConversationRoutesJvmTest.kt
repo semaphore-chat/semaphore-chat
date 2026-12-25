@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.screens.Route
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
@@ -157,6 +158,60 @@ class ConversationRoutesJvmTest {
                 model.jumpToThread(stack.last(), "id2")
                 assertEquals(2L, chat.state.value.focusKey)
             }
+        } finally {
+            pipe.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun theChatBesideASearchIsStillTheOneBeingRead() {
+        val pipe = EventPipe()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+            override fun session(): SessionState = SessionState.SignedIn(UserView("u-me", "me", null, null))
+            override suspend fun openConversationUnread(conversation: Conversation) = Unit
+            override suspend fun openConversationAt(conversation: Conversation, messageId: String) = Unit
+        }
+        try {
+            val model = AppModel(core, CoreStore(core, scope, pipe.events), scope, NoLastCommunity, null)
+            model.setWidthRange(WidthRange.Wide)
+            val channel = listOf(Route.Community("c1"), Route.Channel("c1", "general"), Route.Search("c1", "general"))
+            val dm = listOf(Route.Inbox, Route.Dm("dm-a"), Route.Search(dmId = "dm-a"))
+            fun on(stack: List<Route>) = model.navigator.replace(*stack.toTypedArray())
+            fun stack() = model.navigator.stack.value
+
+            // A thread from a row of the chat: over the search, and Back returns to it.
+            for ((beside, thread) in listOf(
+                channel to Route.Thread("p1", "c1", "general"),
+                dm to Route.Thread("p1", dmId = "dm-a"),
+            )) {
+                on(beside)
+                model.openThreadFromRow(beside[1], "p1")
+                assertEquals(beside + thread, stack())
+                model.back(WidthRange.Wide)
+                assertEquals(beside, stack())
+            }
+
+            // A link's or a mention's jump within the same conversation keeps the search too.
+            on(channel)
+            model.openThread("c1", "general", "p1")
+            assertEquals(channel + Route.Thread("p1", "c1", "general"), stack())
+            on(dm)
+            model.openThreadInDm("dm-a", "p1")
+            assertEquals(dm + Route.Thread("p1", dmId = "dm-a"), stack())
+            on(dm)
+            model.openDm("dm-a")
+            assertEquals(dm, stack())
+            on(channel)
+            model.openMentionedChannel("c1", "general")
+            assertEquals("a mention of the channel on screen", channel, stack())
+
+            // Below Wide the search covers the chat: the conversation opens over it, as before.
+            model.setWidthRange(WidthRange.Compact)
+            on(dm)
+            model.openDm("dm-a")
+            assertEquals(listOf(Route.Inbox, Route.Dm("dm-a")), stack())
         } finally {
             pipe.close()
             scope.cancel()

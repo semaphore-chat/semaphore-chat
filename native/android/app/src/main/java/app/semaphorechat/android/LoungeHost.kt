@@ -87,6 +87,7 @@ import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.ParticipantActions
 import app.semaphorechat.android.screens.PrivacyModel
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.SidePanel
 import app.semaphorechat.android.screens.ThreadHeaderModel
 import app.semaphorechat.android.screens.ThreadScreen
 import app.semaphorechat.android.screens.ThreadText
@@ -281,6 +282,11 @@ internal fun LoungeHost(
     onOpenChannelMenu: (String) -> Unit,
     onOpenProfile: (String) -> Unit,
     onAddFriend: () -> Unit,
+    /** What the Wide side panel shows. */
+    panel: SidePanel?,
+    /** The members (or details) buttons show and hide that panel here. */
+    listBeside: Boolean,
+    contents: PanelContents,
 ) {
     val communities by model.store.communities.collectOnMain()
     val allOpen by model.allOpen.collectOnMain()
@@ -289,8 +295,11 @@ internal fun LoungeHost(
     val phonePane = phonePaneOf(frame)
     val phone = LocalWidthRange.current == WidthRange.Phone
     val leftShown = !phone || phonePane == PhonePane.Left
-    val detail = frame.detail
-    val firstLevel = isFirstLevelPage(stack, frame)
+    // A search in the side panel leaves the conversation under it in the centre.
+    val beneath = if (panel is SidePanel.Search) stack.dropLast(1) else stack
+    val detail = if (panel is SidePanel.Search) beneath.last() else frame.detail
+    val firstLevel = isFirstLevelPage(beneath, if (panel is SidePanel.Search) frame.copy(detail = detail) else frame)
+    val listShown = if (listBeside) panel is SidePanel.Members || panel is SidePanel.Details else null
     LoungeLayout(
         communities = communities,
         current = (place as? Route.Community)?.id,
@@ -331,6 +340,8 @@ internal fun LoungeHost(
                     onOpenProfile = onOpenProfile,
                     onAddFriend = onAddFriend,
                     firstLevel = firstLevel,
+                    listShown = listShown,
+                    contents = contents,
                 )
             } else if (place is Route.Community) {
                 LoungeHomeCentre(model, place, onOpenMembers)
@@ -342,6 +353,8 @@ internal fun LoungeHost(
         onRetry = model.store::retry,
         phonePane = phonePane,
         callSlot = callSlot,
+        right = panel?.let { shownPanel -> { SidePanelContent(shownPanel, contents) } },
+        rightLabel = panel?.let(::sidePanelLabel).orEmpty(),
     )
 }
 
@@ -413,6 +426,9 @@ internal fun LoungeDetail(
     onAddFriend: () -> Unit,
     /** [route] is the first page over its list (not a #mention's channel over another): beside it, no Back. */
     firstLevel: Boolean = false,
+    /** Whether the members or details show beside the chat; null where their button opens a sheet. */
+    listShown: Boolean? = null,
+    contents: PanelContents,
 ) {
     when (route) {
         Route.Friends -> FriendsHost(model, onAddFriend = onAddFriend, onOpenProfile = onOpenProfile)
@@ -441,13 +457,14 @@ internal fun LoungeDetail(
                 onDecline = model::declineRing,
             )
             // Keyed: a notification for another conversation replaces this one at this call site.
+            val shownHeader = header.copy(listShown = listShown)
             key(route.id) {
                 ConversationChat(
                     model,
                     links,
                     remember(route.id) { model.dmChat(route.id) },
                     remember(route.id) { model.dmComposer(route.id) },
-                    header,
+                    shownHeader,
                     onOpenDetails = { onOpenDmDetails() },
                     onOpenProfile = onOpenProfile,
                     call = callActions,
@@ -456,7 +473,7 @@ internal fun LoungeDetail(
                 )
             }
         }
-        is Route.Search -> SearchHost(model, route, rememberChatFormat(LocalContext.current))
+        is Route.Search -> contents.search(route, false)
         is Route.DmCall -> calls.call?.takeIf { calls.callRoom == DmCallRef(route.dmGroupId) }?.let { current ->
             VoiceCallScreen(
                 current,
@@ -490,7 +507,7 @@ internal fun LoungeDetail(
                     links,
                     remember(route.channelId) { model.chat(route.channelId, route.communityId) },
                     remember(route.communityId, route.channelId) { model.composer(route.communityId, route.channelId) },
-                    ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true, menu = true, firstLevel = firstLevel),
+                    ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true, menu = true, firstLevel = firstLevel, listShown = listShown),
                     onOpenMembers = onOpenMembers,
                     onOpenChannelMenu = { onOpenChannelMenu(route.channelId) },
                     onOpenProfile = onOpenProfile,

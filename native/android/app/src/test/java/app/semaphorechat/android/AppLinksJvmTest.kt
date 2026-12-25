@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.screens.Route
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
@@ -240,6 +241,23 @@ class AppLinksJvmTest {
             model.openCommunity(place.community)
             assertTrue(model.openAppLink(checkNotNull(model.channelLink(place.community, place.general))))
             assertEquals(Route.Channel(place.community, place.general), model.navigator.top)
+
+            // With a search beside the chat (Wide), a link to a message of this channel jumps
+            // there and the search stays; a mention of the channel does nothing.
+            model.setWidthRange(WidthRange.Wide)
+            model.openCommunity(place.community)
+            model.openChannel(place.general)
+            model.openSearch(communityId = place.community, channelId = place.general)
+            val beside = model.navigator.stack.value
+            assertEquals(3, beside.size)
+            chat.clearFocus()
+            assertTrue(model.openAppLink(messageUrl))
+            assertEquals(beside, model.navigator.stack.value)
+            until("the linked message, focused beside the search") { chat.state.value.focusKey != null }
+            assertTrue(model.openAppLink(checkNotNull(model.channelLink(place.community, place.general))))
+            model.openMentionedChannel(place.community, place.general)
+            assertEquals(beside, model.navigator.stack.value)
+            model.setWidthRange(WidthRange.Phone)
 
             // Another server's link, a lookalike, and plain web pages are the browser's.
             model.openCommunity(place.community)

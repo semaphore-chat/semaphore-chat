@@ -71,6 +71,7 @@ class ThreeIslandsTest {
         left: @Composable () -> Unit = { Text("Left pane") },
         centre: @Composable () -> Unit = { Text("Centre pane") },
         range: WidthRange? = null,
+        right: (@Composable () -> Unit)? = null,
     ) {
         compose.setContent {
             SemaphoreTheme(palette) {
@@ -84,6 +85,8 @@ class ThreeIslandsTest {
                             dock = dock,
                             callSlot = call,
                             phonePane = phonePane,
+                            right = right,
+                            rightLabel = "Members",
                         )
                     }
                     if (range == null) content() else ProvideWidthRange(range) { content() }
@@ -119,6 +122,26 @@ class ThreeIslandsTest {
         show()
         compose.onNodeWithText("Left pane").assertExists()
         compose.onNodeWithText("Centre pane").assertExists()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w1280dp-h800dp-xhdpi")
+    fun wideShowsTheRightIslandAfterTheCentre() {
+        show(right = { Text("Right pane") })
+        pane("Members").assertExists()
+        val right = compose.onNodeWithText("Right pane").getUnclippedBoundsInRoot()
+        val centre = pane("Conversation").getUnclippedBoundsInRoot()
+        assertTrue("right of the centre", right.left >= centre.right)
+        assertEquals(Tokens.Layout.RightColumn.value, pane("Members").getUnclippedBoundsInRoot().let { (it.right - it.left).value }, 1f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w1199dp-h800dp-xhdpi")
+    fun belowWideTheRightContentIsNotComposed() {
+        show(right = { Text("Right pane") })
+        compose.onNodeWithText("Right pane").assertDoesNotExist()
+        pane("Members").assertDoesNotExist()
+        pane("Conversation").assertExists()
     }
 
     @Test

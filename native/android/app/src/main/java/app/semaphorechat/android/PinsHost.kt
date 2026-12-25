@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import app.semaphorechat.android.screens.LocalAuthorColours
@@ -28,15 +30,27 @@ import uniffi.semaphore.Conversation
  * Draw it after the screens.
  */
 @Composable
-fun PinsHost(model: AppModel, communityId: String, channelId: String, format: ChatFormat, onClose: () -> Unit) {
+fun PinsHost(
+    model: AppModel,
+    communityId: String,
+    channelId: String,
+    format: ChatFormat,
+    /** In the Wide window's side panel: it stays through a jump in the chat beside it, and Back closes it. */
+    inPanel: Boolean = false,
+    onClose: () -> Unit,
+) {
     val store = remember(channelId) { model.store.pins(channelId) }
     DisposableEffect(store) { onDispose { model.store.closePins(store) } }
     val state by store.model.collectOnMain()
     val close by rememberUpdatedState(onClose)
+    val beside by rememberUpdatedState(inPanel)
+    val listState = rememberLazyListState()
+    BackHandler(enabled = inPanel, onBack = onClose)
     val actions = remember(store) {
         PinsActions(
             onJump = { pin ->
-                close()
+                // A thread takes the chat's place, so its pins go too.
+                if (!beside || pin.parentMessageId != null) close()
                 model.openMessage(communityId, Conversation.Channel(channelId), pin.messageId, pin.parentMessageId)
             },
             onUnpin = { store.unpin(it.messageId) },
@@ -54,6 +68,8 @@ fun PinsHost(model: AppModel, communityId: String, channelId: String, format: Ch
             format = format,
             actions = actions,
             onClose = onClose,
+            inPanel = inPanel,
+            listState = listState,
         )
     }
 }

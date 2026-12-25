@@ -55,6 +55,9 @@ val LocalInPane = staticCompositionLocalOf { false }
  *
  * - Wide and Compact: a left column (the dock above the left island, the call slot under it)
  *   beside the centre island, gutters `layout.gutter`.
+ * - Wide only: [right], when there is one, is a third island (`layout.rightColumn`) beside the
+ *   centre, the complementary landmark named [rightLabel]. Below Wide it is not composed: the
+ *   screen shows that content as a Sheet of its own.
  * - Phone: the shown pane fills the frame, then the call slot, then the dock as the bottom bar.
  *   The hidden pane stays composed but is not measured or placed, so its remembered state
  *   (scroll, fields) survives and nothing in it can be reached or focused.
@@ -91,13 +94,16 @@ fun ThreeIslands(
      * as they were before the two-pane template (its list or detail is the whole screen).
      */
     phonePaneTitles: Boolean = true,
+    right: (@Composable () -> Unit)? = null,
+    rightLabel: String = "",
 ) {
+    val rightShown = right != null && LocalWidthRange.current == WidthRange.Wide
     val phone = LocalWidthRange.current == WidthRange.Phone
     val bare = phone && phoneCentreBare && phonePane == PhonePane.Centre
     val leftShown = !phone || phonePane == PhonePane.Left
     val centreShown = !phone || phonePane == PhonePane.Centre
     val target = if (phone && phonePane == PhonePane.Left) 0 else 1
-    val focus = rememberPaneFocus(listOf(leftShown, centreShown), target)
+    val focus = rememberPaneFocus(listOf(leftShown, centreShown, rightShown), target)
     Layout(
         modifier = modifier.fillMaxSize().then(
             if (bare) Modifier else Modifier.safeDrawingPadding().padding(Tokens.Layout.Gutter),
@@ -118,12 +124,23 @@ fun ThreeIslands(
                     }
                 }
             }
+            // Last, so it is after the centre in reading and focus order.
+            if (right != null && rightShown) {
+                PaneHost(shown = true, label = rightLabel, focus = focus, index = 2) {
+                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
+                        Box(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalInPane provides true) { right() } }
+                    }
+                }
+            } else {
+                Slot(null)
+            }
         },
     ) { measurables, constraints ->
         val dockMeasurable = measurables[0]
         val leftMeasurable = measurables[1]
         val callMeasurable = measurables[2]
         val centreMeasurable = measurables[3]
+        val rightMeasurable = measurables[4]
         val gutter = Tokens.Layout.Gutter.roundToPx()
         val dockHeight = Tokens.Layout.Dock.roundToPx()
         val leftWidth = Tokens.Layout.LeftColumn.roundToPx()
@@ -179,10 +196,19 @@ fun ThreeIslands(
             val leftPane = leftMeasurable.measure(
                 Constraints(minWidth = leftWidth, maxWidth = leftWidth, minHeight = leftHeight, maxHeight = leftHeight),
             )
-            val centreWidth = (totalWidth - leftWidth - gutter).coerceAtLeast(0)
+            val rightWidth = if (rightShown) Tokens.Layout.RightColumn.roundToPx() else 0
+            val rightSpace = if (rightShown) rightWidth + gutter else 0
+            val centreWidth = (totalWidth - leftWidth - gutter - rightSpace).coerceAtLeast(0)
             val centrePane = centreMeasurable.measure(
                 Constraints(minWidth = centreWidth, maxWidth = centreWidth, minHeight = totalHeight, maxHeight = totalHeight),
             )
+            val rightPane = if (rightShown) {
+                rightMeasurable.measure(
+                    Constraints(minWidth = rightWidth, maxWidth = rightWidth, minHeight = totalHeight, maxHeight = totalHeight),
+                )
+            } else {
+                null
+            }
             layout(totalWidth, totalHeight) {
                 var y = 0
                 if (dockBar != null) {
@@ -196,6 +222,7 @@ fun ThreeIslands(
                     call.placeRelative(0, y)
                 }
                 centrePane.placeRelative(leftWidth + gutter, 0)
+                rightPane?.placeRelative(totalWidth - rightWidth, 0)
             }
         }
     }

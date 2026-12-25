@@ -181,9 +181,14 @@ class SearchFlowJvmTest {
             until("all channels' first page") { items(search)?.size == 50 }
             assertEquals("general", items(search)!!.first().channelName)
 
-            // A result: the search goes, the channel under it scrolls to the message.
+            // A result chosen beside the chat (the Wide side panel): the search stays.
             val target = items(search)!!.last()
             val hit = checkNotNull(search.hit(target.messageId))
+            val searching = model.navigator.stack.value
+            model.openMessage(route.communityId, hit.conversation, target.messageId, hit.parentMessageId, besideChat = true)
+            assertEquals(searching, model.navigator.stack.value)
+
+            // A result: the search goes, the channel under it scrolls to the message.
             model.openMessage(route.communityId, hit.conversation, target.messageId, hit.parentMessageId)
             assertEquals(
                 listOf(Route.Community(place.community), Route.Channel(place.community, place.general)),

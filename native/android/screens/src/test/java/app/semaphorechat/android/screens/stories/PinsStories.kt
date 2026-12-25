@@ -10,6 +10,8 @@ import app.semaphorechat.android.kit.stories.STORY_PINK
 import app.semaphorechat.android.kit.stories.STORY_GREEN
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
+import app.semaphorechat.android.screens.PinsText
 import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.screens.AttachmentLook
 import app.semaphorechat.android.screens.AttachmentModel
@@ -98,3 +100,14 @@ val PINS_STORIES: List<Story> = listOf(
         Pins(PinsModel(Load.Ready((1..20).map { PINS[it % PINS.size].copy(messageId = "m-$it") }), canUnpin = true))
     },
 )
+
+/** The pins beside the chat at Wide, and the sheet below. */
+internal val PANEL_PINS_STORIES: List<Story> = listOf(
+    Story("screen-panel-pins", ALL_STORY_SIZES) { PanelPins(PinsModel(Load.Ready(listOf(LONG) + PINS), canUnpin = true)) },
+    Story("screen-panel-pins-empty", ALL_STORY_SIZES) { PanelPins(PinsModel(Load.Ready(emptyList()))) },
+)
+
+@Composable
+private fun PanelPins(model: PinsModel) = WithSidePanel(PinsText.TITLE, wideChat = { WideChat(listShown = false) }) { inPanel ->
+    PinsSheet(open = true, model = model, format = FORMAT, actions = PinsActions(), onClose = {}, inPanel = inPanel)
+}

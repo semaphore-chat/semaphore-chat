@@ -26,6 +26,7 @@ import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.CommunityAddStart
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.anchorOf
 import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SettingsSection
@@ -1015,8 +1016,12 @@ class AppModel(
     /** A conversation from the inbox: its chat over the inbox. */
     fun openDm(id: String) {
         store.watchInbox()
-        navigator.openDm(id)
+        if (chatOnScreen() != Route.Dm(id)) navigator.openDm(id)
     }
+
+    /** The page being read: the top, or at Wide the conversation beside a search of it. */
+    private fun chatOnScreen(): Route =
+        if (widthRange.value == WidthRange.Wide) anchorOf(navigator.stack.value) else navigator.top
 
     private val people: PeopleDirectory = CorePeople(core)
 
@@ -1201,9 +1206,8 @@ class AppModel(
     fun openThread(communityId: String, channelId: String, parentMessageId: String, messageId: String? = null) {
         chat(channelId, communityId).focus(parentMessageId)
         if (messageId != null && messageId != parentMessageId) threadChat(parentMessageId, communityId, channelId).focus(messageId)
-        val top = navigator.top
         val thread = Route.Thread(parentMessageId, communityId, channelId)
-        if (top !is Route.Channel || top.communityId != communityId || top.channelId != channelId) {
+        if (chatOnScreen() != Route.Channel(communityId, channelId)) {
             server?.let { lastCommunity.set(it, communityId) }
             navigator.replace(Route.Community(communityId), Route.Channel(communityId, channelId), thread)
         } else {
@@ -1222,8 +1226,9 @@ class AppModel(
             is Route.Dm -> Route.Thread(parentMessageId, dmId = route.id)
             else -> return
         }
-        // Only over that list: a second tap finds the thread already there.
-        if (navigator.top == route) navigator.push(thread)
+        // Only over that list (or a search beside it, which stays under the thread): a second tap
+        // finds the thread already there.
+        if (anchorOf(navigator.stack.value) == route) navigator.push(thread)
     }
 
     /** A message's thread in a DM: its conversation over the inbox, and Back returns there. */
@@ -1247,6 +1252,7 @@ class AppModel(
      * community, a DM on screen) goes as a channel link does, which says so when it can't be seen.
      */
     fun openMentionedChannel(communityId: String, channelId: String) {
+        if (chatOnScreen() == Route.Channel(communityId, channelId)) return
         if (navigator.community == communityId) {
             val channels = (store.watch(communityId).value as? Load.Ready)?.value
             if (channels != null && channels.text.any { it.id == channelId }) {
@@ -1474,8 +1480,7 @@ class AppModel(
         }
         messageId?.let { chat(channelId, communityId).focus(it) }
         // The channel already on screen only scrolls: its stack (and what Back does) stays.
-        val top = navigator.top
-        if (top is Route.Channel && top.communityId == communityId && top.channelId == channelId) return
+        if (chatOnScreen() == Route.Channel(communityId, channelId)) return
         openChannelOver(communityId, channelId)
     }
 
@@ -1485,7 +1490,25 @@ class AppModel(
      * ([openChannelLink]: the one on screen only scrolls, another opens over its community's home,
      * one this account can no longer see says so); a DM opens over the inbox.
      */
-    fun openMessage(communityId: String?, conversation: Conversation, messageId: String, parentMessageId: String? = null) {
+    fun openMessage(
+        communityId: String?,
+        conversation: Conversation,
+        messageId: String,
+        parentMessageId: String? = null,
+        /** Chosen in a search beside the chat (the Wide side panel). */
+        besideChat: Boolean = false,
+    ) {
+        // Its own conversation scrolls beside it, and the search stays.
+        val stack = navigator.stack.value
+        val under = stack.getOrNull(stack.lastIndex - 1)
+        if (besideChat && parentMessageId == null && navigator.top is Route.Search && under != null && conversationOf(under) == conversation) {
+            when (conversation) {
+                is Conversation.Channel -> communityId?.let { chat(conversation.id, it).focus(messageId) }
+                is Conversation.DirectMessage -> dmChat(conversation.id).focus(messageId)
+                is Conversation.Thread -> Unit
+            }
+            return
+        }
         // From search: off the stack first, so a result in the conversation under it only scrolls it.
         if (navigator.top is Route.Search) navigator.pop()
         when (conversation) {
