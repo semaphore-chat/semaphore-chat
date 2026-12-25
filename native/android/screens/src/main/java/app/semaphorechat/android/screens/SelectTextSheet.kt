@@ -19,6 +19,10 @@ import app.semaphorechat.android.kit.Text
 /** What survives process death to name [this]: its server id, or an unsent one's local id. */
 internal val ChatMessage.savedId: String? get() = id ?: clientNonce
 
+/** The message a saved [savedId] names. An unsent one gets its id once sent, and keeps its local one. */
+internal fun List<ChatMessage>.saved(wanted: String?): ChatMessage? =
+    wanted?.let { firstOrNull { message -> message.id == it || message.clientNonce == it } }
+
 /**
  * "Select text" from a message's actions (as Discord's phone app): the message's words in a sheet,
  * to select and copy any part of. Selecting in the list itself would fight its long press.
@@ -26,10 +30,7 @@ internal val ChatMessage.savedId: String? get() = id ?: clientNonce
  */
 @Composable
 internal fun SelectTextSheet(selected: String?, messages: List<ChatMessage>, ready: Boolean, onClose: () -> Unit) {
-    val text = selected?.let { wanted ->
-        // An unsent message gets its id once sent, and keeps its local one.
-        messages.firstOrNull { (it.id == wanted || it.clientNonce == wanted) && !it.removed }?.copyText
-    }
+    val text = messages.saved(selected)?.takeUnless { it.removed }?.copyText
     val gone = selected != null && ready && text == null
     LaunchedEffect(gone) { if (gone) onClose() }
     Sheet(open = text != null, onClose = onClose, title = MessageActionText.SELECT) {
