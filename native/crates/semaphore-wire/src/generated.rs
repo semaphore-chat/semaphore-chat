@@ -5156,333 +5156,6 @@ pub mod types {
         pub direct_message_group_id: ::std::option::Option<::std::string::String>,
         pub scope: semaphore_wire::enums::NotificationsReadScope,
     }
-    ///`OidcControllerCreateXClientType`
-    #[derive(
-        ::serde::Deserialize,
-        ::serde::Serialize,
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        Hash,
-        Ord,
-        PartialEq,
-        PartialOrd,
-    )]
-    pub enum OidcControllerCreateXClientType {
-        #[serde(rename = "web")]
-        Web,
-        #[serde(rename = "electron")]
-        Electron,
-        #[serde(rename = "desktop-native")]
-        DesktopNative,
-        #[serde(rename = "mobile-native")]
-        MobileNative,
-    }
-    impl ::std::fmt::Display for OidcControllerCreateXClientType {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            match *self {
-                Self::Web => f.write_str("web"),
-                Self::Electron => f.write_str("electron"),
-                Self::DesktopNative => f.write_str("desktop-native"),
-                Self::MobileNative => f.write_str("mobile-native"),
-            }
-        }
-    }
-    impl ::std::str::FromStr for OidcControllerCreateXClientType {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            match value {
-                "web" => Ok(Self::Web),
-                "electron" => Ok(Self::Electron),
-                "desktop-native" => Ok(Self::DesktopNative),
-                "mobile-native" => Ok(Self::MobileNative),
-                _ => Err("invalid value".into()),
-            }
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for OidcControllerCreateXClientType {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerCreateXClientType {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    ///`OidcControllerCreateXDeviceName`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct OidcControllerCreateXDeviceName(::std::string::String);
-    impl ::std::ops::Deref for OidcControllerCreateXDeviceName {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<OidcControllerCreateXDeviceName> for ::std::string::String {
-        fn from(value: OidcControllerCreateXDeviceName) -> Self {
-            value.0
-        }
-    }
-    impl ::std::str::FromStr for OidcControllerCreateXDeviceName {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 64usize {
-                return Err("longer than 64 characters".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for OidcControllerCreateXDeviceName {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerCreateXDeviceName {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for OidcControllerCreateXDeviceName {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
-    ///`OidcControllerLinkExistingXClientType`
-    #[derive(
-        ::serde::Deserialize,
-        ::serde::Serialize,
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        Hash,
-        Ord,
-        PartialEq,
-        PartialOrd,
-    )]
-    pub enum OidcControllerLinkExistingXClientType {
-        #[serde(rename = "web")]
-        Web,
-        #[serde(rename = "electron")]
-        Electron,
-        #[serde(rename = "desktop-native")]
-        DesktopNative,
-        #[serde(rename = "mobile-native")]
-        MobileNative,
-    }
-    impl ::std::fmt::Display for OidcControllerLinkExistingXClientType {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            match *self {
-                Self::Web => f.write_str("web"),
-                Self::Electron => f.write_str("electron"),
-                Self::DesktopNative => f.write_str("desktop-native"),
-                Self::MobileNative => f.write_str("mobile-native"),
-            }
-        }
-    }
-    impl ::std::str::FromStr for OidcControllerLinkExistingXClientType {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            match value {
-                "web" => Ok(Self::Web),
-                "electron" => Ok(Self::Electron),
-                "desktop-native" => Ok(Self::DesktopNative),
-                "mobile-native" => Ok(Self::MobileNative),
-                _ => Err("invalid value".into()),
-            }
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for OidcControllerLinkExistingXClientType {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerLinkExistingXClientType {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    ///`OidcControllerLinkExistingXDeviceName`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct OidcControllerLinkExistingXDeviceName(::std::string::String);
-    impl ::std::ops::Deref for OidcControllerLinkExistingXDeviceName {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<OidcControllerLinkExistingXDeviceName> for ::std::string::String {
-        fn from(value: OidcControllerLinkExistingXDeviceName) -> Self {
-            value.0
-        }
-    }
-    impl ::std::str::FromStr for OidcControllerLinkExistingXDeviceName {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 64usize {
-                return Err("longer than 64 characters".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for OidcControllerLinkExistingXDeviceName {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerLinkExistingXDeviceName {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for OidcControllerLinkExistingXDeviceName {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
-    ///`OidcControllerResolveXClientType`
-    #[derive(
-        ::serde::Deserialize,
-        ::serde::Serialize,
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        Hash,
-        Ord,
-        PartialEq,
-        PartialOrd,
-    )]
-    pub enum OidcControllerResolveXClientType {
-        #[serde(rename = "web")]
-        Web,
-        #[serde(rename = "electron")]
-        Electron,
-        #[serde(rename = "desktop-native")]
-        DesktopNative,
-        #[serde(rename = "mobile-native")]
-        MobileNative,
-    }
-    impl ::std::fmt::Display for OidcControllerResolveXClientType {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            match *self {
-                Self::Web => f.write_str("web"),
-                Self::Electron => f.write_str("electron"),
-                Self::DesktopNative => f.write_str("desktop-native"),
-                Self::MobileNative => f.write_str("mobile-native"),
-            }
-        }
-    }
-    impl ::std::str::FromStr for OidcControllerResolveXClientType {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            match value {
-                "web" => Ok(Self::Web),
-                "electron" => Ok(Self::Electron),
-                "desktop-native" => Ok(Self::DesktopNative),
-                "mobile-native" => Ok(Self::MobileNative),
-                _ => Err("invalid value".into()),
-            }
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for OidcControllerResolveXClientType {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerResolveXClientType {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    ///`OidcControllerResolveXDeviceName`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct OidcControllerResolveXDeviceName(::std::string::String);
-    impl ::std::ops::Deref for OidcControllerResolveXDeviceName {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<OidcControllerResolveXDeviceName> for ::std::string::String {
-        fn from(value: OidcControllerResolveXDeviceName) -> Self {
-            value.0
-        }
-    }
-    impl ::std::str::FromStr for OidcControllerResolveXDeviceName {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 64usize {
-                return Err("longer than 64 characters".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for OidcControllerResolveXDeviceName {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerResolveXDeviceName {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for OidcControllerResolveXDeviceName {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
     ///`OidcCreateAccountRequestDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct OidcCreateAccountRequestDto {
@@ -5877,6 +5550,13 @@ pub mod types {
         pub enabled: bool,
         #[serde(rename = "hasClientSecret")]
         pub has_client_secret: bool,
+        ///OIDC_ALLOW_INSECURE_HTTP is on.
+        #[serde(
+            rename = "insecureHttpAllowed",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub insecure_http_allowed: ::std::option::Option<bool>,
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub issuer: ::std::option::Option<::std::string::String>,
         #[serde(rename = "issuerUrl")]
@@ -5903,6 +5583,13 @@ pub mod types {
         ///Whether the owner asking is linked to this provider.
         #[serde(rename = "youAreLinked")]
         pub you_are_linked: bool,
+        ///Whether that link has signed in since the provider settings changed.
+        #[serde(
+            rename = "youHaveSignedInWithIt",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub you_have_signed_in_with_it: ::std::option::Option<bool>,
     }
     ///`OidcStartLinkedRequestDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -9326,6 +9013,14 @@ pub mod types {
             default
         )]
         pub client_secret: ::std::option::Option<UpdateOidcSettingsDtoClientSecret>,
+        /**Needed to change the issuer, client id, secret, scope or public address
+        while password sign-in is off.*/
+        #[serde(
+            rename = "confirmProviderChange",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub confirm_provider_change: ::std::option::Option<bool>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub enabled: ::std::option::Option<bool>,
         ///Changing it needs `clientSecret` in the same request.

@@ -2996,34 +2996,17 @@ impl Client {
     }
     /**Sends a `POST` request to `/api/auth/oidc/resolve`
 
-    Arguments:
-    - `x_client_type`: What kind of client this is. Absent or unknown means web. Asks for the refresh token in the response body instead of a cookie; it is not proof, and a request that looks like a web page gets cookies whatever it says. Native clients must also send X-Device-Id and a User-Agent, and get no cookies.
-    - `x_device_id`: The client install's random id, generated once and kept. A new sign-in replaces the sessions of the same install.
-    - `x_device_name`: Native clients: a name for the device in its owner's sessions list, as percent-encoded UTF-8. Sanitized and capped by the server.
-    - `body`
     */
     pub async fn oidc_controller_resolve<'a>(
         &'a self,
-        x_client_type: Option<types::OidcControllerResolveXClientType>,
-        x_device_id: Option<&'a ::uuid::Uuid>,
-        x_device_name: Option<&'a types::OidcControllerResolveXDeviceName>,
         body: &'a types::OidcFlowRequestDto,
     ) -> Result<ResponseValue<types::OidcResolveResponseDto>, Error<()>> {
         let url = format!("{}/api/auth/oidc/resolve", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(4usize);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map.append(
             ::reqwest::header::HeaderName::from_static("api-version"),
             ::reqwest::header::HeaderValue::from_static(Self::api_version()),
         );
-        if let Some(value) = x_client_type {
-            header_map.append("X-Client-Type", value.to_string().try_into()?);
-        }
-        if let Some(value) = x_device_id {
-            header_map.append("X-Device-Id", value.to_string().try_into()?);
-        }
-        if let Some(value) = x_device_name {
-            header_map.append("X-Device-Name", value.to_string().try_into()?);
-        }
         #[allow(unused_mut)]
         let mut request = self
             .client
@@ -3049,34 +3032,17 @@ impl Client {
     }
     /**Sends a `POST` request to `/api/auth/oidc/create`
 
-    Arguments:
-    - `x_client_type`: What kind of client this is. Absent or unknown means web. Asks for the refresh token in the response body instead of a cookie; it is not proof, and a request that looks like a web page gets cookies whatever it says. Native clients must also send X-Device-Id and a User-Agent, and get no cookies.
-    - `x_device_id`: The client install's random id, generated once and kept. A new sign-in replaces the sessions of the same install.
-    - `x_device_name`: Native clients: a name for the device in its owner's sessions list, as percent-encoded UTF-8. Sanitized and capped by the server.
-    - `body`
     */
     pub async fn oidc_controller_create<'a>(
         &'a self,
-        x_client_type: Option<types::OidcControllerCreateXClientType>,
-        x_device_id: Option<&'a ::uuid::Uuid>,
-        x_device_name: Option<&'a types::OidcControllerCreateXDeviceName>,
         body: &'a types::OidcCreateAccountRequestDto,
     ) -> Result<ResponseValue<types::LoginResponseDto>, Error<()>> {
         let url = format!("{}/api/auth/oidc/create", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(4usize);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map.append(
             ::reqwest::header::HeaderName::from_static("api-version"),
             ::reqwest::header::HeaderValue::from_static(Self::api_version()),
         );
-        if let Some(value) = x_client_type {
-            header_map.append("X-Client-Type", value.to_string().try_into()?);
-        }
-        if let Some(value) = x_device_id {
-            header_map.append("X-Device-Id", value.to_string().try_into()?);
-        }
-        if let Some(value) = x_device_name {
-            header_map.append("X-Device-Name", value.to_string().try_into()?);
-        }
         #[allow(unused_mut)]
         let mut request = self
             .client
@@ -3102,34 +3068,17 @@ impl Client {
     }
     /**Sends a `POST` request to `/api/auth/oidc/link-existing`
 
-    Arguments:
-    - `x_client_type`: What kind of client this is. Absent or unknown means web. Asks for the refresh token in the response body instead of a cookie; it is not proof, and a request that looks like a web page gets cookies whatever it says. Native clients must also send X-Device-Id and a User-Agent, and get no cookies.
-    - `x_device_id`: The client install's random id, generated once and kept. A new sign-in replaces the sessions of the same install.
-    - `x_device_name`: Native clients: a name for the device in its owner's sessions list, as percent-encoded UTF-8. Sanitized and capped by the server.
-    - `body`
     */
     pub async fn oidc_controller_link_existing<'a>(
         &'a self,
-        x_client_type: Option<types::OidcControllerLinkExistingXClientType>,
-        x_device_id: Option<&'a ::uuid::Uuid>,
-        x_device_name: Option<&'a types::OidcControllerLinkExistingXDeviceName>,
         body: &'a types::OidcLinkExistingRequestDto,
     ) -> Result<ResponseValue<types::LoginResponseDto>, Error<()>> {
         let url = format!("{}/api/auth/oidc/link-existing", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(4usize);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map.append(
             ::reqwest::header::HeaderName::from_static("api-version"),
             ::reqwest::header::HeaderValue::from_static(Self::api_version()),
         );
-        if let Some(value) = x_client_type {
-            header_map.append("X-Client-Type", value.to_string().try_into()?);
-        }
-        if let Some(value) = x_device_id {
-            header_map.append("X-Device-Id", value.to_string().try_into()?);
-        }
-        if let Some(value) = x_device_name {
-            header_map.append("X-Device-Name", value.to_string().try_into()?);
-        }
         #[allow(unused_mut)]
         let mut request = self
             .client

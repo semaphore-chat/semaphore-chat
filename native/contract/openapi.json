@@ -3255,43 +3255,7 @@
     "/api/auth/oidc/resolve": {
       "post": {
         "operationId": "OidcController_resolve",
-        "parameters": [
-          {
-            "name": "X-Client-Type",
-            "in": "header",
-            "description": "What kind of client this is. Absent or unknown means web. Asks for the refresh token in the response body instead of a cookie; it is not proof, and a request that looks like a web page gets cookies whatever it says. Native clients must also send X-Device-Id and a User-Agent, and get no cookies.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "web",
-                "electron",
-                "desktop-native",
-                "mobile-native"
-              ]
-            }
-          },
-          {
-            "name": "X-Device-Id",
-            "in": "header",
-            "description": "The client install's random id, generated once and kept. A new sign-in replaces the sessions of the same install.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "X-Device-Name",
-            "in": "header",
-            "description": "Native clients: a name for the device in its owner's sessions list, as percent-encoded UTF-8. Sanitized and capped by the server.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "maxLength": 64
-            }
-          }
-        ],
+        "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -3332,43 +3296,7 @@
     "/api/auth/oidc/create": {
       "post": {
         "operationId": "OidcController_create",
-        "parameters": [
-          {
-            "name": "X-Client-Type",
-            "in": "header",
-            "description": "What kind of client this is. Absent or unknown means web. Asks for the refresh token in the response body instead of a cookie; it is not proof, and a request that looks like a web page gets cookies whatever it says. Native clients must also send X-Device-Id and a User-Agent, and get no cookies.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "web",
-                "electron",
-                "desktop-native",
-                "mobile-native"
-              ]
-            }
-          },
-          {
-            "name": "X-Device-Id",
-            "in": "header",
-            "description": "The client install's random id, generated once and kept. A new sign-in replaces the sessions of the same install.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "X-Device-Name",
-            "in": "header",
-            "description": "Native clients: a name for the device in its owner's sessions list, as percent-encoded UTF-8. Sanitized and capped by the server.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "maxLength": 64
-            }
-          }
-        ],
+        "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -3409,43 +3337,7 @@
     "/api/auth/oidc/link-existing": {
       "post": {
         "operationId": "OidcController_linkExisting",
-        "parameters": [
-          {
-            "name": "X-Client-Type",
-            "in": "header",
-            "description": "What kind of client this is. Absent or unknown means web. Asks for the refresh token in the response body instead of a cookie; it is not proof, and a request that looks like a web page gets cookies whatever it says. Native clients must also send X-Device-Id and a User-Agent, and get no cookies.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "web",
-                "electron",
-                "desktop-native",
-                "mobile-native"
-              ]
-            }
-          },
-          {
-            "name": "X-Device-Id",
-            "in": "header",
-            "description": "The client install's random id, generated once and kept. A new sign-in replaces the sessions of the same install.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "X-Device-Name",
-            "in": "header",
-            "description": "Native clients: a name for the device in its owner's sessions list, as percent-encoded UTF-8. Sanitized and capped by the server.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "maxLength": 64
-            }
-          }
-        ],
+        "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -13023,6 +12915,14 @@
             "type": "boolean",
             "description": "Whether the owner asking is linked to this provider."
           },
+          "youHaveSignedInWithIt": {
+            "type": "boolean",
+            "description": "Whether that link has signed in since the provider settings changed."
+          },
+          "insecureHttpAllowed": {
+            "type": "boolean",
+            "description": "OIDC_ALLOW_INSECURE_HTTP is on."
+          },
           "accountsWithoutPassword": {
             "type": "number"
           }
@@ -13097,6 +12997,10 @@
           "passwordSignIn": {
             "type": "boolean",
             "description": "Off: a password can no longer start a session."
+          },
+          "confirmProviderChange": {
+            "type": "boolean",
+            "description": "Needed to change the issuer, client id, secret, scope or public address\nwhile password sign-in is off."
           }
         }
       },
