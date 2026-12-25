@@ -124,7 +124,15 @@ mod tests {
             status: VoiceStatus::Connected,
             ..VoiceView::default()
         };
-        let controls = call_controls(view, CallHost::default()).expect("in a call");
+        // Nothing heard from the engine yet: no refusal.
+        let controls = call_controls(view.clone(), CallHost::default()).expect("in a call");
+        assert_eq!(controls.mic.reason, Some(ControlReason::Joining));
+        assert_eq!(controls.camera.reason, Some(ControlReason::Joining));
+        let known = VoiceView {
+            rights_known: true,
+            ..view
+        };
+        let controls = call_controls(known, CallHost::default()).expect("in a call");
         assert_eq!(controls.mic.reason, Some(ControlReason::NotAllowed));
         assert_eq!(
             call_ended_notice(VoiceEndReason::CallDeclined).title,

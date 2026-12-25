@@ -197,6 +197,9 @@ pub struct VoiceView {
     /// The mic stays shut until I unmute: my own mute, or one the room left on. Not push to
     /// talk's key being up, and not deafening.
     pub mic_off: bool,
+    /// The connected engine has said what I may send. `false` while joining or rejoining, when
+    /// `local.may_*` are no refusal.
+    pub rights_known: bool,
     pub deafened: bool,
     pub participants: Vec<ParticipantView>,
     /// Which attempt a rejoin is on while one runs, for "Reconnecting voice (3)...".

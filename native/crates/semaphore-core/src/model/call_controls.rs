@@ -145,10 +145,26 @@ fn timed_out_text(until: &str) -> String {
     format!("Timed out: you can listen until {until}")
 }
 
-/// Connected, the room refuses the mic, and no moderator's mute, which has its own reason. While
-/// joining or rejoining the right is unknown, which is no refusal.
+/// The room refuses the mic, and no moderator's mute, which has its own reason. While joining or
+/// rejoining the right is unknown, which is no refusal.
 fn cannot_speak(voice: &VoiceView) -> bool {
-    voice.status == VoiceStatus::Connected && !voice.local.may_speak && !voice.server_muted
+    knows_rights(voice) && !voice.local.may_speak && !voice.server_muted
+}
+
+/// Also by status: the app may draw a copy of the view with another one.
+fn knows_rights(voice: &VoiceView) -> bool {
+    voice.status == VoiceStatus::Connected && voice.rights_known
+}
+
+/// Why nothing can be sent yet: rejoining, or the engine hasn't said what I may send.
+fn pending(voice: &VoiceView) -> Option<(ControlReason, &'static str)> {
+    if voice.status == VoiceStatus::Reconnecting {
+        Some((ControlReason::Reconnecting, RECONNECTING))
+    } else if !voice.rights_known {
+        Some((ControlReason::Joining, JOINING))
+    } else {
+        None
+    }
 }
 
 /// `None` when there is no call.
@@ -210,7 +226,8 @@ fn mic(voice: &VoiceView, host: &CallHost) -> CallControl {
         return CallControl::new(Off, Do::TurnOn, "Unmute");
     }
     if let Some(talk) = &host.push_to_talk {
-        if talk.held {
+        let pending = pending(voice);
+        if talk.held && pending.is_none() {
             return CallControl::new(On, Do::Hold, "Talking");
         }
         let hint = match talk.key.as_deref() {
@@ -218,17 +235,20 @@ fn mic(voice: &VoiceView, host: &CallHost) -> CallControl {
             Some("") => "Hold the key to talk".to_owned(),
             Some(key) => format!("Hold {key} to talk"),
         };
-        return CallControl::new(Off, Do::Hold, hint.clone()).because(Why::PushToTalk, hint);
+        let (why, text) = pending.map_or_else(
+            || (Why::PushToTalk, hint.clone()),
+            |(why, text)| (why, text.into()),
+        );
+        return CallControl::new(Off, Do::Hold, hint).because(why, text);
     }
-    reconnecting(voice, CallControl::new(On, Do::TurnOff, "Mute"))
+    while_pending(voice, CallControl::new(On, Do::TurnOff, "Mute"))
 }
 
-/// Says the call is rejoining under a button that still works.
-fn reconnecting(voice: &VoiceView, control: CallControl) -> CallControl {
-    if voice.status == VoiceStatus::Reconnecting {
-        control.because(ControlReason::Reconnecting, RECONNECTING)
-    } else {
-        control
+/// Says the call is joining or rejoining under a button that still works.
+fn while_pending(voice: &VoiceView, control: CallControl) -> CallControl {
+    match pending(voice) {
+        Some((why, text)) => control.because(why, text),
+        None => control,
     }
 }
 
@@ -299,13 +319,14 @@ fn video(voice: &VoiceView, host: &CallHost, what: &Video) -> CallControl {
     let (share, may) = what.of(voice);
     // Something that is sending must always be stoppable.
     if *share == LocalShare::On {
-        return reconnecting(voice, CallControl::new(On, Do::TurnOff, what.turn_off));
+        return while_pending(voice, CallControl::new(On, Do::TurnOff, what.turn_off));
     }
-    if host.only_leave || voice.status == VoiceStatus::Connecting {
+    let unheard = voice.status == VoiceStatus::Connected && !voice.rights_known;
+    if host.only_leave || voice.status == VoiceStatus::Connecting || unheard {
         return CallControl::new(Blocked, Do::None, what.turn_on).because(Why::Joining, JOINING);
     }
     // While rejoining the right is unknown, which is no refusal.
-    if voice.status == VoiceStatus::Connected && !may {
+    if knows_rights(voice) && !may {
         return match host.timed_out_until.as_deref() {
             Some(until) => CallControl::refused(Why::TimedOut, timed_out_text(until)),
             None => CallControl::refused(Why::NotAllowed, what.not_allowed),
@@ -320,7 +341,7 @@ fn video(voice: &VoiceView, host: &CallHost, what: &Video) -> CallControl {
         LocalShare::Failed { message } => CallControl::new(Failed, Do::TurnOn, what.retry)
             .because(Why::DeviceFailed, what.failed(message)),
         LocalShare::Off | LocalShare::On => {
-            reconnecting(voice, CallControl::new(Off, Do::TurnOn, what.turn_on))
+            while_pending(voice, CallControl::new(Off, Do::TurnOn, what.turn_on))
         }
     }
 }
@@ -349,6 +370,7 @@ mod tests {
     fn connected() -> VoiceView {
         VoiceView {
             status: VoiceStatus::Connected,
+            rights_known: true,
             local: LocalMediaView {
                 may_speak: true,
                 may_camera: true,
@@ -878,6 +900,49 @@ mod tests {
             v.server_muted = true;
         });
         assert_eq!(line(&muted), None);
+    }
+
+    /// Core says connected and the engine nothing yet: no right is refused.
+    #[test]
+    fn rights_not_known_yet_are_no_refusal() {
+        let unknown = view(|v| {
+            v.rights_known = false;
+            v.local = LocalMediaView::default();
+        });
+        let all = controls(&unknown, &CallHost::default());
+        check(
+            &all.mic,
+            (On, "Mute", Do::TurnOff, Some((Why::Joining, JOINING))),
+        );
+        for (control, label) in [
+            (&all.camera, "Turn on camera"),
+            (&all.screen, "Share screen"),
+        ] {
+            check(
+                control,
+                (Blocked, label, Do::None, Some((Why::Joining, JOINING))),
+            );
+        }
+    }
+
+    #[test]
+    fn push_to_talk_does_not_say_talking_while_the_call_cannot_send() {
+        let rejoining = view(|v| {
+            v.status = VoiceStatus::Reconnecting;
+            v.rights_known = false;
+        });
+        let unknown = view(|v| v.rights_known = false);
+        for held in [true, false] {
+            for (voice, why) in [
+                (&rejoining, (Why::Reconnecting, RECONNECTING)),
+                (&unknown, (Why::Joining, JOINING)),
+            ] {
+                check(
+                    &controls(voice, &talk(Some("F8"), held)).mic,
+                    (Off, "Hold F8 to talk", Do::Hold, Some(why)),
+                );
+            }
+        }
     }
 
     #[test]

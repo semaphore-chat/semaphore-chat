@@ -530,6 +530,8 @@ pub struct VoiceView {
     pub muted: bool,
     #[uniffi(default = false)]
     pub mic_off: bool,
+    #[uniffi(default = false)]
+    pub rights_known: bool,
     pub deafened: bool,
     pub participants: Vec<ParticipantView>,
     pub reconnect_attempt: Option<u32>,
@@ -1250,7 +1252,8 @@ impl SemaphoreCore {
         self.sync(move |core| core.voice())
     }
 
-    /// When my community timeout ends, while I'm in a channel's call and one runs.
+    /// When my community timeout ends, while I'm in a channel's call and one runs; `None` once it
+    /// has passed. Core keeps no timer, so the app sets its own for this time.
     pub fn voice_timed_out_until_ms(&self) -> Option<i64> {
         self.sync(|core| core.voice_timed_out_until_ms())
     }

@@ -566,6 +566,8 @@ async fn the_mic_is_off_for_my_own_mute_and_stays_so_deafened() {
     rig.core.set_deafened(false).await.unwrap();
     rig.core.set_muted(true).await.unwrap();
     assert!(rig.core.voice().mic_off);
+    rig.core.set_deafened(true).await.unwrap();
+    assert!(rig.core.voice().mic_off, "my mute stays while deafened");
 }
 
 #[tokio::test]
@@ -1590,4 +1592,80 @@ async fn an_unmute_during_a_retry_drops_the_rooms_mute() {
     join.await.unwrap().unwrap();
     let calls = media_calls(&rig);
     assert!(!calls.contains(&"room muted".to_owned()), "{calls:?}");
+}
+
+/// LiveKit can drop us for a reason it names before the join has finished (answered on two
+/// devices): that is an ending with its own words, not "Couldn't join voice", and has no Retry.
+#[tokio::test]
+async fn a_named_ending_while_joining_a_channel_says_why_the_call_ended() {
+    let mut rig = Rig::with_media().signed_in().await;
+    *rig.media.report_during_connect.lock().unwrap() = Some(VoiceView {
+        status: VoiceStatus::Disconnected,
+        error: Some("DuplicateIdentity".into()),
+        ..VoiceView::default()
+    });
+    assert!(rig.core.join_voice(ROOM.into()).await.is_err());
+    rig.settle().await;
+    let ended = rig.core.voice().ended.expect("says why");
+    assert_eq!(ended.reason, VoiceEndReason::DuplicateIdentity);
+    assert!(!semaphore_core::model::call_ended_notice(ended.reason).retry);
+    assert_eq!(rig.core.voice_diagnostics().last_failure, None);
+    assert_eq!(voice_calls(&rig), ["join", "leave"]);
+}
+
+#[tokio::test]
+async fn rights_are_known_once_the_connected_engine_reports() {
+    let rig = in_call(&["me"]).await;
+    assert!(!rig.core.voice().rights_known);
+    rig.core
+        .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+    assert!(rig.core.voice().rights_known);
+    rig.core
+        .ingest_media(CALL, report(VoiceStatus::Reconnecting, Vec::new()));
+    assert!(!rig.core.voice().rights_known);
+}
+
+/// "Join muted": the mic is off from the start, before the engine says so.
+#[tokio::test]
+async fn the_mic_is_off_after_join_muted_before_the_engines_first_report() {
+    let rig = Rig::with_media().signed_in().await;
+    let options = VoiceJoinOptions {
+        room_muted: true,
+        ..VoiceJoinOptions::default()
+    };
+    rig.core
+        .join_voice_with(ROOM.into(), options)
+        .await
+        .unwrap();
+    assert!(rig.core.voice().mic_off);
+    rig.core.set_muted(false).await.unwrap();
+    assert!(!rig.core.voice().mic_off);
+}
+
+#[tokio::test]
+async fn a_timeout_that_has_passed_is_not_reported() {
+    let rig = Rig::with_media();
+    *rig.backend.channels.lock().unwrap() = vec![json!({
+        "id": ROOM, "name": "lounge", "communityId": "comm", "type": "VOICE", "position": 0,
+        "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+        "createdAt": "2026-09-22T18:00:00.000Z",
+    })];
+    *rig.backend.capabilities.lock().unwrap() = Some(json!({ "communityId": "comm", "channels": [{
+        "channelId": ROOM, "view": true, "post": true, "attach": true, "react": true,
+        "threadReply": true, "connect": true, "speak": false, "video": true, "share": true,
+        "managePermissions": false, "postingRoleNames": [],
+        "pin": true, "deleteAny": true, "seeRemoved": true,
+        "timedOutUntil": "2026-11-11T12:00:00.000Z",
+    }] }));
+    let mut rig = rig.signed_in().await;
+    rig.core.channels("comm".into());
+    rig.settle().await;
+    rig.core.join_voice(ROOM.into()).await.unwrap();
+    rig.settle().await;
+    let until = rig.core.voice_timed_out_until_ms().expect("runs");
+    let now = rig.clock.0.load(Ordering::SeqCst);
+    rig.clock.advance(until as u64 - now - 1);
+    assert_eq!(rig.core.voice_timed_out_until_ms(), Some(until));
+    rig.clock.advance(1);
+    assert_eq!(rig.core.voice_timed_out_until_ms(), None);
 }

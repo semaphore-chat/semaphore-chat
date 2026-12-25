@@ -873,7 +873,7 @@ impl State {
         }
 
         // The community's capabilities can arrive or change after the call's view was read.
-        let timed_out_until = self.voice_timed_out_until_ms();
+        let timed_out_until = self.voice_timed_out_until_ms(self.w4_platform.now_ms);
         if timed_out_until != self.w4_platform.timed_out_until {
             self.w4_platform.timed_out_until = timed_out_until;
             self.view_changed(ViewKey::Voice);
