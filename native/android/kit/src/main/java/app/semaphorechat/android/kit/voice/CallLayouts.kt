@@ -22,6 +22,7 @@ private const val CAPTION_EMS = 4.5f
  * two to a row, each in the middle of its half. Which one goes by the width and the text size, not
  * by what the captions say now, so the buttons never move when one is pressed. Each child is one
  * [CallControlButton].
+ * Needs a bounded width.
  */
 @Composable
 fun CallControlRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -59,6 +60,7 @@ fun CallControlRow(modifier: Modifier = Modifier, content: @Composable () -> Uni
  * A call page's header: the room's [name] with its [status] under it, and the [actions] beside
  * both. With large system text, a status too long for the room beside the actions goes under them
  * instead, across the whole width.
+ * Needs a bounded width.
  */
 @Composable
 fun CallHeaderLayout(

@@ -10,6 +10,16 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.hasSetTextAction
+import app.semaphorechat.android.screens.ChatFormat
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import uniffi.semaphore.CommunityRow
+import uniffi.semaphore.ViewKey
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -284,7 +294,7 @@ class SidePanelWiringRobolectricTest {
         show(home, general, search)
         // Beside the chat (Wide), then as a phone's page; the second result is in another channel.
         for ((beside, channel) in listOf(true to "general", false to "design")) {
-            act { model.openMessage("c1", Conversation.Channel(channel), "m2", "p1", besideChat = beside) }
+            act { model.openMessage("c1", Conversation.Channel(channel), "m2", "p1", besideChat = beside, fromSearch = true) }
             assertEquals(listOf(home, general, search, Route.Thread("p1", "c1", channel)), model.navigator.stack.value)
             act { model.back(range) }
             assertEquals(listOf(home, general, search), model.navigator.stack.value)
@@ -295,10 +305,95 @@ class SidePanelWiringRobolectricTest {
     fun backFromADmThreadOpenedFromASearchResultReturnsToTheSearch() {
         val stack = listOf(Route.Inbox, Route.Dm("g1"), Route.Search(dmId = "g1"))
         show(*stack.toTypedArray())
-        act { model.openMessage(null, Conversation.DirectMessage("g1"), "m2", "p1") }
+        act { model.openMessage(null, Conversation.DirectMessage("g1"), "m2", "p1", fromSearch = true) }
         assertEquals(stack + Route.Thread("p1", dmId = "g1"), model.navigator.stack.value)
         act { model.back(range) }
         assertEquals(stack, model.navigator.stack.value)
+    }
+
+    @Test
+    fun aPinnedThreadReplyOverAnotherChannelsSearchGoesToItsChannel() {
+        show(home, general, Route.Search("c1", "design"))
+        act { model.openMessage("c1", Conversation.Channel("design"), "m2", "p1") }
+        val design = Route.Channel("c1", "design")
+        assertEquals(listOf(home, design, Route.Thread("p1", "c1", "design")), model.navigator.stack.value)
+    }
+
+    @Test
+    fun aSecondTapOnAThreadResultKeepsTheSearchUnderTheThread() {
+        val search = Route.Search("c1", "general")
+        show(home, general, search)
+        val stack = listOf(home, general, search, Route.Thread("p1", "c1", "general"))
+        act {
+            model.openMessage("c1", Conversation.Channel("general"), "m2", "p1", fromSearch = true)
+            model.openMessage("c1", Conversation.Channel("general"), "m2", "p1", fromSearch = true)
+            // Another reply in that thread moves there, over the same stack.
+            model.openMessage("c1", Conversation.Channel("general"), "m3", "p1", fromSearch = true)
+        }
+        assertEquals(stack, model.navigator.stack.value)
+    }
+
+    @Test
+    fun aSecondTapOnADmThreadResultKeepsTheSearchUnderTheThread() {
+        val stack = listOf(Route.Inbox, Route.Dm("g1"), Route.Search(dmId = "g1"))
+        show(*stack.toTypedArray())
+        act {
+            model.openMessage(null, Conversation.DirectMessage("g1"), "m2", "p1", fromSearch = true)
+            model.openMessage(null, Conversation.DirectMessage("g1"), "m2", "p1", fromSearch = true)
+        }
+        assertEquals(stack + Route.Thread("p1", dmId = "g1"), model.navigator.stack.value)
+    }
+
+    @Test
+    fun aSearchFocusesItsFieldOnlyWhenItOpens() {
+        var onScreen by mutableStateOf(true)
+        val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+        model.openSearch(communityId = "c1", channelId = "general")
+        rule.setContent {
+            SemaphoreTheme(palette) {
+                KitRoot { if (onScreen) SearchHost(model, Route.Search("c1", "general"), ChatFormat.fixed(0L)) }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction()).assertIsFocused()
+        // Under a thread, and back.
+        act { onScreen = false }
+        act { onScreen = true }
+        rule.onNode(hasSetTextAction()).assertIsNotFocused()
+        // Opened again from the header.
+        act { onScreen = false }
+        act {
+            model.openSearch(communityId = "c1", channelId = "general")
+            onScreen = true
+        }
+        rule.onNode(hasSetTextAction()).assertIsFocused()
+    }
+
+    /** The communities are ready before the saved place opens: no home is shown on the way to it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aRestoredPlaceOpensWithNoCommunityHomeBeforeIt() {
+        val ready = object : SemaphoreCoreInterface by core {
+            override fun loadState(view: ViewKey): LoadState = LoadState.Ready
+            override fun communities() = listOf(CommunityRow("c1", "Lumen", null, 0u, 0u))
+        }
+        val dispatcher = StandardTestDispatcher()
+        val restoreScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val restored = AppModel(ready, CoreStore(ready, restoreScope, EventPipe().events), restoreScope, NoLast, null)
+        val seen = mutableListOf<List<Route>>()
+        CoroutineScope(Dispatchers.Unconfined + restoreScope.coroutineContext[Job]!!).launch(Dispatchers.Unconfined) {
+            restored.navigator.stack.collect { seen += it }
+        }
+        restored.restorePlace(SavedPlace(restored.connect.value.url, "u-me", listOf(home, Route.Settings())).encode())
+        dispatcher.scheduler.runCurrent()
+        restoreScope.cancel()
+        assertEquals(listOf(home, Route.Settings()), seen.last())
+        assertFalse("a frame of $home alone drops the page's pins: $seen", listOf<Route>(home) in seen)
+    }
+
+    private object NoLast : LastCommunity {
+        override fun get(server: String): String? = null
+        override fun set(server: String, communityId: String) = Unit
     }
 
     private fun back() {

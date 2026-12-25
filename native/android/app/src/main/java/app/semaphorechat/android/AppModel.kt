@@ -758,7 +758,10 @@ class AppModel(
                     ?.takeIf { it != registeredWith }
                     ?.let(store.communityAdd::openInvite)
                 account = "$server|${session.me.id}"
-                navigator.reset(Route.Community(null))
+                // A killed process's place opens before the communities pick a home: a frame of
+                // that home would drop what was saved for the place's page (its pins).
+                val restored = synchronized(linkLock) { pendingPlace }
+                if (restored == null || !openPlace(restored)) navigator.reset(Route.Community(null))
                 onCommunities(store.communities.value)
                 // After `server` is set: the push decision needs the origin the subscription
                 // belongs to, and the UI's effect may run before this collector.
@@ -770,7 +773,8 @@ class AppModel(
                 var appLink: AppLink? = null
                 val tapped = synchronized(linkLock) {
                     wasSignedIn = true
-                    place = pendingPlace
+                    // One that came during the steps above.
+                    place = pendingPlace?.takeIf { it !== restored }
                     pendingPlace = null
                     call = pendingCall
                     pendingCall = null
@@ -785,7 +789,7 @@ class AppModel(
                     pendingLink.also { pendingLink = null }
                 }
                 // Under anything tapped since: the taps open over it.
-                place?.let(::openPlace)
+                place?.let { openPlace(it) }
                 tapped?.let { go(it.link, it.parentMessageId) }
                 friendsTap?.let(::goFriendRequests)
                 appLink?.let(::goApp)
@@ -1522,7 +1526,20 @@ class AppModel(
         parentMessageId: String? = null,
         /** Chosen in a search beside the chat (the Wide side panel). */
         besideChat: Boolean = false,
+        /** Chosen in a search, not in another list (the pins) that may be open over one. */
+        fromSearch: Boolean = false,
     ) {
+        // Its thread is already on screen (a second tap before the list left): only the reply moves.
+        val thread = navigator.top as? Route.Thread
+        val here = when (conversation) {
+            is Conversation.Channel -> thread?.channelId == conversation.id
+            is Conversation.DirectMessage -> thread?.dmId == conversation.id
+            is Conversation.Thread -> false
+        }
+        if (thread != null && here && thread.parentMessageId == parentMessageId) {
+            if (messageId != parentMessageId) threadChat(thread.parentMessageId, thread.communityId, thread.channelId).focus(messageId)
+            return
+        }
         // Its own conversation scrolls beside it, and the search stays.
         val stack = navigator.stack.value
         val under = stack.getOrNull(stack.lastIndex - 1)
@@ -1536,7 +1553,7 @@ class AppModel(
         }
         // From search: a thread opens over it, so Back returns to the results. Anything else takes
         // the search off the stack first, so a result in the conversation under it only scrolls it.
-        val overSearch = parentMessageId != null && navigator.top is Route.Search
+        val overSearch = fromSearch && parentMessageId != null && navigator.top is Route.Search
         if (!overSearch && navigator.top is Route.Search) navigator.pop()
         when (conversation) {
             is Conversation.Channel -> communityId?.let { openChannelLink(it, conversation.id, messageId, parentMessageId, overSearch) }
@@ -1553,7 +1570,10 @@ class AppModel(
 
     /** Message search over the conversation on screen: a channel ([communityId] and [channelId]) or a DM ([dmId]). */
     fun openSearch(communityId: String? = null, channelId: String? = null, dmId: String? = null) {
-        navigator.push(Route.Search(communityId, channelId, dmId))
+        val route = Route.Search(communityId, channelId, dmId)
+        // Opened, not come back to: its field takes the keyboard.
+        store.search(route).focusPending = true
+        navigator.push(route)
     }
 
     /** "Copy link" on a message: the web's link to it, or to its thread for [threadParentId]. */
@@ -1697,8 +1717,9 @@ class AppModel(
 
     private fun signedInUser(): String? = (core.session() as? SessionState.SignedIn)?.me?.id
 
-    private fun openPlace(place: SavedPlace) {
-        if (place.server != server || place.userId != signedInUser()) return
+    /** `false` when [place] is another account's or server's, and nothing opened. */
+    private fun openPlace(place: SavedPlace): Boolean {
+        if (place.server != server || place.userId != signedInUser()) return false
         val routes = place.routes
         if (Route.Inbox in routes) store.watchInbox()
         if (Route.Friends in routes) store.watchFriends()
@@ -1715,6 +1736,7 @@ class AppModel(
         }
         navigator.replace(*routes.toTypedArray())
         routes.forEach(::checkStillThere)
+        return true
     }
 
     /** Whether the account is in [community], once the list says so. */

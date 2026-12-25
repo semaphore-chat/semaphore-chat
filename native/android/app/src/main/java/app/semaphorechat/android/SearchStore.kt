@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.SearchPlace
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SearchFace
 import app.semaphorechat.android.screens.SearchItem
@@ -84,6 +85,12 @@ class SearchStore(
     private var pending: Job? = null
 
     val model: StateFlow<SearchModel> = state
+
+    /** The results' scroll position, which outlives the screen: a thread opened over it comes back here. */
+    val place = SearchPlace()
+    /** The field takes focus the next time the search is drawn ([AppModel.openSearch] sets it). */
+    @Volatile
+    var focusPending = true
 
     private fun scopeOf(where: SearchWhere): SearchScope? =
         if (where == SearchWhere.AllChannels) {

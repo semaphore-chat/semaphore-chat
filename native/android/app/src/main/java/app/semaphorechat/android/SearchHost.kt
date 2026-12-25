@@ -9,6 +9,7 @@ package app.semaphorechat.android
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import app.semaphorechat.android.screens.LocalAuthorColours
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -39,13 +40,23 @@ fun SearchHost(model: AppModel, route: Route.Search, format: ChatFormat, inPanel
             onLoadMore = store::loadMore,
             onOpen = { item ->
                 store.hit(item.messageId)?.let { hit ->
-                    model.openMessage(route.communityId, hit.conversation, item.messageId, hit.parentMessageId, besideChat = beside)
+                    model.openMessage(route.communityId, hit.conversation, item.messageId, hit.parentMessageId, besideChat = beside, fromSearch = true)
                 }
             },
         )
     }
+    // Only as the search opens: Back from a result's thread finds the keyboard down.
+    val focus = remember(store) { store.focusPending }
+    DisposableEffect(store) { onDispose { store.focusPending = false } }
     val colours by remember(route) { model.store.authorColours(route.communityId) }.collectOnMain()
     CompositionLocalProvider(LocalAuthorColours provides colours) {
-        SearchScreen(model = state, format = format, actions = actions, inPanel = inPanel)
+        SearchScreen(
+            model = state,
+            format = format,
+            actions = actions,
+            place = store.place,
+            focusOnOpen = focus,
+            inPanel = inPanel,
+        )
     }
 }
