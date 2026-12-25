@@ -210,6 +210,10 @@ static WRITING: Mutex<()> = Mutex::new(());
 
 /// Loads, applies `change`, and saves if that or the load made something new.
 fn update(data_dir: &Path, change: impl FnOnce(&mut ServerList, Option<&str>) -> bool) {
+    // No data directory: nothing is kept (and nothing lands in the working directory).
+    if data_dir.as_os_str().is_empty() {
+        return;
+    }
     let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let last_server = read_last_server(data_dir);
     let mut list = ServerList::load(data_dir, last_server.as_deref());
@@ -259,6 +263,11 @@ pub fn record_session(data_dir: &Path, core: &crate::Core, url: &str, name: Opti
         }
         SessionState::SigningIn | SessionState::SignInFailed { .. } => false,
     });
+}
+
+/// `url`'s session was ended by the app itself, which is about to point `core` elsewhere.
+pub fn record_sign_out(data_dir: &Path, url: &str) {
+    update(data_dir, |list, _| list.signed_out(url));
 }
 
 /// Renames `url`'s entry, or takes its name away.

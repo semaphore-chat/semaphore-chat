@@ -1,4 +1,7 @@
-//! `fake-server --scenario <name> [--port N] [--bind IP] [--livekit-url U --livekit-key K --livekit-secret S]`
+//! `fake-server --scenario <name> [--port N] [--bind IP] [--livekit-url U --livekit-key K --livekit-secret S] [--second]`
+//!
+//! `--second` serves the scenario as another server would: the same ids, other message text and
+//! pictures.
 //!
 //! With a LiveKit given, voice tokens are real ones for it; otherwise placeholders.
 //!
@@ -10,7 +13,7 @@ use semaphore_fake_server::{FakeServer, ScenarioSource, load_named};
 
 fn usage() -> ! {
     eprintln!(
-        "usage: fake-server --scenario <name> [--port N] [--bind IP] [--livekit-url U --livekit-key K --livekit-secret S]"
+        "usage: fake-server --scenario <name> [--port N] [--bind IP] [--livekit-url U --livekit-key K --livekit-secret S] [--second]"
     );
     std::process::exit(2);
 }
@@ -18,6 +21,7 @@ fn usage() -> ! {
 #[tokio::main]
 async fn main() {
     let mut scenario = None;
+    let mut second = false;
     let mut port = 0u16;
     let mut bind = std::net::Ipv4Addr::LOCALHOST;
     let (mut livekit_url, mut livekit_key, mut livekit_secret) = (None, None, None);
@@ -33,6 +37,7 @@ async fn main() {
                 let Some(value) = args.next() else { usage() };
                 bind = value.parse().unwrap_or_else(|_| usage());
             }
+            "--second" => second = true,
             "--livekit-url" => livekit_url = args.next(),
             "--livekit-key" => livekit_key = args.next(),
             "--livekit-secret" => livekit_secret = args.next(),
@@ -52,6 +57,11 @@ async fn main() {
             eprintln!("fake-server: {error}");
             std::process::exit(1);
         }
+    };
+    let source = if second {
+        ScenarioSource::Second(Box::new(source))
+    } else {
+        source
     };
     match FakeServer::start_at(source, bind, port).await {
         Ok(server) => {

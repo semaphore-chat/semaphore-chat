@@ -21,6 +21,7 @@ use semaphore_core::model::{
     ViewKey, VoiceRoom, VoiceStatus,
 };
 use semaphore_core::platform::{CaptureKind, PickerKind};
+use semaphore_core::servers;
 use semaphore_core::{ConnectionState, Core, CoreEvent};
 use semaphore_platform_desktop::lifecycle::{self, OsEvent, OsWatcher};
 use semaphore_ui::Shell;
@@ -548,6 +549,10 @@ impl AppRoot {
             cache: small,
         });
         self.media = Some(media.clone());
+        // Before anything signs in: `servers.json` comes to name what `last-server` does.
+        servers::start(&services.data_dir, |url| {
+            self.settings.get().name_for(url).map(str::to_owned)
+        });
         let last_server = services.last_server.clone();
         // Voice: frames for this window, the controls, and the stage, made once.
         let frames = VideoFrames::for_window(window);
@@ -1099,10 +1104,8 @@ impl AppRoot {
             return;
         };
         self.remember_server_name(&url, cx);
-        let Some(services) = &self.services else {
-            return;
-        };
         if self.remembered.as_ref() == Some(&url) {
+            self.record_server(None);
             return;
         }
         self.remembered = Some(url.clone());
@@ -1113,9 +1116,25 @@ impl AppRoot {
                 .filter(|(known, _)| *known == url)
                 .map_or_else(|| server_label(&url), |(_, name)| name.clone()),
         ));
-        let data_dir = services.data_dir.clone();
+        self.record_server(Some(url));
+    }
+
+    /// Off the main thread: what core's session says of the server in use goes into
+    /// `servers.json`, and then `last_server`, if given, into its file.
+    fn record_server(&self, last_server: Option<String>) {
+        let Some(services) = &self.services else {
+            return;
+        };
+        let Some(url) = services.backend.server_url() else {
+            return;
+        };
+        let name = self.settings.get().name_for(&url).map(str::to_owned);
+        let (core, data_dir) = (services.core.clone(), services.data_dir.clone());
         services.exec.handle().spawn_blocking(move || {
-            services::write_last_server(&data_dir, &url);
+            servers::record_session(&data_dir, &core, &url, name.as_deref());
+            if let Some(last_server) = last_server {
+                services::write_last_server(&data_dir, &last_server);
+            }
         });
     }
 
@@ -1228,6 +1247,9 @@ impl AppRoot {
             SessionState::SignedOut
             | SessionState::SignInFailed { .. }
             | SessionState::SigningIn => {
+                if matches!(session, SessionState::SignedOut) {
+                    self.record_server(None);
+                }
                 // Nothing of the last session's files stays in memory, or keeps playing.
                 if matches!(session, SessionState::SignedOut) {
                     files::store().clear();
@@ -2544,5 +2566,7 @@ mod downloads_tests;
 mod quit_tests;
 #[cfg(test)]
 mod reopen_tests;
+#[cfg(test)]
+mod servers_tests;
 #[cfg(test)]
 mod settings_notice_tests;

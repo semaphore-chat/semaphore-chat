@@ -320,6 +320,18 @@ impl AppRoot {
             name,
         });
         self.update_settings(cx, |settings| settings.server_name = saved);
+        if let Some(services) = &self.services {
+            let (data_dir, url) = (services.data_dir.clone(), url.clone());
+            let own = self
+                .server_info
+                .as_ref()
+                .filter(|info| info.url == url)
+                .and_then(|info| info.name.clone());
+            let name = name.clone().or(own);
+            services.exec.handle().spawn_blocking(move || {
+                semaphore_core::servers::rename(&data_dir, &url, name.as_deref());
+            });
+        }
         let shown = name
             .or_else(|| {
                 self.server_info
@@ -387,6 +399,13 @@ impl AppRoot {
     ) {
         match after_sign_out(&mut self.server_change.switch, &result) {
             SignedOut::Adopt => {
+                // Before the server changes, so the list's entry for the one left says so.
+                if let (Some(services), Some((old, _))) = (&self.services, &before.0) {
+                    let (data_dir, old) = (services.data_dir.clone(), old.clone());
+                    services.exec.handle().spawn_blocking(move || {
+                        semaphore_core::servers::record_sign_out(&data_dir, &old);
+                    });
+                }
                 if let Some(core) = self.core() {
                     core.adopt_server(info);
                 }

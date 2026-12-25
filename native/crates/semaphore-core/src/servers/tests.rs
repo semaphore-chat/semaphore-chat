@@ -90,7 +90,11 @@ fn the_first_start_makes_one_legacy_entry_from_last_server() {
         (A, Some("Home"), true)
     );
     assert_eq!(entry.account, None);
-    assert_eq!(read_last_server(&dir.0).as_deref(), Some(A), "left as it was");
+    assert_eq!(
+        read_last_server(&dir.0).as_deref(),
+        Some(A),
+        "left as it was"
+    );
     // The next start writes nothing and keeps the id.
     let text = dir.text();
     dir.start();
@@ -199,10 +203,23 @@ fn the_file_is_its_owners_only_and_holds_no_secret() {
         .mode();
     assert_eq!(mode & 0o777, 0o600);
     let value: Value = serde_json::from_str(&dir.text()).unwrap();
-    let keys = |value: &Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    let keys = |value: &Value| {
+        value
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     assert_eq!(keys(&value), ["last", "servers", "version"]);
-    assert_eq!(keys(&value["servers"][0]), ["account", "id", "legacy", "url"]);
-    assert_eq!(keys(&value["servers"][0]["account"]), ["user_id", "username"]);
+    assert_eq!(
+        keys(&value["servers"][0]),
+        ["account", "id", "legacy", "url"]
+    );
+    assert_eq!(
+        keys(&value["servers"][0]["account"]),
+        ["user_id", "username"]
+    );
 }
 
 #[test]

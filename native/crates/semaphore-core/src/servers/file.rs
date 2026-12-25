@@ -68,7 +68,9 @@ impl ServerList {
             .and_then(|value| version_of(&value))
             > Some(VERSION);
         if self.read_only || newer {
-            return Err(io::Error::other("servers.json is not this version's to write"));
+            return Err(io::Error::other(
+                "servers.json is not this version's to write",
+            ));
         }
         std::fs::create_dir_all(data_dir)?;
         let mut json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;

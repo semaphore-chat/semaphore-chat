@@ -23,6 +23,9 @@ pub enum ScenarioSource {
     Named(&'static str),
     /// JSON already in memory, in the shape of the web's `Scenario`.
     Json(String),
+    /// Another source as a second server would hold it: the same ids, with other message text
+    /// and pictures, so that a mix-up of the two shows.
+    Second(Box<ScenarioSource>),
 }
 
 impl ScenarioSource {
@@ -30,6 +33,7 @@ impl ScenarioSource {
         match self {
             ScenarioSource::Named(name) => load_named(name),
             ScenarioSource::Json(json) => Ok(json.clone()),
+            ScenarioSource::Second(source) => source.load(),
         }
     }
 }
@@ -157,6 +161,29 @@ fn uuid_entity_ids(root: &mut serde_json::Value) {
     walk(root, &ids, false);
 }
 
+/// What a second server's message starts with.
+const SECOND_PREFIX: &str = "[second] ";
+
+/// Puts [`SECOND_PREFIX`] before every message's words.
+fn second_texts(root: &mut serde_json::Value) {
+    for key in [
+        "messagesByChannel",
+        "messagesByDmGroup",
+        "threadRepliesByParent",
+    ] {
+        let lists = root[key].as_object_mut().into_iter().flatten();
+        for message in lists.flat_map(|(_, list)| list.as_array_mut().into_iter().flatten()) {
+            let spans = message["spans"].as_array_mut().into_iter().flatten();
+            for span in spans.filter(|span| span["type"] == "PLAINTEXT") {
+                if let Some(text) = span["text"].as_str() {
+                    span["text"] = format!("{SECOND_PREFIX}{text}").into();
+                    break;
+                }
+            }
+        }
+    }
+}
+
 /// Every message id, and every reference to one, through `message_uuid`.
 fn uuid_message_ids(
     channel_messages: &mut BTreeMap<String, Vec<MessageDto>>,
@@ -278,6 +305,8 @@ pub struct Scenario {
     pub channel_overrides: Vec<ChannelNotificationOverrideDto>,
     pub unread_notifications: i64,
     pub epoch: Timestamp,
+    /// A second server's data ([`ScenarioSource::Second`]): its pictures differ too.
+    pub second: bool,
     /// Its message ids are UUIDs (`message_uuid`), and new messages get UUIDs too.
     pub uuid_message_ids: bool,
     /// W5: the scenario's other top-level keys as JSON, ids already converted like the rest.
@@ -289,6 +318,10 @@ impl Scenario {
         let json = source.load()?;
         let mut value: serde_json::Value = serde_json::from_str(&json)
             .map_err(|error| ScenarioError(format!("scenario is not JSON: {error}")))?;
+        let second = matches!(source, ScenarioSource::Second(_));
+        if second {
+            second_texts(&mut value);
+        }
         let uuid_ids = value["seed"]
             .as_str()
             .is_some_and(|seed| UUID_MESSAGE_IDS.contains(&seed));
@@ -386,6 +419,7 @@ impl Scenario {
             notification_settings: raw.notification_settings,
             channel_overrides: raw.channel_overrides,
             epoch,
+            second,
             uuid_message_ids: uuid_ids,
             extra: raw.extra,
         })

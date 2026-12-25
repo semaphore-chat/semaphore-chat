@@ -42,8 +42,9 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
     })
 }
 
-fn image_response(id: &str, variant: &str, large: Option<u32>) -> Response {
-    let key = format!("{variant}:{id}");
+fn image_response(second: bool, id: &str, variant: &str, large: Option<u32>) -> Response {
+    let server = if second { ":second" } else { "" };
+    let key = format!("{variant}:{id}{server}");
     let bytes = match large {
         Some(side) => png::large_png_for(&key, side),
         None => png::png_for(&key),
@@ -70,7 +71,7 @@ fn stored_or_image(inner: &Inner, id: &str, variant: &str) -> Response {
             let large = lock(&inner.faults)
                 .large_images
                 .filter(|_| variant == "file");
-            image_response(id, variant, large)
+            image_response(inner.scenario.second, id, variant, large)
         }
     }
 }
@@ -319,7 +320,7 @@ async fn get_file_thumbnail(
     };
     if !stored {
         // Every id the fake never stored gets the generated image the file route stands in with.
-        return image_response(&id, "thumbnail", None);
+        return image_response(inner.scenario.second, &id, "thumbnail", None);
     }
     let Some(thumbnail) = thumbnail else {
         return inner.error(
@@ -402,7 +403,7 @@ async fn fixture_image(Path(name): Path<String>) -> Response {
             .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/gif"));
         return response;
     }
-    image_response(&name, "fixture", None)
+    image_response(false, &name, "fixture", None)
 }
 
 async fn digest(
