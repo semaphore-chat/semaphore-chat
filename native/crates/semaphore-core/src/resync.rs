@@ -151,7 +151,6 @@ impl State {
             self.ensure_query(keys::op(keys::FRIENDS));
         }
         self.w2.level_gaps += 1;
-        self.w2.no_level_list = false;
         // Read now, not when a community is next shown: notifications follow the held levels.
         if !self.cache.keys_with_op(keys::CHANNEL_LEVEL).is_empty() {
             self.push_effect(Effect::ReadChannelLevels);

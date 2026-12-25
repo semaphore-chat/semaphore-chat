@@ -57,6 +57,29 @@ impl fmt::Display for ScenarioError {
 
 impl std::error::Error for ScenarioError {}
 
+/// Fields the contract requires and the frozen scenarios don't write. A role groups its members
+/// unless it is the default "Member" one, as the backend's migration set it.
+fn fill_defaults(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::Object(object) => {
+            if object.contains_key("isDefault") && object.contains_key("actions") {
+                let member =
+                    object["isDefault"] == true && object.get("name") == Some(&"Member".into());
+                object.entry("hoist").or_insert(Value::Bool(!member));
+            }
+            if object.contains_key("dmNotifications") {
+                object
+                    .entry("friendRequestNotifications")
+                    .or_insert(Value::Bool(true));
+            }
+            object.values_mut().for_each(fill_defaults);
+        }
+        Value::Array(items) => items.iter_mut().for_each(fill_defaults),
+        _ => {}
+    }
+}
+
 /// The scenarios (by their `seed`) whose message, user and community ids are served as UUIDs. The
 /// real backend only issues UUIDs, and the contract types some of them as one (a reaction's
 /// message id, a mention's user id), so the scenario the app is driven against end to end gets
@@ -324,6 +347,7 @@ impl Scenario {
         if second {
             second_texts(&mut value);
         }
+        fill_defaults(&mut value);
         let uuid_ids = value["seed"]
             .as_str()
             .is_some_and(|seed| UUID_MESSAGE_IDS.contains(&seed));
@@ -387,19 +411,7 @@ impl Scenario {
             .map(|(id, value)| (id, (value.unread_count, value.mention_count)))
             .collect();
 
-        // A server with role display groups every role but Member until told otherwise, as its
-        // migration does. `"oldRoleServer": true` is one without the field.
-        let mut memberships = raw.memberships_by_community;
-        if raw.extra.get("oldRoleServer") != Some(&serde_json::Value::Bool(true)) {
-            for role in memberships
-                .values_mut()
-                .flatten()
-                .flat_map(|member| member.roles.iter_mut())
-            {
-                role.hoist
-                    .get_or_insert(!(role.is_default && role.name == "Member"));
-            }
-        }
+        let memberships = raw.memberships_by_community;
         Ok(Self {
             me: raw.me,
             users: raw.users,

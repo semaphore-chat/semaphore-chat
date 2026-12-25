@@ -667,8 +667,8 @@ impl State {
     /// `handleDeleteMessage`. `removal` says which it was: `hard`, the author's own delete or the
     /// server's cleanup, takes the row away; `soft`, a moderator's removal, leaves it removed for
     /// a reader who may see removed messages (the row keeps its text) and takes it away for one
-    /// who may not, as the web shows both. A server older than the field sends neither, and for a
-    /// reader who may see removed messages the payload then can't say which it was: the row turns
+    /// who may not, as the web shows both. The field is optional on the wire; without it, for a
+    /// reader who may see removed messages the payload can't say which it was: the row turns
     /// removed and is read again, and goes if that read finds nothing.
     fn on_delete_message(&mut self, payload: wire::DeleteMessagePayloadDto, now: u64) {
         self.drop_from_pins(payload.channel_id.as_deref(), &payload.message_id);
@@ -853,7 +853,7 @@ impl State {
     }
 
     /// Direct, as these fire on every connect, disconnect and online<->idle change in the
-    /// instance. `None` (a server without `status`) is online. Before the map has loaded they
+    /// instance. `None` (no `status`) is online. Before the map has loaded they
     /// wait, and go on top of it when it comes (`w2_presence_changed`).
     fn on_presence(&mut self, user_id: &str, status: Option<PresenceStatus>) {
         let online = !matches!(status, Some(PresenceStatus::Offline));

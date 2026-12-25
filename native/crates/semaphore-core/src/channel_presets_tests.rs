@@ -247,10 +247,7 @@ fn who_sees_a_channel_in_words() {
 
 #[test]
 fn the_audience_warns_of_a_change_and_else_says_who_sees_it_now() {
-    let open = AccessPreview {
-        view_supported: true,
-        ..AccessPreview::default()
-    };
+    let open = AccessPreview::default();
     assert_eq!(audience_warning(&open), None);
     assert_eq!(audience_now(&open), None);
     let private = AccessPreview {
@@ -260,13 +257,6 @@ fn the_audience_warns_of_a_change_and_else_says_who_sees_it_now() {
     assert_eq!(
         audience_now(&private).as_deref(),
         Some("Only people added in Private channels can see this channel.")
-    );
-    assert_eq!(
-        audience_now(&AccessPreview {
-            view_supported: false,
-            ..private.clone()
-        }),
-        None
     );
     let made_private = AccessPreview {
         privacy_changed: true,

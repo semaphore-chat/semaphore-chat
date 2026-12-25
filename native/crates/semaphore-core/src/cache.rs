@@ -145,9 +145,8 @@ pub enum CacheValue {
     SignInMethods(Box<wire::AuthMethodsResponseDto>),
     /// W3: the theme the server keeps.
     Appearance(wire::AppearanceSettingsResponseDto),
-    /// This user's spelling dictionary. `None`: the server has none (older than it), so the words
-    /// stay on the device.
-    Dictionary(Option<wire::DictionaryResponseDto>),
+    /// This user's spelling dictionary.
+    Dictionary(wire::DictionaryResponseDto),
     /// W3: this user's instance roles.
     InstanceRoles(wire::UserRolesResponseDto),
     /// W4: who's in a DM's call, keyed by DM group.
@@ -177,8 +176,7 @@ pub struct Presence {
 }
 
 impl Presence {
-    /// The wire's bulk presence answer, with an old server's missing `idleUserIds` as nobody idle
-    /// and any id not online ignored.
+    /// The wire's bulk presence answer, ignoring any idle id that isn't online.
     pub fn from_bulk(dto: wire::BulkPresenceResponseDto) -> Self {
         let idle = dto
             .idle_user_ids
@@ -371,7 +369,7 @@ impl QueryCache {
         dictionary,
         dictionary_mut,
         Dictionary,
-        Option<wire::DictionaryResponseDto>
+        wire::DictionaryResponseDto
     );
     typed_read!(
         appearance,

@@ -29,15 +29,13 @@ import uniffi.semaphore.CoreException
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.PendingOff
 import uniffi.semaphore.PrivacyView
-import uniffi.semaphore.RemoteContentSave
 import uniffi.semaphore.pendingOffStep
 import uniffi.semaphore.remoteContentAllowed
-import uniffi.semaphore.remoteContentSave
 
 /**
  * Pictures from other sites (link-preview pictures, GIFs) and the Privacy switch, as desktop does
  * them (`semaphore-app`'s `root/media.rs`), with core's rules (`remoteContentAllowed`,
- * `remoteContentSave`, `pendingOffStep`).
+ * `pendingOffStep`).
  *
  * **The one gate.** Kotlin has no HTTP client for other sites: every picture is fetched by the
  * mobile library's `MobileHost.thirdPartyImage`, which refuses with no request while its switch is
@@ -46,10 +44,9 @@ import uniffi.semaphore.remoteContentSave
  * switch), when they can't be read, and while a refused "off" waits on this device. Off also drops
  * every picture decoded ([onOff]) and withdraws the loader from the screens ([allowed]).
  *
- * **Saving** (`set`): a server with the setting gets it through core, which shows the move at once;
- * a refused "off" stays off (core's `held_off`), and is kept on the device ([RemoteContentPrefs])
- * so it outlives a restart or a sign-out, and saved again once a session. A server older than the
- * setting: the device's own switch, never sent.
+ * **Saving** (`set`): through core, which shows the move at once; a refused "off" stays off (core's
+ * `held_off`), and is kept on the device ([RemoteContentPrefs]) so it outlives a restart or a
+ * sign-out, and saved again once a session.
  */
 class RemoteContent(
     private val core: RemoteContentCore,
@@ -116,10 +113,10 @@ class RemoteContent(
         // First, so the gate and the section below see a pending "off" it settled.
         if (settle && view.state is LoadState.Ready) settlePendingOff(key)
         val pending = prefs.pendingOff(key)
-        val on = remoteContentAllowed(view, prefs.deviceSwitch, pending)
+        val on = remoteContentAllowed(view, pending)
         // A save launched here and not answered yet is "saving", though core may not have it yet.
         val privacy = core.privacy().let { if (savesInFlight.get() > 0) it.copy(saving = true) else it }
-        val section = privacyModel(privacy, prefs.deviceSwitch, pending)
+        val section = privacyModel(privacy, pending)
         // Pictures must never be allowed while the section still says off: the section says on
         // before the gate opens, and the gate closes before the section says off. Core's read
         // above is done first too, so the gate's move is all that is left to publish.
@@ -142,15 +139,8 @@ class RemoteContent(
     /** The Privacy switch moved. */
     fun set(on: Boolean) {
         val key = account() ?: return
-        when (remoteContentSave(core.appearance())) {
-            RemoteContentSave.UNKNOWN -> return
-            RemoteContentSave.DEVICE -> {
-                prefs.deviceSwitch = on
-                refresh()
-                return
-            }
-            RemoteContentSave.SERVER -> Unit
-        }
+        // Nothing to save against until the server has answered.
+        if (core.appearance().state !is LoadState.Ready) return
         // A refused "off" must outlive this session: kept until a save succeeds or pictures go back on.
         prefs.setPendingOff(key, !on)
         save(key, on)
@@ -201,13 +191,11 @@ class RemoteContent(
     }
 }
 
-/** Settings > Privacy from core's view, the device's switch and a refused "off" kept here (desktop's `refresh_privacy`). */
-fun privacyModel(view: PrivacyView, deviceSwitch: Boolean, pendingOff: Boolean): PrivacyModel = when (view.state) {
+/** Settings > Privacy from core's view and a refused "off" kept here (desktop's `refresh_privacy`). */
+fun privacyModel(view: PrivacyView, pendingOff: Boolean): PrivacyModel = when (view.state) {
     LoadState.Loading -> PrivacyModel()
     is LoadState.Failed -> PrivacyModel(failedRead = true)
     LoadState.Ready -> when {
-        // A server older than the setting: the switch is this device's own.
-        !view.synced -> PrivacyModel(ready = true, on = deviceSwitch, deviceOnly = true, saving = view.saving)
         // A refused "off" kept on the device (maybe from an earlier run): off, held, and offered again.
         pendingOff -> PrivacyModel(ready = true, on = false, saving = view.saving, heldOff = !view.saving)
         else -> PrivacyModel(
@@ -272,8 +260,6 @@ interface ThirdPartySwitch {
 
 /** What the Privacy setting keeps on the device. */
 interface RemoteContentPrefs {
-    /** The switch for a server older than the setting (desktop's `third_party_media`). On until the user turns it off, as the web treats a server without the setting. */
-    var deviceSwitch: Boolean
     /** A refused "off" for this account waits to be saved (desktop's `remote_off_pending`). */
     fun pendingOff(key: String): Boolean
     fun setPendingOff(key: String, pending: Boolean)
@@ -281,12 +267,6 @@ interface RemoteContentPrefs {
 
 /** [RemoteContentPrefs] in SharedPreferences. */
 class PrefsRemoteContent(private val prefs: android.content.SharedPreferences) : RemoteContentPrefs {
-    override var deviceSwitch: Boolean
-        get() = prefs.getBoolean(DEVICE, true)
-        set(value) {
-            prefs.edit().putBoolean(DEVICE, value).commit()
-        }
-
     override fun pendingOff(key: String) = key in prefs.getStringSet(PENDING, emptySet()).orEmpty()
 
     override fun setPendingOff(key: String, pending: Boolean) {
@@ -299,7 +279,6 @@ class PrefsRemoteContent(private val prefs: android.content.SharedPreferences) :
 
     companion object {
         const val FILE = "remote-content"
-        private const val DEVICE = "third_party_media"
         private const val PENDING = "remote_off_pending"
     }
 }

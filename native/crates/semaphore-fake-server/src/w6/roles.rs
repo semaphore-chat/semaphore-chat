@@ -119,7 +119,7 @@ impl Roles {
         for (readable, name, position, actions) in defaults {
             self.roles.push(RoleDto {
                 colour: None,
-                hoist: Some(false),
+                hoist: false,
                 id: crate::rbac::role_uuid(readable),
                 name: name.to_owned(),
                 position,
@@ -261,7 +261,7 @@ pub(crate) fn create(
             + 10;
         let role = RoleDto {
             colour: None,
-            hoist: Some(false),
+            hoist: false,
             id: crate::rbac::role_uuid(&format!("instance-role-{}", state.next)),
             name,
             position,
@@ -371,6 +371,7 @@ pub(crate) fn instance_roles_json(inner: &Inner, user_id: &str) -> Value {
         "name": "Member",
         "position": 0,
         "isDefault": true,
+        "hoist": false,
         "createdAt": inner.scenario.epoch,
         "actions": ["CREATE_COMMUNITY"],
     })];

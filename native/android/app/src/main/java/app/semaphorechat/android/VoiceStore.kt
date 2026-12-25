@@ -130,9 +130,6 @@ interface VoiceCore {
 
     suspend fun setCamera(on: Boolean)
 
-    /** Asks the server again for the replay start it refused (`VoiceView.replay_retry_at_ms`). */
-    fun retryReplay()
-
     suspend fun refreshPresence()
 
     /** How loud someone plays here, 0 to 200 percent: core hands it to the engine at once. */
@@ -202,8 +199,6 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override fun setWatchedStreams(watched: List<WatchedStream>) = core.setWatchedStreams(watched)
 
     override suspend fun setCamera(on: Boolean) = core.setCamera(on)
-
-    override fun retryReplay() = core.retryReplay()
 
     override suspend fun refreshPresence() = core.refreshVoicePresence()
 
@@ -444,12 +439,6 @@ enum class AnsweredJoin {
 fun callBarVisible(route: Route, call: VoiceCallModel?): Boolean =
     call != null && route !is Route.Voice && route !is Route.DmCall
 
-/**
- * How long a replay retry waits at least when core said its time had not come (the wall clock
- * stepped back): enough that a disagreement between the clocks is not a busy loop.
- */
-const val REPLAY_RETRY_RECHECK_MS = 250L
-
 /** The room ids core names for a call: a channel's (with its community), or a DM's. */
 fun voiceRoomRef(room: VoiceRoom, communityId: String?): CallRoomRef = when (room) {
     is VoiceRoom.Channel -> VoiceRoomRef(room.communityId ?: communityId, room.channelId)
@@ -492,8 +481,6 @@ class VoiceStore(
     private val cameraAllowed: () -> Boolean = { true },
     /** A video track's frames by its sid; null when the track is not subscribed yet. */
     private val videoSurface: (String) -> VideoSurface? = { null },
-    /** The wall clock core's `replay_retry_at_ms` is on (core's SystemClock in the app). */
-    private val clockMs: () -> Long = System::currentTimeMillis,
     /** Whether the app is visible: a foreground service may be started only then. */
     private val inForeground: () -> Boolean = { true },
     /** Where changes to the watched streams are logged (`SemaphoreWatch` in the app). */
@@ -702,9 +689,6 @@ class VoiceStore(
 
     /** What the buttons were last drawn from, to redraw them when only the talk button moved. */
     private var drawn: Pair<VoiceView, CallHost>? = null
-
-    /** The replay retry waiting, and the time core asked for it at. */
-    private var replayRetry: Pair<ULong, Job>? = null
 
     /** Whether the last read saw a call up: only then does losing it stop the service. */
     private var inCall = false
@@ -1029,33 +1013,6 @@ class VoiceStore(
     private suspend fun setCamera(on: Boolean) {
         runCatching { core.setCamera(on) }
         refresh()
-    }
-
-    /**
-     * Keeps one timer for core's `replay_retry_at_ms`, as the desktop host does
-     * (`semaphore-app/src/root/replay.rs`, `schedule_replay_retry`): at that time it calls
-     * `retry_replay`; if core still holds the same time afterwards (it said "too early"), it
-     * waits again. A new time replaces the timer; none cancels it.
-     */
-    private fun scheduleReplayRetry(at: ULong?, recheck: Boolean = false) {
-        if (!recheck && at == replayRetry?.first) return
-        replayRetry?.second?.cancel()
-        replayRetry = null
-        if (at == null) return
-        val wait = (at.toLong() - clockMs()).coerceAtLeast(if (recheck) REPLAY_RETRY_RECHECK_MS else 0L)
-        replayRetry = at to work.launch {
-            delay(wait)
-            runCatching { core.retryReplay() }
-            val now = runCatching { core.view().replayRetryAtMs }.getOrNull()
-            if (now == at) {
-                replayRetry = null
-                scheduleReplayRetry(at, recheck = true)
-            } else {
-                // Cleared first, so this refresh does not cancel the job it runs in.
-                replayRetry = null
-                refresh()
-            }
-        }
     }
 
     /**
@@ -1932,7 +1889,6 @@ class VoiceStore(
             onlySharing = runCatching { callView.onlySharing }.getOrDefault(false),
         )
         if (detailsLoop != null) publishDetails()
-        scheduleReplayRetry(view.replayRetryAtMs)
         if (view.status == VoiceStatus.DISCONNECTED) {
             if (inCall) {
                 // A join on its way has started the service for itself, and stops it if it fails.

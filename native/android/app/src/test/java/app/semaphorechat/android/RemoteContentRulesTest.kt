@@ -28,46 +28,31 @@ class RemoteContentRulesTest {
     private fun view(
         state: LoadState = LoadState.Ready,
         on: Boolean = true,
-        synced: Boolean = true,
         saving: Boolean = false,
         saveFailed: Boolean = false,
         heldOff: Boolean = false,
-    ) = PrivacyView(state, on, synced, saving, saveFailed, heldOff)
+    ) = PrivacyView(state, on, saving, saveFailed, heldOff)
 
     @Test
-    fun theSectionFollowsCoreTheDeviceAndARefusedOff() {
-        assertEquals(PrivacyModel(), privacyModel(view(state = LoadState.Loading), deviceSwitch = true, pendingOff = false))
+    fun theSectionFollowsCoreAndARefusedOff() {
+        assertEquals(PrivacyModel(), privacyModel(view(state = LoadState.Loading), pendingOff = false))
         val failed = LoadState.Failed(ErrorView("UNAVAILABLE", "down", true, null))
-        assertEquals(PrivacyModel(failedRead = true), privacyModel(view(state = failed), deviceSwitch = true, pendingOff = false))
-        assertEquals(PrivacyModel(ready = true, on = true), privacyModel(view(), deviceSwitch = false, pendingOff = false))
-        // An older server: the device's switch, said to be kept here.
-        assertEquals(
-            PrivacyModel(ready = true, on = false, deviceOnly = true),
-            privacyModel(view(synced = false), deviceSwitch = false, pendingOff = false),
-        )
+        assertEquals(PrivacyModel(failedRead = true), privacyModel(view(state = failed), pendingOff = false))
+        assertEquals(PrivacyModel(ready = true, on = true), privacyModel(view(), pendingOff = false))
         // A refused "off" kept on the device: off and offered again, though the server says on.
-        assertEquals(PrivacyModel(ready = true, on = false, heldOff = true), privacyModel(view(), deviceSwitch = true, pendingOff = true))
+        assertEquals(PrivacyModel(ready = true, on = false, heldOff = true), privacyModel(view(), pendingOff = true))
         // ...but not while its save is on its way.
-        assertEquals(PrivacyModel(ready = true, on = false, saving = true), privacyModel(view(saving = true), deviceSwitch = true, pendingOff = true))
+        assertEquals(PrivacyModel(ready = true, on = false, saving = true), privacyModel(view(saving = true), pendingOff = true))
         // This session's refused "off", and a refused "on".
         assertEquals(
             PrivacyModel(ready = true, on = false, heldOff = true),
-            privacyModel(view(on = false, saveFailed = true, heldOff = true), deviceSwitch = false, pendingOff = false),
+            privacyModel(view(on = false, saveFailed = true, heldOff = true), pendingOff = false),
         )
         assertEquals(
             PrivacyModel(ready = true, on = false, saveFailed = true),
-            privacyModel(view(on = false, saveFailed = true), deviceSwitch = false, pendingOff = false),
+            privacyModel(view(on = false, saveFailed = true), pendingOff = false),
         )
     }
-
-    @Test
-    fun aServerThatSaysOffWinsOverTheDeviceSwitch() {
-        assertEquals(
-            PrivacyModel(ready = true, on = false),
-            privacyModel(view(on = false), deviceSwitch = true, pendingOff = false),
-        )
-    }
-
     private fun preview(url: String, site: String? = null, image: String? = null) =
         LinkPreviewView(url, "Title", null, image, null, site, null, null)
 

@@ -529,6 +529,7 @@ fn member(n: usize, roles: Value) -> Value {
 fn role(name: &str, position: i64, is_default: bool) -> Value {
     json!({
         "id": name, "name": name, "position": position, "isDefault": is_default,
+        "hoist": !(is_default && name == "Member"),
         "actions": [], "createdAt": "2026-09-22T18:00:00.000Z",
     })
 }
@@ -731,7 +732,7 @@ async fn idle_is_a_subset_of_online_and_follows_status_events() {
     rig.core
         .ingest(event("userOffline", json!({ "userId": "user-1" })));
     let member = &rig.core.members("comm".into()).unwrap().members[1];
-    assert!(!member.online, "an old server's userOffline has no status");
+    assert!(!member.online, "a userOffline without a status");
     assert!(!member.idle, "offline clears idle");
 
     rig.core.ingest(event(
@@ -743,22 +744,15 @@ async fn idle_is_a_subset_of_online_and_follows_status_events() {
 }
 
 #[tokio::test]
-async fn an_old_servers_presence_reads_as_nobody_idle() {
+async fn a_user_online_event_without_a_status_is_not_idle() {
     let mut rig = Rig::new().signed_in().await;
     set_members(&rig, 2);
-    // A server before `idleUserIds` sends only `presence`.
-    let old: semaphore_wire::BulkPresenceResponseDto =
-        serde_json::from_value(json!({ "presence": { "user-1": true } }))
-            .expect("an old server's bulk presence decodes");
-    assert!(old.idle_user_ids.is_empty());
     rig.backend
         .bulk_presence
         .lock()
         .unwrap()
         .insert("user-1".into(), true);
-    let list = read_members(&mut rig).await;
-    assert!(list.members[1].online && !list.members[1].idle);
-
+    read_members(&mut rig).await;
     // `userOnline` with no `status` is online, not idle.
     rig.core
         .ingest(event("userOnline", json!({ "userId": "user-0" })));
@@ -1184,7 +1178,7 @@ fn capability(channel_id: &str, post: bool) -> Value {
         "channelId": channel_id, "view": true, "post": post, "attach": false, "react": true,
         "threadReply": true, "connect": true, "speak": false, "video": false, "share": false,
         "managePermissions": false, "postingRoleNames": ["Admin"],
-        "pin": true, "deleteAny": true, "seeRemoved": true,
+        "pin": true, "deleteAny": true, "seeRemoved": true, "restricted": false,
         "timedOutUntil": "2026-09-22T19:00:00.000Z",
     })
 }

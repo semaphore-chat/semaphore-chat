@@ -11,7 +11,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** The device's switch for a server without the synced setting: on until turned off, as the web reads an unset one. */
+/** A refused "off" outlives the process: it is read back from the device's preferences. */
 @RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class PrefsRemoteContentTest {
@@ -20,15 +20,12 @@ class PrefsRemoteContentTest {
     )
 
     @Test
-    fun unsetIsOn() {
-        assertTrue(prefs().deviceSwitch)
-    }
-
-    @Test
-    fun anExplicitOffStaysOff() {
-        prefs().deviceSwitch = false
-        assertFalse(prefs().deviceSwitch)
-        prefs().deviceSwitch = true
-        assertTrue(prefs().deviceSwitch)
+    fun aPendingOffIsKeptPerAccountUntilCleared() {
+        assertFalse(prefs().pendingOff("a"))
+        prefs().setPendingOff("a", true)
+        assertTrue(prefs().pendingOff("a"))
+        assertFalse(prefs().pendingOff("b"))
+        prefs().setPendingOff("a", false)
+        assertFalse(prefs().pendingOff("a"))
     }
 }

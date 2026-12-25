@@ -72,7 +72,6 @@ class GifFlowJvmTest {
     }
 
     private class MemoryPrefs : RemoteContentPrefs {
-        override var deviceSwitch = true
         val pending = ConcurrentHashMap.newKeySet<String>()
         override fun pendingOff(key: String) = key in pending
         override fun setPendingOff(key: String, pending: Boolean) {

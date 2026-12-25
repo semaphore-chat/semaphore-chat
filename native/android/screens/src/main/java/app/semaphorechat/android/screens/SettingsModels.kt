@@ -93,7 +93,6 @@ object SettingsText {
     // Privacy: the web's `PrivacySection.tsx` and desktop's `settings/privacy.rs`, verbatim.
     const val REMOTE_CONTENT_LABEL = "Load pictures and previews from other sites"
     const val REMOTE_CONTENT_DESCRIPTION = "Shows link pictures, site icons, GIFs and webhook avatars automatically. Turn this off to keep other sites from seeing your IP address: links then show their text only."
-    const val REMOTE_CONTENT_LOCAL_ONLY = "Saved on this device. Your server doesn't sync this setting."
     const val PRIVACY_LOADING = "Loading privacy settings"
     const val PRIVACY_FAILED = "Couldn't load your privacy settings"
     const val PRIVACY_FAILED_BODY = "Check your connection and try again."
@@ -207,15 +206,13 @@ class AboutActions(
 
 /**
  * Settings > Privacy as drawn: still loading (neither [ready] nor [failedRead]), a read that
- * failed, or the switch ([on]). [deviceOnly] on a server older than the setting (kept on this
- * device); [saving] while a save is on its way (the switch waits); [heldOff] after a refused "off"
+ * failed, or the switch ([on]). [saving] while a save is on its way (the switch waits); [heldOff] after a refused "off"
  * (pictures stay off, "Try again" saves it again); [saveFailed] after any other refused save.
  */
 data class PrivacyModel(
     val ready: Boolean = false,
     val failedRead: Boolean = false,
     val on: Boolean = false,
-    val deviceOnly: Boolean = false,
     val saving: Boolean = false,
     val heldOff: Boolean = false,
     val saveFailed: Boolean = false,
@@ -450,15 +447,13 @@ fun validColour(text: String): Boolean = HEX.matches(text.trim())
 
 /**
  * The appearance as the section shows it. [mode] is the mode in effect (the system's while
- * [matchSystem]); [colourSettings] is false on a server older than v0.11.0, which keeps only the
- * named accent: no "Match system" and no custom colour there.
+ * [matchSystem]).
  */
 data class AppearanceModel(
     val mode: ModeChoice = ModeChoice.Dark,
     val matchSystem: Boolean = false,
     val colourHex: String = "#8b5cf6",
     val intensity: IntensityChoice = IntensityChoice.Minimal,
-    val colourSettings: Boolean = true,
 )
 
 class AppearanceActions(

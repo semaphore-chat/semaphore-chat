@@ -200,9 +200,6 @@ val CHANNEL_PERMISSIONS_STORIES: List<Story> = listOf(
         val warning = "After you save: Only people added in Private channels can see this channel. $AFTER_PRIVATE"
         Page(page(MADE_PRIVATE.copy(hidesMe = true, viewRoles = viewRoles(), audienceWarning = warning)))
     },
-    Story("channel-permissions-old-server") {
-        Page(page(NORMAL.copy(viewSupported = false, isPrivate = true, storedPrivate = true), channel = NEWS))
-    },
     Story("channel-permissions-attach-off") {
         Page(page(NORMAL.copy(choice = PresetChoice(PresetCard.Normal, membersCanAttach = false), dirty = true)))
     },

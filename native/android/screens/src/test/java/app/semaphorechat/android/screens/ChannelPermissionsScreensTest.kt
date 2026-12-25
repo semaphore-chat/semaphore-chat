@@ -118,13 +118,6 @@ class ChannelPermissionsScreensTest {
         assertEquals(listOf("private false", "view mods true", "advanced"), said)
     }
 
-    @Test
-    fun anOlderServerOffersNoViewControl() {
-        show { ChannelPermissionsScreen(model(access.copy(viewSupported = false, isPrivate = true)), ChannelPermissionsActions(), onBack = {}) }
-        rule.onNodeWithText(ChannelPermissionsText.OLD_SERVER).assertExists()
-        rule.onNodeWithText(ChannelPermissionsText.VIEW_ROLES).assertDoesNotExist()
-    }
-
     private fun segment(action: String, value: TriStateValue) =
         hasContentDescription(value.label) and hasAnyAncestor(hasTestTag(ChannelPermissionsTags.action(action)))
 

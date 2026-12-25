@@ -9,12 +9,6 @@ pub const RING_MS: u64 = 30_000;
 /// alone, as the web's `useReplayBuffer` does.
 pub const REPLAY_AUDIO_WAIT_MS: u64 = 2_000;
 
-/// How long the replay buffer waits before asking the server again after it refused the start
-/// with a 400, one per retry; past the last it shows the failure. Servers before #876 answer 400
-/// "Could not stop the replay recorder" for up to a minute after a share ends (their reconcile
-/// runs each minute), so the waits reach past that.
-pub const REPLAY_RETRY_DELAYS_MS: [u64; 5] = [3_000, 8_000, 20_000, 40_000, 70_000];
-
 /// A DM or group DM call ringing for me. One at a time: a newer ring replaces it. It stops on
 /// accept, decline (which tells the server, so a 1:1 caller's call ends and my other devices stop
 /// ringing), `expires_at_ms`, my joining that call on any device, the caller giving up (the call's
@@ -28,7 +22,7 @@ pub struct IncomingCallView {
     /// A group DM's call, not a one-to-one's. False until the DM list says so.
     pub is_group: bool,
     /// Which call this is: the server's start, the same in the socket's ring and the push's, or
-    /// ours when an older server doesn't say. By the server's clock, so not for measuring time.
+    /// ours when the server didn't say. By the server's clock, so not for measuring time.
     pub started_at_ms: u64,
     /// When the ring gives up, by our clock. The host calls `Core::expire_incoming_call` then:
     /// core has no timers.
@@ -117,7 +111,7 @@ pub struct PushedCallCancel {
     pub dm_group_id: String,
     pub reason: CallCancelReason,
     pub caller_name: String,
-    /// The cancelled call's `startedAt` (epoch ms); `None` from an older server.
+    /// The cancelled call's `startedAt` (epoch ms); `None` when the server no longer knows it.
     pub started_at_ms: Option<u64>,
 }
 

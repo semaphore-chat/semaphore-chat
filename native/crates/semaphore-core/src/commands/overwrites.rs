@@ -36,12 +36,6 @@ pub const ACCESS_CONFLICT_NOTHING_LEFT: &str =
 /// A stored row is of a role that hasn't been read yet: a save would leave it out.
 pub const ROLE_LOADING: &str = "A new role is still loading.";
 
-/// What a save that only half landed says (an older server takes the privacy apart).
-pub const SAVED_CHANNEL_NOT_PERMISSIONS: &str =
-    "The channel was saved, but its permissions weren't. Try again.";
-pub const SAVED_PERMISSIONS_NOT_CHANNEL: &str =
-    "The permissions were saved, but the channel wasn't. Try again.";
-
 /// `CHANNEL_ACTION_GROUPS`: id, whether only voice channels have it, and the actions in order.
 pub const ACTION_GROUPS: &[(&str, bool, &[&str])] = &[
     ("general", false, &[VIEW]),
@@ -508,7 +502,6 @@ pub struct Context {
     pub roles: Vec<Role>,
     pub actor: Actor,
     pub can_view: bool,
-    pub view_supported: bool,
     pub overridable: Option<Vec<String>>,
     pub voice: bool,
     /// This user is on the private channel's member list (true until it has loaded).
@@ -596,7 +589,7 @@ impl Context {
 
     fn offered(&self, action: &str, target: Target<'_>) -> bool {
         if action == VIEW {
-            return self.view_supported && target.is_some();
+            return target.is_some();
         }
         self.overridable
             .as_ref()
@@ -841,10 +834,7 @@ impl Context {
             return draft.clone();
         };
         let lock = self.control_lock(draft, Some(role), VIEW);
-        if !self.view_supported
-            || lock.disabled
-            || (on && lock.blocked.contains(&OverrideState::Allow))
-        {
+        if lock.disabled || (on && lock.blocked.contains(&OverrideState::Allow)) {
             return draft.clone();
         }
         let state = if on {
@@ -905,11 +895,9 @@ impl Context {
             .map(|role| role.name.clone())
             .collect();
         let view_rows = draft.rows.as_ref().unwrap_or(&draft.view);
-        // An older server has no View to offer.
         let view_roles = self
             .roles
             .iter()
-            .filter(|_| self.view_supported)
             .map(|role| {
                 let lock = self.control_lock(draft, Some(role), VIEW);
                 let checked = state_of(view_rows, Some(&role.id), VIEW) == OverrideState::Allow;
@@ -926,20 +914,17 @@ impl Context {
             .collect();
         // Making it private can't lock the saver out: the server adds them to its list.
         let privatizing = !draft.base.is_private && is_private;
-        let hides_me = self.view_supported
-            && self.can_view
+        let hides_me = self.can_view
             && !privatizing
             && (privacy_changed || view_changed)
             && self.hides_me(&set.rows, is_private);
         AccessPreview {
-            // An older server saves the privacy with the channel, apart from the permissions.
             dirty: permissions || privacy_changed,
             preset: set.preset,
             kept_role_ids: set.kept_role_ids,
             is_private,
             privacy_changed,
             view_changed,
-            view_supported: self.view_supported,
             view_allowed: names(OverrideState::Allow),
             view_denied: names(OverrideState::Deny),
             newly_allowed,
@@ -1080,24 +1065,20 @@ impl State {
         };
         let overridable: Option<Vec<String>> = (!found.overridable_actions.is_empty())
             .then(|| action_names(&found.overridable_actions).collect());
-        let view_supported = overridable
-            .as_ref()
-            .is_some_and(|list| list.iter().any(|a| a == VIEW));
         let base = AccessBase {
-            revision: found.revision.clone(),
+            revision: Some(found.revision.clone()),
             server_private: found.is_private,
             is_private,
             rows,
             detected,
             saved: super::communities::channel_preset(&found.preset),
         };
-        let on_list = !is_private || !view_supported || self.on_private_list(channel_id, &me_id);
+        let on_list = !is_private || self.on_private_list(channel_id, &me_id);
         Some((
             Context {
                 roles: preset_roles,
                 actor,
                 can_view,
-                view_supported,
                 overridable,
                 voice: channel.is_some_and(|(_, voice)| voice),
                 on_list,
@@ -1237,7 +1218,6 @@ impl Core {
             })
         });
         let mut body = None;
-        let mut privacy = None;
         let mut checked = Ok(());
         match planned {
             Some((_, _, true)) => {
@@ -1251,24 +1231,14 @@ impl Core {
                 });
             }
             Some((preview, permissions, false)) => {
-                let view = preview.view_supported;
-                if !view && preview.privacy_changed {
-                    privacy = Some(wire::UpdateChannelDto {
-                        is_private: Some(preview.is_private),
-                        name: None,
-                        position: None,
-                        slowmode_seconds: None,
-                    });
-                }
-                if permissions || (view && preview.privacy_changed) {
+                if permissions || preview.privacy_changed {
                     match super::roles::wire_rows(&preview.overwrites) {
                         Ok(overwrites) => {
                             body = Some(wire::ReplaceChannelOverwritesDto {
-                                expected_is_private: draft.base.server_private.filter(|_| view),
+                                expected_is_private: draft.base.server_private,
                                 expected_revision: draft.base.revision.clone(),
-                                includes_view: view.then_some(true),
-                                is_private: (view && preview.privacy_changed)
-                                    .then_some(preview.is_private),
+                                includes_view: Some(true),
+                                is_private: preview.privacy_changed.then_some(preview.is_private),
                                 overwrites,
                                 preset: super::roles::wire_preset(preview.preset),
                             });
@@ -1297,40 +1267,12 @@ impl Core {
                     }
                     error
                 };
-                // An older server takes the privacy apart from the permissions: the half that
-                // leaves the channel less open goes first.
-                let hiding = privacy.as_ref().and_then(|u| u.is_private) == Some(true);
-                let (before, after) = if hiding {
-                    (privacy, None)
-                } else {
-                    (None, privacy)
-                };
-                let half = |mut error: crate::backend::BackendError, said: &str| {
-                    let words = match error.words() {
-                        why if error.status == 403 && !why.is_empty() => format!("{said} {why}"),
-                        _ => said.to_owned(),
-                    };
-                    error.say(words);
-                    error
-                };
-                let patched = before.is_some();
-                if let Some(update) = before {
-                    services
-                        .backend
-                        .channels_controller_update(id.clone(), update)
-                        .await
-                        .map_err(refused)?;
-                }
-                let replaced = body.is_some();
                 if let Some(body) = body {
                     let saved = services
                         .backend
-                        .channel_permissions_controller_replace_overwrites(id.clone(), body)
+                        .channel_permissions_controller_replace_overwrites(id, body)
                         .await
-                        .map_err(|error| match patched {
-                            true => half(error, SAVED_CHANNEL_NOT_PERMISSIONS),
-                            false => refused(error),
-                        })?;
+                        .map_err(refused)?;
                     self.write(|state, now| {
                         if state.session_epoch != session {
                             return;
@@ -1339,16 +1281,6 @@ impl Core {
                         state.cache.set(key.clone(), value, now);
                         state.note_direct_update(&key);
                     });
-                }
-                if let Some(update) = after {
-                    services
-                        .backend
-                        .channels_controller_update(id, update)
-                        .await
-                        .map_err(|error| match replaced {
-                            true => half(error, SAVED_PERMISSIONS_NOT_CHANNEL),
-                            false => refused(error),
-                        })?;
                 }
                 Ok(())
             },

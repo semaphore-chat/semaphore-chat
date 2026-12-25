@@ -165,13 +165,12 @@ private fun SimpleFields(model: ChannelPermissionsModel, info: ChannelPermission
         access.isPrivate,
         actions.onPrivate,
         label = ChannelPermissionsText.PRIVATE,
-        description = if (access.viewSupported) ChannelPermissionsText.PRIVATE_DESCRIPTION else ChannelPermissionsText.PRIVATE_DESCRIPTION_OLD,
+        description = ChannelPermissionsText.PRIVATE_DESCRIPTION,
         enabled = editable,
         modifier = Modifier.testTag(ChannelPermissionsTags.PRIVATE),
     )
-    if (!access.viewSupported) Alert(AlertSeverity.Info, ChannelPermissionsText.OLD_SERVER)
     Audience(access)
-    if (access.viewSupported && access.isPrivate) ViewRoles(model, access, actions)
+    if (access.isPrivate) ViewRoles(model, access, actions)
     RadioGroup(
         label = ChannelPermissionsText.PRESET,
         value = choice.card.name,
@@ -270,7 +269,7 @@ private fun CustomSummary(info: ChannelPermissionsInfo, access: AccessModel) {
         lines.forEach { Text(it) }
         if (info.editable) {
             Text(
-                if (access.viewSupported) ChannelPermissionsText.CUSTOM_REPLACE_KEEPS_VIEW else ChannelPermissionsText.CUSTOM_REPLACE,
+                ChannelPermissionsText.CUSTOM_REPLACE_KEEPS_VIEW,
                 variant = TextVariant.Meta,
                 tone = TextTone.Secondary,
             )
@@ -297,7 +296,7 @@ private fun AdvancedFields(
     )
     if (everyone) {
         Text(
-            if (access.viewSupported) ChannelPermissionsText.INHERIT_EVERYONE_PRIVATE else ChannelPermissionsText.INHERIT_EVERYONE,
+            ChannelPermissionsText.INHERIT_EVERYONE_PRIVATE,
             tone = TextTone.Secondary,
         )
     }

@@ -122,13 +122,11 @@ pub enum ReplaySnapshotResult {
 }
 
 /// `Core::queue_replay_capture`'s answer: queued, or the trim's snapshot is no use any more
-/// (expired, 404, or of an earlier share, 400): take a fresh one and capture again. An older
-/// server without the async route saved the clip on the old one.
+/// (expired, 404, or of an earlier share, 400): take a fresh one and capture again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueuedCapture {
     Queued { job_id: String },
     SnapshotGone { message: String },
-    Saved { clip: CapturedClip },
 }
 
 /// How a queued clip (`Core::queue_replay_capture`) ended (`replayClipReady` or
@@ -208,8 +206,8 @@ pub struct ReplayDownload {
 /// `Retry-After`, then this is what the user sees.
 pub const REPLAY_BUSY_MESSAGE: &str = "Replay is busy, try again in a moment.";
 
-/// An older server's capture route answers only once the clip is made, so a proxy that gives up
-/// first (502, 504) says nothing about the clip: it may still be made, and a retry would make it
+/// The capture route answers only once the clip is made, so a proxy that gives up first (502, 504)
+/// says nothing about the clip: it may still be made, and a retry would make it
 /// twice.
 pub const REPLAY_SLOW_CLIP_MESSAGE: &str =
     "This clip is taking a while. Check your clip library before you try again.";
@@ -224,10 +222,6 @@ pub const REPLAY_LOADING_MESSAGE: &str = "Loading preview";
 /// The same once the wait has gone on for [`REPLAY_SLOW_AFTER_MS`].
 pub const REPLAY_SLOW_MESSAGE: &str = "Still loading, this is taking longer than usual";
 pub const REPLAY_SLOW_AFTER_MS: u64 = 10_000;
-
-/// An older server can't make the trim's snapshot (no preview route, or an HLS buffer).
-pub const REPLAY_PREVIEW_UNSUPPORTED_MESSAGE: &str =
-    "This server can't show a preview for trimming.";
 
 /// The server refused a replay because the share isn't H.264 (422, `REPLAY_UNSUPPORTED_CODEC`):
 /// an old client published it, or one that can't encode H.264.

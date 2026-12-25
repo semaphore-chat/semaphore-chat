@@ -4,66 +4,6 @@
 
 use crate::types::CreateMessageSpanDto;
 
-/// `AppearanceSettingsResponseDto`, `GET` and `PATCH /api/appearance-settings`.
-///
-/// `baseColor` and `matchSystem` came with the base-colour settings, and
-/// `loadRemoteContent` came with the third-party content switch; a server older than any of them
-/// sends none (wire-contract rule 4). The generated shape makes them required, which would lose
-/// the whole read on such a server; defaults here let core fall back to the accent's primary
-/// colour, to "off", and to "this server doesn't store the setting" (`None`).
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub struct AppearanceSettingsResponseDto {
-    #[serde(rename = "accentColor")]
-    pub accent_color: ::std::string::String,
-    #[serde(rename = "baseColor", default)]
-    pub base_color: ::std::string::String,
-    #[serde(rename = "createdAt")]
-    pub created_at: ::jiff::Timestamp,
-    pub id: ::std::string::String,
-    pub intensity: ::std::string::String,
-    /// Load pictures, site icons, GIFs and webhook avatars from other sites automatically.
-    /// `None`: a server older than the setting (v0.11.0), which sends none and drops it from an
-    /// update. Never sent as `null`.
-    #[serde(
-        rename = "loadRemoteContent",
-        default,
-        skip_serializing_if = "::std::option::Option::is_none"
-    )]
-    pub load_remote_content: ::std::option::Option<bool>,
-    #[serde(rename = "matchSystem", default)]
-    pub match_system: bool,
-    #[serde(rename = "themeMode")]
-    pub theme_mode: ::std::string::String,
-    #[serde(rename = "updatedAt")]
-    pub updated_at: ::jiff::Timestamp,
-    #[serde(rename = "userId")]
-    pub user_id: ::std::string::String,
-}
-
-/// `OnboardingStatusDto`, `GET /api/onboarding/status`.
-///
-/// `setupTokenRequired` came with the setup-token switch, and a server older than it sends the
-/// status without it (wire-contract rule 4: a field may be missing on a server older than the
-/// schema). The generated shape makes it required, so the whole read failed on such a server, and
-/// `probe_server` then took a fresh instance for a set-up one. The app only reads `needsSetup`, so
-/// the default exists to keep the rest of the status; `false` is what those servers did, as they
-/// handed the wizard its token rather than asking the operator for one.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub struct OnboardingStatusDto {
-    #[serde(rename = "hasUsers")]
-    pub has_users: bool,
-    #[serde(rename = "needsSetup")]
-    pub needs_setup: bool,
-    #[serde(
-        rename = "setupToken",
-        skip_serializing_if = "::std::option::Option::is_none",
-        default
-    )]
-    pub setup_token: ::std::option::Option<::std::string::String>,
-    #[serde(rename = "setupTokenRequired", default)]
-    pub setup_token_required: bool,
-}
-
 /// `UpdateMessageDto`, the body of `PATCH /api/messages/{id}`.
 ///
 /// The generated type made `attachments` a plain list skipped when empty, so "leave them alone"
@@ -146,27 +86,6 @@ mod tests {
     /// One instance of each overridden type with every field set: serialized, its keys are the
     /// names its serde attributes give it, which is what the contract's properties must be.
     fn overridden_values() -> Vec<(&'static str, serde_json::Value)> {
-        let at = "2026-11-01T00:00:00Z"
-            .parse::<::jiff::Timestamp>()
-            .expect("a timestamp");
-        let appearance = AppearanceSettingsResponseDto {
-            accent_color: "teal".to_owned(),
-            base_color: "#0d9488".to_owned(),
-            created_at: at,
-            id: "id".to_owned(),
-            intensity: "minimal".to_owned(),
-            load_remote_content: Some(true),
-            match_system: true,
-            theme_mode: "dark".to_owned(),
-            updated_at: at,
-            user_id: "user".to_owned(),
-        };
-        let onboarding = OnboardingStatusDto {
-            has_users: false,
-            needs_setup: true,
-            setup_token: Some("token".to_owned()),
-            setup_token_required: true,
-        };
         // `spans` is skipped when empty, so this one is a list with a span in it.
         let span: CreateMessageSpanDto =
             serde_json::from_value(serde_json::json!({ "type": "PLAINTEXT" })).unwrap();
@@ -189,14 +108,6 @@ mod tests {
             position: ::std::num::NonZeroU64::new(1),
         };
         vec![
-            (
-                "AppearanceSettingsResponseDto",
-                serde_json::to_value(appearance).unwrap(),
-            ),
-            (
-                "OnboardingStatusDto",
-                serde_json::to_value(onboarding).unwrap(),
-            ),
             ("UpdateMessageDto", serde_json::to_value(update).unwrap()),
             ("UpdateRoleDto", serde_json::to_value(role).unwrap()),
         ]

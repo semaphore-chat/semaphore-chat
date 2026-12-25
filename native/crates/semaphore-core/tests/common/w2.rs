@@ -7,7 +7,6 @@ use super::{FakeBackend, decoded, not_found};
 use semaphore_core::backend::{
     BackendError, BackendResult, DmsBackend, NotifyBackend, SocialBackend,
 };
-use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::types as wire;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -67,33 +66,6 @@ impl W2Fakes {
             .iter()
             .filter(|call| call.split(' ').next() == Some(op))
             .count()
-    }
-
-    /// [`Self::run`] for a route older servers don't have: unscripted, it answers as one of those
-    /// does (Nest's 404 for a path nothing handles).
-    pub async fn run_newer<T: serde::de::DeserializeOwned>(
-        &self,
-        op: &'static str,
-        args: &[&str],
-        route: &str,
-    ) -> BackendResult<T> {
-        let scripted = self.answers.lock().unwrap().contains_key(op)
-            || self.errors.lock().unwrap().contains_key(op)
-            || self.always_errors.lock().unwrap().contains_key(op);
-        if scripted {
-            return self.run(op, args).await;
-        }
-        let mut call = op.to_owned();
-        for arg in args {
-            call.push(' ');
-            call.push_str(arg);
-        }
-        self.calls.lock().unwrap().push(call);
-        Err(super::api_error(
-            404,
-            ErrorCode::Unknown("NOT_FOUND".into()),
-            &format!("Cannot {route}"),
-        ))
     }
 
     pub async fn run<T: serde::de::DeserializeOwned>(
@@ -301,13 +273,7 @@ impl NotifyBackend for FakeBackend {
     async fn notifications_controller_get_channel_overrides(
         &self,
     ) -> BackendResult<Vec<wire::ChannelNotificationOverrideDto>> {
-        self.w2
-            .run_newer(
-                "channel_overrides",
-                &[],
-                "GET /api/notifications/channel-overrides",
-            )
-            .await
+        self.w2.run("channel_overrides", &[]).await
     }
     async fn notifications_controller_set_channel_override(
         &self,

@@ -69,7 +69,7 @@ impl State {
                 .channels
                 .iter()
                 .find(|c| c.channel_id == channel_id)
-                .and_then(|c| c.restricted),
+                .map(|c| c.restricted),
             // No view shows these reads, so their failure is counted, not kept as an error.
             None if self.failed_queries.attempts(&key) == 0 => {
                 return (MemberSource::Pending, false);
@@ -565,7 +565,7 @@ impl Core {
         crate::text::draft_length(draft, self.max_message_length())
     }
 
-    /// The server's `maxMessageLength`; 0 (no limit) before a probe and from an older server.
+    /// The server's `maxMessageLength`; 0 (no limit) before a probe.
     pub fn max_message_length(&self) -> u32 {
         self.read(|state| {
             state

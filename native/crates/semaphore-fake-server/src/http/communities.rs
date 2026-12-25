@@ -187,7 +187,6 @@ async fn channel_permissions(
     let pin = allows("PIN_MESSAGE");
     let delete_any = allows("DELETE_ANY_MESSAGE");
     let caps_overrides = lock(&inner.faults).channel_caps.clone();
-    let legacy = lock(&inner.faults).legacy_channel_permissions;
     let channels: Vec<ChannelCapabilitiesDto> = community
         .channels
         .iter()
@@ -205,17 +204,17 @@ async fn channel_permissions(
                         })
                     });
             let mut caps = ChannelCapabilitiesDto {
-                restricted: (!legacy).then_some(restricted),
+                restricted,
                 attach: true,
                 channel_id: channel.id.clone(),
                 connect: true,
-                delete_any: Some(delete_any),
+                delete_any,
                 manage_permissions: true,
-                pin: Some(pin),
+                pin,
                 post: true,
                 posting_role_names: Vec::new(),
                 react: true,
-                see_removed: Some(delete_any),
+                see_removed: delete_any,
                 share: voice_out,
                 speak: voice_out,
                 thread_reply: true,
@@ -322,9 +321,6 @@ async fn online_members(
     headers: HeaderMap,
     Path(community_id): Path<String>,
 ) -> Response {
-    if crate::rbac::old_role_server(&inner) {
-        return inner.error(404, "NOT_FOUND", "Cannot GET", false);
-    }
     let me = inner.user_of(bearer_token(&headers));
     if let Err(refusal) = crate::rbac::guard(&inner, &me, &community_id, &["READ_MEMBER"]) {
         return crate::rbac::respond(&inner, refusal);
@@ -335,7 +331,7 @@ async fn online_members(
         let group = member
             .roles
             .iter()
-            .filter(|role| role.hoist == Some(true))
+            .filter(|role| role.hoist)
             .map(|role| (role.position, role.id.clone()))
             .min()
             .unwrap_or((i64::MAX, String::new()));
@@ -400,10 +396,6 @@ async fn viewers_of_channel(
     let Some((community, channel)) = found else {
         return inner.error(404, "NOT_FOUND", "Channel not found", false);
     };
-    // A server older than the route.
-    if lock(&inner.faults).legacy_channel_permissions {
-        return inner.error(404, "NOT_FOUND", "Cannot GET", false);
-    }
     if !crate::rbac::allows(&inner, &me, &community.id, "READ_MEMBER")
         || !crate::admin::sees(&inner, &channel, &me)
     {

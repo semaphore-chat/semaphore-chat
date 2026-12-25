@@ -130,7 +130,7 @@ class CommunityRolesStoreTest {
             displays += display
             refusal?.let {
                 refusal = null
-                server = server.map { role -> if (role.id == roleId) role.copy(colour = it.colour, hoist = it.hoist) else role }
+                server = server.map { role -> if (role.id == roleId) role.copy(colour = it.colour, hoist = it.hoist ?: role.hoist) else role }
                 throw it
             }
             call("update $roleId $name $actions")

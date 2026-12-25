@@ -248,7 +248,7 @@ fn base_roles() -> Vec<RoleRow> {
     ]
 }
 
-/// `base_roles` as a server with role colours sends them.
+/// `base_roles` with colours and grouping set.
 fn coloured_roles() -> Vec<RoleRow> {
     base_roles()
         .into_iter()
@@ -260,7 +260,7 @@ fn coloured_roles() -> Vec<RoleRow> {
                 _ => None,
             }
             .map(str::to_owned);
-            role.hoist = Some(matches!(role.id.as_str(), "r-admin" | "r-mod"));
+            role.hoist = matches!(role.id.as_str(), "r-admin" | "r-mod");
             role
         })
         .collect()
@@ -1235,16 +1235,6 @@ pub(super) fn all() -> Vec<Story> {
                 panel.role_changed("r-hosts", Some("#e8825a".into()), Some(false), cx);
             })
         }),
-        // A server before the fields: neither control, and no dots.
-        ("role-editor-colour-old-server", |_, w, cx| {
-            editing(
-                roles_for(Viewer::Owner, base_roles()),
-                Some("r-hosts"),
-                w,
-                cx,
-                |_, _, _| {},
-            )
-        }),
         // ---- The assignment dialog. ----
         ("role-assign", |_, _, cx| {
             assign_dialog(
@@ -1385,22 +1375,6 @@ pub(super) fn all() -> Vec<Story> {
                     editor.set_override(VIEW, OverrideState::Deny, cx);
                     editor.open_advanced(false, cx);
                 },
-            )
-        }),
-        ("overrides-old-server", |_, _, cx| {
-            // No list of what an overwrite can hold: a server from before View entries.
-            let view = ready(
-                Viewer::Owner,
-                Vec::new(),
-                detected(ChannelPreset::Normal, &[], true),
-            );
-            overrides(
-                ChannelOverwritesView {
-                    overridable_actions: None,
-                    ..view
-                },
-                cx,
-                |_, _| {},
             )
         }),
         ("overrides-advanced-everyone", |_, _, cx| {

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 fn public_settings(gifs: bool) -> Value {
     json!({
         "name": "Test", "registrationMode": "INVITE_ONLY", "maxFileSizeBytes": 1000,
-        "gifSearchEnabled": gifs, "passwordResetEnabled": true, "desktopBrowserLogin": false,
+        "gifSearchEnabled": gifs, "appBrowserLogin": false, "attachmentTypeCaps": { "imageBytes": 1000, "videoBytes": 1000, "audioBytes": 1000, "documentBytes": 1000 }, "maxMessageLength": 4000, "passwordResetEnabled": true, "desktopBrowserLogin": false,
     })
 }
 

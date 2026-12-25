@@ -361,8 +361,8 @@ impl Core {
             Err(error) => return Ok(Err(error)),
         };
         // An instance with no users yet must be set up in a browser: the native app doesn't run
-        // the wizard. A server that can't say (an older build without the route, or a failed read)
-        // is set up as far as this client can tell, and the settings above still stand.
+        // the wizard. A server that can't say (a failed read) is set up as far as this client can
+        // tell, and the settings above still stand.
         let needs_setup = match services.backend.onboarding_controller_get_status().await {
             Ok(status) => status.needs_setup,
             Err(error) => {

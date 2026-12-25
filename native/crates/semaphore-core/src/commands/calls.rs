@@ -103,8 +103,8 @@ const STOPPED_RING_MS: u64 = 2 * RING_MS;
 /// When a call started.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CallStart {
-    /// By the server (`startedAt`): the same in the socket event and the push. `None` when an
-    /// older server's socket event told of it.
+    /// By the server (`startedAt`): the same in the socket event and the push. `None` when what
+    /// told of it named none.
     server_ms: Option<u64>,
     /// By our clock.
     local_ms: u64,
@@ -126,7 +126,6 @@ pub(crate) struct Answering {
 #[derive(Debug)]
 pub(crate) struct StoppedRing {
     start: CallStart,
-    expires_at_ms: u64,
     by: RingStop,
 }
 
@@ -146,7 +145,7 @@ pub(crate) enum RingStop {
 #[derive(Debug, Clone, Copy)]
 enum CallCopy {
     Socket,
-    Push { expires_at_ms: u64 },
+    Push,
 }
 
 /// W4's state of one session.
@@ -183,12 +182,8 @@ pub struct W4State {
     pub(crate) replay_audio_wait: Option<(String, u64)>,
     /// The video track whose audio wait ran out: it records without.
     pub(crate) replay_audio_waived: Option<String>,
-    /// The share's video track whose start the server refused (400), and when it's asked again.
-    pub(crate) replay_retry: Option<(String, u64)>,
     /// When `session-info` is read again while the buffer still reports no seconds.
     pub(crate) replay_session_poll_at: Option<u64>,
-    /// How many times this share's start has been asked again (`REPLAY_RETRY_DELAYS_MS`).
-    pub(crate) replay_retries: usize,
     pub(crate) clips_busy: Vec<String>,
     /// Clips queued with `Core::queue_replay_capture` whose end hasn't come.
     pub(crate) clip_jobs: Vec<String>,
@@ -255,8 +250,7 @@ fn notification_tag(dm_group_id: &str) -> String {
     format!("dm-call-{dm_group_id}")
 }
 
-/// The server's start of a `dmVoiceCallStarted` ring (`startedAt`, epoch ms), when the event
-/// carries one: an older server doesn't, so its events behave as they always did.
+/// The server's start of a `dmVoiceCallStarted` ring (`startedAt`, epoch ms).
 fn server_start(started_at: Option<f64>) -> Option<u64> {
     started_at
         .filter(|ms| ms.is_finite() && *ms >= 0.0)
@@ -391,22 +385,11 @@ impl State {
         if self.me.is_none() || ring.caller_id == self.me_id() || ring.expires_at_ms <= now {
             return;
         }
-        // An older server's ring has no start to compare: whatever is pushed, it is that call.
-        if self.ringing_for(&ring.dm_group_id)
-            && self
-                .w4
-                .incoming_call
-                .is_none_or(|call| call.server_ms.is_none())
-        {
-            return;
-        }
         let start = CallStart {
             server_ms: Some(ring.started_at_ms),
             local_ms: now,
         };
-        let copy = CallCopy::Push {
-            expires_at_ms: ring.expires_at_ms,
-        };
+        let copy = CallCopy::Push;
         if self.w4_seen(&ring.dm_group_id, start, copy) {
             return;
         }
@@ -440,7 +423,6 @@ impl State {
                     dm_group_id.to_owned(),
                     StoppedRing {
                         start,
-                        expires_at_ms: start.local_ms + RING_MS,
                         by: RingStop::Here,
                     },
                 );
@@ -470,19 +452,14 @@ impl State {
                 start < known
             }
             (Some(start), Some(known), _) => start <= known,
-            // An older server's socket event had no start: a call that expires no later than the
-            // stopped ring is that ring's.
-            (_, _, CallCopy::Push { expires_at_ms }) => {
-                now < stopped.expires_at_ms && expires_at_ms <= stopped.expires_at_ms
-            }
-            (_, _, CallCopy::Socket) => false,
+            _ => false,
         }
     }
 
     /// A cancel push (`DM_CALL_CANCEL`) for the call that started at `started_at_ms`: that DM's
     /// ring stops, whatever the reason, unless it is for a later call (`false`). A copy of the
-    /// cancelled call that arrives after this doesn't ring. Without a start (an older server) it
-    /// is about whatever rings.
+    /// cancelled call that arrives after this doesn't ring. Without a start (the server no longer
+    /// knows it) it is about whatever rings.
     pub(crate) fn w4_pushed_cancel(
         &mut self,
         dm_group_id: &str,
@@ -524,7 +501,6 @@ impl State {
                         server_ms: started_at_ms,
                         local_ms: now,
                     },
-                    expires_at_ms: now + RING_MS,
                     by: RingStop::Here,
                 },
             );
@@ -675,14 +651,9 @@ impl State {
         let start = self.w4.incoming_call.take();
         if let Some(call) = self.w4.incoming.take() {
             if let Some(start) = start {
-                self.w4.stopped.insert(
-                    call.dm_group_id.clone(),
-                    StoppedRing {
-                        start,
-                        expires_at_ms: call.expires_at_ms,
-                        by,
-                    },
-                );
+                self.w4
+                    .stopped
+                    .insert(call.dm_group_id.clone(), StoppedRing { start, by });
             }
             self.push_event(CoreEvent::WithdrawNotifications {
                 tag: notification_tag(&call.dm_group_id),
@@ -985,8 +956,6 @@ impl State {
             self.w4.replay_done_for = None;
             self.w4.replay_audio_waived = None;
             self.w4_audio_wait(None);
-            self.w4_replay_retry(None);
-            self.w4.replay_retries = 0;
             if self.w4.replay_live {
                 self.w4.replay_live = false;
                 self.w4_replay_op(ReplayOp::Stop);
@@ -1019,9 +988,6 @@ impl State {
             self.w4_audio_wait(None);
             return;
         }
-        // Another share: a retry waiting for the one before is dropped.
-        self.w4_replay_retry(None);
-        self.w4.replay_retries = 0;
         let audio_pending = self.voice.local.screen_audio == LocalShare::On
             && tracks.audio_sid.is_none()
             && !audio_failed
@@ -1045,17 +1011,6 @@ impl State {
         self.voice.replay = ReplayState::Starting;
         self.view_changed(ViewKey::Voice);
         self.w4_replay_op(ReplayOp::Start(self.call));
-    }
-
-    /// Sets (or clears) the start the server refused and when it's asked again, as
-    /// `VoiceView::replay_retry_at_ms` shows it.
-    pub(crate) fn w4_replay_retry(&mut self, retry: Option<(String, u64)>) {
-        let at = retry.as_ref().map(|(_, at)| *at);
-        self.w4.replay_retry = retry;
-        if self.voice.replay_retry_at_ms != at {
-            self.voice.replay_retry_at_ms = at;
-            self.view_changed(ViewKey::Voice);
-        }
     }
 
     fn w4_audio_wait(&mut self, wait: Option<(String, u64)>) {

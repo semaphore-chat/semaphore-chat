@@ -236,21 +236,12 @@ fn failure(code: &str, message: &str, retryable: bool) -> ErrorView {
     }
 }
 
-/// An ack: a v2 `SendAck`, or a plain message id from a server older than the protocol.
+/// An ack: a v2 `SendAck`.
 pub fn read_ack(args: &[Value]) -> SendOutcome {
     let unreadable = || SendOutcome::Failed(failure("UNKNOWN", "Failed to send", true));
     let Some(first) = args.first() else {
         return unreadable();
     };
-    // An empty id names no message: a row promoted to it would match nothing on the server.
-    if let Some(message_id) = first.as_str() {
-        if message_id.is_empty() {
-            return unreadable();
-        }
-        return SendOutcome::Delivered {
-            message_id: message_id.to_owned(),
-        };
-    }
     let Ok(ack) = serde_json::from_value::<SendAckDto>(first.clone()) else {
         return unreadable();
     };

@@ -4,25 +4,19 @@
 //! user's other devices when they next read it. Adding and removing show at once as overlays
 //! numbered by the change, as the appearance settings do; a failure takes back only its own.
 //!
-//! A server older than the dictionary answers 404 to its `GET`, and only that answer decides it:
-//! the words then stay on this device. Core keeps them for the session, the host stores
-//! [`DictionaryView::words`] whenever the view changes while `synced` is false, and hands them back
-//! with [`Core::set_device_dictionary`] after a sign-in. A 404 to a change is read as "maybe an
-//! older server": core asks the `GET` again and goes by its answer.
-//!
-//! Once the server answers the `GET` (it was upgraded), the words kept on the device are sent to
-//! it once, each with an idempotent `PUT`, as many as fit under its limit, and then dropped from the
-//! device. [`DictionaryView::device_words_left`] says when the host may forget its copy.
+//! Earlier builds kept the words on the device for a server without the dictionary. The host hands
+//! such words back with [`Core::set_device_dictionary`] after a sign-in; once the server answers the
+//! `GET`, they are sent to it, each with an idempotent `PUT`, as many as fit under its limit.
+//! [`DictionaryView::device_words_left`] says when the host may forget its copy.
 
 use std::collections::BTreeSet;
 
 use crate::cache::{CacheValue, keys};
 use crate::client::{Core, State};
-use crate::model::{DictionaryView, LoadState, ViewKey};
+use crate::model::{DictionaryView, ViewKey};
 use crate::platform::CoreError;
 
-/// The most words a dictionary holds: the server's limit, and the device's when the server has
-/// no dictionary.
+/// The most words a dictionary holds, until the server has said its limit.
 pub const DICTIONARY_LIMIT: usize = 5000;
 /// The longest word the server takes, in characters.
 pub const MAX_WORD_CHARS: usize = 64;
@@ -36,8 +30,7 @@ pub struct DictionaryState {
     pub(crate) applied: u64,
     pub(crate) saving: u32,
     pub(crate) failed: bool,
-    /// The words kept on this device, for a server without the dictionary, or waiting to be sent to
-    /// one that has gained it.
+    /// The words an earlier build kept on this device, waiting to be sent to the server.
     pub(crate) device_words: BTreeSet<String>,
     /// The device words are being sent to the server.
     pub(crate) uploading: bool,
@@ -62,43 +55,15 @@ fn key() -> crate::cache::QueryKey {
 }
 
 impl State {
-    /// Whether the server answered that it has no dictionary.
-    fn dictionary_on_device(&self) -> bool {
-        matches!(self.cache.dictionary(&key()), Some(None))
-    }
-
-    /// The server has the dictionary and words wait on the device: send them, once at a time.
+    /// Words wait on the device and the server has answered: send them, once at a time.
     pub(crate) fn upload_device_words(&mut self) {
-        let answered = matches!(self.cache.dictionary(&key()), Some(Some(_)));
+        let answered = self.cache.dictionary(&key()).is_some();
         if answered && !self.dictionary.uploading && !self.dictionary.device_words.is_empty() {
             self.dictionary.uploading = true;
             self.push_effect(crate::client::Effect::UploadDeviceDictionary(
                 self.session_epoch,
             ));
         }
-    }
-
-    /// Adds or removes a word on the device. A full dictionary refuses a new word.
-    fn change_device_word(&mut self, word: &str, add: bool) -> Result<(), CoreError> {
-        let words = &mut self.dictionary.device_words;
-        if add && !words.contains(word) && words.len() >= DICTIONARY_LIMIT {
-            return Err(full());
-        }
-        let changed = if add {
-            words.insert(word.to_owned())
-        } else {
-            words.remove(word)
-        };
-        if changed {
-            self.view_changed(ViewKey::Dictionary);
-        }
-        Ok(())
-    }
-}
-
-fn full() -> CoreError {
-    CoreError::Failed {
-        message: format!("Your dictionary is full ({DICTIONARY_LIMIT} words)"),
     }
 }
 
@@ -111,48 +76,33 @@ impl Core {
             state.ensure_query(key.clone());
             let saving = state.dictionary.saving > 0;
             let save_failed = state.dictionary.failed;
-            match state.cache.dictionary(&key) {
-                Some(None) => DictionaryView {
-                    state: LoadState::Ready,
-                    words: state.dictionary.device_words.iter().cloned().collect(),
-                    limit: DICTIONARY_LIMIT,
-                    synced: false,
-                    saving,
-                    save_failed,
-                    device_words_left: false,
-                },
-                cached => {
-                    let mut words: BTreeSet<String> = cached
-                        .and_then(Option::as_ref)
-                        .map(|dto| dto.words.iter().cloned().collect())
-                        .unwrap_or_default();
-                    let limit = cached
-                        .and_then(Option::as_ref)
-                        .and_then(|dto| usize::try_from(dto.limit).ok())
-                        .unwrap_or(DICTIONARY_LIMIT);
-                    for (_, word, add) in &state.dictionary.overlays {
-                        if *add {
-                            words.insert(word.clone());
-                        } else {
-                            words.remove(word);
-                        }
-                    }
-                    DictionaryView {
-                        state: state.query_load_state(&key),
-                        words: words.into_iter().collect(),
-                        limit,
-                        synced: true,
-                        saving,
-                        save_failed,
-                        device_words_left: !state.dictionary.device_words.is_empty(),
-                    }
+            let cached = state.cache.dictionary(&key);
+            let mut words: BTreeSet<String> = cached
+                .map(|dto| dto.words.iter().cloned().collect())
+                .unwrap_or_default();
+            let limit = cached
+                .and_then(|dto| usize::try_from(dto.limit).ok())
+                .unwrap_or(DICTIONARY_LIMIT);
+            for (_, word, add) in &state.dictionary.overlays {
+                if *add {
+                    words.insert(word.clone());
+                } else {
+                    words.remove(word);
                 }
+            }
+            DictionaryView {
+                state: state.query_load_state(&key),
+                words: words.into_iter().collect(),
+                limit,
+                saving,
+                save_failed,
+                device_words_left: !state.dictionary.device_words.is_empty(),
             }
         })
     }
 
-    /// The words the host stored on this device for this user, handed back after a sign-in. Used
-    /// only while the server has no dictionary.
+    /// The words an earlier build stored on this device for this user, handed back after a
+    /// sign-in.
     pub fn set_device_dictionary(&self, words: Vec<String>) {
         self.write(|state, _| {
             let words: BTreeSet<String> = words
@@ -182,14 +132,6 @@ impl Core {
         let word = dictionary_word(word).ok_or_else(|| CoreError::Failed {
             message: "That word can't go in the dictionary".into(),
         })?;
-        let on_device = self.write(|state, _| {
-            state
-                .dictionary_on_device()
-                .then(|| state.change_device_word(&word, add))
-        });
-        if let Some(result) = on_device {
-            return result;
-        }
         let (services, epoch) = self.begin("the dictionary")?;
         let change = self.write(|state, _| {
             let change = state.next_change();
@@ -227,57 +169,20 @@ impl Core {
                         state.note_direct_update(&key);
                         state
                             .cache
-                            .set(key, CacheValue::Dictionary(Some(dto.clone())), now);
+                            .set(key, CacheValue::Dictionary(dto.clone()), now);
                     }
                 }
-                // A 404 is settled below, by the `GET`.
-                Err(error) => dictionary.failed = error.status != 404,
+                Err(_) => dictionary.failed = true,
             }
             state.view_changed(ViewKey::Dictionary);
         });
         self.same_session(epoch)?;
-        let error = match result {
-            Ok(_) => return Ok(()),
-            Err(error) => error,
-        };
-        if error.status != 404 {
-            return Err(self.backend_failed(error));
-        }
-        // A 404 to a change: maybe a server older than the dictionary, maybe a route that didn't
-        // match. Only the `GET` says which, so ask it again and go by its answer.
-        let read = services.backend.dictionary_controller_get_words().await;
-        self.write(|state, now| {
-            if state.session_epoch != epoch {
-                return Err(signed_out());
-            }
-            let key = key();
-            match read {
-                Err(read) if read.status == 404 => {
-                    state.note_direct_update(&key);
-                    state.cache.set(key, CacheValue::Dictionary(None), now);
-                    state.dictionary.failed = false;
-                    let result = state.change_device_word(&word, add);
-                    state.view_changed(ViewKey::Dictionary);
-                    result
-                }
-                read => {
-                    if let Ok(dto) = read {
-                        state.note_direct_update(&key);
-                        state.cache.set(key, CacheValue::Dictionary(Some(dto)), now);
-                        state.upload_device_words();
-                    }
-                    state.dictionary.failed = true;
-                    state.view_changed(ViewKey::Dictionary);
-                    Err(CoreError::Failed {
-                        message: "Couldn't save the change to your dictionary".into(),
-                    })
-                }
-            }
-        })
+        result
+            .map(|_| ())
+            .map_err(|error| self.backend_failed(error))
     }
 
-    /// Sends the words kept on the device to a server that has the dictionary now, then forgets
-    /// them. Each `PUT` is idempotent; words the server already has aren't sent, nor more than fit
+    /// Sends the words kept on the device to the server, then forgets them. Each `PUT` is idempotent; words the server already has aren't sent, nor more than fit
     /// under its limit (the rest are dropped, with a log line). A word the server refuses is
     /// dropped; any other failure keeps the rest for the next time the `GET` answers.
     pub(crate) async fn upload_device_dictionary(&self, epoch: u64) {
@@ -288,7 +193,7 @@ impl Core {
             if state.session_epoch != epoch {
                 return None;
             }
-            let Some(Some(dto)) = state.cache.dictionary(&key()) else {
+            let Some(dto) = state.cache.dictionary(&key()) else {
                 state.dictionary.uploading = false;
                 return None;
             };
@@ -352,16 +257,10 @@ impl Core {
             if let Some(dto) = last {
                 let key = key();
                 state.note_direct_update(&key);
-                state.cache.set(key, CacheValue::Dictionary(Some(dto)), now);
+                state.cache.set(key, CacheValue::Dictionary(dto), now);
             }
             state.view_changed(ViewKey::Dictionary);
         });
-    }
-}
-
-fn signed_out() -> CoreError {
-    CoreError::Failed {
-        message: "signed out".into(),
     }
 }
 

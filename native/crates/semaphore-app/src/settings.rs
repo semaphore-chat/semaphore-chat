@@ -224,11 +224,6 @@ pub struct Settings {
     /// a file that has it still loads, and it is dropped on the next save.)
     #[serde(deserialize_with = "lenient_last_channels")]
     pub last_channels: BTreeMap<String, BTreeMap<String, String>>,
-    /// "Load pictures and previews from other sites" on a server older than its synced setting
-    /// (`loadRemoteContent`, v0.11.0), which keeps it on this device only; off by default. A
-    /// server with the setting decides on its own, and this is neither read nor written there
-    /// (`root/media.rs`). v2's `link_preview_images`, widened to GIFs (B16).
-    pub third_party_media: bool,
     /// A save of "Load pictures and previews from other sites" = off that the server refused, by
     /// `"<server URL> <user id>"`: pictures from other sites stay off for that account, whatever
     /// the server says, across restarts and sign-outs, and the save is tried again, until one
@@ -265,8 +260,9 @@ pub struct Settings {
     /// The dictionaries to check with, as BCP 47 tags (`semaphore_ui::spell::SpellLanguage::code`).
     /// Empty: the one for the system's locale.
     pub spell_languages: Vec<String>,
-    /// The personal dictionary on a server older than its synced one, by `"<server URL> <user
-    /// id>"`: kept on this device for that account only, and handed to core after each sign-in.
+    /// The personal dictionary an earlier build kept here for a server without the synced one, by
+    /// `"<server URL> <user id>"`: handed to core after each sign-in, which sends it to the server,
+    /// and then dropped.
     pub device_dictionaries: BTreeMap<String, Vec<String>>,
     /// The floating call card's corner and width. `None`: bottom right, the default width.
     pub call_card: Option<StoredCallCard>,
@@ -487,7 +483,6 @@ impl Default for Settings {
             zoom_percent: semaphore_ui::zoom::DEFAULT_ZOOM,
             window: None,
             last_channels: BTreeMap::new(),
-            third_party_media: false,
             remote_off_pending: std::collections::BTreeSet::new(),
             theme: None,
             float_placements: BTreeMap::new(),
@@ -876,17 +871,11 @@ fn migrate_v1_to_v2(mut value: Value) -> Value {
     value
 }
 
-/// v2 had `link_preview_images`; v3 makes it the one third-party media switch (link previews and
-/// GIFs), keeping the old choice.
+/// v2 had `link_preview_images`, the switch for pictures from other sites, which the server's
+/// synced setting has since replaced: it is dropped.
 fn migrate_v2_to_v3(mut value: Value) -> Value {
     if let Some(object) = value.as_object_mut() {
-        let was_on = matches!(
-            object.remove("link_preview_images"),
-            Some(Value::Bool(true))
-        );
-        object
-            .entry("third_party_media")
-            .or_insert(Value::Bool(was_on));
+        object.remove("link_preview_images");
         object.insert("version".to_owned(), Value::from(3));
     }
     value
@@ -936,7 +925,6 @@ mod tests {
         let store = SettingsStore::load(&dir.0);
         assert_eq!(store.get(), &Settings::default());
         assert!(!store.is_read_only());
-        assert!(!store.get().third_party_media);
         assert!(!dir.file().exists(), "loading writes nothing");
     }
 
@@ -1002,7 +990,6 @@ mod tests {
                 };
                 s.close_to_tray = true;
                 s.set_last_channel("https://a.example 1", "c1", Some("cc-general"));
-                s.third_party_media = true;
                 s.call_card = Some(StoredCallCard {
                     corner: "top-left".into(),
                     width: 400.,
@@ -1556,7 +1543,6 @@ mod tests {
         let mut store = SettingsStore::load(&dir.0);
         assert_eq!(store.get().version, CURRENT_VERSION);
         assert!(!store.get().close_to_tray);
-        assert!(store.get().third_party_media);
         assert_eq!(store.get().dismissed_update, None);
 
         // A dismissed version survives a save and a fresh load.
@@ -1572,32 +1558,14 @@ mod tests {
     }
 
     #[test]
-    fn migrates_a_v2_file_to_the_one_third_party_media_switch() {
-        for (old, expected) in [
-            (
-                serde_json::json!({"version": 2, "link_preview_images": true}),
-                true,
-            ),
-            (
-                serde_json::json!({"version": 2, "link_preview_images": false}),
-                false,
-            ),
-            (serde_json::json!({"version": 2}), false),
-        ] {
-            let migrated = migrate(2, old);
-            assert_eq!(migrated["version"], CURRENT_VERSION);
-            assert_eq!(migrated["third_party_media"], expected);
-            assert!(
-                migrated.get("link_preview_images").is_none(),
-                "the old switch is gone"
-            );
-        }
-        let settings: Settings = serde_json::from_value(migrate(
+    fn migrates_a_v2_file_dropping_the_old_pictures_switch() {
+        let migrated = migrate(
             2,
             serde_json::json!({"version": 2, "link_preview_images": true}),
-        ))
-        .unwrap();
-        assert!(settings.third_party_media);
+        );
+        assert_eq!(migrated["version"], CURRENT_VERSION);
+        assert!(migrated.get("link_preview_images").is_none());
+        serde_json::from_value::<Settings>(migrated).unwrap();
     }
 
     #[test]

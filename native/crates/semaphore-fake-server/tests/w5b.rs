@@ -762,7 +762,7 @@ async fn overrides_work_on_a_channel_made_at_runtime() {
 /// View entries, the private switch in the same save and who sees the channel afterwards; and a
 /// server before View entries, which knows none of it.
 #[tokio::test]
-async fn view_and_privacy_are_saved_together_and_older_servers_refuse_them() {
+async fn view_and_privacy_are_saved_together() {
     let (_server, client, base) = showcase().await;
     let general = id("cc-general");
     let path = format!("/api/channels/{general}/overwrites");
@@ -804,32 +804,6 @@ async fn view_and_privacy_are_saved_together_and_older_servers_refuse_them() {
     .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["overwrites"][0]["allow"], json!(["READ_CHANNEL"]));
-
-    let (status, _) = post(
-        &client,
-        &base,
-        "/__control/legacy_channel_permissions",
-        json!({ "on": true }),
-    )
-    .await;
-    assert_eq!(status, 200);
-    let (_, body) = get(&client, &base, &path).await;
-    assert!(body.get("overridableActions").is_none(), "{body}");
-    assert!(body.get("isPrivate").is_none(), "{body}");
-    let (status, _) = put(&client, &base, &path, change(true)).await;
-    assert_eq!(status, 400);
-    // Nor a revision: it sends none and takes none.
-    assert!(body.get("revision").is_none(), "{body}");
-    let (status, body) = put(
-        &client,
-        &base,
-        &path,
-        json!({ "preset": "NORMAL", "overwrites": [], "expectedRevision": "r1" }),
-    )
-    .await;
-    assert_eq!(status, 400, "{body}");
-    let (status, _) = get(&client, &base, &viewers).await;
-    assert_eq!(status, 404);
 }
 
 /// As the backend's `RequiredAnyActions(VIEW_BAN_LIST, TIMEOUT_USER)` on the timeout list: a

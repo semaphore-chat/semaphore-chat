@@ -62,7 +62,6 @@ class CallBarRowRobolectricTest {
             serverMuted = serverMuted,
             replay = ReplayState.Off,
             replayAudioWaitUntilMs = null,
-            replayRetryAtMs = null,
             ended = null,
         )
         val shown = if (failed) view.copy(status = VoiceStatus.CONNECTED, rightsKnown = true, local = view.local.copy(maySpeak = true)) else view

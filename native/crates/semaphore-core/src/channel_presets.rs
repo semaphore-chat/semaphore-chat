@@ -282,7 +282,7 @@ pub fn audience_text(allowed: &[String], denied: &[String], private: bool) -> St
     format!("Everyone in the community can see this channel, except people with {denied}.{still}")
 }
 
-/// What making a channel private keeps of its list. An older server doesn't count it.
+/// What making a channel private keeps of its list.
 pub fn list_kept(count: Option<u32>) -> String {
     match count {
         Some(0) => "No one already on its list keeps seeing it.".into(),
@@ -326,14 +326,13 @@ pub fn audience_warning(preview: &AccessPreview) -> Option<String> {
 pub fn audience_now(preview: &AccessPreview) -> Option<String> {
     let restricted =
         preview.is_private || !preview.view_allowed.is_empty() || !preview.view_denied.is_empty();
-    (!preview.privacy_changed && !preview.view_changed && preview.view_supported && restricted)
-        .then(|| {
-            audience_text(
-                &preview.view_allowed,
-                &preview.view_denied,
-                preview.is_private,
-            )
-        })
+    (!preview.privacy_changed && !preview.view_changed && restricted).then(|| {
+        audience_text(
+            &preview.view_allowed,
+            &preview.view_denied,
+            preview.is_private,
+        )
+    })
 }
 
 /// Who the save keeps allowed, for one role or several.

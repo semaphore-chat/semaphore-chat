@@ -26,7 +26,6 @@ unconverted screen (epic #848, B19).
 | First start, signed out | the design default: `#8e75ff`, dark, minimal |
 | Later starts, before the server answers | the last one shown (`settings.json` `theme`, `ThemeInput::name`) |
 | Signed in | the server's appearance settings: `baseColor`, `themeMode`, `intensity`; with `matchSystem` on, the operating system's light or dark setting instead of `themeMode` (followed live). On Linux that comes from the Settings portal; without one (a bare Hyprland or sway), or with no preference set, it is dark |
-| Signed in to a server below v0.11.0 | it stores no `baseColor` or `matchSystem`: the tab offers the accents' colours only and no "Match system", and a pick sends the base with its nearest `accentColor`, which that server keeps |
 
 `ThemeInput::name` is `<mode>-<intensity>-<rrggbb>`, for example `dark-minimal-8e75ff`. `parse`
 also reads the old `<mode>-<accent>-<intensity>` names (`dark-teal-minimal`), with that accent's

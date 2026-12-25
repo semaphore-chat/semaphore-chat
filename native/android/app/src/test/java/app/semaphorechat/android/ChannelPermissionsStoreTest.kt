@@ -88,14 +88,14 @@ class ChannelPermissionsStoreTest {
             return PermissionsRead(shown, stored().takeIf { load == LoadState.Ready }, roleLoading, rereading)
         }
 
-        override fun texts() = AccessTexts("Nothing left.", "A new role is still loading.", "Channel only.", "Permissions only.")
+        override fun texts() = AccessTexts("Nothing left.", "A new role is still loading.")
 
         private fun dirty(draft: AccessDraft) = draft.preset != draft.base.detected.preset ||
             (draft.isPrivate ?: draft.base.isPrivate) != draft.base.isPrivate || draft.rows != null || draft.view.isNotEmpty()
 
         override fun preview(draft: AccessDraft) = if (unknown) null else AccessPreview(
             draft.preset, emptyList(), emptyList(), dirty(draft), draft.isPrivate ?: draft.base.isPrivate,
-            draft.isPrivate != null, false, true, emptyList(), emptyList(), emptyList(), false, emptyList(), null,
+            draft.isPrivate != null, false, emptyList(), emptyList(), emptyList(), false, emptyList(), null,
         )
 
         override fun matrix(draft: AccessDraft, roleId: String?): AccessMatrix? {
@@ -414,7 +414,7 @@ class ChannelPermissionsStoreTest {
         assertEquals(PresetCard.Normal, store.choice.card)
         store.refresh(setOf(ViewKey.Roles("k1")), requested = false)
         assertEquals(PresetCard.ReadOnly, store.choice.card)
-        // The channel's privacy on an older server, and who can view it.
+        // The channel's privacy, and who can view it.
         core.storedPreset = ChannelPreset.ANNOUNCEMENT
         store.refresh(setOf(ViewKey.Channels("other"), ViewKey.PrivateMembers("other")), requested = false)
         assertEquals(PresetCard.ReadOnly, store.choice.card)

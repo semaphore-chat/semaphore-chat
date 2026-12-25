@@ -200,8 +200,6 @@ fn appearance_view(
             base: accent.primary(),
             match_system: false,
             load_remote_content: true,
-            remote_content_setting: true,
-            base_colour_settings: true,
         },
     }
 }
@@ -210,7 +208,6 @@ fn sample_privacy(load_remote_content: bool) -> PrivacyView {
     PrivacyView {
         state: LoadState::Ready,
         load_remote_content,
-        synced: true,
         saving: false,
         save_failed: false,
         held_off: false,
@@ -227,12 +224,11 @@ fn privacy_story(view: PrivacyView, mode: Mode, cx: &mut App) -> AnyView {
     .into()
 }
 
-fn sample_dictionary(words: &[&str], synced: bool) -> semaphore_core::model::DictionaryView {
+fn sample_dictionary(words: &[&str]) -> semaphore_core::model::DictionaryView {
     semaphore_core::model::DictionaryView {
         state: LoadState::Ready,
         words: words.iter().map(|w| (*w).to_owned()).collect(),
         limit: 5000,
-        synced,
         saving: false,
         save_failed: false,
         device_words_left: false,
@@ -245,7 +241,6 @@ const DICTIONARY: [&str; 5] = ["aiko", "dropbear", "gracie", "pri", "tomatillo"]
 fn language_story(
     state: LanguageState,
     words: &[&str],
-    synced: bool,
     open: bool,
     window: &mut Window,
     cx: &mut App,
@@ -253,7 +248,7 @@ fn language_story(
     cx.new(|cx| {
         let mut settings = LanguageSettings::new(window, cx);
         settings.set_state(state, cx);
-        settings.set_dictionary(sample_dictionary(words, synced), cx);
+        settings.set_dictionary(sample_dictionary(words), cx);
         if open {
             settings.open_dictionary(cx);
         }
@@ -475,7 +470,7 @@ fn shell_story(tab: Option<SettingsTab>, window: &mut Window, cx: &mut App) -> A
             settings.set_state(sample_desktop(LinkHandler::NotRegistered), cx)
         });
         screen.language().update(cx, |settings, cx| {
-            settings.set_dictionary(sample_dictionary(&DICTIONARY, true), cx)
+            settings.set_dictionary(sample_dictionary(&DICTIONARY), cx)
         });
         if let Some(tab) = tab {
             screen.set_tab(tab, cx);
@@ -537,30 +532,20 @@ pub fn stories() -> Vec<Story> {
                     crate::spell::SpellLanguage::EnGb,
                 ],
             };
-            language_story(state, &DICTIONARY, true, false, window, cx)
+            language_story(state, &DICTIONARY, false, window, cx)
         }),
         Story::new("settings-language-off", |_, window, cx| {
             let state = LanguageState {
                 check_spelling: false,
                 ..LanguageState::default()
             };
-            language_story(state, &["dropbear"], true, false, window, cx)
-        }),
-        Story::new("settings-language-local-only", |_, window, cx| {
-            language_story(LanguageState::default(), &[], false, false, window, cx)
+            language_story(state, &["dropbear"], false, window, cx)
         }),
         Story::new("settings-language-dictionary", |_, window, cx| {
-            language_story(
-                LanguageState::default(),
-                &DICTIONARY,
-                true,
-                true,
-                window,
-                cx,
-            )
+            language_story(LanguageState::default(), &DICTIONARY, true, window, cx)
         }),
         Story::new("settings-language-dictionary-empty", |_, window, cx| {
-            language_story(LanguageState::default(), &[], true, true, window, cx)
+            language_story(LanguageState::default(), &[], true, window, cx)
         }),
         Story::new("settings-shell-sessions", |_, window, cx| {
             shell_story(Some(SettingsTab::Sessions), window, cx)
@@ -800,13 +785,6 @@ pub fn stories() -> Vec<Story> {
             view.appearance.base = semaphore_core::model::Rgb::parse("#e0457b").expect("a colour");
             appearance_story(view, window, cx)
         }),
-        // A server older than the base colour (below v0.11.0): the accents' colours, no "Match system".
-        Story::new("settings-appearance-older-server", |_, window, cx| {
-            let mut view =
-                appearance_view(ThemeMode::Dark, AccentColor::Blue, ThemeIntensity::Minimal);
-            view.appearance.base_colour_settings = false;
-            appearance_story(view, window, cx)
-        }),
         Story::new("settings-appearance-loading", |_, window, cx| {
             appearance_story(AppearanceView::default(), window, cx)
         }),
@@ -911,27 +889,6 @@ pub fn stories() -> Vec<Story> {
                     save_failed: true,
                     held_off: true,
                     ..sample_privacy(false)
-                },
-                Mode::Light,
-                cx,
-            )
-        }),
-        // A server older than the synced setting: kept on this device.
-        Story::new("settings-privacy-device-only", |_, _, cx| {
-            privacy_story(
-                PrivacyView {
-                    synced: false,
-                    ..sample_privacy(false)
-                },
-                Mode::Dark,
-                cx,
-            )
-        }),
-        Story::new("settings-privacy-device-only-light", |_, _, cx| {
-            privacy_story(
-                PrivacyView {
-                    synced: false,
-                    ..sample_privacy(true)
                 },
                 Mode::Light,
                 cx,

@@ -258,7 +258,7 @@ fn notify_friend_request(inner: &Inner, row: &FriendshipWithUsersDto) {
         .social
         .settings
         .get(&row.user_b_id)
-        .is_none_or(|settings| settings.friend_request_notifications != Some(false));
+        .is_none_or(|settings| settings.friend_request_notifications);
     if !wanted {
         return;
     }

@@ -127,9 +127,7 @@ class PaletteJvmTest {
             intensity = ThemeIntensity.MINIMAL,
             base = Rgb(0x8Eu, 0x75u, 0xFFu),
             matchSystem = true,
-            baseColourSettings = true,
             loadRemoteContent = true,
-            remoteContentSetting = true,
         )
         assertEquals(ThemeMode.LIGHT, appearance.resolvedMode(systemDark = false))
         assertEquals(ThemeMode.DARK, appearance.resolvedMode(systemDark = true))

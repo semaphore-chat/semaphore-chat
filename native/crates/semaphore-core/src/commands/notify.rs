@@ -14,7 +14,6 @@
 
 use crate::cache::{CacheValue, NotificationPages, QueryKey, keys};
 use crate::client::{Core, Effect, State};
-use crate::commands::queries::route_missing;
 use crate::model::{
     ChannelNotifyLevelView, Conversation, FriendRequestAlert, LoadState, MessageLink,
     NotificationKind, NotificationList, NotificationRow, NotificationSettings,
@@ -60,12 +59,8 @@ pub(crate) struct W2State {
     /// Level changes made here whose event hasn't come back yet: change, channel, level.
     level_unheard: Vec<(u64, String, Option<NotifyLevel>)>,
     /// The community whose channels' levels are loading, and which load it is.
-    levels_loading: Option<(String, u64)>,
-    levels_loads: u64,
     /// Connection gaps so far: levels asked for before one are asked for again.
     pub(crate) level_gaps: u64,
-    /// The server has no route for all the levels (until the next gap).
-    pub(crate) no_level_list: bool,
     /// A next page of notifications is on its way.
     more_loading: bool,
     /// Notification ids raised lately, oldest first.
@@ -170,7 +165,7 @@ fn settings_from_wire(dto: &wire::UserNotificationSettingsDto) -> NotificationSe
         dnd_timezone: dto.dnd_timezone.clone(),
         default_level: level_from_wire(&dto.default_channel_level),
         dm_notifications: dto.dm_notifications,
-        friend_requests: dto.friend_request_notifications,
+        friend_requests: Some(dto.friend_request_notifications),
     }
 }
 
@@ -209,7 +204,7 @@ fn apply_patch(settings: &mut NotificationSettings, patch: &NotificationSettings
     if let Some(value) = patch.dm_notifications {
         settings.dm_notifications = value;
     }
-    // A server without the setting keeps none.
+    // Nothing to patch before the settings have been read.
     if let (Some(current), Some(value)) = (settings.friend_requests.as_mut(), patch.friend_requests)
     {
         *current = value;
@@ -1133,9 +1128,6 @@ impl State {
     }
 }
 
-/// At most four channel levels a second, for the server's rate limits.
-const LEVEL_PACE: std::time::Duration = std::time::Duration::from_millis(250);
-
 impl Core {
     /// The first page of the centre, or as many rows as are loaded now, for a refetch.
     pub(crate) async fn fetch_notifications(&self) -> Result<CacheValue, CoreError> {
@@ -1492,110 +1484,25 @@ impl Core {
     }
 
     /// Reads the levels that aren't known, or are stale after a gap, of the text channels in the
-    /// cached lists (a reconnect does it by itself). All of them in one request, or on a server
-    /// without it `community_id`'s channels one at a time, `LEVEL_PACE` apart (the server's rate
-    /// limits), which another community's call stops. Nothing to read once they are known (events
-    /// keep them current), so call it whenever the channel list changes: that is how a new channel
-    /// gets its level. Does nothing for a community whose list isn't in.
+    /// cached lists (a reconnect does it by itself). All of them come in one request.
+    /// Nothing to read once they are known (events keep them current), so call it whenever the channel list changes: that is how a
+    /// new channel gets its level. Does nothing for a community whose list isn't in.
     pub async fn load_channel_levels(&self, community_id: String) {
-        // Channels that arrive while one pass is out get the next one; each is asked for once, so
-        // a failure isn't asked again from here.
-        let mut asked = HashSet::new();
-        while self
-            .load_channel_levels_pass(&community_id, &mut asked)
-            .await
-        {}
-    }
-
-    /// One pass of [`Core::load_channel_levels`]. True when it ran to its end, so there may be
-    /// channels that arrived meanwhile.
-    async fn load_channel_levels_pass(
-        &self,
-        community_id: &str,
-        asked: &mut HashSet<String>,
-    ) -> bool {
-        let begun = self.write(|state, now| {
-            let loading = state.w2.levels_loading.as_ref();
-            if loading.is_some_and(|(id, _)| id == community_id) {
-                return None;
-            }
-            state.w2.levels_loading = None;
-            if state
-                .failed_queries
-                .waiting(&keys::op(keys::CHANNEL_LEVEL), now)
-            {
-                return None;
-            }
-            let channels: Vec<String> = state
-                .text_channels(community_id)
-                .into_iter()
-                .filter(|id| !asked.contains(id) && state.level_wanted(id))
-                .collect();
-            // A read for all of them that failed leaves others stale: any call reads those.
-            if channels.is_empty() && (state.w2.no_level_list || state.stale_levels().is_empty()) {
-                return None;
-            }
-            state.w2.levels_loads += 1;
-            let load = state.w2.levels_loads;
-            state.w2.levels_loading = Some((community_id.to_owned(), load));
-            Some((state.session_epoch, load, channels))
+        let wanted = self.read(|state| {
+            let listed = state.text_channels(&community_id);
+            listed.iter().any(|id| state.level_wanted(id)) || !state.stale_levels().is_empty()
         });
-        let Some((epoch, load, channels)) = begun else {
-            return false;
-        };
-        asked.extend(channels.iter().cloned());
-        let current = |state: &State| {
-            state.session_epoch == epoch
-                && state
-                    .w2
-                    .levels_loading
-                    .as_ref()
-                    .is_some_and(|(_, now)| *now == load)
-        };
-        if !self.read_all_channel_levels().await {
-            // Not loaded: a call after the wait asks again.
-            self.write(|state, _| {
-                if current(state) {
-                    state.w2.levels_loading = None;
-                }
-            });
-            return false;
+        if wanted {
+            self.read_all_channel_levels().await;
         }
-        for channel_id in channels {
-            let asked = self.write(|state, _| {
-                if !current(state) {
-                    return None;
-                }
-                state.ensure_query(keys::op(keys::NOTIFY_SETTINGS));
-                if !state.level_wanted(&channel_id) {
-                    return Some(false);
-                }
-                let key = keys::scoped(keys::CHANNEL_LEVEL, &channel_id);
-                state.ensure_query(key.clone());
-                Some(state.fetching.contains_key(&key))
-            });
-            match asked {
-                None => return false,
-                Some(true) => tokio::time::sleep(LEVEL_PACE).await,
-                Some(false) => {}
-            }
-        }
-        self.write(|state, _| {
-            let finished = current(state);
-            if finished {
-                state.w2.levels_loading = None;
-            }
-            finished
-        })
     }
 
     /// Reads every level of this user's in one request, for all the channels that want one. One
     /// such read at a time, so callers that come while it is out find nothing left to ask. An
-    /// answer asked for before a gap is dropped and asked again. False when it failed; true also
-    /// when the server has no such route.
-    pub(crate) async fn read_all_channel_levels(&self) -> bool {
+    /// answer asked for before a gap is dropped and asked again.
+    pub(crate) async fn read_all_channel_levels(&self) {
         let Some(services) = self.services() else {
-            return true;
+            return;
         };
         let bulk = keys::op(keys::CHANNEL_LEVEL);
         let epoch = self.read(|state| state.session_epoch);
@@ -1603,17 +1510,17 @@ impl Core {
         loop {
             let begun = self.write(|state, now| {
                 if state.session_epoch != epoch || state.failed_queries.waiting(&bulk, now) {
-                    return Err(false);
+                    return Err(());
                 }
                 if state.wanted_levels().is_empty() {
-                    return Err(true);
+                    return Err(());
                 }
                 state.ensure_query(keys::op(keys::NOTIFY_SETTINGS));
                 Ok(state.w2.level_gaps)
             });
             let gaps = match begun {
                 Ok(gaps) => gaps,
-                Err(done) => return done,
+                Err(()) => return,
             };
             let answer = services
                 .backend
@@ -1641,12 +1548,8 @@ impl Core {
                         true
                     });
                     if kept {
-                        return true;
+                        return;
                     }
-                }
-                Err(error) if route_missing(&error) => {
-                    self.write(|state, _| state.w2.no_level_list = true);
-                    return true;
                 }
                 Err(error) => {
                     let class = RetryClass::of(&error);
@@ -1657,7 +1560,7 @@ impl Core {
                             state.failed_queries.record(bulk, None, class, now, seed);
                         }
                     });
-                    return false;
+                    return;
                 }
             }
         }

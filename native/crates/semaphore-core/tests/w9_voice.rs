@@ -24,7 +24,7 @@ fn capability(channel_id: &str, connect: bool, speak: bool, timed_out: Option<&s
         "channelId": channel_id, "view": true, "post": true, "attach": true, "react": true,
         "threadReply": true, "connect": connect, "speak": speak, "video": true, "share": true,
         "managePermissions": false, "postingRoleNames": [], "pin": true, "deleteAny": true,
-        "seeRemoved": true, "timedOutUntil": timed_out,
+        "seeRemoved": true, "restricted": false, "timedOutUntil": timed_out,
     })
 }
 

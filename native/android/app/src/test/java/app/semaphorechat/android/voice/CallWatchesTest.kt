@@ -64,7 +64,6 @@ class CallWatchesTest {
         serverMuted = false,
         replay = ReplayState.Off,
         replayAudioWaitUntilMs = null,
-        replayRetryAtMs = null,
         ended = null,
     )
 

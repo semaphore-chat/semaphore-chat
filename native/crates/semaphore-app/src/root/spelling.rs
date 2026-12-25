@@ -1,6 +1,6 @@
 //! Settings > Language and the composer's spellcheck: "Check spelling" and the languages are this
 //! device's (the settings file), the personal dictionary is the user's own (`Core::dictionary`,
-//! kept per user on the server; on a server older than it, kept here per account).
+//! kept per user on the server; words an earlier build kept here are sent to it once).
 //! `semaphore_ui::spell::Spelling` is what every composer reads; this keeps it up to date.
 
 use super::AppRoot;
@@ -110,7 +110,7 @@ impl AppRoot {
     }
 
     /// Signed in: the device's settings into the tab, the words kept on this device for this
-    /// account into core (used only on a server without the dictionary), and the dictionary read.
+    /// account into core (words an earlier build kept here, sent to the server once), and the dictionary read.
     pub(super) fn start_dictionary(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.language_tab(cx) {
             let state = language_state(self.settings.get());
@@ -146,15 +146,9 @@ impl AppRoot {
         if view.state == LoadState::Ready
             && let Some(key) = self.media_account_key()
         {
-            let kept = self.settings.get().device_dictionaries.get(&key);
-            if !view.synced && kept != Some(&view.words) {
-                // A server without the dictionary: this device keeps it for the account.
-                let words = view.words.clone();
-                self.update_settings(cx, |settings| {
-                    settings.device_dictionaries.insert(key, words);
-                });
-            } else if view.synced && !view.device_words_left && kept.is_some() {
-                // The server has it now and core has sent it what was kept here.
+            let kept = self.settings.get().device_dictionaries.contains_key(&key);
+            if !view.device_words_left && kept {
+                // Core has sent the server what was kept here.
                 self.update_settings(cx, |settings| {
                     settings.device_dictionaries.remove(&key);
                 });

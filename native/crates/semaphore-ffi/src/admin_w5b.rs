@@ -3,10 +3,7 @@
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::channel_presets::{self, PresetChoice};
-use semaphore_core::commands::overwrites::{
-    ACCESS_CONFLICT_NOTHING_LEFT, ROLE_LOADING, SAVED_CHANNEL_NOT_PERMISSIONS,
-    SAVED_PERMISSIONS_NOT_CHANNEL,
-};
+use semaphore_core::commands::overwrites::{ACCESS_CONFLICT_NOTHING_LEFT, ROLE_LOADING};
 use semaphore_core::invites::{InviteFacts, InviteStatus};
 use semaphore_core::model::{
     AccessBase, AccessDraft, AccessMatrix, AccessPreview, AdminOp, BanDuration, BanListView,
@@ -24,8 +21,6 @@ use semaphore_core::moderation::{self, MemberAction};
 pub struct AccessTexts {
     pub conflict_nothing_left: String,
     pub role_loading: String,
-    pub saved_channel_not_permissions: String,
-    pub saved_permissions_not_channel: String,
 }
 
 #[uniffi::remote(Record)]
@@ -36,7 +31,7 @@ pub struct RoleRow {
     pub is_default: bool,
     pub actions: Vec<String>,
     pub colour: Option<String>,
-    pub hoist: Option<bool>,
+    pub hoist: bool,
     pub editable: bool,
     pub deletable: bool,
     pub assignable: bool,
@@ -270,7 +265,6 @@ pub struct AccessPreview {
     pub is_private: bool,
     pub privacy_changed: bool,
     pub view_changed: bool,
-    pub view_supported: bool,
     pub view_allowed: Vec<String>,
     pub view_denied: Vec<String>,
     pub newly_allowed: Vec<String>,
@@ -556,8 +550,6 @@ impl SemaphoreCore {
         AccessTexts {
             conflict_nothing_left: ACCESS_CONFLICT_NOTHING_LEFT.into(),
             role_loading: ROLE_LOADING.into(),
-            saved_channel_not_permissions: SAVED_CHANNEL_NOT_PERMISSIONS.into(),
-            saved_permissions_not_channel: SAVED_PERMISSIONS_NOT_CHANNEL.into(),
         }
     }
 

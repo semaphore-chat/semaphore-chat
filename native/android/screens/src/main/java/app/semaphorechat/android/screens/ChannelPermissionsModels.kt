@@ -79,8 +79,6 @@ data class AccessModel(
     val summary: List<String> = emptyList(),
     /** Whom the save keeps allowed, for the advanced page. */
     val keptNote: String? = null,
-    /** False for a server older than View entries: the page then has no View control. */
-    val viewSupported: Boolean = true,
     val viewDenied: List<String> = emptyList(),
     val hidesMe: Boolean = false,
     val viewRoles: List<ViewRoleRow> = emptyList(),
@@ -186,15 +184,12 @@ object ChannelPermissionsText {
     const val READ_ONLY = "You need Manage channel permissions to change these."
     const val PRIVATE = "Private channel"
     const val PRIVATE_DESCRIPTION = "Only people you add and roles you choose can see it."
-    const val PRIVATE_DESCRIPTION_OLD = "Only members you add can see it."
-    const val OLD_SERVER = "Update the server to choose which roles can see this channel."
     const val VIEW_ROLES = "Roles that can see this channel"
     const val VIEW_ROLES_NOTE = "Add single people in Private channels. A role you choose can read everything already posted."
     const val ADVANCED = "Advanced permissions"
     const val ADVANCED_CUSTOM = "Custom"
     const val ADVANCED_SAME = "Same as the preset"
     const val TARGET = "Permissions for"
-    const val INHERIT_EVERYONE = "Inherit uses each person's roles."
     const val INHERIT_EVERYONE_PRIVATE = "Inherit uses each person's roles. To hide this channel from everyone, turn on Private."
     const val INHERIT_ALLOWED = "Inherit: allowed"
     const val INHERIT_DENIED = "Inherit: not allowed"
@@ -211,7 +206,6 @@ object ChannelPermissionsText {
     const val KEPT_NOTE = "Locked roles rank at or above yours and keep what they have."
     const val CUSTOM_TITLE = "This channel has custom permissions"
     const val CUSTOM_NONE = "No overrides: everyone has what their roles give."
-    const val CUSTOM_REPLACE = "Pick a preset above to replace them."
     const val CUSTOM_REPLACE_KEEPS_VIEW = "Pick a preset above to replace them, except who can see the channel."
     const val EVERYONE = "@everyone"
     const val SAVED = "Permissions saved."

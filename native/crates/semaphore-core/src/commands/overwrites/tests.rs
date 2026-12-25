@@ -237,7 +237,7 @@ fn everyone_of(actions: &[&str]) -> Vec<String> {
 }
 
 /// A mod (rank 20) editing, with an Admin above and a Member below.
-fn context(view_supported: bool) -> Context {
+fn context() -> Context {
     let make = |id: &str, position: i64, actions: &[&str]| Role {
         id: id.into(),
         name: id.into(),
@@ -256,8 +256,7 @@ fn context(view_supported: bool) -> Context {
             role_ids: ["mod".to_owned()].into(),
         },
         can_view: true,
-        view_supported,
-        overridable: view_supported.then(|| everyone_of(&[VIEW, CREATE, "SPEAK"])),
+        overridable: Some(everyone_of(&[VIEW, CREATE, "SPEAK"])),
         voice: false,
         on_list: true,
         kept_on_list: None,
@@ -292,21 +291,16 @@ fn has_view(matrix: &AccessMatrix) -> bool {
 }
 
 #[test]
-fn an_older_server_is_offered_no_view_control() {
-    let old = context(false);
+fn everyone_has_no_view_control() {
     let draft = draft(true);
-    assert!(!has_view(&old.matrix(&draft, Some("member"))));
-    let preview = old.preview(&draft);
-    assert!(!preview.view_supported);
-    assert!(preview.view_roles.is_empty());
-    assert!(has_view(&context(true).matrix(&draft, Some("member"))));
+    assert!(has_view(&context().matrix(&draft, Some("member"))));
     // @everyone has no View state anywhere: the private switch is its View.
-    assert!(!has_view(&context(true).matrix(&draft, None)));
+    assert!(!has_view(&context().matrix(&draft, None)));
 }
 
 #[test]
 fn a_change_is_dirty_until_it_is_cleared() {
-    let context = context(true);
+    let context = context();
     let start = draft(false);
     assert!(!context.preview(&start).dirty);
     let changed = context.set_override(&start, Some("member"), CREATE, OverrideState::Deny);
@@ -320,7 +314,7 @@ fn a_change_is_dirty_until_it_is_cleared() {
 
 #[test]
 fn a_locked_state_is_not_set() {
-    let context = context(true);
+    let context = context();
     let start = draft(false);
     // An action the editor doesn't hold.
     let same = context.set_override(&start, Some("member"), "SPEAK", OverrideState::Deny);
@@ -332,10 +326,10 @@ fn a_locked_state_is_not_set() {
 
 #[test]
 fn view_roles_and_hiding_the_channel_from_yourself() {
-    let context = context(true);
+    let context = context();
     let mut start = draft(false);
     start.is_private = Some(true);
-    let mut off_list = self::context(true);
+    let mut off_list = self::context();
     off_list.on_list = false;
     let preview = off_list.preview(&start);
     assert!(preview.privacy_changed);
@@ -347,7 +341,7 @@ fn view_roles_and_hiding_the_channel_from_yourself() {
 
 #[test]
 fn rebasing_keeps_what_was_changed() {
-    let context = context(true);
+    let context = context();
     let changed = context.set_override(&draft(false), Some("member"), CREATE, OverrideState::Deny);
     let mut newer = changed.base.clone();
     newer.revision = Some("r2".into());
@@ -372,7 +366,7 @@ fn role_row(id: &str, allow: &[&str], deny: &[&str]) -> OverwriteRow {
 
 /// A draft of a public channel that stores `rows`.
 fn draft_of(rows: Vec<OverwriteRow>) -> AccessDraft {
-    let context = context(true);
+    let context = context();
     let mut base = draft(false).base;
     base.detected = detect_editor(&rows, &context.roles, &context.actor);
     base.rows = rows;
@@ -395,7 +389,7 @@ fn state_in(context: &Context, draft: &AccessDraft, role: &str, action: &str) ->
 
 #[test]
 fn a_merge_keeps_both_admins_advanced_changes() {
-    let context = context(true);
+    let context = context();
     let mine = context.set_override(
         &draft_of(vec![]),
         Some("member"),
@@ -418,7 +412,7 @@ fn a_merge_keeps_both_admins_advanced_changes() {
 
 #[test]
 fn a_merge_takes_the_drafts_value_where_it_differs_and_inherit_counts() {
-    let context = context(true);
+    let context = context();
     let start = draft_of(vec![role_row("member", &[CREATE], &[])]);
     let mine = context.set_override(&start, Some("member"), CREATE, OverrideState::Inherit);
     // They keep my removed allow and add another.
@@ -440,7 +434,7 @@ fn a_merge_takes_the_drafts_value_where_it_differs_and_inherit_counts() {
 
 #[test]
 fn a_merge_keeps_their_rows_beside_a_picked_preset() {
-    let context = context(true);
+    let context = context();
     let mut mine = draft_of(vec![]);
     mine.preset = ChannelPreset::ReadOnly;
     mine.post_role_ids = vec!["mod".into()];
@@ -467,7 +461,7 @@ fn a_merge_keeps_their_rows_beside_a_picked_preset() {
 
 #[test]
 fn a_merge_keeps_their_view_of_one_role_beside_my_view_of_another() {
-    let context = context(true);
+    let context = context();
     let mine = context.set_view(&draft_of(vec![]), "member", true);
     let base = theirs(&mine, vec![role_row("admin", &[VIEW], &[])], false);
     let preview = context.preview(&context.rebase(&mine, base));
@@ -476,7 +470,7 @@ fn a_merge_keeps_their_view_of_one_role_beside_my_view_of_another() {
 
 #[test]
 fn a_merge_is_clean_when_nothing_of_mine_is_left() {
-    let context = context(true);
+    let context = context();
     let mut mine = context.set_override(
         &draft_of(vec![]),
         Some("member"),
@@ -491,7 +485,7 @@ fn a_merge_is_clean_when_nothing_of_mine_is_left() {
 
 #[test]
 fn a_merge_takes_the_privacy_switch_the_same_way() {
-    let context = context(true);
+    let context = context();
     let untouched = context.set_override(
         &draft_of(vec![]),
         Some("member"),
@@ -509,7 +503,7 @@ fn a_merge_takes_the_privacy_switch_the_same_way() {
 
 #[test]
 fn a_merge_drops_a_deleted_roles_row_and_keeps_a_new_roles() {
-    let mut context = context(true);
+    let mut context = context();
     let mine = context.set_override(
         &draft_of(vec![]),
         Some("member"),
@@ -548,7 +542,7 @@ fn kept_above(draft: &AccessDraft) -> Vec<OverwriteRow> {
 
 #[test]
 fn a_merge_of_the_same_change_is_clean_below_the_top_role() {
-    let context = context(true);
+    let context = context();
     let advanced = context.set_override(&draft_of(vec![]), None, CREATE, OverrideState::Deny);
     let mut preset = draft_of(vec![]);
     preset.preset = ChannelPreset::ReadOnly;
@@ -582,7 +576,7 @@ fn role_row_everyone_denied() -> OverwriteRow {
 
 #[test]
 fn a_merge_keeps_their_deny_on_my_own_role() {
-    let context = context(true);
+    let context = context();
     let mine = context.set_override(&draft_of(vec![]), None, CREATE, OverrideState::Deny);
     let base = theirs(&mine, vec![role_row("mod", &[], &[CREATE])], false);
     let merged = context.rebase(&mine, base);
@@ -594,7 +588,7 @@ fn a_merge_keeps_their_deny_on_my_own_role() {
 
 #[test]
 fn a_merge_keeps_their_deny_on_my_own_role_that_already_posts() {
-    let context = context(true);
+    let context = context();
     let stored = presets::build(
         ChannelPreset::Announcement,
         &["mod".to_owned()],
@@ -623,7 +617,7 @@ fn a_merge_keeps_their_deny_on_my_own_role_that_already_posts() {
 
 #[test]
 fn undoing_my_change_after_a_merge_leaves_no_automatic_allows() {
-    let context = context(true);
+    let context = context();
     let mine = context.set_override(&draft_of(vec![]), None, CREATE, OverrideState::Deny);
     let saved = vec![role_row("member", &[], &["SPEAK"])];
     let merged = context.rebase(&mine, theirs(&mine, saved.clone(), false));
@@ -646,7 +640,7 @@ fn undoing_my_change_after_a_merge_leaves_no_automatic_allows() {
 
 #[test]
 fn a_second_merge_keeps_both_admins_changes() {
-    let context = context(true);
+    let context = context();
     let mine = context.set_override(&draft_of(vec![]), None, CREATE, OverrideState::Deny);
     let first = vec![role_row("member", &[], &["SPEAK"])];
     let merged = context.rebase(&mine, theirs(&mine, first, false));
@@ -677,7 +671,7 @@ fn a_second_merge_keeps_both_admins_changes() {
 
 #[test]
 fn taking_away_the_role_that_shows_me_a_private_channel_is_said() {
-    let mut context = context(true);
+    let mut context = context();
     context.actor.role_ids = ["mod".to_owned(), "member".to_owned()].into();
     context.on_list = false;
     let mut start = draft_of(vec![role_row("member", &[VIEW], &[])]);

@@ -10,11 +10,10 @@
 use crate::backend::BackendError;
 use crate::cache::keys;
 use crate::client::{Core, State};
-use crate::commands::calls::ReplayOp;
 use crate::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, QueuedCapture,
-    REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
-    ReplaySnapshotResult, ReplayState, ReplayTrim, ReplayWait, ViewKey, VoiceRoom,
+    ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult,
+    ReplayState, ReplayTrim, ReplayWait, ViewKey, VoiceRoom,
 };
 use crate::platform::CoreError;
 use crate::platform::CoreEvent;
@@ -171,11 +170,6 @@ impl State {
     }
 }
 
-/// What servers v0.3 to v0.11 answer (400) when a start finds the previous session's egress still
-/// ending: `LivekitReplayService.startReplayBuffer` stops the old row first and throws this when
-/// that stop fails (backend/src/livekit/livekit-replay.service.ts).
-const STOP_WEDGE_MESSAGE: &str = "Could not stop the replay recorder";
-
 /// Clears the busy notice on the way out, including when the request's future is dropped (the
 /// dialog closed, the session ended).
 struct ReplayBusyNotice(Core);
@@ -303,15 +297,10 @@ impl Core {
                     participant_identity: Some(me),
                 })
                 .await
-                .map_err(|error| {
-                    // Only the old servers' stop wedge passes: servers before #876 refuse every
-                    // start for up to a minute after a share ends. Any other 400 fails at once.
-                    let retry = error.status == 400 && error.message.contains(STOP_WEDGE_MESSAGE);
-                    (self.replay_failure(error), retry)
-                }),
-            Err(error) => Err((error, false)),
+                .map_err(|error| self.replay_failure(error)),
+            Err(error) => Err(error),
         };
-        self.write(|state, now| {
+        self.write(|state, _| {
             let current = state.call == call
                 && state.w4.replay_live
                 && state.w4.replay_done_for.as_deref() == Some(tracks.video_sid.as_str());
@@ -349,24 +338,12 @@ impl Core {
                     state.view_changed(ViewKey::Voice);
                 }
                 Err(_) if !current => {}
-                Err((error, retry)) => {
+                Err(error) => {
                     state.w4.replay_live = false;
-                    let delay = retry
-                        .then(|| REPLAY_RETRY_DELAYS_MS.get(state.w4.replay_retries).copied())
-                        .flatten();
-                    if let Some(delay) = delay {
-                        // Still `Starting`: `retry_replay` asks again at `replay_retry_at_ms`.
-                        log::info!(
-                            "starting the replay buffer failed: {error}; asking again in {delay} ms"
-                        );
-                        state.w4.replay_retries += 1;
-                        state.w4_replay_retry(Some((tracks.video_sid.clone(), now + delay)));
-                    } else {
-                        log::warn!("starting the replay buffer failed: {error}");
-                        state.voice.replay = ReplayState::Failed {
-                            message: error.line_or(crate::wording::SERVER_ERROR),
-                        };
-                    }
+                    log::warn!("starting the replay buffer failed: {error}");
+                    state.voice.replay = ReplayState::Failed {
+                        message: error.line_or(crate::wording::SERVER_ERROR),
+                    };
                     state.view_changed(ViewKey::Voice);
                 }
             }
@@ -383,30 +360,6 @@ impl Core {
             log::warn!("stopping the replay buffer failed: {error}");
         }
         self.write(|state, _| state.w4_replay_op_done());
-    }
-
-    /// The host calls this at `VoiceView::replay_retry_at_ms`: the start the server refused is
-    /// asked again, for the same share in the same call. Harmless early or twice.
-    pub fn retry_replay(&self) {
-        self.write(|state, now| {
-            let Some((video, at)) = state.w4.replay_retry.clone() else {
-                return;
-            };
-            if now < at {
-                return;
-            }
-            state.w4_replay_retry(None);
-            // `w4_replay` drops the retry when the share or the call ends; this is the backstop.
-            if state.w4.replay_done_for.as_deref() != Some(video.as_str()) {
-                return;
-            }
-            state.w4.replay_live = true;
-            state.w4.replay_ended.clear();
-            state.voice.replay = ReplayState::Starting;
-            state.view_changed(ViewKey::Voice);
-            let call = state.call;
-            state.w4_replay_op(ReplayOp::Start(call));
-        });
     }
 
     /// The host calls this at `VoiceView::replay_audio_wait_until_ms`: past it, the buffer starts
@@ -636,16 +589,6 @@ impl Core {
         &self,
         request: CaptureRequest,
     ) -> Result<QueuedCapture, CoreError> {
-        self.queue_replay_capture_waiting(request, &ReplayWait::default())
-            .await
-    }
-
-    /// [`Core::queue_replay_capture`], with the busy wait `wait` calls off when the dialog closes.
-    pub async fn queue_replay_capture_waiting(
-        &self,
-        request: CaptureRequest,
-        wait: &ReplayWait,
-    ) -> Result<QueuedCapture, CoreError> {
         let services = self
             .services()
             .ok_or_else(|| unavailable("capturing a replay"))?;
@@ -662,16 +605,6 @@ impl Core {
                 return Ok(QueuedCapture::SnapshotGone {
                     message: error.words().to_owned(),
                 });
-            }
-            Err(error) if request.snapshot_id.is_none() && queued_capture_unsupported(&error) => {
-                log::info!(
-                    "the server doesn't take replay/capture-async ({}); capturing with replay/capture",
-                    error.message
-                );
-                return self
-                    .capture_replay_waiting(request, wait)
-                    .await
-                    .map(|clip| QueuedCapture::Saved { clip });
             }
             Err(error) => return Err(self.backend_failed(error)),
         };
@@ -736,11 +669,6 @@ impl Core {
                 log::warn!("replay snapshot refused: rate limited");
                 return Err(CoreError::Failed {
                     message: crate::model::REPLAY_THROTTLED_MESSAGE.into(),
-                });
-            }
-            Err(ReplayFailure::Request(error)) if preview_unsupported(&error) => {
-                return Err(CoreError::Failed {
-                    message: crate::model::REPLAY_PREVIEW_UNSUPPORTED_MESSAGE.into(),
                 });
             }
             Err(ReplayFailure::Request(error)) => return Err(self.replay_failure(error)),
@@ -886,18 +814,4 @@ impl Core {
 fn snapshot_gone(error: &crate::backend::BackendError) -> bool {
     (error.status == 404 && error.code.as_str() != "UNKNOWN")
         || (error.status == 400 && error.message.contains("earlier screen share"))
-}
-
-/// Older servers refuse `replay/capture-async`: the route is missing (404), or the buffer records
-/// the old way and says to use `replay/capture` (409).
-fn queued_capture_unsupported(error: &crate::backend::BackendError) -> bool {
-    (error.status == 404 && error.message.starts_with("Cannot POST"))
-        || (error.status == 409 && error.message.contains("use replay/capture"))
-}
-
-/// Older servers refuse `replay/preview/snapshot`: the route is missing (404), or the buffer uses
-/// the old HLS preview (409).
-fn preview_unsupported(error: &crate::backend::BackendError) -> bool {
-    (error.status == 404 && error.message.starts_with("Cannot POST"))
-        || (error.status == 409 && error.message.contains("uses the HLS preview"))
 }

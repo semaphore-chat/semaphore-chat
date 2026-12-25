@@ -104,8 +104,8 @@ pub struct MemberList {
     pub members: Vec<MemberView>,
     /// The community has more members than core reads (1000), so this isn't all of them.
     pub truncated: bool,
-    /// How many members are online, as the server counts them; `None` when it can't say (a server
-    /// older than the list, or no right to read it).
+    /// How many members are online, as the server counts them; `None` when it can't say (not read
+    /// yet, or no right to read it).
     pub online_total: Option<u32>,
     /// The server left some online members out of its list (it sends at most 1000).
     pub online_truncated: bool,

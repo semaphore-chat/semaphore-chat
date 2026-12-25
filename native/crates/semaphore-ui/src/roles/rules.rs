@@ -153,14 +153,10 @@ pub fn patch_is_empty(patch: &RolePatch) -> bool {
         && patch.hoist.is_none()
 }
 
-/// Whether the editor offers the colour and "Show members separately": not for the Member role,
-/// and not on a server whose roles have no such fields (`hoist` is `None`), which would drop both
-/// without saying so. `role` is `None` for a new one.
-pub fn shows_display(role: Option<&RoleRow>, roles: &[RoleRow]) -> bool {
-    match role {
-        Some(role) => !role.fixed && role.hoist.is_some(),
-        None => roles.iter().any(|role| role.hoist.is_some()),
-    }
+/// Whether the editor offers the colour and "Show members separately": not for the Member role.
+/// `role` is `None` for a new one.
+pub fn shows_display(role: Option<&RoleRow>) -> bool {
+    role.is_none_or(|role| !role.fixed)
 }
 
 fn colour_change(colour: Option<&String>) -> ColourChange {
@@ -227,8 +223,8 @@ impl RoleDraftState {
             actions,
             original_colour: role.colour.clone(),
             colour: role.colour.clone(),
-            original_hoist: role.hoist.unwrap_or(false),
-            hoist: role.hoist.unwrap_or(false),
+            original_hoist: role.hoist,
+            hoist: role.hoist,
         }
     }
 

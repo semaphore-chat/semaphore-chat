@@ -320,7 +320,6 @@ val SETTINGS_STORIES: List<Story> = listOf(
         Appearance(AppearanceModel(ModeChoice.Light, colourHex = "#06b6d4", intensity = IntensityChoice.Vibrant))
     },
     Story("settings-appearance-match-system") { Appearance(AppearanceModel(ModeChoice.Light, matchSystem = true)) },
-    Story("settings-appearance-older-server") { Appearance(AppearanceModel(colourSettings = false, colourHex = "#3b82f6")) },
     Story("settings-appearance-custom-colour") { Appearance(AppearanceModel(colourHex = "#8e75ff")) },
 
     Story("settings-privacy") { Privacy(PrivacyModel(ready = true, on = true)) },
@@ -330,7 +329,6 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-privacy-saving") { Privacy(PrivacyModel(ready = true, on = false, saving = true)) },
     Story("settings-privacy-held-off") { Privacy(PrivacyModel(ready = true, on = false, heldOff = true)) },
     Story("settings-privacy-save-failed") { Privacy(PrivacyModel(ready = true, on = false, saveFailed = true)) },
-    Story("settings-privacy-older-server") { Privacy(PrivacyModel(ready = true, on = false, deviceOnly = true)) },
 
     Story("settings-sessions") { Sessions(SessionsModel(Load.Ready(SESSIONS))) },
     Story("settings-sessions-sign-in") { Sessions(signInMethods(Load.Ready(METHODS))) },

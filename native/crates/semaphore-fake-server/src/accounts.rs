@@ -327,7 +327,7 @@ impl Accounts {
                     created_at: now,
                     id,
                     intensity: "minimal".to_owned(),
-                    load_remote_content: Some(true),
+                    load_remote_content: true,
                     match_system: false,
                     theme_mode: "dark".to_owned(),
                     updated_at: now,

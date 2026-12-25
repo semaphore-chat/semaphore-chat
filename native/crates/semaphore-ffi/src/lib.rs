@@ -542,7 +542,6 @@ pub struct VoiceView {
     pub server_muted: bool,
     pub replay: ReplayState,
     pub replay_audio_wait_until_ms: Option<u64>,
-    pub replay_retry_at_ms: Option<u64>,
     pub ended: Option<VoiceEnded>,
 }
 

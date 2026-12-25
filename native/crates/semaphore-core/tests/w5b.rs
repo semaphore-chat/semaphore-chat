@@ -732,7 +732,7 @@ async fn overrides_are_replaced_whole_and_named_from_the_roles() {
     rig.settle().await;
     rig.backend.w5b.answer(
         "overwrites chan",
-        json!({ "channelId": CHANNEL, "preset": "READ_ONLY", "overwrites": [
+        json!({ "channelId": CHANNEL, "preset": "READ_ONLY", "revision": "r1", "overwrites": [
             { "targetType": "EVERYONE", "roleId": null, "allow": [], "deny": ["CREATE_MESSAGE"] },
             { "targetType": "ROLE", "roleId": "moderator", "allow": ["CREATE_MESSAGE"], "deny": [] },
         ] }),
@@ -753,7 +753,7 @@ async fn overrides_are_replaced_whole_and_named_from_the_roles() {
 
     rig.backend.w5b.answer(
         "replace_overwrites",
-        json!({ "channelId": CHANNEL, "preset": "CUSTOM", "overwrites": [] }),
+        json!({ "channelId": CHANNEL, "preset": "CUSTOM", "revision": "r1", "overwrites": [] }),
     );
     rig.core
         .replace_channel_overwrites(
@@ -857,10 +857,6 @@ fn current_server(private: bool) -> Value {
         "isPrivate": private, "overridableActions": ["READ_CHANNEL", "CREATE_MESSAGE"] })
 }
 
-fn old_server() -> Value {
-    json!({ "channelId": CHANNEL, "preset": "NORMAL", "overwrites": [] })
-}
-
 fn channel_json(private: bool) -> Value {
     json!({ "id": CHANNEL, "name": "general", "communityId": COMMUNITY, "type": "TEXT",
         "position": 0, "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": private,
@@ -903,7 +899,7 @@ fn deny_everyone() -> Value {
 fn answer_save(rig: &Rig) {
     rig.backend.w5b.answer(
         "replace_overwrites",
-        json!({ "channelId": CHANNEL, "preset": "CUSTOM", "overwrites": [] }),
+        json!({ "channelId": CHANNEL, "preset": "CUSTOM", "revision": "r1", "overwrites": [] }),
     );
 }
 
@@ -955,79 +951,6 @@ async fn a_save_of_privacy_and_view_is_one_put() {
         ]
     );
     assert!(patches(&rig).is_empty());
-}
-
-#[tokio::test]
-async fn an_old_server_takes_the_privacy_and_the_permissions_apart() {
-    for (private, want) in [(false, true), (true, false)] {
-        let mut rig = access_rig(private, old_server()).await;
-        answer_save(&rig);
-        rig.backend.w4.answer("update_channel", channel_json(want));
-        let draft = drafted(&rig, Some(want));
-        rig.core.save_channel_access(draft).await.unwrap();
-        rig.settle().await;
-        assert_eq!(
-            puts(&rig),
-            [json!({ "overwrites": deny_everyone(), "preset": "CUSTOM" })]
-        );
-        assert_eq!(
-            patches(&rig),
-            [format!("update_channel chan {{\"isPrivate\":{want}}}")]
-        );
-    }
-}
-
-/// Opening a channel: the permissions are written first, so a refusal leaves it private.
-#[tokio::test]
-async fn a_refused_old_server_save_does_not_open_the_channel() {
-    let rig = access_rig(true, old_server()).await;
-    rig.backend
-        .w5b
-        .fail_next("replace_overwrites", refusal(403, "Not above you"));
-    rig.backend.w4.answer("update_channel", channel_json(false));
-    let draft = drafted(&rig, Some(false));
-    let error = rig.core.save_channel_access(draft).await.unwrap_err();
-    assert!(error.to_string().contains("Not above you"), "{error}");
-    assert!(patches(&rig).is_empty(), "{:?}", patches(&rig));
-}
-
-#[tokio::test]
-async fn a_half_finished_save_says_which_half_was_saved() {
-    // Opening: the permissions landed, the channel did not.
-    let mut rig = access_rig(true, old_server()).await;
-    answer_save(&rig);
-    rig.backend
-        .w4
-        .fail_next("update_channel", refusal(500, "boom"));
-    let draft = drafted(&rig, Some(false));
-    let error = rig.core.save_channel_access(draft).await.unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("The permissions were saved, but the channel wasn't."),
-        "{error}"
-    );
-    rig.settle().await;
-    assert_eq!(puts(&rig).len(), 1);
-
-    // Hiding: the channel landed, the permissions did not; the server's reason follows a 403.
-    let mut rig = access_rig(false, old_server()).await;
-    rig.backend.w4.answer("update_channel", channel_json(true));
-    rig.backend
-        .w5b
-        .fail_next("replace_overwrites", refusal(403, "Not above you"));
-    let reads = rig.backend.w5b.count("overwrites");
-    let draft = drafted(&rig, Some(true));
-    let error = rig.core.save_channel_access(draft).await.unwrap_err();
-    assert!(
-        error.to_string().contains(
-            "The channel was saved, but its permissions weren't. Try again. Not above you"
-        ),
-        "{error}"
-    );
-    rig.settle().await;
-    assert_eq!(patches(&rig).len(), 1);
-    assert!(rig.backend.w5b.count("overwrites") > reads, "read again");
 }
 
 #[tokio::test]
@@ -1188,59 +1111,6 @@ async fn a_channel_created_elsewhere_reads_the_capabilities_again() {
     assert!(can_view(&mut rig, "five").await);
 }
 
-/// An older server has no revision, and the privacy comes back with the channel list: "Try
-/// again" sends only the half that didn't land.
-#[tokio::test]
-async fn trying_a_half_finished_save_again_sends_only_the_missing_half() {
-    // Hiding: the channel landed, the permissions did not.
-    let mut rig = access_rig(false, old_server()).await;
-    rig.backend.w4.answer("update_channel", channel_json(true));
-    rig.backend
-        .w5b
-        .fail_next("replace_overwrites", refusal(500, "boom"));
-    let draft = drafted(&rig, Some(true));
-    rig.core
-        .save_channel_access(draft.clone())
-        .await
-        .unwrap_err();
-    rig.backend.channels.lock().unwrap()[0] = channel_json(true);
-    rig.settle().await;
-    let retry = rig.core.rebase_access_draft(draft);
-    assert!(retry.base.is_private && retry.base.revision.is_none());
-    answer_save(&rig);
-    rig.core.save_channel_access(retry).await.unwrap();
-    rig.settle().await;
-    assert_eq!(patches(&rig).len(), 1, "{:?}", patches(&rig));
-    assert_eq!(
-        puts(&rig).last(),
-        Some(&json!({ "overwrites": deny_everyone(), "preset": "CUSTOM" }))
-    );
-    assert_eq!(puts(&rig).len(), 2);
-
-    // Opening: the permissions landed, the channel did not.
-    let mut rig = access_rig(true, old_server()).await;
-    answer_save(&rig);
-    rig.backend
-        .w4
-        .fail_next("update_channel", refusal(500, "boom"));
-    let draft = drafted(&rig, Some(false));
-    let mut stored = old_server();
-    stored["preset"] = json!("CUSTOM");
-    stored["overwrites"] = deny_everyone();
-    rig.backend.w5b.answer("overwrites chan", stored);
-    rig.core
-        .save_channel_access(draft.clone())
-        .await
-        .unwrap_err();
-    rig.settle().await;
-    let retry = rig.core.rebase_access_draft(draft);
-    rig.backend.w4.answer("update_channel", channel_json(false));
-    rig.core.save_channel_access(retry).await.unwrap();
-    rig.settle().await;
-    assert_eq!(puts(&rig).len(), 1, "{:?}", puts(&rig));
-    assert_eq!(patches(&rig).len(), 2);
-}
-
 #[tokio::test]
 async fn a_member_list_with_no_source_yet_is_loading_and_reads_nothing() {
     let mut rig = owner_with(|rig| {
@@ -1276,7 +1146,7 @@ async fn restricted_channel() -> Rig {
             "channels": [{ "channelId": CHANNEL, "view": true, "post": true, "attach": true,
                 "react": true, "connect": true, "speak": true, "video": true, "share": true,
                 "threadReply": true, "managePermissions": true, "postingRoleNames": [],
-                "restricted": true }] }));
+                "pin": true, "deleteAny": true, "seeRemoved": true, "restricted": true }] }));
     })
     .await;
     rig.backend.w4.answer(
@@ -1597,7 +1467,7 @@ fn capabilities(timed_out_until: Option<&str>) -> Value {
         "channelId": CHANNEL, "view": true, "post": timed_out_until.is_none(), "attach": true,
         "react": true, "threadReply": true, "connect": true, "speak": true, "video": true,
         "share": true, "managePermissions": false, "postingRoleNames": [],
-        "pin": true, "deleteAny": true, "seeRemoved": true,
+        "pin": true, "deleteAny": true, "seeRemoved": true, "restricted": false,
         "timedOutUntil": timed_out_until,
     }] })
 }

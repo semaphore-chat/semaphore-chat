@@ -130,8 +130,6 @@ data class ChannelPermissionsState(
     val saveError: String? = null,
     /** The last save was refused because the set changed: core's words, until it is dealt with. */
     val conflict: String? = null,
-    /** The last save only half landed (an older server): the draft moves onto what is stored. */
-    val halfSaved: Boolean = false,
     /** Core is reading the set again. */
     val rereading: Boolean = false,
     val flagged: Boolean = false,
@@ -210,7 +208,7 @@ class ChannelPermissionsStore(
         val preview = backend.preview(draft) ?: return shown
         if (!preview.dirty) return shown.copy(draft = stored, changedElsewhere = false)
         val moved = draft.base != stored.base
-        return if ((shown.conflict != null || shown.halfSaved) && !read.rereading && moved && !shown.saving) {
+        return if (shown.conflict != null && !read.rereading && moved && !shown.saving) {
             shown.copy(draft = backend.rebase(draft), changedElsewhere = false)
         } else {
             // Not while our own save is on its way: core has the new set before it answers.
@@ -238,7 +236,7 @@ class ChannelPermissionsStore(
         val mine = views.any {
             (it is ViewKey.ChannelOverwrites && it.channelId == channelId) ||
                 (it is ViewKey.Roles && it.communityId == communityId) ||
-                // The privacy on an older server, and who can view the channel.
+                // The channel's privacy, and who can view it.
                 (it is ViewKey.Channels && it.communityId == communityId) ||
                 // Whether the user is on the private list.
                 (it is ViewKey.PrivateMembers && it.channelId == channelId) ||
@@ -330,7 +328,7 @@ class ChannelPermissionsStore(
     fun reset() = synchronized(lock) {
         if (state.value.saving) return@synchronized
         state.value = state.value.copy(
-            draft = null, conflict = null, halfSaved = false, saveError = null, flagged = false, changedElsewhere = false,
+            draft = null, conflict = null, saveError = null, flagged = false, changedElsewhere = false,
         )
         read()
     }
@@ -344,7 +342,7 @@ class ChannelPermissionsStore(
         val draft = synchronized(lock) {
             val current = state.value
             if (current.saving || !current.page(NO_CHANNEL).canSave) return
-            state.value = current.copy(saving = true, saveError = null, conflict = null, halfSaved = false, flagged = false, changedElsewhere = false)
+            state.value = current.copy(saving = true, saveError = null, conflict = null, flagged = false, changedElsewhere = false)
             current.draft ?: return
         }
         scope.launch {
@@ -366,7 +364,6 @@ class ChannelPermissionsStore(
                         saving = false,
                         saveError = if (changed) ChannelPermissionsText.NOT_SAVED else error,
                         conflict = error.takeIf { changed },
-                        halfSaved = listOf(texts.savedChannelNotPermissions, texts.savedPermissionsNotChannel).any { error.contains(it) },
                         // Core reads the set again now; [read] says when it has.
                         rereading = changed,
                     )
@@ -424,7 +421,6 @@ private fun accessModel(draft: AccessDraft, preview: AccessPreview, info: Channe
         audienceNow = audienceNow(preview),
         summary = summarizeOverwrites(preview.overwrites),
         keptNote = kept.takeIf { it.isNotEmpty() }?.let(::keptFor),
-        viewSupported = preview.viewSupported,
         viewDenied = preview.viewDenied,
         hidesMe = preview.hidesMe,
         viewRoles = preview.viewRoles.map { role ->

@@ -334,9 +334,6 @@ async fn styles(
     headers: HeaderMap,
     Path(community_id): Path<String>,
 ) -> Response {
-    if rbac::old_role_server(&inner) {
-        return inner.error(404, "NOT_FOUND", "Cannot GET", false);
-    }
     let me = actor(&inner, &headers);
     let result = rbac::guard(&inner, &me, &community_id, &["READ_MEMBER"]).and_then(|()| {
         community_or_404(&inner, &community_id, |state, _| {
@@ -344,7 +341,7 @@ async fn styles(
                 .roles
                 .iter()
                 .filter(|role| !(role.is_default && role.name == "Member"))
-                .filter(|role| role.colour.is_some() || role.hoist == Some(true))
+                .filter(|role| role.colour.is_some() || role.hoist)
                 .collect();
             roles.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
             let roles: Vec<Value> = roles
@@ -361,7 +358,7 @@ async fn styles(
                         "name": role.name,
                         "position": role.position,
                         "colour": role.colour,
-                        "hoist": role.hoist == Some(true),
+                        "hoist": role.hoist,
                         "userIds": holders,
                     })
                 })
@@ -441,9 +438,8 @@ async fn create(
                 ));
             }
             invalid_actions(&actions)?;
-            let old = rbac::old_role_server(&inner);
-            let colour = role_colour(&body, "colour")?.flatten().filter(|_| !old);
-            let hoist = (!old).then(|| body["hoist"].as_bool().unwrap_or(false));
+            let colour = role_colour(&body, "colour")?.flatten();
+            let hoist = body["hoist"].as_bool().unwrap_or(false);
             let st = standing(owner, state, &me);
             st.holds(&actions)?;
             let position = match body["position"].as_i64() {
@@ -564,33 +560,27 @@ async fn update(
                     format!("Role with name \"{name}\" already exists in this community"),
                 ));
             }
-            let (mut colour, mut hoist) = (None, None);
-            if !rbac::old_role_server(&inner) {
-                let next = role_colour(&body, "colour")?;
-                let next_hoist = body["hoist"].as_bool();
-                if existing.is_default
-                    && existing.name == "Member"
-                    && (next.as_ref().is_some_and(Option::is_some) || next_hoist == Some(true))
-                {
-                    return Err(refuse(
-                        400,
-                        "BAD_REQUEST",
-                        "The Member role has no colour and is not shown separately",
-                    ));
-                }
-                colour = to_store(&existing.colour, role_colour(&body, "baseColour")?, next)?;
-                hoist = to_store(
-                    &(existing.hoist == Some(true)),
-                    body["baseHoist"].as_bool(),
-                    next_hoist,
-                )?;
+            let next = role_colour(&body, "colour")?;
+            let next_hoist = body["hoist"].as_bool();
+            if existing.is_default
+                && existing.name == "Member"
+                && (next.as_ref().is_some_and(Option::is_some) || next_hoist == Some(true))
+            {
+                return Err(refuse(
+                    400,
+                    "BAD_REQUEST",
+                    "The Member role has no colour and is not shown separately",
+                ));
             }
+            let colour = to_store(&existing.colour, role_colour(&body, "baseColour")?, next)?;
+            let hoist = to_store(&existing.hoist, body["baseHoist"].as_bool(), next_hoist)?;
+
             let role = &mut state.roles[index];
             if let Some(colour) = colour {
                 role.colour = colour;
             }
             if let Some(hoist) = hoist {
-                role.hoist = Some(hoist);
+                role.hoist = hoist;
             }
             if let Some(name) = name {
                 role.name = name;
@@ -1042,11 +1032,6 @@ fn overwrites_view(inner: &Inner, channel: &ChannelDto) -> Value {
         let rbac = crate::lock(&inner.rbac);
         overwrites_json(&channel.id, rbac.overwrites.get(&channel.id))
     };
-    if crate::lock(&inner.faults).legacy_channel_permissions {
-        // An older server sends no revision, so it has nothing to refuse a stale save by.
-        body.as_object_mut().expect("an object").remove("revision");
-        return body;
-    }
     body["isPrivate"] = json!(channel.is_private);
     let mut actions = vec![VIEW];
     actions.extend(OVERWRITABLE);
@@ -1095,20 +1080,8 @@ async fn replace_overwrites(
 }
 
 /// The rows as sent, checked for shape.
-fn sent_rows(body: &Value, legacy: bool) -> Result<Vec<ChannelOverwriteDto>, Refusal> {
+fn sent_rows(body: &Value) -> Result<Vec<ChannelOverwriteDto>, Refusal> {
     let bad = |message: String| Err(refuse(400, "BAD_REQUEST", message));
-    if legacy
-        && let Some(field) = [
-            "includesView",
-            "isPrivate",
-            "expectedIsPrivate",
-            "expectedRevision",
-        ]
-        .into_iter()
-        .find(|field| !body[*field].is_null())
-    {
-        return bad(format!("property {field} should not exist"));
-    }
     let mut rows = Vec::new();
     let mut everyone = 0;
     let mut role_ids = BTreeSet::new();
@@ -1145,9 +1118,11 @@ fn sent_rows(body: &Value, legacy: bool) -> Result<Vec<ChannelOverwriteDto>, Ref
             }
             _ => return bad("Member overwrites are not supported yet".into()),
         };
-        if let Some(action) = allow.iter().chain(&deny).find(|action| {
-            !(OVERWRITABLE.contains(&action.as_str()) || (action.as_str() == VIEW && !legacy))
-        }) {
+        if let Some(action) = allow
+            .iter()
+            .chain(&deny)
+            .find(|action| !(OVERWRITABLE.contains(&action.as_str()) || action.as_str() == VIEW))
+        {
             return bad(format!("{action} can't be overwritten per channel"));
         }
         let both: Vec<&str> = allow
@@ -1266,10 +1241,9 @@ fn save(
     let owner = rbac::is_owner(inner, me);
     let community_id = channel.community_id.clone();
     let channel_id = channel.id.clone();
-    let legacy = crate::lock(&inner.faults).legacy_channel_permissions;
     let preset: ChannelPreset =
         serde_json::from_value(body["preset"].clone()).unwrap_or(ChannelPreset::Custom);
-    let sent = sent_rows(body, legacy)?;
+    let sent = sent_rows(body)?;
     let (stored, stored_revision) = {
         let rbac = crate::lock(&inner.rbac);
         let found = rbac.overwrites.get(&channel_id);

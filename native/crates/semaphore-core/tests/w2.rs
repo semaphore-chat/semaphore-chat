@@ -115,7 +115,7 @@ fn settings_json(overrides: Value) -> Value {
     let mut settings = json!({
         "id": "s", "userId": ME, "desktopEnabled": true, "playSound": true, "soundType": "default",
         "doNotDisturb": false, "dndStartTime": null, "dndEndTime": null, "dndTimezone": null,
-        "defaultChannelLevel": "mentions", "dmNotifications": true,
+        "defaultChannelLevel": "mentions", "dmNotifications": true, "friendRequestNotifications": true,
         "createdAt": "2026-09-20T10:00:00.000Z", "updatedAt": "2026-09-20T10:00:00.000Z",
     });
     for (key, value) in overrides.as_object().cloned().unwrap_or_default() {
@@ -2269,37 +2269,6 @@ async fn after(rig: &Rig, ms: u64) -> usize {
     rig.backend.w2.count("channel_level")
 }
 
-#[tokio::test(start_paused = true)]
-async fn channel_levels_load_one_at_a_time_and_once() {
-    let rig = with_channels(&[("one", &["a", "b", "c"])]).await;
-    assert_eq!(rig.core.channel_notify_level_known("a".into()), None);
-    assert_eq!(after(&rig, 0).await, 0, "looking asks for nothing");
-
-    let core = rig.core.clone();
-    let task = tokio::spawn(async move { core.load_channel_levels("one".into()).await });
-    assert_eq!(after(&rig, 10).await, 1);
-    assert_eq!(after(&rig, 250).await, 2);
-    task.await.unwrap();
-    assert_eq!(after(&rig, 0).await, 3);
-    let known = rig.core.channel_notify_level_known("a".into()).unwrap();
-    assert_eq!(known.effective, NotifyLevel::Mentions);
-
-    rig.core.load_channel_levels("one".into()).await;
-    assert_eq!(after(&rig, 0).await, 3, "once a session");
-}
-
-#[tokio::test(start_paused = true)]
-async fn another_community_stops_the_channel_levels_loading() {
-    let rig = with_channels(&[("one", &["a", "b", "c"]), ("two", &["d"])]).await;
-    let core = rig.core.clone();
-    let first = tokio::spawn(async move { core.load_channel_levels("one".into()).await });
-    assert_eq!(after(&rig, 10).await, 1);
-    rig.core.load_channel_levels("two".into()).await;
-    first.await.unwrap();
-    assert_eq!(after(&rig, 1000).await, 2, "a, then d");
-    assert_eq!(rig.core.channel_notify_level_known("b".into()), None);
-}
-
 fn override_json(channel: &str, level: &str) -> Value {
     json!({
         "id": format!("o-{channel}"), "userId": "me", "channelId": channel, "level": level,
@@ -2342,7 +2311,7 @@ async fn a_failed_read_of_the_channel_levels_is_asked_again() {
         api_error(500, ErrorCode::Unknown("X".into()), "boom"),
     );
     rig.core.load_channel_levels("one".into()).await;
-    assert_eq!(after(&rig, 0).await, 0, "not an older server");
+    assert_eq!(after(&rig, 0).await, 0, "none asked for one by one");
     assert_eq!(rig.core.channel_notify_level_known("a".into()), None);
 
     after(&rig, 0).await;

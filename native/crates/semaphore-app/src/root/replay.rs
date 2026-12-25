@@ -18,8 +18,6 @@
 //!   [`REPLAY_TOAST`], so a newer one replaces the last.
 //! - **The audio wait**: while `VoiceView::replay_audio_wait_until_ms` is set, a timer calls
 //!   `Core::expire_replay_audio_wait` at it.
-//! - **The start retry**: while `VoiceView::replay_retry_at_ms` is set (the server refused the
-//!   buffer's start), a timer calls `Core::retry_replay` at it.
 //! - **Sessions**: everything here is the session's. Results that land after a sign-out find their
 //!   session's token gone ([`Replay::session`]) and are dropped.
 
@@ -64,8 +62,6 @@ pub(super) struct Replay {
     downloading: Vec<String>,
     /// The audio wait the timer is for, and the timer.
     audio_wait: Option<(u64, Task<()>)>,
-    /// The start retry the timer is for, and the timer.
-    retry: Option<(u64, Task<()>)>,
     /// Queued clips (`Core::queue_replay_capture`) and ends that beat their 202 here.
     jobs: ClipJobs,
     /// Whether the last voice view had a share replay can't record: the failure toast shows once
@@ -229,7 +225,6 @@ impl AppRoot {
         match view {
             ViewKey::Voice => {
                 self.schedule_audio_wait(&core, cx);
-                self.schedule_replay_retry(&core, cx);
                 self.note_unsupported_share(&core, cx);
                 self.refresh_capture(&core, cx);
             }
@@ -554,22 +549,16 @@ impl AppRoot {
             dialog.set_busy(true, cx);
         });
         let (session, weak) = (Rc::downgrade(&self.replay.session), dialog.downgrade());
-        let wait = ReplayWait::default();
-        let task_wait = wait.clone();
         exec.run(
             window,
             cx,
-            async move { core.queue_replay_capture_waiting(request, &task_wait).await },
+            async move { core.queue_replay_capture(request).await },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
                     return;
                 }
                 match result {
                     Ok(QueuedCapture::Queued { job_id }) => root.clip_queued(&weak, job_id, cx),
-                    Ok(QueuedCapture::Saved { .. }) => {
-                        root.close_capture(&weak, cx);
-                        root.show_toast("Recording saved", cx);
-                    }
                     Ok(QueuedCapture::SnapshotGone { message }) => {
                         log::info!("the trim's snapshot is gone ({message}): taking a fresh one");
                         weak.update(cx, |dialog, cx| dialog.snapshot_gone(cx)).ok();
@@ -597,9 +586,6 @@ impl AppRoot {
                 }
             },
         );
-        if let Some(capture) = &mut self.replay.capture {
-            capture.waits.register(wait);
-        }
     }
 
     /// The server took the clip: the dialog (if still open) waits for its end, unless that came.
@@ -981,35 +967,6 @@ impl AppRoot {
             }
         });
         self.replay.audio_wait = Some((until, timer));
-    }
-
-    /// While a refused replay start waits, `Core::retry_replay` at its time.
-    fn schedule_replay_retry(&mut self, core: &Arc<Core>, cx: &mut Context<Self>) {
-        let at = core.voice().replay_retry_at_ms;
-        let scheduled = self.replay.retry.as_ref().map(|(at, _)| *at);
-        if at == scheduled {
-            return;
-        }
-        let Some(at) = at else {
-            self.replay.retry = None;
-            return;
-        };
-        let delay = Duration::from_millis(at.saturating_sub(self.config.clock.now_ms()));
-        let core = Arc::downgrade(core);
-        let timer = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let Some(core) = core.upgrade() else { return };
-            core.retry_replay();
-            // The core said "too early" (the wall clock stepped back): schedule again.
-            this.update(cx, |root, cx| {
-                if core.voice().replay_retry_at_ms == Some(at) {
-                    root.replay.retry = None;
-                    root.schedule_replay_retry(&core, cx);
-                }
-            })
-            .ok();
-        });
-        self.replay.retry = Some((at, timer));
     }
 
     /// Runs `update` with the window, after the event being handled (core events come without

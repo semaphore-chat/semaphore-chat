@@ -14,7 +14,7 @@ pub const OTHER_ROLE: &str = "00000000-0000-4000-8000-0000000000e3";
 /// A `RoleDto` as the server sends one.
 pub fn role_json(id: &str, name: &str, position: i64, actions: &[&str]) -> Value {
     json!({
-        "id": id, "name": name, "position": position, "isDefault": false,
+        "id": id, "name": name, "position": position, "isDefault": false, "hoist": false,
         "createdAt": "2026-11-01T00:00:00.000Z", "actions": actions,
     })
 }
@@ -22,7 +22,7 @@ pub fn role_json(id: &str, name: &str, position: i64, actions: &[&str]) -> Value
 /// The default instance admin role: the 12 actions, and not deletable.
 pub fn admin_role_json() -> Value {
     json!({
-        "id": ADMIN_ROLE, "name": "Instance Admin", "position": 10, "isDefault": true,
+        "id": ADMIN_ROLE, "name": "Instance Admin", "position": 10, "isDefault": true, "hoist": false,
         "createdAt": "2026-11-01T00:00:00.000Z",
         "actions": [
             "READ_INSTANCE_SETTINGS", "UPDATE_INSTANCE_SETTINGS", "READ_INSTANCE_STATS",

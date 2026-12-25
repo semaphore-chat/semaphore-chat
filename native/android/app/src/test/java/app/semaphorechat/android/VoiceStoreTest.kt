@@ -236,19 +236,6 @@ class VoiceStoreTest {
 
         override fun timedOutUntilMs(): Long? = timedOutUntil
 
-        val replayRetries = mutableListOf<Long>()
-
-        /** What [retryReplay] does to the view: by default core clears the retry. */
-        var onRetryReplay: (FakeVoiceCore) -> Unit = { it.view = it.view.copy(replayRetryAtMs = null) }
-
-        /** The clock the store's timer reads, for [replayRetries]. */
-        var now: () -> Long = { 0L }
-
-        override fun retryReplay() {
-            replayRetries += now()
-            onRetryReplay(this)
-        }
-
         override suspend fun refreshPresence() = Unit
 
         val volumes = mutableListOf<String>()
@@ -396,7 +383,6 @@ class VoiceStoreTest {
         core: FakeVoiceCore = FakeVoiceCore(),
         platform: FakePlatform = FakePlatform(),
         cameraAllowed: () -> Boolean = { true },
-        clock: () -> Long = { testScheduler.currentTime },
         server: String? = SERVER,
         inForeground: () -> Boolean = { true },
         settings: kotlinx.coroutines.flow.MutableStateFlow<MediaSettings>? = null,
@@ -410,7 +396,6 @@ class VoiceStoreTest {
         dispatcher = StandardTestDispatcher(testScheduler),
         inForeground = inForeground,
         cameraAllowed = cameraAllowed,
-        clockMs = clock,
         mediaSettings = settings,
         engineControls = engineControls,
     ).also { it.server = server }
@@ -1826,80 +1811,6 @@ class VoiceStoreTest {
         assertFalse(me.shareAudio)
         assertEquals("s-sam", sam.screenTrack)
         assertEquals("only Sam's share is looked up for frames", listOf("s-sam"), surfaces)
-    }
-
-    @Test
-    fun theReplayRetryRunsAtTheTimeCoreAsks() = runTest {
-        val core = FakeVoiceCore()
-        core.now = { testScheduler.currentTime }
-        voice(core)
-        runCurrent()
-        core.view = core.view.copy(replayRetryAtMs = 5_000uL)
-        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
-        runCurrent()
-
-        testScheduler.advanceTimeBy(4_999)
-        runCurrent()
-        assertTrue("not before its time", core.replayRetries.isEmpty())
-        testScheduler.advanceTimeBy(1)
-        runCurrent()
-        assertEquals(listOf(5_000L), core.replayRetries)
-
-        // Core cleared it: no second retry, however long the call goes on.
-        testScheduler.advanceTimeBy(60_000)
-        runCurrent()
-        assertEquals(1, core.replayRetries.size)
-    }
-
-    @Test
-    fun aReplayRetryCoreCallsTooEarlyIsAskedAgain() = runTest {
-        val core = FakeVoiceCore()
-        core.now = { testScheduler.currentTime }
-        // The first call is "too early": core keeps the same time.
-        var calls = 0
-        core.onRetryReplay = { if (++calls > 1) it.view = it.view.copy(replayRetryAtMs = null) }
-        voice(core)
-        runCurrent()
-        core.view = core.view.copy(replayRetryAtMs = 1_000uL)
-        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
-        runCurrent()
-        testScheduler.advanceTimeBy(1_000)
-        runCurrent()
-        assertEquals(1, core.replayRetries.size)
-        testScheduler.advanceTimeBy(REPLAY_RETRY_RECHECK_MS)
-        runCurrent()
-        assertEquals("asked again, not busy-looping", listOf(1_000L, 1_000L + REPLAY_RETRY_RECHECK_MS), core.replayRetries)
-    }
-
-    @Test
-    fun aReplayRetryThatGoesAwayIsNotRun() = runTest {
-        val core = FakeVoiceCore()
-        voice(core)
-        runCurrent()
-        core.view = core.view.copy(replayRetryAtMs = 2_000uL)
-        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
-        runCurrent()
-        // The share ended: core drops the retry.
-        core.view = core.view.copy(replayRetryAtMs = null)
-        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
-        runCurrent()
-        testScheduler.advanceTimeBy(10_000)
-        runCurrent()
-        assertTrue(core.replayRetries.isEmpty())
-
-        // A new time replaces an old one rather than adding a second timer.
-        core.view = core.view.copy(replayRetryAtMs = (testScheduler.currentTime + 20_000).toULong())
-        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
-        runCurrent()
-        core.view = core.view.copy(replayRetryAtMs = (testScheduler.currentTime + 30_000).toULong())
-        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
-        runCurrent()
-        testScheduler.advanceTimeBy(25_000)
-        runCurrent()
-        assertTrue("the 20 s timer was replaced", core.replayRetries.isEmpty())
-        testScheduler.advanceTimeBy(10_000)
-        runCurrent()
-        assertEquals(1, core.replayRetries.size)
     }
 
     @Test
@@ -3889,7 +3800,6 @@ internal fun disconnected(ended: VoiceEnded? = null) = VoiceView(
     serverMuted = false,
     replay = ReplayState.Off,
     replayAudioWaitUntilMs = null,
-    replayRetryAtMs = null,
     ended = ended,
 )
 
@@ -3914,7 +3824,6 @@ internal fun connected(
     serverMuted = false,
     replay = ReplayState.Off,
     replayAudioWaitUntilMs = null,
-    replayRetryAtMs = null,
     ended = null,
 )
 

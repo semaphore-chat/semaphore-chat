@@ -343,7 +343,7 @@ fn public_settings(name: &str, registration: &str) -> Value {
     json!({
         "name": name,
         "maxFileSizeBytes": 1024,
-        "passwordResetEnabled": false,
+        "appBrowserLogin": false, "attachmentTypeCaps": { "imageBytes": 1000, "videoBytes": 1000, "audioBytes": 1000, "documentBytes": 1000 }, "maxMessageLength": 4000, "passwordResetEnabled": false,
         "registrationMode": registration,
         "desktopBrowserLogin": true,
         "gifSearchEnabled": false,

@@ -253,17 +253,8 @@ pub struct Appearance {
     /// `matchSystem`: follow the operating system's light/dark setting.
     pub match_system: bool,
     /// `loadRemoteContent`: pictures, site icons, GIFs and webhook avatars from other sites may
-    /// load. The server's default is on. Read with `remote_content_setting`: a server older than
-    /// the setting sends none (read as on here), and the host gates on its own stored switch there.
+    /// load. The server's default is on.
     pub load_remote_content: bool,
-    /// The server stores `loadRemoteContent` (v0.11.0 on). An older one (down to v0.8.0) sends
-    /// none and drops it from an update, so the switch is kept on the device instead and never
-    /// sent (`Core::update_appearance` leaves it out).
-    pub remote_content_setting: bool,
-    /// The server stores `baseColor` and `matchSystem` (v0.11.0 on). An older one (down to the
-    /// contract's floor, v0.8.0) sends neither and drops both from an update: it keeps only the
-    /// named accent, so the UI offers the accents' colours there and no "Match system".
-    pub base_colour_settings: bool,
 }
 
 impl Default for Appearance {
@@ -275,8 +266,6 @@ impl Default for Appearance {
             base: DEFAULT_BASE,
             match_system: false,
             load_remote_content: true,
-            remote_content_setting: true,
-            base_colour_settings: true,
         }
     }
 }
@@ -316,9 +305,6 @@ pub struct PrivacyView {
     pub state: LoadState,
     /// `loadRemoteContent`; false while loading or after a failed read, and while `held_off`.
     pub load_remote_content: bool,
-    /// The server stores the setting (`Appearance::remote_content_setting`). When it doesn't, the
-    /// host shows and gates on its own stored switch, saved on the device only.
-    pub synced: bool,
     /// The switch's save is on its way.
     pub saving: bool,
     /// The last save failed. A failed "on" went back to the server's answer; a failed "off" stays
@@ -331,7 +317,7 @@ pub struct PrivacyView {
 
 /// `Core::dictionary`: this user's own spelling dictionary, which their spellchecker accepts.
 /// `ViewKey::Dictionary` says when to read again. Never shared: the server keeps it for this user
-/// only, and a server older than it leaves it on the device (`synced` false).
+/// only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DictionaryView {
     pub state: LoadState,
@@ -339,17 +325,13 @@ pub struct DictionaryView {
     pub words: Vec<String>,
     /// The most words it holds.
     pub limit: usize,
-    /// The server keeps it, so it reaches this user's other devices. False on a server older than
-    /// the dictionary: the host then stores `words` itself whenever this view changes, and hands
-    /// them back with `Core::set_device_dictionary` after the next sign-in.
-    pub synced: bool,
     /// A change is on its way.
     pub saving: bool,
     /// The last change failed and was taken back.
     pub save_failed: bool,
-    /// Words the host handed back with `Core::set_device_dictionary` are still on their way to a
-    /// server that has gained the dictionary. Once false on a `synced` view, the host may forget
-    /// the copy it kept.
+    /// Words the host handed back with `Core::set_device_dictionary` (kept on the device by an
+    /// earlier build) are still on their way to the server. Once false on a `Ready` view, the host
+    /// may forget the copy it kept.
     pub device_words_left: bool,
 }
 

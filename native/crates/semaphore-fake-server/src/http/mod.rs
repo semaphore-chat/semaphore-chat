@@ -265,13 +265,6 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
     response
 }
 
-/// Under `legacy_bulk_reads`, what a server without the route answers.
-fn missing_route(inner: &Inner, route: &str) -> Option<Response> {
-    lock(&inner.faults)
-        .legacy_bulk_reads
-        .then(|| inner.error(404, "NOT_FOUND", format!("Cannot {route}"), false))
-}
-
 async fn not_implemented(method: Method, uri: Uri) -> Response {
     (
         StatusCode::NOT_IMPLEMENTED,
@@ -773,12 +766,6 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
             let finished = crate::calls::finish_clip_jobs(&inner, error);
             return json_response(StatusCode::OK, json!({ "finished": finished }));
         }
-        // `{ "on": bool }`: replay stops and restarts answer as servers before #876 do once the
-        // egress is ending (`calls::stop_replay`).
-        "replay_egress_ending" => {
-            lock(&inner.calls).egress_ending =
-                request.get("on").and_then(Value::as_bool).unwrap_or(true);
-        }
         "refuse_connections" => {
             lock(&inner.faults).refuse_connections = request
                 .get("refuse")
@@ -791,22 +778,6 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
                 .and_then(Value::as_u64)
                 .map(std::time::Duration::from_millis);
             lock(&inner.faults).delay_acks = delay;
-        }
-        // `{ "on": bool }`: appearance settings as a server before v0.11.0 (no
-        // `loadRemoteContent`).
-        "legacy_appearance" => {
-            lock(&inner.faults).legacy_appearance =
-                request.get("on").and_then(Value::as_bool).unwrap_or(true);
-        }
-        // `{ "on": bool }`: no community mark-read and no channel-overrides list.
-        "legacy_bulk_reads" => {
-            lock(&inner.faults).legacy_bulk_reads =
-                request.get("on").and_then(Value::as_bool).unwrap_or(true);
-        }
-        // `{ "on": bool }`: channel permissions as a server before View entries (0.14).
-        "legacy_channel_permissions" => {
-            lock(&inner.faults).legacy_channel_permissions =
-                request.get("on").and_then(Value::as_bool).unwrap_or(true);
         }
         // Full files as large originals: `{"side": 2000}`, or `{"side": 0}` for the usual sizes.
         "large_images" => {

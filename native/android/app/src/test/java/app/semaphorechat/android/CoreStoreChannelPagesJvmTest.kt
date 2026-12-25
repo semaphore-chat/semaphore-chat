@@ -53,7 +53,7 @@ class CoreStoreChannelPagesJvmTest {
 
     private object Permissions : ChannelPermissionsBackend {
         override fun read(communityId: String, channelId: String) = PermissionsRead(Load.Loading)
-        override fun texts() = AccessTexts("", "", "", "")
+        override fun texts() = AccessTexts("", "")
         override fun preview(draft: AccessDraft) = error("no draft")
         override fun matrix(draft: AccessDraft, roleId: String?) = error("no draft")
         override fun rebase(draft: AccessDraft) = draft

@@ -612,7 +612,7 @@ async fn a_timeout_that_arrives_after_the_rights_change_says_the_call_changed() 
             "channelId": ROOM, "view": true, "post": true, "attach": true, "react": true,
             "threadReply": true, "connect": true, "speak": true, "video": true, "share": true,
             "managePermissions": false, "postingRoleNames": [],
-            "pin": true, "deleteAny": true, "seeRemoved": true,
+            "pin": true, "deleteAny": true, "seeRemoved": true, "restricted": false,
             "timedOutUntil": timed_out_until,
         }] })
     };
@@ -1654,7 +1654,7 @@ async fn a_timeout_that_has_passed_is_not_reported() {
         "channelId": ROOM, "view": true, "post": true, "attach": true, "react": true,
         "threadReply": true, "connect": true, "speak": false, "video": true, "share": true,
         "managePermissions": false, "postingRoleNames": [],
-        "pin": true, "deleteAny": true, "seeRemoved": true,
+        "pin": true, "deleteAny": true, "seeRemoved": true, "restricted": false,
         "timedOutUntil": "2026-11-11T12:00:00.000Z",
     }] }));
     let mut rig = rig.signed_in().await;

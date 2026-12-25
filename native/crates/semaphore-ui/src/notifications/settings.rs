@@ -566,7 +566,7 @@ impl NotificationSettingsSection {
                 "Get notified for every direct message.",
                 cx,
             ))
-            // A server older than the setting has none to show.
+            // None until the settings have been read.
             .when_some(draft.friend_requests, |column, on| {
                 column.child(switch_row(
                     toggle(
