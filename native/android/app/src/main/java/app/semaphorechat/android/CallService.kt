@@ -306,13 +306,10 @@ open class CallService : Service() {
         }
         micAllowed = false
         AppLog.w(TAG, "mic foreground type refused (${failed.javaClass.simpleName}); listen-only")
-        return try {
-            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(false, false))
-            true
-        } catch (failedAgain: RuntimeException) {
-            AppLog.w(TAG, "not starting: ${failedAgain.javaClass.simpleName}")
-            false
-        }
+        // The camera and the phoneCall type are gone by now: media playback alone.
+        val failedAgain = refusal() ?: return true
+        AppLog.w(TAG, "not starting: ${failedAgain.javaClass.simpleName}")
+        return false
     }
 
     /**
@@ -345,6 +342,8 @@ open class CallService : Service() {
             dropCamera(failed)
         } else {
             AppLog.w(TAG, "foreground type not changed: ${failed.javaClass.simpleName}")
+            // Its words and buttons still follow the call.
+            refreshNotification()
         }
     }
 
@@ -390,6 +389,7 @@ open class CallService : Service() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         AppLog.d(TAG, "notification cancelled channel=${NotifyChannels.CALLS} id=$NOTIFICATION_ID")
         running = false
+        cameraTypeHeld = false
         downgraded.value = false
         end()
     }

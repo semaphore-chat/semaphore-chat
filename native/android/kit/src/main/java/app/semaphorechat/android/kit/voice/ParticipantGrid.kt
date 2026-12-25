@@ -357,9 +357,10 @@ internal fun TileMarks(
     }
     BoxWithConstraints(modifier.padding(Tokens.Space.Sm)) {
         // Beside the mute marks where the chip fits whole, else on a line of its own under them.
-        val liveWidth = rememberTextMeasurer().measure(LIVE_MARK, kitTextStyle(TextVariant.Tag), softWrap = false, maxLines = 1).size.width
-        val liveBelow = person.live && marks > 0 &&
-            maxWidth - clear - badgesEndInset < with(LocalDensity.current) { liveWidth.toDp() } + Tokens.Space.Sm * 2
+        val liveBelow = person.live && marks > 0 && run {
+            val live = rememberTextMeasurer().measure(LIVE_MARK, kitTextStyle(TextVariant.Tag), softWrap = false, maxLines = 1).size.width
+            maxWidth - clear - badgesEndInset < with(LocalDensity.current) { live.toDp() } + Tokens.Space.Sm * 2
+        }
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
             Row(
                 modifier = Modifier
