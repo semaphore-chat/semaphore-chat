@@ -391,10 +391,11 @@ needs all native/scripts/assemble-release.py
 needs all native/packaging/update-signing-key.pub.pem
 needs all ""
 needs desktop native/packaging/windows/a .github/scripts/release-notes.sh backend/a
-needs desktop .github/workflows/native-package.yml native/packaging/linux/a native/packaging/openh264/a
+needs desktop native/packaging/linux/a native/packaging/openh264/a
+needs all .github/workflows/native-package.yml
 needs android native/scripts/android.sh native/scripts/android-version-code.sh
 needs android native/packaging/android-release-cert.sha256 native/scripts/update-feed.sh
-needs all native/scripts/android.sh .github/workflows/native-package.yml
+needs all native/scripts/android.sh native/packaging/linux/a
 needs all native/scripts/android.sh .github/workflows/native-build-release.yml
 ok "script-only changes build nothing, one app's build that app, anything else both"
 listed="$(sed -n "/^  pull_request:/,/^concurrency:/s/^      - '\(.*\)'\$/\1/p" "$ROOT/.github/workflows/release.yml")"

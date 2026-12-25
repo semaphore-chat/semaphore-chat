@@ -16,13 +16,14 @@ set -euo pipefail
 all=false desktop=false android=false covered=false
 while IFS= read -r path; do
   case "$path" in
-    .github/workflows/native-package.yml | native/packaging/linux/* | \
-      native/packaging/windows/* | native/packaging/openh264/*)
+    native/packaging/linux/* | native/packaging/windows/* | native/packaging/openh264/*)
       desktop=true ;;
     native/scripts/android.sh | native/scripts/android-version-code.sh | \
       native/packaging/android-release-cert.sha256)
       android=true ;;
+    # native-package.yml names the artifacts and files that the assembly looks for.
     .github/workflows/release.yml | .github/workflows/native-build-release.yml | \
+      .github/workflows/native-package.yml | \
       native/scripts/assemble-release.py | native/scripts/manifest-signature.sh | \
       native/scripts/check-manifest.py | native/scripts/previous-manifest.sh | \
       native/packaging/* | .github/scripts/combine-release.py)

@@ -138,7 +138,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.NATIVE_GRADLE_CACHE }}/caches/build-cache-1
-          key: native-stories-${{ hashFiles('native/android/**/*.kt', 'native/android/**/*.kts', 'native/android/**/*.xml', 'native/android/gradle.properties', 'native/docker/Dockerfile.android', 'design/fonts/**', 'design/vectors/**') }}
+          key: native-stories-${{ hashFiles('native/android/**/*.kt', 'native/android/**/*.kts', 'native/android/**/*.xml', 'native/android/gradle.properties', 'native/docker/Dockerfile.android', 'native/docker/Dockerfile.build', 'design/fonts/**', 'design/vectors/**') }}
           restore-keys: |
             native-stories-
           lookup-only: ${{ env.NATIVE_CACHE_SAVE == 'true' }}

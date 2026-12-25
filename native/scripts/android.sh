@@ -31,9 +31,9 @@
 # - SEMAPHORE_SKIP_JVM_TESTS=1 builds the debug APK and fake-server without the JVM tests (no
 #   testDebugUnitTest, no host libsemaphore_mobile.so). Off by default. For CI's emulator job
 #   (native-android.yml), whose APK job runs them in the same workflow.
-# - SEMAPHORE_STORY_CACHE_ONLY=1 keeps only the kit's and the screens' test results in Gradle's
-#   build cache (caches/build-cache-1), so that they are FROM-CACHE while nothing they read
-#   changes. For CI's APK job, which saves that cache on main and restores it on pull requests.
+# - SEMAPHORE_STORY_CACHE_ONLY=1 keeps the kit's and the screens' test results, and no other
+#   task's, in Gradle's build cache (caches/build-cache-1), so that they are FROM-CACHE while
+#   nothing they read changes. (Converted libraries, artifact transforms, still go there too.) For CI's APK job, which saves that cache on main and restores it on pull requests.
 #   The story PNGs under build/outputs are not restored.
 #
 # The release APK (native/docs/packaging.md, "Android release APK"):
