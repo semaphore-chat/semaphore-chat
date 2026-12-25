@@ -248,6 +248,9 @@ interface CallPlatform {
     /** Where this device keeps the volumes set per person; null keeps them in memory only. */
     val volumes: ParticipantVolumeStorage? get() = null
 
+    /** Where this device keeps how the call view is shown; null keeps it in memory only. */
+    val callView: CallViewStorage? get() = null
+
     companion object {
         /** A platform with no call service: the tests that do not start one. */
         val None = object : CallPlatform {
@@ -263,6 +266,7 @@ interface CallPlatform {
 /** [CallPlatform] over [CallService] and this process (the app's one). */
 class AndroidCallPlatform(private val context: Context) : CallPlatform {
     override val volumes: ParticipantVolumeStorage = PrefsParticipantVolumes(context)
+    override val callView: CallViewStorage = PrefsCallView(context)
 
     /** On the main thread, while the activity is visible (the store calls it from the join press). */
     override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean, onHold: Boolean): Boolean =
@@ -665,6 +669,7 @@ class VoiceStore(
 
     /** The volumes kept per person on this device, pushed into core before every join. */
     private val volumes: ParticipantVolumeStorage = platform.volumes ?: MemoryParticipantVolumes()
+    private val callView: CallViewStorage = platform.callView ?: MemoryCallView()
 
     /**
      * The server signed in to (AppModel sets it, as it does the community-add store's): with our
@@ -1271,6 +1276,14 @@ class VoiceStore(
         }
     }
 
+    /** "Only show people sharing" (Call options): the call view's tiles follow at once. */
+    fun setOnlySharing(on: Boolean) {
+        work.launch {
+            runCatching { callView.onlySharing = on }
+            refresh()
+        }
+    }
+
     /** "Mute stream": their share's sound at 0%, or back to 100%, kept at once. */
     fun setStreamMuted(id: String, muted: Boolean) {
         val percent = if (muted) 0 else 100
@@ -1779,6 +1792,7 @@ class VoiceStore(
             sheet = sheet,
             pushToTalk = pushToTalkMode,
             pushToTalkHeld = pushToTalkHeld,
+            onlySharing = runCatching { callView.onlySharing }.getOrDefault(false),
         )
         if (detailsLoop != null) publishDetails()
         scheduleReplayRetry(view.replayRetryAtMs)

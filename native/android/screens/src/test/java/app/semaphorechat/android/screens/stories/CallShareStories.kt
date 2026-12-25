@@ -37,6 +37,14 @@ val CALL_SHARE_STORIES: List<Story> = listOf(
     Story("screen-voice-share-remote-crowd") {
         Call(call(people = sharing(sharing(voiceRoom(9), 3), 6)))
     },
+    // "Only show people sharing": the avatars go, from the grid and from the large view's strip.
+    Story("screen-voice-only-sharing") {
+        Call(call(people = sharing(cameras(CLEAN(8), setOf(2)), 4)).copy(onlySharing = true))
+    },
+    Story("screen-voice-only-sharing-large-camera") {
+        val people = sharing(cameras(CLEAN(8), setOf(2)), 4)
+        Call(call(people = people).copy(onlySharing = true), camera = people[2].id)
+    },
     // A share with sound has a speaker button, crossed out once muted here.
     Story("screen-voice-share-focused-sound") {
         Call(call(people = withSound(sharing(CLEAN(3), 1), 100)), focused = "u-1")

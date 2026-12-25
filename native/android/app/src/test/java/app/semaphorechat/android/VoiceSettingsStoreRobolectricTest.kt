@@ -220,4 +220,12 @@ class VoiceSettingsStoreRobolectricTest {
         assertEquals("the meter follows the gate, not the level", true, model.sending)
         assertEquals(false, voiceSettingsModel(MediaSettings(), null).sending)
     }
+
+    @Test
+    fun theCallViewFilterSurvivesANewStore() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        org.junit.Assert.assertFalse(PrefsCallView(context).onlySharing)
+        PrefsCallView(context).onlySharing = true
+        org.junit.Assert.assertTrue(PrefsCallView(context).onlySharing)
+    }
 }

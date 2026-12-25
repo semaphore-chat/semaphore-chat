@@ -262,6 +262,7 @@ fun VoiceCallScreen(
                         onOpenShare = openShareLarge,
                         onOpenCamera = openCameraLarge,
                         onMuteStream = muteStream,
+                        onlySharing = model.onlySharing,
                     )
                 } else {
                     ParticipantGrid(
@@ -271,6 +272,7 @@ fun VoiceCallScreen(
                         onOpenPerson = participants.open,
                         onWatch = { id, kind -> participants.watch(id, kind, true) },
                         onOpenCamera = openCameraLarge,
+                        onlySharing = model.onlySharing,
                     )
                 }
             }

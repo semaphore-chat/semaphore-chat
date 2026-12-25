@@ -292,7 +292,13 @@ val VOICE_STORIES: List<Story> = listOf(
     Story("screen-voice-call-menu") {
         Box(Modifier.fillMaxSize()) {
             VoiceCallScreen(call(people = CLEAN(4)), none, none, none, none, none, onResume = none, onMore = none)
-            CallMenuSheet(open = true, onCallDetails = none, onClose = none)
+            CallMenuSheet(true, none, none, onlySharing = false, onOnlySharing = {}, onVoiceSettings = none)
+        }
+    },
+    Story("screen-voice-call-menu-only-sharing") {
+        Box(Modifier.fillMaxSize()) {
+            VoiceCallScreen(call(people = CLEAN(4)).copy(onlySharing = true), none, none, none, none, none, onResume = none, onMore = none)
+            CallMenuSheet(true, none, none, onlySharing = true, onOnlySharing = {}, onVoiceSettings = none)
         }
     },
     Story("screen-voice-details") { Details(DETAILS) },

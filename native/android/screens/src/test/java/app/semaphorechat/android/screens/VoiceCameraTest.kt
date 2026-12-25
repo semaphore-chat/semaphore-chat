@@ -14,6 +14,8 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -85,6 +87,7 @@ class VoiceCameraTest {
     private var people by mutableStateOf(listOf<VoiceParticipant>())
     private var status by mutableStateOf(CallStatus.Connected)
     private var shown by mutableStateOf(true)
+    private var onlySharing by mutableStateOf(false)
     private lateinit var view: View
 
     /** True: a Watch is answered in the same frame, as the store on its own thread can. */
@@ -99,7 +102,7 @@ class VoiceCameraTest {
                 KitRoot {
                     if (shown) {
                         VoiceCallScreen(
-                            VoiceCallModel("Lounge", status, people),
+                            VoiceCallModel("Lounge", status, people).copy(onlySharing = onlySharing),
                             none, none, none, none, none,
                             onVideoTiles = { sent += it },
                             participants = ParticipantActions(
@@ -318,6 +321,51 @@ class VoiceCameraTest {
         rule.onNodeWithContentDescription(FocusedShareText.FULLSCREEN).performClick()
         rule.onNodeWithContentDescription(MUTE_STREAM).assertDoesNotExist()
         rule.onNodeWithContentDescription(UNMUTE_STREAM).assertDoesNotExist()
+    }
+
+    @Test
+    fun onlySharingFiltersTheGridAndTheStripButNeverTheLargeOne() {
+        onlySharing = true
+        val cat = VoiceParticipant("cat", "Cat")
+        show(me, bobCamera, cat, amySharing)
+        rule.onNodeWithContentDescription("Cat").assertDoesNotExist()
+        rule.onNodeWithContentDescription("You").assertDoesNotExist()
+        assertTrue("the count is the call's", rule.onAllNodesWithText("· 4 here").fetchSemanticsNodes().isNotEmpty())
+        press("Bob")
+        assertTrue(large("Bob"))
+        rule.onNodeWithContentDescription("Cat").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Amy's screen").assertExists()
+        rule.onNodeWithContentDescription("Amy's screen").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Amy's screen").assertExists()
+        rule.onNodeWithContentDescription("Cat").assertDoesNotExist()
+        // Off again: everyone is back.
+        change { onlySharing = false }
+        rule.onNodeWithContentDescription("Cat").assertExists()
+    }
+
+    @Test
+    fun theCallMenuSwitchesTheFilterAndOpensTheVoiceSettings() {
+        val asked = mutableListOf<Boolean>()
+        var settings = 0
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    CallMenuSheet(
+                        open = true,
+                        onCallDetails = none,
+                        onClose = none,
+                        onlySharing = false,
+                        onOnlySharing = { asked += it },
+                        onVoiceSettings = { settings++ },
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText(CallDetailsText.ONLY_SHARING).performClick()
+        rule.onNodeWithText(CallDetailsText.VOICE_SETTINGS).performClick()
+        assertEquals(listOf(true), asked)
+        assertEquals(1, settings)
     }
 
     @Test

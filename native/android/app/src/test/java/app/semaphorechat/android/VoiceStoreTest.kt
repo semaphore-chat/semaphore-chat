@@ -358,6 +358,7 @@ class VoiceStoreTest {
         override val startsRefused = kotlinx.coroutines.flow.MutableStateFlow(0)
 
         override val volumes: ParticipantVolumeStorage = MemoryParticipantVolumes()
+        override val callView: CallViewStorage = MemoryCallView()
     }
 
     private fun TestScope.voice(
@@ -1095,6 +1096,21 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals(listOf("stream u-sam 0", "stream u-sam 100"), core.volumes)
         assertTrue(platform.volumes.load(ACCOUNT).stream.isEmpty())
+    }
+
+    @Test
+    fun onlyShowPeopleSharingReachesTheCallAndIsRememberedOnTheDevice() = runTest {
+        val platform = FakePlatform()
+        val voice = voice(FakeVoiceCore(view = samCall()), platform)
+        runCurrent()
+        assertFalse(voice.call.value!!.onlySharing)
+        voice.setOnlySharing(true)
+        runCurrent()
+        assertTrue(voice.call.value!!.onlySharing)
+        // A later call, and another account's, on the same device.
+        val next = voice(FakeVoiceCore(view = samCall()).apply { me = "u-other" }, platform)
+        runCurrent()
+        assertTrue(next.call.value!!.onlySharing)
     }
 
     @Test

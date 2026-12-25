@@ -59,13 +59,13 @@ fun FocusedStream(
     onOpenCamera: ((String) -> Unit)? = null,
     /** Mutes (true) or unmutes the large share's sound; no button without it, or on a camera. */
     onMuteStream: ((Boolean) -> Unit)? = null,
+    /** Filters the strip as the grid ([callTiles]); the large one shows whatever it says. */
+    onlySharing: Boolean = false,
 ) {
     val person = stream.person
     val share = stream is CallTile.Screen
     // The large one is not repeated in the strip: the same track would be drawn and demanded twice.
-    val shares = people.filter { it.live }.map { CallTile.Screen(it) }.filter { it.key != stream.key }
-    val others = people.map { CallTile.Person(it) }.filter { it.key != stream.key }
-    val strip: List<CallTile> = shares + others
+    val strip = callTiles(people, onlySharing).filter { it.key != stream.key }
     val gap = Tokens.Space.Sm
     val stripTile = 88.dp
     val stripTiles = remember {

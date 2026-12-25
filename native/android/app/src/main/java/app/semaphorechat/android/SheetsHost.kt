@@ -15,6 +15,7 @@ import app.semaphorechat.android.screens.CallDetailsText
 import app.semaphorechat.android.screens.CallMenuSheet
 import app.semaphorechat.android.screens.CallSoundboardSheet
 import app.semaphorechat.android.screens.JoinFailureAlert
+import app.semaphorechat.android.screens.SettingsSection
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
@@ -168,6 +169,12 @@ internal fun SheetsHost(
             voice.openDetails()
         },
         onClose = { callMenuOpen = false },
+        onlySharing = call?.onlySharing == true,
+        onOnlySharing = voice::setOnlySharing,
+        onVoiceSettings = {
+            callMenuOpen = false
+            model.openSettingsSection(SettingsSection.Voice)
+        },
     )
     // After the pre-join sheet: a failed join's Details opens it over that sheet.
     CallDetailsSheet(
