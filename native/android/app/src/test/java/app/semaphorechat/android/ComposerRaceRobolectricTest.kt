@@ -75,6 +75,8 @@ class ComposerRaceRobolectricTest {
     private val answer = CompletableDeferred<Unit>()
     @Volatile
     private var sending = false
+    @Volatile
+    private var sent: MessageDraft? = null
 
     private val core: SemaphoreCoreInterface = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
         override fun channelMentionCandidates(communityId: String, channelId: String, query: String): List<MentionCandidate> =
@@ -85,6 +87,7 @@ class ComposerRaceRobolectricTest {
         /** Refused once the test says so. */
         override suspend fun sendMessageWithRow(conversation: Conversation, draft: MessageDraft): String {
             sending = true
+            sent = draft
             answer.await()
             throw IllegalStateException("refused")
         }
@@ -148,6 +151,18 @@ class ComposerRaceRobolectricTest {
         rule.waitForIdle()
         assertEquals("@sam ", composer.draft.text)
         assertEquals("@sam ", fieldText())
+    }
+
+    @Test
+    fun ofAMemberAndAGroupWithOneNameTheOnePickedLastIsMentioned() {
+        val member = suggestionOf(MentionCandidate(MentionKind.USER, "u-ops", "Ops", "@ops", null))
+        val group = suggestionOf(MentionCandidate(MentionKind.ALIAS, "g-ops", "ops", "@ops", null))
+        for (pick in listOf(member, group, member)) composer.pick(pick)
+        composer.send()
+        rule.waitUntil(10_000) { sent != null }
+        // The words are the same three times over, so all of them are the last pick.
+        assertEquals("@ops @ops @ops", sent?.text)
+        assertEquals(List(3) { "u-ops" }, sent?.mentions?.map { it.id })
     }
 
     @Test

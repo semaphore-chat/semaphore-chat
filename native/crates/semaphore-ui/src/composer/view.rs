@@ -17,8 +17,8 @@ use super::model::{
     ReplyTarget,
 };
 use super::rules::{
-    MentionTrigger, collapse_whitespace, format_role_list, format_time_left, get_current_mention,
-    insert_mention, marker_for_shortcut, resolve_mentions, wrap_selection,
+    MentionTrigger, collapse_whitespace, get_current_mention, insert_mention, marker_for_shortcut,
+    resolve_mentions, wrap_selection,
 };
 use crate::kit::overlays::type_text;
 use crate::kit::{
@@ -31,6 +31,7 @@ use crate::theme::SemTheme;
 use gpui_kit::component::input::{InputEvent as FieldEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::composer::{no_permission_line, read_only_line, timed_out_line};
 use semaphore_core::model::{
     AttachmentTypeCaps, AttachmentView, Conversation, DraftLength, MentionCandidate, MentionKind,
     MessageDraft, attachment_limit, mime_for,
@@ -1176,41 +1177,24 @@ impl Composer {
     /// Why the reader cannot write, as `ComposerUnavailableNotice` words it, with the web
     /// Lounge's icon for each kind.
     fn notice_copy(&self, cx: &App) -> (LoungeIcon, String, Option<String>) {
-        let in_channel = |name: &Option<String>| match name {
-            Some(name) => format!("#{name}"),
-            None => "This channel".to_owned(),
-        };
         match &self.availability {
             Availability::ReadOnly {
                 channel_name,
                 posting_roles,
-            } => {
-                let copy = if posting_roles.is_empty() {
-                    format!("{} is read-only.", in_channel(channel_name))
-                } else {
-                    format!(
-                        "{} is read-only. Only {} can post.",
-                        in_channel(channel_name),
-                        format_role_list(posting_roles)
-                    )
-                };
-                (LoungeIcon::Megaphone, copy, None)
-            }
+            } => (
+                LoungeIcon::Megaphone,
+                read_only_line(channel_name.as_deref(), posting_roles),
+                None,
+            ),
             Availability::NoPermission { channel_name } => (
                 LoungeIcon::Lock,
-                match channel_name {
-                    Some(name) => format!("You can't send messages in #{name}"),
-                    None => "You can't send messages in this channel".to_owned(),
-                },
+                no_permission_line(channel_name.as_deref()),
                 None,
             ),
             Availability::TimedOut { until, reason } => {
                 let now = cx.background_executor().now();
                 let copy = match until {
-                    Some(until) => format!(
-                        "Timed out, {} left",
-                        format_time_left(until.saturating_duration_since(now))
-                    ),
+                    Some(until) => timed_out_line(until.saturating_duration_since(now)),
                     None => "You're timed out in this community".to_owned(),
                 };
                 (LoungeIcon::Shield, copy, reason.clone())

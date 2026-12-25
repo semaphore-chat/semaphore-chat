@@ -1,11 +1,10 @@
 //! The composer's text rules. No GPUI, so they are tested as plain functions.
 //!
-//! `get_current_mention` and `insert_mention` wrap U6's ports of `mentionParser.ts` in `core/src/text`,
-//! keeping the composer's own trigger type. Offsets here are bytes, where the web's are UTF-16 units,
+//! The mention rules are core's (`core/src/text`); `get_current_mention` keeps the composer's own
+//! trigger type. Offsets here are bytes, where the web's are UTF-16 units,
 //! because the kit's caret is a byte offset.
 
-use semaphore_core::model::{DraftMention, MentionCandidate};
-use semaphore_core::text::{self, MentionTarget, Trigger};
+use semaphore_core::text::{self, Trigger};
 use std::ops::Range;
 
 /// Which character opened the mention under the caret.
@@ -23,11 +22,6 @@ pub struct CurrentMention {
     pub query: String,
     pub start: usize,
     pub end: usize,
-}
-
-/// A byte of a mention name, `[\w-]`, for `resolve_mentions`' token boundaries.
-fn is_mention_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
 }
 
 /// The mention being typed at `cursor`, by U6's `getCurrentMention` port in core. As on the web,
@@ -50,76 +44,17 @@ pub fn get_current_mention(text: &str, cursor: usize) -> Option<CurrentMention> 
     })
 }
 
-/// Replaces the mention being typed, or inserts at the caret if none is, by core's `insertMention`.
-/// Returns the text and the caret after it. `insert_text` carries its own `@` or `#`; a space
-/// follows it, as on the web.
+/// Replaces the mention being typed, or inserts at the caret if none is, by core's `mention_edit`.
+/// Returns the text and the caret after it.
 pub fn insert_mention(text: &str, cursor: usize, insert_text: &str) -> (String, usize) {
-    let name = insert_text
-        .strip_prefix('@')
-        .or_else(|| insert_text.strip_prefix('#'))
-        .unwrap_or(insert_text)
-        .to_owned();
-    // Which kind only decides the leading character, so `@` covers users, aliases and specials.
-    let target = if insert_text.starts_with('#') {
-        MentionTarget::Channel(name)
-    } else {
-        MentionTarget::User(name)
-    };
-    text::insert_mention(text, cursor.min(text.len()), &target)
+    let (range, insert) = text::mention_edit(text, cursor, insert_text);
+    let caret = range.start + insert.len();
+    let mut text = text.to_owned();
+    text.replace_range(range, &insert);
+    (text, caret)
 }
 
-/// Finds the mentions in outgoing text. `picked` are the ones chosen from the dropdown, whose
-/// insert text may hold characters a typed token can't. `lookup` resolves a typed `@name`, which on
-/// the web also becomes a mention without going through the dropdown. Text the user changed after
-/// picking simply no longer matches, which is why ranges aren't tracked through edits.
-pub fn resolve_mentions(
-    text: &str,
-    picked: &[MentionCandidate],
-    lookup: impl Fn(&str) -> Option<MentionCandidate>,
-) -> Vec<DraftMention> {
-    let bytes = text.as_bytes();
-    let mut found = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        let is_start = matches!(bytes[at], b'@' | b'#')
-            && (at == 0 || !(is_mention_byte(bytes[at - 1]) || bytes[at - 1] == b'.'));
-        if !is_start {
-            at += 1;
-            continue;
-        }
-        let rest = &text[at..];
-        let pick = picked
-            .iter()
-            .filter(|candidate| {
-                rest.starts_with(candidate.insert_text.as_str())
-                    && !rest[candidate.insert_text.len()..]
-                        .bytes()
-                        .next()
-                        .is_some_and(is_mention_byte)
-            })
-            .max_by_key(|candidate| candidate.insert_text.len())
-            .cloned();
-        let token_len = 1 + rest[1..]
-            .bytes()
-            .take_while(|b| is_mention_byte(*b))
-            .count();
-        let candidate = pick.or_else(|| (token_len > 1).then(|| lookup(&rest[..token_len]))?);
-        match candidate {
-            Some(candidate) => {
-                let end = at + candidate.insert_text.len();
-                found.push(DraftMention {
-                    start: at as u32,
-                    end: end as u32,
-                    kind: candidate.kind,
-                    id: candidate.id,
-                });
-                at = end;
-            }
-            None => at += token_len,
-        }
-    }
-    found
-}
+pub use semaphore_core::text::resolve_mentions;
 
 /// What Ctrl/Cmd+B or I does: the text and the selection after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,17 +100,6 @@ pub fn marker_for_shortcut(key: &str) -> Option<&'static str> {
     }
 }
 
-pub use semaphore_core::wording::format_time_left;
-
-/// `formatRoleList`, for the read-only notice.
-pub fn format_role_list(roles: &[String]) -> String {
-    match roles {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
 /// `replySnippet`'s whitespace rule, so a multi-line message previews on one line.
 pub fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -184,8 +108,7 @@ pub fn collapse_whitespace(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use semaphore_core::model::MentionKind;
-    use std::time::Duration;
+    use semaphore_core::model::{MentionCandidate, MentionKind};
 
     fn candidate(kind: MentionKind, id: &str, insert: &str) -> MentionCandidate {
         MentionCandidate {
@@ -277,23 +200,5 @@ mod tests {
                 selection: 0..5
             }
         );
-    }
-
-    #[test]
-    fn time_left_rounds_up_and_never_reads_zero() {
-        let s = Duration::from_secs;
-        assert_eq!(format_time_left(Duration::from_millis(1)), "1 s");
-        assert_eq!(format_time_left(s(42)), "42 s");
-        assert_eq!(format_time_left(s(61)), "2 min");
-        assert_eq!(format_time_left(s(3600)), "1 h");
-        assert_eq!(format_time_left(s(2 * 3600 + 5 * 60)), "2 h 5 min");
-    }
-
-    #[test]
-    fn role_lists_read_as_english() {
-        let roles = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
-        assert_eq!(format_role_list(&roles(&["Admins"])), "Admins");
-        assert_eq!(format_role_list(&roles(&["A", "B"])), "A and B");
-        assert_eq!(format_role_list(&roles(&["A", "B", "C"])), "A, B and C");
     }
 }

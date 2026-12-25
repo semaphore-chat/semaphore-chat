@@ -51,11 +51,17 @@ import uniffi.semaphore.DraftMention
 import uniffi.semaphore.FileBody
 import uniffi.semaphore.MentionCandidate
 import uniffi.semaphore.MentionKind
+import uniffi.semaphore.MentionLookup
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.MessageDraft
 import uniffi.semaphore.OutgoingFile
+import uniffi.semaphore.PostBlockKind
 import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.currentMentionStart
+import uniffi.semaphore.mentionEdit
 import uniffi.semaphore.mentionSuggestionText
+import uniffi.semaphore.postBlock
+import uniffi.semaphore.resolveMentions
 
 /**
  * "Started typing" goes out at most this often while keys arrive: the web's `TYPING_DEBOUNCE_MS`
@@ -109,46 +115,26 @@ class ContentIntake(val dir: File, val sources: (List<Uri>, String?) -> List<() 
 /** The composer's problem line after a picked GIF couldn't be sent (no pending row to retry from). */
 const val GIF_NOT_SENT = "Couldn't send the GIF"
 
-// ---- The composer's text rules, in UTF-16 units (Kotlin's), with the byte offsets core wants. ----
+// ---- The composer's text rules are core's; these pass them Kotlin's (UTF-16) positions. ----
 
 /** A mention being typed: `@sa` or `#de` with the caret at its end. [start] is at the `@` or `#`. */
 data class TypedMention(val trigger: Char, val query: String, val start: Int, val end: Int)
 
-/** `[\w-]` as the web's `\w` is: ASCII only, so any other character ends a name. */
-private fun isNameChar(c: Char): Boolean =
-    c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-'
-
-/**
- * The mention the caret at [cursor] is at the end of (core's `get_current_mention`, the web's
- * `getCurrentMention`): back from the caret over name characters to an `@` or `#`.
- */
+/** The mention the caret at [cursor] is at the end of, by core's `get_current_mention`. */
 fun currentMention(text: String, cursor: Int): TypedMention? {
-    if (cursor < 0 || cursor > text.length) return null
-    var start = cursor
-    while (start > 0) {
-        val c = text[start - 1]
-        when {
-            c == '@' || c == '#' -> return TypedMention(c, text.substring(start, cursor), start - 1, cursor)
-            isNameChar(c) -> start--
-            else -> return null
-        }
-    }
-    return null
+    if (cursor < 0) return null
+    val start = currentMentionStart(wellFormed(text), cursor.toUInt())?.toInt() ?: return null
+    return TypedMention(text[start], text.substring(start + 1, cursor), start, cursor)
 }
 
 /**
- * Replaces the mention being typed at [cursor] with [insertText] and a space (core's
- * `insert_mention`), or inserts them at the caret. Returns the text and the caret after the space.
+ * Replaces the mention being typed at [cursor] with [insertText] and a space, or inserts them at the
+ * caret (core's `mention_edit`). Returns the text and the caret after the space.
  */
 fun insertMention(text: String, cursor: Int, insertText: String): Pair<String, Int> {
-    val at = cursor.coerceIn(0, text.length)
-    // Never between the halves of a surrogate pair.
-    val caret = if (at in 1 until text.length && text[at - 1].isHighSurrogate() && text[at].isLowSurrogate()) at - 1 else at
-    val insert = (if (insertText.startsWith('@') || insertText.startsWith('#')) insertText else "@$insertText") + " "
-    val typed = currentMention(text, caret)
-    val from = typed?.start ?: caret
-    val to = typed?.end ?: caret
-    return (text.substring(0, from) + insert + text.substring(to)) to from + insert.length
+    val edit = mentionEdit(wellFormed(text), cursor.coerceAtLeast(0).toUInt(), insertText)
+    val from = edit.from.toInt()
+    return text.replaceRange(from, edit.to.toInt(), edit.insert) to from + edit.insert.length
 }
 
 /**
@@ -177,92 +163,7 @@ fun wellFormed(text: String): String {
 }
 
 /**
- * How many UTF-8 bytes the first [index] UTF-16 units of [text] are, as core counts them: a
- * surrogate pair is 4 bytes. [text] is [wellFormed] (a lone surrogate counts 3, as the U+FFFD it
- * becomes). An [index] between a pair's halves counts up to the pair.
- */
-fun utf8Offset(text: String, index: Int): Int {
-    val end = index.coerceIn(0, text.length)
-    var bytes = 0
-    var i = 0
-    while (i < end) {
-        val c = text[i]
-        when {
-            c.isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate() -> {
-                if (i + 1 >= end) return bytes
-                bytes += 4
-                i += 2
-                continue
-            }
-            c.code < 0x80 -> bytes += 1
-            c.code < 0x800 -> bytes += 2
-            else -> bytes += 3
-        }
-        i++
-    }
-    return bytes
-}
-
-/** A mention found in outgoing text: UTF-16 [start] and [end], and what it names. */
-data class FoundMention(val start: Int, val end: Int, val suggestion: MentionSuggestion)
-
-/** A picked `:emoji:`: an edit's custom emoji is matched by its words at a word start. */
-private fun isEmojiPick(pick: MentionSuggestion): Boolean =
-    pick.kind == SuggestionKind.Emoji && pick.insertText.length >= 3 &&
-        pick.insertText.startsWith(':') && pick.insertText.endsWith(':')
-
-/**
- * The mentions in [text] (desktop's `resolve_mentions`): at each `@` or `#` that starts a token,
- * the longest picked insert text that is there whole, or else the token typed out in full if
- * [lookup] knows it (a member's `@username`, a `#channel`). Text changed after picking simply no
- * longer matches, so ranges aren't tracked through edits.
- */
-fun findMentions(
-    text: String,
-    picked: List<MentionSuggestion>,
-    lookup: (String) -> MentionSuggestion? = { null },
-): List<FoundMention> {
-    val found = mutableListOf<FoundMention>()
-    var at = 0
-    while (at < text.length) {
-        val c = text[at]
-        val sigil = c == '@' || c == '#'
-        val boundary = at == 0 || !(isNameChar(text[at - 1]) || text[at - 1] == '.')
-        // A picked `:emoji:` (an edit keeps the message's custom emoji) starts at a word start;
-        // a pick's words inside a word are just that word's letters.
-        val starts = if (sigil) {
-            boundary
-        } else {
-            (at == 0 || !isNameChar(text[at - 1])) &&
-                picked.any { isEmojiPick(it) && text.startsWith(it.insertText, at) }
-        }
-        if (!starts) {
-            at++
-            continue
-        }
-        val pick = picked
-            .filter { pick ->
-                (sigil || isEmojiPick(pick)) && pick.insertText.isNotEmpty() && text.startsWith(pick.insertText, at) &&
-                    // A name must end where the pick does; a pick ending in `:` ends itself.
-                    (!isNameChar(pick.insertText.last()) || text.getOrNull(at + pick.insertText.length)?.let(::isNameChar) != true)
-            }
-            .maxByOrNull { it.insertText.length }
-        var end = at + 1
-        while (end < text.length && isNameChar(text[end])) end++
-        val typed = if (sigil && pick == null && end > at + 1) lookup(text.substring(at, end))?.takeIf { it.insertText == text.substring(at, end) } else null
-        val mention = pick ?: typed
-        if (mention != null) {
-            found += FoundMention(at, at + mention.insertText.length, mention)
-            at += mention.insertText.length
-        } else {
-            at = end
-        }
-    }
-    return found
-}
-
-/**
- * The UTF-16 index of UTF-8 byte offset [byte] in [text] (the inverse of [utf8Offset]): core's
+ * The UTF-16 index of UTF-8 byte offset [byte] in [text] (a surrogate pair is 4 bytes): core's
  * draft ranges are bytes. Null when [byte] is past the end or inside a character.
  */
 fun utf16Index(text: String, byte: Int): Int? {
@@ -290,7 +191,7 @@ fun utf16Index(text: String, byte: Int): Int? {
 
 /**
  * The mentions of an edit's draft as the composer tracks them: each range of [text] with its id,
- * its words as the pick's insert text (so [findMentions] finds it again where it is left whole).
+ * its words as the pick's insert text (so [draftMentions] finds it again where it is left whole).
  */
 fun editPicks(text: String, mentions: List<DraftMention>): List<MentionSuggestion> =
     mentions.mapNotNull { mention ->
@@ -304,27 +205,35 @@ fun editPicks(text: String, mentions: List<DraftMention>): List<MentionSuggestio
 /** The first line of a replied message's words, for the reply bar. */
 fun replyLine(text: String): String = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
 
-/** The mentions of [text] as core takes them: byte ranges into the UTF-8 text. */
+/**
+ * The mentions of [text], by core's `resolve_mentions`: byte ranges into the UTF-8 text, of what was
+ * [picked] and what [lookup] knows of the names typed out in full.
+ */
 fun draftMentions(
     text: String,
     picked: List<MentionSuggestion>,
     lookup: (String) -> MentionSuggestion? = { null },
-): List<DraftMention> =
-    findMentions(text, picked, lookup).map { found ->
-        DraftMention(
-            start = utf8Offset(text, found.start).toUInt(),
-            end = utf8Offset(text, found.end).toUInt(),
-            kind = when (found.suggestion.kind) {
-                SuggestionKind.User -> MentionKind.USER
-                SuggestionKind.Special -> MentionKind.SPECIAL
-                SuggestionKind.Alias -> MentionKind.ALIAS
-                SuggestionKind.Channel -> MentionKind.CHANNEL
-                SuggestionKind.Community -> MentionKind.COMMUNITY
-                SuggestionKind.Emoji -> MentionKind.EMOJI
-            },
-            id = found.suggestion.id,
-        )
+): List<DraftMention> {
+    val known = object : MentionLookup {
+        override fun lookup(token: String): MentionCandidate? = lookup(token)?.let(::candidateOf)
     }
+    return resolveMentions(wellFormed(text), picked.map(::candidateOf), known)
+}
+
+private fun candidateOf(suggestion: MentionSuggestion) = MentionCandidate(
+    kind = when (suggestion.kind) {
+        SuggestionKind.User -> MentionKind.USER
+        SuggestionKind.Special -> MentionKind.SPECIAL
+        SuggestionKind.Alias -> MentionKind.ALIAS
+        SuggestionKind.Channel -> MentionKind.CHANNEL
+        SuggestionKind.Community -> MentionKind.COMMUNITY
+        SuggestionKind.Emoji -> MentionKind.EMOJI
+    },
+    id = suggestion.id,
+    label = suggestion.label,
+    insertText = suggestion.insertText,
+    avatarFileId = suggestion.avatarFileId,
+)
 
 fun suggestionKind(kind: MentionKind): SuggestionKind = when (kind) {
     MentionKind.USER -> SuggestionKind.User
@@ -349,45 +258,19 @@ fun suggestionOf(candidate: MentionCandidate): MentionSuggestion {
     )
 }
 
-/** `formatTimeLeft`: "42 s", "12 min", "2 h 5 min". Rounded up, so it never reads "0". */
-fun timeLeftText(leftMs: Long): String {
-    val seconds = ((leftMs.coerceAtLeast(0) + 999) / 1000).coerceAtLeast(1)
-    if (seconds < 60) return "$seconds s"
-    val minutes = (seconds + 59) / 60
-    if (minutes < 60) return "$minutes min"
-    val hours = minutes / 60
-    val rest = minutes % 60
-    return if (rest == 0L) "$hours h" else "$hours h $rest min"
-}
-
-/** "Moderator, Admin and Owner". */
-fun roleList(roles: List<String>): String = when (roles.size) {
-    0 -> ""
-    1 -> roles[0]
-    else -> roles.dropLast(1).joinToString(", ") + " and " + roles.last()
-}
-
 /**
- * Whether the reader may post here (desktop's `availability_for`, the web's
- * `useComposerAvailability`): a timeout still running wins, then no post permission (read-only
- * when some roles can post). Permissions not known yet leave the composer open.
+ * Whether the reader may post here, by core's `post_refusal`: a timeout still running wins, then no
+ * post permission (read-only when some roles can post). Permissions not known yet leave it open.
  */
 fun composerAccess(permissions: ChannelPermissions?, channelName: String, nowMs: Long): ComposerAccess {
     permissions ?: return ComposerAccess.Open
-    val until = permissions.timedOutUntilMs
-    if (until != null && until > nowMs) {
-        return ComposerAccess.Blocked("Timed out, ${timeLeftText(until - nowMs)} left", BlockedKind.TimedOut)
+    val block = postBlock(permissions, permissions.post, channelName, nowMs) ?: return ComposerAccess.Open
+    val kind = when (block.kind) {
+        PostBlockKind.TIMED_OUT -> BlockedKind.TimedOut
+        PostBlockKind.NO_PERMISSION -> BlockedKind.NoPermission
+        PostBlockKind.READ_ONLY -> BlockedKind.ReadOnly
     }
-    if (!permissions.post) {
-        val where = if (channelName.isEmpty()) "this channel" else "#$channelName"
-        return if (permissions.postingRoleNames.isEmpty()) {
-            ComposerAccess.Blocked("You can't send messages in $where", BlockedKind.NoPermission)
-        } else {
-            val subject = if (channelName.isEmpty()) "This channel" else "#$channelName"
-            ComposerAccess.Blocked("$subject is read-only. Only ${roleList(permissions.postingRoleNames)} can post.", BlockedKind.ReadOnly)
-        }
-    }
-    return ComposerAccess.Open
+    return ComposerAccess.Blocked(block.text, kind)
 }
 
 /**
@@ -607,7 +490,9 @@ class ComposerStore(
     fun pick(suggestion: MentionSuggestion) {
         val (text, caret) = insertMention(draft.text, draft.selection.end, suggestion.insertText)
         synchronized(lock) {
-            if (picked.none { it == suggestion }) picked += suggestion
+            // Last again when picked before: of two with the same words, core takes the last.
+            picked -= suggestion
+            picked += suggestion
         }
         setField(TextFieldValue(text, TextRange(caret)), signal = true)
     }

@@ -25,6 +25,7 @@ use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::commands::messages::{OpenFailure, open_failure};
+use semaphore_core::composer::{PostRefusal, post_refusal};
 pub use semaphore_core::model::mime_for;
 use semaphore_core::model::{AttachmentView, FileBody, OutgoingFile};
 use semaphore_core::model::{
@@ -1282,22 +1283,21 @@ pub fn availability_for(
     now_ms: i64,
     now: Instant,
 ) -> Availability {
-    if let Some(until_ms) = permissions.timed_out_until_ms
-        && until_ms > now_ms
-    {
-        return Availability::TimedOut {
-            until: Some(now + Duration::from_millis((until_ms - now_ms) as u64)),
-            reason: None,
-        };
-    }
-    if !may_post {
-        if permissions.posting_role_names.is_empty() {
-            return Availability::NoPermission { channel_name };
+    match post_refusal(permissions, may_post, now_ms) {
+        Some(PostRefusal::TimedOut { left }) => {
+            return Availability::TimedOut {
+                until: Some(now + left),
+                reason: None,
+            };
         }
-        return Availability::ReadOnly {
-            channel_name,
-            posting_roles: permissions.posting_role_names.clone(),
-        };
+        Some(PostRefusal::NoPermission) => return Availability::NoPermission { channel_name },
+        Some(PostRefusal::ReadOnly) => {
+            return Availability::ReadOnly {
+                channel_name,
+                posting_roles: permissions.posting_role_names.clone(),
+            };
+        }
+        None => {}
     }
     Availability::Open {
         can_attach: permissions.attach,
