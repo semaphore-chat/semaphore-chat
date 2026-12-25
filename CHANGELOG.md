@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Moderate from a call:** open someone's sheet to change their roles, time them out, kick or ban them, as far as your role allows. (#1714)
 - **Call options:** mute one stream without muting the person, see who you muted for yourself, and show only people who share a camera or screen. (#1716)
 - **Call buttons say why they can't be used,** and push to talk works while you watch a shared screen in fullscreen. (#1715)
-<!-- TODO (#____): Android floating window (picture in picture) -->
+- **A call with video stays in a small floating window** when you leave the app, with mute, camera off and leave. (#1719)
 - **Reading messages:** tap a quote to go to the original. Messages show when they are pinned, come from an app or were removed by someone, and threads show when the last reply was. Select part of a message, save files and sounds, see pictures in pinned messages and change playback speed. (#1691)
 - **Writing messages:** mention suggestions show the right people in direct messages and private channels, slow mode counts down, an edit that couldn't be saved is offered back, and pictures show small before and while they are sent. (#1691)
 - **Paste pictures into a message,** and send GIFs and stickers from your keyboard. (#1711)
@@ -107,6 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Open message menus and questions stay with their message after the app is restored. (#1701)
 - Installing an update no longer cuts off a call, and asks first while an upload is running. (#1701)
 - Push to talk keeps holding when your finger slides. (#1671)
+- Sharing into the running app no longer opens a second copy of it. (#1719)
 - A shared screen is shown whole instead of cropped, and unmuting someone or their stream brings back the volume you had set. (#1716)
 - Answering from a headset or car right after the ring no longer takes 5 seconds or leaves its buttons without effect. (#1642)
 - The call notification keeps Resume while on hold, and leaving a call can no longer leave you shown in the room. (#1636)
