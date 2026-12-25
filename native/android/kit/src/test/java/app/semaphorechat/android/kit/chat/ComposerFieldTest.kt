@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsFocused
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.pressKey
@@ -206,7 +208,12 @@ class ComposerFieldTest {
     private fun ctrl(code: Int) {
         val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-            field().performKeyPress(ComposeKeyEvent(KeyEvent(0L, 0L, action, code, 0, meta)))
+            // Robolectric gives a letter even with Ctrl held, which would be typed; a phone gives none.
+            val event = object : KeyEvent(0L, 0L, action, code, 0, meta) {
+                override fun getUnicodeChar() = 0
+                override fun getUnicodeChar(metaState: Int) = 0
+            }
+            field().performKeyPress(ComposeKeyEvent(event))
         }
         rule.waitForIdle()
     }
@@ -216,7 +223,7 @@ class ComposerFieldTest {
         clipboard(ClipData.newRawUri("picture", picture))
         show()
         type("here")
-        ctrl(KeyEvent.KEYCODE_V)
+        paste()
         assertEquals(listOf(listOf(picture)), received)
         assertField("here")
     }
@@ -231,7 +238,7 @@ class ComposerFieldTest {
             },
         )
         show()
-        ctrl(KeyEvent.KEYCODE_V)
+        paste()
         assertEquals(listOf(listOf(picture, second)), received)
         assertField("look at these")
     }
@@ -240,7 +247,7 @@ class ComposerFieldTest {
     fun wordsOnThePicturesOwnItemAreKept() {
         clipboard(ClipData("one", arrayOf("image/png", "text/plain"), ClipData.Item("a cat", null, picture)))
         show()
-        ctrl(KeyEvent.KEYCODE_V)
+        paste()
         assertEquals(listOf(listOf(picture)), received)
         assertField("a cat")
     }
@@ -249,7 +256,7 @@ class ComposerFieldTest {
     fun aLinkOnTheClipboardIsStillWords() {
         clipboard(ClipData.newPlainText("link", "https://example.com/a.png"))
         show()
-        ctrl(KeyEvent.KEYCODE_V)
+        paste()
         assertTrue(received.isEmpty())
         assertField("https://example.com/a.png")
     }
@@ -273,6 +280,12 @@ class ComposerFieldTest {
         field().performClick()
         rule.waitForIdle()
         assertTrue(inputConnection().first.contentMimeTypes.orEmpty().isEmpty())
+    }
+
+    /** The system's paste, as its menu and TalkBack run it. */
+    private fun paste() {
+        field().performSemanticsAction(SemanticsActions.PasteText)
+        rule.waitForIdle()
     }
 
     private fun clipboard(clip: ClipData) =

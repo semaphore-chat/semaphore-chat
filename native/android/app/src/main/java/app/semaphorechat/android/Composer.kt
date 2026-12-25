@@ -500,7 +500,7 @@ class ComposerStore(
         val reply: ComposerMode.Replying?,
     )
 
-    private val stateFlow = MutableStateFlow(ComposerModel())
+    private val stateFlow = MutableStateFlow(ComposerModel(onContent = onContent))
     val state: StateFlow<ComposerModel> = stateFlow
 
     /** Typing signals, sent one after another in the order they were made. */
