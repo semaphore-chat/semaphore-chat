@@ -326,7 +326,7 @@ object SemaphoreHost {
         // A call service start put off while in the background is made now, while visible.
         session?.voice?.foregrounded()
         // A ring moves from the notification into the app, unless it is only the small window.
-        session?.incoming?.setForeground(readable)
+        ringOnScreen(readable)
         session?.uploads?.returned()
         // An unreachable restore tries again now that the app is on screen.
         session?.model?.appForegrounded()
@@ -434,6 +434,10 @@ object SemaphoreHost {
     @Volatile
     private var small = false
 
+    /** Tells the ring whether the app can show it; replaced only by a test. */
+    @Volatile
+    internal var ringOnScreen: (Boolean) -> Unit = { session?.incoming?.setForeground(it) }
+
     /** The app is on screen at full size: it can show a ring or a friend request itself. */
     val readable: Boolean get() = inForeground && !small
 
@@ -443,7 +447,7 @@ object SemaphoreHost {
      */
     fun smallWindow(on: Boolean) {
         small = on
-        session?.incoming?.setForeground(readable)
+        ringOnScreen(readable)
         if (on) {
             // Releases a held talk button and closes the call details sheet.
             session?.voice?.backgrounded()

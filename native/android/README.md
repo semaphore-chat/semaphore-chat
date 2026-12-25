@@ -345,6 +345,10 @@ entry with the scenario's incoming request on its badge, Accept on Pending, Add 
 username, and Block (confirmed) then Unblock on a friend's profile. The other side of each request
 is the scenario's: the fake server serves one signed-in user, not a second live client.
 
+`DevicePictureInPictureTest` leaves the app from a call with a watched share: the window draws it,
+its Mute and Leave reach the server, coming back shows the large or fullscreen share, closing the
+window or leaving with no picture stays in the call, and a ring in the window is a notification.
+
 `DeviceUnfoldTest` unfolds and folds the phone with `wm size` (800 dp, back, 1250 dp, back) (the window is always reset, also on failure): MainActivity handles the size change itself, so the activity stays the same
 instance, and a channel's composer and a settings page's field keep their typed text and their focus.
 
@@ -639,6 +643,34 @@ SDK's manifest asks for). A share under your own name, from another device, gets
 
 `DeviceVoiceTest.watchingAnotherParticipantsShareOpensItLarge` publishes a share from a second
 room in the test itself and watches it from the app.
+
+## The call's window (picture-in-picture)
+
+Leaving the app from the call page while a picture is showing shrinks the call into Android's own
+floating window. `MainActivity` itself is the window (`supportsPictureInPicture`, on no other
+activity); no second activity, library, permission or setting of ours (Android has a switch per
+app, and a refusal is harmless).
+
+- **When.** The call page is the top route, the call is connected or reconnecting and not on hold,
+  and a picture is already playing (`windowPicture`: the large one, a watched share, the last
+  speaker's watched camera, any watched camera, your own). It never starts a Watch. Android 12+
+  enters by itself from the parameters (`setAutoEnterEnabled`); 8 to 11 from `onUserLeaveHint`,
+  held off while a permission dialog is opened.
+- **What is drawn.** The app stays composed at its old size and is not drawn (`FrozenWhile`), so
+  coming back shows the page, sheets, scroll and fullscreen as left. `CallWindowTile` is drawn
+  instead. The page's renderers stay 3 s after the window opens, and the window's 3 s after it
+  closes: LiveKit looks at a view's size only 2 s after a layout change.
+- **Buttons** are `PendingIntent`s to `CallService`, the notification's own (`CallIntents`). Push
+  to talk and listen-only calls have no mic button; a mic Android refused is a disabled one, so
+  nothing in the window can open it.
+- **Not on screen.** In the window the app is visible but not readable
+  (`SemaphoreHost.readable`): a DM ring and a friend request are notifications, a held talk button
+  is released, and an answered call joins once the app is full size again.
+- **Closing** the window keeps the call, as leaving the app does. A call that ends while in it
+  finishes the activity a second later.
+
+`DevicePictureInPictureTest` covers it on the emulator (Android 14). The way in of Android 8 to 11
+is proved by `CallWindowRobolectricTest` alone.
 
 ### Voice & video settings
 

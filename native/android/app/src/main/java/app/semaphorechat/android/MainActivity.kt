@@ -456,10 +456,7 @@ internal fun Screens(
         val rings = ring?.takeIf { it.dmGroupId == id }
         if (rings != null) model.answerRingingCall(rings, name, video) else joinDm(id, name, video, false, false)
     }
-    LaunchedEffect(answer, inWindow) {
-        // Joined only at full size: the window can't open the permission dialog.
-        if (inWindow) return@LaunchedEffect
-        val request = answer ?: return@LaunchedEffect
+    AnswerEffect(answer, inWindow) { request ->
         AppLog.i("SemaphoreRing", "answering")
         model.answerHandled()
         joinDm(request.dmGroupId, request.name, request.video, request.held, true)

@@ -148,6 +148,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Replay capture, trim, share; clip library | missing (FFI replay calls unused but `retry_replay`) | — | #1184 |
 | Voice | Voice diagnostics sheet, join-failure report | done: Call options › Call details (engine stats through `MediaEngineHost.diagnostics`, Copy report); classified failed-join alert with Retry and Details; core sends the join-failure report. Call options also opens Settings > Voice & video | `screens/CallDetails.kt`, `app/voice/StatsSummary.kt` | #1185 |
 | Voice | Why a call ended, and why a join failed | done: core's words for every ending (joined from another device, removed, channel closed, access lost, declined, connection lost) and failed join, the same as desktop; Retry only where it can help; a room closed because everyone lost the server is rejoined | `screens/CallNotices.kt`, `app/CallNoticeAdapter.kt`, `app/voice/LiveKitRoomGateway.kt` | #907 |
+| Voice | Call in a floating window (picture-in-picture) | done (tried on the emulator, not on a phone): leaving the app from the call page while a picture shows shrinks the call into Android's own window: the large picture, else a watched share, else a camera; Mute (or Resume), Turn off camera and Leave; closing it keeps the call; a ring or friend request while it is up is a notification. Android 12+ enters by itself, 8 to 11 from the home gesture. Turned off in the app's page of Android's settings | `app/CallWindow.kt`, `app/InWindow.kt`, `screens/CallWindowModels.kt`, `kit/voice/CallWindowTile.kt` | |
 | Voice | Keep awake during a call | done: the call keeps running with the screen off; the screen itself stays on while the call page shows a picture | `app/KeepAwake.kt`, `screens/KeepScreenOn.kt` | |
 | Voice | Call notification with mute / camera | done (Android only) | `app/CallNotification.kt:101` | |
 
@@ -246,14 +247,14 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Communities and channels | 13 | 0 | 0 | 0 | 0 |
 | Messaging | 37 | 0 | 0 | 0 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 27 | 0 | 1 | 0 | 1 |
+| Voice, video, replay | 28 | 0 | 1 | 0 | 1 |
 | Presence | 3 | 0 | 0 | 0 | 0 |
 | Notifications | 10 | 0 | 0 | 0 | 1 |
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 7 | 0 | 0 | 0 | 1 |
 | Platform | 9 | 0 | 0 | 0 | 1 |
-| **Total** | **145** | **0** | **1** | **0** | **8** |
+| **Total** | **146** | **0** | **1** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 

@@ -5,6 +5,7 @@ package app.semaphorechat.android
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,12 +64,7 @@ internal fun InWindow(
             windowKept = false
         }
     }
-    val over = active && call == null && answer == null && telecomAnswer == null
-    UiEffect(over) {
-        if (!over) return@UiEffect
-        delay(CALL_GONE_MS)
-        window.close()
-    }
+    CloseWhenOver(active && call == null && answer == null && telecomAnswer == null, window::close)
 
     Box {
         FrozenWhile(active) {
@@ -92,5 +88,27 @@ internal fun InWindow(
                 }
             }
         }
+    }
+}
+
+/** [close]s the window once [over] (no call and none being answered) has held for a moment. */
+@Composable
+internal fun CloseWhenOver(over: Boolean, close: () -> Unit) {
+    UiEffect(over) {
+        if (!over) return@UiEffect
+        delay(CALL_GONE_MS)
+        close()
+    }
+}
+
+/**
+ * [join]s the answer that waits, at full size only: the small window can't open the permission
+ * dialog a join may need. Coming back from the window joins it.
+ */
+@Composable
+internal fun <T : Any> AnswerEffect(answer: T?, inWindow: Boolean, join: (T) -> Unit) {
+    LaunchedEffect(answer, inWindow) {
+        if (inWindow) return@LaunchedEffect
+        join(answer ?: return@LaunchedEffect)
     }
 }

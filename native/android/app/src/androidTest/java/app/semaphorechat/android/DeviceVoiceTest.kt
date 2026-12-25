@@ -1209,7 +1209,7 @@ internal class LiveKitAdmin(val url: String, private val key: String, private va
 }
 
 /** Another participant sharing their screen: a room of its own, publishing grey frames. */
-private class ScreenSharer(private val room: Room, private val capturer: GreyFrames) {
+internal class ScreenSharer(private val room: Room, private val capturer: GreyFrames) {
     fun stop() = runBlocking {
         capturer.stopCapture()
         room.disconnect()
@@ -1248,7 +1248,7 @@ private class ScreenSharer(private val room: Room, private val capturer: GreyFra
 }
 
 /** Plain grey frames at a steady rate, as a capture would deliver them. */
-private class GreyFrames : VideoCapturer {
+internal class GreyFrames : VideoCapturer {
     private var observer: CapturerObserver? = null
 
     @Volatile
