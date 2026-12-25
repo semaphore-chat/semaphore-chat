@@ -56,39 +56,6 @@ class CommunitySettingsModelsTest {
     }
 
     @Test
-    fun statusFollowsTheWebsPrecedence() {
-        assertEquals(InviteStatus.Active, inviteStatus(invite(), now))
-        // Expired wins over used up and disabled.
-        assertEquals(InviteStatus.Expired, inviteStatus(invite(uses = 10, disabled = true, validUntil = now - 1), now))
-        // The end itself still counts as active ("strictly after").
-        assertEquals(InviteStatus.Active, inviteStatus(invite(validUntil = now), now))
-        assertEquals(InviteStatus.UsedUp, inviteStatus(invite(uses = 10, disabled = true), now))
-        assertEquals(InviteStatus.Disabled, inviteStatus(invite(disabled = true), now))
-        // No limit, or a limit of 0, is never used up.
-        assertEquals(InviteStatus.Active, inviteStatus(invite(uses = 99, maxUses = null), now))
-        assertEquals(InviteStatus.Active, inviteStatus(invite(uses = 99, maxUses = 0), now))
-    }
-
-    @Test
-    fun reusesMyNewestGoodDefaultLinkOnly() {
-        val older = invite("older", createdAt = now - 2 * day)
-        val newer = invite("newer", createdAt = now - day)
-        assertEquals("newer", reusableInvite(listOf(older, newer), now)?.code)
-        // Someone else's, used up, expired, disabled, other limits or lifetimes: none of them.
-        assertNull(reusableInvite(listOf(invite(mine = false)), now))
-        assertNull(reusableInvite(listOf(invite(uses = 10)), now))
-        assertNull(reusableInvite(listOf(invite(createdAt = now - 8 * day)), now))
-        assertNull(reusableInvite(listOf(invite(disabled = true)), now))
-        assertNull(reusableInvite(listOf(invite(maxUses = 25)), now))
-        assertNull(reusableInvite(listOf(invite(maxUses = null)), now))
-        assertNull(reusableInvite(listOf(invite(validUntil = null)), now))
-        assertNull(reusableInvite(listOf(invite(validUntil = now - day + day)), now))
-        // A few seconds between the client's clock and the server's still counts as 7 days.
-        assertEquals("c", reusableInvite(listOf(invite(validUntil = now - day + 7 * day + 5_000)), now)?.code)
-        assertNull(reusableInvite(emptyList(), now))
-    }
-
-    @Test
     fun optionsDefaultToTheWebsQuickInvite() {
         val options = InviteOptions()
         assertEquals(InviteExpiry.Week, options.expiry)
@@ -110,12 +77,12 @@ class CommunitySettingsModelsTest {
     fun rowsWriteTheirDatesOut() {
         val zone = ZoneOffset.UTC
         // 1_800_000_000_000 is 15 Jan 2027, 08:00 UTC.
-        val row = inviteRow(invite(uses = 3), "link", now, zone)
+        val row = inviteRow(invite(uses = 3), InviteStatus.Active, "link", now, zone)
         assertEquals("Uses 3/10 · Expires Jan 21, 2027", row.details)
         assertEquals("By Ada · Jan 14, 2027", row.createdBy)
         assertEquals("Uses 2 · Never expires", inviteDetails(invite(uses = 2, maxUses = null, validUntil = null), now, zone))
         assertEquals("Uses 0/10 · Expired Jan 14, 2027", inviteDetails(invite(validUntil = now - day), now, zone))
-        assertEquals("By Deleted user · Jan 14, 2027", inviteRow(invite().copy(createdBy = null), null, now, zone).createdBy)
+        assertEquals("By Deleted user · Jan 14, 2027", inviteRow(invite().copy(createdBy = null), InviteStatus.Active, null, now, zone).createdBy)
     }
 
     @Test

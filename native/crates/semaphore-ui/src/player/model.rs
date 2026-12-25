@@ -117,8 +117,9 @@ pub struct Shown {
 
 /// The state-to-element mapping of the video player. `has_frame`: a decoded frame is on the
 /// surface (the engine shows the first one on open); `controls_awake`: the pointer moved within
-/// [`HIDE_AFTER`], which only matters while playing.
-pub fn video_shown(phase: &Phase, has_frame: bool, controls_awake: bool) -> Shown {
+/// [`HIDE_AFTER`], which only matters while playing. `waiting`: the first frame or a seek is
+/// late, so the spinner goes over whatever picture there is.
+pub fn video_shown(phase: &Phase, has_frame: bool, controls_awake: bool, waiting: bool) -> Shown {
     let picture = if has_frame && !matches!(phase, Phase::Idle | Phase::Failed(_)) {
         Picture::Surface
     } else {
@@ -132,6 +133,10 @@ pub fn video_shown(phase: &Phase, has_frame: bool, controls_awake: bool) -> Show
         Phase::Buffering => (Center::Spinner, true),
         Phase::Ended => (Center::Replay, true),
         Phase::Failed(error) => (Center::Failed(failure_of(error)), false),
+    };
+    let center = match phase {
+        Phase::Playing | Phase::Paused if waiting => Center::Spinner,
+        _ => center,
     };
     Shown {
         picture,

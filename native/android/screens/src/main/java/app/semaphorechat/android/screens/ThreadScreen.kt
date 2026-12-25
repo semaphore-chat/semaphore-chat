@@ -194,12 +194,9 @@ fun ThreadScreen(
             actions,
             onMoreReactions = emoji?.let { { key -> reactId = messages.firstOrNull { it.key == key }?.id } },
             emoji = emoji,
-            onSelectText = { selectId = it.id },
+            onSelectText = { selectId = it.savedId },
         )
-        SelectTextSheet(
-            selectId?.let { id -> messages.firstOrNull { it.id == id && !it.removed }?.copyText },
-            onClose = { selectId = null },
-        )
+        SelectTextSheet(selectId, messages, ready = chat.face == ChatFace.Ready, onClose = { selectId = null })
         ReactionPickerSheet(emoji, reactMessage, onClose = { reactId = null }, actions)
         ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
     }

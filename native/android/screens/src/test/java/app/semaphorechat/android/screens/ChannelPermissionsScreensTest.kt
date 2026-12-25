@@ -52,12 +52,17 @@ class ChannelPermissionsScreensTest {
     private val info = ChannelPermissionsInfo(
         editable = true,
         roles = listOf(PresetRole("admin", "Admin", belowMe = false), PresetRole("mods", "Mods", belowMe = true), PresetRole("crew", "Crew", belowMe = true)),
-        missing = mapOf(PresetCard.Announcement to listOf("CREATE_MESSAGE")),
     )
     private val access = AccessModel(
         PresetChoice(PresetCard.ReadOnly, listOf("admin", "mods")),
         PresetCard.ReadOnly,
         keptRoleIds = listOf("admin"),
+        cards = listOf(
+            PresetCardState(PresetCard.Normal),
+            PresetCardState(PresetCard.ReadOnly),
+            PresetCardState(PresetCard.Announcement, "You need send messages to use this"),
+            PresetCardState(PresetCard.ModsOnly, "Coming soon"),
+        ),
     )
 
     private fun model(access: AccessModel = this.access, info: ChannelPermissionsInfo = this.info) =
@@ -132,7 +137,7 @@ class ChannelPermissionsScreensTest {
                 MatrixActionGroup(
                     "chat",
                     listOf(
-                        MatrixActionRow("CREATE_MESSAGE", TriStateValue.Deny, inheritedAllowed = true, needsAllowFor = listOf("Admin")),
+                        MatrixActionRow("CREATE_MESSAGE", TriStateValue.Deny, inheritedAllowed = true, allowAboveWarning = "Admin would lose this."),
                         MatrixActionRow("ATTACH_FILES", TriStateValue.Inherit, disabled = true, reason = "Why not."),
                     ),
                 ),
@@ -228,12 +233,6 @@ class ChannelPermissionsScreensTest {
         assertTrue("indented by $gap", gap <= Tokens.Space.Xs)
     }
 
-    @Test
-    fun whoIsKeptReadsRightForOneRoleAndForSeveral() {
-        assertEquals("Kept for Admin, which ranks at or above yours.", ChannelPermissionsText.keptFor(listOf("Admin")))
-        assertEquals("Kept for Admin, Owner, which rank at or above yours.", ChannelPermissionsText.keptFor(listOf("Admin", "Owner")))
-    }
-
     private fun showRefused(readingAgain: Boolean) = show {
         ChannelPermissionsScreen(
             model(access.copy(dirty = true)).copy(conflict = "Changed meanwhile.", readingAgain = readingAgain),
@@ -268,7 +267,7 @@ class ChannelPermissionsScreensTest {
 
     @Test
     fun normalsAttachSwitchStaysOnWithoutAttachFiles() {
-        val normal = info.copy(missing = mapOf(PresetCard.Normal to listOf("ATTACH_FILES")))
+        val normal = info.copy(canTurnOffAttach = false)
         show { ChannelPermissionsScreen(model(access.copy(choice = PresetChoice(PresetCard.Normal)), normal), ChannelPermissionsActions(), onBack = {}) }
         rule.onNodeWithTag(ChannelPermissionsTags.ATTACH).assertIsNotEnabled()
         rule.onNodeWithText(ChannelPermissionsText.ATTACH_LOCKED).assertExists()

@@ -164,5 +164,5 @@ Follow [Semantic Versioning](https://semver.org/): MAJOR (breaking), MINOR (feat
 | Issue | Solution |
 |-------|----------|
 | Auto-update not working | Check that the `native-preview-feed` release serves the new version |
-| Build failures | Check Actions logs, verify Node.js v20 compat |
+| Build failures | Check the Actions logs |
 | Version mismatch | Verify tag format matches expected patterns |

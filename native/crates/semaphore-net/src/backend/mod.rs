@@ -1090,13 +1090,22 @@ impl HttpBackend {
     /// [`snapshot`](Self::snapshot) on a client with the long read deadline, for a call that
     /// takes minutes. Built per call, like an upload's.
     fn long_snapshot(&self) -> BackendResult<Snapshot> {
+        self.snapshot_within(crate::LONG_READ)
+    }
+
+    /// [`long_snapshot`](Self::long_snapshot) for the replay preview's snapshot.
+    fn preview_snapshot(&self) -> BackendResult<Snapshot> {
+        self.snapshot_within(self.inner.timeouts.snapshot)
+    }
+
+    fn snapshot_within(&self, deadline: Duration) -> BackendResult<Snapshot> {
         let state = self.inner.lock();
         let url = state
             .server_url
             .clone()
             .ok_or_else(|| failure("no server URL is set"))?;
         let timeouts = Timeouts {
-            read: self.inner.timeouts.read.max(crate::LONG_READ),
+            read: self.inner.timeouts.read.max(deadline),
             ..self.inner.timeouts
         };
         let client = self
@@ -1122,6 +1131,15 @@ impl HttpBackend {
         Fut: Future<Output = Result<ResponseValue<T>, Error<()>>>,
     {
         self.call_via(Self::long_snapshot, call).await
+    }
+
+    /// [`call`](Self::call) with the preview snapshot's read deadline.
+    async fn call_snapshot<T, F, Fut>(&self, call: F) -> BackendResult<ResponseValue<T>>
+    where
+        F: Fn(Arc<Client>) -> Fut,
+        Fut: Future<Output = Result<ResponseValue<T>, Error<()>>>,
+    {
+        self.call_via(Self::preview_snapshot, call).await
     }
 
     async fn call_via<T, F, Fut>(

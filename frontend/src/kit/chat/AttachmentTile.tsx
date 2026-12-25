@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type JSX } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type JSX } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
@@ -8,6 +8,8 @@ import { standOutFill, tintBase, useSurface, type Surface } from '../theme/onSur
 import { transientProps } from '../theme/transientProps';
 import { Icon } from '../display/Icon';
 import { Spinner } from '../display/Spinner';
+import { CONTROLS_HEIGHT, MediaLoading, MediaStatus } from '../display/MediaLoading';
+import { useVideoWait } from '../display/videoWait';
 import { LinearProgress } from '../display/LinearProgress';
 import { Button } from '../controls/Button';
 import { IconButton } from '../controls/IconButton';
@@ -141,6 +143,7 @@ const PlayBadge = styled('span')(({ theme }) => {
 /** A video playing in its box: the browser's own controls. */
 const VideoBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface; $w: number; $h: number; $fill: boolean }>(
   ({ theme, $on, $w, $h, $fill }) => ({
+    position: 'relative',
     width: $fill ? '100%' : `${$w}px`,
     maxWidth: '100%',
     aspectRatio: $fill ? '16 / 9' : `${$w} / ${$h}`,
@@ -151,6 +154,47 @@ const VideoBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Sur
     '& video': { display: 'block', width: '100%', height: '100%', objectFit: 'contain' },
   }),
 );
+
+/**
+ * A box under either of these has no room for the loading view's words. With the browser's controls in the box (a
+ * later wait) they take their height from it too.
+ */
+const WORDS_MIN = { width: tokens.space['3xl'] * 5, height: tokens.control.lg * 2 };
+
+/**
+ * The browser's player in its box, under the loading view until it has a picture, and again while it buffers. Its
+ * controls appear with the first frame, when playback is held back, or on an error.
+ */
+function VideoPlayer({ box, on, fill, name, src, poster, tabIndex, player }: {
+  box: { width: number; height: number };
+  on: Surface;
+  fill: boolean;
+  name: string;
+  src: string;
+  poster?: string;
+  tabIndex: number;
+  player: (element: HTMLVideoElement | null) => void;
+}): JSX.Element {
+  const wait = useVideoWait();
+  const { ref: waitRef } = wait;
+  const attach = useCallback(
+    (element: HTMLVideoElement | null) => {
+      waitRef(element);
+      player(element);
+    },
+    [waitRef, player],
+  );
+  // A `fill` box is a card's width: room for the words.
+  const compact = !fill && (box.width < WORDS_MIN.width || box.height < WORDS_MIN.height + (wait.controls ? CONTROLS_HEIGHT : 0));
+  return (
+    <VideoBox $on={on} $w={box.width} $h={box.height} $fill={fill}>
+      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- a file someone sent has no caption track to give */}
+      <video ref={attach} src={src} poster={poster} controls={wait.controls} playsInline preload="metadata" aria-label={name} tabIndex={tabIndex} {...wait.handlers} />
+      {wait.waiting && <MediaLoading words="Loading" compact={compact} clearOfControls={wait.controls} />}
+      <MediaStatus words={wait.waiting ? 'Loading' : undefined} />
+    </VideoBox>
+  );
+}
 
 /** An audio file playing: its name and size over the browser's own controls. */
 const AudioBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface }>(({ theme, $on }) => ({
@@ -296,6 +340,9 @@ function Tile({
   // Play was pressed with focus on it: when the player replaces the button, focus moves to the player (never the page).
   const focusPlayer = useRef(false);
   const player = useRef<HTMLMediaElement | null>(null);
+  const keepPlayer = useCallback((element: HTMLVideoElement | null) => {
+    player.current = element;
+  }, []);
   const playing = (kind === 'video' || kind === 'audio') && src !== undefined;
   useLayoutEffect(() => {
     if (playing && focusPlayer.current) {
@@ -327,10 +374,17 @@ function Tile({
     const box = imageBox(width, height);
     if (src !== undefined) {
       return (
-        <VideoBox $on={on} $w={box.width} $h={box.height} $fill={fill}>
-          {/* eslint-disable-next-line jsx-a11y/media-has-caption -- a file someone sent has no caption track to give */}
-          <video ref={(el) => void (player.current = el)} src={src} poster={poster} controls autoPlay playsInline preload="metadata" aria-label={name} tabIndex={tabIndex ?? 0} />
-        </VideoBox>
+        <VideoPlayer
+          key={src}
+          box={box}
+          on={on}
+          fill={fill}
+          name={name}
+          src={src}
+          poster={poster}
+          tabIndex={tabIndex ?? 0}
+          player={keepPlayer}
+        />
       );
     }
     return (
@@ -348,7 +402,14 @@ function Tile({
         {poster !== undefined && !failed && (
           <Picture src={poster} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
         )}
-        <PlayBadge aria-hidden="true">{busy ? <Spinner size="md" /> : <Icon name="Play" size="lg" />}</PlayBadge>
+        {busy ? (
+          // The button says it is busy.
+          <MediaLoading words="Loading" compact={!fill && (box.width < WORDS_MIN.width || box.height < WORDS_MIN.height)} />
+        ) : (
+          <PlayBadge aria-hidden="true">
+            <Icon name="Play" size="lg" />
+          </PlayBadge>
+        )}
       </ImageButton>
     );
   }

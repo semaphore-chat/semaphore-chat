@@ -150,6 +150,7 @@ fi
 
 APP_EXE_ABS="$(absolute "$APP_EXE")"
 LICENCES_ABS="$(absolute "$LICENCES")"
+PROJECT_LICENCE_ABS="$(absolute "$ROOT/LICENSE.md")"
 ICON_ABS="$(absolute "$NATIVE_DIR/packaging/windows/semaphore-chat.ico")"
 mkdir -p "$OUT_DIR"
 OUT_DIR_ABS="$(cd "$OUT_DIR" && pwd)"
@@ -181,6 +182,7 @@ echo "package-windows: semaphore-app $VERSION ($VERSION_QUAD) -> $OUT_FILE"
   -DVERSION_QUAD="$VERSION_QUAD" \
   -DAPP_EXE="$APP_EXE_ABS" \
   -DLICENCES="$LICENCES_ABS" \
+  -DPROJECT_LICENCE="$PROJECT_LICENCE_ABS" \
   -DICON="$ICON_ABS" \
   -DOUT_FILE="$NSIS_OUT_FILE" \
   "$NATIVE_DIR/packaging/windows/installer.nsi"

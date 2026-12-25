@@ -28,9 +28,18 @@ tokio = { workspace = true, features = ["rt-multi-thread", "time", "macros"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The GDBus session connection libwebrtc asks the ScreenCast portal over (src/video/portal_bus.rs).
+# The versions vendored libwebrtc uses; it links the same libraries already.
+[target.'cfg(target_os = "linux")'.dependencies]
+gio-sys = "0.21"
+glib = "0.21"
+
 # The interface name rule our webrtc-sys patch filters ICE gathering with (tests/network_filter.rs).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 webrtc-sys = { version = "0.3.53", default-features = false }
+# The fake portal tests/portal_restore.rs puts on a private bus. async-io, never tokio
+# (scripts/check-zbus-tokio.sh).
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [dev-dependencies]
 anyhow.workspace = true

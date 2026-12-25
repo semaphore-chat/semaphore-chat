@@ -8384,6 +8384,8 @@ dependencies = [
  "base64 0.22.1",
  "cpal",
  "futures-util",
+ "gio-sys",
+ "glib",
  "gpui-kit",
  "hmac",
  "libc",
@@ -8397,6 +8399,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "webrtc-sys",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -8471,8 +8474,12 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "url",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "x11rb",
  "zbus 5.19.0",
 ]
 

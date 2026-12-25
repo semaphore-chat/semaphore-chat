@@ -34,8 +34,7 @@ We take security seriously. If you discover a security vulnerability, please rep
 The following are in scope:
 - Semaphore Chat backend API
 - Semaphore Chat frontend application
-- Electron desktop application
-- Native desktop client (`native/`)
+- Native desktop and Android apps (`native/`)
 - Docker images and Helm charts
 - Authentication and authorization flaws
 - Data exposure vulnerabilities

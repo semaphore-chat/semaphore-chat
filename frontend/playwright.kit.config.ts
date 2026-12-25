@@ -9,7 +9,7 @@ import { defineConfig, devices } from '@playwright/test';
  * KIT_STATIC=1, which serves build-ladle/ with `ladle preview`.
  *
  * Chromium runs every spec; Firefox and WebKit run the specs tagged @keyboard (focus and Tab order differ most
- * there). Playwright's WebKit on Linux focuses a clicked button, unlike Safari: a spec that needs Safari's click
+ * there) or @engines (media loading). Playwright's WebKit on Linux focuses a clicked button, unlike Safari: a spec that needs Safari's click
  * emulates it (overlay-stack.spec.ts).
  */
 const PORT = 61000;
@@ -37,8 +37,8 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    { name: 'firefox', use: { ...devices['Desktop Firefox'] }, grep: /@keyboard/ },
-    { name: 'webkit', use: { ...devices['Desktop Safari'] }, grep: /@keyboard/ },
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] }, grep: /@keyboard|@engines/ },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, grep: /@keyboard|@engines/ },
   ],
   webServer: process.env.KIT_STATIC
     ? {

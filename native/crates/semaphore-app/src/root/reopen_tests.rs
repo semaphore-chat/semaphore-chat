@@ -634,3 +634,81 @@ fn the_shell_says_that_settings_were_not_saved(cx: &mut TestAppContext) {
     .expect("window");
     let _ = std::fs::remove_file(&dir);
 }
+
+/// A system picker with a choice it can repeat (#1034), counting what it's told to forget.
+#[derive(Default)]
+struct RepeatingPicker {
+    nothing_to_repeat: bool,
+    forgotten: std::sync::atomic::AtomicUsize,
+}
+
+impl semaphore_core::platform::ScreenCapture for RepeatingPicker {
+    fn picker(&self) -> semaphore_core::platform::PickerKind {
+        semaphore_core::platform::PickerKind::System
+    }
+    fn sources(
+        &self,
+        _thumbnail_px: u32,
+    ) -> Result<Vec<semaphore_core::platform::CaptureSource>, semaphore_core::platform::CoreError>
+    {
+        Ok(Vec::new())
+    }
+    fn can_repeat(&self) -> bool {
+        !self.nothing_to_repeat
+    }
+    fn forget_pick(&self) {
+        self.forgotten
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn picking_app(cx: &mut TestAppContext, picker: Arc<RepeatingPicker>) -> App {
+    let app = app(cx, 900.);
+    app.app.root.update(cx, |root, _| {
+        root.services.as_mut().expect("services").screens = picker;
+    });
+    app
+}
+
+/// What the share dialog offers to repeat, opened as the bar's button asks for it.
+fn offered(app: &App, cx: &mut TestAppContext) -> Option<bool> {
+    cx.update_window(app.app.window, |_, window, cx| {
+        app.app.root.update(cx, |root, cx| {
+            let kind = semaphore_core::platform::PickerKind::System;
+            root.voice_request(
+                crate::voice::VoiceRequest::OpenShareDialog(kind),
+                window,
+                cx,
+            );
+            root.share.as_ref().expect("the share dialog").portal_again
+        })
+    })
+    .expect("window")
+}
+
+#[gpui_kit::test]
+fn the_share_dialog_offers_the_last_system_choice_only_when_there_is_one(cx: &mut TestAppContext) {
+    let app = picking_app(cx, Arc::default());
+    assert_eq!(offered(&app, cx), Some(true));
+    let app = picking_app(
+        cx,
+        Arc::new(RepeatingPicker {
+            nothing_to_repeat: true,
+            ..Default::default()
+        }),
+    );
+    assert_eq!(offered(&app, cx), None);
+}
+
+#[gpui_kit::test]
+fn signing_out_forgets_the_system_choice(cx: &mut TestAppContext) {
+    let picker = Arc::new(RepeatingPicker::default());
+    let mut app = picking_app(cx, picker.clone());
+    let forgotten = || picker.forgotten.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(forgotten(), 0);
+    app.runtime
+        .block_on(app.core.core.sign_out())
+        .expect("signed out");
+    app.pump(cx);
+    assert!(forgotten() >= 1);
+}

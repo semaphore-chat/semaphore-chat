@@ -64,16 +64,16 @@ class RoleAssignModelsTest {
 
     @Test
     fun manageRolesShowsOnlyWithTheRightAndYourselfAlways() {
-        val them = ModerationTarget(canChangeRoles = true)
+        val them = ModerationTarget(changeRoles = null)
         assertNull(manageRolesEntry(them, assignRoles = false))
         assertNull(manageRolesEntry(null, assignRoles = true))
         assertEquals(ManageRolesEntry(), manageRolesEntry(them, assignRoles = true))
         // Their rank: shown, off, with why.
-        assertEquals(ManageRolesEntry(Blocked.Rank), manageRolesEntry(ModerationTarget(rolesNotAllowed = Blocked.Rank), assignRoles = true))
+        assertEquals(ManageRolesEntry(Blocked.Rank), manageRolesEntry(ModerationTarget(changeRoles = Blocked.Rank), assignRoles = true))
         // Core says the permission is missing: none.
-        assertNull(manageRolesEntry(ModerationTarget(rolesNotAllowed = Blocked.Missing), assignRoles = true))
+        assertNull(manageRolesEntry(ModerationTarget(changeRoles = Blocked.Missing), assignRoles = true))
         // Yourself: core lets anyone with it change their own roles below theirs.
-        val self = ModerationTarget(notAllowed = Blocked.SelfTarget, rolesNotAllowed = Blocked.SelfTarget)
+        val self = ModerationTarget(changeRoles = Blocked.SelfTarget)
         assertEquals(ManageRolesEntry(), manageRolesEntry(self, assignRoles = true))
     }
 
@@ -82,7 +82,7 @@ class RoleAssignModelsTest {
         val format = ChatFormat(java.time.ZoneId.of("UTC"), use24Hour = true) { 0L }
         assertNull(memberModeration(null, format, assignRoles = true).manageRoles)
         assertNull(memberModeration(Load.Failed("x"), format, assignRoles = true).manageRoles)
-        val ready = memberModeration(Load.Ready(ModerationTarget(canChangeRoles = true)), format, assignRoles = true)
+        val ready = memberModeration(Load.Ready(ModerationTarget(changeRoles = null)), format, assignRoles = true)
         assertEquals(ManageRolesEntry(), ready.manageRoles)
         assertEquals(emptyList<ModerationRow>(), ready.rows)
     }

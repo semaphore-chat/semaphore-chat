@@ -95,7 +95,6 @@ class CoreSettings(private val core: SemaphoreCoreInterface) : SettingsBackend {
 
 /** Core's settings as the form's values (the web's `valuesFromServer`). */
 fun notificationValues(settings: NotificationSettings): NotificationValues = NotificationValues(
-    enabled = settings.desktopEnabled,
     dmNotifications = settings.dmNotifications,
     friendRequests = settings.friendRequests,
     channelLevel = channelLevel(settings.defaultLevel),
@@ -117,7 +116,8 @@ fun notificationPatch(values: NotificationValues, saved: NotificationValues, sav
     val sendHours = values.dndStart != saved.dndStart || values.dndEnd != saved.dndEnd ||
         (values.doNotDisturb && !saved.doNotDisturb)
     return NotificationSettingsPatch(
-        desktopEnabled = values.enabled,
+        // The account's "Desktop notifications": the phone has its own switch ([PushController]).
+        desktopEnabled = null,
         playSound = values.playSound,
         // The sound belongs to Android's channel settings; leave the account's choice alone.
         sound = null,

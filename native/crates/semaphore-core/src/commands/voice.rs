@@ -198,10 +198,41 @@ impl State {
     /// The room I'm connected to doesn't let me send the mic. Only once the engine says it is
     /// connected: while it joins or rejoins it has no permissions to report, which is no refusal.
     fn room_refuses_mic(&self) -> bool {
+        self.rights_known()
+            && self
+                .media
+                .as_ref()
+                .is_some_and(|media| !media.local.may_speak)
+    }
+
+    /// Connected, and the engine has said so too: only then do its `may_*` mean anything.
+    fn rights_known(&self) -> bool {
         self.voice.status == VoiceStatus::Connected
-            && self.media.as_ref().is_some_and(|media| {
-                media.status == VoiceStatus::Connected && !media.local.may_speak
-            })
+            && self
+                .media
+                .as_ref()
+                .is_some_and(|media| media.status == VoiceStatus::Connected)
+    }
+}
+
+impl State {
+    /// See [`Core::voice_timed_out_until_ms`].
+    pub(crate) fn voice_timed_out_until_ms(&self, now_ms: u64) -> Option<i64> {
+        let Some(VoiceRoom::Channel {
+            channel_id,
+            community_id: Some(community_id),
+        }) = &self.voice.room
+        else {
+            return None;
+        };
+        self.cache
+            .capabilities(&keys::scoped(keys::CAPABILITIES, community_id))?
+            .channels
+            .iter()
+            .find(|capability| capability.channel_id == *channel_id)?
+            .timed_out_until
+            .map(|at| at.as_millisecond())
+            .filter(|until| u64::try_from(*until).is_ok_and(|until| until > now_ms))
     }
 }
 
@@ -281,26 +312,11 @@ impl Core {
     /// When my community timeout ends, while I'm in a channel's call and one runs: from the
     /// channel capabilities the community's screens already load (nothing is fetched here), so
     /// the call bar can say "you can listen until ...". `None` in a DM call, with no timeout, or
-    /// while those capabilities haven't arrived. `ViewKey::Voice` doesn't say when it changes:
-    /// read it with the call.
+    /// while those capabilities haven't arrived. `ViewKey::Voice` says when it changes, but
+    /// core keeps no timer: nothing says when the time passes, so the app sets its own.
     pub fn voice_timed_out_until_ms(&self) -> Option<i64> {
-        self.read(|state| {
-            let Some(VoiceRoom::Channel {
-                channel_id,
-                community_id: Some(community_id),
-            }) = &state.voice.room
-            else {
-                return None;
-            };
-            state
-                .cache
-                .capabilities(&keys::scoped(keys::CAPABILITIES, community_id))?
-                .channels
-                .iter()
-                .find(|capability| capability.channel_id == *channel_id)?
-                .timed_out_until
-                .map(|at| at.as_millisecond())
-        })
+        let now = self.now_ms();
+        self.read(|state| state.voice_timed_out_until_ms(now))
     }
 
     /// Whether someone other than this user is in the DM's call now, asked of the server.
@@ -567,6 +583,26 @@ impl Core {
         };
         let (result, disconnect) = self.write(|state, now| {
             let is_current = state.call == call && state.voice.room.as_ref() == Some(&room);
+            // The engine dropped the call while this ran, for a reason it names (answered on
+            // another device, removed, room closed): an ending with its own words, not a failed
+            // join. So no failure is recorded, which keeps a DM from ringing again and the apps
+            // from offering Retry, and they hear the word for a join with nothing to say.
+            let named = is_current
+                .then(|| state.call_ended_early.clone().flatten())
+                .flatten()
+                .and_then(|error| {
+                    Some((VoiceEndReason::from_engine_error(&error)?, error))
+                });
+            if let Some((reason, error)) = named {
+                state.call_ended_early = None;
+                if matches!(room, VoiceRoom::Channel { .. }) {
+                    state.push_event(CoreEvent::Sound {
+                        cue: SoundCue::Error,
+                    });
+                }
+                state.voice_lost_because(Some(reason), Some(error));
+                return (Err(left()), false);
+            }
             let joined = match joined {
                 Err((class, error)) if !is_current => {
                     // Replaced while it ran: its failure is nobody's.
@@ -693,11 +729,20 @@ impl Core {
                     leave_presence(state);
                     state.view_changed(ViewKey::Voice);
                     let message = error.unwrap_or_else(|| "the call ended as it started".into());
+                    let duration_ms = now.saturating_sub(started);
+                    // A failed join to the apps too, with no report to the server.
+                    state.w4.diagnostics.last_failure = Some(JoinFailure {
+                        class: JoinFailureClass::Unknown,
+                        message: message.clone(),
+                        duration_ms,
+                        at_ms: now,
+                    });
+                    state.w4.diagnostics.last_failure_room = Some(room.clone());
                     log::warn!(
                         target: "voice",
                         "join-failed target={} error_class=call_ended duration_ms={} message=\"{}\"",
                         room_kind(&room),
-                        now.saturating_sub(started),
+                        duration_ms,
                         log_message(&message)
                     );
                     (Err(CoreError::Failed { message }), false)
@@ -1635,6 +1680,18 @@ impl Core {
                     .unwrap_or(100);
             }
             voice.participants = participants;
+            // Read before the engine's report replaces `muted`, which is also true while push to
+            // talk's key is up.
+            // Before the engine's first report, "Join muted" is all there is to go on.
+            voice.mic_off = state.voice.muted
+                || (state
+                    .media
+                    .as_ref()
+                    .map_or(state.w4_platform.join_room_muted, |media| {
+                        media.server_muted
+                    })
+                    && !state.me_server_muted());
+            voice.rights_known = state.rights_known();
             // Deafened shuts the mic, whatever the user's own mute says.
             voice.muted |= voice.deafened;
             if let Some(media) = &state.media {

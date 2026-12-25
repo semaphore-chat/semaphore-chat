@@ -164,14 +164,6 @@ enum class InviteStatus(val label: String, val tone: PillTone) {
     Disabled("Disabled", PillTone.Neutral),
 }
 
-/** Expired (strictly after its end) wins, then used up, then disabled. */
-fun inviteStatus(invite: InviteItem, nowMs: Long): InviteStatus = when {
-    invite.validUntilMs != null && nowMs > invite.validUntilMs -> InviteStatus.Expired
-    invite.maxUses != null && invite.maxUses > 0 && invite.uses >= invite.maxUses -> InviteStatus.UsedUp
-    invite.disabled -> InviteStatus.Disabled
-    else -> InviteStatus.Active
-}
-
 private const val MINUTE_MS = 60_000L
 private const val HOUR_MS = 60 * MINUTE_MS
 private const val DAY_MS = 24 * HOUR_MS
@@ -200,25 +192,6 @@ enum class InviteMaxUses(val label: String, val count: Int?) {
 data class InviteOptions(val expiry: InviteExpiry = InviteExpiry.Week, val maxUses: InviteMaxUses = InviteMaxUses.Ten) {
     /** The new invite's end, from [nowMs]; null never ends. */
     fun validUntil(nowMs: Long): Long? = expiry.durationMs?.let { nowMs + it }
-}
-
-/**
- * The invite Invite people shows on open instead of making another (no pile of links): my newest
- * active one made with the default options that has uses left. Null: make one.
- */
-fun reusableInvite(invites: List<InviteItem>, nowMs: Long): InviteItem? {
-    val defaults = InviteOptions()
-    val lifetime = defaults.expiry.durationMs!!
-    return invites
-        .filter { invite ->
-            invite.mine &&
-                inviteStatus(invite, nowMs) == InviteStatus.Active &&
-                invite.maxUses == defaults.maxUses.count &&
-                invite.validUntilMs != null &&
-                // Made with "7 days": its end is a week after it was made, give or take the trip.
-                kotlin.math.abs(invite.validUntilMs - invite.createdAtMs - lifetime) <= MINUTE_MS
-        }
-        .maxByOrNull { it.createdAtMs }
 }
 
 /** An invite row as the Invites page draws it: the dates already written out. */
@@ -279,10 +252,10 @@ fun inviteDetails(invite: InviteItem, nowMs: Long, zone: ZoneId): String {
 }
 
 /** The page's row for [invite]: newest first is the list's order, core's. */
-fun inviteRow(invite: InviteItem, link: String?, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()) = InviteRowModel(
+fun inviteRow(invite: InviteItem, status: InviteStatus, link: String?, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()) = InviteRowModel(
     code = invite.code,
     link = link,
-    status = inviteStatus(invite, nowMs),
+    status = status,
     details = inviteDetails(invite, nowMs, zone),
     createdBy = "By ${invite.createdBy ?: InviteText.DELETED_USER} · ${date(invite.createdAtMs, zone)}",
     deletable = invite.deletable,

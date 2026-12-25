@@ -8,6 +8,8 @@
 mod account;
 mod actions;
 mod admin;
+mod call_controls;
+mod call_notice;
 mod calls;
 mod common;
 mod communities;
@@ -35,6 +37,8 @@ mod voice;
 pub use account::*;
 pub use actions::*;
 pub use admin::*;
+pub use call_controls::*;
+pub use call_notice::*;
 pub use calls::*;
 pub use common::*;
 pub use communities::*;

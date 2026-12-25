@@ -6,7 +6,10 @@
 //! `videotestsrc` can't stand in: it offers its sizes and rates as ranges, and libwebrtc keeps
 //! only cameras whose modes it can list.
 //!
-//!   rig-fake-camera            runs until killed
+//! `screen` makes it a compositor's screen cast instead: the same size and rate in BGRx, a node the
+//! ScreenCast portal would name.
+//!
+//!   rig-fake-camera [screen]   runs until killed, and prints `node <id>` once it has one
 
 #[cfg(target_os = "linux")]
 fn main() -> Result<(), pipewire::Error> {
@@ -31,8 +34,12 @@ mod linux {
     const WIDTH: u32 = 640;
     const HEIGHT: u32 = 480;
     const FPS: u32 = 30;
-    /// YUY2: two bytes a pixel.
-    const STRIDE: u32 = WIDTH * 2;
+
+    #[derive(Clone, Copy)]
+    struct Picture {
+        screen: bool,
+        stride: u32,
+    }
 
     fn property(key: u32, value: Value) -> Property {
         Property {
@@ -57,7 +64,7 @@ mod linux {
     }
 
     /// Buffers big enough for a frame: the consumer (libwebrtc) leaves their size to us.
-    fn buffers() -> Vec<u8> {
+    fn buffers(stride: u32) -> Vec<u8> {
         let int = |key, value: u32| property(key, Value::Int(value as i32));
         pod_bytes(
             spa::sys::SPA_TYPE_OBJECT_ParamBuffers,
@@ -65,8 +72,8 @@ mod linux {
             vec![
                 int(spa::sys::SPA_PARAM_BUFFERS_buffers, 8),
                 int(spa::sys::SPA_PARAM_BUFFERS_blocks, 1),
-                int(spa::sys::SPA_PARAM_BUFFERS_size, STRIDE * HEIGHT),
-                int(spa::sys::SPA_PARAM_BUFFERS_stride, STRIDE),
+                int(spa::sys::SPA_PARAM_BUFFERS_size, stride * HEIGHT),
+                int(spa::sys::SPA_PARAM_BUFFERS_stride, stride),
                 int(
                     spa::sys::SPA_PARAM_BUFFERS_dataType,
                     (1 << spa::sys::SPA_DATA_MemPtr) | (1 << spa::sys::SPA_DATA_MemFd),
@@ -95,43 +102,61 @@ mod linux {
 
     pub fn run() -> Result<(), pw::Error> {
         pw::init();
+        let screen = std::env::args().nth(1).as_deref() == Some("screen");
+        // YUY2: two bytes a pixel. BGRx: four.
+        let stride = WIDTH * if screen { 4 } else { 2 };
+        let picture = Picture { screen, stride };
+        let (name, description, role) = if screen {
+            ("rig-screen", "Rig screen", "Screen")
+        } else {
+            ("rig-camera", "Rig camera", "Camera")
+        };
         let mainloop = pw::main_loop::MainLoopRc::new(None)?;
         let context = pw::context::ContextRc::new(&mainloop, None)?;
         let core = context.connect_rc(None)?;
         let stream = pw::stream::StreamRc::new(
             core,
-            "rig-camera",
+            name,
             properties! {
                 *pw::keys::MEDIA_TYPE => "Video",
                 *pw::keys::MEDIA_CLASS => "Video/Source",
-                *pw::keys::MEDIA_ROLE => "Camera",
-                *pw::keys::NODE_NAME => "rig-camera",
-                *pw::keys::NODE_DESCRIPTION => "Rig camera",
+                *pw::keys::MEDIA_ROLE => role,
+                *pw::keys::NODE_NAME => name,
+                *pw::keys::NODE_DESCRIPTION => description,
             },
         )?;
 
         let _listener = stream
             .add_local_listener_with_user_data(0u32)
-            .param_changed(|stream, _, id, param| {
+            .state_changed(|stream, _, _, state| {
+                if matches!(state, pw::stream::StreamState::Paused) {
+                    println!("node {}", stream.node_id());
+                }
+            })
+            .param_changed(move |stream, _, id, param| {
                 if id == spa::sys::SPA_PARAM_Format && param.is_some() {
-                    let (buffers, meta) = (buffers(), header_meta());
+                    let (buffers, meta) = (buffers(picture.stride), header_meta());
                     let parse = |bytes| spa::pod::Pod::from_bytes(bytes).expect("a pod parses");
                     let _ = stream.update_params(&mut [parse(&buffers), parse(&meta)]);
                 }
             })
-            .process(|stream, frame| {
+            .process(move |stream, frame| {
                 let Some(mut buffer) = stream.dequeue_buffer() else {
                     return;
                 };
                 let Some(data) = buffer.datas_mut().first_mut() else {
                     return;
                 };
-                let size = (STRIDE * HEIGHT) as usize;
+                let size = (picture.stride * HEIGHT) as usize;
                 if let Some(bytes) = data.data() {
                     if bytes.len() < size {
                         return;
                     }
-                    for row in bytes[..size].as_chunks_mut::<{ STRIDE as usize }>().0 {
+                    if picture.screen {
+                        bytes[..size].fill(*frame as u8);
+                    }
+                    let rows = if picture.screen { 0 } else { size };
+                    for row in bytes[..rows].chunks_exact_mut(picture.stride as usize) {
                         for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                             // Y0 U Y1 V for pixels 2x and 2x+1.
                             let luma = ((2 * x as u32 + *frame) % 256) as u8;
@@ -141,7 +166,7 @@ mod linux {
                 }
                 let chunk = data.chunk_mut();
                 *chunk.offset_mut() = 0;
-                *chunk.stride_mut() = STRIDE as i32;
+                *chunk.stride_mut() = picture.stride as i32;
                 *chunk.size_mut() = size as u32;
                 *frame = frame.wrapping_add(1);
             })
@@ -161,7 +186,11 @@ mod linux {
                 ),
                 property(
                     spa::sys::SPA_FORMAT_VIDEO_format,
-                    Value::Id(Id(spa::sys::SPA_VIDEO_FORMAT_YUY2)),
+                    Value::Id(Id(if screen {
+                        spa::sys::SPA_VIDEO_FORMAT_BGRx
+                    } else {
+                        spa::sys::SPA_VIDEO_FORMAT_YUY2
+                    })),
                 ),
                 property(
                     spa::sys::SPA_FORMAT_VIDEO_size,
@@ -194,7 +223,7 @@ mod linux {
         timer
             .update_timer(Some(period), Some(period))
             .into_result()?;
-        println!("rig-fake-camera: {WIDTH}x{HEIGHT} YUY2 at {FPS} fps");
+        println!("{name}: {WIDTH}x{HEIGHT} at {FPS} fps");
         mainloop.run();
         Ok(())
     }

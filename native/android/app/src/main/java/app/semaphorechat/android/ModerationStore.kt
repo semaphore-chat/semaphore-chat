@@ -26,6 +26,8 @@ import uniffi.semaphore.BanDuration
 import uniffi.semaphore.BanRequest
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.MemberAction
+import uniffi.semaphore.memberBlocked
 import uniffi.semaphore.ModerationTargetView
 import uniffi.semaphore.NotAllowed
 import uniffi.semaphore.SemaphoreCoreInterface
@@ -80,16 +82,11 @@ private fun blocked(reason: NotAllowed?): Blocked? = when (reason) {
 fun moderationTarget(view: ModerationTargetView): Load<ModerationTarget> = when (val load = view.state) {
     LoadState.Ready -> Load.Ready(
         ModerationTarget(
-            canKick = view.canKick,
-            canTimeout = view.canTimeout,
-            canRemoveTimeout = view.canRemoveTimeout,
-            canBan = view.canBan,
-            notAllowed = blocked(view.notAllowed),
-            kickNotAllowed = blocked(view.kickNotAllowed),
-            timeoutNotAllowed = blocked(view.timeoutNotAllowed),
-            banNotAllowed = blocked(view.banNotAllowed),
-            canChangeRoles = view.canChangeRoles,
-            rolesNotAllowed = blocked(view.rolesNotAllowed),
+            kick = blocked(memberBlocked(view, MemberAction.KICK)),
+            timeout = blocked(memberBlocked(view, MemberAction.TIMEOUT)),
+            removeTimeout = blocked(memberBlocked(view, MemberAction.REMOVE_TIMEOUT)),
+            ban = blocked(memberBlocked(view, MemberAction.BAN)),
+            changeRoles = blocked(memberBlocked(view, MemberAction.CHANGE_ROLES)),
             timedOutUntilMs = view.timedOutUntilMs,
         ),
     )

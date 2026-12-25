@@ -1,11 +1,13 @@
 # T11: the pinned build image plus a headless PipeWire session (daemon, WirePlumber,
 # pipewire-pulse and pw-cat), from the same archive snapshot. Dockerfile.build stays
 # unchanged so its tag, and everything that depends on it, doesn't move.
+# dbus-daemon (in the base) needs its uid in /etc/passwd, for scripts/capture-probe.sh's private bus.
 # gdb is for a crash inside libpipewire, which has no Rust backtrace.
 #
 # Built by rigs/sysaudio/image.sh, which passes BASE (the build image's tag).
 ARG BASE
 FROM ${BASE}
+ARG HOST_UID=1000
 
 # The dated archive mirror drops downloads now and then: retry, as Dockerfile.build does.
 RUN for attempt in 1 2 3 4; do \
@@ -15,3 +17,4 @@ RUN for attempt in 1 2 3 4; do \
       sleep $((attempt * 20)); \
     done \
  && rm -rf /var/cache/pacman/pkg/*
+RUN echo "builder:x:${HOST_UID}:${HOST_UID}:builder:/cache/home:/bin/sh" >> /etc/passwd

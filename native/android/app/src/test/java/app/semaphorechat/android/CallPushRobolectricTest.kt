@@ -140,6 +140,20 @@ class CallPushRobolectricTest {
     }
 
     @Test
+    fun switchedOffAndOffScreenNeitherARingNorAMissedCallShows() {
+        PrefsPushStore(app).phoneOff = true
+        val away = service().apply { appOnScreen = { false } }
+        away.onMessage(PushMessage(ring(), true), INSTANCE_DEFAULT)
+        assertTrue("no ring", manager.activeNotifications.isEmpty())
+        away.onMessage(PushMessage(cancel("ended"), true), INSTANCE_DEFAULT)
+        assertTrue("no missed call", manager.activeNotifications.isEmpty())
+        // With the app on screen it rings as ever.
+        val open = service().apply { appOnScreen = { true } }
+        open.onMessage(PushMessage(ring(startedAt = System.currentTimeMillis() + 1), true), INSTANCE_DEFAULT)
+        assertNotNull(posted(IncomingCallNotification.tag(dm)))
+    }
+
+    @Test
     fun aRingPushIsTheCallNotificationWithAnswerDeclineAndTheFullScreenRing() {
         service().onMessage(PushMessage(ring(), true), INSTANCE_DEFAULT)
         val shown = checkNotNull(posted(IncomingCallNotification.tag(dm))) { "not posted" }

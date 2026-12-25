@@ -12,7 +12,7 @@ IMAGE="semaphore-native-sysaudio:$tag"
 if ! native_image_fetch "$IMAGE"; then
   "$NATIVE_DIR/scripts/in-image.sh" --print-image >/dev/null
   echo "image: building $IMAGE" >&2
-  native_image_build "$IMAGE" -f "$NATIVE_DIR/docker/Dockerfile.sysaudio" --build-arg "BASE=$BASE" \
+  native_image_build "$IMAGE" -f "$NATIVE_DIR/docker/Dockerfile.sysaudio" --build-arg "BASE=$BASE" --build-arg "HOST_UID=$(id -u)" \
     "$NATIVE_DIR/docker"
 fi
 echo "$IMAGE"

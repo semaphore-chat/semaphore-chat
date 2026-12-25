@@ -65,8 +65,10 @@ describe('AttachmentTile: video, audio and remote pictures', () => {
     rerender(<AttachmentTile kind="video" name="clip.mp4" detail="4 MB" poster="blob:poster" src="https://app/f/1" width={1920} height={1080} onOpen={onOpen} />);
     const video = document.querySelector('video') as HTMLVideoElement;
     expect(video).toHaveAttribute('src', 'https://app/f/1');
+    // The controls come with the first frame.
+    expect(video).not.toHaveAttribute('controls');
+    fireEvent.loadedData(video);
     expect(video).toHaveAttribute('controls');
-    expect(video.autoplay).toBe(true);
     expect(video).toHaveAttribute('aria-label', 'clip.mp4');
   });
 

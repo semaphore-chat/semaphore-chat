@@ -136,9 +136,10 @@ class SettingsStoreTest {
             start: String? = null,
             end: String? = null,
             zone: String? = null,
+            playSound: Boolean = true,
         ) = NotificationSettings(
             desktopEnabled = enabled,
-            playSound = true,
+            playSound = playSound,
             sound = NotifySound.DEFAULT,
             dnd = dnd,
             dndStart = start,
@@ -230,7 +231,7 @@ class SettingsStoreTest {
     @Test
     fun editingMakesADraftWithAChangeCountAndResetDropsIt() = runTest {
         val store = notifications().also { it.read() }
-        store.change(store.ready().values.copy(enabled = false, channelLevel = ChannelLevel.Nothing))
+        store.change(store.ready().values.copy(playSound = false, channelLevel = ChannelLevel.Nothing))
         assertTrue(store.ready().dirty)
         assertEquals(2, store.ready().changes)
         store.discard()
@@ -245,10 +246,10 @@ class SettingsStoreTest {
         backend.notify = NotificationSettingsView(LoadState.Ready, aSettings(level = NotifyLevel.ALL))
         store.read()
         assertEquals(ChannelLevel.All, store.ready().values.channelLevel)
-        store.change(store.ready().values.copy(enabled = false))
+        store.change(store.ready().values.copy(playSound = false))
         backend.notify = NotificationSettingsView(LoadState.Ready, aSettings(level = NotifyLevel.MUTED))
         store.read()
-        assertFalse("the edit survives", store.ready().values.enabled)
+        assertFalse("the edit survives", store.ready().values.playSound)
         assertEquals("the saved values follow the server", 2, store.ready().changes)
     }
 
@@ -261,7 +262,7 @@ class SettingsStoreTest {
         store.save()
         runCurrent()
         val sent = backend.notifyPatches.single()
-        assertEquals(true, sent.desktopEnabled)
+        assertNull("the account's Desktop notifications are not the phone's to set", sent.desktopEnabled)
         assertEquals(NotifyLevel.ALL, sent.defaultLevel)
         assertNull("the desktop's sound choice stays", sent.sound)
         assertEquals(true, sent.dnd)
@@ -272,7 +273,7 @@ class SettingsStoreTest {
         assertFalse("saved: the bar is gone", store.ready().dirty)
         assertEquals(SettingsText.NOTIFICATIONS_SAVED, store.ready().notice?.text)
         // The next edit takes the notice away.
-        store.change(store.ready().values.copy(enabled = false))
+        store.change(store.ready().values.copy(playSound = false))
         assertNull(store.ready().notice)
     }
 
@@ -319,7 +320,7 @@ class SettingsStoreTest {
     fun thePatchLeavesTheSoundChoiceAlone() = runTest {
         val backend = FakeBackend()
         val store = notifications(backend).also { it.read() }
-        store.change(store.ready().values.copy(enabled = false))
+        store.change(store.ready().values.copy(playSound = false))
         store.save()
         runCurrent()
         assertNull(backend.notifyPatches.single().sound)
@@ -399,7 +400,7 @@ class SettingsStoreTest {
     fun aFailedSaveKeepsTheDraftSaysSoAndTheNextEditStartsOver() = runTest {
         val backend = FakeBackend().apply { fails = true }
         val store = notifications(backend).also { it.read() }
-        store.change(store.ready().values.copy(enabled = false))
+        store.change(store.ready().values.copy(playSound = false))
         store.save()
         runCurrent()
         assertTrue(store.ready().saveFailed)
@@ -411,7 +412,7 @@ class SettingsStoreTest {
         store.save()
         runCurrent()
         assertFalse(store.ready().dirty)
-        assertEquals(false, backend.notifyPatches.single().desktopEnabled)
+        assertEquals(false, backend.notifyPatches.single().playSound)
     }
 
     @Test
@@ -435,20 +436,20 @@ class SettingsStoreTest {
     fun readsDuringASaveDoNotEatTheDraftWhenTheServerRefuses() = runTest {
         val backend = FakeBackend()
         val store = notifications(backend).also { it.read() }
-        store.change(store.ready().values.copy(enabled = false))
+        store.change(store.ready().values.copy(playSound = false))
         backend.gate = CompletableDeferred()
         backend.fails = true
         store.save()
         runCurrent()
         assertTrue(store.ready().saving)
         // Core shows the sent values at once, then takes them back: neither read changes the draft.
-        backend.notify = NotificationSettingsView(LoadState.Ready, aSettings(enabled = false))
+        backend.notify = NotificationSettingsView(LoadState.Ready, aSettings(playSound = false))
         store.read()
-        backend.notify = NotificationSettingsView(LoadState.Ready, aSettings(enabled = true))
+        backend.notify = NotificationSettingsView(LoadState.Ready, aSettings(playSound = true))
         store.read()
         backend.gate!!.complete(Unit)
         runCurrent()
-        assertFalse("the draft is still the user's", store.ready().values.enabled)
+        assertFalse("the draft is still the user's", store.ready().values.playSound)
         assertTrue(store.ready().saveFailed)
         assertTrue(store.ready().dirty)
     }
@@ -460,7 +461,7 @@ class SettingsStoreTest {
         store.save()
         runCurrent()
         assertTrue(backend.notifyPatches.isEmpty())
-        store.change(store.ready().values.copy(enabled = false))
+        store.change(store.ready().values.copy(playSound = false))
         backend.gate = CompletableDeferred()
         store.save()
         store.save()
@@ -477,12 +478,12 @@ class SettingsStoreTest {
         val store = notifications().also { it.read() }
         store.flag()
         assertFalse(store.ready().flagged)
-        store.change(store.ready().values.copy(enabled = false))
+        store.change(store.ready().values.copy(playSound = false))
         store.flag()
         assertTrue(store.ready().flagged)
-        store.change(store.ready().values.copy(enabled = true))
+        store.change(store.ready().values.copy(playSound = true))
         assertFalse("an edit clears the flag", store.ready().flagged)
-        store.change(store.ready().values.copy(enabled = false))
+        store.change(store.ready().values.copy(playSound = false))
         store.close()
         store.open()
         store.read()
@@ -501,7 +502,7 @@ class SettingsStoreTest {
         val queued = mutableListOf<() -> Unit>()
         val store = NotificationsStore(backend, this, { "UTC" }, { queued += it }).also { it.open(); it.read() }
         assertEquals(1, reads)
-        store.change((store.form.value as Load.Ready).value.values.copy(enabled = false))
+        store.change((store.form.value as Load.Ready).value.values.copy(playSound = false))
         store.save()
         runCurrent()
         assertEquals("the read waits for the collector", 1, reads)
@@ -516,7 +517,7 @@ class SettingsStoreTest {
         val section = app.semaphorechat.android.screens.SettingsSection.Notifications
         settings.open(section)
         settings.notifications.read()
-        settings.notifications.change((settings.notifications.form.value as Load.Ready).value.values.copy(enabled = false))
+        settings.notifications.change((settings.notifications.form.value as Load.Ready).value.values.copy(playSound = false))
         assertTrue((settings.notifications.form.value as Load.Ready).value.dirty)
         // The screen is disposed (a rotation): only hidden.
         settings.hide(section)

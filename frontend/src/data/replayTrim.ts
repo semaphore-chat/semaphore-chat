@@ -27,15 +27,18 @@ const BEING_MADE_WAIT_MS = 10_000;
 const MAX_BEING_MADE_RETRIES = 6;
 /** How long to wait for the answer to why the video failed */
 const PROBE_TIMEOUT_MS = 10_000;
-/** A seek or a stall shorter than this shows no spinner */
-const BUFFERING_SPINNER_DELAY_MS = 300;
-/** How long after the metadata the spinner waits for a frame: iOS holds the first seek back until a tap */
+/** A seek or a stall shorter than this shows no loading view */
+const BUFFERING_SPINNER_DELAY_MS = 150;
+/** A wait longer than this says so */
+export const SLOW_AFTER_MS = 10_000;
+/** How long after the metadata (or the last bytes) the spinner waits for a frame: iOS holds the first seek back until a tap */
 const FIRST_FRAME_TIMEOUT_MS = 5_000;
 
 export const PREVIEW_FAILED_MESSAGE = 'Could not load the video preview. Please try again.';
 export const PREVIEW_TOOK_TOO_LONG_MESSAGE = 'The preview took too long. Try again.';
 export const PREVIEW_EXPIRED_MESSAGE = 'This replay preview has expired.';
 export const PREVIEW_TOO_MANY_MESSAGE = 'Too many preview requests. Wait a minute, then try again.';
+export const PREVIEW_NOT_READY_MESSAGE = 'The preview is still not ready. Try again.';
 
 class SnapshotTimeoutError extends Error {}
 
@@ -94,6 +97,21 @@ async function videoErrorMessage(url: string, request: AbortController): Promise
     clearTimeout(timer);
   }
   return PREVIEW_FAILED_MESSAGE;
+}
+
+/** Whether the preview's box has a picture on its way (not a failure, and not the "nothing recorded" line). */
+export function trimWaiting(trim: {
+  sessionLoading: boolean;
+  hasActiveSession: boolean;
+  nothingRecorded: boolean;
+  error: string | null;
+  maxDuration: number;
+  isLoading: boolean;
+  isBuffering: boolean;
+}): boolean {
+  if (trim.sessionLoading) return true;
+  if (!trim.hasActiveSession || trim.nothingRecorded || trim.error) return false;
+  return trim.maxDuration === 0 || trim.isLoading || trim.isBuffering;
 }
 
 export interface UseReplayTrimOptions {
@@ -203,6 +221,8 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
     ) {
       if (autoCountRef.current >= MAX_WARMUP_SNAPSHOTS) {
         autoStoppedRef.current = true;
+        // Nothing else will ask again: say so, with Retry (the server's own reason stays if it gave one)
+        setError((current) => current ?? PREVIEW_NOT_READY_MESSAGE);
         return;
       }
       autoCountRef.current += 1;
@@ -314,13 +334,25 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
     // video says nothing about that load.
     const handleReady = () => {
       clearTimeout(firstFrameTimer);
+      firstFrameTimer = undefined;
       stopWaiting();
       if (snapshotSettledRef.current) setIsLoading(false);
+    };
+    // Gives up on a frame once the browser has stopped asking for it (iOS): a slow load is still loading
+    const awaitFirstFrame = () => {
+      clearTimeout(firstFrameTimer);
+      firstFrameTimer = setTimeout(() => {
+        if (video.networkState === HTMLMediaElement.NETWORK_LOADING && video.readyState < 2) awaitFirstFrame();
+        else handleReady();
+      }, FIRST_FRAME_TIMEOUT_MS);
     };
     const handleLoadedMetadata = () => {
       video.currentTime = startTimeRef.current;
       setCurrentTime(startTimeRef.current);
-      firstFrameTimer = setTimeout(handleReady, FIRST_FRAME_TIMEOUT_MS);
+      awaitFirstFrame();
+    };
+    const handleProgress = () => {
+      if (firstFrameTimer !== undefined) awaitFirstFrame();
     };
     const handleError = () => {
       clearTimeout(firstFrameTimer);
@@ -335,6 +367,7 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
     };
     const listeners: [string, () => void][] = [
       ['loadedmetadata', handleLoadedMetadata],
+      ['progress', handleProgress],
       ['seeking', startWaiting],
       ['waiting', startWaiting],
       // The first one is the seek above landing: there is a frame to show
@@ -479,13 +512,36 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
     setSnapshotRequest((n) => n + 1);
   }, []);
 
+  const hasActiveSession = !!sessionInfo?.hasActiveSession;
+  // The last snapshot was empty and the buffer still has no time in it
+  const nothingRecorded = warmingUp && maxDuration === 0 && !sessionInfo?.totalDurationSeconds;
+  const waiting = trimWaiting({
+    sessionLoading,
+    hasActiveSession,
+    nothingRecorded,
+    error,
+    maxDuration,
+    isLoading,
+    isBuffering,
+  });
+  const [isSlow, setIsSlow] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setIsSlow(true), SLOW_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+      setIsSlow(false);
+    };
+  }, [waiting]);
+
   return {
     videoRef: attachVideo,
     sessionLoading,
-    hasActiveSession: !!sessionInfo?.hasActiveSession,
+    hasActiveSession,
     isLoading,
     isBuffering,
-    warmingUp,
+    isSlow,
+    nothingRecorded,
     error,
     isPlaying,
     currentTime,

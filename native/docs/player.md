@@ -225,9 +225,11 @@ crate isn't linked at all. Bytes, MB = 10^6:
   process-wide setting, shared with libwebrtc's H.264 decoder, so the player can't route its
   own messages without changing libwebrtc's. FFmpeg's default prints warnings to stderr (for
   example "Protocol name not provided" for custom I/O).
-- **`semaphore-player::range`**: `RangeSource` reads 1 MiB blocks with `Range` through
-  `HttpBackend::file_range` (bearer token, one refresh on a refused token, as every call), four
-  blocks ahead, 3 retries with backoff for network errors, 5xx and 429, none for the rest. The
+- **`semaphore-player::range`**: `RangeSource` reads 2 MiB blocks with `Range` through
+  `HttpBackend::file_range` (bearer token, one refresh on a refused token, as every call), three
+  blocks ahead, 3 retries with backoff for network errors, 5xx and 429, none for the rest.
+  Requests are paced per server route (files, preview snapshots), and a seek drops the
+  read-ahead still waiting for its turn. The
   `BlockCache` is memory only: 16 MiB per player, 32 MiB in all, least recently used out
   first, freed when a player goes. `http_opener` puts it behind `DesktopPlayers`.
 - **The fake server** answers `Range` on `GET /api/file/{id}` as the backend does (206 with
