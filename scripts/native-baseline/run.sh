@@ -5,8 +5,8 @@
 # Usage: scripts/native-baseline/run.sh [options]
 #
 #   --ticket NAME        test-stack ticket (default native-baseline)
-#   --app DIR            linux-unpacked directory (default: this checkout's)
-#   --build              package this checkout first
+#   --app DIR            linux-unpacked directory (required: main can't package the app any
+#                        more, so take one from a release up to 0.16.1)
 #   --out DIR            results directory (default scripts/native-baseline/out;
 #                        an earlier run's directory is emptied first, any other
 #                        non-empty directory is refused)
@@ -22,7 +22,7 @@
 #   --host               run the app on this desktop, not in the container
 #   --no-sandbox         with --host, if Chromium's sandbox can't start here
 #   --keep               leave the backend, LiveKit and databases running
-#   --dry-run            build, measure disk, start and seed the stack, then stop before
+#   --dry-run            measure disk, start and seed the stack, then stop before
 #                        launching the app (checks the harness without a window)
 #
 # Writes <out>/results.json, valid against result.schema.json. Exits 2 if it is
@@ -43,7 +43,7 @@ die() { echo "native-baseline: $*" >&2; exit 1; }
 log() { echo "native-baseline: $*" >&2; }
 
 TICKET=native-baseline
-APP="$ROOT/frontend/release/linux-unpacked"
+APP=
 OUT="$HERE/out"
 STEPS="$ALL_STEPS"
 MESSAGES=5000
@@ -51,12 +51,11 @@ SCALE=1
 COLD_RUNS=0
 LOAD_WAIT=180
 RELEASE=
-BUILD=false KEEP=false HOST=false NO_SANDBOX_FLAG=false DRY_RUN=false
+KEEP=false HOST=false NO_SANDBOX_FLAG=false DRY_RUN=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ticket) TICKET="$2"; shift 2 ;;
     --app) APP="$(cd "$2" && pwd)"; shift 2 ;;
-    --build) BUILD=true; shift ;;
     --out) mkdir -p "$2"; OUT="$(cd "$2" && pwd)"; shift 2 ;;
     --steps) STEPS="$2"; shift 2 ;;
     --messages) MESSAGES="$2"; shift 2 ;;
@@ -74,6 +73,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$MESSAGES" =~ ^[1-9][0-9]*$ ]] || die "--messages must be a positive integer"
 has_step() { [[ ",$STEPS," == *",$1,"* ]]; }
+[[ -x "$APP/semaphore-chat" ]] || die "no packaged app at '$APP' (pass --app)"
 
 mkdir -p "$OUT"
 if [[ -n "$(ls -A "$OUT")" ]]; then
@@ -97,12 +97,6 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-
-if [[ "$BUILD" == true ]]; then
-  log "packaging this checkout"
-  "${STACK[@]}" run-frontend sh -c 'pnpm run build:all && pnpm run electron-builder:linux --dir --publish never'
-fi
-[[ -x "$APP/semaphore-chat" ]] || die "no packaged app at $APP (run with --build, or pass --app)"
 
 IMAGE="native-baseline:$(sha256sum "$HERE/Dockerfile" | cut -c1-12)"
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then

@@ -9,6 +9,4 @@ for t in t2-list t3-selection t11-sysaudio t1-video; do
   echo "===== $t ====="
   "$here/$t.sh" "$@" || failed+=("$t")
 done
-echo "===== baseline --short ====="
-"$here/baseline.sh" --short "$@" || failed+=("baseline")
-if [ "${#failed[@]}" -eq 0 ]; then echo "desk: all five ran"; else echo "desk: FAILED or refused: ${failed[*]}"; exit 1; fi
+if [ "${#failed[@]}" -eq 0 ]; then echo "desk: all four ran"; else echo "desk: FAILED or refused: ${failed[*]}"; exit 1; fi
