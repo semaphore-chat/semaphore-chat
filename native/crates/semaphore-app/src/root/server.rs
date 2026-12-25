@@ -314,20 +314,31 @@ impl AppRoot {
     }
 
     /// The server in use keeps its address and gets this name, or none.
-    fn rename_server(&mut self, url: String, name: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn rename_server(
+        &mut self,
+        url: String,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let saved = name.clone().map(|name| SavedServerName {
             url: url.clone(),
             name,
         });
         self.update_settings(cx, |settings| settings.server_name = saved);
-        let shown = name
-            .or_else(|| {
-                self.server_info
-                    .as_ref()
-                    .filter(|info| info.url == url)
-                    .and_then(|info| info.name.clone())
-            })
-            .unwrap_or_else(|| server_label(&url));
+        // Core's, not `self.server_info`: a restored start has probed, the sign-in screen hasn't.
+        let own = self
+            .core()
+            .and_then(|core| core.server_info())
+            .filter(|info| info.url == url)
+            .and_then(|info| info.name);
+        let name = name.or(own);
+        if let Some(services) = &self.services {
+            let (data_dir, url, name) = (services.data_dir.clone(), url.clone(), name.clone());
+            self.list_job(move || {
+                semaphore_core::servers::rename(&data_dir, &url, name.as_deref());
+            });
+        }
+        let shown = name.unwrap_or_else(|| server_label(&url));
         self.server = Some((url, shown));
         self.refresh_desktop_tab(cx);
     }
@@ -387,6 +398,13 @@ impl AppRoot {
     ) {
         match after_sign_out(&mut self.server_change.switch, &result) {
             SignedOut::Adopt => {
+                // Before the server changes, so the list's entry for the one left says so.
+                if let (Some(services), Some((old, _))) = (&self.services, &before.0) {
+                    let (data_dir, old) = (services.data_dir.clone(), old.clone());
+                    self.list_job(move || {
+                        semaphore_core::servers::record_sign_out(&data_dir, &old);
+                    });
+                }
                 if let Some(core) = self.core() {
                     core.adopt_server(info);
                 }

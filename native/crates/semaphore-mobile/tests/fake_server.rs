@@ -1118,3 +1118,55 @@ fn registers_with_an_invite_and_resets_a_password_through_the_exports() {
     wait_signed_in_and_connected(&resetting);
     resetting.host.shutdown();
 }
+
+/// `servers.json` from data folders as 0.17.0 leaves them, and through sign-out and a change of
+/// server (`semaphore_core::servers`).
+#[test]
+fn the_server_list_is_made_from_last_server_and_follows_the_session() {
+    use semaphore_core::servers::ServerList;
+    let (server, other) = (Server::start(), Server::start());
+    let secrets = Arc::new(MemSecrets::default());
+    let list = |dir: &std::path::Path| {
+        ServerList::load(dir, semaphore_mobile::read_last_server(dir).as_deref())
+    };
+
+    // None: no list.
+    let dir = fresh_dir();
+    launch(&dir, secrets.clone()).host.shutdown();
+    assert!(!dir.join("servers.json").exists());
+
+    // Signed out: `last-server` and no token.
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(LAST_SERVER_FILE), format!("{}\n", server.url())).unwrap();
+    let app = launch(&dir, secrets.clone());
+    assert!(dir.join("servers.json").exists(), "made at the start");
+    let entry = list(&dir).servers.remove(0);
+    assert!(entry.legacy && entry.account.is_none());
+    sign_in(&app, &server);
+    until("the account", || list(&dir).servers[0].account.is_some());
+    app.host.shutdown();
+    drop(app);
+
+    // Signed in, as 0.17.0 leaves it: a token and `last-server`, no list.
+    std::fs::remove_file(dir.join("servers.json")).unwrap();
+    let app = launch(&dir, secrets);
+    block_on(app.core.restore_session(server.url())).expect("restored");
+    until("the account", || list(&dir).servers[0].account.is_some());
+    let id = list(&dir).servers[0].id.clone();
+    assert!(list(&dir).servers[0].legacy);
+
+    block_on(app.core.sign_out()).expect("signed out");
+    until("the sign-out", || list(&dir).servers[0].account.is_none());
+    assert_eq!(list(&dir).servers[0].id, id, "the entry stays");
+
+    // Another server: its entry replaces the old one.
+    sign_in(&app, &other);
+    until("the other server", || {
+        let now = list(&dir);
+        now.servers.len() == 1
+            && now.servers[0].url == other.url()
+            && now.servers[0].account.is_some()
+    });
+    assert!(list(&dir).servers[0].legacy);
+    app.host.shutdown();
+}

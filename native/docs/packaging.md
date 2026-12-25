@@ -489,8 +489,9 @@ compiled in:
 | Tray/window icon | `crates/semaphore-platform-desktop/assets/icon.png`, `include_bytes!` in `icon.rs` (rendered from `branding/`, see `branding/README.md`) |
 | Windows exe icon and version | `packaging/windows/semaphore-chat.ico` and VERSIONINFO, embedded by `crates/semaphore-app/build.rs` (rc.exe, Windows builds only) |
 
-The only files the running app reads are the user's: `settings.json`, `last-server`, the
-single-instance lock/socket, attachments the user picks, and downloads the user chooses. The
+The only files the running app reads are the user's: `settings.json`, `last-server`,
+`servers.json` (one that doesn't read is kept as `servers.json.corrupt`), the single-instance
+lock/socket, attachments the user picks, and downloads the user chooses. The
 package's own icon and `.desktop` file are for the desktop environment, not for the binary. This
 was confirmed by running `--version` in a container with no `/usr/share/semaphore` tree and by
 reading the asset loaders (`semaphore-ui/src/kit/assets.rs` falls back to gpui-kit's embedded

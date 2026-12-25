@@ -39,6 +39,7 @@ use semaphore_core::platform::{
     Clock, CoreError, CoreEvent, EventSink, MediaEngine, SecretStore as CoreSecretStore,
 };
 use semaphore_core::realtime::Realtime as _;
+use semaphore_core::servers;
 use semaphore_core::{Core, Services};
 use semaphore_ffi::{CoreListener, ForeignMedia, MediaEngineHost, SemaphoreCore, WallClock};
 use semaphore_net::socket::SocketConfig;
@@ -54,9 +55,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// The file in `data_dir` that names the server signed in to last. Not a secret: the token is in
-/// the secret store. The desktop app's name for the same file.
-pub const LAST_SERVER_FILE: &str = "last-server";
+pub use semaphore_core::servers::{LAST_SERVER_FILE, read_last_server};
 
 /// Keeps secrets between runs: the refresh token per server, and this install's device id.
 ///
@@ -250,6 +249,8 @@ fn build(
             reason: format!("cannot start the runtime: {error}"),
         })?;
     let data_dir = PathBuf::from(config.data_dir);
+    // Before anything signs in: `servers.json` comes to name what `last-server` does.
+    servers::start(&data_dir, |_| None);
     let last_server = read_last_server(&data_dir);
     let client = ClientInfo::mobile(config.user_agent, config.device_name).map_err(|error| {
         StartError::Failed {
@@ -515,14 +516,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The server signed in to last, if any.
-pub fn read_last_server(data_dir: &Path) -> Option<String> {
-    std::fs::read_to_string(data_dir.join(LAST_SERVER_FILE))
-        .ok()
-        .map(|text| text.trim().to_owned())
-        .filter(|url| !url.is_empty())
-}
-
 /// Durable when it returns `Ok`: the temp file is synced before it replaces the old one, and
 /// the directory after, so a power loss leaves the old name or the new one, never an empty file.
 pub fn write_last_server(data_dir: &Path, url: &str) -> std::io::Result<()> {
@@ -542,7 +535,8 @@ pub fn write_last_server(data_dir: &Path, url: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Remembers the server once a session on it is signed in: desktop's `remember_server`.
+/// Keeps `servers.json` with the session, and remembers the server once a session on it is
+/// signed in: desktop's `record_server`.
 struct Remember {
     /// Set right after the core is built, before anything can sign in; cleared at shutdown,
     /// because the core holds this (through its sink) and would otherwise never be freed.
@@ -562,16 +556,8 @@ impl Remember {
         let Some(core) = lock(&self.core).clone() else {
             return;
         };
-        if !matches!(core.session(), SessionState::SignedIn { .. }) {
-            return;
-        }
-        if self.backend.server_url().is_none()
-            || lock(&self.remembered).as_deref() == self.backend.server_url().as_deref()
-        {
-            return;
-        }
-        // Off the caller's thread, which may be the UI's. One job at a time, each writing the
-        // server signed in to when it runs, so two quick changes can't land out of order.
+        // Off the caller's thread, which may be the UI's. One job at a time, each writing what
+        // holds when it runs, so two quick changes can't land out of order.
         let this = self.clone();
         // Detached: the job holds its own Arc, and a runtime already shut down just drops it.
         drop(self.runtime.spawn_blocking(move || {
@@ -579,7 +565,11 @@ impl Remember {
             let Some(url) = this.backend.server_url() else {
                 return;
             };
-            if lock(&this.remembered).as_deref() == Some(url.as_str()) {
+            // Before `last-server` changes: a list rebuilt now is rebuilt from the old one.
+            servers::record_session(&this.data_dir, &core, &url, None);
+            if !matches!(core.session(), SessionState::SignedIn { .. })
+                || lock(&this.remembered).as_deref() == Some(url.as_str())
+            {
                 return;
             }
             match write_last_server(&this.data_dir, &url) {

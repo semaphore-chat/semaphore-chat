@@ -8,6 +8,7 @@ use crate::runtime::{Activity, Exec, net_runtime};
 use crate::voice::{self, FramesSink};
 use semaphore_core::platform::{Clock, ScreenCapture, SecretStore};
 use semaphore_core::realtime::Realtime as _;
+use semaphore_core::servers::LAST_SERVER_FILE;
 use semaphore_core::{Core, CoreEvent, EventSink, Services as CoreServices};
 use semaphore_media_livekit::audio::AudioIo;
 use semaphore_media_livekit::{DesktopScreenCapture, EngineOptions, LiveKitEngine, VideoSources};
@@ -17,16 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-/// The file that names the server signed in to last. Not a secret: the token is in the keyring.
-const LAST_SERVER_FILE: &str = "last-server";
-
-/// The server signed in to last, if any.
-pub fn read_last_server(data_dir: &Path) -> Option<String> {
-    std::fs::read_to_string(data_dir.join(LAST_SERVER_FILE))
-        .ok()
-        .map(|text| text.trim().to_owned())
-        .filter(|url| !url.is_empty())
-}
+pub use semaphore_core::servers::read_last_server;
 
 /// Remembers the server for the next start.
 pub fn write_last_server(data_dir: &Path, url: &str) {
