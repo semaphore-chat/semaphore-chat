@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
@@ -20,6 +23,7 @@ import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -58,7 +62,10 @@ private class Screen(val activity: ComponentActivity, val first: ChatModel, val 
     fun measureShorter() {
         val view = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ComposeView
         assertFalse(changed)
-        view.measure(exactly(view.width), exactly(view.height - 400))
+        val height = view.height - 400
+        // It stays that short, like over a keyboard.
+        view.layoutParams = view.layoutParams.apply { this.height = height }
+        view.measure(exactly(view.width), exactly(height))
         assertTrue("composed inside the measure", changed)
         view.layout(0, 0, view.measuredWidth, view.measuredHeight)
     }
@@ -66,12 +73,16 @@ private class Screen(val activity: ComponentActivity, val first: ChatModel, val 
     private fun exactly(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
 }
 
+/** How far the unread divider is from the list's top edge; null when it isn't laid out. */
+private fun dividerFromTop(list: LazyListState): Int? = with(list.layoutInfo) {
+    visibleItemsInfo.firstOrNull { it.contentType == ChatEntry.Unread::class }?.let { viewportEndOffset - it.offset - it.size }
+}
+
 /**
  * The chat's effects scroll its list, which measures it at once: inside a measure Compose refuses
  * that ("performMeasureAndLayout called during measure layout"). The app never gets there, because
  * the window's own dispatcher posts every effect, so it runs after the measure. No Compose rule
- * here on purpose: a rule starts effects on the spot, and there the same change does throw, as a
- * device test can when the window measures between two of the rule's frames.
+ * here on purpose: a rule starts effects on the spot, which [ChatScreenRuleMeasureTest] covers.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
@@ -97,6 +108,52 @@ class ChatScreenMeasureTest {
     @Test
     fun aConversationOpenedAgainInsideAMeasureGoesToItsDivider() {
         assertTrue(change(chat, chat.copy(unread = UnreadModel(afterKey = 19, count = 40), landing = 1)).firstVisibleItemIndex > 0)
+    }
+
+    @Test
+    fun aMentionedMessageIsShownFromInsideAMeasure() {
+        assertTrue(change(chat, chat.copy(focusKey = 19)).firstVisibleItemIndex > 0)
+    }
+}
+
+/**
+ * The same changes under a Compose rule, which starts effects on the spot: inside the measure that
+ * composed them. The device tests run like this, so a scroll there must not measure the list
+ * itself (#1717).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
+class ChatScreenRuleMeasureTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val chat = ChatModel(ChatFace.Ready, rows(60), landing = 0)
+
+    private fun change(first: ChatModel, next: ChatModel): LazyListState {
+        val screen = Screen(rule.activity, first, next)
+        rule.runOnUiThread { screen.show() }
+        rule.waitForIdle()
+        rule.runOnUiThread { screen.measureShorter() }
+        settle()
+        return screen.list
+    }
+
+    /** Reading a node lays the list out: nothing is drawn here, which does it on a device. */
+    private fun settle() = rule.onNodeWithTag(ChatText.LIST_TAG).assertIsDisplayed()
+
+    @Test
+    fun aMessageArrivesInsideAMeasure() {
+        assertEquals(0, change(chat.copy(landing = 1), chat.copy(messages = rows(61), landing = 1)).firstVisibleItemIndex)
+    }
+
+    /** The list got shorter in that measure: the divider is at the top of the list as it is now. */
+    @Test
+    fun aConversationOpenedAgainInsideAMeasureHasItsDividerAtTheTop() {
+        val list = change(chat, chat.copy(unread = UnreadModel(afterKey = 19, count = 40), landing = 1))
+        rule.waitUntil {
+            settle()
+            dividerFromTop(list) == 0
+        }
     }
 
     @Test
