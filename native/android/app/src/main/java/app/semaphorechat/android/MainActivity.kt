@@ -410,7 +410,7 @@ internal fun Screens(
     }
     // A search over its conversation leaves that conversation's sheets and panel as they are.
     val sheetRoute = anchorOf(stack)
-    val shown = rememberOpenSheets(sheetRoute)
+    val shown = rememberOpenSheets(sheetRoute, model.account)
     var micSettingsOpen by shown::micSettings
     var cameraSettingsOpen by shown::cameraSettings
     var audioOpen by shown::audio

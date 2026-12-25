@@ -153,7 +153,7 @@ fun ThreadScreen(
                     LaunchedEffect(last) {
                         if (followOwn && last != null && chat.face is ChatFace.Ready) {
                             // The list's last item: the parent, the count, then the entries.
-                            listState.scrollToItem(1 + entries.size)
+                            listState.goTo(1 + entries.size)
                             followOwn = false
                         }
                     }
@@ -278,7 +278,7 @@ private fun ThreadList(
         val focus = chat.focusKey ?: return@LaunchedEffect
         val index = entries.indexOfFirst { it.key == "m-$focus" }
         if (index >= 0) {
-            listState.scrollToItem(index + 2)
+            listState.goTo(index + 2)
             actions.onFocusShown()
         }
     }
