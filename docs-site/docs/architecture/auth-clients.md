@@ -123,9 +123,13 @@ prevents that:
 1. **The cookie is httpOnly, and a cookie refresh never answers in the body.**
    A page can't read the cookie, so it has no token to put in a request body.
    This is the protection, and it doesn't depend on any header.
-2. **A sign-in needs a password, a PKCE code, or a provider sign-in and its
-   cookie.** Script in a page can't make any of these by itself, so body
-   delivery on these endpoints gives it nothing new.
+2. **`POST /auth/login` needs a password and `POST /auth/desktop/token` a PKCE
+   code.** Script in a page can't make either by itself, so body delivery on
+   these endpoints gives it nothing new.
+3. **The provider sign-in routes (`/auth/oidc/*`) always use cookie delivery**,
+   whatever the request says it is. A provider sign-in can go through without
+   the person typing anything, and only the web app in a browser uses these
+   routes: an app signs in with `POST /auth/desktop/token`.
 
 ### The header checks are defense in depth
 

@@ -73,6 +73,10 @@ Copy the Compose file for your chosen setup:
           REPLAY_SEGMENTS_PATH: /app/storage/replay-segments
           # Caddy is the one proxy hop. The backend publishes no port, so it is only reachable through Caddy.
           TRUST_PROXY: 1
+          # Variables in .env reach the backend only when listed here. For
+          # signing in with your own provider you may need:
+          # PUBLIC_APP_URL: https://${HOST}
+          # NODE_EXTRA_CA_CERTS: /certs/ca.pem  # also mount the file
         volumes:
           - uploads:/app/backend/uploads
           - replay-data:/app/storage/replay-segments  # shared with the replay recorder

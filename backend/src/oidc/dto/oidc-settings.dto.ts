@@ -72,6 +72,14 @@ export class UpdateOidcSettingsDto {
   @IsOptional()
   @IsBoolean()
   passwordSignIn?: boolean;
+
+  /**
+   * Needed to change the issuer, client id, secret, scope or public address
+   * while password sign-in is off.
+   */
+  @IsOptional()
+  @IsBoolean()
+  confirmProviderChange?: boolean;
 }
 
 export class CheckOidcProviderDto {
@@ -107,6 +115,10 @@ export class OidcSettingsResponseDto {
   passwordSignIn: boolean;
   /** Whether the owner asking is linked to this provider. */
   youAreLinked: boolean;
+  /** Whether that link has signed in since the provider settings changed. */
+  youHaveSignedInWithIt?: boolean;
+  /** OIDC_ALLOW_INSECURE_HTTP is on. */
+  insecureHttpAllowed?: boolean;
   accountsWithoutPassword: number;
 }
 

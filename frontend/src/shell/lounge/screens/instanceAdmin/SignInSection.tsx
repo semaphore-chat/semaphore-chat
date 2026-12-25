@@ -19,6 +19,7 @@ import {
 } from '../../../../kit';
 import type { OidcSettingsResponseDto } from '../../../../api-client/types.gen';
 import {
+  changesProviderSetup,
   draftFromOidcSettings,
   oidcDraftErrors,
   oidcSettingsChanges,
@@ -123,6 +124,8 @@ function SignInForm({ settings }: { settings: OidcSettingsResponseDto }): JSX.El
     setFailure(null);
   };
   const newIssuer = base.issuerUrl !== '' && draft.issuerUrl.trim() !== base.issuerUrl;
+  // With passwords off, a mistake in the provider's settings leaves only the server command.
+  const needsConfirm = !settings.passwordSignIn && changesProviderSetup(changes);
 
   const reset = () => {
     setBase(settings);
@@ -131,15 +134,32 @@ function SignInForm({ settings }: { settings: OidcSettingsResponseDto }): JSX.El
     clear();
   };
 
+  const store = async (confirmed: boolean) => {
+    const saved = await save(confirmed ? { ...changes, confirmProviderChange: true } : changes);
+    setBase(saved);
+    setDraft(draftFromOidcSettings(saved));
+    toasts.show({ id: 'sign-in-settings', tone: 'positive', message: 'Sign-in settings saved' });
+  };
+
+  const confirmChange = useConfirmDestructive({
+    title: 'Change the provider while password sign-in is off?',
+    description:
+      'If the new settings are wrong, nobody can sign in. Stay signed in here until a provider sign-in has worked. Only the server command on this page turns passwords back on.',
+    confirmLabel: 'Save the change',
+    run: () => store(true),
+    errorMessage: (error) => getErrorMessage(error, "Couldn't save the settings. Try again."),
+  });
+
   const submit = async () => {
     if (sending.current || invalid) return;
+    if (needsConfirm) {
+      confirmChange.request();
+      return;
+    }
     sending.current = true;
     setFailure(null);
     try {
-      const saved = await save(changes);
-      setBase(saved);
-      setDraft(draftFromOidcSettings(saved));
-      toasts.show({ id: 'sign-in-settings', tone: 'positive', message: 'Sign-in settings saved' });
+      await store(false);
     } catch (error) {
       logger.error('Failed to save the sign-in settings:', getErrorMessage(error, 'no message'));
       setFailure(getErrorMessage(error, "Couldn't save the settings. Try again."));
@@ -199,10 +219,20 @@ function SignInForm({ settings }: { settings: OidcSettingsResponseDto }): JSX.El
   if (count > 0) blocked = 'Save or reset your changes first.';
   else if (!settings.enabled) blocked = 'Turn on sign-in with your provider and save it first.';
   else if (!settings.youAreLinked) blocked = 'Connect your own account to the provider first, so you are not locked out.';
+  else if (settings.youHaveSignedInWithIt === false) {
+    blocked = 'Sign in once with your provider first, then turn passwords off.';
+  }
 
   return (
     <Stack gap="lg">
       <AdminHeading title="Sign-in" description={DESCRIPTION} />
+
+      {settings.insecureHttpAllowed && (
+        <Alert severity="warning" title="Unencrypted providers are allowed">
+          OIDC_ALLOW_INSECURE_HTTP is on, so the client secret and tokens can travel unencrypted. It is for tests and
+          closed networks only.
+        </Alert>
+      )}
 
       <SettingsGroup title="Provider">
         <Stack gap="md">
@@ -389,6 +419,7 @@ function SignInForm({ settings }: { settings: OidcSettingsResponseDto }): JSX.El
         </Stack>
       </SettingsGroup>
       {turnOff.dialog}
+      {confirmChange.dialog}
       {footer}
     </Stack>
   );

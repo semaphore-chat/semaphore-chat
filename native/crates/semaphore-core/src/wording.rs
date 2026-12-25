@@ -218,16 +218,18 @@ pub fn sign_in_methods_note(
 /// What the "Remove provider link" confirm says.
 pub fn remove_provider_link_description(has_password: bool, password_sign_in: bool) -> String {
     let base = "This signs them out everywhere.";
-    if !password_sign_in {
-        format!(
+    match (has_password, password_sign_in) {
+        (true, true) => base.to_owned(),
+        (true, false) => format!(
             "{base} Password sign-in is off, so they can't sign in until they're linked again or passwords are turned back on."
-        )
-    } else if !has_password {
-        format!(
+        ),
+        (false, true) => format!(
             "{base} They have no password, so they can't sign in until you set one with Reset password."
-        )
-    } else {
-        base.to_owned()
+        ),
+        // Connecting again takes the account's password.
+        (false, false) => format!(
+            "{base} They have no password, so they can't connect again until you set one with Reset password."
+        ),
     }
 }
 
@@ -383,5 +385,8 @@ mod sign_in_tests {
         );
         assert!(remove_provider_link_description(false, true).contains("Reset password"));
         assert!(remove_provider_link_description(true, false).contains("Password sign-in is off"));
+        let neither = remove_provider_link_description(false, false);
+        assert!(neither.contains("can't connect again until you set one"), "{neither}");
+        assert!(!neither.contains("turned back on"), "{neither}");
     }
 }

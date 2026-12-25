@@ -20,6 +20,7 @@ import {
   OidcStartLinkedRequestDto,
 } from './dto/oidc-link.dto';
 import { OidcFlowStore } from './oidc-flow.store';
+import { OidcLinkAlertService } from './oidc-link-alert.service';
 import { OidcSettingsService } from './oidc-settings.service';
 import {
   Attempt,
@@ -64,6 +65,7 @@ export class OidcLinkService {
     private readonly instanceService: InstanceService,
     private readonly authService: AuthService,
     private readonly db: DatabaseService,
+    private readonly alerts: OidcLinkAlertService,
   ) {}
 
   /** An attempt of this account and session, to link or to approve an app. */
@@ -89,7 +91,12 @@ export class OidcLinkService {
    * provider: the password was given when the attempt started.
    * @returns The attempt's redirect address, for its cookie
    */
-  async confirm(flowId: string, cookies: Cookies, who: Who): Promise<string> {
+  async confirm(
+    flowId: string,
+    cookies: Cookies,
+    who: Who,
+    ipAddress?: string,
+  ): Promise<string> {
     const owned = await this.signIns.owned(flowId, cookies);
     if (
       owned?.purpose !== 'link' ||
@@ -101,10 +108,10 @@ export class OidcLinkService {
     const flow = await this.flows.move(flowId, 'resolved', 'busy');
     if (!flow?.identity) throw expiredException();
     try {
-      await this.signIns.current(flow);
+      const { setupHash: provenWith } = await this.signIns.current(flow);
       const { issuer, subject } = flow.identity;
       const label = labelOf(flow.identity);
-      await this.db.$transaction(async (tx) => {
+      const changed = await this.db.$transaction(async (tx) => {
         await this.lockAccount(tx, who);
         const taken = await tx.userIdentity.findUnique({
           where: { issuer_subject: { issuer, subject } },
@@ -113,17 +120,21 @@ export class OidcLinkService {
         if (taken) {
           await tx.userIdentity.update({
             where: { id: taken.id },
-            data: { label },
+            data: { label, provenWith },
           });
-          return;
+          return false;
         }
         await tx.userIdentity.deleteMany({
           where: { userId: who.userId, issuer },
         });
         await tx.userIdentity.create({
-          data: { userId: who.userId, issuer, subject, label },
+          data: { userId: who.userId, issuer, subject, label, provenWith },
         });
+        return true;
       });
+      if (changed) {
+        this.alerts.linkChanged(who.userId, ipAddress, who.sessionId);
+      }
       this.logger.log(
         `User ${who.userId} linked to the provider (${short(flowId)})`,
       );

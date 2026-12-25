@@ -75,12 +75,30 @@ sign-in:
 | `user` | The Instance Admin role is **taken away**, also if you gave it in the app |
 | anything else, or no claim | Nothing changes |
 
+Removing someone from the admin group at your provider often just stops the
+claim being sent, and then **they stay an admin here**. To take the role away
+from the provider, send `user` for everyone who is not an admin. A change takes
+effect at the person's next provider sign-in, not at once. To take the role away
+now, remove it in the app too.
+
 A claim never makes or unmakes an owner.
 
 ## Turn password sign-in off
 
 First connect your own account under **Settings → Sessions**. Then use **Turn
 off password sign-in** on the Sign-in page.
+
+You must have signed in with the provider, or connected to it, since its
+settings last changed: the issuer, client ID, client secret, scope or public
+address. Otherwise the page and the server command say so. Sign out, sign in
+with the provider once, and try again. This shows that the settings work.
+
+While password sign-in is off:
+
+- Changing one of those settings asks you to confirm. Stay signed in until a
+  provider sign-in has worked.
+- One owner stays connected to the provider: the last connected owner's link
+  can't be removed, and that owner can't be demoted.
 
 - Nobody can sign in or register with a username and password.
 - People who are signed in stay signed in.
@@ -104,7 +122,7 @@ kubectl exec deploy/<backend> -- semaphore-admin enable-password-login
 |---|---|
 | `status` | Shows how people can sign in now |
 | `enable-password-login` | Lets people sign in with a password again |
-| `disable-password-login` | Turns password sign-in off. The provider must be on and an owner connected to it |
+| `disable-password-login` | Turns password sign-in off. The provider must be on, and an owner must have signed in with it since its settings last changed |
 | `enable-oidc-login` / `disable-oidc-login` | Turns provider sign-in on or off. It can't be turned off while password sign-in is off |
 | `reset-password <username>` | Prints a new random password once and signs the account out everywhere. It also works for an account that never had a password. It does not remove the provider connection |
 | `unlink <username>` | Removes the account's provider connection and signs it out everywhere |
@@ -124,12 +142,24 @@ Sign-in page.
 - **Ban** keeps them out. A banned account can't sign in through the provider.
 - **Delete** does not keep them out. With auto register on, they can sign in
   again and get a new, empty account.
-- To move an account to another person at the provider, an admin chooses
-  **Remove provider link** on the Users page.
+- To move an account to another person at the provider, an admin does this on
+  the Users page:
+    1. Choose **Remove provider link**.
+    2. Choose **Reset password**, and give the new password to that person.
+    3. The person signs in at the provider, chooses **I already have an
+       account**, and enters the account's username and the new password.
+
+    If they choose a new username instead, they get a second, empty account.
+    This works while password sign-in is off too.
 
 Signing out in Semaphore Chat does not sign you out at the provider.
 
 ## Networks and certificates
+
+With Docker Compose, a variable in `.env` alone does not reach the backend. Add
+`PUBLIC_APP_URL`, `NODE_EXTRA_CA_CERTS` or `OIDC_ALLOW_INSECURE_HTTP` under
+`backend: environment:` in your Compose file, for example
+`PUBLIC_APP_URL: ${PUBLIC_APP_URL}`.
 
 - The server must reach the issuer URL, and so must people's browsers. Both use
   the same address.
@@ -138,7 +168,9 @@ Signing out in Semaphore Chat does not sign you out at the provider.
 - **A private certificate authority:** mount its certificate into the backend
   container and set `NODE_EXTRA_CA_CERTS` to its path.
 - **Plain HTTP** is refused. For a closed test network only, set
-  `OIDC_ALLOW_INSECURE_HTTP=true` on the backend. See
+  `OIDC_ALLOW_INSECURE_HTTP=true` on the backend. The client secret and tokens
+  then travel unencrypted; the backend logs a warning at start and the Sign-in
+  page says so. See
   [Configuration](configuration.md#sign-in-with-your-own-provider).
 
 ## Provider notes

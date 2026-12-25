@@ -12,15 +12,14 @@ import { JwtService } from '@nestjs/jwt';
 import { ApiFoundResponse, ApiOkResponse } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
-import { ApiClientHeaders } from '@/auth/client-headers.decorator';
 import { bearerSession } from '@/auth/bearer-session';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 import { LoginResponseDto } from '@/auth/dto/auth-response.dto';
 import { Public } from '@/auth/public.decorator';
+import { SignInClient } from '@/auth/client-type.util';
 import {
   getDeviceInfo,
   respondWithNewSession,
-  signInClient,
 } from '@/auth/session-response';
 import { AuthenticatedRequest } from '@/types';
 import {
@@ -50,6 +49,13 @@ const ACCOUNT_LIMIT = {
   short: { limit: 3, ttl: 1000 },
   long: { limit: 10, ttl: 60000 },
 };
+
+/**
+ * Only the web app in a browser uses these routes (an app signs in with
+ * POST /auth/desktop/token), so the refresh token is always a cookie,
+ * whatever client type the request names: page script never reads it.
+ */
+const BROWSER: SignInClient = { clientType: 'web', tokenDelivery: 'cookie' };
 
 const cookiesOf = (req: Request) => (req.cookies ?? {}) as Cookies;
 
@@ -125,7 +131,12 @@ export class OidcController {
     @Body() dto: OidcFlowRequestDto,
   ): Promise<AuthMethodsResponseDto> {
     const who = this.session(req);
-    const redirectUri = await this.links.confirm(dto.flow, cookiesOf(req), who);
+    const redirectUri = await this.links.confirm(
+      dto.flow,
+      cookiesOf(req),
+      who,
+      getDeviceInfo(req, BROWSER.clientType).ipAddress,
+    );
     clearFlowCookie(res, dto.flow, redirectUri);
     return this.links.methods(who.userId);
   }
@@ -163,18 +174,16 @@ export class OidcController {
   @Throttle(VISIT_LIMIT)
   @Post('resolve')
   @HttpCode(HttpStatus.OK)
-  @ApiClientHeaders()
   @ApiOkResponse({ type: OidcResolveResponseDto })
   async resolve(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
     @Body() dto: OidcFlowRequestDto,
   ): Promise<OidcResolveResponseDto> {
-    const client = signInClient(req);
     const result = await this.signIns.resolve(
       dto.flow,
       cookiesOf(req),
-      getDeviceInfo(req, client.clientType),
+      getDeviceInfo(req, BROWSER.clientType),
     );
     if (result.status === 'newAccount' || result.status === 'confirmLink') {
       return result;
@@ -183,7 +192,7 @@ export class OidcController {
     if (result.status === 'confirmed') return { status: result.status };
     return {
       status: result.status,
-      ...respondWithNewSession(res, client, result),
+      ...respondWithNewSession(res, BROWSER, result),
     };
   }
 
@@ -191,45 +200,41 @@ export class OidcController {
   @Throttle(ACCOUNT_LIMIT)
   @Post('create')
   @HttpCode(HttpStatus.OK)
-  @ApiClientHeaders()
   @ApiOkResponse({ type: LoginResponseDto })
   async create(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
     @Body() dto: OidcCreateAccountRequestDto,
   ): Promise<LoginResponseDto> {
-    const client = signInClient(req);
     const result = await this.signIns.create(
       dto.flow,
       cookiesOf(req),
-      getDeviceInfo(req, client.clientType),
+      getDeviceInfo(req, BROWSER.clientType),
       dto.username,
       dto.inviteCode,
     );
     clearFlowCookie(res, dto.flow, result.redirectUri);
-    return respondWithNewSession(res, client, result);
+    return respondWithNewSession(res, BROWSER, result);
   }
 
   @Public()
   @Throttle(ACCOUNT_LIMIT)
   @Post('link-existing')
   @HttpCode(HttpStatus.OK)
-  @ApiClientHeaders()
   @ApiOkResponse({ type: LoginResponseDto })
   async linkExisting(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
     @Body() dto: OidcLinkExistingRequestDto,
   ): Promise<LoginResponseDto> {
-    const client = signInClient(req);
     const result = await this.signIns.linkExisting(
       dto.flow,
       cookiesOf(req),
-      getDeviceInfo(req, client.clientType),
+      getDeviceInfo(req, BROWSER.clientType),
       dto.username,
       dto.password,
     );
     clearFlowCookie(res, dto.flow, result.redirectUri);
-    return respondWithNewSession(res, client, result);
+    return respondWithNewSession(res, BROWSER, result);
   }
 }

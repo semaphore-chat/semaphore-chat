@@ -15,7 +15,12 @@ import {
 } from './helpers/e2e-app';
 import { FakeOidcProvider } from './helpers/fake-oidc-provider';
 import { lockHarness } from './helpers/lock-harness';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuthService } from '@/auth/auth.service';
+import {
+  AuthDesktopSignInEvent,
+  RoomEvents,
+} from '@/rooms/room-subscription.events';
 import { DatabaseService } from '@/database/database.service';
 import { OidcPictureService } from '@/oidc/oidc-picture.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
@@ -749,6 +754,127 @@ describe('OIDC linking and app approval (e2e)', () => {
         "another owner's provider link",
       );
       await expect(identities(ownerId)).resolves.toHaveLength(1);
+    });
+  });
+
+  describe('with password sign-in off', () => {
+    const admin = (
+      method: 'patch' | 'delete',
+      path: string,
+      body?: object,
+      who: LoginResult = owner,
+    ) => {
+      const req = request(server())
+        [method](`/api/users/admin/${path}`)
+        .set('Authorization', `Bearer ${who.accessToken}`);
+      return body ? req.send(body) : req;
+    };
+    const message = (res: { body: unknown }) =>
+      (res.body as { message: string }).message;
+
+    // alice is the only owner connected; `owner` isn't
+    beforeEach(async () => {
+      await admin('patch', `${aliceId}/role`, { role: 'OWNER' }).expect(200);
+      await linkTo(aliceId, 'alice-at-provider');
+      await passwordSignIn(false);
+    });
+
+    it('keeps the last linked owner’s link', async () => {
+      const res = await admin('delete', `${aliceId}/provider-link`);
+      expect(res.status).toBe(403);
+      expect(message(res)).toContain('only owner connected');
+      await expect(identities(aliceId)).resolves.toHaveLength(1);
+    });
+
+    it('keeps the last linked owner an owner', async () => {
+      const res = await admin('patch', `${aliceId}/role`, { role: 'USER' });
+      expect(res.status).toBe(403);
+      expect(message(res)).toContain('only owner connected');
+      await expect(
+        db.user.findUnique({ where: { id: aliceId } }),
+      ).resolves.toMatchObject({ role: 'OWNER' });
+    });
+
+    it('does not ban or delete them', async () => {
+      const banned = await admin('patch', `${aliceId}/ban`, { banned: true });
+      expect(banned.status).toBe(403);
+      expect((await admin('delete', aliceId)).status).toBe(403);
+      await expect(
+        db.user.findUnique({ where: { id: aliceId } }),
+      ).resolves.toMatchObject({ banned: false });
+    });
+
+    it('lets one go while another owner is linked', async () => {
+      await linkTo(ownerId, 'owner-at-provider');
+      await admin('delete', `${aliceId}/provider-link`).expect(200);
+      // Which leaves `owner` as the only one
+      await admin('patch', `${aliceId}/role`, { role: 'USER' }).expect(200);
+    });
+
+    it('does not stop the same changes with passwords on', async () => {
+      await passwordSignIn(true);
+      await admin('delete', `${aliceId}/provider-link`).expect(200);
+      await admin('patch', `${aliceId}/role`, { role: 'USER' }).expect(200);
+    });
+  });
+
+  it('counts only links to the current provider as linked', async () => {
+    await db.userIdentity.create({
+      data: {
+        userId: aliceId,
+        issuer: 'https://old.test',
+        subject: 'alice-there',
+      },
+    });
+    const res = await request(server())
+      .get(`/api/users/admin/${aliceId}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(res.body).toMatchObject({ linked: false });
+  });
+
+  describe('telling the account about a link', () => {
+    const alerts = () => {
+      const emit = jest.spyOn(app.get(EventEmitter2), 'emit');
+      return () =>
+        emit.mock.calls
+          .filter(([name]) => name === RoomEvents.AUTH_DESKTOP_SIGN_IN)
+          .map(([, event]) => event as AuthDesktopSignInEvent);
+    };
+
+    it('alerts the other sessions about a new or replaced link', async () => {
+      await linkTo(aliceId, 'old-subject');
+      const sent = alerts();
+
+      expect((await confirmLink(await toConfirm(alice), alice)).status).toBe(
+        200,
+      );
+
+      expect(sent()).toMatchObject([
+        { userId: aliceId, exceptSessionId: expect.any(String) as string },
+      ]);
+    });
+
+    it('says nothing when the link was already there', async () => {
+      await linkTo(aliceId, 'alice-at-provider');
+      const sent = alerts();
+      await confirmLink(await toConfirm(alice), alice);
+      expect(sent()).toEqual([]);
+    });
+
+    it('alerts about a link made with the password', async () => {
+      const sent = alerts();
+      const attempt = await back(
+        attemptFrom(await post('auth/oidc/start', {})),
+      );
+      await resolve(attempt);
+      const res = await post(
+        'auth/oidc/link-existing',
+        { flow: attempt.flow, username: 'alice', password },
+        { cookie: attempt.cookie },
+      );
+      expect(res.status).toBe(200);
+      expect(sent()).toMatchObject([{ userId: aliceId }]);
     });
   });
 

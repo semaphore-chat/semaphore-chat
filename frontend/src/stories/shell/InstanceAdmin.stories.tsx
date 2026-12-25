@@ -599,6 +599,12 @@ export const SignInPasswordSectionLight = signInStory({ mode: 'light', clicks: (
 export const SignInPasswordsOff = signInStory({ settings: { passwordSignIn: false }, clicks: () => [toTheEnd] });
 export const SignInNotConnected = signInStory({ settings: { youAreLinked: false }, clicks: () => [toTheEnd] });
 export const SignInUnsaved = signInStory({ clicks: () => [typeInto('Client ID', 'semaphore-chat-2')] });
+export const SignInNotSignedInYet = signInStory({ settings: { youHaveSignedInWithIt: false }, clicks: () => [toTheEnd] });
+export const SignInUnencryptedAllowed = signInStory({ settings: { insecureHttpAllowed: true } });
+export const SignInChangeWhilePasswordsOff = signInStory({
+  settings: { passwordSignIn: false },
+  clicks: () => [typeInto('Client ID', 'semaphore-chat-2'), click('button', 'Save changes')],
+});
 export const SignInNewIssuer = signInStory({ clicks: () => [typeInto('Issuer URL', 'https://id.example.net/')] });
 export const SignInCheckOk = signInStory({
   handlers: [checkHandler({ ok: true, issuer: SIGN_IN.issuer, reportsAuthTime: false })],
@@ -673,6 +679,25 @@ export const UsersWithProvider = providerUsers();
 export const UsersWithProviderMenu = providerUsers(() => [click('button', 'Actions for Ada Lovelace')]);
 export const UsersRemoveLinkDialog = providerUsers(removeLink);
 export const UsersRemoveLinkDialogPasswordsOff = providerUsers(removeLink, false);
+export const UsersRemoveLinkDialogPasswordsOffWithPassword = providerUsers(
+  () => [click('button', 'Actions for Grace Hopper'), wait(250), click('[role="menuitem"]', 'Remove provider link')],
+  false,
+);
+export const UsersPasswordSetWhilePasswordsOff = users({
+  handlers: [
+    usersHandler(PROVIDER_USERS),
+    oidcSettings({ passwordSignIn: false }),
+    http.patch('/api/users/admin/:id/password', () => HttpResponse.json(PROVIDER_USERS[1])),
+  ],
+  clicks: () => [
+    click('button', 'Actions for Ada Lovelace'),
+    wait(250),
+    click('[role="menuitem"]', 'Reset password'),
+    wait(250),
+    click('[role="dialog"] button', 'Generate a password'),
+    click('[role="dialog"] button', 'Reset password'),
+  ],
+});
 export const UsersDeleteDialogWithProvider = providerUsers(() => [
   click('button', 'Actions for Ada Lovelace'),
   wait(250),

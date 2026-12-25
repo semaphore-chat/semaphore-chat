@@ -7,6 +7,7 @@ import { RolesModule } from '@/roles/roles.module';
 import { UserModule } from '@/user/user.module';
 import { AuthMethodsController } from './auth-methods.controller';
 import { OidcAdminClaimService } from './oidc-admin-claim.service';
+import { OidcLinkAlertService } from './oidc-link-alert.service';
 import { OidcLinkService } from './oidc-link.service';
 import { OidcPictureService } from './oidc-picture.service';
 import { OidcSignInService } from './oidc-sign-in.service';
@@ -27,6 +28,7 @@ import { OidcModule } from './oidc.module';
   ],
   providers: [
     OidcAdminClaimService,
+    OidcLinkAlertService,
     OidcLinkService,
     OidcPictureService,
     OidcSignInService,

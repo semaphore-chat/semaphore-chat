@@ -447,6 +447,29 @@ describe('UsersSection', () => {
       expect(within(dialog).getByText(/can't sign in until they're linked again or passwords are turned back on/)).toBeInTheDocument();
     });
 
+    it('says an account without a password needs one to connect again while passwords are off', async () => {
+      m.publicSettings.mockReturnValue({ passwordSignIn: false, oidc: {} });
+      show(user({ linked: true, hasPassword: false }));
+      const { user: actor } = render();
+      const dialog = await askToRemove(actor);
+      expect(within(dialog).getByText(/can't connect again until you set one with Reset password/)).toBeInTheDocument();
+      expect(within(dialog).queryByText(/passwords are turned back on/)).toBeNull();
+    });
+
+    it('says what a new password is for while passwords are off', async () => {
+      m.publicSettings.mockReturnValue({ passwordSignIn: false, oidc: {} });
+      m.setPassword.mockResolvedValue(undefined);
+      show(user({ linked: true }));
+      const { user: actor } = render();
+      await openMenu(actor);
+      await actor.click(await screen.findByRole('menuitem', { name: 'Reset password' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Reset password for Ada Lovelace' });
+      await actor.type(within(dialog).getByLabelText('New password'), 'supersecret');
+      await actor.type(within(dialog).getByLabelText('Confirm password'), 'supersecret');
+      await actor.click(within(dialog).getByRole('button', { name: 'Reset password' }));
+      expect(await within(dialog).findByText(/they can only use it to connect their account/)).toBeInTheDocument();
+    });
+
     it('says an account without a password needs one set', async () => {
       show(user({ linked: true, hasPassword: false }));
       const { user: actor } = render();

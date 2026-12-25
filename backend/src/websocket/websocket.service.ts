@@ -87,6 +87,33 @@ export class WebsocketService {
    * empty list. Skips mention redaction, so only for payloads without
    * channel mentions (e.g. presence).
    */
+  /** As sendToRoom, but not to the sockets also in `except`. */
+  sendToRoomExcept<E extends keyof ServerToClientEvents>(
+    room: string,
+    except: string,
+    event: E,
+    ...args: Parameters<ServerToClientEvents[E]>
+  ): boolean {
+    if (!this.server) {
+      this.logger.error(
+        'Attempted to send to room before server was initialized',
+      );
+      return false;
+    }
+
+    try {
+      const wireArgs = args.map((arg) => toWirePayload(arg)) as typeof args;
+      this.server.to(room).except(except).emit(event, ...wireArgs);
+      return true;
+    } catch (error) {
+      this.logger.error(
+        `Failed to send event "${event}" to room "${room}"`,
+        error,
+      );
+      return false;
+    }
+  }
+
   sendToRooms<E extends keyof ServerToClientEvents>(
     rooms: string[],
     event: E,

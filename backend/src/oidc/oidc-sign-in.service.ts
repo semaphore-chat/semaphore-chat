@@ -39,6 +39,7 @@ import {
   OIDC_CALLBACK_PATH,
   OidcSettingsService,
 } from './oidc-settings.service';
+import { OidcLinkAlertService } from './oidc-link-alert.service';
 import { OidcAdminClaimService } from './oidc-admin-claim.service';
 import { OidcPictureService } from './oidc-picture.service';
 import {
@@ -146,6 +147,7 @@ export class OidcSignInService {
     private readonly jwtService: JwtService,
     private readonly adminClaims: OidcAdminClaimService,
     private readonly pictures: OidcPictureService,
+    private readonly alerts: OidcLinkAlertService,
   ) {}
 
   async start({
@@ -296,7 +298,13 @@ export class OidcSignInService {
       include: { user: true },
     });
     if (flow.purpose !== 'signIn') {
-      return this.resolveForAccount(flowId, flow, identity, link?.user);
+      return this.resolveForAccount(
+        flowId,
+        flow,
+        identity,
+        link?.user,
+        provider,
+      );
     }
     if (link) {
       try {
@@ -314,7 +322,11 @@ export class OidcSignInService {
         // Not `update`: the link may just have been removed
         await this.db.userIdentity.updateMany({
           where: { id: link.id },
-          data: { lastUsedAt: new Date(), label: labelOf(identity) },
+          data: {
+            lastUsedAt: new Date(),
+            label: labelOf(identity),
+            provenWith: provider.setupHash,
+          },
         });
         return {
           status: 'signedIn',
@@ -347,6 +359,7 @@ export class OidcSignInService {
     flow: OidcFlow,
     identity: ProviderIdentity,
     linkedTo: User | undefined,
+    provider: ActiveOidcProvider,
   ): Promise<ResolveResult> {
     if (flow.purpose === 'link') {
       if (linkedTo && linkedTo.id !== flow.userId) {
@@ -362,6 +375,10 @@ export class OidcSignInService {
       await this.flows.delete(flowId);
       throw notLinkedException();
     }
+    await this.db.userIdentity.updateMany({
+      where: { userId: linkedTo.id, issuer: identity.issuer },
+      data: { provenWith: provider.setupHash },
+    });
     // The provider takes the role away here too: a session that only keeps
     // renewing never signs in again
     if (identity.adminClaim === 'user') {
@@ -424,6 +441,7 @@ export class OidcSignInService {
             issuer: identity.issuer,
             subject: identity.subject,
             label: labelOf(identity),
+            provenWith: provider.setupHash,
           },
         },
         identity,
@@ -459,7 +477,7 @@ export class OidcSignInService {
     return this.answering(
       flowId,
       cookies,
-      async (_flow, _provider, identity) => {
+      async (_flow, provider, identity) => {
         const user = await this.authService.validateUser(
           username,
           password,
@@ -468,7 +486,8 @@ export class OidcSignInService {
         if (!user) throw new UnauthorizedException();
         if (user.banned) throw accountBannedException();
 
-        const identityId = await this.link(user, identity);
+        const identityId = await this.link(user, identity, provider.setupHash);
+        this.alerts.linkChanged(user.id, device.ipAddress);
         this.logger.log(
           `User ${user.id} linked to the provider (${short(flowId)})`,
         );
@@ -547,6 +566,7 @@ export class OidcSignInService {
   private async link(
     user: UserEntity,
     identity: ProviderIdentity,
+    provenWith: string,
   ): Promise<string> {
     const { issuer, subject } = identity;
     try {
@@ -572,6 +592,7 @@ export class OidcSignInService {
             issuer,
             subject,
             label: labelOf(identity),
+            provenWith,
           },
         });
         return link.id;

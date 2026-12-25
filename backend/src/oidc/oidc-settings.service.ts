@@ -16,6 +16,11 @@ import {
 } from './dto/oidc-settings.dto';
 import { OidcClient, OidcProvider, OidcProviderError } from './oidc-client';
 import {
+  OIDC_CALLBACK_PATH,
+  PROVE_PROVIDER_FIRST,
+  providerSetupHash,
+} from './provider-proof';
+import {
   isPlainWebAddress,
   publicBaseUrl,
   trimSlashes,
@@ -23,10 +28,12 @@ import {
 import { SecretBox } from './secret-box';
 
 const ROW_ID = 1;
-export const OIDC_CALLBACK_PATH = '/api/auth/oidc/callback';
+export { OIDC_CALLBACK_PATH };
 
 /** A provider people can sign in with right now. */
 export interface ActiveOidcProvider extends OidcProvider {
+  /** providerSetupHash: kept on a link that signs in with these settings. */
+  setupHash: string;
   redirectUri: string;
   /** The web app's sign-in page on the server's own address. */
   startUrl: string;
@@ -84,6 +91,7 @@ export class OidcSettingsService {
       scopes: row.scopes,
       adminClaim: row.adminClaim,
       revision: row.revision,
+      setupHash: providerSetupHash(row, base),
       redirectUri: `${base}${OIDC_CALLBACK_PATH}`,
       startUrl: `${base}/#/login`,
       buttonText: row.buttonText,
@@ -114,6 +122,14 @@ export class OidcSettingsService {
       clientSecretUnreadable: row.clientSecretEnc !== null && secret === null,
       passwordSignIn,
       youAreLinked: await this.isLinked(userId, row.issuer),
+      youHaveSignedInWithIt: await this.isLinked(
+        userId,
+        row.issuer,
+        this.db,
+        providerSetupHash(row, base),
+      ),
+      insecureHttpAllowed:
+        this.config.get<string>('OIDC_ALLOW_INSECURE_HTTP') === 'true',
       accountsWithoutPassword: await this.db.user.count({
         where: { hashedPassword: null },
       }),
@@ -205,6 +221,21 @@ export class OidcSettingsService {
       (passwordsNow ||
         (current.enabled && !next.enabled) ||
         next.issuer !== current.issuer);
+    const turningPasswordsOff = passwordsNow && !passwordsNext;
+    const setupNext = providerSetupHash(next, this.baseUrl(next.publicUrl));
+    // With passwords off, a mistake in these leaves only the server command
+    if (
+      !passwordsNow &&
+      !passwordsNext &&
+      !dto.confirmProviderChange &&
+      next.enabled &&
+      setupNext !==
+        providerSetupHash(current, this.baseUrl(current.publicUrl))
+    ) {
+      throw new BadRequestException(
+        'Password sign-in is off, so nobody could sign in if these provider settings are wrong. Confirm the change to save it.',
+      );
+    }
     if (couldLockOut && !next.enabled) {
       throw new BadRequestException(
         passwordsNow
@@ -229,6 +260,12 @@ export class OidcSettingsService {
         throw new BadRequestException(
           'Link your own account to this provider first, or you could be locked out',
         );
+      }
+      if (
+        turningPasswordsOff &&
+        !(await this.isLinked(userId, next.issuer, tx, setupNext))
+      ) {
+        throw new BadRequestException(PROVE_PROVIDER_FIRST);
       }
       if (dto.passwordSignIn !== undefined) {
         await tx.instanceSettings.updateMany({
@@ -282,14 +319,15 @@ export class OidcSettingsService {
     userId: string,
     issuer: string | null,
     db: Pick<DatabaseService, 'userIdentity'> = this.db,
+    /** Also asks that the link signed in with this setup. */
+    setupHash?: string,
   ): Promise<boolean> {
     if (!issuer) return false;
-    return Boolean(
-      await db.userIdentity.findUnique({
-        where: { userId_issuer: { userId, issuer } },
-        select: { id: true },
-      }),
-    );
+    const link = await db.userIdentity.findUnique({
+      where: { userId_issuer: { userId, issuer } },
+      select: { provenWith: true },
+    });
+    return Boolean(link && (!setupHash || link.provenWith === setupHash));
   }
 
   private openSecret(row: { clientSecretEnc: string | null }): string | null {

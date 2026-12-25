@@ -14,6 +14,7 @@ import { DatabaseService } from '@/database/database.service';
 import { SecretBox } from '@/oidc/secret-box';
 import { OidcClient, OidcProviderError } from '@/oidc/oidc-client';
 import { OidcSettingsService } from '@/oidc/oidc-settings.service';
+import { providerSetupHash } from '@/oidc/provider-proof';
 import { OidcSettingsResponseDto } from '@/oidc/dto/oidc-settings.dto';
 
 /** What these endpoints answer with, errors included. */
@@ -67,9 +68,21 @@ describe('OIDC settings (e2e)', () => {
     clientSecret: fake.clientSecret,
     publicUrl: `${publicUrl}/`,
   });
-  const link = () =>
+  /** The settings as saved now, as a sign-in would mark a link. */
+  const setupHash = async () =>
+    providerSetupHash(
+      await db.oidcSettings.findUniqueOrThrow({ where: { id: 1 } }),
+      publicUrl,
+    );
+  /** The owner's link, signed in with the settings as they are now. */
+  const link = async () =>
     db.userIdentity.create({
-      data: { userId: ownerId, issuer: fake.issuer, subject: 'owner-sub' },
+      data: {
+        userId: ownerId,
+        issuer: fake.issuer,
+        subject: 'owner-sub',
+        provenWith: await setupHash(),
+      },
     });
 
   beforeAll(async () => {
@@ -149,6 +162,8 @@ describe('OIDC settings (e2e)', () => {
       redirectUri: null,
       passwordSignIn: true,
       youAreLinked: false,
+      youHaveSignedInWithIt: false,
+      insecureHttpAllowed: true,
       accountsWithoutPassword: 0,
     });
     expect(await publicSettings()).toMatchObject({
@@ -359,6 +374,72 @@ describe('OIDC settings (e2e)', () => {
       await expect(read()).resolves.toMatchObject({ autoLaunch: false });
     });
 
+    it.each([
+      ['client id', { clientId: 'another-client' }],
+      ['client secret', { clientSecret: 'wrong-secret' }],
+      ['scope', { scopes: 'openid email' }],
+      ['public address', { publicUrl: 'https://elsewhere.test' }],
+    ])('needs a new sign-in after the %s changed', async (_what, change) => {
+      await save({ ...complete(), enabled: true });
+      await link();
+      expect((await save(change)).status).toBe(200);
+      await expect(read()).resolves.toMatchObject({
+        youAreLinked: true,
+        youHaveSignedInWithIt: false,
+      });
+
+      const res = await save({ passwordSignIn: false });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe(
+        'Sign in once with your provider first, then turn passwords off.',
+      );
+      await expect(passwordsOn()).resolves.toBe(true);
+    });
+
+    it('refuses a change and turning off in one save', async () => {
+      await save({ ...complete(), enabled: true });
+      await link();
+
+      const res = await save({
+        passwordSignIn: false,
+        clientSecret: 'wrong-secret',
+      });
+
+      expect(res.status).toBe(400);
+      await expect(passwordsOn()).resolves.toBe(true);
+      await expect(read()).resolves.toMatchObject({
+        youHaveSignedInWithIt: true,
+      });
+    });
+
+    it('asks before changing the provider while passwords are off', async () => {
+      await save({ ...complete(), enabled: true });
+      await link();
+      await save({ passwordSignIn: false });
+
+      for (const change of [
+        { clientId: 'another-client' },
+        { clientSecret: 'wrong-secret' },
+        { scopes: 'openid email' },
+        { publicUrl: 'https://elsewhere.test' },
+      ]) {
+        const res = await save(change);
+        expect(res.status).toBe(400);
+        expect(res.body.message).toContain('Confirm the change');
+      }
+      await expect(read()).resolves.toMatchObject({
+        clientId: fake.clientId,
+        youHaveSignedInWithIt: true,
+      });
+
+      const res = await save({
+        clientSecret: 'wrong-secret',
+        confirmProviderChange: true,
+      });
+      expect(res.status).toBe(200);
+    });
+
     it('works then, and is not undone by the other switches', async () => {
       await save({ ...complete(), enabled: true });
       await link();
@@ -375,6 +456,7 @@ describe('OIDC settings (e2e)', () => {
       const moved = await save({
         issuerUrl: `${fake.issuer}/other`,
         clientSecret: fake.clientSecret,
+        confirmProviderChange: true,
       });
       expect(moved.status).toBe(400);
       await expect(read()).resolves.toMatchObject({

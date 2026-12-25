@@ -113,15 +113,16 @@ backend:
   #           key: GIPHY_API_KEY
   #     - name: JOB_WORKER_CONCURRENCY
   #       value: "4"
+  #     # Never on a server people use: lets an OIDC provider be on plain http or
+  #     # loopback, so the client secret and tokens travel unencrypted
+  #     # - name: OIDC_ALLOW_INSECURE_HTTP
+  #     #   value: "true"
   #     # Push services on a private network (UnifiedPush, self-hosted ntfy)
   #     - name: PUSH_PRIVATE_HOSTS
   #       value: "ntfy.home.arpa"
   #     # This server's address, for links and the OIDC redirect address
   #     - name: PUBLIC_APP_URL
   #       value: "https://chat.example.com"
-  #     # An OIDC provider on http: or loopback (closed networks only)
-  #     - name: OIDC_ALLOW_INSECURE_HTTP
-  #       value: "true"
   extraEnv: []
 
   # Extra pod labels, e.g. for a scheduler or admission webhook that selects pods by label

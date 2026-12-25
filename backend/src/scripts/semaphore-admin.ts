@@ -42,6 +42,11 @@ import { LivekitService } from '@/livekit/livekit.service';
 import { RoomServiceProvider } from '@/livekit/providers/room-service.provider';
 import { withTimeout } from '@/livekit/livekit-request-timeout.util';
 import { publicBaseUrl } from '@/oidc/public-url.util';
+import {
+  linkedOwnersWhere,
+  PROVE_PROVIDER_FIRST,
+  providerSetupHash,
+} from '@/oidc/provider-proof';
 import { SecretBox } from '@/oidc/secret-box';
 
 export const HELP = `Usage: semaphore-admin <command>
@@ -154,6 +159,7 @@ const DEFAULT_OIDC: Pick<
   | 'issuer'
   | 'clientId'
   | 'clientSecretEnc'
+  | 'scopes'
   | 'publicUrl'
   | 'revision'
 > = {
@@ -162,6 +168,7 @@ const DEFAULT_OIDC: Pick<
   issuer: null,
   clientId: '',
   clientSecretEnc: null,
+  scopes: 'openid email profile',
   publicUrl: null,
   revision: 0,
 };
@@ -198,13 +205,7 @@ function linkedOwners(
   db: Prisma.TransactionClient,
   issuer: string,
 ): Promise<number> {
-  return db.user.count({
-    where: {
-      role: InstanceRole.OWNER,
-      banned: false,
-      identities: { some: { issuer } },
-    },
-  });
+  return db.user.count({ where: linkedOwnersWhere(issuer) });
 }
 
 /**
@@ -273,6 +274,23 @@ async function setPasswordLogin(
     if ((await linkedOwners(tx, oidc.issuer!)) === 0) {
       throw new CommandError(
         'Password sign-in stays on: no owner is linked to the provider yet.',
+      );
+    }
+    const setupHash = providerSetupHash(
+      oidc,
+      publicBaseUrl(env.PUBLIC_APP_URL, oidc.publicUrl),
+    );
+    const proven = await tx.user.count({
+      where: {
+        ...linkedOwnersWhere(oidc.issuer!),
+        identities: {
+          some: { issuer: oidc.issuer!, provenWith: setupHash },
+        },
+      },
+    });
+    if (proven === 0) {
+      throw new CommandError(
+        `Password sign-in stays on. ${PROVE_PROVIDER_FIRST}`,
       );
     }
   };

@@ -5,8 +5,10 @@
  *
  * What protects refresh tokens from page script is not in this file's header
  * checks: POST /auth/refresh never answers a cookie-presented token with a
- * body token (presentedRefreshToken), and the sign-in endpoints need a
- * password or a PKCE code, which work from any machine anyway.
+ * body token (presentedRefreshToken), POST /auth/login and
+ * /auth/desktop/token need a password or a PKCE code, which work from any
+ * machine anyway, and the provider sign-in routes (/auth/oidc/*) only ever
+ * set cookies, whatever the request says it is.
  *
  * isBrowserPageRequest is defense in depth, not a security boundary.
  * X-Client-Type is a request and not proof of anything: page script can set

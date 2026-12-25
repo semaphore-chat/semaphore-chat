@@ -19,6 +19,7 @@ import { AuthService } from '@/auth/auth.service';
 import { DatabaseService } from '@/database/database.service';
 import { OidcSettingsService } from '@/oidc/oidc-settings.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
+import { run } from '@/scripts/semaphore-admin';
 import { UserService } from '@/user/user.service';
 
 interface Body {
@@ -67,8 +68,10 @@ describe('OIDC sign-in (e2e)', () => {
     path: string,
     body: object,
     cookie?: string,
+    headers: Record<string, string> = {},
   ): Promise<{ status: number; body: Body; cookies: string[] }> => {
     const req = request(app.getHttpServer()).post(`/api/${path}`);
+    req.set(headers);
     if (cookie) req.set('Cookie', cookie);
     const res = await req.send(body);
     return {
@@ -335,6 +338,48 @@ describe('OIDC sign-in (e2e)', () => {
       jest.spyOn(redis, 'set').mockRejectedValueOnce(new Error('down'));
       expect((await post('auth/oidc/start', {})).status).toBe(503);
       await loginUser(app, 'alice', password);
+    });
+  });
+
+  describe('a request that calls itself an app', () => {
+    const asApp = { 'X-Client-Type': 'electron', Origin: 'null' };
+    const cookieOnly = (res: { body: Body; cookies: string[] }) => {
+      expect(res.body.accessToken).toEqual(expect.any(String));
+      expect(res.body.refreshToken).toBeUndefined();
+      expect(res.cookies.join()).toContain('refresh_token=');
+    };
+
+    it('gets the refresh token as a cookie, on every route', async () => {
+      const made = await atAccountPage();
+      cookieOnly(
+        await post(
+          'auth/oidc/create',
+          { flow: made.flow, username: 'newcomer' },
+          made.cookie,
+          asApp,
+        ),
+      );
+
+      const next = await signInAtProvider();
+      cookieOnly(
+        await post(
+          'auth/oidc/resolve',
+          { flow: next.flow },
+          next.cookie,
+          asApp,
+        ),
+      );
+
+      person('alice-sub');
+      const linking = await atAccountPage();
+      cookieOnly(
+        await post(
+          'auth/oidc/link-existing',
+          { flow: linking.flow, username: 'alice', password },
+          linking.cookie,
+          asApp,
+        ),
+      );
     });
   });
 
@@ -709,5 +754,62 @@ describe('OIDC sign-in (e2e)', () => {
     ]) {
       expect(log).not.toContain(value);
     }
+  });
+
+  describe('turning passwords off after a real sign-in', () => {
+    const patch = (body: object) =>
+      request(app.getHttpServer())
+        .patch('/api/instance/oidc')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send(body);
+    const signInOwner = async () => resolve(await signInAtProvider());
+    const command = async (name: 'disable-password-login') => {
+      const lines: string[] = [];
+      await run(
+        { name, args: [] },
+        {
+          db: db as unknown as Parameters<typeof run>[1]['db'],
+          env: process.env,
+          log: (line) => lines.push(line),
+          sessions: { connect: jest.fn(), end: jest.fn() },
+        },
+      );
+      return lines;
+    };
+
+    beforeEach(async () => {
+      await linkTo(ownerId, 'owner-sub');
+      person('owner-sub');
+    });
+
+    it('works on the page once the owner signed in', async () => {
+      const early = await patch({ passwordSignIn: false }).expect(400);
+      expect((early.body as Body).message).toContain('Sign in once');
+
+      expect((await signInOwner()).body.status).toBe('signedIn');
+
+      await patch({ passwordSignIn: false }).expect(200);
+    });
+
+    it('is refused with wrong credentials, on the page and the server', async () => {
+      await signInOwner();
+      await patch({ clientSecret: 'wrong-secret' }).expect(200);
+
+      const attempt = await begin();
+      const page = await arrive(attempt.callback, attempt.cookie);
+      expect(page.query.get('error')).toBe(ErrorCode.OIDC_PROVIDER_FAILED);
+
+      await patch({ passwordSignIn: false }).expect(400);
+      await expect(command('disable-password-login')).rejects.toThrow(
+        'Sign in once with your provider first, then turn passwords off.',
+      );
+      await expect(loginUser(app, 'owner', password)).resolves.toBeDefined();
+
+      await patch({ clientSecret: fake.clientSecret }).expect(200);
+      expect((await signInOwner()).body.status).toBe('signedIn');
+      await expect(command('disable-password-login')).resolves.toContain(
+        'Password sign-in is now off.',
+      );
+    });
   });
 });

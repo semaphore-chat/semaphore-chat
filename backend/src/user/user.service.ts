@@ -54,6 +54,7 @@ import {
 } from '@/auth/auth-attempt-limiter.service';
 import { passwordSignInOffException } from '@/auth/account-status.util';
 import { lockOidcSettings } from '@/auth/session-lock.util';
+import { linkedOwnersWhere } from '@/oidc/provider-proof';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { lockCommunityShared } from '@/channels/channel-lock.util';
 import {
@@ -80,7 +81,12 @@ export interface NewAccount {
   /** The instance invite to redeem: it names the communities to join. */
   invite: InstanceInvite | null;
   /** The person at the provider the account belongs to. */
-  identity?: { issuer: string; subject: string; label?: string | null };
+  identity?: {
+    issuer: string;
+    subject: string;
+    label?: string | null;
+    provenWith?: string;
+  };
 }
 
 /**
@@ -245,6 +251,7 @@ export class UserService {
               issuer: identity.issuer,
               subject: identity.subject,
               label: identity.label,
+              provenWith: identity.provenWith,
             },
           });
         }
@@ -650,7 +657,11 @@ export class UserService {
       );
     }
 
+    const demoting = newRole !== InstanceRole.OWNER;
+    if (demoting) await this.ensureOidcSettingsRow();
     const updatedUser = await this.databaseService.$transaction(async (tx) => {
+      // Before the users, the lock order
+      if (demoting) await lockOidcSettings(tx);
       // The owners' rows locked: two owners demoting each other go one at a
       // time, so the second sees it would leave nobody.
       const owners = await tx.$queryRaw<{ id: string }[]>`
@@ -663,6 +674,7 @@ export class UserService {
           'Cannot demote the last owner. Promote another user first.',
         );
       }
+      if (demoting) await this.requireAnotherLinkedOwner(tx, targetUserId);
       return tx.user.update({
         where: { id: targetUserId },
         data: { role: newRole },
@@ -670,6 +682,43 @@ export class UserService {
     });
 
     return this.toAdminUser(updatedUser);
+  }
+
+  /** So there is a row to lock (lockOidcSettings). */
+  private async ensureOidcSettingsRow(): Promise<void> {
+    await this.databaseService.oidcSettings.upsert({
+      where: { id: 1 },
+      create: { id: 1 },
+      update: {},
+    });
+  }
+
+  /**
+   * While password sign-in is off, one owner stays connected to the provider:
+   * refuses a change that takes the last one away. The caller holds the
+   * settings lock.
+   */
+  private async requireAnotherLinkedOwner(
+    tx: Prisma.TransactionClient,
+    targetUserId: string,
+  ): Promise<void> {
+    const instance = await tx.instanceSettings.findFirst();
+    if (instance?.passwordSignIn !== false) return;
+    const settings = await tx.oidcSettings.findUnique({ where: { id: 1 } });
+    if (!settings?.issuer) return;
+    const owners = await tx.user.findMany({
+      where: linkedOwnersWhere(settings.issuer),
+      select: { id: true },
+    });
+    if (owners.length === 1 && owners[0].id === targetUserId) {
+      throw new ForbiddenException(
+        'Password sign-in is off and this is the only owner connected to the provider. Connect another owner first, or turn password sign-in on.',
+        {
+          description: 'Forbidden',
+          errorCode: ErrorCode.PASSWORD_SIGN_IN_OFF,
+        },
+      );
+    }
   }
 
   private async assertMayManageUser(
@@ -703,11 +752,21 @@ export class UserService {
     await this.assertMayManageUser(actingUserId, target.id);
   }
 
+  /** `linked` is about the provider set up now. */
   private async toAdminUsers(users: User[]): Promise<AdminUserEntity[]> {
-    const links = await this.databaseService.userIdentity.findMany({
-      where: { userId: { in: users.map((user) => user.id) } },
-      select: { userId: true },
+    const settings = await this.databaseService.oidcSettings.findUnique({
+      where: { id: 1 },
+      select: { issuer: true },
     });
+    const links = settings?.issuer
+      ? await this.databaseService.userIdentity.findMany({
+          where: {
+            userId: { in: users.map((user) => user.id) },
+            issuer: settings.issuer,
+          },
+          select: { userId: true },
+        })
+      : [];
     const linked = new Set(links.map((link) => link.userId));
     return users.map(
       (user) => new AdminUserEntity({ ...user, linked: linked.has(user.id) }),
@@ -858,23 +917,17 @@ export class UserService {
       "Only an instance owner can remove another owner's provider link",
     );
 
-    // An owner removing their own link with passwords off could not get back in
-    const ownerOwnLink =
-      targetUserId === actingUserId && targetUser.role === InstanceRole.OWNER;
-    if (ownerOwnLink) {
-      // So there is a row to lock
-      await this.databaseService.oidcSettings.upsert({
-        where: { id: 1 },
-        create: { id: 1 },
-        update: {},
-      });
-    }
+    // An owner removing their own link with passwords off could not get back
+    // in, and the last owner's link is the way back in for everyone
+    const ownerLink = targetUser.role === InstanceRole.OWNER;
+    const ownLink = ownerLink && targetUserId === actingUserId;
+    if (ownerLink) await this.ensureOidcSettingsRow();
     await this.databaseService.$transaction(async (tx) => {
-      if (ownerOwnLink) {
+      if (ownerLink) {
         // Before reading the switch, as `unlink` does
         await lockOidcSettings(tx);
         const instance = await tx.instanceSettings.findFirst();
-        if (instance?.passwordSignIn === false) {
+        if (ownLink && instance?.passwordSignIn === false) {
           throw new ForbiddenException(
             "You can't remove your own provider link while password sign-in is off",
             {
@@ -883,6 +936,7 @@ export class UserService {
             },
           );
         }
+        await this.requireAnotherLinkedOwner(tx, targetUserId);
       }
       await removeProviderLinks(tx, targetUserId);
     });

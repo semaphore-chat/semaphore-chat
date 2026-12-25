@@ -112,12 +112,15 @@ function actionDescription(
 ): string {
   const { description } = ACTION_TEXT[kind];
   if (kind === 'unlink') {
-    if (!signIn.passwords) {
-      return `${description} Password sign-in is off, so they can't sign in until they're linked again or passwords are turned back on.`;
+    if (!user.hasPassword) {
+      // Connecting again takes the account's password, so passwords being off changes what it is for.
+      return signIn.passwords
+        ? `${description} They have no password, so they can't sign in until you set one with Reset password.`
+        : `${description} They have no password, so they can't connect again until you set one with Reset password.`;
     }
-    return user.hasPassword
+    return signIn.passwords
       ? description
-      : `${description} They have no password, so they can't sign in until you set one with Reset password.`;
+      : `${description} Password sign-in is off, so they can't sign in until they're linked again or passwords are turned back on.`;
   }
   if (kind === 'delete' && signIn.provider) {
     return `${description} If new accounts are made automatically, they can sign in with the provider again and get a new, empty account. Ban them instead to keep them out.`;
@@ -413,7 +416,7 @@ export function UsersSection({ rights, onBack }: { rights: AdminUsersRights; onB
       />
       {confirm.dialog}
       <InstanceRolesDialog user={rolesUser} rights={rights} onClose={() => setRolesUser(null)} />
-      <ResetPasswordDialog user={passwordUser} onClose={() => setPasswordUser(null)} />
+      <ResetPasswordDialog user={passwordUser} passwords={signIn.passwords} onClose={() => setPasswordUser(null)} />
     </Stack>
   );
 }
@@ -568,7 +571,16 @@ function generatePassword(length = 16): string {
   return Array.from(values, (value) => PASSWORD_CHARSET[value % PASSWORD_CHARSET.length]).join('');
 }
 
-function ResetPasswordDialog({ user, onClose }: { user: AdminUserEntity | null; onClose(): void }): JSX.Element {
+function ResetPasswordDialog({
+  user,
+  passwords,
+  onClose,
+}: {
+  user: AdminUserEntity | null;
+  /** Whether password sign-in is on. */
+  passwords: boolean;
+  onClose(): void;
+}): JSX.Element {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [visible, setVisible] = useState(false);
@@ -657,7 +669,11 @@ function ResetPasswordDialog({ user, onClose }: { user: AdminUserEntity | null; 
     >
       {success ? (
         <Stack gap="md">
-          <Alert severity="success">Password updated. The user can sign in with it now.</Alert>
+          <Alert severity="success">
+            {passwords
+              ? 'Password updated. The user can sign in with it now.'
+              : 'Password updated. Password sign-in is off, so they can only use it to connect their account to your provider.'}
+          </Alert>
           {savedPassword !== null && (
             <Stack gap="sm">
               <Text variant="name" as="p">

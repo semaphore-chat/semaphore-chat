@@ -78,6 +78,13 @@ export function oidcDraftErrors(
   return errors;
 }
 
+const PROVIDER_SETUP = ['issuerUrl', 'clientId', 'clientSecret', 'scopes', 'publicUrl'] as const;
+
+/** Pure: the changes a sign-in depends on. With passwords off the server asks for them to be confirmed. */
+export function changesProviderSetup(changes: UpdateOidcSettingsDto): boolean {
+  return PROVIDER_SETUP.some((key) => changes[key] !== undefined);
+}
+
 const SAVE_KEY = byMutation('oidcSettingsControllerUpdate');
 
 export function useOidcSettings(enabled: boolean): {

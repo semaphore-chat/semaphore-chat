@@ -525,6 +525,7 @@ model UserIdentity {
   issuer     String // From the discovery document, exactly as written there
   subject    String
   label      String? // Email or name at the provider, shown only to the account's owner
+  provenWith String? // providerSetupHash of the settings it last signed in with
   createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
 

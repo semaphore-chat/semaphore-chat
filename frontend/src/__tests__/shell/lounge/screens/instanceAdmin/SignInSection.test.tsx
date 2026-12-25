@@ -328,6 +328,43 @@ describe('password sign-in', () => {
     expect(screen.getByRole('button', { name: 'Connect your account' })).toBeInTheDocument();
   });
 
+  it('is blocked until the owner has signed in with the settings as they are', async () => {
+    use({ youHaveSignedInWithIt: false });
+    render();
+    await loaded();
+    expect(offButton()).toBeDisabled();
+    expect(screen.getByText('Sign in once with your provider first, then turn passwords off.')).toBeInTheDocument();
+  });
+
+  it('asks before changing the provider while passwords are off', async () => {
+    use({ passwordSignIn: false });
+    const { user } = render();
+    await loaded();
+    await user.type(field('Client ID'), 'x');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Change the provider while password sign-in is off?' });
+    expect(saves).toEqual([]);
+    await user.click(within(dialog).getByRole('button', { name: 'Save the change' }));
+    await waitFor(() => expect(saves).toEqual([expect.objectContaining({ confirmProviderChange: true })]));
+  });
+
+  it('saves other changes without asking while passwords are off', async () => {
+    use({ passwordSignIn: false });
+    const { user } = render();
+    await loaded();
+    await user.type(field('Button text'), '!');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0]).not.toHaveProperty('confirmProviderChange');
+  });
+
+  it('says while unencrypted providers are allowed', async () => {
+    use({ insecureHttpAllowed: true });
+    render();
+    await loaded();
+    expect(screen.getByText('Unencrypted providers are allowed')).toBeInTheDocument();
+  });
+
   it('is blocked while there are unsaved changes', async () => {
     const { user } = render();
     await loaded();

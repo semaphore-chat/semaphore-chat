@@ -95,7 +95,9 @@ export interface AuthSessionsRevokedEvent {
  */
 export interface AuthDesktopSignInEvent {
   userId: string;
-  ipAddress: string | null;
+  ipAddress: string | null | undefined;
+  /** The session that did it, which isn't told. */
+  exceptSessionId?: string;
 }
 
 export interface AuthUserSessionsEndedEvent {
