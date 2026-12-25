@@ -59,6 +59,9 @@ object VoiceCallText {
     const val MUTE = "Mute"
     const val MUTED = "Muted"
     const val LIVE = "Live"
+
+    /** Core's word for it too, as the reason of a button that waits for the join. */
+    const val JOINING = "Joining…"
     const val TALKING = "Talking"
     const val NOT_TALKING = "Not talking"
     const val HOLD = "Hold"
@@ -250,7 +253,7 @@ fun VoiceCallScreen(
                 if (model.participants.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            if (model.status == CallStatus.Connecting) "Joining…" else "The room is empty.",
+                            if (model.status == CallStatus.Connecting) VoiceCallText.JOINING else "The room is empty.",
                             tone = TextTone.Secondary,
                         )
                     }

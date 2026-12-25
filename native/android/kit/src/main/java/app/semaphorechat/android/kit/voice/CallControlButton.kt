@@ -112,7 +112,7 @@ fun CallControlButton(
                     val press = if (enabled) onClick else onUnavailable
                     Modifier.clickable(interaction, indication = null, enabled = press != null, role = Role.Button) { press?.invoke() }
                 } else {
-                    Modifier.holdGesture(enabled, onHold)
+                    Modifier.holdGesture(enabled, held, onHold)
                 },
             ),
         horizontalAlignment = Alignment.CenterHorizontally,

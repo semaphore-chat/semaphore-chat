@@ -23,6 +23,10 @@ import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import org.junit.Assert.assertEquals
+import app.semaphorechat.android.kit.voice.VoiceParticipant
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,6 +125,28 @@ class VoiceCallControlsTest {
         assertEquals(0, unmutes)
     }
 
+    private fun joining(muted: Boolean = false, people: Boolean = false) = call(muted = muted).copy(
+        status = CallStatus.Connecting,
+        pushToTalk = false,
+        participants = if (people) listOf(VoiceParticipant("u", "Priya")) else emptyList(),
+        controls = CallControlsModel(mic = ControlModel(ControlState.Blocked, ControlAction.None, "Mute", "Joining…")),
+    )
+
+    @Test
+    fun whileJoiningOnlyARealMuteStrikesTheMic() {
+        assertFalse(micLooksOff(joining()))
+        assertTrue(micLooksOff(joining(muted = true)))
+        // Once in, a mic that can't be used is off whatever the mute says.
+        assertTrue(micLooksOff(joining().copy(status = CallStatus.Connected)))
+    }
+
+    @Test
+    fun theJoiningLineIsLeftToTheBodyWhileTheBodySaysIt() {
+        assertNull(callControlLine(joining(), null))
+        assertEquals("Joining…", callControlLine(joining(people = true), null))
+        assertEquals("said", callControlLine(joining(), "said"))
+    }
+
     private var model by mutableStateOf(VoiceCallModel("Lounge", CallStatus.Connected, emptyList()))
 
     private fun showChanging(first: VoiceCallModel, onPushToTalk: (Boolean) -> Unit, onMute: () -> Unit = {}) {
@@ -211,20 +237,6 @@ class VoiceCallControlsTest {
     fun theLineUnderTheButtonsSaysWhyTheMicCannotBeUsed() {
         val why = "Timed out: you can listen until 14:30"
         showChanging(call().copy(muted = true, controls = CallControlsModel(mic = refused(why))), {})
-        rule.onNodeWithText(why).assertExists()
-    }
-
-    @Test
-    fun deafenedOnPushToTalkAPressSaysWhy() {
-        val why = "You're deafened, so your mic is off"
-        val mic = ControlModel(ControlState.Off, ControlAction.TurnOn, "Unmute", why, pressSays = why)
-        var presses = 0
-        showChanging(call(muted = true).copy(deafened = true, controls = CallControlsModel(mic = mic)), {}, { presses++ })
-        rule.onNodeWithText(why).assertDoesNotExist()
-
-        rule.onNodeWithContentDescription("Unmute").performClick()
-
-        assertEquals(1, presses)
         rule.onNodeWithText(why).assertExists()
     }
 

@@ -20,7 +20,6 @@ import app.semaphorechat.android.screens.VoiceCallModel
 import uniffi.semaphore.CallControl
 import uniffi.semaphore.CallHost
 import uniffi.semaphore.ControlAction as CoreAction
-import uniffi.semaphore.ControlReason
 import uniffi.semaphore.ControlState as CoreState
 import uniffi.semaphore.LocalShare
 import uniffi.semaphore.PushToTalk
@@ -93,8 +92,6 @@ fun callControlsModel(view: VoiceView, host: CallHost): CallControlsModel? {
         },
         label = control.label,
         reason = control.reasonText,
-        // Deafened with push to talk, a press changes nothing to see: it says why, as desktop's.
-        pressSays = control.reasonText?.takeIf { host.pushToTalk != null && control.reason == ControlReason.DEAFENED },
     )
     return CallControlsModel(model(controls.mic), model(controls.deafen), model(controls.camera), controls.failure)
 }
@@ -172,5 +169,6 @@ fun voiceCallModel(
         waitingFor = waitingFor.takeIf { view.room is VoiceRoom.Dm },
         onHold = host.onHold && view.room is VoiceRoom.Dm,
         hasSoundboard = view.room is VoiceRoom.Channel,
+        micAllowed = host.micAllowed,
     )
 }

@@ -95,7 +95,7 @@ fun CallBar(
     /** The mic button's name, as the caller has it; by [muted] or "Hold to talk" without one. */
     micLabel: String? = null,
     micEnabled: Boolean = true,
-    /** What a tap on the mic says, shown where the status is until this changes. */
+    /** Why a disabled mic can't be used: a tap shows it where the status is, until either changes. */
     micSays: String? = null,
     /** Your camera is published: the strip offers the flip. */
     cameraOn: Boolean = false,
@@ -103,7 +103,7 @@ fun CallBar(
     onHold: Boolean = false,
     onResume: () -> Unit,
 ) {
-    var said by remember(micSays) { mutableStateOf<String?>(null) }
+    var said by remember(micSays, status) { mutableStateOf<String?>(null) }
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
     val fill = palette.standOutFill(Kit.surface)
@@ -176,12 +176,10 @@ fun CallBar(
                 IconButton(
                     icon = if (muted || !micEnabled) Icons.MicOff else Icons.Mic,
                     label = micLabel ?: if (muted) CallBarText.UNMUTE else CallBarText.MUTE,
-                    onClick = {
-                        said = micSays
-                        onMute()
-                    },
+                    onClick = onMute,
                     selected = muted,
                     enabled = micEnabled,
+                    onUnavailable = { said = micSays },
                 )
             }
             if (cameraOn && onFlipCamera != null) {

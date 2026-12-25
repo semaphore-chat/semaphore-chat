@@ -387,6 +387,18 @@ class CallServiceRobolectricTest {
     }
 
     @Test
+    fun everyStartIsAnsweredAndTheRefusalGoesWithTheCall() {
+        val before = CallService.startsAnswered.value
+        val service = Robolectric.buildService(ThrowingMicService::class.java, startIntent())
+            .create().get()
+        service.onStartCommand(startIntent(), 0, 1)
+        assertEquals(before + 1, CallService.startsAnswered.value)
+        assertTrue(CallService.micDowngraded.value)
+        service.onStartCommand(actionIntent(CallService.ACTION_STOP), 0, 2)
+        assertFalse("the next call starts with no refusal", CallService.micDowngraded.value)
+    }
+
+    @Test
     fun aRefusedStartIsSaid() {
         val before = CallService.startsRefused.value
         val service = Robolectric.buildService(RefusedService::class.java, startIntent()).create().get()

@@ -41,6 +41,14 @@ internal fun ResumeButton(onResume: () -> Unit) {
     )
 }
 
+/** Whether the mic button is drawn struck through. */
+internal fun micLooksOff(model: VoiceCallModel): Boolean {
+    val mic = model.controls.mic
+    // While joining every button is blocked but Leave: only a real mute counts.
+    val refused = mic.state == ControlState.Blocked && model.status != CallStatus.Connecting
+    return mic.action != ControlAction.Hold && (micOff(model) || refused || mic.state == ControlState.Failed)
+}
+
 /**
  * The mic button, as core says it is: held to talk, or tapped. One place for the call view and a
  * fullscreen share. A change from held to tapped takes the hold's gesture away, which releases.
@@ -57,7 +65,7 @@ internal fun MicControlButton(
     val holds = mic.action == ControlAction.Hold
     val talking = holds && mic.state == ControlState.On
     val off = micOff(model)
-    val silent = !holds && (off || mic.state == ControlState.Blocked || mic.state == ControlState.Failed)
+    val silent = micLooksOff(model)
     CallControlButton(
         icon = if (silent) Icons.MicOff else Icons.Mic,
         label = mic.label,
@@ -115,8 +123,12 @@ fun callControlLine(model: VoiceCallModel, said: String?): String? {
     val refused = mic.state == ControlState.Blocked || mic.state == ControlState.Failed
     return said
         ?: model.controls.failure
-        ?: mic.reason?.takeIf { refused && it != voiceStatusLine(model) }
+        ?: mic.reason?.takeIf { refused && it != voiceStatusLine(model) && !bodySays(model, it) }
 }
+
+/** An empty room's body says the call is joining: the line under the buttons would say it again. */
+private fun bodySays(model: VoiceCallModel, reason: String): Boolean =
+    model.status == CallStatus.Connecting && model.participants.isEmpty() && reason == VoiceCallText.JOINING
 
 @Composable
 internal fun CallControlLine(model: VoiceCallModel, said: String?) {
@@ -125,7 +137,7 @@ internal fun CallControlLine(model: VoiceCallModel, said: String?) {
         Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         contentAlignment = Alignment.Center,
     ) {
-        Text(line, variant = TextVariant.Meta, tone = TextTone.Secondary)
+        Text(line, variant = TextVariant.Meta, tone = TextTone.Secondary, centred = true)
     }
 }
 

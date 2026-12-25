@@ -16,21 +16,17 @@ enum class ControlState { Off, On, Busy, Failed, Blocked }
 /** `ControlAction`: what a press does. [None] is a disabled button. */
 enum class ControlAction { None, TurnOn, TurnOff, Hold, AskPermission, Resume }
 
-/**
- * `CallControl`: one button. [label] is its accessible name and [reason] its `reason_text`.
- * [pressSays] is what a press says while it does something too.
- */
+/** `CallControl`: one button. [label] is its accessible name and [reason] its `reason_text`. */
 data class ControlModel(
     val state: ControlState,
     val action: ControlAction,
     val label: String,
     val reason: String? = null,
-    val pressSays: String? = null,
 ) {
     val enabled: Boolean get() = action != ControlAction.None
 
-    /** What a press on the button says: why it can't be used, or [pressSays]. */
-    val says: String? get() = if (enabled) pressSays else reason
+    /** What a press on a button that can't be used says: why. */
+    val says: String? get() = reason.takeUnless { enabled }
 }
 
 /** `CallControls`, without the screen share: a phone never shares its screen. */

@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 
 /** The web kit's `TextTone`: which role colours the text. */
@@ -40,12 +41,14 @@ fun Text(
     tone: TextTone = TextTone.Default,
     truncate: Boolean = false,
     heading: Boolean = false,
+    /** Centres every line, for a text that stands alone under what it explains. */
+    centred: Boolean = false,
 ) {
     val colour = toneColour(tone)
     BasicText(
         text = text,
         modifier = if (heading) modifier.semantics { heading() } else modifier,
-        style = kitTextStyle(variant).copy(color = colour),
+        style = kitTextStyle(variant).copy(color = colour, textAlign = if (centred) TextAlign.Center else TextAlign.Unspecified),
         maxLines = if (truncate) 1 else Int.MAX_VALUE,
         overflow = if (truncate) TextOverflow.Ellipsis else TextOverflow.Clip,
         softWrap = !truncate,

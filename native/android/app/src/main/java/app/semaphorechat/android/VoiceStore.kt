@@ -118,6 +118,9 @@ interface VoiceCore {
 
     suspend fun setDeafened(deafened: Boolean)
 
+    /** A person's own press on Mute or Unmute: unlike [setMuted], an unmute undeafens too. */
+    suspend fun pressMute(muted: Boolean)
+
     /** Subscribes the tiles on screen and pauses the rest. */
     fun setVideoDemands(demands: List<VideoDemand>)
 
@@ -189,6 +192,8 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
 
     override suspend fun setMuted(muted: Boolean) = core.setMuted(muted)
 
+    override suspend fun pressMute(muted: Boolean) = core.pressMute(muted)
+
     override suspend fun setDeafened(deafened: Boolean) = core.setDeafened(deafened)
 
     override fun setVideoDemands(demands: List<VideoDemand>) = core.setVideoDemands(demands)
@@ -252,6 +257,12 @@ interface CallPlatform {
     /** [CallService.micDowngraded]: the mic foreground type was refused after the start. */
     val micDowngraded: StateFlow<Boolean>
 
+    /**
+     * Restarts the call's service with the microphone type and waits for its answer: true when
+     * Android gave it the microphone. Only while the app is visible.
+     */
+    suspend fun startWithMic(room: String, muted: Boolean, cameraOn: Boolean, onHold: Boolean): Boolean
+
     /** [CallService.startsRefused]: a start that was taken, and then refused the foreground. */
     val startsRefused: StateFlow<Int> get() = MutableStateFlow(0)
 
@@ -265,10 +276,14 @@ interface CallPlatform {
             override suspend fun stop() = Unit
             override suspend fun updateMuted(muted: Boolean) = Unit
             override suspend fun updateCamera(cameraOn: Boolean) = Unit
+            override suspend fun startWithMic(room: String, muted: Boolean, cameraOn: Boolean, onHold: Boolean) = false
             override val micDowngraded: StateFlow<Boolean> = MutableStateFlow(false)
         }
     }
 }
+
+/** How long a restart of the call service may take to answer. */
+private const val START_ANSWER_MS = 5_000L
 
 /** [CallPlatform] over [CallService] and this process (the app's one). */
 class AndroidCallPlatform(private val context: Context) : CallPlatform {
@@ -277,6 +292,15 @@ class AndroidCallPlatform(private val context: Context) : CallPlatform {
     /** On the main thread, while the activity is visible (the store calls it from the join press). */
     override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean, onHold: Boolean): Boolean =
         withContext(UiDispatcher) { CallService.start(context, room, micAllowed, muted, cameraOn, onHold) }
+
+    /** The same start with the mic type, and then the service's answer to it. */
+    override suspend fun startWithMic(room: String, muted: Boolean, cameraOn: Boolean, onHold: Boolean): Boolean =
+        withContext(UiDispatcher) {
+            val before = CallService.startsAnswered.value
+            if (!CallService.start(context, room, true, muted, cameraOn, onHold)) return@withContext false
+            val answered = withTimeoutOrNull(START_ANSWER_MS) { CallService.startsAnswered.first { it != before } }
+            answered != null && !CallService.micDowngraded.value
+        }
 
     // All three go through the main thread one at a time (the store awaits each), so a start, a
     // stop and a mute update cannot reorder.
@@ -746,7 +770,7 @@ class VoiceStore(
      */
     fun setPushToTalkHeld(held: Boolean) {
         work.launch {
-            val wanted = held && pushToTalkMode && callState.value != null && wouldTalk()
+            val wanted = held && pushToTalkMode && callState.value != null && !platform.micDowngraded.value && wouldTalk()
             if (wanted == pushToTalkHeld) return@launch
             pushToTalkHeld = wanted
             runCatching { AppLog.d(TAG, "push to talk ${if (wanted) "pressed" else "released"}") }
@@ -1399,9 +1423,24 @@ class VoiceStore(
                     else -> return@launch
                 }
             }
-            runCatching { core.setMuted(muted) }
+            // Opens only once Android gave the service the mic it had refused.
+            if (muted || micGiven()) runCatching { core.pressMute(muted) }
             refresh()
         }
+    }
+
+    /**
+     * False while Android refuses the call's service the mic ([CallPlatform.micDowngraded]). Asks
+     * again, which only works with the app on screen.
+     */
+    private suspend fun micGiven(): Boolean =
+        !platform.micDowngraded.value || (inForeground() && startWithMic(muted = true))
+
+    private suspend fun startWithMic(muted: Boolean): Boolean {
+        deferredStart = null
+        val given = platform.startWithMic(callRoomName, muted, cameraOn = notifiedCamera == true, onHold = callOnHold())
+        if (given) serviceUp = true
+        return given
     }
 
     /** Deafen or undeafen: core mutes the mic with it, and the server hears of it too. While on hold, this resumes. */
@@ -1726,8 +1765,14 @@ class VoiceStore(
         if (call.onHold || callOnHold()) {
             startService(callRoomName, micAllowed = true, muted = call.muted)
         } else {
-            startService(callRoomName, micAllowed = true, muted = false)
-            runCatching { core.setMuted(false) }
+            val given = if (inForeground()) {
+                startWithMic(muted = false)
+            } else {
+                // Waits for the app to come back; a refusal then closes the mic again.
+                startService(callRoomName, micAllowed = true, muted = false)
+                true
+            }
+            if (given) runCatching { core.pressMute(false) }
         }
         refresh()
     }
@@ -1751,7 +1796,13 @@ class VoiceStore(
 
     /** [refresh]'s body, only under [refreshing]: nothing in it may call [refresh] and wait. */
     private suspend fun readAndReport() {
-        val view = core.view()
+        var view = core.view()
+        // Android took the call without its microphone: the mic is closed through core, whatever
+        // just opened it, so the server and every button say what is so.
+        if (platform.micDowngraded.value && view.status != VoiceStatus.DISCONNECTED && !view.micOff) {
+            runCatching { core.setMuted(true) }
+            view = core.view()
+        }
         // A call moving into CONNECTING is joining (again): the engine starts with no watches and
         // no demands, so the CONNECTED view hands both over again.
         if (view.status == VoiceStatus.CONNECTING && lastStatus != VoiceStatus.CONNECTING) demandsStale = true

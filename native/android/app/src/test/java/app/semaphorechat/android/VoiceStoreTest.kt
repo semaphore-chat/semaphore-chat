@@ -192,6 +192,15 @@ class VoiceStoreTest {
             view = view.copy(muted = muted, micOff = muted)
         }
 
+        /** The person's own presses (`pressMute`), apart from the restores in [mutes]. */
+        val presses = mutableListOf<Boolean>()
+
+        override suspend fun pressMute(muted: Boolean) {
+            presses += muted
+            setMuted(muted)
+            if (!muted) view = view.copy(deafened = false, muted = false)
+        }
+
         override suspend fun setDeafened(deafened: Boolean) {
             deafens += deafened
             view = view.copy(deafened = deafened, muted = deafened || view.muted)
@@ -364,6 +373,18 @@ class VoiceStoreTest {
         }
 
         override val micDowngraded = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+        /** Whether Android gives a restarted service the microphone, and how often it was asked. */
+        var grantsMic = true
+        var micStarts = 0
+
+        override suspend fun startWithMic(room: String, muted: Boolean, cameraOn: Boolean, onHold: Boolean): Boolean {
+            micStarts++
+            start(room, true, muted, cameraOn, onHold)
+            micDowngraded.value = !grantsMic
+            return grantsMic
+        }
+
         override val startsRefused = kotlinx.coroutines.flow.MutableStateFlow(0)
 
         override val volumes: ParticipantVolumeStorage = MemoryParticipantVolumes()
@@ -1008,6 +1029,160 @@ class VoiceStoreTest {
         assertEquals("the service lost the mic type", ControlState.Failed, b.mic.state)
     }
 
+    /** The service took the call without the microphone type. */
+    private fun TestScope.refuseMic(b: Buttons) {
+        b.platform.micDowngraded.value = true
+        runCurrent()
+    }
+
+    @Test
+    fun aRefusedServiceMicClosesTheMicThroughCore() = runTest {
+        val b = buttons()
+        refuseMic(b)
+
+        assertEquals("closed through core, not only drawn closed", listOf(true), b.core.mutes)
+        assertEquals(true, b.voice.call.value?.muted)
+        assertEquals("Unmute", b.mic.label)
+        assertEquals(ControlAction.TurnOn, b.mic.action)
+        assertEquals("the notification follows", listOf(true), b.platform.updates.takeLast(1))
+    }
+
+    @Test
+    fun aMuteLiftedByAnythingElseIsClosedAgain() = runTest {
+        val b = buttons()
+        refuseMic(b)
+        // A rejoin, a hold's end or a headset put the mic back.
+        change(b) { it.copy(muted = false, micOff = false, status = VoiceStatus.CONNECTED) }
+        assertEquals(listOf(true, true), b.core.mutes)
+        change(b) { rejoining(it.copy(muted = false, micOff = false)) }
+        assertEquals(listOf(true, true, true), b.core.mutes)
+        assertEquals("no press was made", emptyList<Boolean>(), b.core.presses)
+    }
+
+    @Test
+    fun aModeratorsMuteDoesNotLeaveTheRefusedMicOpenForLater() = runTest {
+        val b = buttons()
+        change(b) { it.copy(serverMuted = true, muted = true) }
+        refuseMic(b)
+        assertEquals(listOf(true), b.core.mutes)
+        assertEquals(ControlAction.None, b.mic.action)
+    }
+
+    @Test
+    fun aMuteOfMyOwnIsLeftAlone() = runTest {
+        val b = buttons(samCall().copy(muted = true, micOff = true))
+        refuseMic(b)
+        assertEquals(emptyList<Boolean>(), b.core.mutes)
+    }
+
+    @Test
+    fun unmuteAsksAndroidAgainAndOpensTheMicOnlyIfItWorked() = runTest {
+        val b = buttons()
+        refuseMic(b)
+        b.platform.grantsMic = false
+
+        b.voice.toggleMute()
+        runCurrent()
+        assertEquals(1, b.platform.micStarts)
+        assertEquals("still refused: nothing opened", emptyList<Boolean>(), b.core.presses)
+        assertEquals(true, b.voice.call.value?.muted)
+
+        b.platform.grantsMic = true
+        b.voice.toggleMute()
+        runCurrent()
+        assertEquals(2, b.platform.micStarts)
+        assertEquals(listOf(false), b.core.presses)
+        assertEquals("Mute", b.mic.label)
+    }
+
+    @Test
+    fun offScreenNothingIsRestartedAndTheMicStaysClosed() = runTest {
+        var visible = true
+        val core = FakeVoiceCore(view = samCall())
+        val platform = FakePlatform()
+        val voice = voice(core, platform, inForeground = { visible })
+        runCurrent()
+        platform.micDowngraded.value = true
+        runCurrent()
+        visible = false
+
+        voice.toggleMute()
+        runCurrent()
+
+        assertEquals(0, platform.micStarts)
+        assertEquals(emptyList<Boolean>(), core.presses)
+    }
+
+    @Test
+    fun onPushToTalkARefusedMicEndsTheHoldAndUnmuteBringsTheTalkButtonBack() = runTest {
+        val b = buttons(pushToTalk = true)
+        b.voice.setPushToTalkHeld(true)
+        runCurrent()
+
+        refuseMic(b)
+        assertEquals(listOf(true, false), b.engine.holds)
+        assertEquals(listOf(true), b.core.mutes)
+        assertEquals("Unmute", b.mic.label)
+        b.voice.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals("a press opens nothing", listOf(true, false), b.engine.holds)
+
+        b.voice.toggleMute()
+        runCurrent()
+        assertEquals(ControlAction.Hold, b.mic.action)
+    }
+
+    @Test
+    fun aMicTheEngineGaveUpOnIsRetriedWithOneTap() = runTest {
+        val b = buttons()
+        // The give-up mutes the engine, and no mute of my own.
+        change(b) { it.copy(muted = true, micOff = false) }
+        b.engine.micUnpublished.value = true
+        runCurrent()
+        assertEquals("Unmute", b.mic.label)
+
+        b.voice.toggleMute()
+        runCurrent()
+
+        assertEquals(listOf(false), b.core.presses)
+    }
+
+    @Test
+    fun unmuteWhileDeafenedIsAPressAndNeedsNoWords() = runTest {
+        for (pushToTalk in listOf(false, true)) {
+            val b = buttons(samCall().copy(deafened = true, muted = true), pushToTalk = pushToTalk)
+            assertEquals("Unmute", b.mic.label)
+            assertEquals(null, b.mic.reason)
+            assertEquals(null, b.mic.says)
+            b.voice.toggleMute()
+            runCurrent()
+            assertEquals(listOf(false), b.core.presses)
+            assertEquals(false, b.voice.call.value?.deafened)
+        }
+    }
+
+    @Test
+    fun aListenOnlyCallIsKnownWhileItConnects() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        joinSquad(voice, muted = true, micAllowed = false)
+        change(Buttons(core, voice, FakeEngineControls(), FakePlatform())) { it.copy(status = VoiceStatus.CONNECTING) }
+        assertEquals(false, voice.call.value?.micAllowed)
+    }
+
+    @Test
+    fun aHoldEndingIsNoPressAndKeepsARefusedMicClosed() = runTest {
+        val held = heldDm(mutedBefore = false, deafenedBefore = false)
+        held.platform.micDowngraded.value = true
+        runCurrent()
+        assertTrue(held.telecom.fireSetActive("dm-priya") == true)
+        runCurrent()
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertEquals(emptyList<Boolean>(), held.core.presses)
+        assertEquals(true, held.core.view().micOff)
+    }
+
     @Test
     fun theTalkButtonSaysTalkingOnlyWhileItHolds() = runTest {
         val b = buttons(pushToTalk = true)
@@ -1054,7 +1229,7 @@ class VoiceStoreTest {
     }
 
     @Test
-    fun aDeafenDuringAHoldClosesTheMicAndAPressSaysWhy() = runTest {
+    fun aDeafenDuringAHoldClosesTheMicAndAPressUndeafens() = runTest {
         val b = buttons(pushToTalk = true)
         b.voice.setPushToTalkHeld(true)
         runCurrent()
@@ -1062,10 +1237,12 @@ class VoiceStoreTest {
         change(b) { it.copy(deafened = true, muted = true) }
 
         assertEquals(listOf(true, false), b.engine.holds)
-        assertEquals("You're deafened, so your mic is off", b.mic.says)
+        assertEquals("Unmute", b.mic.label)
         b.voice.toggleMute()
         runCurrent()
-        assertEquals("as desktop: the press unmutes my own mute", listOf(false), b.core.mutes)
+        assertEquals("the press lifts both, as desktop's", listOf(false), b.core.presses)
+        assertEquals(false, b.voice.call.value?.deafened)
+        assertEquals("push to talk waits for a new press", listOf(true, false), b.engine.holds)
     }
 
     @Test
