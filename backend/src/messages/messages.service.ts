@@ -1,15 +1,6 @@
-import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  ForbiddenException,
-} from '@nestjs/common';
-import { CreateMessageDto } from './dto/create-message.dto';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { ChannelAccessService } from '@/roles/channel-access.service';
-import { PermissionsService } from '@/roles/permissions.service';
 import { DatabaseService } from '@/database/database.service';
 import {
   NotificationsService,
@@ -30,15 +21,11 @@ import {
   encodePageToken,
   readPageToken,
 } from '@/common/utils/page-token.utils';
-import { isPrismaError } from '@/common/utils/prisma.utils';
-import { Prisma, SpanType } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { MESSAGE_INCLUDE_WITH_REPLY, toMessageDto } from './message.mapper';
-import { ErrorCode } from '@semaphore-chat/shared';
 import { type ContentDeps, prepareContent } from './posting/message-content';
-import { insertMessage } from './posting/message-insert';
 import type { PreparedContent } from './posting/post.types';
 
-/** Postgres aborted the transaction to break a lock cycle. */
 @Injectable()
 export class MessagesService {
   private readonly logger = new Logger(MessagesService.name);
@@ -46,136 +33,8 @@ export class MessagesService {
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly channelAccessService: ChannelAccessService,
-    private readonly permissionsService: PermissionsService,
     private readonly notificationsService: NotificationsService,
   ) {}
-
-  /**
-   * Accepts an optional `webhookId` in addition to the public `CreateMessageDto`
-   * shape (and widens `authorId` to allow `null`, for webhook-attributed
-   * messages). Neither is part of the public `CreateMessageDto` (bound to the
-   * POST /messages and WS SEND_MESSAGE payloads) — both are only ever set
-   * internally by the webhooks execution flow, never by client input.
-   */
-  async create(
-    createMessageDto: Omit<CreateMessageDto, 'authorId'> & {
-      authorId: string | null;
-      webhookId?: string | null;
-    },
-  ) {
-    // A message lives in exactly one place. Callers authorize one target, so
-    // a second one in the payload would be written without any check.
-    if (
-      !createMessageDto.channelId === !createMessageDto.directMessageGroupId
-    ) {
-      throw new BadRequestException(
-        'Must provide exactly one of channelId or directMessageGroupId',
-        {
-          description: 'Bad Request',
-          errorCode: ErrorCode.MESSAGE_TARGET_INVALID,
-        },
-      );
-    }
-
-    // Block between the two people in a 1:1 DM: no new messages, either way
-    if (createMessageDto.directMessageGroupId && createMessageDto.authorId) {
-      await assertNotBlockedInDm(
-        this.databaseService,
-        createMessageDto.authorId,
-        createMessageDto.directMessageGroupId,
-      );
-    }
-
-    // Validate replyToId references a message in the same channel/DM group
-    if (createMessageDto.replyToId) {
-      const replyTarget = await this.databaseService.message.findUnique({
-        where: { id: createMessageDto.replyToId },
-        select: { channelId: true, directMessageGroupId: true },
-      });
-      if (!replyTarget) {
-        throw new NotFoundException('Quoted message not found', {
-          description: 'Not Found',
-          errorCode: ErrorCode.QUOTE_NOT_FOUND,
-        });
-      }
-      const sameContext =
-        (createMessageDto.channelId &&
-          replyTarget.channelId === createMessageDto.channelId) ||
-        (createMessageDto.directMessageGroupId &&
-          replyTarget.directMessageGroupId ===
-            createMessageDto.directMessageGroupId);
-      if (!sameContext) {
-        throw new ForbiddenException(
-          'Cannot quote a message from a different channel',
-          {
-            description: 'Forbidden',
-            errorCode: ErrorCode.QUOTE_OTHER_CONTEXT,
-          },
-        );
-      }
-    }
-
-    // Attaching files (now or via pendingAttachments) needs ATTACH_FILES in
-    // the channel. Webhook messages are exempt (they post in read-only
-    // channels by design and carry no user).
-    if (
-      createMessageDto.channelId &&
-      createMessageDto.authorId &&
-      !createMessageDto.webhookId &&
-      ((createMessageDto.attachments?.length ?? 0) > 0 ||
-        (createMessageDto.pendingAttachments ?? 0) > 0)
-    ) {
-      await this.permissionsService.assertCanAttachFiles(
-        createMessageDto.authorId,
-        createMessageDto.channelId,
-      );
-    }
-    if (createMessageDto.authorId && !createMessageDto.webhookId) {
-      await this.assertFilesAttachable(
-        createMessageDto.authorId,
-        createMessageDto.attachments ?? [],
-      );
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { id, spans, attachments, ...data } = createMessageDto;
-
-    const content = await prepareContent(
-      this.contentDeps,
-      { kind: 'readable', spans, attachments: attachments ?? [] },
-      {
-        channelId: data.channelId ?? null,
-        directMessageGroupId: data.directMessageGroupId ?? null,
-        parent: null,
-      },
-      data.authorId
-        ? { userId: data.authorId }
-        : { webhookId: data.webhookId ?? '' },
-    );
-
-    const insert = (db: Prisma.TransactionClient) =>
-      insertMessage(db, {
-        ...data,
-        ...content,
-        parentMessageId: data.parentMessageId ?? null,
-      });
-
-    try {
-      return content.attachments.length > 0
-        ? await this.databaseService.$transaction(async (tx) => {
-            const created = await insert(tx);
-            await assertFilesStillLive(tx, content.attachments);
-            return created;
-          })
-        : await insert(this.databaseService);
-    } catch (error) {
-      // What the message goes into or refers to was deleted meanwhile
-      if (isPrismaError(error, 'P2003')) {
-        await this.assertSendTargetExists(createMessageDto);
-      }
-      throw error;
-    }
-  }
 
   private get contentDeps(): ContentDeps {
     return {
@@ -183,43 +42,6 @@ export class MessagesService {
       canViewChannel: (userId, channelId) =>
         this.channelAccessService.canViewChannel(userId, channelId),
     };
-  }
-
-  /** 404 for whichever of a message's targets no longer exists. */
-  private async assertSendTargetExists({
-    channelId,
-    directMessageGroupId,
-    parentMessageId,
-    replyToId,
-  }: {
-    channelId?: string | null;
-    directMessageGroupId?: string | null;
-    parentMessageId?: string | null;
-    replyToId?: string | null;
-  }) {
-    const db = this.databaseService;
-    const byId = (id: string) => ({ where: { id }, select: { id: true } });
-    if (channelId && !(await db.channel.findUnique(byId(channelId)))) {
-      throw new NotFoundException('Channel not found');
-    }
-    if (
-      directMessageGroupId &&
-      !(await db.directMessageGroup.findUnique(byId(directMessageGroupId)))
-    ) {
-      throw new NotFoundException('DM group not found');
-    }
-    if (
-      parentMessageId &&
-      !(await db.message.findUnique(byId(parentMessageId)))
-    ) {
-      throw new NotFoundException('Parent message not found');
-    }
-    if (replyToId && !(await db.message.findUnique(byId(replyToId)))) {
-      throw new NotFoundException('Quoted message not found', {
-        description: 'Not Found',
-        errorCode: ErrorCode.QUOTE_NOT_FOUND,
-      });
-    }
   }
 
   assertFilesAttachable(userId: string, fileIds: readonly unknown[]) {
@@ -338,99 +160,6 @@ export class MessagesService {
     }
   }
 
-  /**
-   * Builds the `create()` input for a webhook-attributed plaintext message.
-   * Centralizes ownership of the CreateMessageDto shape so the webhooks
-   * execution flow doesn't need to hand-construct every field itself.
-   */
-  buildWebhookMessageInput(
-    webhook: { id: string; channelId: string },
-    content: string,
-  ): Omit<CreateMessageDto, 'authorId'> & {
-    authorId: null;
-    webhookId: string;
-  } {
-    return {
-      id: '', // generated by Prisma
-      channelId: webhook.channelId,
-      directMessageGroupId: null,
-      authorId: null,
-      sentAt: new Date(),
-      editedAt: null,
-      deletedAt: null,
-      spans: [
-        {
-          type: SpanType.PLAINTEXT,
-          text: content,
-          userId: null,
-          specialKind: null,
-          communityId: null,
-          aliasId: null,
-          emojiId: null,
-        },
-      ],
-      attachments: [],
-      pendingAttachments: 0,
-      searchText: null,
-      pinned: false,
-      pinnedAt: null,
-      pinnedBy: null,
-      deletedBy: null,
-      deletedByReason: null,
-      parentMessageId: null,
-      replyCount: 0,
-      lastReplyAt: null,
-      webhookId: webhook.id,
-    };
-  }
-
-  /**
-   * Check if user is in slowmode for a channel.
-   * Throws ForbiddenException if user must wait.
-   * Returns immediately if no slowmode or cooldown has passed.
-   */
-  async checkSlowmode(channelId: string, userId: string): Promise<void> {
-    // Get channel with slowmode setting
-    const channel = await this.databaseService.channel.findUnique({
-      where: { id: channelId },
-      select: { slowmodeSeconds: true },
-    });
-
-    if (!channel || !channel.slowmodeSeconds || channel.slowmodeSeconds <= 0) {
-      return; // No slowmode enabled
-    }
-
-    // Find user's last message in this channel
-    const lastMessage = await this.databaseService.message.findFirst({
-      where: {
-        channelId,
-        authorId: userId,
-      },
-      orderBy: { sentAt: 'desc' },
-      select: { sentAt: true },
-    });
-
-    if (!lastMessage) {
-      return; // No previous messages, user can send
-    }
-
-    const timeSinceLastMessage =
-      (Date.now() - lastMessage.sentAt.getTime()) / 1000;
-    const remainingSeconds = Math.ceil(
-      channel.slowmodeSeconds - timeSinceLastMessage,
-    );
-
-    if (remainingSeconds > 0) {
-      throw new ForbiddenException({
-        statusCode: 403,
-        message: `Slowmode is enabled. Please wait ${remainingSeconds} seconds before sending another message.`,
-        error: 'Forbidden',
-        errorCode: ErrorCode.SLOWMODE,
-        retryAfterMs: remainingSeconds * 1000,
-      });
-    }
-  }
-
   async findOne(id: string) {
     const message = await this.databaseService.message.findUnique({
       where: { id },
@@ -474,7 +203,7 @@ export class MessagesService {
           parent: null,
         },
         // Edits are by the author (MessageOwnershipGuard)
-        existing.authorId ? { userId: existing.authorId } : { webhookId: '' },
+        existing.authorId ? { userId: existing.authorId } : null,
       );
     }
 

@@ -12,8 +12,7 @@ import {
   ClipMessageCreateEvent,
 } from '@/common/events/clip-message.events';
 import { ClipMessageListener } from '@/messages/clip-message.listener';
-import { MessagesService } from '@/messages/messages.service';
-import { MessageSendService } from '@/messages/message-send.service';
+import { MessagePostService } from '@/messages/posting/message-post.service';
 
 describe('ClipLibraryService', () => {
   let service: ClipLibraryService;
@@ -352,21 +351,14 @@ describe('ClipLibraryService', () => {
       });
       permissionsService.userHasChannelActions.mockResolvedValue(true);
 
-      // The real listener backs the emitter, so this exercises the same
-      // timeout/slow-mode gate the capture-to-channel path goes through.
-      const listenerMessages = {
-        checkSlowmode: jest
-          .fn()
-          .mockRejectedValue(new ForbiddenException('Slowmode is enabled')),
-        create: jest.fn(),
-      };
-      const listenerMessageSend = {
-        assertNotTimedOut: jest.fn().mockResolvedValue(undefined),
-      };
-      const listener = new ClipMessageListener(
-        listenerMessages as unknown as MessagesService,
-        listenerMessageSend as unknown as MessageSendService,
-      );
+      // The real listener backs the emitter: a clip is refused by the same
+      // post() as any message.
+      const post = jest
+        .fn()
+        .mockRejectedValue(new ForbiddenException('Slowmode is enabled'));
+      const listener = new ClipMessageListener({
+        post,
+      } as unknown as MessagePostService);
       eventEmitter.emitAsync.mockImplementation((_event, payload) =>
         listener
           .handleClipMessageCreate(payload as ClipMessageCreateEvent)
@@ -380,7 +372,9 @@ describe('ClipLibraryService', () => {
         }),
       ).rejects.toThrow(ForbiddenException);
 
-      expect(listenerMessages.create).not.toHaveBeenCalled();
+      expect(post).toHaveBeenCalledWith(
+        expect.objectContaining({ to: { channelId: 'channel-1' } }),
+      );
     });
 
     it('should share clip to DM', async () => {

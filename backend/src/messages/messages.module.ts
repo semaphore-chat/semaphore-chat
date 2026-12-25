@@ -5,7 +5,7 @@ import { ClipMessageListener } from './clip-message.listener';
 import { MessagesController } from './messages.controller';
 import { MessagesGateway } from './messages.gateway';
 import { MessageDispatchService } from './message-dispatch.service';
-import { MessageSendService } from './message-send.service';
+import { MessagePostService } from './posting/message-post.service';
 import { DatabaseModule } from '@/database/database.module';
 import { UserModule } from '@/user/user.module';
 import { RolesModule } from '@/roles/roles.module';
@@ -28,7 +28,7 @@ import { NotificationsModule } from '@/notifications/notifications.module';
     MessageOwnershipGuard,
     ClipMessageListener,
     MessageDispatchService,
-    MessageSendService,
+    MessagePostService,
   ],
   imports: [
     DatabaseModule,
@@ -47,6 +47,6 @@ import { NotificationsModule } from '@/notifications/notifications.module';
     ReadReceiptsModule,
     RedisModule,
   ],
-  exports: [MessagesService, ReactionsService, MessageDispatchService],
+  exports: [MessagesService, ReactionsService, MessagePostService],
 })
 export class MessagesModule {}

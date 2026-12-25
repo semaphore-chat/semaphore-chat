@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { ServerEvents } from '@semaphore-chat/shared';
-import { MessagesService } from './messages.service';
+import type { MessageDto } from './dto/message-response.dto';
 import { WebsocketService } from '@/websocket/websocket.service';
 import {
   MESSAGE_FANOUT_QUEUE,
@@ -10,9 +10,6 @@ import {
 } from '@/jobs/jobs.constants';
 import { MessageFanoutJobData, LinkPreviewJobData } from '@/jobs/jobs.types';
 import { toWireMessage } from '@/common/utils/message-wire.utils';
-
-/** The shape returned by `MessagesService.create()` — enriched by dispatch(). */
-type DispatchableMessage = Awaited<ReturnType<MessagesService['create']>>;
 
 export interface MessageDispatchOptions {
   /** Room to broadcast to — a raw channelId or `RoomName.dmGroup(id)`. */
@@ -32,15 +29,10 @@ export interface MessageDispatchOptions {
 }
 
 /**
- * Shared post-create message pipeline used by every path that creates a
- * message (channel SEND_MESSAGE, SEND_DM, clips, incoming webhooks; thread
- * replies use only the queueing half): enrich the
- * message with file metadata, broadcast it to the target room, then enqueue
- * the non-blocking side effects (notifications, link previews) onto their
- * BullMQ queues.
- *
- * User-specific steps (timeout checks, slowmode, read-receipt auto-mark)
- * are NOT part of this pipeline — those stay in the caller.
+ * What MessagePostService does after writing a message (thread replies use
+ * only the queueing half): broadcast it to the target room, then enqueue the
+ * non-blocking side effects (notifications, link previews) onto their BullMQ
+ * queues.
  *
  * The two side effects are queued rather than run in-process: this is the
  * seam issue B1 (BullMQ job queue) was designed around, so that side
@@ -52,7 +44,6 @@ export class MessageDispatchService {
   private readonly logger = new Logger(MessageDispatchService.name);
 
   constructor(
-    private readonly messagesService: MessagesService,
     private readonly websocketService: WebsocketService,
     @InjectQueue(MESSAGE_FANOUT_QUEUE)
     private readonly messageFanoutQueue: Queue<MessageFanoutJobData>,
@@ -65,10 +56,7 @@ export class MessageDispatchService {
   // would trip `@typescript-eslint/require-await`. The explicit
   // `Promise.resolve()` return keeps the public signature (`Promise<void>`,
   // already `await`-ed by every caller) unchanged.
-  dispatch(
-    message: DispatchableMessage,
-    opts: MessageDispatchOptions,
-  ): Promise<void> {
+  dispatch(message: MessageDto, opts: MessageDispatchOptions): Promise<void> {
     this.websocketService.sendToRoom(opts.room, opts.event, {
       message: toWireMessage(message),
     });
@@ -91,7 +79,7 @@ export class MessageDispatchService {
    * events (a thread reply). Not awaited, as above.
    */
   queueSideEffects(
-    message: Pick<DispatchableMessage, 'id'>,
+    message: Pick<MessageDto, 'id'>,
     opts: Pick<
       MessageDispatchOptions,
       'room' | 'notifications' | 'linkPreviews'
@@ -123,7 +111,7 @@ export class MessageDispatchService {
    * request that created the message.
    */
   private async enqueueNotificationFanout(
-    message: Pick<DispatchableMessage, 'id'>,
+    message: Pick<MessageDto, 'id'>,
   ): Promise<void> {
     try {
       await this.messageFanoutQueue.add(
@@ -154,7 +142,7 @@ export class MessageDispatchService {
    * (pre-queue) behavior.
    */
   private async enqueueLinkPreviews(
-    message: Pick<DispatchableMessage, 'id'>,
+    message: Pick<MessageDto, 'id'>,
     room: string,
   ): Promise<void> {
     try {

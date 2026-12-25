@@ -1,23 +1,19 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { ClipMessageListener } from './clip-message.listener';
-import { MessagesService } from './messages.service';
-import { MessageSendService } from './message-send.service';
+import { MessagePostService } from './posting/message-post.service';
 import { ClipMessageCreateEvent } from '@/common/events/clip-message.events';
-import { ForbiddenException } from '@nestjs/common';
 
 describe('ClipMessageListener', () => {
   let listener: ClipMessageListener;
-  let messagesService: Mocked<MessagesService>;
-  let messageSendService: Mocked<MessageSendService>;
+  let messagePostService: Mocked<MessagePostService>;
 
   beforeEach(async () => {
     const { unit, unitRef } =
       await TestBed.solitary(ClipMessageListener).compile();
 
     listener = unit;
-    messagesService = unitRef.get(MessagesService);
-    messageSendService = unitRef.get(MessageSendService);
+    messagePostService = unitRef.get(MessagePostService);
 
     jest.clearAllMocks();
   });
@@ -64,114 +60,53 @@ describe('ClipMessageListener', () => {
       targetDirectMessageGroupId: 'dm-group-1',
     };
 
-    it('should create a message with clip text span and attachment for a channel', async () => {
-      const message = { id: 'message-1', attachments: ['file-1'] };
-      messagesService.create.mockResolvedValue(message as any);
-
-      await listener.handleClipMessageCreate(channelEvent);
-
-      expect(messagesService.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          channelId: 'channel-1',
-          directMessageGroupId: null,
-          authorId: 'user-123',
-          attachments: ['file-1'],
-          spans: [
-            expect.objectContaining({
-              type: 'PLAINTEXT',
-              text: 'Replay clip - 60s (10MB)',
-            }),
-          ],
-        }),
-      );
-    });
-
-    it('announces a channel clip like a send, without link previews', async () => {
-      const message = { id: 'message-1', attachments: ['file-1'] };
-      messagesService.create.mockResolvedValue(message as never);
-
-      await listener.handleClipMessageCreate(channelEvent);
-
-      expect(messageSendService.announce).toHaveBeenCalledWith(
-        'user-123',
-        message,
+    it.each([
+      [
+        'a channel',
+        channelEvent,
         { channelId: 'channel-1' },
-        { linkPreviews: false },
-      );
-    });
-
-    it('creates a DM message and announces it to the group', async () => {
-      const message = { id: 'message-2', attachments: ['file-2'] };
-      messagesService.create.mockResolvedValue(message as never);
-
-      await listener.handleClipMessageCreate(dmEvent);
-
-      expect(messagesService.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          channelId: null,
-          directMessageGroupId: 'dm-group-1',
-          authorId: 'user-123',
-          attachments: ['file-2'],
-          spans: [
-            expect.objectContaining({
-              type: 'PLAINTEXT',
-              text: 'Replay clip - 30s (5MB)',
-            }),
-          ],
-        }),
-      );
-      expect(messageSendService.announce).toHaveBeenCalledWith(
-        'user-123',
-        message,
+        'Replay clip - 60s (10MB)',
+      ],
+      [
+        'a DM',
+        dmEvent,
         { directMessageGroupId: 'dm-group-1' },
-        { linkPreviews: false },
-      );
-    });
+        'Replay clip - 30s (5MB)',
+      ],
+    ])(
+      'posts a clip to %s, without link previews',
+      async (_name, event, to, text) => {
+        messagePostService.post.mockResolvedValue({ id: 'message-1' } as never);
 
-    it('refuses a channel clip from a timed-out user before creating it', async () => {
-      messageSendService.assertNotTimedOut.mockRejectedValue(
-        new ForbiddenException('You are timed out in this community'),
-      );
+        await listener.handleClipMessageCreate(event);
 
+        expect(messagePostService.post).toHaveBeenCalledWith({
+          to,
+          by: { userId: 'user-123' },
+          content: {
+            kind: 'readable',
+            spans: [{ type: 'PLAINTEXT', text }],
+            attachments: [event.fileId],
+            pendingAttachments: 0,
+          },
+          linkPreviews: false,
+        });
+      },
+    );
+
+    it('refuses a clip with no target', async () => {
       await expect(
-        listener.handleClipMessageCreate(channelEvent),
-      ).rejects.toThrow(ForbiddenException);
-
-      expect(messageSendService.assertNotTimedOut).toHaveBeenCalledWith(
-        'channel-1',
-        'user-123',
-      );
-      expect(messagesService.create).not.toHaveBeenCalled();
-    });
-
-    it('refuses a channel clip from a slow-mode channel before creating it', async () => {
-      messagesService.checkSlowmode.mockRejectedValue(
-        new ForbiddenException('Slowmode is enabled'),
-      );
-
-      await expect(
-        listener.handleClipMessageCreate(channelEvent),
-      ).rejects.toThrow(ForbiddenException);
-
-      expect(messagesService.checkSlowmode).toHaveBeenCalledWith(
-        'channel-1',
-        'user-123',
-      );
-      expect(messagesService.create).not.toHaveBeenCalled();
-    });
-
-    it('does not apply channel checks to a DM clip', async () => {
-      messagesService.create.mockResolvedValue({ id: 'message-2' } as never);
-
-      await listener.handleClipMessageCreate(dmEvent);
-
-      expect(messageSendService.assertNotTimedOut).not.toHaveBeenCalled();
-      expect(messagesService.checkSlowmode).not.toHaveBeenCalled();
+        listener.handleClipMessageCreate({
+          ...channelEvent,
+          targetChannelId: undefined,
+        }),
+      ).rejects.toThrow('Must provide exactly one');
+      expect(messagePostService.post).not.toHaveBeenCalled();
     });
 
     it('should return the created message id', async () => {
       const message = { id: 'message-1', attachments: ['file-1'] };
-      messagesService.create.mockResolvedValue(message as any);
+      messagePostService.post.mockResolvedValue(message as never);
 
       const result = await listener.handleClipMessageCreate(channelEvent);
 
@@ -179,12 +114,11 @@ describe('ClipMessageListener', () => {
     });
 
     it('should propagate errors from message creation', async () => {
-      messagesService.create.mockRejectedValue(new Error('DB error'));
+      messagePostService.post.mockRejectedValue(new Error('DB error'));
 
       await expect(
         listener.handleClipMessageCreate(channelEvent),
       ).rejects.toThrow('DB error');
-      expect(messageSendService.announce).not.toHaveBeenCalled();
     });
   });
 });

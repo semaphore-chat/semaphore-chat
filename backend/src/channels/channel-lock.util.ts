@@ -11,6 +11,11 @@ import { Prisma } from '@prisma/client';
  * them keeps to that order, so these paths can't deadlock each other. Two
  * users' memberships are taken in user id order.
  *
+ * Posting a message takes key shares only: the channel or DM group, then the
+ * users (the author, and for a reply the parent's author, by id), then the
+ * parent message (FOR NO KEY UPDATE, before the reply is inserted), and the
+ * attached files last.
+ *
  * UserRoles rows: rights rechecks share-lock one user's rows of one community
  * (lockUserRoles, in id order) after that user's membership. Leaving and
  * taking a role lock every top-role holder's row (assertKeepsTopHolder), so
@@ -54,22 +59,53 @@ import { Prisma } from '@prisma/client';
 /**
  * Lock a channel row.
  * @param mode UPDATE for a visibility change, SHARE for an insert that
- *   depends on the visibility
+ *   depends on the visibility, KEY SHARE to keep the channel from being
+ *   deleted (what a foreign key takes)
  * @returns The locked row's visibility, or null if the channel is gone
  */
 export async function lockChannel(
   tx: Prisma.TransactionClient,
   channelId: string,
-  mode: 'UPDATE' | 'SHARE',
+  mode: 'UPDATE' | 'SHARE' | 'KEY SHARE',
 ): Promise<{ isPrivate: boolean } | null> {
   // channel-visibility: reads the visibility flag under a row lock
   const rows =
     mode === 'UPDATE'
       ? await tx.$queryRaw<{ isPrivate: boolean }[]>`
     SELECT "isPrivate" FROM "Channel" WHERE "id" = ${channelId} FOR UPDATE`
-      : await tx.$queryRaw<{ isPrivate: boolean }[]>`
-    SELECT "isPrivate" FROM "Channel" WHERE "id" = ${channelId} FOR SHARE`;
+      : mode === 'SHARE'
+        ? await tx.$queryRaw<{ isPrivate: boolean }[]>`
+    SELECT "isPrivate" FROM "Channel" WHERE "id" = ${channelId} FOR SHARE`
+        : await tx.$queryRaw<{ isPrivate: boolean }[]>`
+    SELECT "isPrivate" FROM "Channel" WHERE "id" = ${channelId} FOR KEY SHARE`;
   return rows[0] ?? null;
+}
+
+/**
+ * Lock a DM group row (key share) against its deletion.
+ * @returns Whether the group exists
+ */
+export async function lockDirectMessageGroupShared(
+  tx: Prisma.TransactionClient,
+  groupId: string,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "DirectMessageGroup" WHERE "id" = ${groupId} FOR KEY SHARE`;
+  return rows.length > 0;
+}
+
+/**
+ * Lock a message that is about to get a reply, against its removal.
+ * @returns Whether it is there to reply to
+ */
+export async function lockParentMessage(
+  tx: Prisma.TransactionClient,
+  messageId: string,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ deletedAt: Date | null }[]>`
+    SELECT "deletedAt" FROM "Message"
+    WHERE "id" = ${messageId} FOR NO KEY UPDATE`;
+  return rows.length > 0 && !rows[0].deletedAt;
 }
 
 /**

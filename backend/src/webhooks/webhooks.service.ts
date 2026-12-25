@@ -6,11 +6,9 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
-import { ChannelType } from '@prisma/client';
-import { ServerEvents } from '@semaphore-chat/shared';
+import { ChannelType, SpanType } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
-import { MessagesService } from '@/messages/messages.service';
-import { MessageDispatchService } from '@/messages/message-dispatch.service';
+import { MessagePostService } from '@/messages/posting/message-post.service';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { CreateWebhookDto } from './dto/create-webhook.dto';
 import {
@@ -25,8 +23,7 @@ const TOKEN_BYTES = 32;
 export class WebhooksService {
   constructor(
     private readonly databaseService: DatabaseService,
-    private readonly messagesService: MessagesService,
-    private readonly messageDispatchService: MessageDispatchService,
+    private readonly messagePostService: MessagePostService,
     private readonly configService: ConfigService,
     private readonly eventEmitter: EventEmitter2,
   ) {}
@@ -125,10 +122,8 @@ export class WebhooksService {
   }
 
   /**
-   * Post a plain-text message on behalf of a webhook. Uses the shared
-   * MessageDispatchService post-create pipeline (enrich -> broadcast ->
-   * link previews), minus the user-specific steps (slowmode, read
-   * receipts, notifications) which don't apply to the webhook path.
+   * Post a plain-text message on behalf of a webhook. It has no sender, so no
+   * user checks, read receipt or notifications apply.
    *
    * Returns 404 for both an unknown webhook id and a bad token — the two
    * cases must be indistinguishable to the caller.
@@ -142,18 +137,15 @@ export class WebhooksService {
       throw new NotFoundException('Webhook not found');
     }
 
-    const messagePayload = this.messagesService.buildWebhookMessageInput(
-      webhook,
-      content,
-    );
-
-    const message = await this.messagesService.create(messagePayload);
-
-    await this.messageDispatchService.dispatch(message, {
-      room: webhook.channelId,
-      event: ServerEvents.NEW_MESSAGE,
-      notifications: false,
-      linkPreviews: true,
+    const message = await this.messagePostService.post({
+      to: { channelId: webhook.channelId },
+      by: { webhookId: webhook.id },
+      content: {
+        kind: 'readable',
+        spans: [{ type: SpanType.PLAINTEXT, text: content }],
+        attachments: [],
+        pendingAttachments: 0,
+      },
     });
 
     return { id: message.id };

@@ -5,17 +5,14 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { WebhooksService } from './webhooks.service';
 import { DatabaseService } from '@/database/database.service';
-import { MessagesService } from '@/messages/messages.service';
-import { MessageDispatchService } from '@/messages/message-dispatch.service';
+import { MessagePostService } from '@/messages/posting/message-post.service';
 import { ConfigService } from '@nestjs/config';
 import { ChannelFactory } from '@/test-utils';
-import { ServerEvents } from '@semaphore-chat/shared';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 
 describe('WebhooksService', () => {
   let service: WebhooksService;
-  let messagesService: Mocked<MessagesService>;
-  let messageDispatchService: Mocked<MessageDispatchService>;
+  let messagePostService: Mocked<MessagePostService>;
   let configService: Mocked<ConfigService>;
   let eventEmitter: Mocked<EventEmitter2>;
 
@@ -38,14 +35,12 @@ describe('WebhooksService', () => {
       .compile();
 
     service = unit;
-    messagesService = unitRef.get(MessagesService);
-    messageDispatchService = unitRef.get(MessageDispatchService);
+    messagePostService = unitRef.get(MessagePostService);
     configService = unitRef.get(ConfigService);
     eventEmitter = unitRef.get(EventEmitter2);
 
     jest.clearAllMocks();
     configService.get.mockReturnValue(undefined);
-    messageDispatchService.dispatch.mockResolvedValue(undefined);
   });
 
   const channelId = 'channel-1';
@@ -303,28 +298,9 @@ describe('WebhooksService', () => {
       createdAt: new Date(),
     };
 
-    it('creates a message with webhookId set and authorId null on a valid token', async () => {
+    it('posts as the webhook, to its channel, on a valid token', async () => {
       mockDatabaseService.webhook.findUnique.mockResolvedValue(storedWebhook);
-      const builtInput = {
-        id: '',
-        channelId,
-        directMessageGroupId: null,
-        authorId: null,
-        webhookId,
-        spans: [{ type: 'PLAINTEXT', text: 'hello from CI' }],
-      };
-      const createdMessage = {
-        id: 'message-1',
-        channelId,
-        authorId: null,
-        webhookId,
-        spans: [{ type: 'PLAINTEXT', text: 'hello from CI' }],
-        attachments: [],
-      };
-      messagesService.buildWebhookMessageInput.mockReturnValue(
-        builtInput as never,
-      );
-      messagesService.create.mockResolvedValue(createdMessage as never);
+      messagePostService.post.mockResolvedValue({ id: 'message-1' } as never);
 
       const result = await service.execute(
         webhookId,
@@ -333,20 +309,16 @@ describe('WebhooksService', () => {
       );
 
       expect(result).toEqual({ id: 'message-1' });
-      expect(messagesService.buildWebhookMessageInput).toHaveBeenCalledWith(
-        storedWebhook,
-        'hello from CI',
-      );
-      expect(messagesService.create).toHaveBeenCalledWith(builtInput);
-      expect(messageDispatchService.dispatch).toHaveBeenCalledWith(
-        createdMessage,
-        {
-          room: channelId,
-          event: ServerEvents.NEW_MESSAGE,
-          notifications: false,
-          linkPreviews: true,
+      expect(messagePostService.post).toHaveBeenCalledWith({
+        to: { channelId },
+        by: { webhookId },
+        content: {
+          kind: 'readable',
+          spans: [{ type: 'PLAINTEXT', text: 'hello from CI' }],
+          attachments: [],
+          pendingAttachments: 0,
         },
-      );
+      });
     });
 
     it('returns 404 for an unknown webhook id', async () => {
@@ -355,7 +327,7 @@ describe('WebhooksService', () => {
       await expect(
         service.execute('unknown-id', rawToken, 'hi'),
       ).rejects.toThrow(NotFoundException);
-      expect(messagesService.create).not.toHaveBeenCalled();
+      expect(messagePostService.post).not.toHaveBeenCalled();
     });
 
     it('returns 404 for a bad token on a known webhook id (indistinguishable from unknown id)', async () => {
@@ -364,7 +336,7 @@ describe('WebhooksService', () => {
       await expect(
         service.execute(webhookId, 'b'.repeat(64), 'hi'),
       ).rejects.toThrow(NotFoundException);
-      expect(messagesService.create).not.toHaveBeenCalled();
+      expect(messagePostService.post).not.toHaveBeenCalled();
     });
 
     it('rejects a token that differs only in trailing characters (timing-safe compare, not just prefix)', async () => {

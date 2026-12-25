@@ -963,11 +963,6 @@ describe('Message paths (e2e)', () => {
 
     // --- mentions that resolve to nothing --------------------------------
 
-    const INTERNAL = {
-      status: 500,
-      message: 'Internal server error',
-      errorCode: ErrorCode.INTERNAL,
-    };
     const deadMentions = [
       { type: 'USER_MENTION', key: 'userId' },
       { type: 'ALIAS_MENTION', key: 'aliasId' },
@@ -1100,12 +1095,84 @@ describe('Message paths (e2e)', () => {
       } finally {
         await deletion.release();
       }
-      expect((await posted).answer).toEqual(INTERNAL); // changes in PR 3
+      expect((await posted).answer).toEqual({
+        status: 404,
+        errorCode: ErrorCode.NOT_FOUND,
+        message: 'Webhook not found',
+      });
       expect(sendToRoom).not.toHaveBeenCalledWith(
         channelId,
         ServerEvents.NEW_MESSAGE,
         expect.anything(),
       );
+    });
+
+    // --- rows that change during a post -----------------------------------
+
+    it('answers five sends with one nonce in slow mode with one message', async () => {
+      const before = await db.message.count();
+      const clientNonce = randomUUID();
+      // The sender's earlier messages are outside this window
+      await db.message.updateMany({
+        where: { channelId, authorId: id.sender },
+        data: { sentAt: new Date(Date.now() - 2 * 3600_000) },
+      });
+      const results = await withSlowmode(() =>
+        Promise.all(
+          Array.from({ length: 5 }, () =>
+            http()
+              .post('/api/messages')
+              .set('Authorization', auth('sender'))
+              .send({
+                channelId,
+                spans: twoSpans(),
+                attachments: [],
+                clientNonce,
+              }),
+          ),
+        ),
+      );
+      expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201, 201]);
+      expect(
+        new Set(results.map((r) => (r.body as { id: string }).id)).size,
+      ).toBe(1);
+      expect(await db.message.count()).toBe(before + 1);
+    });
+
+    it('a reply that cannot be announced is still a success', async () => {
+      const parent = await parentIn('channel');
+      sendToRoom.mockImplementationOnce(() => {
+        throw new Error('adapter down');
+      });
+      const { answer, messageId } = await toThread(parent);
+      expect(answer).toMatchObject({ ok: true });
+      expect(await db.message.count({ where: { id: messageId } })).toBe(1);
+    });
+
+    it('refuses a reply whose parent is removed meanwhile', async () => {
+      const parent = await parentIn('channel');
+      const locks = lockHarness(() => db);
+      // The reply finds the parent, then waits on its row to insert
+      const removal = locks.hold((tx) =>
+        tx.message.update({
+          where: { id: parent },
+          data: { deletedAt: new Date() },
+        }),
+      );
+      await removal.locked;
+      const replying = toThread(parent);
+      try {
+        await locks.waitBlocked(1);
+      } finally {
+        await removal.release();
+      }
+      expect((await replying).answer).toMatchObject({
+        ok: false,
+        error: { errorCode: ErrorCode.NOT_FOUND },
+      });
+      expect(
+        await db.message.count({ where: { parentMessageId: parent } }),
+      ).toBe(0);
     });
   });
 });

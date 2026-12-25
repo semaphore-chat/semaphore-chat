@@ -1,8 +1,6 @@
 import * as request from 'supertest';
 import { DatabaseService } from '@/database/database.service';
-import { MessagesService } from '@/messages/messages.service';
-import { MessageDispatchService } from '@/messages/message-dispatch.service';
-import { ServerEvents } from '@semaphore-chat/shared';
+import { MessagePostService } from '@/messages/posting/message-post.service';
 import {
   createE2eApp,
   resetDatabase,
@@ -215,22 +213,12 @@ describe('Community messaging flow (e2e)', () => {
    * pipeline against real Postgres + Redis: enqueue (MessageDispatchService)
    * -> worker pickup -> processMessageForNotifications -> Notification row.
    *
-   * NOTE: exercised via MessagesService.create() + MessageDispatchService
-   * .dispatch() directly (the exact calls messages.gateway.ts's SEND_MESSAGE
-   * handler makes) rather than POST /api/messages — that REST endpoint does
-   * not call MessageDispatchService at all (broadcast/notifications/link
-   * previews are WS-only), so it wouldn't exercise the queue either before
-   * or after this change. A full transport-level test would need a
-   * socket.io-client harness this test suite doesn't have yet.
-   *
-   * Polls briefly since processing is now asynchronous relative to
-   * dispatch() returning (dispatch() awaits the *enqueue*, not the job).
+   * Polls briefly since processing is asynchronous relative to post()
+   * returning.
    * Placed last so the extra message it creates doesn't disturb the
    * channel-message-count assertions above.
    */
   it('delivers a mention notification asynchronously via the message-fanout queue', async () => {
-    const messagesService = app.get(MessagesService);
-    const messageDispatchService = app.get(MessageDispatchService);
     const db = app.get(DatabaseService);
 
     // Mentions only notify users who can see the channel
@@ -240,30 +228,14 @@ describe('Community messaging flow (e2e)', () => {
       data: { userId: outsiderId, communityId },
     });
 
-    // Only the fields the create flow actually consumes — the DTO's
-    // remaining @Exclude()'d bookkeeping fields are irrelevant here.
-    const createInput = {
-      channelId,
-      authorId: ownerId,
-      sentAt: new Date(),
-      spans: [
-        {
-          type: 'USER_MENTION',
-          text: null,
-          userId: outsiderId,
-          specialKind: null,
-          communityId: null,
-          aliasId: null,
-        },
-      ],
-      attachments: [],
-    } as unknown as Parameters<MessagesService['create']>[0];
-    const message = await messagesService.create(createInput);
-
-    await messageDispatchService.dispatch(message, {
-      room: channelId,
-      event: ServerEvents.NEW_MESSAGE,
-      notifications: true,
+    const message = await app.get(MessagePostService).post({
+      to: { channelId },
+      by: { userId: ownerId },
+      content: {
+        kind: 'readable',
+        spans: [{ type: 'USER_MENTION', text: null, userId: outsiderId }],
+        attachments: [],
+      },
       linkPreviews: false,
     });
 

@@ -34,7 +34,8 @@ import { getSocketUserId } from '@/common/utils/socket.utils';
 import { groupReactions } from '@/common/utils/reactions.utils';
 import { RoomName } from '@/common/utils/room-name.util';
 import { isUUID } from 'class-validator';
-import { MessageSendService } from './message-send.service';
+import { MessagePostService } from './posting/message-post.service';
+import { channelPost, directMessagePost } from './posting/post-from-dto';
 import { toWirePayload } from '@/websocket/websocket-wire.util';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
@@ -61,7 +62,7 @@ export class MessagesGateway
     private readonly messagesService: MessagesService,
     private readonly reactionsService: ReactionsService,
     private readonly websocketService: WebsocketService,
-    private readonly messageSendService: MessageSendService,
+    private readonly messagePostService: MessagePostService,
   ) {}
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -89,9 +90,8 @@ export class MessagesGateway
     @ConnectedSocket() client: Socket,
   ): Promise<string | SendAck> {
     const userId = getSocketUserId(client);
-    const message = await this.messageSendService.sendToChannel(
-      userId,
-      payload,
+    const message = await this.messagePostService.post(
+      channelPost(userId, payload),
     );
     return sendSuccessAck(client, message.id);
   }
@@ -108,9 +108,8 @@ export class MessagesGateway
     @ConnectedSocket() client: Socket,
   ): Promise<string | SendAck> {
     const userId = getSocketUserId(client);
-    const message = await this.messageSendService.sendToDirectMessageGroup(
-      userId,
-      payload,
+    const message = await this.messagePostService.post(
+      directMessagePost(userId, payload),
     );
     return sendSuccessAck(client, message.id);
   }

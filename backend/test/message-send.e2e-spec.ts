@@ -699,7 +699,7 @@ describe('Sending a message (e2e)', () => {
       );
       expect(ack).toBeUndefined();
       // RbacGuard refuses first now (DM resources take membership, owners
-      // included); MessageSendService's own check stays behind it.
+      // included); MessagePostService's own check stays behind it.
       expect(exception).toMatchObject({ errorCode: 'FORBIDDEN' });
       expect(await db.message.count({ where: { searchText: text } })).toBe(0);
     });

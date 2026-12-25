@@ -24,7 +24,7 @@ import { LivekitService } from '@/livekit/livekit.service';
 import { LivekitException } from '@/livekit/exceptions/livekit.exception';
 import { ReplayPassthroughService } from '@/livekit/replay-passthrough.service';
 import { ROOM_SERVICE_CLIENT } from '@/livekit/providers/room-service.provider';
-import { MessagesService } from '@/messages/messages.service';
+import { MessagePostService } from '@/messages/posting/message-post.service';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
 
@@ -888,37 +888,15 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
         .expect(201);
 
     const directMessage = (authorId: string, groupId: string) =>
-      app.get(MessagesService).create({
-        id: '',
-        channelId: null,
-        directMessageGroupId: groupId,
-        authorId,
-        sentAt: new Date(),
-        editedAt: null,
-        deletedAt: null,
-        spans: [
-          {
-            type: 'PLAINTEXT',
-            text: 'hi',
-            userId: null,
-            specialKind: null,
-            communityId: null,
-            aliasId: null,
-            emojiId: null,
-          },
-        ],
-        attachments: [],
-        pendingAttachments: 0,
-        searchText: null,
-        pinned: false,
-        pinnedAt: null,
-        pinnedBy: null,
-        deletedBy: null,
-        deletedByReason: null,
-        parentMessageId: null,
-        replyCount: 0,
-        lastReplyAt: null,
-      } as never);
+      app.get(MessagePostService).post({
+        to: { directMessageGroupId: groupId },
+        by: { userId: authorId },
+        content: {
+          kind: 'readable',
+          spans: [{ type: 'PLAINTEXT', text: 'hi' }],
+          attachments: [],
+        },
+      });
 
     it('stops opening a DM, in both directions', async () => {
       const { blocker, blocked } = await blockedPair();

@@ -6,7 +6,7 @@ import { WebsocketService } from '@/websocket/websocket.service';
 import { ErrorCode, ServerEvents } from '@semaphore-chat/shared';
 import { BadRequestException } from '@nestjs/common';
 import { MESSAGE_TOO_LONG_MESSAGE } from '@/common/utils/message-length.utils';
-import { MessageSendService } from './message-send.service';
+import { MessagePostService } from './posting/message-post.service';
 import type { Mocked } from '@suites/doubles.jest';
 
 describe('MessagesGateway', () => {
@@ -14,7 +14,7 @@ describe('MessagesGateway', () => {
   let messagesService: Mocked<MessagesService>;
   let reactionsService: Mocked<ReactionsService>;
   let websocketService: Mocked<WebsocketService>;
-  let messageSendService: Mocked<MessageSendService>;
+  let messagePostService: Mocked<MessagePostService>;
 
   beforeEach(async () => {
     const { unit, unitRef } = await TestBed.solitary(MessagesGateway).compile();
@@ -23,7 +23,7 @@ describe('MessagesGateway', () => {
     messagesService = unitRef.get(MessagesService);
     reactionsService = unitRef.get(ReactionsService);
     websocketService = unitRef.get(WebsocketService);
-    messageSendService = unitRef.get(MessageSendService);
+    messagePostService = unitRef.get(MessagePostService);
 
     // Set up mock server for READ_RECEIPT_UPDATED emission
     const mockEmit = jest.fn();
@@ -44,7 +44,7 @@ describe('MessagesGateway', () => {
     expect(messagesService).toBeDefined();
     expect(reactionsService).toBeDefined();
     expect(websocketService).toBeDefined();
-    expect(messageSendService).toBeDefined();
+    expect(messagePostService).toBeDefined();
   });
 
   describe('afterInit', () => {
@@ -85,27 +85,29 @@ describe('MessagesGateway', () => {
   });
 
   describe.each([
-    ['handleMessage', 'sendToChannel'],
-    ['handleDirectMessageWithRBAC', 'sendToDirectMessageGroup'],
-  ] as const)('%s', (handler, sendMethod) => {
-    const payload = { spans: [] } as any;
+    ['handleMessage', 'channelId'],
+    ['handleDirectMessageWithRBAC', 'directMessageGroupId'],
+  ] as const)('%s', (handler, targetKey) => {
+    const payload = { spans: [], [targetKey]: 'target-1' } as any;
     const client = { handshake: { user: { id: 'user-123' } } } as any;
 
     it('sends as the socket user and acks the message id', async () => {
-      messageSendService[sendMethod].mockResolvedValue({
+      messagePostService.post.mockResolvedValue({
         id: 'msg-123',
       } as any);
 
       await expect(gateway[handler](payload, client)).resolves.toBe('msg-123');
-      expect(messageSendService[sendMethod]).toHaveBeenCalledWith(
-        'user-123',
-        payload,
+      expect(messagePostService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: { [targetKey]: 'target-1' },
+          by: { userId: 'user-123' },
+        }),
       );
     });
 
     it('lets a failed send reach the exception filter', async () => {
       const error = new Error('database down');
-      messageSendService[sendMethod].mockRejectedValue(error);
+      messagePostService.post.mockRejectedValue(error);
 
       await expect(gateway[handler](payload, client)).rejects.toBe(error);
     });
@@ -114,7 +116,7 @@ describe('MessagesGateway', () => {
       const error = new BadRequestException(MESSAGE_TOO_LONG_MESSAGE, {
         errorCode: ErrorCode.MESSAGE_TOO_LONG,
       });
-      messageSendService[sendMethod].mockRejectedValue(error);
+      messagePostService.post.mockRejectedValue(error);
 
       await expect(gateway[handler](payload, client)).rejects.toBe(error);
     });
