@@ -370,7 +370,7 @@ private fun BrowserSignInPanel(
                 Button(
                     label,
                     onClick = onBrowser,
-                    variant = if (primary) ButtonVariant.Primary else ButtonVariant.Secondary,
+                    variant = if (primary) ButtonVariant.Primary else ButtonVariant.Soft,
                     size = ButtonSize.Lg,
                     fullWidth = true,
                     loading = browser == BrowserSignIn.Opening,
