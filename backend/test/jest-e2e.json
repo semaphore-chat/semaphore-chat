@@ -5,10 +5,13 @@
   "testRegex": ".e2e-spec.ts$",
   "setupFiles": ["<rootDir>/helpers/setup-env.ts"],
   "maxWorkers": 1,
-  "workerIdleMemoryLimit": "2GB",
+  "workerIdleMemoryLimit": "1GB",
   "testTimeout": 30000,
   "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
+    "^.+\\.(t|j)s$": [
+      "ts-jest",
+      { "tsconfig": "<rootDir>/../tsconfig.e2e.json" }
+    ]
   },
   "moduleNameMapper": {
     "^@/(.*)$": "<rootDir>/../src/$1",

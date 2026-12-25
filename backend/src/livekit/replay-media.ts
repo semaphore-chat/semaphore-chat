@@ -212,34 +212,15 @@ function inputArgs(plan: PlanStreams, concatPath: string, from = 0) {
   ];
 }
 
-/** The container of the preview snapshot (and its file name). */
+/**
+ * The preview snapshot: an MP4 served from its head (ftyp, moov and the mdat
+ * header) and a layout of where the rest is (see replay-virtual-mp4.ts).
+ */
 export const SNAPSHOT_PREVIEW = {
-  file: 'preview.mp4',
-  format: 'mp4',
+  head: 'preview.head',
+  layout: 'preview.json',
   contentType: 'video/mp4',
 };
-
-/**
- * The preview snapshot: the plan's chunks stream-copied into one MP4 (one
- * pass, so the index is at the end: the player reads it with a range request).
- */
-export function snapshotArgs(
-  plan: PlanStreams,
-  concatPath: string,
-  outputPath: string,
-): string[] {
-  return [
-    '-v',
-    'error',
-    '-y',
-    ...inputArgs(plan, concatPath),
-    '-c',
-    'copy',
-    '-f',
-    SNAPSHOT_PREVIEW.format,
-    outputPath,
-  ];
-}
 
 /**
  * An H.264 clip without an encode: the plan's chunks stream-copied into an

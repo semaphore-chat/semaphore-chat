@@ -20,9 +20,10 @@ import {
 const TRIM_MARGIN_SECONDS = 150;
 /**
  * A finished chunk, or a chunk's index (`c-<seq>.idx`, whether or not the
- * chunk is finished), as the recorder writes them.
+ * chunk is finished), as the recorder writes them; or an index the backend
+ * stopped half-way through storing (`c-<seq>.idx.<uuid>.tmp`).
  */
-const CHUNK_FILE = /^c-(\d+)\.(mkv|idx)$/;
+const CHUNK_FILE = /^c-(\d+)\.(mkv|idx|idx\.[0-9a-f-]{36}\.tmp)$/;
 const indexName = (filename: string) => filename.replace(/\.mkv$/, '.idx');
 
 /**
