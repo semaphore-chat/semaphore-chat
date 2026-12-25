@@ -11,9 +11,19 @@ import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.TileSound
 import app.semaphorechat.android.kit.voice.VideoSurface
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.screens.CallControlsModel
 import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.screens.ControlAction
+import app.semaphorechat.android.screens.ControlModel
+import app.semaphorechat.android.screens.ControlState
 import app.semaphorechat.android.screens.VoiceCallModel
+import uniffi.semaphore.CallControl
+import uniffi.semaphore.CallHost
+import uniffi.semaphore.ControlAction as CoreAction
+import uniffi.semaphore.ControlState as CoreState
 import uniffi.semaphore.LocalShare
+import uniffi.semaphore.PushToTalk
+import uniffi.semaphore.callControls
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.VoiceStatus
 import uniffi.semaphore.ConnectionQuality
@@ -41,6 +51,51 @@ fun callStatus(status: VoiceStatus): CallStatus = when (status) {
 internal fun personName(displayName: String?, username: String): String =
     displayName?.takeIf { it.isNotBlank() } ?: username
 
+/** [CallHost] for Android, which has a button to hold and no key. */
+fun callHost(
+    micAllowed: Boolean = true,
+    cameraAllowed: Boolean = true,
+    micFailed: Boolean = false,
+    /** Set in push to talk: whether the button is down. */
+    talkHeld: Boolean? = null,
+    timedOutUntil: String? = null,
+    onHold: Boolean = false,
+    onlyLeave: Boolean = false,
+): CallHost = CallHost(
+    pushToTalk = talkHeld?.let { PushToTalk(key = null, held = it) },
+    micAllowed = micAllowed,
+    cameraAllowed = cameraAllowed,
+    micFailed = micFailed,
+    timedOutUntil = timedOutUntil,
+    onHold = onHold,
+    onlyLeave = onlyLeave,
+)
+
+/** Core's buttons for [view] as the screens draw them; null without a call. */
+fun callControlsModel(view: VoiceView, host: CallHost): CallControlsModel? {
+    val controls = callControls(view, host) ?: return null
+    fun model(control: CallControl) = ControlModel(
+        state = when (control.state) {
+            CoreState.OFF -> ControlState.Off
+            CoreState.ON -> ControlState.On
+            CoreState.BUSY -> ControlState.Busy
+            CoreState.FAILED -> ControlState.Failed
+            CoreState.BLOCKED -> ControlState.Blocked
+        },
+        action = when (control.action) {
+            CoreAction.NONE -> ControlAction.None
+            CoreAction.TURN_ON -> ControlAction.TurnOn
+            CoreAction.TURN_OFF -> ControlAction.TurnOff
+            CoreAction.HOLD -> ControlAction.Hold
+            CoreAction.ASK_PERMISSION -> ControlAction.AskPermission
+            CoreAction.RESUME -> ControlAction.Resume
+        },
+        label = control.label,
+        reason = control.reasonText,
+    )
+    return CallControlsModel(model(controls.mic), model(controls.deafen), model(controls.camera), controls.failure)
+}
+
 /**
  * Core's call as the in-call screen draws it (the adapter PR 4a's models were waiting for). Null
  * when no call is up: a disconnected view, or one with no room yet. Self comes first, as the
@@ -50,13 +105,11 @@ fun voiceCallModel(
     view: VoiceView,
     roomName: String,
     output: AudioOutputKind? = null,
-    micAllowed: Boolean = true,
-    cameraAllowed: Boolean = true,
+    /** What only the app knows about the buttons ([callHost]). */
+    host: CallHost = callHost(),
     videoSurface: (trackSid: String) -> VideoSurface? = { null },
     /** A DM call's other person (or group), for "Calling …" while nobody else is in it. */
     waitingFor: String? = null,
-    /** Telecom holds this DM call on hold. */
-    onHold: Boolean = false,
     /** The streams we watch: someone else's camera or share is drawn (and downloaded) only then. */
     watched: Set<WatchedStream> = emptySet(),
     /** Whose soundboard sounds are muted here, by user id. */
@@ -111,11 +164,11 @@ fun voiceCallModel(
         reconnectAttempt = view.reconnectAttempt?.toInt(),
         error = view.error,
         output = output,
-        micAllowed = micAllowed,
         cameraOn = view.local.camera == LocalShare.On,
-        cameraAllowed = cameraAllowed,
+        controls = callControlsModel(view, host) ?: return null,
         waitingFor = waitingFor.takeIf { view.room is VoiceRoom.Dm },
-        onHold = onHold && view.room is VoiceRoom.Dm,
+        onHold = host.onHold && view.room is VoiceRoom.Dm,
         hasSoundboard = view.room is VoiceRoom.Channel,
+        micAllowed = host.micAllowed,
     )
 }

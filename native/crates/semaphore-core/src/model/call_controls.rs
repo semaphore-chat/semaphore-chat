@@ -78,7 +78,6 @@ pub enum ControlReason {
     Joining,
     Reconnecting,
     OnHold,
-    Deafened,
     PushToTalk,
 }
 
@@ -208,7 +207,8 @@ fn mic(voice: &VoiceView, host: &CallHost) -> CallControl {
             .because(Why::Permission, "Microphone access is off");
     }
     if host.mic_failed {
-        let (action, label) = if voice.mic_off {
+        // Muted by me, or by the engine that gave the mic up: one press tries again.
+        let (action, label) = if voice.mic_off || voice.muted {
             (Do::TurnOn, "Unmute")
         } else {
             (Do::TurnOff, "Mute")
@@ -218,11 +218,8 @@ fn mic(voice: &VoiceView, host: &CallHost) -> CallControl {
             "The microphone isn't available, so you're listening only.",
         );
     }
-    if voice.deafened {
-        return CallControl::new(Off, Do::TurnOn, "Unmute")
-            .because(Why::Deafened, "You're deafened, so your mic is off");
-    }
-    if voice.mic_off {
+    // Deafened shuts the mic too, and an unmute lifts both.
+    if voice.deafened || voice.mic_off {
         return CallControl::new(Off, Do::TurnOn, "Unmute");
     }
     if let Some(talk) = &host.push_to_talk {
@@ -536,15 +533,21 @@ mod tests {
                     Some((Why::DeviceFailed, MIC_FAILED)),
                 ),
             ),
+            // The engine gave the mic up and muted it, with no mute of my own.
+            (
+                view(|v| v.muted = true),
+                host(|h| h.mic_failed = true),
+                (
+                    Failed,
+                    "Unmute",
+                    Do::TurnOn,
+                    Some((Why::DeviceFailed, MIC_FAILED)),
+                ),
+            ),
             (
                 view(|v| v.deafened = true),
                 CallHost::default(),
-                (
-                    Off,
-                    "Unmute",
-                    Do::TurnOn,
-                    Some((Why::Deafened, "You're deafened, so your mic is off")),
-                ),
+                (Off, "Unmute", Do::TurnOn, None),
             ),
             (
                 off.clone(),

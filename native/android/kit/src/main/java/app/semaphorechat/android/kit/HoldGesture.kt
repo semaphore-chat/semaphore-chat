@@ -7,6 +7,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -25,30 +27,33 @@ internal fun holdClickLabel(held: Boolean): String = if (held) KitText.STOP_TALK
  * scroll or swipe behind it takes the finger over. A cancelled gesture, the button being disabled
  * or leaving the screen releases too.
  *
- * A short vibration marks the open and the close, through Compose's [LocalHapticFeedback], so the
+ * A short vibration marks the open and the close, as [held] says them: a press the caller does not
+ * take (a rejoining call) is silent. It goes through Compose's [LocalHapticFeedback], so the
  * phone's touch feedback setting decides. None while a screen reader explores by touch: it has its
  * own feedback and says the state.
  */
 @Composable
-internal fun Modifier.holdGesture(enabled: Boolean, onHold: (Boolean) -> Unit): Modifier {
+internal fun Modifier.holdGesture(enabled: Boolean, held: Boolean, onHold: (Boolean) -> Unit): Modifier {
     val latestHold = rememberUpdatedState(onHold)
     val haptics = rememberUpdatedState(LocalHapticFeedback.current)
     val context = LocalContext.current
+    val accessibility = context.getSystemService(AccessibilityManager::class.java)
+    val was = remember { booleanArrayOf(held) }
+    LaunchedEffect(held) {
+        if (was[0] == held) return@LaunchedEffect
+        was[0] = held
+        if (accessibility?.isTouchExplorationEnabled != true) {
+            haptics.value.performHapticFeedback(HapticFeedbackType.VirtualKey)
+        }
+    }
     // The bar leaving the screen is a release too: the mic must not stay open behind it.
     DisposableEffect(Unit) { onDispose { latestHold.value(false) } }
     return pointerInput(enabled) {
         if (!enabled) return@pointerInput
-        val accessibility = context.getSystemService(AccessibilityManager::class.java)
-        fun buzz() {
-            if (accessibility?.isTouchExplorationEnabled != true) {
-                haptics.value.performHapticFeedback(HapticFeedbackType.VirtualKey)
-            }
-        }
         awaitEachGesture {
             val finger = awaitFirstDown(requireUnconsumed = false)
             finger.consume()
             latestHold.value(true)
-            buzz()
             try {
                 do {
                     val change = awaitPointerEvent().changes.fastFirstOrNull { it.id == finger.id }
@@ -58,7 +63,6 @@ internal fun Modifier.holdGesture(enabled: Boolean, onHold: (Boolean) -> Unit): 
                 } while (!lifted)
             } finally {
                 latestHold.value(false)
-                buzz()
             }
         }
     }

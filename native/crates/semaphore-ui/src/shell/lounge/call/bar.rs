@@ -509,17 +509,7 @@ impl RenderOnce for CallBar {
             })
             .on_click({
                 let muted = control.action == ControlAction::TurnOff;
-                let said = (matches!(model.mode, MicMode::PushToTalk { .. })
-                    && control.reason == Some(ControlReason::Deafened))
-                .then(|| control.reason_text.clone())
-                .flatten();
-                move |_, window, cx| {
-                    // Deafened with push to talk, the press changes nothing to see: say why.
-                    if let Some(said) = &said {
-                        announce(said.clone(), Politeness::Polite, window, cx);
-                    }
-                    mute.set_muted(muted);
-                }
+                move |_, _, _| mute.set_muted(muted)
             });
 
             let deafen = IconButton::new(

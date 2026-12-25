@@ -328,16 +328,7 @@ pub(super) fn voice_bar(
     mic = mic.transmitting(live && (ptt_held || speaking));
     // With push-to-talk the key decides, as on the web. A tap must not silently unmute.
     if let Some(muted) = press {
-        let said = (model.ptt.is_some() && control.reason == Some(ControlReason::Deafened))
-            .then(|| control.reason_text.clone())
-            .flatten();
-        mic = mic.on_click(move |_, window, cx| {
-            // Deafened with push to talk, the press changes nothing to see: say why.
-            if let Some(said) = &said {
-                announce(said.clone(), Politeness::Polite, window, cx);
-            }
-            mic_controller.set_muted(muted);
-        });
+        mic = mic.on_click(move |_, _, _| mic_controller.set_muted(muted));
     }
 
     let deafened = voice.deafened;
@@ -555,14 +546,11 @@ fn narrow_line(controls: &CallControls) -> Option<(String, LineTone)> {
     Some((controls.mic.reason_text.clone()?, tone))
 }
 
-/// The mic's hover words where its name doesn't say why: deafened, or a device that failed.
+/// The mic's hover words where its name doesn't say why: a device that failed.
 pub(crate) fn mic_tip(mic: &CallControl) -> Option<String> {
-    matches!(
-        mic.reason,
-        Some(ControlReason::Deafened | ControlReason::DeviceFailed)
-    )
-    .then(|| mic.reason_text.clone())
-    .flatten()
+    (mic.reason == Some(ControlReason::DeviceFailed))
+        .then(|| mic.reason_text.clone())
+        .flatten()
 }
 
 /// What the narrow bar's "more" says on hover while it wears the dot: which of the two it means.
@@ -1041,13 +1029,14 @@ mod mic_tests {
     }
 
     #[gpui_kit::test]
-    fn deafened_with_push_to_talk_the_call_view_tells_a_press_why(cx: &mut TestAppContext) {
+    fn deafened_with_push_to_talk_a_press_in_the_call_view_unmutes(cx: &mut TestAppContext) {
         let mut model = talking(VoiceStatus::Connected, false);
         model.voice.deafened = true;
         model.voice.mic_off = true;
-        let (rig, _) = bar_rig(cx, model);
+        let (rig, calls) = bar_rig(cx, model);
         rig.click(cx, "voice-mic");
-        assert_eq!(said(&rig, cx), ["You're deafened, so your mic is off"]);
+        assert_eq!(calls.calls(), ["muted false", "ptt false"]);
+        assert_eq!(said(&rig, cx), Vec::<String>::new());
     }
 
     #[gpui_kit::test]

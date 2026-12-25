@@ -361,12 +361,12 @@ class LiveKitRoomGateway(
 
     override fun cameraUnavailable(): String? {
         if (appContext.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            return "camera (CAMERA permission is not granted)"
+            return "the camera permission is off"
         }
         val cameras = runCatching {
             appContext.getSystemService(CameraManager::class.java)?.cameraIdList.orEmpty()
         }.getOrDefault(emptyArray())
-        if (cameras.isEmpty()) return "camera (this device has no camera)"
+        if (cameras.isEmpty()) return "this device has no camera"
         return null
     }
 

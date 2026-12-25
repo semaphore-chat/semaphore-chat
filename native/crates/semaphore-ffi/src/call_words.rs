@@ -51,7 +51,6 @@ pub enum ControlReason {
     Joining,
     Reconnecting,
     OnHold,
-    Deafened,
     PushToTalk,
 }
 

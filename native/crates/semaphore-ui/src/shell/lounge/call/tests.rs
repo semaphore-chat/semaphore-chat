@@ -373,21 +373,15 @@ fn joining_and_rejoining_never_say_video_is_refused(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn deafened_with_push_to_talk_a_press_is_told_why(cx: &mut TestAppContext) {
+fn deafened_with_push_to_talk_a_press_unmutes(cx: &mut TestAppContext) {
     let model = staged(|stage| {
         stage.voice.deafened = true;
         stage.voice.mic_off = true;
         talk_key(stage, "V", false);
     });
-    let (rig, _) = bar_rig(cx, model);
+    let (rig, calls) = bar_rig(cx, model);
     rig.click(cx, "call-bar-mic");
-    let said = rig.with(cx, |_, window, _| {
-        window
-            .find(("kit-announce-polite", 1usize))
-            .label()
-            .map(str::to_owned)
-    });
-    assert_eq!(said.as_deref(), Some("You're deafened, so your mic is off"));
+    assert_eq!(calls.calls(), ["muted false"]);
 }
 
 #[gpui_kit::test]
@@ -1285,7 +1279,7 @@ fn the_mic_and_deafen_tooltips_say_what_a_press_does(cx: &mut TestAppContext) {
                 stage.voice.deafened = true;
             },
             "call-bar-mic",
-            "You're deafened, so your mic is off",
+            "Unmute",
         ),
         (|_| {}, "call-bar-deafen", "Deafen"),
         (

@@ -11,7 +11,9 @@ import app.semaphorechat.android.screens.PrejoinModel
 import app.semaphorechat.android.screens.JoinFailureNotice
 import app.semaphorechat.android.screens.selfQuality
 import app.semaphorechat.android.screens.JoinFailureAlert
-import app.semaphorechat.android.screens.pushToTalkButtonEnabled
+import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.screens.ControlAction
+import app.semaphorechat.android.screens.ControlState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -42,29 +44,57 @@ import app.semaphorechat.android.screens.callBarStatus
 import app.semaphorechat.android.screens.micOff
 import app.semaphorechat.android.screens.VoiceCallModel
 
-/** The call bar: in the top overlay on a phone (and outside the Lounge), under the list at Compact and Wide. */
 @Composable
 internal fun CallBarRow(current: VoiceCallModel, model: AppModel, voice: VoiceStore, onMute: () -> Unit) {
+    CallBarRow(
+        current,
+        onMute = onMute,
+        onOpen = model::openCurrentCall,
+        onDeafen = voice::toggleDeafen,
+        onLeave = voice::leave,
+        onPushToTalk = voice::setPushToTalkHeld,
+        onFlipCamera = voice::switchCamera,
+        onResume = voice::resumeHeld,
+    )
+}
+
+/** The call bar: in the top overlay on a phone (and outside the Lounge), under the list at Compact and Wide. */
+@Composable
+internal fun CallBarRow(
+    current: VoiceCallModel,
+    onMute: () -> Unit,
+    onOpen: () -> Unit,
+    onDeafen: () -> Unit,
+    onLeave: () -> Unit,
+    onPushToTalk: (Boolean) -> Unit,
+    onFlipCamera: () -> Unit,
+    onResume: () -> Unit,
+) {
+    val mic = current.controls.mic
+    // While joining or answering the bar's Mute stays a mute for the call about to start; core's
+    // buttons say only Leave works, which holds on the call page.
+    val joiningMute = current.status == CallStatus.Connecting && !current.pushToTalk && !current.serverMuted
     CallBar(
         roomName = current.roomName,
         status = callBarStatus(current),
-        muted = micOff(current),
+        // A failed mic is struck here as on the call page, whatever the engine's mute says yet.
+        muted = micOff(current) || mic.state == ControlState.Failed,
         deafened = current.deafened,
         onMute = onMute,
-        onDeafen = voice::toggleDeafen,
-        onLeave = voice::leave,
+        onDeafen = onDeafen,
+        onLeave = onLeave,
         busy = current.status.busy(),
-        onOpen = model::openCurrentCall,
+        onOpen = onOpen,
         quality = current.selfQuality(),
-        onPushToTalk = if (current.pushToTalk) voice::setPushToTalkHeld else null,
+        onPushToTalk = if (mic.action == ControlAction.Hold) onPushToTalk else null,
         pushToTalkHeld = current.pushToTalkHeld,
-        pushToTalkEnabled = pushToTalkButtonEnabled(current),
-        micAllowed = current.micAllowed,
-        serverMuted = current.serverMuted,
+        micLabel = mic.label.takeUnless { joiningMute },
+        micEnabled = joiningMute || mic.enabled,
+        micSays = mic.says.takeUnless { joiningMute },
         cameraOn = current.cameraOn,
-        onFlipCamera = voice::switchCamera,
+        onFlipCamera = onFlipCamera,
         onHold = current.onHold,
-        onResume = voice::resumeHeld,
+        onResume = onResume,
     )
 }
 
@@ -127,8 +157,8 @@ internal fun TopChromeHost(
         }
         accountNotices?.let { AccountNotices(model, it, route) }
         // The mic foreground type was refused after the service started, or the mic could not be
-        // published: the call listens.
-        if (current != null && (downgraded || micUnpublished)) {
+        // published: the call listens. The call page says so under its buttons.
+        if (current != null && (downgraded || micUnpublished) && route !is Route.Voice && route !is Route.DmCall) {
             Alert(AlertSeverity.Warning, "The microphone isn't available, so you're listening only.")
         }
         if (route !is Route.Voice && route !is Route.DmCall) {

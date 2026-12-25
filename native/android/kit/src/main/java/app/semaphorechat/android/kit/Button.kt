@@ -181,6 +181,8 @@ fun IconButton(
      * once that finger lifts, wherever it is. TalkBack's click toggles it.
      */
     onHold: ((Boolean) -> Unit)? = null,
+    /** A tap while disabled, to say why. The button stays disabled to a screen reader. */
+    onUnavailable: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -235,6 +237,7 @@ fun IconButton(
                 contentDescription = iconButtonName(label, current, badge)
                 if (selected != null) this.selected = isSelected
                 if (busy) stateDescription = KitText.BUSY
+                if (!enabled && onUnavailable != null) disabled()
                 if (onHold != null) {
                     // TalkBack cannot hold a button down: its click holds, then releases. The
                     // gesture gives it neither the role nor the disabled state a clickable would.
@@ -252,15 +255,16 @@ fun IconButton(
             }
             .then(
                 if (onHold == null) {
+                    val press = if (enabled && !busy) onClick else onUnavailable.takeUnless { enabled }
                     Modifier.clickable(
                         interactionSource = interaction,
                         indication = null,
-                        enabled = enabled && !busy,
+                        enabled = press != null,
                         role = Role.Button,
-                        onClick = onClick,
+                        onClick = { press?.invoke() },
                     )
                 } else {
-                    Modifier.holdGesture(enabled && !busy, onHold)
+                    Modifier.holdGesture(enabled && !busy, held, onHold)
                 },
             ),
         contentAlignment = Alignment.Center,
