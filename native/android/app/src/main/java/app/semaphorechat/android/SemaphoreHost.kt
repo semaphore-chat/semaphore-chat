@@ -837,7 +837,7 @@ private class PendingMediaCore : MediaEngineCore {
 
     override suspend fun voiceToken(): String = checkNotNull(core) { "core is starting" }.voiceToken()
 
-    override fun inDmCall(): Boolean = core?.voice()?.room is VoiceRoom.Dm
+    override fun roomCloseEndsCall(): Boolean = core?.roomCloseEndsCall() == true
 }
 
 /**

@@ -51,7 +51,7 @@ import uniffi.semaphore.WatchedStream
 interface MediaEngineCore {
     fun ingestMediaReport(call: ULong, report: MediaReport)
     suspend fun voiceToken(): String
-    fun inDmCall(): Boolean
+    fun roomCloseEndsCall(): Boolean
 }
 
 /**
@@ -69,7 +69,7 @@ class SemaphoreMediaCore(private val core: SemaphoreCore) : MediaEngineCore {
 
     override suspend fun voiceToken(): String = core.voiceToken()
 
-    override fun inDmCall(): Boolean = core.voice().room is VoiceRoom.Dm
+    override fun roomCloseEndsCall(): Boolean = core.roomCloseEndsCall()
 }
 
 /**
@@ -916,7 +916,7 @@ class LiveKitMediaEngine(
             is RoomGateway.Event.Disconnected -> {
                 // A closed DM room is the call's end: rejoining an empty one would ring the other
                 // person.
-                val closedDm = event.reason == DisconnectReason.ROOM_CLOSED.name && core.inDmCall()
+                val closedDm = event.reason == DisconnectReason.ROOM_CLOSED.name && core.roomCloseEndsCall()
                 if (leaving) {
                     link = Link.Disconnected(event.reason)
                 } else if (event.rejoinable && !closedDm && canRejoin(event)) {

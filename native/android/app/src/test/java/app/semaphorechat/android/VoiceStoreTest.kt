@@ -1364,7 +1364,7 @@ class VoiceStoreTest {
             object : app.semaphorechat.android.voice.MediaEngineCore {
                 override fun ingestMediaReport(call: ULong, report: uniffi.semaphore.MediaReport) = Unit
                 override suspend fun voiceToken(): String = "token"
-                override fun inDmCall(): Boolean = false
+                override fun roomCloseEndsCall(): Boolean = false
             },
             backgroundScope,
             app.semaphorechat.android.voice.VoiceLog { _, _ -> },
