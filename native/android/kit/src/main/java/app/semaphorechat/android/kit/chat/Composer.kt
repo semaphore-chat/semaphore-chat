@@ -9,6 +9,7 @@ package app.semaphorechat.android.kit.chat
 
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.content.ReceiveContentListener
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -35,8 +37,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +58,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -79,6 +84,7 @@ import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.kitTextStyle
 import app.semaphorechat.android.kit.personColour
 import app.semaphorechat.android.kit.standOutFill
+import kotlin.math.ceil
 
 /** The composer's texts, shared with the tests. */
 object ComposerText {
@@ -187,6 +193,7 @@ fun ComposerField(
     counter: Int? = null,
     onContent: ((ReceivedContent) -> Unit)? = null,
     handle: ComposerFieldHandle? = null,
+    scroll: ScrollState = rememberScrollState(),
 ) {
     val state = remember { TextFieldState(value.text, value.selection) }
     val agreed = remember { Agreed(value) }
@@ -203,6 +210,22 @@ fun ComposerField(
         }
     }
     LaunchedEffect(state) { snapshotFlow { state.text.toString() to state.selection }.collect { report() } }
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    var laidOut by remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
+    // The field follows its caret only while it has focus. Without it (a kept draft, an emoji picked
+    // with the keyboard away) the caret's line is brought into view here.
+    LaunchedEffect(state, scroll) {
+        snapshotFlow { Triple(laidOut?.invoke(), state.selection.end, scroll.maxValue) }.collect { (layout, caret, max) ->
+            if (focused || layout == null || max == Int.MAX_VALUE || caret > layout.layoutInput.text.length) return@collect
+            val line = layout.getCursorRect(caret)
+            val height = layout.size.height - max
+            when {
+                line.top < scroll.value -> scroll.scrollTo(line.top.toInt())
+                line.bottom > scroll.value + height -> scroll.scrollTo(ceil(line.bottom - height).toInt())
+            }
+        }
+    }
     SideEffect {
         handle?.flushing = report
         handle?.editing = { change ->
@@ -247,8 +270,6 @@ fun ComposerField(
         }
     }
     val palette = Kit.palette
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(Tokens.Radius.Field)
     val text = kitTextStyle(TextVariant.Body)
     Row(
@@ -270,6 +291,8 @@ fun ComposerField(
             }
             BasicTextField(
                 state = state,
+                scrollState = scroll,
+                onTextLayout = { laidOut = it },
                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = maxLines.coerceAtLeast(1)),
                 textStyle = text.copy(color = palette.text),
                 cursorBrush = SolidColor(palette.accent),

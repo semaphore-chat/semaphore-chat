@@ -14,6 +14,8 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +63,7 @@ class ComposerFieldTest {
 
     private var value by mutableStateOf(TextFieldValue())
     private var sends = 0
+    private lateinit var scroll: ScrollState
     private val sent = mutableListOf<String>()
     private val shown = mutableListOf<TextFieldValue>()
     private val focus = mutableListOf<Boolean>()
@@ -74,7 +77,8 @@ class ComposerFieldTest {
             SemaphoreTheme(STORY_THEMES.first().palette) {
                 KitRoot {
                     ComposerField(
-                        value, { value = it }, "Message #general", maxLines = maxLines, canSend = true, onSend = {
+                        value, { value = it }, "Message #general", maxLines = maxLines, canSend = true, scroll = rememberScrollState().also { scroll = it },
+                        onSend = {
                             sends++
                             sent += value.text
                         },
@@ -324,6 +328,26 @@ class ComposerFieldTest {
             send()
         }
         assertEquals(listOf("late"), sent)
+    }
+
+    @Test
+    fun aKeptDraftsCaretIsInViewBeforeTheFieldHasFocus() {
+        val long = (1..30).joinToString("\n") { "line $it" }
+        show(TextFieldValue(long, TextRange(long.length)), maxLines = 4)
+        rule.waitForIdle()
+        assertTrue("there is something to scroll", scroll.maxValue > 0)
+        assertEquals(scroll.maxValue, scroll.value)
+    }
+
+    @Test
+    fun aCaretMovedByTheCallerIsBroughtIntoView() {
+        val long = (1..30).joinToString("\n") { "line $it" }
+        show(TextFieldValue(long, TextRange(0)), maxLines = 4)
+        rule.waitForIdle()
+        assertEquals(0, scroll.value)
+        rule.runOnUiThread { value = TextFieldValue("$long\nmore", TextRange(long.length + 5)) }
+        rule.waitForIdle()
+        assertEquals(scroll.maxValue, scroll.value)
     }
 
     private fun clipboard(clip: ClipData) =
