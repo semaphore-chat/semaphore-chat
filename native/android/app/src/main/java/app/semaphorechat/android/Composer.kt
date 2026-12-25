@@ -357,6 +357,9 @@ class ComposerStore(
     private val sentPictures = LinkedHashMap<Triple<String, String, Long>, String>()
     /** What the composer held when the edit started, put back when it ends. */
     private var stash: Stash? = null
+
+    /** A share joined [stash] during the open edit: the edit's bar says so. */
+    private var sharedIntoStash = false
     /** Send ignores taps until then, just after an edit was saved. */
     private var quietUntilMs = 0L
     /**
@@ -800,8 +803,7 @@ class ComposerStore(
             note(problem)
             // What was added is out of sight until the edit ends.
             if (editing && (!text.isNullOrEmpty() || (stash?.files?.size ?: 0) > filesBefore)) {
-                val line = MessageActionText.ADDED_TO_DRAFT
-                fileProblem = (fileProblem?.lines().orEmpty() + line).distinct().joinToString("\n")
+                sharedIntoStash = true
             }
             publish()
         }
@@ -1050,6 +1052,7 @@ class ComposerStore(
             // A second edit replaces the first; the draft put aside stays the one from before both.
             if (mode !is ComposerMode.Editing) {
                 stash = Stash(draft, picked.toList(), files.toList(), fileProblem, mode as? ComposerMode.Replying)
+                sharedIntoStash = false
             }
             picked.clear()
             picked += picks
@@ -1147,6 +1150,7 @@ class ComposerStore(
                     }
                     if (idle) {
                         stash = Stash(TextFieldValue(), emptyList(), emptyList(), fileProblem, null)
+                        sharedIntoStash = false
                         picked.clear()
                         picked += picks
                         editOriginal = original
@@ -1316,6 +1320,7 @@ class ComposerStore(
             overLimit = length?.over == true,
             preparing = preparingNow,
             slowmode = slowmode,
+            sharedIntoDraft = sharedIntoStash && mode is ComposerMode.Editing,
             refusedEdit = refused.values.lastOrNull()?.let { replyLine(it.text) },
             onContent = onContent,
         )

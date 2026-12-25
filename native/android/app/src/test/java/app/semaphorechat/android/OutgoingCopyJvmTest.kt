@@ -470,8 +470,10 @@ class OutgoingCopyJvmTest {
     fun aShareDuringAChangedEditSaysSo() {
         val composer = changedEdit()
         composer.share("a link", listOf(PickedFile("big.txt", 2_000 * kb, "text/plain") { ByteArray(1) }))
-        assertEquals("Added to your draft. Finish your edit to see it.", composer.state.value.fileProblem)
+        assertTrue(composer.state.value.sharedIntoDraft)
+        assertNull("no error on the edit", composer.state.value.fileProblem)
         composer.cancelMode()
+        assertFalse(composer.state.value.sharedIntoDraft)
         assertEquals("File \"big.txt\" exceeds the 1 MB size limit", composer.state.value.fileProblem)
         composer.close()
     }

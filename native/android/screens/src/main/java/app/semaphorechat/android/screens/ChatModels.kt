@@ -436,6 +436,8 @@ data class ComposerModel(
     val preparing: PreparingModel? = null,
     /** Core's slow-mode line while the next message must wait; Send stays off. */
     val slowmode: String? = null,
+    /** Something shared during this edit waits in the draft put aside for it. */
+    val sharedIntoDraft: Boolean = false,
     /** The first line of an edit the server refused, offered back; null when there is none. */
     val refusedEdit: String? = null,
     /** Takes what is pasted, dropped or sent by the keyboard into the field; null: text only. */

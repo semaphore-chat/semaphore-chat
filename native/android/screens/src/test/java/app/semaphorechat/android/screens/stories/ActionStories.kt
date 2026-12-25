@@ -87,7 +87,7 @@ private fun Chat(
     draft: String = "",
     gifs: GifTab? = null,
     gifTab: Boolean = false,
-    fileProblem: String? = null,
+    sharedIntoDraft: Boolean = false,
 ) {
     WithImages { WithStoryGifs {
         ChatScreen(
@@ -97,7 +97,7 @@ private fun Chat(
             // The app offers "Copy message link" on every sent message (#1177).
             ChatActions(onCopyLink = {}),
             draft = TextFieldValue(draft, TextRange(draft.length)),
-            composer = ComposerModel(mode = mode, fileProblem = fileProblem),
+            composer = ComposerModel(mode = mode, sharedIntoDraft = sharedIntoDraft),
             initialActionsFor = actionsFor,
             initialConfirming = confirming,
             emoji = if (moreHook || reactFor != null || panel) storyEmojiData() else null,
@@ -257,6 +257,6 @@ val ACTION_STORIES: List<Story> = listOf(
         Chat(ready(THREAD, problem = MessageActionText.SAVE_OR_CANCEL_EDIT), mode = ComposerMode.Editing("m2"), draft = "On it, give me fifteen minutes.")
     },
     Story("screen-composer-edit-shared") {
-        Chat(ready(THREAD), mode = ComposerMode.Editing("m2"), draft = "On it, give me fifteen minutes.", fileProblem = MessageActionText.ADDED_TO_DRAFT)
+        Chat(ready(THREAD), mode = ComposerMode.Editing("m2"), draft = "On it, give me fifteen minutes.", sharedIntoDraft = true)
     },
 )
