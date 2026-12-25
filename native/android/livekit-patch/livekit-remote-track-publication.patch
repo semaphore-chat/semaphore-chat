@@ -1,0 +1,28 @@
+--- a/io/livekit/android/room/track/RemoteTrackPublication.kt
++++ b/io/livekit/android/room/track/RemoteTrackPublication.kt
+@@ -14,6 +14,10 @@
+  * limitations under the License.
+  */
+ 
++// Modified by the Semaphore Chat authors: a paused video track is only paused at the server, never
++// stopped in libwebrtc (native/android/livekit-patch/livekit-remote-track-publication.patch). See
++// native/android/README.md, "LiveKit patch".
++
+ package io.livekit.android.room.track
+ 
+ import io.livekit.android.dagger.InjectionNames
+@@ -226,11 +230,9 @@
+     private fun sendUpdateTrackSettingsImpl() {
+         val participant = this.participant.get() as? RemoteParticipant ?: return
+ 
+-        val rtcTrack = track?.rtcTrack
+-        if (rtcTrack is livekit.org.webrtc.VideoTrack) {
+-            rtcTrack.setShouldReceive(!disabled)
+-        }
+-
++        // Not rtcTrack.setShouldReceive(!disabled): libwebrtc takes a packet that arrives while the
++        // track is stopped for an unknown stream, and then disconnects the track from its picture
++        // for good. The server stops sending on its own.
+         participant.signalClient.sendUpdateTrackSettings(
+             sid,
+             disabled,

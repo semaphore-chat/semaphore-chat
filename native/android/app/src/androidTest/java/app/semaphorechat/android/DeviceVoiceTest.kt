@@ -1262,7 +1262,7 @@ internal class GreyFrames : VideoCapturer {
 
     override fun startCapture(width: Int, height: Int, framerate: Int) {
         observer?.onCapturerStarted(true)
-        running = thread(name = "grey-frames") {
+        val frames = thread(start = false, name = "grey-frames") {
             while (running === Thread.currentThread()) {
                 val buffer = JavaI420Buffer.allocate(width, height)
                 listOf(buffer.dataY, buffer.dataU, buffer.dataV).forEach { plane ->
@@ -1274,6 +1274,9 @@ internal class GreyFrames : VideoCapturer {
                 Thread.sleep(1000L / framerate)
             }
         }
+        // Before it starts: a thread that ran first would not find itself here, and end with no frame.
+        running = frames
+        frames.start()
     }
 
     override fun stopCapture() {

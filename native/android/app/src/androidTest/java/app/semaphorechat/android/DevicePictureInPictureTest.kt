@@ -22,6 +22,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.kit.voice.FocusedShareText
@@ -232,14 +233,20 @@ class DevicePictureInPictureTest {
     }
 
     @Test
+    @SdkSuppress(minSdkVersion = 30)
     fun theWindowTakesThePicturesShape() {
         val scenario = joinAndWatchTheShare(width = 360, height = 640)
         home()
         until("in the window") { inWindow(scenario) }
         // Taller than wide: only the frames' own shape does that (without it the window is 16:9).
+        // And small: before the window has its new size, the whole portrait screen is tall too.
         until("a portrait window") {
             var tall = false
-            scenario.onActivity { tall = it.window.decorView.height > it.window.decorView.width }
+            scenario.onActivity {
+                val view = it.window.decorView
+                val screen = it.windowManager.maximumWindowMetrics.bounds
+                tall = view.height > view.width && view.height < screen.height() * 3 / 4
+            }
             tall
         }
     }

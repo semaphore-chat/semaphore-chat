@@ -392,7 +392,8 @@ Gradle, so the runtime cannot change behind a `docker build`.
 ## LiveKit patch
 
 The app ships fixes for two native crashes in livekit-android 2.31.0, for an offer it can leave
-unsent, and for one fault in how it reconnects, as patches of two of its source files.
+unsent, for one fault in how it reconnects and for a paused video that could stay blank, as patches
+of three of its source files.
 
 **Don't move to livekit-android 2.32.0 without the `PeerConnectionTransport` fix for #1303**
 (livekit/client-sdk-android#1097, below). 2.32.0 does not have it, and it defaults to a single peer
@@ -477,9 +478,18 @@ own audio path (`RoomGateway.setMicOpen`, `MicProcessor.setOpen`) the moment a m
 leave is asked for, and opens it only while the newest state wants the mic. After a leave only the
 next call opens it.
 
+**`RemoteTrackPublication` (a video that stays blank).** When a video leaves the screen, or before its
+view has a size, the SDK tells the server to pause it, and also stops the track in libwebrtc
+(`VideoTrack.setShouldReceive(false)`). A packet still on its way then belongs to no running stream:
+libwebrtc tries to make a default stream for it, fails because the stream exists ("Could not create
+default receive stream"), and still replaces the stream's sink with none. Frames are decoded again
+after the pause, but nothing draws them ("VideoReceiveStreamInterface not connected to a VideoSink")
+until the track is subscribed anew: a blank picture, and a call window that never takes the picture's
+shape. The patch leaves the pause to the server. A paused track keeps its decoder.
+
 How the patch is built:
 
-- `livekit-patch/` compiles the two files against the SDK they patch, each under a modification
+- `livekit-patch/` compiles the three files against the SDK they patch, each under a modification
   notice:
   - `PeerConnectionTransport.kt` from the `v2.31.0` tag with #1091's three `isClosed()` re-checks
     applied (`livekit-pr-1091.patch` is that diff), then #1097's change to `negotiate` and
@@ -489,14 +499,16 @@ How the patch is built:
     publish options, `ParticipantTrackPermission`, `RpcInvocationData` and so on, are not
     recompiled and stay the SDK's own), with the three id reads moved onto the RTC thread and the
     republish gate (`republishGate`, #1426) added
-    (`livekit-local-participant.patch` is that diff, against the trimmed file).
+    (`livekit-local-participant.patch` is that diff, against the trimmed file);
+  - `track/RemoteTrackPublication.kt` from the `v2.31.0` tag without the `setShouldReceive` call
+    (`livekit-remote-track-publication.patch`).
 
   The module sees the SDK's `internal` declarations (Kotlin friend paths) and compiles under the
   SDK's module name (`livekit-android-sdk`, to which the plugin appends `_release`), so the
   classes' internal members keep the JVM names the rest of the SDK calls
   (`getPeerConnection$livekit_android_sdk_release`). Nothing depends on the module as a library.
-- `app/build.gradle.kts` registers an artifact transform (`LiveKitPatch`, its `FILES` list the two
-  files) on every configuration the app resolves: in livekit-android's AAR, the classes the module
+- `app/build.gradle.kts` registers an artifact transform (`LiveKitPatch`, its `FILES` list the
+  three files) on every configuration the app resolves: in livekit-android's AAR, the classes the module
   compiled replace the SDK's own from each file (the class, its nested classes and lambdas, and the
   `Kt` facade; Dagger's generated `_Factory` classes stay). The APK, the JVM tests and the
   instrumented tests all run the patched classes. The transform fails the build when:
@@ -537,19 +549,21 @@ How the patch is built:
   server, which it makes forget us (`NODE_FAILURE`): the open-source server ignores the SDK's
   `SERVER_LEAVE_FULL_RECONNECT` scenario; `aCameraOnThroughAFullReconnectStaysOnAndTurnsOffWithOnePress`
   does the same with the camera on.
+- `app/src/test/.../io/livekit/android/room/track/RemoteTrackPublicationPatchTest.kt` pauses a
+  subscribed video and checks that the server is told and the track is never stopped in libwebrtc.
 - They run without the patch with:
 
   ```
-  ./gradlew :app:testDebugUnitTest --tests '*LiveKitPatchTest' --tests '*LocalParticipantPatchTest' --tests '*ReconnectPublishTest' -Psemaphore.livekitPatch=off
+  ./gradlew :app:testDebugUnitTest --tests '*LiveKitPatchTest' --tests '*LocalParticipantPatchTest' --tests '*ReconnectPublishTest' --tests '*RemoteTrackPublicationPatchTest' -Psemaphore.livekitPatch=off
   ```
 
   or the whole JVM suite with `SEMAPHORE_LIVEKIT_PATCH=off native/scripts/android.sh`.
 - `DeviceCallTeardownTest` is the emulator's loop for a close mid-join, which can hit either race
-  (`SEMAPHORE_LIVEKIT_PATCH=off native/scripts/android-device-test.sh` installs an APK with neither
+  (`SEMAPHORE_LIVEKIT_PATCH=off native/scripts/android-device-test.sh` installs an APK with no
   patched file; its JVM stage still runs on the patched SDK).
   The windows are too narrow for it to reproduce either crash reliably; the JVM tests are the proof.
 
-`-Psemaphore.livekitPatch=off` turns both files off together. It is for debug and test builds
+`-Psemaphore.livekitPatch=off` turns all three files off together. It is for debug and test builds
 only: release configurations always take the patch, and a build that asks for a release task with
 the switch off fails.
 
@@ -558,8 +572,9 @@ Three guards in `gradle.properties` tie the patch to the SDK it was taken from, 
 - `semaphore.livekitPatchedVersion`: `checkLiveKitPatchVersion` (before every build) and the
   transform fail on any other livekit-android ("livekit-android is X, but
   native/android/livekit-patch patches 2.31.0 ...");
-- `semaphore.livekitPatchedClassSha256` and `semaphore.livekitPatchedLocalParticipantSha256`: the
-  sha256 of that version's own `PeerConnectionTransport.class` and `LocalParticipant.class` (the
+- `semaphore.livekitPatchedClassSha256`, `semaphore.livekitPatchedLocalParticipantSha256` and
+  `semaphore.livekitPatchedRemoteTrackPublicationSha256`: the sha256 of that version's own
+  `PeerConnectionTransport.class`, `LocalParticipant.class` and `RemoteTrackPublication.class` (the
   SDK publishes no sources jar). The transform compares each with the class it replaces, so a bump
   that only changes the version property fails too.
 
@@ -568,9 +583,11 @@ On a LiveKit bump, for each file:
 - if the new release has the fix (for `PeerConnectionTransport`, both #1091 or another fix for
   #1090, and #1097 or another fix for #1088: drop only the `.patch` of the one it has;
   for `LocalParticipant`, every `rtcTrack.id()` in the file read inside `withRTCTrack`, and a
-  change made during a full reconnect held until the republish, an off never republished): delete the
+  change made during a full reconnect held until the republish, an off never republished;
+  for `RemoteTrackPublication`, no `setShouldReceive(false)`, or a libwebrtc whose
+  `MaybeCreateDefaultReceiveStream` leaves an existing stream's sink alone): delete the
   file and its `.patch`, its entry in `LiveKitPatch.FILES` and its sha256 property, and check that
-  its test passes on the plain SDK (keep the test). With both files gone, delete `livekit-patch/`,
+  its test passes on the plain SDK (keep the test). With all three files gone, delete `livekit-patch/`,
   its `include` in `settings.gradle.kts`, the transform section of `app/build.gradle.kts` and the
   version property;
 - if not, port it:
@@ -583,9 +600,11 @@ On a LiveKit bump, for each file:
     it by hand: every `rtcTrack.id()` read through `withRTCTrack(null) { id() }`, a null id
     failing the publish; the republish gate around `setTrackEnabled`, `prepareForFullReconnect`,
     `republishTracks` and `cleanup`), and `grep -n 'rtcTrack.id()'` it for new reads;
+  - `RemoteTrackPublication.kt`: take the new tag's file and apply
+    `livekit-remote-track-publication.patch`;
   - then update the module's `compileOnly` versions from the SDK's POM, the version property and
     the file's sha256 property (from the new AAR's `classes.jar`), the `livekit-android-test`
-    version in `app/build.gradle.kts`, and run the three tests with and without the patch.
+    version in `app/build.gradle.kts`, and run the four tests with and without the patch.
 
 ## LiveKit mic prewarm is off
 
