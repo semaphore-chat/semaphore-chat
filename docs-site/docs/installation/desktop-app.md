@@ -62,6 +62,15 @@ On first launch, enter your server's address (e.g. `https://semaphore-chat.examp
 
 To sign in with your browser's password manager instead of typing your password, use **Sign in with browser**: see [Sign in with browser](desktop-browser-sign-in.md). The app is signed in to one server at a time.
 
+## Uninstall
+
+See [Uninstall the apps](uninstall.md), which also lists what data stays on your computer or phone.
+
+## Privacy and code signing
+
+- [Privacy statement](../privacy.md): what the apps store and send, and how to turn each connection off.
+- [Code signing policy](../code-signing-policy.md): the Windows downloads are not code-signed yet.
+
 ## Coming from the Electron app
 
 The older Electron desktop app is no longer built; 0.16.1 was its last version, and it gets no more updates. Install the

@@ -14,7 +14,9 @@ Messages can point at other sites. By default the app loads some pictures from t
 
 Avatars, banners, custom emoji and attachments always come from your own instance.
 
-To stop this, open **Settings > Privacy** and turn off **Load pictures and previews from other sites**. Link previews then show only their title, site and description, a GIF link stays a link, and webhooks show their initial. The setting follows your account to every device. Two exceptions: the GIF picker still loads its GIFs from the GIF provider while you browse it, and app versions older than the setting keep loading pictures.
+To stop this, open **Settings > Privacy** and turn off **Load pictures and previews from other sites**. Link previews then show only their title, site and description, a GIF link stays a link, and webhooks show their initial. The setting follows your account to every device. Two exceptions: the web app's GIF picker still loads its GIFs from the GIF provider while you browse it, and app versions older than the setting keep loading pictures.
+
+The [privacy statement](privacy.md) lists every connection to other systems.
 
 ## Self-hosting checklist
 
