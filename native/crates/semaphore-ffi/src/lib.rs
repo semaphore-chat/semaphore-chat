@@ -1600,6 +1600,10 @@ impl SemaphoreCore {
         })
     }
 
+    pub fn room_close_ends_call(&self) -> bool {
+        self.sync(move |core| core.room_close_ends_call())
+    }
+
     pub async fn voice_token(&self) -> Result<String, CoreError> {
         self.run(move |core| async move { core.voice_token().await })
             .await

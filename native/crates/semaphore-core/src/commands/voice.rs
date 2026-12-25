@@ -1148,6 +1148,13 @@ impl Core {
         }
     }
 
+    /// Whether the call in progress ends when LiveKit closes its room (`RoomClosed`: it emptied).
+    /// A DM's does: joining an empty DM room starts a new call, and the other person is rung again.
+    /// A voice channel's is rejoined. For the engine to ask.
+    pub fn room_close_ends_call(&self) -> bool {
+        self.read(|state| matches!(state.voice.room, Some(VoiceRoom::Dm { .. })))
+    }
+
     /// A new token for the call in progress, for the engine to rejoin with. The one it connected with
     /// may have expired by then.
     pub async fn voice_token(&self) -> Result<String, CoreError> {

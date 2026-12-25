@@ -4567,3 +4567,45 @@ async fn rejoining_at_once_is_not_undone_by_the_slow_leave() {
     // The last word the server has is that we're in.
     assert_eq!(voice_calls(&rig), ["leave", "join"]);
 }
+
+#[tokio::test]
+async fn only_a_dm_call_ends_when_its_room_is_closed() {
+    let rig = in_dm_call(&["me"]).await;
+    assert!(rig.core.room_close_ends_call());
+    rig.core.leave_voice().await.unwrap();
+    assert!(!rig.core.room_close_ends_call());
+
+    let rig = in_channel_call(&["me"]).await;
+    assert!(!rig.core.room_close_ends_call());
+}
+
+/// Also when it was reconnecting: no "could not reconnect" with a Retry, which would ring the other
+/// person.
+#[tokio::test]
+async fn a_dm_call_whose_room_closed_just_ended() {
+    for reconnecting in [false, true] {
+        let rig = in_dm_call(&["me"]).await;
+        if reconnecting {
+            rig.core.ingest_media(
+                *rig.media.last_call.lock().unwrap(),
+                VoiceView {
+                    status: VoiceStatus::Reconnecting,
+                    ..VoiceView::default()
+                },
+            );
+        }
+        // Android's engine writes LiveKit's name in capitals.
+        for error in ["RoomClosed", "ROOM_CLOSED"] {
+            assert_eq!(
+                VoiceEndReason::from_engine_error(error),
+                Some(VoiceEndReason::Other)
+            );
+        }
+        rig.core.ingest_media(
+            *rig.media.last_call.lock().unwrap(),
+            ended_report("RoomClosed"),
+        );
+        let ended = rig.core.voice().ended.expect("ended");
+        assert_eq!(ended.reason, VoiceEndReason::Other, "{reconnecting}");
+    }
+}
