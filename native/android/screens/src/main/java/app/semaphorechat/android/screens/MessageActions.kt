@@ -123,7 +123,7 @@ object MessageActionText {
     /** A reply or another edit, refused so the open edit's changed words aren't lost. */
     const val SAVE_OR_CANCEL_EDIT = "Save or cancel your edit first"
     /** A share that arrived during such an edit. */
-    const val ADDED_TO_DRAFT = "Added to your draft. Finish your edit to see it."
+    const val ADDED_TO_DRAFT = "What you shared is in your draft"
     const val COPY = "Copy message content"
     const val COPIED = "Message copied"
     const val SELECT = "Select text"
