@@ -405,7 +405,8 @@ fun ChatScreen(
     var confirming by rememberSaveable { mutableStateOf(initialConfirming) }
     // The message the reaction picker is for, and whether the composer's emoji panel is open.
     var reactKey by rememberSaveable { mutableStateOf(initialReactFor) }
-    var selectKey by rememberSaveable { mutableStateOf<Long?>(null) }
+    // By message id, not row key: keys start over in a new process.
+    var selectId by rememberSaveable { mutableStateOf<String?>(null) }
     var emojiPanel by rememberSaveable { mutableStateOf(initialEmojiPanel) }
     val reactMessage = reactKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
     val actionMessage = actionKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
@@ -564,12 +565,9 @@ fun ChatScreen(
         onMoreReactions = emoji?.let { { key -> reactKey = key } },
         onReplyInThread = { message -> actions.onOpenThread(message) },
         emoji = emoji,
-        onSelectText = { selectKey = it.key },
+        onSelectText = { selectId = it.savedId },
     )
-    SelectTextSheet(
-        selectKey?.let { key -> chat.messages.firstOrNull { it.key == key && !it.removed }?.copyText },
-        onClose = { selectKey = null },
-    )
+    SelectTextSheet(selectId, chat.messages, ready = chat.face == ChatFace.Ready, onClose = { selectId = null })
     ReactionPickerSheet(emoji, reactMessage, onClose = { reactKey = null }, actions)
     ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
     }
