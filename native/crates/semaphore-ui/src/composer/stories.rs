@@ -483,7 +483,8 @@ pub fn stories() -> Vec<Story> {
         Story::new("composer-slowmode", |_, window, cx| {
             build(window, cx, |c, window, cx| {
                 c.insert_at_caret("waiting my turn", window, cx);
-                c.start_slowmode_wait(Duration::from_secs(42), window, cx);
+                let line = semaphore_core::wording::slowmode_line(42_000);
+                c.set_slowmode_wait(Rc::new(move || Some(line.clone())), window, cx);
             })
         }),
         Story::new("composer-denied", |_, window, cx| {

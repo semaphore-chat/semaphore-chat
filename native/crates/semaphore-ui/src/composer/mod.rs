@@ -35,7 +35,7 @@ pub use model::{
     AttachmentSource, Availability, ComposerEvent, ComposerMode, Draft, DraftStore, MentionSource,
     PendingAttachment, ReplyTarget,
 };
-pub use view::{Composer, ComposerConfig};
+pub use view::{Composer, ComposerConfig, SlowmodeWait};
 
 #[cfg(feature = "stories")]
 pub(crate) use stories::edit_composer_for_story;

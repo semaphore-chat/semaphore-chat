@@ -171,9 +171,15 @@ impl ConversationPane {
             }
             GifPickerEvent::Pick(gif) => {
                 let conversation = host.conversation.clone();
+                let composer = host.composer.clone();
                 let core = self.core.clone();
                 let draft = pick_draft(&gif);
                 self.media_close_gifs(true, window, cx);
+                // Slow mode holds a GIF as it does text.
+                let held = composer.update(cx, |composer, cx| composer.hold_gif(window, cx));
+                if matches!(held, Ok(true)) {
+                    return;
+                }
                 self.command("sending the GIF", window, cx, async move {
                     core.send_message(conversation, draft).await.map(|_| ())
                 });

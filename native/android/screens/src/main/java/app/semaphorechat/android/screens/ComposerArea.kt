@@ -252,7 +252,7 @@ internal fun ComposerArea(
                     is ComposerMode.Editing -> ComposerBanner(
                         Icons.Pencil,
                         ComposerText.EDITING,
-                        null,
+                        MessageActionText.ADDED_TO_DRAFT.takeIf { composer.sharedIntoDraft },
                         ComposerText.CANCEL_EDIT,
                         onCancel = actions.onCancelMode,
                     )

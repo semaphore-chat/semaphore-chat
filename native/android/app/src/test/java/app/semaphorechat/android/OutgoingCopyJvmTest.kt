@@ -7,6 +7,9 @@
 
 package app.semaphorechat.android
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import app.semaphorechat.android.screens.ComposerMode
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -380,6 +383,135 @@ class OutgoingCopyJvmTest {
             "File \"VID.mp4\" exceeds the 1 MB size limit\n1 file can't be shared from there",
             composer.state.value.fileProblem,
         )
+    }
+
+    @Test
+    fun aReplyDuringAChangedEditLeavesTheEditOpen() {
+        val composer = composer()
+        composer.userTypes(TextFieldValue("the draft", TextRange(9)))
+        assertTrue(composer.startEdit("m1", hasAttachments = false))
+        composer.reply("m2", "Sam", "theirs")
+        assertEquals("an unchanged edit ends", ComposerMode.Replying("m2", "Sam", "theirs"), composer.state.value.mode)
+        assertEquals("the draft", composer.draft.text)
+
+        assertTrue(composer.startEdit("m1", hasAttachments = false))
+        composer.fieldShows(composer.draft)
+        composer.userTypes(TextFieldValue("old words, better", TextRange(17)))
+        composer.reply("m1", "Me", "old words")
+        assertEquals(ComposerMode.Editing("m1", false), composer.state.value.mode)
+        assertEquals("old words, better", composer.draft.text)
+        composer.close()
+    }
+
+    @Test
+    fun aShareDuringAChangedEditGoesToTheDraft() {
+        val composer = composer()
+        composer.userTypes(TextFieldValue("the draft", TextRange(9)))
+        assertTrue(composer.startEdit("m1", hasAttachments = false))
+        composer.fieldShows(composer.draft)
+        composer.userTypes(TextFieldValue("old words, better", TextRange(17)))
+        composer.share("a link", listOf(PickedFile("a.txt", 1, "text/plain") { ByteArray(1) }))
+        assertEquals(ComposerMode.Editing("m1", false), composer.state.value.mode)
+        assertEquals("old words, better", composer.draft.text)
+        assertTrue(composer.names().isEmpty())
+        composer.cancelMode()
+        assertEquals("the draft\na link", composer.draft.text)
+        assertEquals(listOf("a.txt"), composer.names())
+        composer.close()
+    }
+
+    /** A composer on screen, editing "m1" with words the reader changed; "the draft" is put aside. */
+    private fun changedEdit(before: ComposerStore.() -> Unit = {}): ComposerStore {
+        val composer = composer()
+        composer.setShown(true)
+        composer.userTypes(TextFieldValue("the draft", TextRange(9)))
+        composer.before()
+        assertTrue(composer.startEdit("m1", hasAttachments = false))
+        composer.fieldShows(composer.draft)
+        composer.userTypes(TextFieldValue("old words, better", TextRange(17)))
+        return composer
+    }
+
+    @Test
+    fun anotherEditLeavesAChangedEditOpen() {
+        val composer = changedEdit()
+        assertFalse(composer.startEdit("m2", hasAttachments = false))
+        assertEquals(ComposerMode.Editing("m1", false), composer.state.value.mode)
+        assertEquals("old words, better", composer.draft.text)
+        // The same message's Edit again changes nothing either.
+        assertTrue(composer.startEdit("m1", hasAttachments = false))
+        assertEquals("old words, better", composer.draft.text)
+        composer.cancelMode()
+        assertEquals("the draft", composer.draft.text)
+        composer.close()
+    }
+
+    @Test
+    fun theChatSaysWhyAReplyOrAnotherEditDidNotStart() {
+        val composer = changedEdit()
+        val said = mutableListOf<String>()
+        composer.replyOr("m2", "Sam", "theirs", said::add)
+        composer.editOr("m2", false, said::add)
+        assertEquals(List(2) { "Save or cancel your edit first" }, said)
+        composer.close()
+    }
+
+    @Test
+    fun anEmptiedEditThatCannotBeSavedEndsForAReply() {
+        val composer = changedEdit()
+        composer.userTypes(TextFieldValue())
+        composer.reply("m2", "Sam", "theirs")
+        assertEquals(ComposerMode.Replying("m2", "Sam", "theirs"), composer.state.value.mode)
+        assertEquals("the draft", composer.draft.text)
+        composer.close()
+    }
+
+    @Test
+    fun aShareDuringAChangedEditSaysSo() {
+        val composer = changedEdit()
+        composer.share("a link", listOf(PickedFile("big.txt", 2_000 * kb, "text/plain") { ByteArray(1) }))
+        assertTrue(composer.state.value.sharedIntoDraft)
+        assertNull("no error on the edit", composer.state.value.fileProblem)
+        composer.cancelMode()
+        assertFalse(composer.state.value.sharedIntoDraft)
+        assertEquals("File \"big.txt\" exceeds the 1 MB size limit", composer.state.value.fileProblem)
+        composer.close()
+    }
+
+    @Test
+    fun aShareThatAddsNothingDoesNotSayItDid() {
+        val composer = changedEdit()
+        composer.share(null, emptyList(), problem = "1 file can't be shared from there")
+        assertNull(composer.state.value.fileProblem)
+        composer.cancelMode()
+        assertEquals("1 file can't be shared from there", composer.state.value.fileProblem)
+        composer.close()
+    }
+
+    @Test
+    fun aShareDuringAnEditClearsOnlyAPutAsideLineTheReaderSaw() {
+        val seen = changedEdit { unreadable("seen.txt") }
+        seen.share(null, listOf(PickedFile("a.txt", 3, "text/plain") { ByteArray(3) }))
+        seen.cancelMode()
+        assertNull(seen.state.value.fileProblem)
+        seen.close()
+
+        val unseen = changedEdit()
+        unseen.share(null, emptyList(), problem = "1 file can't be shared from there")
+        unseen.share(null, listOf(PickedFile("b.txt", 3, "text/plain") { ByteArray(3) }))
+        unseen.cancelMode()
+        assertEquals("1 file can't be shared from there", unseen.state.value.fileProblem)
+        unseen.close()
+    }
+
+    @Test
+    fun aShareDuringAnEditKeepsThePutAsideReply() {
+        val composer = changedEdit { reply("m2", "Sam", "theirs") }
+        composer.share("a link", emptyList())
+        composer.cancelMode()
+        assertEquals(ComposerMode.Replying("m2", "Sam", "theirs"), composer.state.value.mode)
+        assertEquals("the draft\na link", composer.draft.text)
+        composer.close()
     }
 
     @Test
