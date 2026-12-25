@@ -228,7 +228,7 @@ object ModerationText {
 
     fun sentence(kind: ModerationDialogKind, permanent: Boolean) = when (kind) {
         ModerationDialogKind.Kick -> "They will be removed from the community but can rejoin with an invite link."
-        ModerationDialogKind.Timeout -> "They won't be able to send messages in this community for the chosen length."
+        ModerationDialogKind.Timeout -> "They won't be able to send messages in this community for the chosen length, and can only listen in its voice rooms."
         ModerationDialogKind.RemoveTimeout -> "They will be able to send messages again right away."
         ModerationDialogKind.Unban -> "They can rejoin the community with an invite link."
         ModerationDialogKind.Ban ->

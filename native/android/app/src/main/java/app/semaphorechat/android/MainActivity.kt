@@ -472,13 +472,14 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             setSoundboardMuted = voice::setSoundboardMuted,
             viewProfile = { id ->
                 voice.closeParticipant()
-                profileUser = id
+                shown.openCallProfile(id, call?.communityId)
             },
             serverMute = voice::serverMute,
             askRemove = voice::askRemove,
             cancelRemove = voice::cancelRemove,
             confirmRemove = voice::confirmRemove,
             watch = voice::setWatching,
+            extras = callModerationExtras(model, call?.communityId, rememberChatFormat(context), voice::closeParticipant),
         )
 
     // At Wide, the members, pins and search sit beside the chat instead of over it.

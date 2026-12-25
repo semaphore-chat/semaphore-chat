@@ -56,6 +56,7 @@ internal class OpenSheets(
     channelMenuFor: MutableState<String?>,
     pinsFor: MutableState<String?>,
     profileUser: MutableState<String?>,
+    profileCall: MutableState<String?>,
     addingFriend: MutableState<Boolean>,
 ) {
     var audio by audio
@@ -68,9 +69,32 @@ internal class OpenSheets(
     var members by members
     var channelMenuFor by channelMenuFor
     var pinsFor by pinsFor
-    var profileUser by profileUser
+    private var shownProfile by profileUser
+    private var shownCall by profileCall
+    var profileUser: String?
+        get() = shownProfile
+        set(userId) {
+            shownCall = null
+            shownProfile = userId
+        }
+
+    /** Set while the profile was opened from a call: that call's community, "" in a DM call. */
+    val profileFromCall: String? get() = shownCall
+
+    fun openCallProfile(userId: String, callCommunity: String?) {
+        shownCall = callCommunity.orEmpty()
+        shownProfile = userId
+    }
+
     var addingFriend by addingFriend
 }
+
+/**
+ * The community a profile shows roles and moderation for, or null. Opened from a call
+ * ([OpenSheets.profileFromCall]) it is the call's, whatever list is open beside it.
+ */
+internal fun profileCommunityOf(fromCall: String?, listed: String?, sheetRoute: Route): String? =
+    if (fromCall != null) fromCall.ifEmpty { null } else listed ?: (sheetRoute as? Route.Thread)?.communityId
 
 /** The open sheets' state. [sheetRoute] is the screen on top. */
 @Composable
@@ -91,9 +115,10 @@ internal fun rememberOpenSheets(sheetRoute: Route): OpenSheets {
     // A person's profile (their user id), over the screen or over the members or details sheet it
     // was opened from, which shows again when it closes.
     val profileUser = rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
+    val profileCall = rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
     // Friends' Add friend search, over the Friends screen.
     val addingFriend = rememberSaveable(sheetRoute) { mutableStateOf(false) }
-    return OpenSheets(audio, callMenu, soundboard, micSettings, cameraSettings, composing, dmSheet, members, channelMenuFor, pinsFor, profileUser, addingFriend)
+    return OpenSheets(audio, callMenu, soundboard, micSettings, cameraSettings, composing, dmSheet, members, channelMenuFor, pinsFor, profileUser, profileCall, addingFriend)
 }
 
 /** The sheets and dialogs, drawn after the content so they are over it. */
@@ -236,7 +261,7 @@ internal fun SheetsHost(
     }
     if (menuOver != null) MemberActionsHost(model, menuOver, rememberChatFormat(context), onProfile = openProfile)
     if (profileShown != null) {
-        val profileCommunity = membersCommunity ?: (sheetRoute as? Route.Thread)?.communityId
+        val profileCommunity = profileCommunityOf(shown.profileFromCall, membersCommunity, sheetRoute)
         val profileDm = (sheetRoute as? Route.Dm)?.id ?: (sheetRoute as? Route.Thread)?.dmId
         val dms by model.store.inbox.dms.collectOnMain()
         // A 1:1's presence is the other person's: only theirs, never a group's.

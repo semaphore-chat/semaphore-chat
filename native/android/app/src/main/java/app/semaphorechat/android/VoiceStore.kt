@@ -1752,7 +1752,7 @@ class VoiceStore(
             onHold = onHold,
             watched = watches.streams,
             soundboardMuted = runCatching { core.soundboardMuted() }.getOrDefault(emptySet()),
-        )
+        )?.copy(communityId = (room as? VoiceRoomRef)?.communityId)
         // Someone who left takes their open sheet with them.
         if (model == null || model.participants.none { it.id == sheet?.id }) sheet = null
         dropStaleRemove(model, moderation)
