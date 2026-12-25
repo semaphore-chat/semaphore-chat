@@ -498,12 +498,27 @@ class MediaViewerJvmTest {
     fun aFileTooBigToOpenIsStillSaved() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val target = File(app.cacheDir, "huge.bin")
-        // A server's size over the limit for opening, without the bytes to go with it.
+        val size = MAX_OPEN_BYTES + 1
+        val piece = ByteArray(OPEN_CHUNK.toInt())
         val huge = FileRanges { _, start, _ ->
-            FileRange(ByteArray(if (start == 0L) 16 else 0), (MAX_OPEN_BYTES + 1).toULong())
+            FileRange(if (size - start >= OPEN_CHUNK) piece else ByteArray((size - start).toInt()), size.toULong())
         }
-        assertTrue(MediaSaver(app.contentResolver, huge).saveTo(Uri.fromFile(target), "f"))
-        assertEquals(16L, target.length())
+        try {
+            assertTrue(MediaSaver(app.contentResolver, huge).saveTo(Uri.fromFile(target), "f"))
+            assertEquals(size, target.length())
+        } finally {
+            target.delete()
+        }
+    }
+
+    /** A server that stops before the size it gave: not a saved file, and nothing is left. */
+    @Test
+    fun aFileCutOffIsNotSaved() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val target = File(app.cacheDir, "cut.bin")
+        val cut = FileRanges { _, start, _ -> FileRange(ByteArray(if (start == 0L) 16 else 0), 32uL) }
+        assertFalse(MediaSaver(app.contentResolver, cut).saveTo(Uri.fromFile(target), "f"))
+        assertFalse(target.exists())
     }
 
     @Test

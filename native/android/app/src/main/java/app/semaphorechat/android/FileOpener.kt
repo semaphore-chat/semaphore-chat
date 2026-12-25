@@ -332,6 +332,8 @@ suspend fun streamFile(
         if (said != null) total = said
         val bytes = range.bytes
         if (bytes.isEmpty()) {
+            // Short of the size the server gave: cut off, not a whole file.
+            total?.let { if (start < it) throw java.io.IOException("the file ended at $start of $it bytes") }
             // No more bytes and no size: the file ended at what was written.
             break
         }
