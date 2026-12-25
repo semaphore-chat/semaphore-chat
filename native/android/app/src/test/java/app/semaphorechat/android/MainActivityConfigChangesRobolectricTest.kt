@@ -5,15 +5,18 @@ package app.semaphorechat.android
 import android.app.Application
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
@@ -43,6 +46,28 @@ class MainActivityConfigChangesRobolectricTest {
         val declared = info.configChanges and (ActivityInfo.CONFIG_MCC or ActivityInfo.CONFIG_MNC).inv()
         assertEquals("MainActivity's configChanges", expected, declared)
         assertEquals(0, info.configChanges and ActivityInfo.CONFIG_UI_MODE)
+    }
+
+    @Test
+    fun onlyMainActivityCanBeThePictureInPictureWindow() {
+        val app = RuntimeEnvironment.getApplication()
+        val activities = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_ACTIVITIES).activities
+        // ActivityInfo.FLAG_SUPPORTS_PICTURE_IN_PICTURE, which is hidden.
+        val pictureInPicture = checkNotNull(activities).filter { it.flags and 0x400000 != 0 }.map { it.name }
+        assertEquals(listOf(MainActivity::class.java.name), pictureInPicture)
+    }
+
+    @Test
+    fun startedAsTheSmallWindowTheAppStaysUnreadable() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        try {
+            controller.get().enterPictureInPictureMode()
+            controller.start()
+            assertFalse(SemaphoreHost.readable)
+        } finally {
+            SemaphoreHost.smallWindow(false)
+            controller.stop().destroy()
+        }
     }
 
     @Test

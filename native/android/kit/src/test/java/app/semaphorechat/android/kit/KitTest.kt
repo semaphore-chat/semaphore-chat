@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.kit
 
+import app.semaphorechat.android.kit.voice.PictureSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -299,6 +300,10 @@ class KitTest {
         class Recording : app.semaphorechat.android.kit.voice.VideoSurface {
             val attached = mutableListOf<io.livekit.android.renderer.TextureViewRenderer>()
             val detached = mutableListOf<io.livekit.android.renderer.TextureViewRenderer>()
+            override val size: PictureSize? get() = null
+
+            override fun sized(size: PictureSize) = Unit
+
             override fun attach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
                 attached += renderer
             }

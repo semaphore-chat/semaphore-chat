@@ -879,7 +879,7 @@ class SemaphorePushService : PushService() {
     private val notifier by lazy { AndroidNotifier(this) }
 
     /** Whether the app is on screen; a test says otherwise. */
-    internal var appOnScreen: () -> Boolean = { SemaphoreHost.inForeground }
+    internal var appOnScreen: () -> Boolean = { SemaphoreHost.readable }
 
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         val keys = endpoint.pubKeySet

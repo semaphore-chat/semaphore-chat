@@ -149,6 +149,8 @@ class DeviceLargeUploadTest {
             made = uri
             val before = JSONObject(control(server, "upload_digests", "{}")).getJSONArray("uploads").length()
 
+            var launched: Intent? = null
+            scenario.onActivity { launched = it.intent }
             // Shared from another app: copied in, the channel picked, then sent.
             measured("share") {
                 context.startActivity(
@@ -193,6 +195,9 @@ class DeviceLargeUploadTest {
                 assertEquals(sha256, got.getString("sha256"))
             }
             DeviceUi.waitUntil(compose, UPLOAD_MS) { outgoingDir(context).listFiles().orEmpty().isEmpty() }
+            // The share replaced the activity's intent, which is how ActivityScenario knows it:
+            // without the launch intent back, close() never hears it was destroyed.
+            scenario.onActivity { it.intent = launched }
             scenario.close()
         } finally {
             made?.let { context.contentResolver.delete(it, null, null) }

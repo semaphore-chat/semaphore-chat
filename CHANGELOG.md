@@ -7,6 +7,132 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-25
+
+**The Android app catches up with the desktop app.** Reading and writing messages, home, the inbox, calls and large tablets all got better. Replay trimming opens almost at once, the desktop and web apps show clearly when a video is loading, and the old Electron desktop app is gone.
+
+### ⚠️ Breaking changes / upgrade checklist
+
+- **Back up the database before you update.** There are no new migrations, but a backup is still your way back. Coming from 0.15 or earlier, follow the 0.16.0 checklist first.
+- **The old Electron desktop app is gone.** 0.16.1 was its last version. If yours is older, open it and let it update to 0.16.1 first: that version leads you to the new desktop app. An older copy may only show an update error once this release is out; then [install the new app](https://docs.semaphorechat.app/installation/desktop-app/) yourself. (#1656, #1659)
+- **Android: "Notifications on this phone" now turns off this phone only, and starts on after the update,** also if you had notifications off before. Check the switch. (#1703)
+- **Semaphore Chat is now licensed under AGPL-3.0 only.** The commercial license offer is gone. (#1666)
+- **Update the backend and the replay recorder together.** Trim previews that are open during the update expire. (#1682, #1692)
+- **Running several backend replicas?** A clip made while old and new replicas run side by side can fail; make it again. (#1692)
+- **Your own proxy in front of `/api`:** if it limits requests, allow bursts on `/api/livekit/replay/preview/snapshot/`, because a video player asks for many small ranges. The bundled nginx is already set up. (#1692)
+- **Replay storage without hard links** still works, but opening a trim preview copies the recording and is slow. The backend logs a warning. (#1692)
+- **The replay recorder asks for a full picture every 4 seconds instead of 10.** A screen that is mostly still uses more data while it is recorded (about 1.6 instead of 0.6 Mbit/s for still text at 3440x1440). Set `RECORDER_KEYFRAME_SECONDS=10` on the recorder for the old behaviour. (#1683)
+- **`ADMIN_DEBUG_PANEL` does nothing now,** and the debug pages are gone. (#1651)
+- **API endpoints that no app used are removed.** Check your own scripts. (#1651, #1660)
+  - `GET /api` (use `/api/health` for uptime checks) and `GET /api/users`
+  - `DELETE /api/file-upload/{id}`
+  - `GET /api/direct-messages/{id}/messages` (use `GET /api/messages/group/{id}`)
+  - `POST /api/threads/{parentMessageId}/replies` (replies are sent over the socket)
+  - `GET /api/read-receipts/unread-count` and `/api/read-receipts/last-read` (use `/api/read-receipts/unread-counts`)
+  - `GET /api/storage/my-usage`, and `PATCH /api/storage/settings` (use `PATCH /api/instance/settings`)
+  - `GET /api/push/subscriptions`, `DELETE /api/push/subscriptions/{id}` and `POST /api/push/debug/send-test`
+  - `GET /api/debug/status` and `POST /api/debug/emit`
+  - `GET /api/notifications/debug/subscriptions`, `POST /api/notifications/debug/send-test` and `DELETE /api/notifications/debug/clear-all`
+- **No new environment variables.**
+
+### Added
+
+#### Android app
+
+- **Moderate from a call:** open someone's sheet to change their roles, time them out, kick or ban them, as far as your role allows. (#1714)
+- **Call options:** mute one stream without muting the person, see who you muted for yourself, and show only people who share a camera or screen. (#1716)
+- **Call buttons say why they can't be used,** and push to talk works while you watch a shared screen in fullscreen. (#1715)
+- **A call with video stays in a small floating window** when you leave the app, with mute, camera off and leave. (#1719)
+- **Reading messages:** tap a quote to go to the original. Messages show when they are pinned, come from an app or were removed by someone, and threads show when the last reply was. Select part of a message, save files and sounds, see pictures in pinned messages and change playback speed. (#1691)
+- **Writing messages:** mention suggestions show the right people in direct messages and private channels, slow mode counts down, an edit that couldn't be saved is offered back, and pictures show small before and while they are sent. (#1691)
+- **Paste pictures into a message,** and send GIFs and stickers from your keyboard. (#1711)
+- **Files keep uploading after you leave the app,** with a progress notification. (#1657)
+- **Home and inbox:** voice rooms list who is there and whether they are talking, muted or deafened, the inbox shows which call you are in, you can name a new group and see who in it is online, and your card in Settings opens your profile. (#1685)
+- **Large tablets:** members, pins, search and DM details open beside the chat. (#1707)
+- **Cameras:** tap one to see it large. The screen stays on while a call shows video. (#1708)
+- **Test your mic and camera** in Voice & video settings. Sign-in shows when an invite is waiting. (#1703)
+- **Calls say why they ended** (another device, removed, channel closed, access lost), and a voice channel is joined again after the server drops everyone. (#1696, #1709)
+- **The join sheet of a voice channel updates while it is open** and shows who is deafened or muted by a moderator. (#1713)
+- **More call sounds:** undeafen, camera on and off and a moderator's mute, with a volume setting. (#1671)
+- **Offline, new sign-in and unsaved sign-in notices,** and the update row can be closed. (#1689)
+
+#### Desktop app
+
+- **You stay online while using other programs,** and show as idle only when the whole computer is idle or the screen is locked. (#1625)
+- **Linux on Wayland: share the same screen or window again** without the system picker, until you quit or sign out. (#1627)
+- **A setting to turn off automatic update checks.** (#1702)
+
+#### Web app
+
+- **Position and zoom an avatar, banner or community picture** before uploading it. Still pictures up to 25 MB can be picked. (#1639)
+- **Quick reactions** at the top of a message's right-click menu, and webhook messages are marked "APP". (#1637)
+- **A clear "Loading" view** over the trim preview and video players. (#1699)
+
+### Changed
+
+- **The replay trim preview opens almost at once,** even for a 10-minute buffer. (#1682, #1692)
+- **Trims and clips from new recordings start faster.** (#1683)
+- **Desktop: while you are active at your computer, your phone gets no push notifications.** Locking the screen lets them through at once. (#1625)
+- **Android: a camera's options are now on a long press.** (#1708)
+- **Android: app-wide notices sit above the page** instead of covering it, and the new sign-in warning no longer says it was a desktop app. (#1689)
+- **Desktop and Android: errors say what went wrong,** in the same words, and never show a web server's error page. (#1675)
+- **Desktop and Android: each server has its own device id.** (#1712)
+- **Desktop and Android: pressing Unmute while deafened also undeafens you.** (#1715)
+- **Web:** error messages are easier to spot, small buttons are easier to hit on phones and tablets, long device names are readable, and Settings no longer stretches across a wide window. (#1637)
+- **The Android app can be updated without a desktop release,** and the other way round: patch releases can ship only the parts that changed. (#1670, #1681, #1686)
+
+### Fixed
+
+#### All apps
+
+- A DM call whose room the server closed now ends, instead of ringing the other person again. (#1706, #1709)
+- "Last N minutes" clips no longer lose the newest seconds. (#1692)
+
+#### Web app
+
+- Signing out while the page is refreshing its session stays signed out. (#1687)
+- The replay trim shows a spinner and says why a preview failed, and Retry keeps the range you picked. (#1684)
+- Keyboard focus no longer jumps out of an open menu when the page behind it finishes changing. (#1693)
+
+#### Desktop app
+
+- Enter right after opening a message's menu no longer sends a reaction. (#1645)
+- The mic button works with push to talk, camera and share are shown correctly while a call reconnects, and a microphone that fails to open is shown. (#1710)
+- The replay trim and clip players show that they are loading, and show their first picture sooner. (#1694)
+- The Windows installer and zip include the licence files. (#1702)
+
+#### Android app
+
+- The app comes back to the same screen after Android closes it in the background, a photo or file you were picking is attached there, and a temporary Android Keystore error no longer signs you out. (#1635)
+- Open message menus and questions stay with their message after the app is restored. (#1701)
+- Installing an update no longer cuts off a call, and asks first while an upload is running. (#1701)
+- Push to talk keeps holding when your finger slides. (#1671)
+- Sharing into the running app no longer opens a second copy of it. (#1719)
+- A shared screen is shown whole instead of cropped, and unmuting someone or their stream brings back the volume you had set. (#1716)
+- Answering from a headset or car right after the ring no longer takes 5 seconds or leaves its buttons without effect. (#1642)
+- The call notification keeps Resume while on hold, and leaving a call can no longer leave you shown in the room. (#1636)
+- A call that drops while you are still joining says "Couldn't join voice". (#1696)
+- Deleted accounts are named, and posts from different integrations no longer run together. (#1669)
+
+#### Development
+
+- The web app no longer carries any Electron code. (#1674, #1680)
+- License, code signing policy, privacy statement, uninstall steps, third-party notices and Windows install help in the docs. (#1667, #1697)
+- Changelogs for 0.16.0 and 0.16.1, and a design guide fix. (#1647, #1652, #1663)
+- Faster CI. (#1648, #1658, #1665, #1679)
+- Internal clean-up. (#1633, #1651, #1653, #1662, #1688, #1704, #1705)
+- Tests. (#1643, #1649, #1655, #1664, #1677, #1695, #1698, #1700, #1718)
+
+### Upgrade notes
+
+1. **Back up the database.** Then pull the new images (or upgrade the chart), the backend and the replay recorder at the same time.
+2. Using the old Electron app? Open it now and let it reach 0.16.1, then follow its notice. It can take over your server address and some settings; you sign in again. If it only shows an update error, download the new app from the [desktop app page](https://docs.semaphorechat.app/installation/desktop-app/).
+3. Update the apps: the desktop and Android apps offer the update themselves.
+4. Android users: check "Notifications on this phone" in Settings if you want notifications off.
+5. If a trim preview says it expired, open it again. If a clip failed during the update, make it again.
+6. If you run your own proxy, set the request limit for trim previews as in the checklist.
+7. Optional: set `RECORDER_KEYFRAME_SECONDS=10` if recording uses too much data, and remove `ADMIN_DEBUG_PANEL` from your environment.
+
 ## [0.16.1] - 2026-12-24
 
 **The last version of the old Electron desktop app.** On Windows it now tells you about the new desktop app that replaces it, as it already did on Linux. The server, the web app, the new desktop app and the Android app are the same as in 0.16.0.

@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.voice.PictureSize
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -47,6 +48,10 @@ class VoiceUnfoldTest {
     private class Recording : VideoSurface {
         val attached = mutableListOf<TextureViewRenderer>()
         var detached = 0
+
+        override val size: PictureSize? get() = null
+
+        override fun sized(size: PictureSize) = Unit
 
         override fun attach(renderer: TextureViewRenderer) {
             attached += renderer

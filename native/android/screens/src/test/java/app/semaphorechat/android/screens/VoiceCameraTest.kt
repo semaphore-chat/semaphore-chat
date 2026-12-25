@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.voice.PictureSize
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
@@ -57,6 +58,10 @@ class VoiceCameraTest {
 
     private class Recording : VideoSurface {
         val renderers = mutableListOf<TextureViewRenderer>()
+
+        override val size: PictureSize? get() = null
+
+        override fun sized(size: PictureSize) = Unit
 
         override fun attach(renderer: TextureViewRenderer) {
             renderers += renderer
