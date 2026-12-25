@@ -165,6 +165,28 @@ export const Messages = () => <Inbox tab="messages" />;
 /** Mentions (`/notifications`): mentions only, unread ones bold with an @, Mark all read above them. */
 export const Mentions = () => <Inbox tab="mentions" />;
 
+/** A reply in a DM's or group's thread is listed here too: no channel to name. */
+export const MentionsDmThreadReply = () => (
+  <Inbox
+    tab="mentions"
+    rows={(tab) =>
+      rowsFor(tab, [], [
+        {
+          id: 'dm-reply',
+          title: 'Mira replied in a thread',
+          preview: 'the second draft reads much better',
+          author: { id: 'u-mira', name: 'Mira', username: 'mira', avatarFileId: null },
+          at: new Date(NOW - 20 * 60_000).toISOString(),
+          read: false,
+          isMention: false,
+          path: '/direct-messages/mira?highlight=m-mira',
+        },
+        ...MENTIONS,
+      ])
+    }
+  />
+);
+
 /** Mentions with every one read: Mark all read is off. */
 export const MentionsAllRead = () => (
   <Inbox

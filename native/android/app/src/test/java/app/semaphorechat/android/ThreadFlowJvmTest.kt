@@ -486,6 +486,17 @@ class ThreadFlowJvmTest {
             )
             model.openMention("mention-without-message")
             assertEquals(Route.Channel(community.id, general.id), model.navigator.top)
+
+            // A thread reply in a DM: the conversation over the inbox, its thread on it.
+            synthetic = template.copy(
+                id = "dm-thread-reply",
+                kind = NotificationKind.THREAD_REPLY,
+                link = MessageLink(null, Conversation.DirectMessage("dm-a"), "reply-1"),
+                parentMessageId = "p-1",
+            )
+            model.openInbox()
+            model.openMention("dm-thread-reply")
+            assertEquals(listOf(Route.Inbox, Route.Dm("dm-a"), Route.Thread("p-1", dmId = "dm-a")), model.navigator.stack.value)
         } finally {
             assertTrue(host.flush(2_000u))
             pipe.close()

@@ -83,6 +83,23 @@ class InboxStoreTest {
     private fun ids(store: InboxStore) = (store.state.value.mentions as Load.Ready).value.map { it.id }
 
     @Test
+    fun aThreadReplyInADmIsAMentionRowAndATapReadsItWithItsThread() = runTest {
+        val reply = row("1").copy(
+            kind = NotificationKind.THREAD_REPLY,
+            link = MessageLink(null, Conversation.DirectMessage("d"), "m-1"),
+            parentMessageId = "p-1",
+            channelName = null,
+        )
+        val core = FakeInbox().apply { rows = listOf(reply) }
+        val store = shown(core)
+        val listed = (store.state.value.mentions as Load.Ready).value.single()
+        assertEquals("Ava replied in a thread", listed.title)
+        assertEquals("p-1", store.openMention("1")?.parentMessageId)
+        advanceUntilIdle()
+        assertEquals(listOf("1"), core.read)
+    }
+
+    @Test
     fun loadMoreAsksCoreOnceWhileAPageIsOutAndTheNextReadShowsIt() = runTest {
         val core = FakeInbox().apply { rows = listOf(row("1")); hasMore = true; gate = CompletableDeferred() }
         val store = shown(core)

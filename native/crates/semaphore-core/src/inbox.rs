@@ -190,9 +190,13 @@ fn kind_line(kind: NotificationKind) -> &'static str {
     }
 }
 
-/// Whether a notification belongs on the Mentions tab: nothing from a DM or group (that is the
-/// Messages tab's, and counted once there), and no incoming call.
+/// Whether a notification belongs on the Mentions tab: a reply in a thread wherever it is (a
+/// conversation's unread count skips replies, so no other tab has it), and anything else but a
+/// DM's or group's (that is the Messages tab's, and counted once there) or an incoming call.
 pub fn is_mention_notification(row: &NotificationRow) -> bool {
+    if row.kind == NotificationKind::ThreadReply {
+        return true;
+    }
     !matches!(
         row.kind,
         NotificationKind::DirectMessage | NotificationKind::IncomingCall

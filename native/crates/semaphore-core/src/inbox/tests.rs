@@ -132,19 +132,32 @@ fn mention_lines_say_who_where_and_what() {
 }
 
 #[test]
-fn nothing_of_a_dm_or_a_call_is_a_mention() {
+fn nothing_of_a_dm_but_a_thread_reply_and_no_call_is_a_mention() {
     for kind in [
         NotificationKind::DirectMessage,
         NotificationKind::IncomingCall,
     ] {
         assert_eq!(mention_item(&notification("1", kind, "x", 1)), None);
     }
-    for kind in [NotificationKind::Mention, NotificationKind::ThreadReply] {
-        let mut row = notification("1", kind, "x", 1);
-        assert!(is_mention_notification(&row));
+    let in_dm = |kind| {
+        let mut row = notification("1", kind, "", 1);
         row.link.conversation = Conversation::DirectMessage { id: "d".to_owned() };
-        assert!(!is_mention_notification(&row));
+        row.link.community_id = None;
+        row.channel_name = None;
+        row
+    };
+    for kind in [
+        NotificationKind::Mention,
+        NotificationKind::MentionEveryone,
+        NotificationKind::ChannelMessage,
+    ] {
+        assert!(is_mention_notification(&notification("1", kind, "x", 1)));
+        assert!(!is_mention_notification(&in_dm(kind)));
     }
+    let reply = mention_item(&in_dm(NotificationKind::ThreadReply)).unwrap();
+    assert_eq!(reply.title, "Ava replied in a thread");
+    assert_eq!(reply.preview, "Replied in a thread");
+    assert!(!reply.is_mention);
 }
 
 #[test]

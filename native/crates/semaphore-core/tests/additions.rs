@@ -1358,6 +1358,35 @@ async fn inbox_unread_counts_dm_messages_once_and_subtracts_their_mentions() {
     assert_eq!(rig.core.badge_count(), 5);
 }
 
+/// The DM's own counts skip thread replies, so the Mentions count and its row are all there is.
+#[tokio::test]
+async fn a_dm_thread_reply_is_counted_and_listed_on_mentions() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() =
+        vec![json!({ "directMessageGroupId": "a", "unreadCount": 0, "mentionCount": 0 })];
+    *rig.backend.notification_count.lock().unwrap() = 1;
+    let mut row = notification_row("n1", false);
+    row["type"] = json!("THREAD_REPLY");
+    row["channelId"] = Value::Null;
+    row["communityId"] = Value::Null;
+    row["directMessageGroupId"] = json!("a");
+    row["parentMessageId"] = json!("p");
+    rig.backend
+        .w2
+        .answer("notifications", json!({ "notifications": [row] }));
+    let mut rig = rig.signed_in().await;
+    rig.core.notifications();
+    rig.core.inbox_unread();
+    rig.settle().await;
+    let rows = semaphore_core::inbox::inbox_rows(
+        semaphore_core::inbox::InboxTab::Mentions,
+        &[],
+        &rig.core.notifications().rows,
+    );
+    assert_eq!(rig.core.inbox_unread().mentions, 1);
+    assert_eq!(rows.len(), 1);
+}
+
 #[tokio::test]
 async fn marking_all_read_refreshes_the_dm_mention_counts() {
     let rig = Rig::new();
