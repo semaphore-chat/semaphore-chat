@@ -5,7 +5,6 @@ package app.semaphorechat.android
 import android.app.Application
 import android.app.PictureInPictureParams
 import android.graphics.Rect
-import android.os.Build
 import android.util.Rational
 import androidx.compose.ui.unit.IntRect
 import app.semaphorechat.android.kit.voice.PictureSize
@@ -33,7 +32,7 @@ import org.robolectric.annotation.Config
 class CallWindowRobolectricTest {
     private val app = RuntimeEnvironment.getApplication()
 
-    private class FakePip(override val sdk: Int = Build.VERSION.SDK_INT, override val supported: Boolean = true) : PipHost {
+    private class FakePip(override val supported: Boolean = true) : PipHost {
         val params = mutableListOf<PictureInPictureParams>()
         var entered = 0
         var closed = 0

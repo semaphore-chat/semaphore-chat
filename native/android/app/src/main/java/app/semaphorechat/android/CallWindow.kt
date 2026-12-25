@@ -39,7 +39,6 @@ private const val TAG = "SemaphoreWindow"
 interface PipHost {
     /** The phone has picture-in-picture at all. */
     val supported: Boolean
-    val sdk: Int
     fun setParams(params: PictureInPictureParams)
     fun enter(params: PictureInPictureParams): Boolean
     fun close()
@@ -48,7 +47,6 @@ interface PipHost {
 class ActivityPipHost(private val activity: Activity) : PipHost {
     override val supported: Boolean
         get() = activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-    override val sdk: Int get() = Build.VERSION.SDK_INT
     override fun setParams(params: PictureInPictureParams) = activity.setPictureInPictureParams(params)
     override fun enter(params: PictureInPictureParams): Boolean = activity.enterPictureInPictureMode(params)
     override fun close() = activity.finish()
@@ -120,7 +118,7 @@ class CallWindow(private val host: PipHost, private val context: Context) {
     /** `onUserLeaveHint`: enters on Android 8 to 11; later versions enter by themselves. */
     fun leaving() {
         val spec = sent ?: return
-        if (host.sdk >= Build.VERSION_CODES.S || !spec.allowed) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || !spec.allowed) return
         val entered = runCatching { host.enter(build(spec)) }
             .onFailure { AppLog.w(TAG, "window refused: ${it.javaClass.simpleName}") }
             .getOrNull() ?: return
@@ -187,7 +185,7 @@ class CallWindow(private val host: PipHost, private val context: Context) {
             .setAspectRatio(Rational(spec.ratio.width, spec.ratio.height))
             .setSourceRectHint(source)
             .setActions(spec.buttons.map(::action))
-        if (host.sdk >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(spec.allowed)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(spec.allowed)
         return builder.build()
     }
 
