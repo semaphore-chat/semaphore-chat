@@ -121,7 +121,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
-| Voice | Pre-join sheet, join, leave | done | `screens/PrejoinSheet.kt`, `app/VoiceStore.kt:101` | |
+| Voice | Pre-join sheet, join, leave | done: who is in the room updates while the sheet is open, with deafened and moderator-muted marks (someone's own mute is not known before joining) | `screens/PrejoinSheet.kt`, `app/VoiceStore.kt` | |
 | Voice | Mute, deafen | done | `screens/CallControlsRow.kt` | |
 | Voice | Speaking indicators | done | `kit/kit/voice/SpeakingAvatar.kt:37` | |
 | Voice | Video tiles, screen-share tile | done | `kit/kit/voice/ParticipantGrid.kt:117`, `kit/kit/voice/ScreenShareTile.kt:57` | |

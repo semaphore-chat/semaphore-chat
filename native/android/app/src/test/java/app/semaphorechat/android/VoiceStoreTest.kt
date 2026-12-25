@@ -51,6 +51,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.ChannelKind
+import uniffi.semaphore.ChannelPreset
+import uniffi.semaphore.ChannelRow
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.LocalMediaView
@@ -113,7 +116,11 @@ class VoiceStoreTest {
 
         override fun view(): VoiceView = view
 
-        override fun prejoin(communityId: String, channelId: String): VoicePreJoinView = prejoin
+        override fun prejoin(communityId: String, channelId: String): PrejoinRead =
+            PrejoinRead(prejoin, deafened, serverMuted)
+
+        var deafened = emptyList<String>()
+        var serverMuted = emptyList<String>()
 
         /** Core's debug view; a failing join with [failureOnJoin] records it as core does. */
         var diag = uniffi.semaphore.VoiceDiagnosticsView(VoiceStatus.DISCONNECTED, "lk.example.org", null, null, emptyList())
@@ -150,13 +157,14 @@ class VoiceStoreTest {
         override suspend fun join(channelId: String, options: VoiceJoinOptions) {
             log += "join"
             joins += channelId to options
+            joinGate?.await()
             joinFails?.let { failJoin(it) }
             view = endsDuringJoin ?: connected(muted = options.muted, deafened = options.deafened)
         }
 
         val dmJoins = mutableListOf<Pair<String, VoiceJoinOptions>>()
 
-        /** When set, a DM join waits for it, as a slow connect does. */
+        /** When set, a join waits for it, as a slow connect does. */
         var joinGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
         override suspend fun joinDm(dmGroupId: String, options: VoiceJoinOptions) {
@@ -1507,21 +1515,88 @@ class VoiceStoreTest {
 
     @Test
     fun thePrejoinMapsTheUsersModeAndNotes() {
-        val model = prejoinModel(prejoinView(), micDenied = false, time = { "6:12 PM" })
+        val model = prejoinModel(PrejoinRead(prejoinView()), micDenied = false, time = { "6:12 PM" })
         assertEquals("Squad Up", model.roomName)
         assertEquals(listOf("Priya", "sam"), model.people!!.map { it.name })
         assertEquals(JoinMode.Full, model.mode)
-        val timedOut = prejoinModel(prejoinView(mode = VoiceJoinMode.LISTEN_ONLY, timedOutUntilMs = 1L), micDenied = false, time = { "6:12 PM" })
+        val timedOut = prejoinModel(PrejoinRead(prejoinView(mode = VoiceJoinMode.LISTEN_ONLY, timedOutUntilMs = 1L)), micDenied = false, time = { "6:12 PM" })
         assertEquals(JoinMode.ListenOnly, timedOut.mode)
         assertEquals("6:12 PM", timedOut.timedOutUntil)
-        val loading = prejoinModel(prejoinView(state = LoadState.Loading), micDenied = false)
+        val loading = prejoinModel(PrejoinRead(prejoinView(state = LoadState.Loading)), micDenied = false)
         assertNull(loading.people)
+    }
+
+    @Test
+    fun peopleWhoArriveAfterTheSheetOpenedShow() = runTest {
+        val core = FakeVoiceCore(view = disconnected(), prejoin = prejoinView(state = LoadState.Loading).copy(users = emptyList()))
+        val voice = voice(core)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = true)
+        runCurrent()
+        assertNull(voice.prejoin.value!!.people)
+
+        core.prejoin = prejoinView()
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+
+        assertEquals(listOf("Priya", "sam"), voice.prejoin.value!!.people!!.map { it.name })
+        assertTrue("the refused microphone is still known", voice.prejoin.value!!.micDenied)
+    }
+
+    @Test
+    fun marksChangeUnderARunningJoinWhichStaysShownAsRunning() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        core.joinGate = kotlinx.coroutines.CompletableDeferred()
+        val voice = voice(core)
+        joinSquad(voice, muted = true)
+        assertEquals(true, voice.prejoin.value?.joiningMuted)
+
+        core.deafened = listOf("u-priya")
+        core.serverMuted = listOf("u-sam")
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+
+        val sheet = voice.prejoin.value!!
+        assertEquals(listOf(true, false), sheet.people!!.map { it.deafened })
+        assertEquals(listOf(false, true), sheet.people!!.map { it.serverMuted })
+        assertEquals("the join is still on its way", true, sheet.joiningMuted)
+    }
+
+    @Test
+    fun aDismissedSheetStaysClosedWhenTheRoomChanges() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.dismissPrejoin()
+        runCurrent()
+
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+
+        assertNull(voice.prejoin.value)
+    }
+
+    @Test
+    fun theMarksComeFromTheRoomsOwnRow() {
+        fun row(id: String, deafened: String, muted: String) = ChannelRow(
+            id = id, communityId = "c-couch", name = id, kind = ChannelKind.VOICE, isPrivate = false,
+            position = 0, unreadCount = 0u, mentionCount = 0u, voiceUsers = emptyList(), voiceDeafened = listOf(deafened), voiceServerMuted = listOf(muted),
+            slowmodeSeconds = 0u, permissions = null, preset = ChannelPreset.NORMAL,
+        )
+        val read = prejoinRead(prejoinView(), listOf(row("vc-afk", "u-x", "u-y"), row("vc-squad", "u-priya", "u-sam")))
+        assertEquals(listOf("u-priya"), read.deafened)
+        assertEquals(listOf("u-sam"), read.serverMuted)
+        assertEquals(PrejoinRead(prejoinView()), prejoinRead(prejoinView(), emptyList()))
+
+        val people = prejoinModel(read, micDenied = false).people!!
+        assertEquals(listOf(true, false), people.map { it.deafened })
+        assertEquals(listOf(false, true), people.map { it.serverMuted })
     }
 
     @Test
     fun voicePeopleCarryTheirAvatars() {
         val view = prejoinView().let { it.copy(users = listOf(it.users[0].copy(avatarFileId = "f-priya"), it.users[1])) }
-        assertEquals(listOf("f-priya", null), prejoinModel(view, micDenied = false).people!!.map { it.avatarFileId })
+        assertEquals(listOf("f-priya", null), prejoinModel(PrejoinRead(view), micDenied = false).people!!.map { it.avatarFileId })
         // A tile's picture comes from core's participant, which carries the presence user's avatar.
         val pictured = participant("u-sam", "Sam").let { it.copy(user = it.user.copy(avatarFileId = "f-sam")) }
         val model = voiceCallModel(connected(participants = listOf(pictured, participant("u-ana", "Ana"))), "Squad Up")!!

@@ -249,8 +249,8 @@ class VoiceModelsTest {
         assertEquals("12 here", hereLine(12))
         assertNull(prejoinCountLine(null))
         assertEquals("Nobody's here yet", prejoinCountLine(emptyList()))
-        assertEquals("1 person here", prejoinCountLine(listOf(PersonItem("a", "A"))))
-        assertEquals("2 people here", prejoinCountLine(listOf(PersonItem("a", "A"), PersonItem("b", "B"))))
+        assertEquals("1 person here", prejoinCountLine(listOf(PrejoinPerson("a", "A"))))
+        assertEquals("2 people here", prejoinCountLine(listOf(PrejoinPerson("a", "A"), PrejoinPerson("b", "B"))))
     }
 
     @Test

@@ -588,7 +588,7 @@ private fun VoicePersonRow(person: PersonItem, isLive: Boolean, onWatchLive: ((S
 
 /** A person's marks at the end of their row: Live, muted (by whom) and deafened. */
 @Composable
-private fun VoiceMarks(person: PersonItem, isLive: Boolean) {
+internal fun VoiceMarks(person: PersonItem, isLive: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         if (isLive) Pill(LIVE_MARK, tone = PillTone.Danger)
         if (person.serverMuted) {
