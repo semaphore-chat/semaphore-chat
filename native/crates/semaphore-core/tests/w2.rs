@@ -864,6 +864,7 @@ async fn a_reconnect_reads_the_friends_again() {
     rig.core.ingest(dropped());
     rig.events.take();
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     assert!(viewed(&rig.events.take(), &ViewKey::Friends));
     rig.core.friends();
     rig.core.run_until_idle().await;
@@ -2607,6 +2608,7 @@ async fn a_reconnect_reads_the_stale_levels_of_every_community_in_one_request() 
         .answer("channel_overrides", json!([override_json("b", "none")]));
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.run_until_idle().await;
     assert!(rig.backend.w2.count("settings") > settings_reads);
     assert_eq!(known(&rig, "a").0, None);
@@ -2634,6 +2636,7 @@ async fn a_reconnect_tells_the_channel_list_of_a_stale_level() {
 
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let list = ViewKey::Channels {
         community_id: "one".into(),
     };
@@ -2652,6 +2655,7 @@ async fn a_list_of_levels_asked_for_before_a_gap_is_read_again() {
             .w2
             .answer("channel_overrides", json!([override_json("a", "none")]));
         rig.core.ingest(connected());
+        rig.core.ingest(subscribed());
         release.send(()).unwrap();
     });
     rig.core.run_until_idle().await;

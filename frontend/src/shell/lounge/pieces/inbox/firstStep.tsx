@@ -1,6 +1,6 @@
 /**
- * The first step for a person with no conversations and in no community, in the inbox (as the classic Home's
- * `NewUserNextStep`): create a community if they may, else ask an admin or join with an invite (in Communities).
+ * The first step for a person with no conversations and in no community, in the inbox:
+ * create a community if they may, else ask an admin or join with an invite (in Communities).
  */
 import type { JSX, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';

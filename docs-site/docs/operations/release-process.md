@@ -1,15 +1,12 @@
 # Release Process
 
-Semaphore Chat uses a tag-based release workflow with support for full releases, component hotfixes, and manual builds.
+Semaphore Chat releases from `vX.Y.Z` tags: full releases, and patch releases of only the server or only the apps.
 
 ## Tag Patterns
 
 | Tag Pattern | What it Triggers |
 |-------------|------------------|
-| `v*.*.*` | Full release: Electron + Docker + Helm + GitHub Release |
-| `electron-v*.*.*` | Electron builds + GitHub Release only |
-| `docker-v*.*.*` | Docker images to GHCR only |
-| `helm-v*.*.*` | Helm chart to GHCR only |
+| `v*.*.*` | A release: Docker + Helm + native apps + GitHub Release, or the parts its changelog section lists (see [Releasing only some parts](#releasing-only-some-parts)) |
 
 ## Creating a Release
 
@@ -31,16 +28,14 @@ docker compose run --rm -v "$PWD:/workspace" backend \
   sh -c 'cd /workspace && pnpm install --lockfile-only'
 ```
 
-Then rebuild images (`docker compose build`), re-run the test suites, and re-scan before proceeding. This keeps the release atomic — otherwise a failed image publish requires a `docker-v*` hotfix tag from a later commit, and the `latest` tag must be repointed manually (component tags don't apply it).
+Then rebuild images (`docker compose build`), re-run the test suites, and re-scan before proceeding. This keeps the release atomic: release tags can't be moved or deleted, so a failed image publish costs the next version number.
 
-Also confirm that every pnpm patch (root `package.json`, `pnpm.patchedDependencies`) still applies, and that the desktop updater's Linux install path works:
+Also confirm that every pnpm patch (root `package.json`, `pnpm.patchedDependencies`) still applies:
 
 ```bash
 # fails with ERR_PNPM_UNUSED_PATCH / ERR_PNPM_PATCH_FAILED if a patch no longer matches
 docker compose run --rm -v "$PWD:/workspace" backend \
   sh -c 'cd /workspace && pnpm install --lockfile-only'
-# electron-updater's .deb/.rpm install through pkexec/sudo (a bad patch broke it in 0.4.2 and 0.4.3)
-docker compose run --rm frontend pnpm exec vitest run src/__tests__/electron/linuxUpdaterInstall.node.test.ts
 ```
 
 ### Full Release
@@ -61,54 +56,81 @@ git push origin v1.0.0
 
 This triggers:
 
-- Electron builds for Windows (.exe) and Linux (.AppImage, .deb, .rpm)
-- Docker images published to GHCR (backend + frontend)
+- Docker images published to GHCR (backend, frontend, recorder)
 - Helm chart published to GHCR
-- GitHub Release created with all Electron artifacts
-- Auto-update manifests uploaded (latest.yml, latest-linux.yml)
+- Native apps built for Windows, Linux and Android
+- One GitHub Release with the native apps, their update manifest and `SHA256SUMS`, after which the native update feed moves
 
-### Component Hotfixes
+Tags are plain `vX.Y.Z`: the workflows refuse a pre-release tag (`v1.0.0-rc.1`) and publish nothing.
+
+### Releasing only some parts
+
+A version's `CHANGELOG.md` section may list what it ships:
+
+```markdown
+## [1.0.1] - 2026-12-28
+
+Parts: Server
+
+### Fixed
+- ...
+```
+
+| Line | Publishes |
+|------|-----------|
+| none, or `Parts: Server, Desktop, Android` | Everything |
+| `Parts: Server` | Images and chart, and a GitHub release titled `Server X.Y.Z` with notes only. It isn't "Latest" and the apps' update feed doesn't move |
+| `Parts: Desktop, Android` | The native apps, with their release and update feed. No images, no chart |
+| `Parts: Android` | The Android app. The release also carries the previous desktop downloads under their fixed names, and the desktop app is offered nothing |
+| `Parts: Desktop` | The desktop apps, in a release titled `Desktop X.Y.Z`. It carries the previous APK under its fixed name, and the Android app is offered nothing |
+
+A release that leaves a part out is required to:
+
+- be a patch release (`X.Y.0` always ships everything);
+- be newer than every other `v*` tag;
+- leave out only parts with no changed files since the release that last published them.
+
+The workflows ask GitHub and ghcr.io what each earlier tag published. A tag whose run failed, or is still building, doesn't count for what it didn't publish, so let the previous release's runs finish before you tag a partial one. If GitHub or ghcr.io can't answer, the run stops: re-run it.
+
+A full release is required when both the server and the apps changed, for every minor or major version, and for a fix to an older line. A version number is used once: after a server-only `1.0.1` there are no `1.0.1` apps.
+
+The workflows refuse an unknown word, an empty or repeated line, a near miss such as `Part:`, or a version heading that isn't `## [X.Y.Z]`, before publishing anything. A dry run of the Release workflow shows the refusal before the tag.
+
+For a hotfix, merge the fix to `main` first, then branch from the newest tag:
 
 ```bash
-# Electron only
-git tag electron-v1.0.1 && git push origin electron-v1.0.1
-
-# Docker images only
-git tag docker-v1.0.1 && git push origin docker-v1.0.1
-
-# Helm chart only
-git tag helm-v1.0.1 && git push origin helm-v1.0.1
+git fetch origin --tags
+git switch -c hotfix/1.0.1 v1.0.0
+git cherry-pick <fix commit>
+# add the CHANGELOG section with its Parts line, commit, push the branch
+gh workflow run release.yml --ref hotfix/1.0.1 -f version=1.0.1   # dry run
+# ships the server: build and scan the images; without a version it pushes only branch and sha- tags
+gh workflow run docker-publish.yml --ref hotfix/1.0.1
+git tag -a v1.0.1 -m "v1.0.1" && git push origin v1.0.1
 ```
+
+Afterwards copy the changelog section to `main`. The next full release has no `Parts:` line.
+
+If a tag's run fails for a code reason, use the next number, and list in it every part that isn't published yet (or ship everything).
 
 ### Manual Build
 
-Go to GitHub Actions, select the workflow, click "Run workflow", optionally specify a version.
-
-## Building Electron from another branch
-
-A release can build the desktop app from a different branch than the one you tag. Everything else (server, web, native, release notes) still comes from the tag.
-
-Since 0.16.0 releases build the Electron app from the `electron-classic` branch. It keeps the old web design and gets fixes and security updates only. Send a fix for the Electron app as a PR to that branch.
-
-- **To set it:** put a branch, tag or commit SHA in `ELECTRON_SOURCE_REF` at the top of `.github/workflows/release.yml`, and commit that before tagging. It is `electron-classic` now. Empty builds Electron from the tagged commit.
-- **To try a ref without committing:** `gh workflow run release.yml -f version=X.Y.Z -f electron_source_ref=<ref>`. This is a dry run and publishes nothing.
-- **Version:** the app, `latest.yml`, `latest-linux.yml` and the file names take the release's version, whatever that branch's `package.json` says.
-- **What the branch must keep:** the `frontend/package.json` build scripts, the artifact names in `frontend/electron-builder.yml` (the release refuses any other set of files) and the `ELECTRON_SMOKE_OK` smoke marker. The workflow steps and Node version come from the tagged commit.
-- **Which commit was built:** the ref is resolved once per run, and the commit is in the run's summary. A ref that doesn't exist fails the first Electron job.
-- **Changelog:** the release notes come from the tagged commit, so describe the branch's fixes in its `CHANGELOG.md`.
-- **Electron-only re-release:** an `electron-v*` tag ignores `ELECTRON_SOURCE_REF` and builds the tagged commit, so put the tag on a commit of that branch.
+Go to GitHub Actions, select the workflow, click "Run workflow" and specify a version. For the Release workflow this is a dry run: it publishes nothing.
 
 ## Release Artifacts
 
-### GitHub Release (Electron)
+### GitHub Release
 
 | Artifact | Description |
 |----------|-------------|
-| `SemaphoreChat-Setup-X.X.X.exe` | Windows NSIS installer |
-| `SemaphoreChat-X.X.X.AppImage` | Linux universal binary |
-| `semaphore-chat_X.X.X_amd64.deb` | Debian/Ubuntu package |
-| `semaphore-chat-X.X.X.x86_64.rpm` | Fedora/RHEL package |
-| `latest.yml` / `latest-linux.yml` | Auto-update manifests |
+| `Semaphore-Chat-Native-Setup-X.X.X-x64.exe`, `semaphore-chat-native-X.X.X-windows-x86_64.zip` | Windows installer and portable zip |
+| `Semaphore-Chat-Native-X.X.X-x86_64.AppImage` | Linux, any distribution |
+| `semaphore-chat-native_X.X.X_amd64.deb` | Debian/Ubuntu package |
+| `semaphore-chat-native-X.X.X-1.x86_64.rpm` | Fedora/openSUSE package |
+| `semaphore-chat-native-X.X.X-android-arm64.apk` | Android app |
+| `Semaphore-Chat-Windows.exe`, `-Linux.AppImage`, `-Linux.deb`, `-Linux.rpm`, `-Android.apk` | The same files under names without a version, for stable download links |
+| `native-latest.json`, `native-latest.json.sig` | Signed update manifest |
+| `SHA256SUMS` | Checksums of every file |
 
 ### Docker Images (GHCR)
 
@@ -125,11 +147,11 @@ Tags: `1.0.0`, `1.0`, `1`, `latest`, `sha-<short>`
 helm install semaphore-chat oci://ghcr.io/semaphore-chat/semaphore-chat/charts/semaphore-chat --version 1.0.0
 ```
 
-## Electron Auto-Update
+## Auto-Update
 
-The desktop app checks for updates on startup (3s delay) and every hour. Uses GitHub Releases as the update source.
+The native apps read a signed manifest from the `native-preview-feed` release, which the release workflow moves once the new release is published. See `native/docs/packaging.md` in the repository.
 
-**Requirements**: `latest.yml` must exist in the release, release must not be draft/prerelease.
+The old Electron app (last built for 0.16.1) looks for `latest.yml` in the latest release. Releases no longer carry it, so it never finds an update.
 
 ## Version Management
 
@@ -141,6 +163,6 @@ Follow [Semantic Versioning](https://semver.org/): MAJOR (breaking), MINOR (feat
 
 | Issue | Solution |
 |-------|----------|
-| Auto-update not working | Verify `latest.yml` exists in release, not draft/prerelease |
+| Auto-update not working | Check that the `native-preview-feed` release serves the new version |
 | Build failures | Check Actions logs, verify Node.js v20 compat |
 | Version mismatch | Verify tag format matches expected patterns |

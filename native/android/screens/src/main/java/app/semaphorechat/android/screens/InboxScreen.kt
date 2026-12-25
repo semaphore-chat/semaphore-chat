@@ -302,6 +302,7 @@ private fun DmRow(dm: DmItem, format: ChatFormat, selected: Boolean, onClick: ()
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (dm.inCall) Icon(Icons.Phone, size = IconSize.Sm, colour = if (selected) Kit.palette.onAccent else Kit.palette.positive)
                 if (dm.preview != null && dm.atMs != null) {
                     // On the accent fill the time takes the row's on-accent ink, as the primary and the preview do.
                     Text(

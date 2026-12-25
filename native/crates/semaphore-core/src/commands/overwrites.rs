@@ -1293,7 +1293,7 @@ impl Core {
             async |services| {
                 let refused = |mut error: crate::backend::BackendError| {
                     if error.status == 409 {
-                        error.message = ACCESS_CONFLICT.into();
+                        error.say(ACCESS_CONFLICT.into());
                     }
                     error
                 };
@@ -1306,11 +1306,11 @@ impl Core {
                     (None, privacy)
                 };
                 let half = |mut error: crate::backend::BackendError, said: &str| {
-                    error.message = if error.status == 403 {
-                        format!("{said} {}", error.message)
-                    } else {
-                        said.to_owned()
+                    let words = match error.words() {
+                        why if error.status == 403 && !why.is_empty() => format!("{said} {why}"),
+                        _ => said.to_owned(),
                     };
+                    error.say(words);
                     error
                 };
                 let patched = before.is_some();

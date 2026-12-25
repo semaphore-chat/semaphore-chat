@@ -25,9 +25,7 @@ use semaphore_wire::types::SoundboardSoundPlayedPayloadDtoCarrier as Carrier;
 
 use crate::cache::keys;
 use crate::client::{Core, Effect, State};
-use crate::model::{
-    ErrorView, PlayingSoundView, SoundboardBlocked, ViewKey, VoiceRoom, VoiceStatus,
-};
+use crate::model::{PlayingSoundView, SoundboardBlocked, ViewKey, VoiceRoom, VoiceStatus};
 use crate::platform::{CoreError, MediaEngine};
 use crate::resync::unavailable;
 
@@ -188,7 +186,10 @@ impl State {
             return Some(SoundboardBlocked::NotInCall);
         }
         let media = self.media.as_ref();
-        if self.me_server_muted() || media.is_some_and(|media| media.server_muted) {
+        // Only a mute a moderator holds now. The engine's `server_muted` stays on after the lift
+        // while the mic is still off, which is like my own mute, and a lost right to speak is
+        // `CannotSpeak`.
+        if self.me_server_muted() {
             return Some(SoundboardBlocked::ServerMuted);
         }
         if media.map_or(self.voice.deafened, |media| media.deafened) {
@@ -675,15 +676,7 @@ impl Core {
             if state.session_epoch != epoch {
                 return;
             }
-            state.w4.sound_error = Some((
-                community_id.to_owned(),
-                ErrorView {
-                    code: "FAILED".into(),
-                    message: error.to_string(),
-                    retryable: true,
-                    retry_after_ms: None,
-                },
-            ));
+            state.w4.sound_error = Some((community_id.to_owned(), error.view()));
             state.view_changed(ViewKey::Soundboard {
                 community_id: community_id.to_owned(),
             });

@@ -693,7 +693,8 @@ def suspend(args):
         try:
             for client in [*clients.values(), witness, typer]:
                 client.wait(lambda l: l.get("k") == "connected", 20, "connect")
-            # subscribeAll has no ack: a message each has seen shows it took effect.
+            # Not every client here logs the ack to subscribeAll: a message each has seen shows it
+            # took effect.
             for i in range(60):
                 socket_message(typer, state, f"{name}-ready-{i}")
                 try:

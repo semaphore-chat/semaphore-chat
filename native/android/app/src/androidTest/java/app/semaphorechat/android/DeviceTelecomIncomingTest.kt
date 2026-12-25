@@ -8,6 +8,9 @@
 package app.semaphorechat.android
 
 import android.accessibilityservice.AccessibilityService
+import android.app.PendingIntent
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -19,19 +22,27 @@ import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.telecom.AnswerEvent
 import app.semaphorechat.android.telecom.AnswerStep
 import app.semaphorechat.android.telecom.Answers
+import app.semaphorechat.android.telecom.CoreTelecomPlatform
+import app.semaphorechat.android.telecom.TelecomCallSpec
+import app.semaphorechat.android.telecom.TelecomCallbacks
+import app.semaphorechat.android.telecom.TelecomPlatform
+import app.semaphorechat.android.telecom.TelecomRuntime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -114,7 +125,7 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
                 // 1. A ring: our call is RINGING in Telecom.
                 control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
                 pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
-                until("our call RINGING in dumpsys telecom") { ourCallState(dm) == "RINGING" }
+                untilRinging(dm)
                 Log.i(TAG, "[$order] dumpsys telecom, ringing: ${telecomCalls().joinToString(" | ") { it.trim() }}")
                 until("the ring service") { dm in RingService.holding() }
                 if (screenFirst) {
@@ -133,7 +144,7 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
                 until("the call service") { CallService.running }
                 val services = shell("dumpsys activity services ${context.packageName}/.CallService")
                 Log.i(TAG, "[$order] call service: ${services.lines().filter { it.contains("foregroundServiceType") || it.contains("isForeground") }.joinToString(" | ") { it.trim() }}")
-                until("our call ACTIVE in dumpsys telecom") { ourCallState(dm) == "ACTIVE" }
+                untilActive(dm = dm)
                 evidence("$order: answered")
 
                 // 3. Leaving ends the Telecom call.
@@ -148,7 +159,7 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
             // 4. A long press of the headset button declines a ring.
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
             pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
-            until("a second ring RINGING") { ourCallState(dm) == "RINGING" }
+            untilRinging(dm)
             shell("input keyevent --longpress KEYCODE_HEADSETHOOK")
             until("the server heard the decline") {
                 (dm to me) in declines(server, "declines") || (dm to me) in declines(server, "byToken")
@@ -213,13 +224,14 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
             pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
             assertTrue("the ring's own screen never opened", created.await(timeoutMs, TimeUnit.MILLISECONDS))
+            untilRinging(dm)
             shell("input keyevent KEYCODE_HEADSETHOOK")
 
             until("joined the DM call") {
                 session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
             }
             // Leaving while the answer is still on its way ends it as a failed one.
-            until("the answer is over, the call ACTIVE") { Answers.answer.value == null && ourCallState(dm) == "ACTIVE" }
+            untilActive("the answer is over, the call ACTIVE", dm) { Answers.answer.value == null }
             evidence("answered while opening")
             assertFalse("the ring screen closed itself under the answer", closedUnderAnswer.get())
             assertFalse("the answer never came while the main thread was held", heldToTheEnd.get())
@@ -229,6 +241,132 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
             until("no call left in telecom") { ourCallState(dm) == null }
         } finally {
             ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(hold)
+            cleanupDmCall(server, dm, me, priya)
+            endSession(scenario)
+        }
+    }
+
+    /**
+     * Telecom gives up on an answer it hears of too late, and drops the call: we go on without it.
+     * The ring's own screen is open, so the answer joins at once and the drop comes after. A slow
+     * machine may still turn that round, and nothing here minds; the test below makes the other
+     * order certain.
+     */
+    @Test
+    fun aCallTelecomDropsAfterItsAnswerGoesOnWithoutIt() {
+        val dm = argument("dmGroup")
+        answeredFromAHeadset(onAnswer = { answer -> answer().also { delay(TELECOM_LIMIT_MS + 1_000) } }) {
+            goesOnWithoutTelecom(dm)
+        }
+    }
+
+    /**
+     * The same when the drop comes first: the main thread is held from before the app hears of the
+     * answer until Telecom has dropped the call, so no screen can say that it is there, and nothing
+     * is joined. (Not earlier: the system delivers no button while a screen of ours is opening.)
+     */
+    @Test
+    fun aCallTelecomDropsBeforeItIsJoinedIsStillJoined() {
+        val dm = argument("dmGroup")
+        val dropped = CountDownLatch(1)
+        try {
+            answeredFromAHeadset(
+                onAnswer = { answer ->
+                    val held = CompletableDeferred<Unit>()
+                    Handler(Looper.getMainLooper()).post {
+                        held.complete(Unit)
+                        dropped.await(timeoutMs, TimeUnit.MILLISECONDS)
+                    }
+                    held.await()
+                    answer().also { delay(TELECOM_LIMIT_MS + 1_000) }
+                },
+                afterPress = {
+                    until("the answer waiting for its screen") { Answers.answer.value?.step == AnswerStep.WaitingForScreen }
+                    until("Telecom dropped the call") { ourCallState(dm) == null }
+                    assertEquals("dropped before the join", AnswerStep.WaitingForScreen, Answers.answer.value?.step)
+                    assertEquals("nothing joined yet", null, session().voice.call.value)
+                    dropped.countDown()
+                },
+            ) {
+                goesOnWithoutTelecom(dm)
+            }
+        } finally {
+            dropped.countDown()
+        }
+    }
+
+    /** The joined call of [dm] is one Telecom drops or has dropped: it goes on, and can be muted and hung up. */
+    private fun goesOnWithoutTelecom(dm: String) {
+        until("Telecom dropped the call") { ourCallState(dm) == null }
+        until("the app let go of it") { checkNotNull(TelecomRuntime.controller).let { it.tracked.value.isEmpty() && it.audio.isEmpty() } }
+        evidence("dropped by telecom")
+
+        assertEquals("the call goes on", CallStatus.Connected, session().voice.call.value?.status)
+        assertTrue("the call service", CallService.running)
+        assertNotNull("the call notification", callNotification())
+        // Mute, unmute and hang up, each on the call notification.
+        tapCallAction(R.string.call_mute)
+        until("mute works") { session().voice.call.value?.muted == true }
+        tapCallAction(R.string.call_unmute)
+        until("unmute works") { session().voice.call.value?.muted == false }
+        @Suppress("DEPRECATION")
+        val hangUp = callNotification()?.extras?.getParcelable<PendingIntent>("android.hangUpIntent")
+        checkNotNull(hangUp) { "no hang-up on the call notification" }.send()
+        until("the call ended") { session().voice.call.value == null }
+        until("the call service stopped") { !CallService.running }
+        until("the call notification is gone") { callNotification() == null }
+    }
+
+    /** Presses the call notification's [label] once it is there. */
+    private fun tapCallAction(label: Int) {
+        val title = context.getString(label)
+        fun action() = callNotification()?.actions?.firstOrNull { it.title?.toString() == title }
+        until("$title on the call notification") { action() != null }
+        checkNotNull(action()).actionIntent.send()
+    }
+
+    /**
+     * A ring answered with the headset button once its own screen is open (the system opens none
+     * while Telecom waits for us), [onAnswer] standing between Telecom and the app's answer.
+     * [afterPress] runs before the join is waited for and [connected] after it.
+     */
+    private fun answeredFromAHeadset(
+        onAnswer: suspend (suspend () -> Boolean) -> Boolean,
+        afterPress: () -> Unit = {},
+        connected: () -> Unit,
+    ) {
+        val server = argument("server")
+        val dm = argument("dmGroup")
+        val priya = argument("author")
+        val me = argument("voiceIdentity")
+        val scenario = prepareSession(server, telecomOn = true) { app ->
+            val real = CoreTelecomPlatform(app, TelecomRuntime.scope)
+            object : TelecomPlatform by real {
+                override suspend fun add(call: TelecomCallSpec, callbacks: TelecomCallbacks) = real.add(
+                    call,
+                    object : TelecomCallbacks by callbacks {
+                        override suspend fun onAnswer(video: Boolean): Boolean = onAnswer { callbacks.onAnswer(video) }
+                    },
+                )
+            }
+        }
+        try {
+            val token = checkNotNull(connectorToken())
+            instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            until("in the background") { !SemaphoreHost.inForeground }
+            sleepTheScreen()
+            val screensBefore = callScreens.get()
+            control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
+            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
+            untilRinging(dm)
+            untilScreen("the ring's own screen") { callScreens.get() > screensBefore }
+            shell("input keyevent KEYCODE_HEADSETHOOK")
+            afterPress()
+            until("joined the DM call") {
+                session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
+            }
+            connected()
+        } finally {
             cleanupDmCall(server, dm, me, priya)
             endSession(scenario)
         }
@@ -252,7 +390,7 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
 
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
             pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
-            until("our call RINGING in dumpsys telecom") { ourCallState(dm) == "RINGING" }
+            untilRinging(dm)
             // The join takes far longer than this: the answer hears it failed while it is on its way.
             watch = CoroutineScope(Dispatchers.Default).launch {
                 val joining = Answers.answer.filterNotNull().first { it.step is AnswerStep.Joining }
@@ -293,6 +431,9 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
 
     companion object {
         private const val HOLD_MS = 3_000L
+
+        /** How long Telecom waits for an answer to return. */
+        private const val TELECOM_LIMIT_MS = 5_000L
         private const val TAG = DeviceTelecom.TAG
     }
 }

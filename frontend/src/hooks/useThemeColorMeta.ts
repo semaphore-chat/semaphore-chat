@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 
-/** The colour the old shell's theme asks for (the last one `useThemeColorMeta` saw). */
+/** The colour the app theme asks for (the last one `useThemeColorMeta` saw). */
 let themeColor: string | null = null;
-/** Set while the new design's shell is shown: it wins over the old theme's colour. */
+/** Set while the shell is shown: it wins over the app theme's colour. */
 let override: string | null = null;
 
 function writeThemeColor(color: string): void {
@@ -36,8 +36,8 @@ export function useThemeColorMeta(color: string): void {
 }
 
 /**
- * The new design's shell sets its ground colour here while it is shown and `null` when it goes:
- * the old theme's colour (which keeps following the old palette meanwhile) comes back.
+ * The shell sets its ground colour here while it is shown and `null` when it goes:
+ * the app theme's colour (which keeps following its palette meanwhile) comes back.
  */
 export function setThemeColorOverride(color: string | null): void {
   override = color;

@@ -12,7 +12,6 @@ import app.semaphorechat.android.screens.SearchFace
 import app.semaphorechat.android.screens.SearchItem
 import app.semaphorechat.android.screens.SearchModel
 import app.semaphorechat.android.screens.SearchWhere
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.previewLine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -53,7 +52,7 @@ fun searchItem(hit: SearchHit, withChannel: Boolean, plainText: PlainText = Nati
         messageId = id,
         parentMessageId = hit.parentMessageId,
         authorId = row.webhook?.id ?: row.author.id,
-        author = row.webhook?.name ?: row.author.displayName?.takeIf { it.isNotBlank() } ?: row.author.username,
+        author = row.authorName,
         authorAvatarFileId = row.author.avatarFileId.takeIf { row.webhook == null },
         sentAtMs = row.sentAtMs,
         text = if (row.removed) "" else previewLine(plainText(row.display, row.segs)),
@@ -163,7 +162,7 @@ class SearchStore(
             val withChannel = target is SearchScope.Community
             val face = when (val load = view.state) {
                 LoadState.Loading -> SearchFace.Searching
-                is LoadState.Failed -> SearchFace.Failed(errorText(load.error.code, load.error.message))
+                is LoadState.Failed -> SearchFace.Failed(viewErrorText(load.error))
                 LoadState.Ready -> {
                     val shown = view.hits.mapNotNull { hit -> searchItem(hit, withChannel, plainText)?.let { it to hit } }
                     hits = shown.associate { (item, hit) -> item.messageId to hit }

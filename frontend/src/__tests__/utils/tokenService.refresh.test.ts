@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AxiosError, type AxiosResponse } from 'axios';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
-import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 
 vi.mock('../../utils/logger', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), dev: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
 const mockPost = vi.fn();
+const mockIo = vi.hoisted(() => vi.fn(() => ({ active: true })));
+vi.mock('socket.io-client', () => ({ io: mockIo }));
+
 vi.mock('axios', async (importOriginal) => {
   const actual = await importOriginal<typeof import('axios')>();
   return {
@@ -18,6 +19,7 @@ vi.mock('axios', async (importOriginal) => {
 
 import {
   refreshSession,
+  refreshSessionWithRetry,
   refreshToken,
   clearTokens,
   getAccessToken,
@@ -25,7 +27,9 @@ import {
   markServerSignOutOwed,
   isServerSignOutOwed,
   onTokenRefreshed,
+  SERVER_SIGN_OUT_OWED_KEY,
 } from '../../utils/tokenService';
+import { getSocketSingleton } from '../../utils/socketSingleton';
 
 /** An axios error with an HTTP response of `status`. */
 function httpError(status: number): AxiosError {
@@ -40,7 +44,6 @@ function httpError(status: number): AxiosError {
 
 describe('tokenService refresh outcome', () => {
   beforeEach(() => {
-    setElectronAPIOverride(null);
     clearTokens();
     localStorage.clear();
     mockPost.mockReset();
@@ -77,30 +80,97 @@ describe('tokenService refresh outcome', () => {
 
     clearTokens();
     markServerSignOutOwed();
-    answer({ data: { accessToken: 'old-session', refreshToken: 'rt' } });
+    answer({ data: { accessToken: 'old-session' } });
 
     await expect(running).resolves.toEqual({ status: 'unavailable' });
     stop();
     expect(getAccessToken()).toBeNull();
     expect(isServerSignOutOwed()).toBe(true);
-    expect(localStorage.getItem('refreshToken')).toBeNull();
     expect(listener).not.toHaveBeenCalled();
   });
 
-  it('electron: a sign-out while the rotated token is being stored leaves none stored', async () => {
-    const api = createFakeElectronAPI({
-      getRefreshToken: vi.fn().mockResolvedValue('rt'),
-      storeRefreshToken: vi.fn(async () => {
-        clearTokens();
-        return { stored: false, availability: 'unavailable' as const };
-      }),
-    });
-    setElectronAPIOverride(api);
-    mockPost.mockResolvedValue({ data: { accessToken: 'old-session', refreshToken: 'rotated' } });
+  describe('signing out while the page is refreshing its session stays signed out', () => {
+    let answer!: (value: unknown) => void;
 
-    await expect(refreshSession()).resolves.toEqual({ status: 'unavailable' });
-    expect(getAccessToken()).toBeNull();
-    expect(localStorage.getItem('refreshToken')).toBeNull();
+    async function startRefresh() {
+      mockPost.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      const running = refreshSession();
+      await vi.waitFor(() => expect(mockPost).toHaveBeenCalled());
+      // Wrapped: an async function would otherwise wait for the answer itself
+      return { running };
+    }
+
+    it('drops the token, also for the next page load', async () => {
+      const listener = vi.fn();
+      const stop = onTokenRefreshed(listener);
+      const { running } = await startRefresh();
+
+      markServerSignOutOwed();
+      answer({ data: { accessToken: 'old-session' } });
+
+      await expect(running).resolves.toEqual({ status: 'rejected' });
+      stop();
+      expect(getAccessToken()).toBeNull();
+      expect(listener).not.toHaveBeenCalled();
+      expect(isServerSignOutOwed()).toBe(true);
+
+      // The tab closes before the logout is confirmed; the next one loads
+      vi.resetModules();
+      const nextPage = await import('../../utils/tokenService');
+      mockPost.mockClear();
+      await expect(nextPage.refreshSession()).resolves.toEqual({ status: 'rejected' });
+      expect(mockPost).not.toHaveBeenCalled();
+      expect(nextPage.getAccessToken()).toBeNull();
+    });
+
+    it('refuses every caller sharing the refresh', async () => {
+      const { running: first } = await startRefresh();
+      const second = refreshToken();
+      const third = refreshSessionWithRetry();
+
+      markServerSignOutOwed();
+      answer({ data: { accessToken: 'old-session' } });
+
+      await expect(Promise.all([first, second, third])).resolves.toEqual([
+        { status: 'rejected' },
+        null,
+        { status: 'rejected' },
+      ]);
+      expect(mockPost).toHaveBeenCalledTimes(1);
+      expect(isServerSignOutOwed()).toBe(true);
+    });
+
+    it('holds for a sign-out in another tab, and the socket does not reconnect with the dropped token', async () => {
+      setAccessToken('this-tab');
+      getSocketSingleton();
+      const { auth } = (mockIo.mock.calls[0] as unknown[])[1] as {
+        auth: (cb: (data: { token: string }) => void) => void;
+      };
+      const { running } = await startRefresh();
+
+      // Another tab shares only the stored flag
+      localStorage.setItem(SERVER_SIGN_OUT_OWED_KEY, '1');
+      answer({ data: { accessToken: 'old-session' } });
+
+      await expect(running).resolves.toEqual({ status: 'rejected' });
+      const sent = vi.fn();
+      auth(sent);
+      expect(sent).toHaveBeenCalledWith(expect.objectContaining({ token: 'Bearer this-tab' }));
+      expect(isServerSignOutOwed()).toBe(true);
+    });
+
+    it('keeps the token of a sign-in made right after the sign-out', async () => {
+      const { running } = await startRefresh();
+
+      markServerSignOutOwed();
+      clearTokens();
+      setAccessToken('from-login');
+      answer({ data: { accessToken: 'old-session' } });
+
+      await running;
+      expect(getAccessToken()).toBe('from-login');
+      expect(isServerSignOutOwed()).toBe(false);
+    });
   });
 
   it('returns the new token', async () => {
@@ -132,39 +202,6 @@ describe('tokenService refresh outcome', () => {
     mockPost.mockRejectedValue(new AxiosError('Network Error', AxiosError.ERR_NETWORK));
 
     await expect(refreshSession()).resolves.toEqual({ status: 'unavailable' });
-  });
-
-  it('is rejected when Electron has no refresh token to send', async () => {
-    setElectronAPIOverride(createFakeElectronAPI({ getRefreshToken: vi.fn().mockResolvedValue(null) }));
-
-    await expect(refreshSession()).resolves.toEqual({ status: 'rejected' });
-    expect(mockPost).not.toHaveBeenCalled();
-  });
-
-  // #549: an install that ran on Chromium's plain-text `basic` store kept its
-  // refresh token in localStorage. Once safeStorage becomes available (e.g. the
-  // app now picks gnome-libsecret), the next refresh must still find that token
-  // (no sign-out) and move the rotated one into encrypted storage.
-  it('migrates a plain-text localStorage refresh token to secure storage on refresh', async () => {
-    localStorage.setItem('refreshToken', 'plain-rt');
-    const api = createFakeElectronAPI({
-      getRefreshToken: vi.fn().mockResolvedValue(null), // nothing in secure-tokens/ yet
-      storeRefreshToken: vi.fn().mockResolvedValue({ stored: true, availability: 'available' }),
-    });
-    setElectronAPIOverride(api);
-    mockPost.mockResolvedValue({ data: { accessToken: 'fresh', refreshToken: 'rotated-rt' } });
-
-    await expect(refreshSession()).resolves.toEqual({ status: 'refreshed', token: 'fresh' });
-
-    expect(mockPost).toHaveBeenCalledWith(
-      expect.stringContaining('/auth/refresh'),
-      { refreshToken: 'plain-rt' },
-      expect.anything(),
-    );
-    expect(api.storeRefreshToken).toHaveBeenCalledTimes(1);
-    const stored = vi.mocked(api.storeRefreshToken!).mock.calls[0][0];
-    expect((JSON.parse(stored) as { token: string }).token).toBe('rotated-rt');
-    expect(localStorage.getItem('refreshToken')).toBeNull();
   });
 
   it('shares one request between concurrent callers', async () => {

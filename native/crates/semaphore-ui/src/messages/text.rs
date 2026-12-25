@@ -182,19 +182,6 @@ pub fn plain_text_with_links(row: &MessageRow) -> (String, Vec<Range<usize>>) {
     (text, links)
 }
 
-/// Whether the row addresses this user, which highlights it. Alias mentions are left out: whether
-/// the user is in the alias isn't in the row. Core could tell us; see the unit's report.
-pub fn mentions_user(row: &MessageRow, user_id: &str) -> bool {
-    !user_id.is_empty()
-        && row.segs.iter().any(|seg| match &seg.kind {
-            SegKind::UserMention { user_id: id } => id == user_id,
-            SegKind::SpecialMention { kind } => {
-                matches!(kind.as_str(), "here" | "channel" | "everyone")
-            }
-            _ => false,
-        })
-}
-
 fn block_at(row: &MessageRow, byte: u32) -> Range<u32> {
     let all = blocks(row);
     all.iter()
@@ -484,31 +471,5 @@ mod tests {
         assert_eq!(previous_word(words, 9), Some(5));
         assert_eq!(previous_word(words, 0), None);
         assert_eq!(next_word(words, 14), None);
-    }
-
-    #[test]
-    fn mentions_count_for_the_named_user_and_for_group_mentions() {
-        let named = row(
-            "@ava hi",
-            vec![seg(
-                7,
-                SegKind::UserMention {
-                    user_id: "ava".into(),
-                },
-            )],
-        );
-        assert!(mentions_user(&named, "ava"));
-        assert!(!mentions_user(&named, "bob"));
-        let here = row(
-            "@here",
-            vec![seg(
-                5,
-                SegKind::SpecialMention {
-                    kind: "here".into(),
-                },
-            )],
-        );
-        assert!(mentions_user(&here, "bob"));
-        assert!(!mentions_user(&here, ""));
     }
 }

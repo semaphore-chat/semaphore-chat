@@ -349,3 +349,32 @@ export const RoleColoursLight = () => (
     <ColouredBody />
   </OnPalette>
 );
+
+/** A webhook's posts carry a tag; a very long name gives way to it. */
+const Tagged = () => (
+  <ChatColumn>
+    <MessageRow author="Deploy bot" tag="APP" time="8:19 PM" body={<MessageText segments={text('Deployed build 4821 to staging.')} />} />
+    <MessageRow author="Deploy bot" tag="APP" time="8:19 PM" continued body={<MessageText segments={text('A follow-on post: no header, so no tag drawn.')} />} />
+    <MessageRow
+      author="A webhook with a name far too long to fit on one line next to its tag and time"
+      tag="APP"
+      time="8:20 PM"
+      edited
+      pinned
+      body={<MessageText segments={text('The name gives way; the tag and the time stay whole.')} />}
+    />
+    <MessageRow author="aiko" avatarColour="#FF8FB8" time="8:21 PM" body={<MessageText segments={text("A person's post, without a tag.")} />} />
+  </ChatColumn>
+);
+
+export const Tag = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <Tagged />
+  </OnPalette>
+);
+
+export const TagLight = () => (
+  <OnPalette palette={PALETTES[1]}>
+    <Tagged />
+  </OnPalette>
+);

@@ -340,6 +340,7 @@ pub fn conversation() -> (Vec<MessageRow>, HashMap<i64, ReplyPreview>) {
     replies.insert(
         reply_seq,
         ReplyPreview {
+            mark: String::new(),
             author: "Mike".into(),
             text: "The trace, with :wave: still and :spin: animated emoji".into(),
             deleted: false,
@@ -421,6 +422,7 @@ pub fn removed() -> (Vec<MessageRow>, HashMap<i64, ReplyPreview>) {
     replies.insert(
         4,
         ReplyPreview {
+            mark: String::new(),
             author: String::new(),
             text: String::new(),
             deleted: true,

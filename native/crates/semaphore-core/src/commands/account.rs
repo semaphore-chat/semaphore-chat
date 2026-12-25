@@ -120,7 +120,6 @@ fn appearance_of(dto: &wire::AppearanceSettingsResponseDto) -> Appearance {
         intensity: intensity(&dto.intensity),
         base: Rgb::parse(&dto.base_color).unwrap_or_else(|| accent.primary()),
         match_system: dto.match_system,
-        new_design: dto.new_design,
         // A server older than the setting sends none: read as on, as the web does, and
         // `remote_content_setting` tells the host to gate on its own switch instead.
         load_remote_content: dto.load_remote_content.unwrap_or(true),
@@ -299,9 +298,7 @@ impl Core {
         self.same_session(epoch)?;
         match result {
             Ok(answer) => Ok(u32::try_from(answer.revoked_count.max(0)).unwrap_or(u32::MAX)),
-            Err(error) => Err(CoreError::Failed {
-                message: error.message,
-            }),
+            Err(error) => Err(crate::resync::failed(error)),
         }
     }
 
@@ -402,7 +399,6 @@ impl Core {
             intensity: patch.intensity.map(wire_intensity),
             load_remote_content: patch.load_remote_content,
             match_system: patch.match_system,
-            new_design: None,
             theme_mode: patch.mode.map(wire_mode),
         };
         let privacy = patch.load_remote_content;

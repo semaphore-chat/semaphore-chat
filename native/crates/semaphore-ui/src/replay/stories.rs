@@ -91,6 +91,8 @@ struct Capture {
     /// The answer to the trim's snapshot request, if it has come.
     snapshot: Option<Result<ReplaySnapshotResult, String>>,
     processing: bool,
+    /// The trim's wait has gone on a while.
+    slow: bool,
 }
 
 /// The trim's preview on a fake player: what opening finds, the state the engine then reports,
@@ -127,6 +129,7 @@ impl Capture {
             preview: None,
             snapshot: None,
             processing: false,
+            slow: false,
         }
     }
 
@@ -188,9 +191,16 @@ impl Capture {
             let entity = trim.read(cx).preview_entity().cloned();
             if let Some(entity) = entity {
                 entity.update(cx, |preview_view, cx| {
-                    preview_view.set_looping(preview.looping, cx)
+                    preview_view.set_looping(preview.looping, cx);
+                    if preview.script.seeking {
+                        preview_view.elapse_spinner_wait(cx);
+                    }
                 });
             }
+        }
+        if self.slow {
+            let trim = dialog.read(cx).trim().clone();
+            trim.update(cx, |trim, cx| trim.elapse_slow_wait(cx));
         }
         dialog_framed(dialog.into(), cx)
     }
@@ -503,6 +513,54 @@ pub fn stories() -> Vec<Story> {
                 state: None,
                 looping: false,
             })
+            .story(window, cx)
+        }),
+        // Open, the first frame still on its way.
+        Story::new("replay-preview-no-frame", |_, window, cx| {
+            let mut preview = Preview::at(192, PlaybackState::Paused);
+            preview.script = preview.script.no_frame();
+            Capture::preview(preview).story(window, cx)
+        }),
+        // A seek that is taking a while: the spinner over the frame it left.
+        Story::new("replay-preview-seeking", |_, window, cx| {
+            let mut preview = Preview::at(192, PlaybackState::Paused);
+            preview.script = preview.script.seeking();
+            Capture::preview(preview).story(window, cx)
+        }),
+        // The same over a white screen share.
+        Story::new("replay-preview-seeking-white", |_, window, cx| {
+            let mut preview = Preview::at(192, PlaybackState::Paused);
+            preview.script = preview.script.seeking();
+            preview.script.colour = Some([255, 255, 255]);
+            Capture::preview(preview).story(window, cx)
+        }),
+        // Ten seconds on, the words say the wait is long.
+        Story::new("replay-preview-slow", |_, window, cx| {
+            let mut preview = Preview::at(192, PlaybackState::Paused);
+            preview.script = preview.script.seeking();
+            preview.script.colour = Some([255, 255, 255]);
+            Capture {
+                slow: true,
+                ..Capture::preview(preview)
+            }
+            .story(window, cx)
+        }),
+        // The same over a white screen share.
+        Story::new("replay-preview-seeking-white", |_, window, cx| {
+            let mut preview = Preview::at(192, PlaybackState::Paused);
+            preview.script = preview.script.seeking();
+            preview.script.colour = Some([255, 255, 255]);
+            Capture::preview(preview).story(window, cx)
+        }),
+        // Ten seconds on, the words say the wait is long.
+        Story::new("replay-preview-slow", |_, window, cx| {
+            let mut preview = Preview::at(192, PlaybackState::Paused);
+            preview.script = preview.script.seeking();
+            preview.script.colour = Some([255, 255, 255]);
+            Capture {
+                slow: true,
+                ..Capture::preview(preview)
+            }
             .story(window, cx)
         }),
         Story::new("replay-preview-playing", |_, window, cx| {

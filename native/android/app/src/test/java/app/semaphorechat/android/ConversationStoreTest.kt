@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android
 
+import java.time.ZoneId
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.PieceKind
 import app.semaphorechat.android.screens.AttachmentLook
@@ -19,6 +20,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.RowStamp
 import uniffi.semaphore.AttachmentKind
 import uniffi.semaphore.AttachmentView
 import uniffi.semaphore.ErrorView
@@ -41,6 +43,7 @@ class ConversationStoreTest {
 
     /** Cuts nothing: one piece per segment, the segment's kind, as the FFI would for ASCII. */
     private object FakeRules : ChatRules {
+        override fun removedLine(by: String?, reason: String?) = listOfNotNull(by, reason).joinToString("|").ifEmpty { null }
         override fun pieces(display: String, segs: List<TextSeg>): List<MessagePiece> {
             var from = 0
             return segs.map { seg ->
@@ -54,6 +57,7 @@ class ConversationStoreTest {
         override fun typing(names: List<String>) = names.joinToString()
         override fun jump(newCount: Int) = JumpLabel("$newCount", "$newCount", newCount > 0)
         override fun imageBox(width: UInt?, height: UInt?) = (width?.toFloat() ?: 240f) to (height?.toFloat() ?: 160f)
+        override fun continuations(rows: List<RowStamp>) = List(rows.size) { false }
     }
 
     private fun user(id: String, name: String? = null) = UserView(id, id, name, null)
@@ -68,16 +72,39 @@ class ConversationStoreTest {
         revision: ULong = 0u,
         reactions: List<ReactionView> = emptyList(),
         pinned: Boolean = false,
+        authorName: String = author,
+        mentionsMe: Boolean = false,
     ) = MessageRow(
         seq = seq, id = "id$seq", clientNonce = null, author = user(author), sentAtMs = seq * 1000,
         edited = false, mine = mine, editPending = false, removed = false, removedBy = null, removedReason = null,
         display = display, segs = segs, attachments = emptyList(), reactions = reactions, replyCount = 0u,
         lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null, pinned = pinned,
         pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = sendState, pendingAttachments = 0u,
-        uploads = emptyList(), revision = revision,
+        uploads = emptyList(), revision = revision, authorName = authorName, mentionsMe = mentionsMe,
     )
 
     private fun seqs(rows: List<MessageRow>) = rows.map { it.seq }
+
+    @Test
+    fun aRowCarriesWhatItsMarksAreDrawnFrom() {
+        fun quote(deleted: Boolean) = ReplyToView("orig", user("u-b"), "Bo", "", "words", deleted)
+        val plainRow = chatMessage(row(1), null, FakeRules)
+        assertFalse(plainRow.webhook)
+        assertNull(plainRow.removedBy)
+        assertNull(plainRow.lastReplyAtMs)
+        val message = chatMessage(
+            row(2).copy(webhook = WebhookView("w1", "CI", null), lastReplyAtMs = 5_000, replyTo = quote(false)),
+            null,
+            FakeRules,
+        )
+        assertTrue(message.webhook)
+        assertEquals(5_000L, message.lastReplyAtMs)
+        assertEquals("orig", message.replyTo!!.messageId)
+        assertNull("a deleted original has nowhere to go", chatMessage(row(3).copy(replyTo = quote(true)), null, FakeRules).replyTo!!.messageId)
+        val removed = row(4).copy(removed = true, removedBy = user("u-mod", "Mo"), removedReason = "spam")
+        assertEquals("Mo|spam", chatMessage(removed, null, FakeRules).removedBy)
+        assertNull("only a removed row says who", chatMessage(removed.copy(removed = false), null, FakeRules).removedBy)
+    }
 
     @Test
     fun aCustomEmojiGetsItsPicturesFileFromTheCommunitysList() {
@@ -157,6 +184,16 @@ class ConversationStoreTest {
     }
 
     @Test
+    fun `a quoted webhook post reads the name core gave it`() {
+        val quote = ReplyToView("m1", UserView("", "", null, null), "Build bot", "(APP)", "Build 42 failed", false)
+
+        val message = chatMessage(row(8, display = "looking", segs = emptyList()).copy(replyTo = quote), meId = "u-me", rules = FakeRules)
+
+        assertEquals("Build bot", message.replyTo?.author)
+        assertEquals("(APP)", message.replyTo?.mark)
+    }
+
+    @Test
     fun aRowBecomesTheScreensMessage() {
         val display = "hi @me and @here, see https://x.example #dev"
         fun end(text: String) = (display.indexOf(text) + text.length).toUInt()
@@ -173,7 +210,9 @@ class ConversationStoreTest {
         val message = chatMessage(
             row(7, display = display, segs = segs).copy(
                 author = UserView("u-p", "priya", "Priya Raman", null),
-                replyTo = ReplyToView("m1", UserView("u-s", "sam", " ", null), "earlier", false),
+                authorName = "Priya Raman",
+                mentionsMe = true,
+                replyTo = ReplyToView("m1", UserView("u-s", "sam", " ", null), "sam", "", "earlier", false),
                 replyCount = 2u,
                 attachments = listOf(
                     AttachmentView("f", "plan.pdf", "application/pdf", 2_202_010u, AttachmentKind.DOCUMENT, false, null, null),
@@ -214,11 +253,27 @@ class ConversationStoreTest {
     }
 
     @Test
-    fun aMentionInTheReadersOwnMessageIsNoMentionOfThem() {
-        val segs = listOf(TextSeg(3u, SegKind.UserMention("u-me"), plain))
-        assertFalse(chatMessage(row(1, display = "@me", segs = segs, mine = true), "u-me", FakeRules).mentionsMe)
-        assertTrue(chatMessage(row(1, display = "@me", segs = segs), "u-me", FakeRules).mentionsMe)
-        assertFalse(chatMessage(row(1, display = "@me", segs = segs), "u-other", FakeRules).mentionsMe)
+    fun theNameAndWhetherItMentionsTheReaderAreCores() {
+        val message = chatMessage(row(1, authorName = "[Deleted User]", mentionsMe = true), "u-me", FakeRules)
+        assertEquals("[Deleted User]", message.author)
+        assertTrue(message.mentionsMe)
+    }
+
+    @Test
+    fun eachRowTakesFromCoreWhetherItContinuesTheOneBefore() {
+        val asked = mutableListOf<List<RowStamp>>()
+        var answer = listOf(false, true)
+        val rules = object : ChatRules by FakeRules {
+            override fun continuations(rows: List<RowStamp>) = answer.also { asked += rows }
+        }
+        val mapper = RowMapper(rules, zone = { ZoneId.of("Asia/Kolkata") })
+        val quote = ReplyToView("m1", UserView("u-s", "sam", null, null), "sam", "", "earlier", false)
+        val rows = listOf(row(1), row(2).copy(replyTo = quote, replyCount = 2u))
+        assertEquals(listOf(false, true), mapper.map(rows, null).map { it.continues })
+        assertEquals(RowStamp("u-a", null, 2_000, 19_800, true, 2u), asked.single()[1])
+        // The same rows, a new answer (a neighbour changed): the cached row takes it.
+        answer = listOf(false, false)
+        assertEquals(listOf(false, false), mapper.map(rows, null).map { it.continues })
     }
 
     @Test
@@ -226,9 +281,9 @@ class ConversationStoreTest {
         assertEquals(MessageState.Pending, chatMessage(row(1, sendState = SendState.Pending), null, FakeRules).state)
         val failed = chatMessage(row(1, sendState = SendState.Failed(ErrorView("RATE_LIMITED", "Slow down.", true, null))), null, FakeRules)
         assertEquals(MessageState.Failed("Slow down."), failed.state)
-        val opaque = chatMessage(row(1, sendState = SendState.Failed(ErrorView("CLIENT_HTTP", "<html>502</html>", true, null))), null, FakeRules)
+        val opaque = chatMessage(row(1, sendState = SendState.Failed(ErrorView("UNKNOWN", "Failed to send", true, null))), null, FakeRules)
         assertEquals("a reason with nothing to say reads \"Not sent\"", MessageState.Failed(ChatKitText.NOT_SENT), opaque.state)
-        val hook = chatMessage(row(1).copy(webhook = WebhookView("w1", "Deploy bot", null)), null, FakeRules)
+        val hook = chatMessage(row(1, authorName = "Deploy bot").copy(webhook = WebhookView("w1", "Deploy bot", null)), null, FakeRules)
         assertEquals("Deploy bot", hook.author)
         assertEquals("w1", hook.authorId)
     }

@@ -8,7 +8,7 @@ import type { IconName, MenuEntry } from '../../../../kit';
 import type { MemberModeration } from '../../../../data/memberModeration';
 import type { ModerationKind } from './moderationRequest';
 
-export type ModerationEntry = Extract<MenuEntry, { label: string }>;
+export type ModerationEntry = Extract<MenuEntry, { onSelect: () => void }>;
 
 export function moderationEntries(moderation: MemberModeration, onModerate: (kind: ModerationKind) => void): ModerationEntry[] {
   const { status, options, timedOut } = moderation;

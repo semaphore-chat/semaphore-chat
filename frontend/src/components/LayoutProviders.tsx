@@ -3,7 +3,6 @@ import { ReplayBufferProvider } from "../contexts/ReplayBufferContext";
 import { SocketHubProvider } from "../socket-hub";
 import { IncomingCallProvider } from "../contexts/IncomingCallContext";
 import { IncomingCallListener } from "./DirectMessage/IncomingCallListener";
-import { IncomingCallBanner } from "./DirectMessage/IncomingCallBanner";
 import { useNotificationSideEffects } from "../hooks/useNotificationSideEffects";
 import { useFriendRequestAlerts } from "../hooks/useFriendRequestAlerts";
 import { useVoicePresenceSounds } from "../hooks/useVoicePresenceSounds";
@@ -11,7 +10,7 @@ import { useDmCallRingFeed } from "../data/dmCallRing";
 
 /** Inner component that uses hooks requiring SocketHubProvider context */
 const LayoutHooksBridge: React.FC = () => {
-  // Notification side effects (sounds, desktop notifications, Electron click)
+  // Notification side effects (sounds, desktop notifications)
   useNotificationSideEffects({
     showDesktopNotifications: true,
     playSound: true,
@@ -30,9 +29,8 @@ const LayoutHooksBridge: React.FC = () => {
 };
 
 /**
- * Provider stack shared by all three Layout branches (mobile/tablet/desktop):
- * ReplayBufferProvider > SocketHubProvider > IncomingCallProvider, plus the
- * hooks/UI that need to live inside that provider tree.
+ * The signed-in app's providers, around the shell: ReplayBufferProvider > SocketHubProvider >
+ * IncomingCallProvider, plus the hooks and listeners that need to live inside that tree.
  */
 export const LayoutProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <ReplayBufferProvider>
@@ -40,7 +38,6 @@ export const LayoutProviders: React.FC<{ children: React.ReactNode }> = ({ child
       <IncomingCallProvider>
         <LayoutHooksBridge />
         <IncomingCallListener />
-        <IncomingCallBanner />
         {children}
       </IncomingCallProvider>
     </SocketHubProvider>

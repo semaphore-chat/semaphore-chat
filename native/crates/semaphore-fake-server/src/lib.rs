@@ -88,6 +88,13 @@ pub(crate) struct ChannelCaps {
     pub thread_reply: Option<bool>,
 }
 
+/// A route `hold_route` is holding. Dropping it (a release, a `reset`) lets every waiter go.
+pub(crate) struct RouteHold {
+    released: watch::Sender<()>,
+    /// When the hold ends by itself, so a forgotten one can't hang a test run.
+    until: tokio::time::Instant,
+}
+
 #[derive(Default)]
 pub(crate) struct Faults {
     pub refuse_connections: bool,
@@ -111,6 +118,8 @@ pub(crate) struct Faults {
     pub fail_routes: HashMap<String, RouteFault>,
     /// How long a named operation's handler waits after its request arrives.
     pub delay_routes: HashMap<String, Duration>,
+    /// `hold_route`: named operations whose requests wait, as `delay_routes` does, until released.
+    pub held_routes: HashMap<String, RouteHold>,
     /// `set_channel_caps`: capabilities a channel reports, overriding what the roles say.
     pub channel_caps: HashMap<String, ChannelCaps>,
     /// How long a named operation's response is held after its handler has run: the server has
@@ -152,6 +161,26 @@ pub(crate) struct Data {
     pub files: HashMap<String, StoredFile>,
     /// DMs, friendships and notifications.
     pub social: social::Social,
+}
+
+impl Data {
+    /// The state the scenario starts with.
+    fn seed(scenario: &scenario::Scenario) -> Self {
+        let mut files = HashMap::new();
+        http::seed_sound_files(scenario, &mut files);
+        Self {
+            channel_messages: scenario.channel_messages.clone(),
+            dm_messages: scenario.dm_messages.clone(),
+            threads: scenario.threads.clone(),
+            thread_subscriptions: Default::default(),
+            voice: scenario.voice.clone(),
+            unread: scenario.unread.clone(),
+            receipts: Default::default(),
+            nonces: HashMap::new(),
+            files,
+            social: social::Social::seed(scenario),
+        }
+    }
 }
 
 /// What arrived of an upload made while `set_count_uploads` was on.
@@ -240,6 +269,8 @@ pub(crate) struct Inner {
     /// D8's Web Push subscriptions, and the messages a test has built for one.
     pub push: Mutex<push::Push>,
     pub faults: Mutex<Faults>,
+    /// The latest control calls' answers, for one that is sent again.
+    pub control_ids: http::ControlIds,
     next_sid: std::sync::atomic::AtomicU64,
     next_message: std::sync::atomic::AtomicU64,
     next_receipt: std::sync::atomic::AtomicU64,
@@ -280,6 +311,74 @@ impl Drop for Counted<'_> {
 }
 
 impl Inner {
+    /// Puts everything a client or a control can change back as the server started (the `reset`
+    /// control), so one test's changes don't reach the next on a shared server. Live connections
+    /// stay, so do the id counters (an id is never given out twice), and so do the controls' answers
+    /// (a repeat that comes after the reset must not run).
+    pub(crate) fn reset(&self) {
+        // Every field is named, so a new one has to be put on one side or the other.
+        let Inner {
+            scenario,
+            data,
+            clock,
+            records,
+            presence,
+            accounts,
+            calls,
+            admin,
+            rbac,
+            w6_instance,
+            w6_users,
+            w6_storage,
+            w6_content,
+            w6_roles,
+            gifs,
+            push,
+            faults,
+            count_uploads,
+            upload_digests,
+            refuse_before_reading,
+            refused_bytes,
+            refused_ended,
+            // Kept.
+            control_ids: _,
+            base_url: _,
+            livekit: _,
+            sockets: _,
+            socket_users: _,
+            socket_tokens: _,
+            next_sid: _,
+            next_message: _,
+            next_receipt: _,
+            inflight: _,
+            held: _,
+            queued: _,
+            notify: _,
+            close: _,
+        } = self;
+        *lock(data) = Data::seed(scenario);
+        *lock(clock) = scenario.epoch;
+        lock(records).clear();
+        *lock(presence) = presence::Presence::seed(scenario);
+        *lock(accounts) = accounts::Accounts::new();
+        *lock(calls) = Default::default();
+        *lock(admin) = Default::default();
+        *lock(rbac) = Default::default();
+        *lock(w6_instance) = Default::default();
+        *lock(w6_users) = Default::default();
+        *lock(w6_storage) = Default::default();
+        *lock(w6_content) = Default::default();
+        *lock(w6_roles) = Default::default();
+        *lock(gifs) = Default::default();
+        *lock(push) = push::Push::new();
+        *lock(faults) = Faults::default();
+        count_uploads.store(false, Ordering::SeqCst);
+        lock(upload_digests).clear();
+        refuse_before_reading.store(false, Ordering::SeqCst);
+        refused_bytes.store(0, Ordering::SeqCst);
+        refused_ended.store(false, Ordering::SeqCst);
+    }
+
     pub fn begin(&self) {
         self.inflight.fetch_add(1, Ordering::SeqCst);
     }
@@ -475,6 +574,36 @@ impl Inner {
             .insert(operation.to_owned(), delay);
     }
 
+    /// Makes this operation's requests wait before the handler runs, until
+    /// [`Self::release_route`] or `limit`. Holding it again releases those waiting on the last hold.
+    pub fn hold_route(&self, operation: &str, limit: Duration) {
+        let hold = RouteHold {
+            released: watch::channel(()).0,
+            until: tokio::time::Instant::now() + limit,
+        };
+        lock(&self.faults)
+            .held_routes
+            .insert(operation.to_owned(), hold);
+    }
+
+    /// Lets the requests `hold_route` kept waiting go, and holds no more.
+    pub fn release_route(&self, operation: &str) {
+        lock(&self.faults).held_routes.remove(operation);
+    }
+
+    /// Waits while this operation is held.
+    pub async fn wait_for_release(&self, operation: Option<&str>) {
+        let held = operation.and_then(|operation| {
+            let faults = lock(&self.faults);
+            let hold = faults.held_routes.get(operation)?;
+            Some((hold.released.subscribe(), hold.until))
+        });
+        if let Some((mut released, until)) = held {
+            // Nothing is ever sent: `changed` ends when the sender is dropped.
+            let _ = tokio::time::timeout_at(until, released.changed()).await;
+        }
+    }
+
     /// How long this operation's responses are held after the handler ran.
     pub fn response_hold(&self, operation: Option<&str>) -> Option<Duration> {
         let operation = operation?;
@@ -631,20 +760,7 @@ impl FakeServer {
         let scenario = scenario::Scenario::load(&source)?;
         let epoch = scenario.epoch;
         let presence = presence::Presence::seed(&scenario);
-        let mut files = HashMap::new();
-        http::seed_sound_files(&scenario, &mut files);
-        let data = Data {
-            channel_messages: scenario.channel_messages.clone(),
-            dm_messages: scenario.dm_messages.clone(),
-            threads: scenario.threads.clone(),
-            thread_subscriptions: Default::default(),
-            voice: scenario.voice.clone(),
-            unread: scenario.unread.clone(),
-            receipts: Default::default(),
-            nonces: HashMap::new(),
-            files,
-            social: social::Social::seed(&scenario),
-        };
+        let data = Data::seed(&scenario);
         let listener = tokio::net::TcpListener::bind((ip, port))
             .await
             .map_err(|error| ScenarioError(format!("cannot bind {ip}:{port}: {error}")))?;
@@ -675,6 +791,7 @@ impl FakeServer {
             gifs: Mutex::new(Default::default()),
             push: Mutex::new(push::Push::new()),
             faults: Mutex::new(Faults::default()),
+            control_ids: Default::default(),
             next_sid: std::sync::atomic::AtomicU64::new(0),
             next_message: std::sync::atomic::AtomicU64::new(0),
             next_receipt: std::sync::atomic::AtomicU64::new(0),

@@ -1,5 +1,5 @@
 /**
- * The new shell's profile Sheet (shell/lounge/pieces/profile/ProfileSheet.tsx, #848 C4 U2), open over the chat
+ * The profile Sheet (shell/lounge/pieces/profile/ProfileSheet.tsx, #848 C4 U2), open over the chat
  * template on its real data hooks: a centred panel at tablet and desktop width, a bottom sheet on a phone. Someone
  * else's profile with each friend state, your own (Edit profile), no pictures, long text, loading, not found and a
  * failed load; opened in a community, their roles and "Member since" (several, many, only the default role). The 1:1 conversation's right island draws the same view (`dm-conversation--*`).

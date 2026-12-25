@@ -13,7 +13,6 @@ import app.semaphorechat.android.screens.CommunityAddState
 import app.semaphorechat.android.screens.CommunityAddText
 import app.semaphorechat.android.screens.InviteCheck
 import app.semaphorechat.android.screens.JoinOutcome
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.inviteDetails
 import java.time.Instant
 import java.time.ZoneId
@@ -396,7 +395,7 @@ class CommunityAddStore(
         val view = backend.invitePreview(preview.code)
         val check = when (val state = view.state) {
             LoadState.Loading -> InviteCheck.Loading
-            is LoadState.Failed -> InviteCheck.Failed(errorText(state.error.code, state.error.message))
+            is LoadState.Failed -> InviteCheck.Failed(viewErrorText(state.error))
             LoadState.Ready -> view.invite?.let { invite ->
                 InviteCheck.Ready(
                     invitedBy = invite.createdBy,

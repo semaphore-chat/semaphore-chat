@@ -3,7 +3,8 @@ with the closing flag, and RemoteParticipant::teardown (participant/remote_parti
 participant/mod.rs are 0.11.0's files verbatim). That part goes when livekit is bumped to 0.11 or
 later: https://github.com/semaphore-chat/semaphore-chat/issues/1092
 (2) Ours, marked "Semaphore patch": backup codecs (TrackPublishOptions::backup_codec), and the
-semaphore-test-hooks feature's receive-codec filter, and RoomOptions::publisher_max_bitrate_bps (#1156). Rebase it at that bump. See PATCHES.md.
+semaphore-test-hooks feature's receive-codec filter, and RoomOptions::publisher_max_bitrate_bps (#1156), and a negotiation request that was never run (rust-sdks#1748, fix #1777; drop when
+upstream has it). Rebase it at that bump. See PATCHES.md.
 
 diff -ruN a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
@@ -1049,18 +1050,20 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 diff -ruN a/src/rtc_engine/mod.rs b/src/rtc_engine/mod.rs
 --- a/src/rtc_engine/mod.rs
 +++ b/src/rtc_engine/mod.rs
-@@ -51,6 +51,10 @@
+@@ -51,6 +51,12 @@
  mod reconnect_strategy;
  mod rtc_events;
  mod rtc_session;
 +#[cfg(feature = "semaphore-test-hooks")]
 +pub use peer_transport::munge_senders_start_bitrate;
 +#[cfg(feature = "semaphore-test-hooks")]
++pub use rtc_session::negotiation_gap;
++#[cfg(feature = "semaphore-test-hooks")]
 +pub use rtc_session::receive_codec_filter;
  
  // Re-exported to preserve the public `rtc_engine::RECONNECT_*` paths.
  #[allow(deprecated)]
-@@ -125,6 +129,8 @@
+@@ -125,6 +131,8 @@
      pub join_retries: u32,
      /// Enable single peer connection mode
      pub single_peer_connection: bool,
@@ -1069,7 +1072,7 @@ diff -ruN a/src/rtc_engine/mod.rs b/src/rtc_engine/mod.rs
  }
  
  #[derive(Debug)]
-@@ -431,6 +437,21 @@
+@@ -431,6 +439,21 @@
          session.create_sender(track, options, encodings).await
      }
  
@@ -1342,7 +1345,49 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              }
  
              transceiver.set_codec_preferences(matched)?;
-@@ -3037,3 +3130,51 @@
+@@ -2582,12 +2675,17 @@
+         log::debug!("publisher_negotiation_needed: fast_publish={}", fast_publish);
+ 
+         if fast_publish {
+-            if self.negotiation_queue.waiting_for_answer.load(Ordering::Acquire) {
+-                log::debug!("already waiting for answer, marking for retry");
+-                let mut state = self.negotiation_queue.state.lock();
++            // Semaphore patch: upstream livekit/rust-sdks#1748, fixed by its PR #1777 (#1601 here).
++            // Decide under the state lock: the negotiation task clears `task_running` under the
++            // same lock when it stops, so a request can never be parked in `PendingRetry` after
++            // the task has already decided to stop.
++            let mut state = self.negotiation_queue.state.lock();
++            if self.negotiation_queue.task_running.load(Ordering::Acquire) {
++                log::debug!("negotiation running, marking for retry");
+                 *state = NegotiationState::PendingRetry;
+                 return;
+             }
++            drop(state);
+             self.queue_negotiation();
+         } else {
+             self.debounce_negotiation();
+@@ -2612,7 +2710,9 @@
+                 let session = self.clone();
+                 tokio::spawn(async move {
+                     session.execute_negotiation_with_retry().await;
+-                    session.negotiation_queue.task_running.store(false, Ordering::Release);
++                    // Semaphore patch, tests only: see `negotiation_gap`.
++                    #[cfg(feature = "semaphore-test-hooks")]
++                    negotiation_gap::wait().await;
+                 });
+             }
+             NegotiationState::InProgress => {
+@@ -2663,6 +2763,9 @@
+                 _ => {
+                     log::debug!("negotiation completed");
+                     *state = NegotiationState::Idle;
++                    // Semaphore patch (rust-sdks#1748, #1777): cleared here, under the same lock
++                    // that set `Idle`, not after this future has returned.
++                    self.negotiation_queue.task_running.store(false, Ordering::Release);
+                     break;
+                 }
+             }
+@@ -3037,3 +3140,75 @@
          assert_eq!(parse_sdp_max_message_size("a=max-message-size:\r\n"), None);
      }
  }
@@ -1377,6 +1422,30 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
 +            .filter(|codec| !excluded.contains(&codec.mime_type.to_lowercase()))
 +            .collect();
 +        transceiver.set_codec_preferences(codecs)
++    }
++}
++
++/// Semaphore patch, end-to-end tests only: holds a finished publisher negotiation task back for a
++/// while before it ends, so a test can put a publish into that moment
++/// (`tests/negotiation_race.rs`). Zero, the default, does nothing.
++#[cfg(feature = "semaphore-test-hooks")]
++pub mod negotiation_gap {
++    use std::{
++        sync::atomic::{AtomicU64, Ordering},
++        time::Duration,
++    };
++
++    static MILLIS: AtomicU64 = AtomicU64::new(0);
++
++    pub fn set(gap: Duration) {
++        MILLIS.store(gap.as_millis() as u64, Ordering::Release);
++    }
++
++    pub(super) async fn wait() {
++        let millis = MILLIS.load(Ordering::Acquire);
++        if millis > 0 {
++            tokio::time::sleep(Duration::from_millis(millis)).await;
++        }
 +    }
 +}
 +

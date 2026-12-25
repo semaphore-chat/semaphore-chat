@@ -22,7 +22,7 @@ while IFS= read -r path; do
       native/third_party/* | native/Cargo.toml | native/Cargo.lock | native/rust-toolchain.toml | \
       native/scripts/ui-review* | native/rigs/* | native/tools/gen-design/* | \
       design/tokens.json | design/colour.json | design/icons/* | design/fonts/* | \
-      .github/workflows/native-spike.yml)
+      .github/workflows/native.yml)
       echo "ui-review-needed: run because of $path" >&2
       echo run
       exit 0

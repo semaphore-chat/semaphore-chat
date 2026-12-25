@@ -421,6 +421,14 @@ impl State {
             })
     }
 
+    /// Core heard that this message was deleted or removed. One that is only not loaded isn't.
+    pub(crate) fn knows_deleted(&self, id: &str) -> bool {
+        self.windows.values().any(|window| window.is_tombstoned(id))
+            || self
+                .find_message(id)
+                .is_some_and(|message| message.deleted_at.is_some())
+    }
+
     /// Changes a message wherever it's loaded, its channel's cached pins included.
     pub(crate) fn edit_everywhere(&mut self, id: &str, change: impl Fn(&mut MessageDto)) {
         for window in self.windows.values_mut() {
@@ -1008,6 +1016,12 @@ impl Core {
         })
     }
 
+    /// Whether the message is known to be deleted or removed. False for one that is only not
+    /// loaded.
+    pub fn message_deleted(&self, message_id: String) -> bool {
+        self.read(|state| state.knows_deleted(&message_id))
+    }
+
     /// Replaces a message's text with `draft`'s, at once; the row shows `edit_pending` until the
     /// server answers, and goes back if it refuses. Only the author may edit. `draft.files` must be
     /// empty: an edit can't add files. `keep_attachment_ids` lists the attachments to keep (any
@@ -1128,6 +1142,35 @@ impl Core {
         result.map(|_| ())
     }
 
+    /// Deletes a message of this user's, loaded or not, begun in the session `session`.
+    pub(crate) async fn delete_own_message(
+        &self,
+        dto: &wire::MessageDto,
+        session: u64,
+    ) -> Result<(), CoreError> {
+        let services = self.services().ok_or_else(|| unavailable("deleting"))?;
+        services
+            .backend
+            .messages_controller_remove(dto.id.clone())
+            .await
+            .map_err(|error| self.backend_failed(error))?;
+        self.write(|state, _| {
+            if state.session_epoch != session {
+                return;
+            }
+            let payload = wire::DeleteMessagePayloadDto {
+                channel_id: dto.channel_id.clone(),
+                direct_message_group_id: dto.direct_message_group_id.clone(),
+                message_id: dto.id.clone(),
+                // The author's own delete leaves no row behind, on the server or here.
+                removal: Some(MessageRemoval::Hard),
+            };
+            state.drop_from_pins(dto.channel_id.as_deref(), &dto.id);
+            state.remove_message(&payload);
+        });
+        Ok(())
+    }
+
     /// Deletes a message. The author's own goes for everyone (a hard delete). Someone else's, in a
     /// channel where this user may remove messages, is removed: moderators keep seeing its text
     /// and `reason`. Nothing changes until the server agrees.
@@ -1140,6 +1183,7 @@ impl Core {
         if is_optimistic_id(&message_id) {
             return Err(failed("this message hasn't been sent yet"));
         }
+        let session = self.read(|state| state.session_epoch);
         let (dto, mine) = self.read(|state| {
             let dto = state.find_message(&message_id);
             let mine = dto
@@ -1149,23 +1193,7 @@ impl Core {
         });
         let dto = dto.ok_or_else(|| failed("that message isn't loaded"))?;
         if mine {
-            services
-                .backend
-                .messages_controller_remove(message_id.clone())
-                .await
-                .map_err(|error| self.backend_failed(error))?;
-            self.write(|state, _| {
-                let payload = wire::DeleteMessagePayloadDto {
-                    channel_id: dto.channel_id.clone(),
-                    direct_message_group_id: dto.direct_message_group_id.clone(),
-                    message_id: message_id.clone(),
-                    // The author's own delete leaves no row behind, on the server or here.
-                    removal: Some(MessageRemoval::Hard),
-                };
-                state.drop_from_pins(dto.channel_id.as_deref(), &message_id);
-                state.remove_message(&payload);
-            });
-            return Ok(());
+            return self.delete_own_message(&dto, session).await;
         }
         let channel_id = dto
             .channel_id
@@ -1185,6 +1213,9 @@ impl Core {
             .await
             .map_err(|error| self.backend_failed(error))?;
         self.write(|state, now| {
+            if state.session_epoch != session {
+                return;
+            }
             let me = state.me_id().to_owned();
             let at = timestamp(now);
             state.edit_everywhere(&message_id, |dto| {
@@ -1203,11 +1234,16 @@ impl Core {
         let Some(services) = self.services() else {
             return;
         };
+        let session = self.read(|state| state.session_epoch);
         let result = services
             .backend
             .messages_controller_find_one(message_id.clone())
             .await;
         self.write(|state, _| {
+            // Answered for whoever was signed in then: this reader may not see it.
+            if state.session_epoch != session {
+                return;
+            }
             let dto = state.find_message(&message_id);
             match result {
                 Ok(fresh) => state.replace_everywhere(&fresh),
@@ -1236,12 +1272,17 @@ impl Core {
             return Ok(moderation);
         }
         let services = self.services().ok_or_else(|| unavailable("roles"))?;
+        let session = self.read(|state| state.session_epoch);
         let roles = services
             .backend
             .roles_controller_get_my_roles_for_channel(channel_id.to_owned())
             .await
             .map_err(|error| self.backend_failed(error))?;
-        Ok(self.write(|state, now| {
+        self.write(|state, now| {
+            // Another user's by now: not cached, and nothing is done on the strength of them.
+            if state.session_epoch != session {
+                return Err(unavailable("roles read before signing out"));
+            }
             let key = keys::scoped(keys::CHANNEL_ROLES, channel_id);
             state.cache.set(
                 key.clone(),
@@ -1249,8 +1290,8 @@ impl Core {
                 now,
             );
             state.query_changed(&key);
-            state.moderation_of(channel_id).unwrap_or_default()
-        }))
+            Ok(state.moderation_of(channel_id).unwrap_or_default())
+        })
     }
 
     /// What this user may do to others' messages in a channel. `Loading` until their roles there

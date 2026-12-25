@@ -17,6 +17,8 @@ enum class InboxTab(val label: String) { All("All"), Messages("Messages"), Menti
 
 /** The inbox's texts, shared with the tests (the web's `inboxModel.ts`). */
 object InboxText {
+    /** The mark on the conversation whose call this phone is in, as TalkBack says it. */
+    const val IN_CALL = "in call"
     const val TITLE = "Inbox"
     const val TABS = "Inbox"
     const val MARK_ALL = "Mark all read"
@@ -80,6 +82,8 @@ data class DmItem(
     val online: Boolean? = null,
     /** A 1:1's other person is online but idle. */
     val idle: Boolean = false,
+    /** This phone is in the conversation's call. */
+    val inCall: Boolean = false,
 )
 
 /** What kind of notification a mention row is (core's `NotificationKind`, less DMs and calls). */
@@ -222,6 +226,7 @@ fun dmPreview(text: String, authorId: String, meId: String?, isGroup: Boolean, p
 
 /** "2 new messages, online": what a conversation row's trailing slot and avatar say, for its name. */
 fun dmTrailingLabel(dm: DmItem): String? = listOfNotNull(
+    if (dm.inCall) InboxText.IN_CALL else null,
     if (dm.unread > 0) InboxText.newMessages(dm.unread) else null,
     when {
         dm.online == null -> null

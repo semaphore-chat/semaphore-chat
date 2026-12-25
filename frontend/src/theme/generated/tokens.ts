@@ -83,6 +83,8 @@ export const tokens = {
     dock: 60,
     dialogSm: 400,
     dialogMd: 560,
+    settingsColumn: 820,
+    touchTarget: 44,
   },
   icon: {
     xs: 14,

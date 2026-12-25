@@ -22,6 +22,8 @@
     <string name="notify_action_working">Sending…</string>
     <string name="channel_connection">Background connection</string>
     <string name="channel_connection_description">Keeps the chat connected while the app is in the background, so messages arrive</string>
+    <string name="channel_uploads">Uploads</string>
+    <string name="channel_uploads_description">Progress of files you send</string>
     <string name="call_channel_name">Voice calls</string>
     <string name="call_channel_description">Shows a voice call in progress</string>
     <string name="channel_incoming_calls">Incoming calls</string>

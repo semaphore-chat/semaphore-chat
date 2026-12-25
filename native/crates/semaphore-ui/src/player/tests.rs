@@ -4,7 +4,7 @@
 use super::fake::{Call, FakeOpener, Script};
 use super::fullscreen::{self, LateWindow};
 use super::model::*;
-use super::session::Playback;
+use super::session::{Playback, SPINNER_AFTER};
 use super::{AudioPlayer, PlayerViewEvent, VideoPlayer};
 use crate::dms::rig::{Rig, rig};
 use crate::voice::VideoFrames;
@@ -124,7 +124,7 @@ fn keys_map_to_commands_and_only_video_expands() {
 #[test]
 fn every_state_maps_to_what_the_video_player_shows() {
     use Center::*;
-    let shown = |phase: Phase, frame: bool, awake: bool| video_shown(&phase, frame, awake);
+    let shown = |phase: Phase, frame: bool, awake: bool| video_shown(&phase, frame, awake, false);
     assert_eq!(
         shown(Phase::Idle, false, true),
         Shown {
@@ -305,6 +305,17 @@ fn seeks_clamp_to_the_file_and_wait_for_an_open_player() {
     assert_eq!(fake.calls(), [Call::Seek(secs(125))]);
     playback.seek(secs(500));
     assert_eq!(fake.calls()[1], Call::Seek(secs(125)));
+}
+
+#[test]
+fn a_seek_while_the_file_opens_reaches_the_player() {
+    let (mut playback, fake) = playback(Script::loading());
+    playback.toggle();
+    playback.drain();
+    fake.clear();
+    playback.seek(secs(30));
+    assert_eq!(fake.calls(), [Call::Seek(secs(30))]);
+    assert_eq!(playback.position, secs(30));
 }
 
 // ---- The video player in a window. ----
@@ -625,6 +636,50 @@ fn events_between_commands_reach_the_view_through_its_inbox(cx: &mut TestAppCont
     assert!(rig.has(cx, "player-spinner"));
     let position = rig.with(cx, |v, _, cx| v.read(cx).playback_state().position);
     assert_eq!(position, secs(61));
+}
+
+#[gpui_kit::test]
+fn an_opened_video_spins_until_its_first_frame(cx: &mut TestAppContext) {
+    let (rig, fake) = video(cx, Script::video().no_frame());
+    rig.click(cx, "player-big-play");
+    assert_eq!(phase(&rig, cx), Phase::Playing);
+    assert!(
+        rig.has(cx, "player-spinner"),
+        "no delay with nothing to show"
+    );
+    let handle = fake.handle();
+    handle.frame([1, 2, 3]);
+    handle.emit(PlayerEvent::Seeking(false));
+    cx.run_until_parked();
+    assert!(!rig.has(cx, "player-spinner"));
+}
+
+#[gpui_kit::test]
+fn a_seek_spins_over_the_old_frame_only_when_it_is_slow(cx: &mut TestAppContext) {
+    let (rig, fake) = video(cx, Script::video().at(secs(42), PlaybackState::Paused));
+    rig.click(cx, "player-big-play");
+    let handle = fake.handle();
+    // A fast one: over before the delay, never drawn.
+    handle.emit(PlayerEvent::Seeking(true));
+    cx.run_until_parked();
+    cx.executor().advance_clock(SPINNER_AFTER / 2);
+    cx.run_until_parked();
+    assert!(!rig.has(cx, "player-spinner"));
+    handle.emit(PlayerEvent::Seeking(false));
+    cx.run_until_parked();
+    cx.executor().advance_clock(SPINNER_AFTER);
+    cx.run_until_parked();
+    assert!(!rig.has(cx, "player-spinner"));
+    // A slow one.
+    handle.emit(PlayerEvent::Seeking(true));
+    cx.run_until_parked();
+    cx.executor().advance_clock(SPINNER_AFTER);
+    cx.run_until_parked();
+    assert!(rig.has(cx, "player-spinner"));
+    assert!(rig.has(cx, "player-controls"), "the bar stays usable");
+    handle.emit(PlayerEvent::Seeking(false));
+    cx.run_until_parked();
+    assert!(!rig.has(cx, "player-spinner"));
 }
 
 // ---- The audio row. ----

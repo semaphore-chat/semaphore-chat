@@ -14,6 +14,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.PinsActions
 import app.semaphorechat.android.screens.PinsModel
@@ -45,7 +46,8 @@ fun PinsHost(model: AppModel, communityId: String, channelId: String, format: Ch
         )
     }
     val colours by remember(communityId) { model.store.authorColours(communityId) }.collectOnMain()
-    CompositionLocalProvider(LocalAuthorColours provides colours) {
+    val images = remember { checkNotNull(SemaphoreHost.current()).images }
+    CompositionLocalProvider(LocalAuthorColours provides colours, LocalAttachmentImages provides images) {
         PinsSheet(
             open = true,
             model = PinsModel(state.pins, canUnpin = state.canUnpin, unpinFailed = state.unpinFailed),

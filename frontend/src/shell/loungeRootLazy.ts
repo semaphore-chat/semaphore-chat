@@ -2,7 +2,7 @@ import { lazy } from 'react';
 import { loadLoungeRoot } from './loungeRootChunk';
 
 /**
- * The new design's shell as a lazy component. `React.lazy` remembers a failed load for good, so after
+ * The shell as a lazy component. `React.lazy` remembers a failed load for good, so after
  * a failure (or a crash) `renewLoungeRoot()` hands out a fresh one and the next attempt loads again.
  */
 let loungeRoot = lazy(loadLoungeRoot);

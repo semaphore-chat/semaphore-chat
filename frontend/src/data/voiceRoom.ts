@@ -3,8 +3,8 @@
  *
  * People come from LiveKit when you are in the room (instant, includes you
  * before the server's presence catches up) and from the server's presence
- * query otherwise (design F8). Both shells read this, so the classic sidebar
- * and the new shell's voice card always agree.
+ * query otherwise (design F8). Everything that lists a room's people reads this, so
+ * they always agree.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  * No livekit-client values: the room arrives through the voice context and its
@@ -41,7 +41,7 @@ export interface VoiceRoomPerson {
 export interface VoiceRoomPeople {
   /** The room's people, in the source's order. */
   people: VoiceRoomPerson[];
-  /** The same people as the presence DTO (what the classic list renders). */
+  /** The same people as the presence DTO. */
   users: VoicePresenceUserDto[];
   /** How many are here (the server's count when read from presence). */
   count: number;
@@ -235,8 +235,8 @@ export function useVoiceRoomPeople(channel: Pick<Channel, 'id' | 'type'>): Voice
 export type JoinVoiceRoomOutcome = 'joined' | 'alreadyHere' | 'failed' | 'busy';
 
 /**
- * Join a community voice room. Never navigates (each caller does: the classic
- * row on the outcome, the Lounge's card at once so its stage shows the join).
+ * Join a community voice room. Never navigates (each caller does:
+ * the Lounge's card at once so its stage shows the join).
  * One join runs at a time across callers — the module's pending join
  * (`usePendingVoiceJoin`) — so a second press is 'busy' and the stage can show
  * the join instead of an enabled Join. A failure logs and plays the error
@@ -261,7 +261,7 @@ export function useJoinVoiceRoom(): (
       setPendingVoiceJoin(channel.id);
       try {
         const started = await joinVoiceChannel(channel.id, channel.name, communityId, channel.isPrivate || false, channel.createdAt, options);
-        // False: another join path (Retry, a recovery, classic) already held the single slot, so this press
+        // False: another join path (Retry, a recovery) already held the single slot, so this press
         // started nothing — 'busy', never 'joined'.
         return started === false ? 'busy' : 'joined';
       } catch (error) {

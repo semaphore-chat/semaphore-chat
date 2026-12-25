@@ -1899,14 +1899,14 @@ async fn accounts_match_openapi_and_socket_events() {
         Some(schemas.component("AppearanceSettingsResponseDto")),
     )
     .await;
-    // The base colour and the two switches, as a client that has them sends them.
+    // The base colour and the switch, as a client that has them sends them.
     let base = check(
         M::PATCH,
         "/api/appearance-settings".into(),
         true,
         Some((
             "UpdateAppearanceSettingsDto",
-            json!({ "baseColor": "#ff9a6b", "matchSystem": true, "newDesign": true }),
+            json!({ "baseColor": "#ff9a6b", "matchSystem": true }),
         )),
         200,
         Some(schemas.component("AppearanceSettingsResponseDto")),
@@ -1916,15 +1916,9 @@ async fn accounts_match_openapi_and_socket_events() {
         (
             &base["baseColor"],
             &base["accentColor"],
-            &base["matchSystem"],
-            &base["newDesign"]
+            &base["matchSystem"]
         ),
-        (
-            &json!("#ff9a6b"),
-            &json!("amber"),
-            &json!(true),
-            &json!(true)
-        )
+        (&json!("#ff9a6b"), &json!("amber"), &json!(true))
     );
 
     // Sign in with browser: the redeem, and the event the user's other sessions hear.

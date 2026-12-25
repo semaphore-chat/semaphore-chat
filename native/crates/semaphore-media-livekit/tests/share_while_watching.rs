@@ -192,9 +192,16 @@ impl Peer {
                     Kind::Camera => person.camera,
                 }
             };
-            eventually(
+            eventually_or(
                 &format!("{} sees {}'s {kind:?}", self.identity, of.identity),
                 || track().is_some(),
+                || {
+                    if self.person(of.identity).identity.is_empty() {
+                        format!("; {} is not in the call", of.identity)
+                    } else {
+                        format!("; {} is in the call, without it", of.identity)
+                    }
+                },
             )
             .await;
             sids.push(track().unwrap().track_sid);
@@ -281,7 +288,12 @@ impl Peer {
     }
 }
 
-async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+async fn eventually(what: &str, check: impl FnMut() -> bool) {
+    eventually_or(what, check, String::new).await;
+}
+
+/// `why` adds to the failure what was there instead.
+async fn eventually_or(what: &str, mut check: impl FnMut() -> bool, why: impl FnOnce() -> String) {
     let started = Instant::now();
     while started.elapsed() < WAIT {
         if check() {
@@ -290,7 +302,7 @@ async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("{what}: still false after {WAIT:?}");
+    panic!("{what}: still false after {WAIT:?}{}", why());
 }
 
 /// Runs `step` on our side while we watch `sids`. Every picture must go on being drawn, from the

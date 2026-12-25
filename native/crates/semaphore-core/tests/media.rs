@@ -4,11 +4,11 @@ mod common;
 
 use common::*;
 use semaphore_core::model::{
-    CAMERA_NOT_ALLOWED, ConnectionQuality, LoadState, LocalMediaView, LocalShare, ParticipantView,
-    SCREEN_NOT_ALLOWED, UserView, VideoDemand, VideoTrackView, VoiceEndReason, VoiceJoinOptions,
-    VoiceRoom, VoiceStatus, VoiceView,
+    CAMERA_NOT_ALLOWED, ConnectionQuality, JoinFailureClass, LoadState, LocalMediaView, LocalShare,
+    ParticipantView, SCREEN_NOT_ALLOWED, UserView, VideoDemand, VideoTrackView, ViewKey,
+    VoiceEndReason, VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
 };
-use semaphore_core::platform::CoreError;
+use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::ErrorCode;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -295,6 +295,22 @@ async fn the_engines_reason_sorts_why_the_call_ended() {
             VoiceStatus::Connected,
             VoiceEndReason::RoomDeleted,
         ),
+        // Android's engine writes LiveKit's names in capitals.
+        (
+            "DUPLICATE_IDENTITY",
+            VoiceStatus::Connected,
+            VoiceEndReason::DuplicateIdentity,
+        ),
+        (
+            "PARTICIPANT_REMOVED",
+            VoiceStatus::Connected,
+            VoiceEndReason::ParticipantRemoved,
+        ),
+        (
+            "ROOM_DELETED",
+            VoiceStatus::Connected,
+            VoiceEndReason::RoomDeleted,
+        ),
         ("no route", VoiceStatus::Connected, VoiceEndReason::Other),
         (
             "no route",
@@ -529,6 +545,108 @@ async fn a_call_that_ends_while_joining_fails_the_join_and_leaves() {
     assert_eq!(rig.core.voice().status, VoiceStatus::Disconnected);
     assert_eq!(rig.core.voice().channel_id, None);
     assert_eq!(voice_calls(&rig), ["join", "leave"]);
+    // The apps word it as any failed join.
+    let failure = rig.core.voice_diagnostics().last_failure.expect("recorded");
+    assert_eq!(failure.class, JoinFailureClass::Unknown);
+    assert_eq!(failure.message, "kicked");
+    assert!(matches!(
+        rig.core.voice_last_failure_room(),
+        Some(VoiceRoom::Channel { channel_id, .. }) if channel_id == ROOM
+    ));
+}
+
+#[tokio::test]
+async fn the_mic_is_off_for_my_own_mute_and_stays_so_deafened() {
+    let rig = in_call(&["me"]).await;
+    rig.core
+        .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+    assert!(!rig.core.voice().mic_off);
+    rig.core.set_deafened(true).await.unwrap();
+    assert!(!rig.core.voice().mic_off, "deafening is not a mute");
+    rig.core.set_deafened(false).await.unwrap();
+    rig.core.set_muted(true).await.unwrap();
+    assert!(rig.core.voice().mic_off);
+    rig.core.set_deafened(true).await.unwrap();
+    assert!(rig.core.voice().mic_off, "my mute stays while deafened");
+}
+
+#[tokio::test]
+async fn the_mic_stays_off_after_a_rooms_mute_is_lifted_until_i_unmute() {
+    let rig = in_call(&["me"]).await;
+    // Presence says no moderator holds it any more; the engine keeps the mic shut.
+    rig.core.ingest_media(CALL, room_muted());
+    assert!(!rig.core.voice().server_muted);
+    assert!(rig.core.voice().mic_off);
+    rig.core.set_muted(false).await.unwrap();
+    assert!(!rig.core.voice().mic_off);
+}
+
+/// In push to talk the engine reads muted whenever the key is up.
+#[tokio::test]
+async fn a_talk_key_that_is_up_does_not_turn_the_mic_off() {
+    let rig = in_call(&["me"]).await;
+    rig.core.ingest_media(
+        CALL,
+        VoiceView {
+            muted: true,
+            ..report(VoiceStatus::Connected, vec![seen("me")])
+        },
+    );
+    let voice = rig.core.voice();
+    assert!(voice.muted);
+    assert!(!voice.mic_off);
+}
+
+/// The reason under the mic is the timeout's once the community's capabilities say so, which can
+/// be after the room took the right away.
+#[tokio::test]
+async fn a_timeout_that_arrives_after_the_rights_change_says_the_call_changed() {
+    let rig = Rig::with_media();
+    *rig.backend.channels.lock().unwrap() = vec![json!({
+        "id": ROOM, "name": "lounge", "communityId": "comm", "type": "VOICE", "position": 0,
+        "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+        "createdAt": "2026-09-22T18:00:00.000Z",
+    })];
+    let capabilities = |timed_out_until: Option<&str>| {
+        json!({ "communityId": "comm", "channels": [{
+            "channelId": ROOM, "view": true, "post": true, "attach": true, "react": true,
+            "threadReply": true, "connect": true, "speak": true, "video": true, "share": true,
+            "managePermissions": false, "postingRoleNames": [],
+            "pin": true, "deleteAny": true, "seeRemoved": true,
+            "timedOutUntil": timed_out_until,
+        }] })
+    };
+    *rig.backend.capabilities.lock().unwrap() = Some(capabilities(None));
+    let mut rig = rig.signed_in().await;
+    rig.core.channels("comm".into());
+    rig.settle().await;
+    rig.core.join_voice(ROOM.into()).await.unwrap();
+    rig.settle().await;
+    rig.core
+        .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+    let mut muted = report(VoiceStatus::Connected, vec![seen("me")]);
+    muted.local.may_speak = false;
+    rig.core.ingest_media(CALL, muted);
+    assert_eq!(rig.core.voice_timed_out_until_ms(), None);
+    rig.settle().await;
+
+    *rig.backend.capabilities.lock().unwrap() =
+        Some(capabilities(Some("2026-11-11T12:00:00.000Z")));
+    rig.core.ingest(event(
+        "userTimedOut",
+        json!({
+            "communityId": "comm", "userId": "me", "moderatorId": "ada", "reason": null,
+            "durationSeconds": 60, "expiresAt": "2026-11-11T12:00:00.000Z",
+        }),
+    ));
+    let events = rig.settle().await;
+    assert!(rig.core.voice_timed_out_until_ms().is_some());
+    assert!(
+        events.contains(&CoreEvent::ViewChanged {
+            view: ViewKey::Voice
+        }),
+        "{events:?}"
+    );
 }
 
 #[tokio::test]
@@ -1078,7 +1196,7 @@ async fn a_rejoin_token_that_fails_for_now_leaves_the_call_rejoining() {
         *rig.backend.token_error.lock().unwrap() = Some(error);
 
         assert!(
-            matches!(rig.core.voice_token().await, Err(CoreError::Failed { .. })),
+            matches!(rig.core.voice_token().await, Err(CoreError::Server { .. })),
             "{what}: the engine keeps trying"
         );
         rig.settle().await;
@@ -1103,6 +1221,32 @@ async fn the_engine_hears_the_network_and_waking() {
     rig.core.suspend();
     rig.core.resume();
     assert_eq!(*rig.media.connectivity.lock().unwrap(), [false, true, true]);
+}
+
+/// Two threads can tell the engine about the network (a wake and the platform's callback). What
+/// reaches it last must be what's true now, or a rejoin waits for a network that is there.
+#[tokio::test]
+async fn an_older_word_on_the_network_never_reaches_the_engine_after_a_newer_one() {
+    use semaphore_core::NetworkState::{Available, Unavailable};
+    let rig = in_call(&["me"]).await;
+    let (entered, at_the_engine) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    *rig.media.hold_connectivity.lock().unwrap() = Some((entered, held));
+    std::thread::scope(|scope| {
+        let core = &rig.core;
+        scope.spawn(move || core.network_changed(Unavailable));
+        at_the_engine.recv().unwrap();
+        let (done, newer) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            core.network_changed(Available);
+            // Waiting its turn, it gets here after the other end has stopped listening.
+            let _ = done.send(());
+        });
+        // It waits its turn; unordered, it would be done well within this.
+        let _ = newer.recv_timeout(std::time::Duration::from_millis(500));
+        release.send(()).unwrap();
+    });
+    assert_eq!(*rig.media.connectivity.lock().unwrap(), [false, true]);
 }
 
 #[tokio::test]
@@ -1448,4 +1592,80 @@ async fn an_unmute_during_a_retry_drops_the_rooms_mute() {
     join.await.unwrap().unwrap();
     let calls = media_calls(&rig);
     assert!(!calls.contains(&"room muted".to_owned()), "{calls:?}");
+}
+
+/// LiveKit can drop us for a reason it names before the join has finished (answered on two
+/// devices): that is an ending with its own words, not "Couldn't join voice", and has no Retry.
+#[tokio::test]
+async fn a_named_ending_while_joining_a_channel_says_why_the_call_ended() {
+    let mut rig = Rig::with_media().signed_in().await;
+    *rig.media.report_during_connect.lock().unwrap() = Some(VoiceView {
+        status: VoiceStatus::Disconnected,
+        error: Some("DuplicateIdentity".into()),
+        ..VoiceView::default()
+    });
+    assert!(rig.core.join_voice(ROOM.into()).await.is_err());
+    rig.settle().await;
+    let ended = rig.core.voice().ended.expect("says why");
+    assert_eq!(ended.reason, VoiceEndReason::DuplicateIdentity);
+    assert!(!semaphore_core::model::call_ended_notice(ended.reason).retry);
+    assert_eq!(rig.core.voice_diagnostics().last_failure, None);
+    assert_eq!(voice_calls(&rig), ["join", "leave"]);
+}
+
+#[tokio::test]
+async fn rights_are_known_once_the_connected_engine_reports() {
+    let rig = in_call(&["me"]).await;
+    assert!(!rig.core.voice().rights_known);
+    rig.core
+        .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+    assert!(rig.core.voice().rights_known);
+    rig.core
+        .ingest_media(CALL, report(VoiceStatus::Reconnecting, Vec::new()));
+    assert!(!rig.core.voice().rights_known);
+}
+
+/// "Join muted": the mic is off from the start, before the engine says so.
+#[tokio::test]
+async fn the_mic_is_off_after_join_muted_before_the_engines_first_report() {
+    let rig = Rig::with_media().signed_in().await;
+    let options = VoiceJoinOptions {
+        room_muted: true,
+        ..VoiceJoinOptions::default()
+    };
+    rig.core
+        .join_voice_with(ROOM.into(), options)
+        .await
+        .unwrap();
+    assert!(rig.core.voice().mic_off);
+    rig.core.set_muted(false).await.unwrap();
+    assert!(!rig.core.voice().mic_off);
+}
+
+#[tokio::test]
+async fn a_timeout_that_has_passed_is_not_reported() {
+    let rig = Rig::with_media();
+    *rig.backend.channels.lock().unwrap() = vec![json!({
+        "id": ROOM, "name": "lounge", "communityId": "comm", "type": "VOICE", "position": 0,
+        "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+        "createdAt": "2026-09-22T18:00:00.000Z",
+    })];
+    *rig.backend.capabilities.lock().unwrap() = Some(json!({ "communityId": "comm", "channels": [{
+        "channelId": ROOM, "view": true, "post": true, "attach": true, "react": true,
+        "threadReply": true, "connect": true, "speak": false, "video": true, "share": true,
+        "managePermissions": false, "postingRoleNames": [],
+        "pin": true, "deleteAny": true, "seeRemoved": true,
+        "timedOutUntil": "2026-11-11T12:00:00.000Z",
+    }] }));
+    let mut rig = rig.signed_in().await;
+    rig.core.channels("comm".into());
+    rig.settle().await;
+    rig.core.join_voice(ROOM.into()).await.unwrap();
+    rig.settle().await;
+    let until = rig.core.voice_timed_out_until_ms().expect("runs");
+    let now = rig.clock.0.load(Ordering::SeqCst);
+    rig.clock.advance(until as u64 - now - 1);
+    assert_eq!(rig.core.voice_timed_out_until_ms(), Some(until));
+    rig.clock.advance(1);
+    assert_eq!(rig.core.voice_timed_out_until_ms(), None);
 }

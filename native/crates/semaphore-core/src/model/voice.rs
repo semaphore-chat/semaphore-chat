@@ -194,6 +194,12 @@ pub struct VoiceView {
     /// `Disconnected`.
     pub room: Option<VoiceRoom>,
     pub muted: bool,
+    /// The mic stays shut until I unmute: my own mute, or one the room left on. Not push to
+    /// talk's key being up, and not deafening.
+    pub mic_off: bool,
+    /// The connected engine has said what I may send. `false` while joining or rejoining, when
+    /// `local.may_*` are no refusal.
+    pub rights_known: bool,
     pub deafened: bool,
     pub participants: Vec<ParticipantView>,
     /// Which attempt a rejoin is on while one runs, for "Reconnecting voice (3)...".
@@ -248,11 +254,17 @@ pub enum VoiceEndReason {
 impl VoiceEndReason {
     /// The reason an engine's end report names. The engine writes the `Debug` text of LiveKit's
     /// `DisconnectReason` for the endings the server meant, so only those three are known here.
+    /// Compared without case or underscores: Android's engine writes `DUPLICATE_IDENTITY`.
     pub fn from_engine_error(error: &str) -> Option<Self> {
-        match error {
-            "DuplicateIdentity" => Some(Self::DuplicateIdentity),
-            "ParticipantRemoved" => Some(Self::ParticipantRemoved),
-            "RoomDeleted" => Some(Self::RoomDeleted),
+        let name: String = error
+            .chars()
+            .filter(|c| *c != '_')
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        match name.as_str() {
+            "duplicateidentity" => Some(Self::DuplicateIdentity),
+            "participantremoved" => Some(Self::ParticipantRemoved),
+            "roomdeleted" => Some(Self::RoomDeleted),
             _ => None,
         }
     }

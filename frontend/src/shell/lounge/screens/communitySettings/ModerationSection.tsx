@@ -1,7 +1,7 @@
 /**
  * Community settings > Moderation (#848 C4, M2): the community's active bans and timeouts, each with who it was, why,
  * who did it and when, and the moderation log with a plain-word action filter and pages. Unban and Remove timeout ask
- * first (with an optional reason, as the classic tab) and stay open with the server's refusal. A moderator who may only
+ * first (with an optional reason) and stay open with the server's refusal. A moderator who may only
  * set timeouts sees the timeout list; the ban list and log follow `VIEW_BAN_LIST` and `VIEW_MODERATION_LOGS`.
  */
 import { useState, type JSX } from 'react';

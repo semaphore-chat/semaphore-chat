@@ -8,9 +8,9 @@ use super::PlayerViewEvent;
 use super::controls::{self, Ink, PlayerView, Scrub, SpeedMenu};
 use super::fullscreen;
 use super::model::{self, Center, KeyCommand, Phase, Picture};
-use super::session::{Playback, PlayerOpener};
+use super::session::{Playback, PlayerOpener, WaitSpinner};
 use crate::kit::surface::{Surface, stand_out_fill};
-use crate::kit::{Button, ButtonSize, Icon, IconButton, Spinner, Variant, text};
+use crate::kit::{Button, ButtonSize, Icon, IconButton, MediaLoading, Variant, text};
 use crate::theme::SemTheme as _;
 use crate::voice::VideoFrames;
 use crate::voice::frames::Fit;
@@ -53,6 +53,7 @@ impl FullscreenHold {
 pub struct VideoPlayer {
     source: AttachmentSource,
     playback: Playback,
+    wait: WaitSpinner,
     scrub: Scrub,
     speed: SpeedMenu,
     poster: Option<ImageSource>,
@@ -113,6 +114,7 @@ impl VideoPlayer {
         Self {
             source,
             playback,
+            wait: WaitSpinner::default(),
             scrub: Scrub::default(),
             speed: SpeedMenu::default(),
             poster: None,
@@ -149,7 +151,7 @@ impl VideoPlayer {
     }
 
     pub fn controls_visible(&self) -> bool {
-        model::video_shown(&self.playback.phase, self.playback.has_frame(), self.awake).controls
+        self.shown().controls
     }
 
     /// The box this player takes inline, in px, before the row's `max_w_full`.
@@ -191,6 +193,23 @@ impl VideoPlayer {
         self.full_screen_gone(cx);
         self.speed.open = false;
         self.playback.close();
+        cx.notify();
+    }
+
+    fn shown(&self) -> model::Shown {
+        model::video_shown(
+            &self.playback.phase,
+            self.playback.has_frame(),
+            self.awake,
+            self.wait.shown(&self.playback),
+        )
+    }
+
+    /// A story's way in: the wait for a seek's spinner is over.
+    #[cfg(feature = "stories")]
+    pub(super) fn elapse_spinner_wait(&mut self, cx: &mut Context<Self>) {
+        self.sync(cx);
+        self.wait.elapse();
         cx.notify();
     }
 
@@ -238,7 +257,10 @@ impl VideoPlayer {
     /// Takes the player's events. Called by the inbox's task, and after every command.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let was_playing = self.playback.phase == Phase::Playing;
-        if self.playback.drain() {
+        let changed = self.playback.drain();
+        self.wait
+            .update(self.playback.seeking, |view: &mut Self| &mut view.wait, cx);
+        if changed {
             let playing = self.playback.phase == Phase::Playing;
             if playing && !was_playing {
                 self.wake(cx);
@@ -384,7 +406,22 @@ impl VideoPlayer {
         }
     }
 
-    fn center(&self, center: Center, radius: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Too small for the loading view's words above the control bar.
+    fn small(&self) -> bool {
+        if self.expanded {
+            return false;
+        }
+        let width = self.room.map_or(self.size.0, |room| room.min(self.size.0));
+        width < 240. || width * self.size.1 / self.size.0 - BAR_HEIGHT < WORDS_ROOM
+    }
+
+    fn center(
+        &self,
+        center: Center,
+        radius: Pixels,
+        bar: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         // In a message row that is not the list's Tab stop, Tab skips it, as the kit's controls.
         let row_tab = crate::kit::chat::RowTabScope::active(cx);
         // At rest the Play is the kit's: the accent in a round badge, the control's size, always
@@ -428,14 +465,10 @@ impl VideoPlayer {
                 })
                 .on_click(cx.listener(|view, _, _, cx| view.toggle(cx)))
                 .into_any_element(),
-            Center::Spinner => div()
-                .id("player-spinner")
-                .test_support()
-                .child(
-                    Spinner::new("player-spinner-icon")
-                        .size(crate::kit::IconSize::Xl)
-                        .color(white()),
-                )
+            Center::Spinner => MediaLoading::new("player-spinner", "Loading")
+                .compact(self.small())
+                .clear_of(px(if bar { BAR_HEIGHT } else { 0. }))
+                .radius(radius)
                 .into_any_element(),
             Center::Failed(failure) => self.failure(failure, radius, cx).into_any_element(),
         })
@@ -687,9 +720,9 @@ impl VideoPlayer {
 
     /// Picture, centre and controls, filling whatever holds it.
     fn stage(&self, radius: Pixels, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let shown = model::video_shown(&self.playback.phase, self.playback.has_frame(), self.awake);
+        let shown = self.shown();
         let picture = self.picture(shown.picture, radius);
-        let center = self.center(shown.center, radius, cx);
+        let center = self.center(shown.center, radius, shown.controls, cx);
         let resting = self.playback.phase == Phase::Idle;
         // At rest the tile is drawn like the kit's attachment: a surface fill, not a black hole.
         let fill = if resting {
@@ -731,6 +764,12 @@ impl VideoPlayer {
             })
     }
 }
+
+/// What the control bar covers of the picture: the scrubber's row over the buttons'.
+const BAR_HEIGHT: f32 = 66.;
+
+/// The least height the loading view's spinner and words need.
+const WORDS_ROOM: f32 = 100.;
 
 /// The control bar's strip: dark enough to read white controls over any picture, and lifted off
 /// pure black so it still shows over the black bars beside a tall video (plain translucent

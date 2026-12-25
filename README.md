@@ -1,4 +1,4 @@
-[![License: AGPL v3 + Commercial](https://img.shields.io/badge/license-AGPL%20v3%20%2F%20Commercial-blue)](LICENSE.md)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE.md)
 [![Backend Coverage](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/badges/backend-coverage.svg)](https://github.com/semaphore-chat/semaphore-chat/actions/workflows/backend-tests.yml)
 [![Frontend Coverage](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/badges/frontend-coverage.svg)](https://github.com/semaphore-chat/semaphore-chat/actions/workflows/frontend-tests.yml)
 [![Docs](https://img.shields.io/badge/docs-docs.semaphorechat.app-blue)](https://docs.semaphorechat.app)
@@ -547,9 +547,4 @@ To report a vulnerability, see [SECURITY.md](./SECURITY.md).
 
 ## License
 
-Semaphore Chat is **dual-licensed**:
-
-- **AGPLv3** (default) — free for everyone, including commercial use, as long as you comply with AGPL terms (see [LICENSE](./LICENSE.md)).
-- **Commercial License** — available for those who want to keep modifications proprietary or avoid AGPL source-sharing obligations (see [LICENSE_COM](./LICENSE_COM.md) and [LICENSE-FAQ.md](./LICENSE-FAQ.md)).
-
-Contact us for commercial licensing — licensing {at} semaphorechat [dot] app
+Semaphore Chat is licensed under the [GNU Affero General Public License, version 3 only](./LICENSE.md) (AGPL-3.0-only). It is free to use, including commercially, and you may charge for hosting it, as long as you follow the AGPL. See the [license FAQ](./LICENSE-FAQ.md).

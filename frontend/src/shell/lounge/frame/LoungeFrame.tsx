@@ -13,9 +13,8 @@ import { AppFrame, useWidthRange } from '../../../kit';
 import type { LoungeChoice } from '../../chooseShell';
 import type { LoungeRoute } from '../../loungeRoutes';
 import type { ChannelScreen, LoungeParams, LoungeScreen, StageScreen, UseScreenTitle } from '../screen';
-import { ShellBanners } from '../pieces/ShellBanners';
-import { useShellBannersModel, visibleBanners } from '../pieces/shellBannersModel';
-import { NativeMoveDialogHost } from '../pieces/NativeMoveDialogHost';
+import { useBannerRow } from '../pieces/useBannerRow';
+import { useShellBannersModel } from '../pieces/useShellBannersModel';
 import { ScreenBoundary } from './ScreenBoundary';
 import { ScreenError } from './ScreenError';
 import { ShellEffects } from './ShellEffects';
@@ -33,7 +32,7 @@ type ScreenLoad =
 /**
  * One load per registered route, read the same on every render. A failed load stays failed (the
  * screen boundary shows it; reading it again must not start a load per render) until the frame mounts
- * again: the next entry into the new shell tries once more.
+ * again: the next entry into the shell tries once more.
  */
 const screens = new WeakMap<LoungeRoute, ScreenLoad>();
 const failed = new Set<LoungeRoute>();
@@ -180,11 +179,10 @@ export interface LoungeFrameProps {
 function ShellBannerSlot({ children }: { children: ReactNode }): JSX.Element {
   const banners = useShellBannersModel();
   const range = useWidthRange();
-  const hasAny = visibleBanners(banners, range).length > 0;
+  const banner = useBannerRow(banners, range);
   return (
     <>
-      <AppFrame banner={hasAny ? <ShellBanners {...banners} /> : undefined}>{children}</AppFrame>
-      <NativeMoveDialogHost />
+      <AppFrame banner={banner}>{children}</AppFrame>
     </>
   );
 }

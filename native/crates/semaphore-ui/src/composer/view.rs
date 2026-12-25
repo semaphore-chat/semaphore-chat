@@ -1415,22 +1415,13 @@ impl Composer {
             .iter()
             .map(|candidate| {
                 let key = format!("{:?}:{}", candidate.kind, candidate.id);
-                // A person reads as their name over their handle; anything else as what is
-                // inserted over what it does ("@here", "Notify online members").
+                let text = semaphore_core::wording::mention_suggestion_text(candidate);
+                let suggestion = Suggestion::new(key, text.name).detail(text.detail);
                 if candidate.kind == MentionKind::User {
-                    return Suggestion::new(key, candidate.label.clone())
-                        .detail(candidate.insert_text.clone())
+                    return suggestion
                         .avatar(None, semaphore_design::person_colour(Some(&candidate.id)))
                         .avatar_file(candidate.avatar_file_id.as_deref());
                 }
-                // Core's label for @here and @channel is the word again: say who hears it.
-                let detail = match (candidate.kind, candidate.id.as_str()) {
-                    (MentionKind::Special, "here") => "Notify online members in this channel",
-                    (MentionKind::Special, "channel") => "Notify all members in this channel",
-                    _ => candidate.label.as_str(),
-                };
-                let suggestion =
-                    Suggestion::new(key, candidate.insert_text.clone()).detail(detail.to_owned());
                 match candidate.kind {
                     MentionKind::User => suggestion,
                     MentionKind::Alias => suggestion.icon(LoungeIcon::Users),
@@ -1534,10 +1525,7 @@ impl Composer {
     /// The slow-mode wait, a quiet line above the field (the web Lounge has none yet).
     fn slowmode_line(&self, cx: &App) -> Option<AnyElement> {
         let left = self.slowmode_left(cx)?;
-        let copy = format!(
-            "Slow mode: you can send again in {}",
-            format_time_left(left)
-        );
+        let copy = semaphore_core::wording::slowmode_line(left.as_millis() as u64);
         let secondary = cx.sem().role.text_secondary;
         Some(
             div()

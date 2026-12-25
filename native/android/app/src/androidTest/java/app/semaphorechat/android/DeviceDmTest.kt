@@ -122,8 +122,7 @@ class DeviceDmTest {
             val session = checkNotNull(SemaphoreHost.current())
             block(scenario, session.model)
         } finally {
-            ConnectionService.stop(context)
-            until("the service stopped") { !ConnectionService.running }
+            stopConnectionForGood(context, compose, DeviceSignIn.timeoutMs)
             runCatching { scenario.close() }
             instrumentation.runOnMainSync {
                 val registry = ActivityLifecycleMonitorRegistry.getInstance()

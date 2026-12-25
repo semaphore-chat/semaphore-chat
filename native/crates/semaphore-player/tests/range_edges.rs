@@ -40,6 +40,7 @@ impl RangeFetch for File {
         let len = self.bytes.len() as u64;
         let result = if start >= len {
             Err(FetchError {
+                retry_after: None,
                 retryable: false,
                 message: "416".into(),
             })

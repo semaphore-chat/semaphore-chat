@@ -13,6 +13,8 @@ export interface VideoPreviewProps {
   videoRef?: Ref<HTMLVideoElement>;
   /** The address is not ready yet: a spinner over the box. */
   busy?: boolean;
+  /** What the spinner is called. */
+  busyLabel?: string;
   /** Drawn over the top of the box (an Alert when the video could not load). */
   children?: ReactNode;
 }
@@ -48,7 +50,7 @@ const Centre = styled('span')({
  * A 16:9 box holding a video the owner drives: it has no controls of its own and no source (set both through
  * `videoRef`), so the screen's buttons are the player.
  */
-export function VideoPreview({ label, videoRef, busy = false, children }: VideoPreviewProps): JSX.Element {
+export function VideoPreview({ label, videoRef, busy = false, busyLabel = 'Loading video', children }: VideoPreviewProps): JSX.Element {
   const on = useSurface();
   return (
     <Box $on={on}>
@@ -56,7 +58,7 @@ export function VideoPreview({ label, videoRef, busy = false, children }: VideoP
       <Video ref={videoRef} playsInline crossOrigin="use-credentials" aria-label={label} />
       {busy && (
         <Centre>
-          <Spinner size="md" />
+          <Spinner size="md" label={busyLabel} />
         </Centre>
       )}
       {children !== undefined && <Over>{children}</Over>}

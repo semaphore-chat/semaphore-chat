@@ -690,7 +690,7 @@ fn labels_cover_the_catalog_and_fall_back_to_wire_names() {
     assert_eq!(label_of("CREATE_MESSAGE"), "Send messages");
     assert_eq!(label_of("CAPTURE_REPLAY"), "Capture voice replays");
     assert_eq!(label_of("X_NEW"), "X_NEW");
-    assert_eq!(group_label("alias_groups"), "Alias Groups");
+    assert_eq!(group_label("alias_groups"), "Mention groups");
     assert_eq!(group_label(OTHER_GROUP), "Other");
     assert_eq!(group_label("brand_new"), "Brand new");
     let (shown, more) = actions_preview(&strings(&["SPEAK", "VIDEO", "X", "Y"]), 3);

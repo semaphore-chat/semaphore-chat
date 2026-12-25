@@ -5,6 +5,7 @@ package app.semaphorechat.android
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.JumpLabel
 import app.semaphorechat.android.screens.LandingAt
+import app.semaphorechat.android.screens.MessageActionText
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +15,7 @@ import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.RowStamp
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreException
@@ -40,7 +42,7 @@ internal fun testRow(seq: Long) = MessageRow(
     display = "m$seq", segs = listOf(TextSeg(2u, SegKind.Text, TextStyle(false, false, false, false))), attachments = emptyList(),
     reactions = emptyList(), replyCount = 0u, lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null,
     pinned = false, pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = SendState.Sent, pendingAttachments = 0u,
-    uploads = emptyList(), revision = 0u,
+    uploads = emptyList(), revision = 0u, authorName = "x", mentionsMe = false,
 )
 
 /**
@@ -59,11 +61,13 @@ class ConversationVisitTest {
     }
 
     private object FakeRules : ChatRules {
+        override fun removedLine(by: String?, reason: String?) = listOfNotNull(by, reason).joinToString("|").ifEmpty { null }
         override fun pieces(display: String, segs: List<TextSeg>) = listOf(MessagePiece(display, SegKind.Text, TextStyle(false, false, false, false)))
         override fun plainText(display: String, segs: List<TextSeg>) = display
         override fun typing(names: List<String>) = names.joinToString()
         override fun jump(newCount: Int) = JumpLabel("$newCount", "$newCount", newCount > 0)
         override fun imageBox(width: UInt?, height: UInt?) = 240f to 160f
+        override fun continuations(rows: List<RowStamp>) = List(rows.size) { false }
     }
 
     /** Records what the store asks of core; each open waits for [answers] in turn. */
@@ -288,6 +292,86 @@ class ConversationVisitTest {
         again.calls.clear()
         old.complete(Unit)
         assertTrue(again.calls.toString(), again.calls.isEmpty())
+    }
+
+    @Test
+    fun aJumpTintsItsMessageForAMomentFromWhenItIsShown() {
+        val time = kotlinx.coroutines.test.TestCoroutineScheduler()
+        val chat = ConversationStore(
+            channel, Core().core, CoroutineScope(kotlinx.coroutines.test.UnconfinedTestDispatcher(time)), FakeRules,
+        )
+        chat.rows(1, 2)
+        chat.focus("id1")
+        // Loading takes as long as it takes: the tint starts when the list shows the message.
+        time.advanceTimeBy(HIGHLIGHT_MS * 2)
+        assertEquals(null, chat.state.value.highlightedId)
+        chat.clearFocus()
+        assertEquals("id1", chat.state.value.highlightedId)
+        time.advanceTimeBy(HIGHLIGHT_MS)
+        assertEquals("id1", chat.state.value.highlightedId)
+        time.advanceTimeBy(1)
+        assertEquals(null, chat.state.value.highlightedId)
+    }
+
+    private fun timed(core: Core, time: kotlinx.coroutines.test.TestCoroutineScheduler) = ConversationStore(
+        channel, core.core, CoroutineScope(kotlinx.coroutines.test.UnconfinedTestDispatcher(time)), FakeRules,
+    )
+
+    @Test
+    fun aQuoteWhoseOriginalIsNotLoadedLoadsItAndTintsIt() {
+        val core = Core()
+        val chat = timed(core, kotlinx.coroutines.test.TestCoroutineScheduler())
+        chat.open()
+        chat.rows(20, 21)
+        core.calls.clear()
+        chat.focus("id9")
+        assertEquals(listOf("at id9"), core.calls)
+        assertEquals(null, chat.state.value.focusKey)
+        chat.rows(8, 9, 10)
+        assertEquals(9L, chat.state.value.focusKey)
+        chat.clearFocus()
+        assertEquals("id9", chat.state.value.highlightedId)
+        assertEquals(null, chat.state.value.actionProblem)
+    }
+
+    @Test
+    fun aJumpThatFailsWithRowsOnScreenSaysSoAndTheNextOneStartsClean() {
+        val core = Core()
+        core.answers += CompletableDeferred(Unit)
+        core.answers += refused()
+        val chat = store(core)
+        chat.open()
+        chat.rows(1, 2)
+        chat.focus("id9")
+        assertEquals(MessageActionText.COULDNT_JUMP, chat.state.value.actionProblem)
+        assertEquals(ChatFace.Ready, chat.state.value.face)
+        chat.focus("id1")
+        assertEquals(null, chat.state.value.actionProblem)
+
+        // An open that is no jump keeps quiet over the rows it has.
+        val plain = Core()
+        plain.answers += refused()
+        val other = store(plain)
+        other.rows(1)
+        other.open()
+        assertEquals(null, other.state.value.actionProblem)
+    }
+
+    @Test
+    fun aSecondJumpStartsTheTintAgain() {
+        val time = kotlinx.coroutines.test.TestCoroutineScheduler()
+        val chat = timed(Core(), time)
+        chat.rows(1, 2)
+        chat.focus("id1")
+        chat.clearFocus()
+        time.advanceTimeBy(HIGHLIGHT_MS - 500)
+        chat.focus("id2")
+        chat.clearFocus()
+        // Past the first jump's end: the second's tint is still on.
+        time.advanceTimeBy(HIGHLIGHT_MS - 500)
+        assertEquals("id2", chat.state.value.highlightedId)
+        time.advanceTimeBy(501)
+        assertEquals(null, chat.state.value.highlightedId)
     }
 
     /** `atLiveEdge` is core's at once, the rows come by event: the screen must see them together. */

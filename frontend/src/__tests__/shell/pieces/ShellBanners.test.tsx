@@ -1,7 +1,7 @@
 /**
- * The new shell's banner row: the view (kit Alerts, most urgent first, as many as fit), the cap rule,
+ * The shell's banner row: the view (kit Alerts, most urgent first, as many as fit), the cap rule,
  * the three connection states with their grace period, read-out-once across remounts, and the model
- * fed from the headless state both shells share (data/).
+ * fed from the headless state in data/.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook, screen, within } from '@testing-library/react';
@@ -9,16 +9,14 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { KitProvider } from '../../../kit';
 import { renderWithKit } from '../../test-utils/renderWithKit';
-import { createFakeElectronAPI, emitOnSubscribe } from '../../test-utils/fakeElectronAPI';
 import { ShellBanners } from '../../../shell/lounge/pieces/ShellBanners';
 import {
-  CONNECTION_GRACE_MS,
   NO_BANNERS,
-  useShellBannersModel,
   visibleBanners,
   type ShellBannersModel,
 } from '../../../shell/lounge/pieces/shellBannersModel';
-import { connectAppUpdates } from '../../../data/appUpdate';
+import { CONNECTION_GRACE_MS } from '../../../data/connection';
+import { useShellBannersModel } from '../../../shell/lounge/pieces/useShellBannersModel';
 import { dismissDesktopSignInNotice, showDesktopSignInNotice } from '../../../data/signInNotice';
 import { forgetAllAnnouncements } from '../../../shell/bannerMemory';
 
@@ -42,7 +40,6 @@ const ring = vi.hoisted(() => ({
   prompt: null as null | {
     dmGroupId: string;
     callerName: string;
-    callerAvatarFileId: null;
     groupName: string;
     accept: () => Promise<'joined' | 'busy' | 'cancelled' | 'failed'>;
     decline: () => void;
@@ -71,9 +68,7 @@ const native = vi.hoisted(() => ({
     dismiss(): void;
   },
   open: vi.fn(),
-  move: null as null | { moved: boolean; text: string; actionLabel: string; onAction(): void; onLater(): void },
 }));
-vi.mock('../../../data/nativeMove', () => ({ useNativeMoveNotice: () => native.move }));
 vi.mock('../../../data/nativeAppNudge', () => ({
   useNativeAppNudge: () => native.nudge,
   openInNewTab: native.open,
@@ -85,12 +80,10 @@ const call = { callerName: 'Priya Diallo', groupName: 'Priya Diallo', onJoin: no
 const SIX: ShellBannersModel = {
   incomingCall: call,
   connection: 'unreachable',
-  signIn: { message: 'A desktop app just signed in to your account.', onDismiss: noop },
-  update: { state: 'ready', version: '1.4.0', onRestart: noop },
+  signIn: { message: 'Your account was signed in to on another device.', onDismiss: noop },
   webUpdate: { onReload: noop },
   install: { ios: false, onInstall: noop, onDismiss: noop },
   nativeApp,
-  nativeMove: null,
 };
 
 function renderBanners(model: Partial<ShellBannersModel>) {
@@ -145,7 +138,7 @@ describe('ShellBanners (the view)', () => {
 
   it('a banner that mounts again (a shell flip) is not read out again', async () => {
     const first = renderBanners({ connection: 'unreachable', signIn: SIX.signIn });
-    expect(screen.getByRole('alert')).toHaveTextContent(/desktop app/);
+    expect(screen.getByRole('alert')).toHaveTextContent(/signed in to on another device/);
     await vi.waitFor(() => expect(politeRegion()).toHaveTextContent("Can't reach the server"));
     first.unmount();
     renderBanners({ connection: 'unreachable', signIn: SIX.signIn });
@@ -157,26 +150,8 @@ describe('ShellBanners (the view)', () => {
 
   it('desktop sign-in: a warning the user dismisses', async () => {
     const onDismiss = vi.fn();
-    const { user } = renderBanners({ signIn: { message: 'A desktop app just signed in to your account.', onDismiss } });
+    const { user } = renderBanners({ signIn: { message: 'Your account was signed in to on another device.', onDismiss } });
     await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Dismiss' }));
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-  });
-
-  it('update: downloading (quiet), ready (Restart now), error (what happens next, no raw message)', async () => {
-    const { rerender, user } = renderBanners({ update: { state: 'downloading', progress: 41.6 } });
-    expect(screen.getByRole('note')).toHaveTextContent('Downloading an update (42%)');
-
-    const onRestart = vi.fn();
-    rerender(<ShellBanners {...NO_BANNERS} update={{ state: 'ready', version: '1.4.0', onRestart }} />);
-    expect(screen.getByRole('status')).toHaveTextContent('Version 1.4.0 is ready. The app restarts to install it.');
-    await user.click(screen.getByRole('button', { name: 'Restart now' }));
-    expect(onRestart).toHaveBeenCalledTimes(1);
-
-    const onDismiss = vi.fn();
-    rerender(<ShellBanners {...NO_BANNERS} update={{ state: 'error', onDismiss }} />);
-    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't download the update");
-    expect(screen.getByRole('alert')).toHaveTextContent('It tries again the next time the app starts.');
-    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
@@ -210,7 +185,7 @@ describe('ShellBanners (the view)', () => {
     expect(texts).toEqual([
       expect.stringContaining('is calling'),
       expect.stringContaining("Can't reach the server"),
-      expect.stringContaining('desktop app'),
+      expect.stringContaining('signed in to on another device'),
     ]);
   });
 });
@@ -238,7 +213,6 @@ describe('the native app offer', () => {
       { connection: 'offline' as const },
       { webUpdate: SIX.webUpdate },
       { install: SIX.install },
-      { update: { state: 'downloading' as const, progress: 1 } },
     ]) {
       expect(visibleBanners({ ...NO_BANNERS, ...other, nativeApp }, 'wide')).not.toContain('nativeApp');
     }
@@ -310,14 +284,13 @@ describe('visibleBanners (the cap rule)', () => {
     }
   });
 
-  it('the quiet ones (install, download progress) only when nothing else shows', () => {
-    const quiet = { ...NO_BANNERS, install: SIX.install, update: { state: 'downloading' as const, progress: 5 } };
-    expect(visibleBanners(quiet, 'wide')).toEqual(['install', 'downloading']);
+  it('the quiet one (install) only when nothing else shows', () => {
+    const quiet = { ...NO_BANNERS, install: SIX.install };
+    expect(visibleBanners(quiet, 'wide')).toEqual(['install']);
     expect(visibleBanners({ ...quiet, webUpdate: SIX.webUpdate }, 'wide')).toEqual(['webUpdate']);
   });
 
-  it('the update error before the update ready, and the web Reload waits while offline', () => {
-    expect(visibleBanners({ ...NO_BANNERS, update: { state: 'error', onDismiss: noop } }, 'wide')).toEqual(['updateError']);
+  it('the web Reload waits while offline', () => {
     expect(visibleBanners({ ...NO_BANNERS, webUpdate: SIX.webUpdate, connection: 'offline' }, 'wide')).toEqual(['connection']);
     expect(visibleBanners({ ...NO_BANNERS, webUpdate: SIX.webUpdate, connection: 'unreachable' }, 'wide')).toEqual([
       'connection',
@@ -395,13 +368,12 @@ describe('useShellBannersModel (from the shared state)', () => {
     expect(dismiss).toHaveBeenCalledTimes(1);
   });
 
-  it('follows the ringing call, the sign-in notice and the update store', () => {
+  it('follows the ringing call and the sign-in notice', () => {
     const accept = vi.fn(async () => 'joined' as const);
     const decline = vi.fn();
     ring.prompt = {
       dmGroupId: 'dm-hangout',
       callerName: 'Priya Diallo',
-      callerAvatarFileId: null,
       groupName: 'Hangout',
       accept,
       decline,
@@ -418,25 +390,9 @@ describe('useShellBannersModel (from the shared state)', () => {
     expect(toast.show).not.toHaveBeenCalled();
 
     act(() => showDesktopSignInNotice());
-    expect(result.current.signIn?.message).toMatch(/desktop app just signed in/i);
+    expect(result.current.signIn?.message).toMatch(/signed in to on another device/i);
     act(() => result.current.signIn?.onDismiss());
     expect(result.current.signIn).toBeNull();
-
-    const quitAndInstall = vi.fn();
-    let disconnect = () => undefined as void;
-    act(() => {
-      disconnect = connectAppUpdates(
-        createFakeElectronAPI({
-          onUpdateAvailable: emitOnSubscribe({ version: '1.4.0' }),
-          onUpdateDownloaded: emitOnSubscribe({ version: '1.4.0' }),
-          quitAndInstall,
-        }),
-      );
-    });
-    expect(result.current.update).toMatchObject({ state: 'ready', version: '1.4.0' });
-    if (result.current.update?.state === 'ready') result.current.update.onRestart();
-    expect(quitAndInstall).toHaveBeenCalledTimes(1);
-    act(() => disconnect());
   });
 
   it('a banner Join that loses the race says so and leaves the ring up', async () => {
@@ -444,7 +400,6 @@ describe('useShellBannersModel (from the shared state)', () => {
     ring.prompt = {
       dmGroupId: 'dm-hangout',
       callerName: 'Priya Diallo',
-      callerAvatarFileId: null,
       groupName: 'Hangout',
       accept,
       decline: vi.fn(),
@@ -462,7 +417,6 @@ describe('useShellBannersModel (from the shared state)', () => {
     ring.prompt = {
       dmGroupId: 'dm-hangout',
       callerName: 'Priya Diallo',
-      callerAvatarFileId: null,
       groupName: 'Hangout',
       accept,
       decline: vi.fn(),
@@ -473,39 +427,5 @@ describe('useShellBannersModel (from the shared state)', () => {
     });
     expect(navigate).not.toHaveBeenCalled();
     expect(accept).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("the desktop app's notice of the native app", () => {
-  const move = (over: Partial<NonNullable<ShellBannersModel['nativeMove']>> = {}) => ({
-    moved: false,
-    text: 'Semaphore Chat has a new desktop app that replaces this one.',
-    actionLabel: 'Get the new app',
-    onAction: vi.fn(),
-    onLater: vi.fn(),
-    ...over,
-  });
-
-  it('shows its text with its action and Later', async () => {
-    const nativeMove = move();
-    const { user } = renderBanners({ nativeMove });
-    expect(screen.getByText('Semaphore Chat has a new desktop app that replaces this one.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Get the new app' }));
-    await user.click(screen.getByRole('button', { name: 'Later' }));
-    expect(nativeMove.onAction).toHaveBeenCalledTimes(1);
-    expect(nativeMove.onLater).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(Object.entries({
-    incomingCall: call,
-    connection: 'offline' as const,
-    signIn: SIX.signIn,
-    update: SIX.update,
-    downloading: { state: 'downloading' as const, progress: 10 },
-    webUpdate: SIX.webUpdate,
-    install: SIX.install,
-  }))('never stacks on another banner (%s)', (key, value) => {
-    const model = { ...NO_BANNERS, nativeMove: move(), [key === 'downloading' ? 'update' : key]: value };
-    expect(visibleBanners(model, 'wide')).not.toContain('nativeMove');
   });
 });

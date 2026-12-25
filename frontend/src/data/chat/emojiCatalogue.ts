@@ -1,6 +1,6 @@
 /**
  * The built-in emoji catalogue (names for search, categories for the picker)
- * and the pure search rules both shells' pickers use. Headless: no UI imports.
+ * and the pure search rules the emoji pickers use. Headless: no UI imports.
  */
 
 // Emoji names for search functionality

@@ -1,5 +1,5 @@
 /**
- * A community's settings in the new shell (`/community/:communityId/settings`, `.../settings/:section`;
+ * A community's settings (`/community/:communityId/settings`, `.../settings/:section`;
  * shell/lounge/screens/CommunitySettingsScreen.tsx) in the real Lounge frame (#848 C4, U3a): Overview and Invites on the
  * template with their loading, error, empty and long states, the dialogs (create and delete an invite,
  * delete the community), the nav for each kind of manager, and create community (`/community/create`). Part 2: Channels
@@ -309,7 +309,7 @@ export const DeleteCommunityLongName = settingsStory('overview', {
 /** Someone who may only invite: the Invites section alone, no Delete community. */
 export const InvitesOnly = settingsStory(null, { actions: ['CREATE_INVITE'] });
 
-/** Someone who may manage roles and emoji only: their rows open the classic page; Overview is not theirs. */
+/** Someone who may manage roles and emoji only: those rows show; Overview is not theirs. */
 export const ClassicSectionsOnly = settingsStory(null, { actions: ['UPDATE_ROLE', 'MANAGE_EMOJIS'] });
 
 /** A member with nothing to manage who followed a link here. */
@@ -997,6 +997,11 @@ export const RoleEditorSearch = rolesStory({
 /** The role editor searched to the soundboard's permissions: their names and what each allows. */
 export const RoleEditorSoundboard = rolesStory({
   clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('Search permissions', 'soundboard')],
+});
+
+/** The role editor searched to the file permissions: only those the server has. */
+export const RoleEditorFiles = rolesStory({
+  clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('Search permissions', 'file')],
 });
 
 /** The role editor with the people searched, ready to add someone. */

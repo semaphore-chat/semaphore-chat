@@ -295,10 +295,14 @@ impl Core {
             }
             let them = state.w5b_standing(&community_id, &user_id);
             let status_key = key2(keys::TIMEOUT_STATUS, &community_id, &user_id);
+            // Who set it decides who may lift it, which the server answers (`canLift`; absent
+            // on an older one, which refuses the request itself).
+            let mut may_lift = true;
             let timed_out_until_ms = if me.has("READ_MEMBER") {
                 state.ensure_query(status_key.clone());
                 match state.w5b_value(&status_key) {
                     Some(W5bValue::TimeoutStatus(status)) if status.is_timed_out => {
+                        may_lift = status.can_lift.unwrap_or(true);
                         status.expires_at.map(|at| at.as_millisecond())
                     }
                     _ => None,
@@ -354,7 +358,7 @@ impl Core {
                 can_ban: ban && outranks,
                 can_kick: kick && outranks,
                 can_timeout: timeout && outranks,
-                can_remove_timeout: timed_out_until_ms.is_some() && timeout,
+                can_remove_timeout: timed_out_until_ms.is_some() && timeout && may_lift,
                 can_change_roles: roles_not_allowed.is_none(),
                 not_allowed,
                 ban_not_allowed: reason(ban, outranks),

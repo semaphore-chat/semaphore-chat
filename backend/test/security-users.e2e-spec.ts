@@ -1,3 +1,4 @@
+import { replyId, threadReply } from './helpers/thread-reply';
 import * as request from 'supertest';
 import { createHash, randomUUID } from 'crypto';
 import { ErrorCode } from '@semaphore-chat/shared';
@@ -18,6 +19,7 @@ import {
   E2E_INVITE_CODE,
 } from './helpers/e2e-app';
 import { DatabaseService } from '@/database/database.service';
+import { RoomSubscriptionHandler } from '@/rooms/room-subscription.handler';
 import { LivekitService } from '@/livekit/livekit.service';
 import { LivekitException } from '@/livekit/exceptions/livekit.exception';
 import { ReplayPassthroughService } from '@/livekit/replay-passthrough.service';
@@ -117,6 +119,26 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
       .set('Authorization', bearer(owner))
       .send({ userId: user.id, communityId: id })
       .expect(201);
+  }
+
+  /**
+   * Joining assigns the default role, and the server then re-applies the new
+   * member's voice grants in the background, after the request has answered.
+   * That walks the community's voice channels one LiveKit call at a time, so
+   * it can reach a channel the test has since joined them to. Wait it out
+   * before counting grants.
+   */
+  async function addToCommunityAndSettle(user: TestUser) {
+    // Private on the handler, so typed here to spy on it
+    const handler: object = app.get(RoomSubscriptionHandler);
+    const resync = jest.spyOn(
+      handler as { resyncVoiceGrants: () => Promise<void> },
+      'resyncVoiceGrants',
+    );
+    await addToCommunity(user);
+    expect(resync).toHaveBeenCalled();
+    await Promise.all(resync.mock.results.map((r) => r.value as Promise<void>));
+    resync.mockRestore();
   }
 
   async function createDm(
@@ -736,34 +758,6 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
 
       expect(await count(user)).toBe(0);
     });
-
-    it('lists and revokes your own subscriptions, and only yours', async () => {
-      const user = await newUser('push');
-      const other = await newUser('push');
-      const url = endpoint();
-      await subscribe(user, url).expect(201);
-
-      const list = await http()
-        .get('/api/push/subscriptions')
-        .set('Authorization', bearer(user))
-        .expect(200);
-      const rows = list.body as { id: string; endpointHost: string }[];
-      expect(rows).toHaveLength(1);
-      expect(rows[0].endpointHost).toBe('fcm.googleapis.com');
-      expect(JSON.stringify(rows)).not.toContain(url);
-
-      await http()
-        .delete(`/api/push/subscriptions/${rows[0].id}`)
-        .set('Authorization', bearer(other))
-        .expect(404);
-      expect(await count(user)).toBe(1);
-
-      await http()
-        .delete(`/api/push/subscriptions/${rows[0].id}`)
-        .set('Authorization', bearer(user))
-        .expect(200);
-      expect(await count(user)).toBe(0);
-    });
   });
 
   // ---------------------------------------------------------------------------
@@ -974,15 +968,17 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
       await expect(directMessage(blocker.id, dmId)).rejects.toMatchObject({
         status: 403,
       });
-      const reply = await http()
-        .post(`/api/threads/${parent.id}/replies`)
-        .set('Authorization', bearer(blocked))
-        .send({ spans: [{ type: 'PLAINTEXT', text: 'still here' }] })
-        .expect(403);
       // A specific code lets a client lock its composer (#641).
-      expect(reply.body).toMatchObject({
-        errorCode: ErrorCode.DM_BLOCKED,
-        message: 'You cannot message this user',
+      expect(
+        await threadReply(app, bearer(blocked), parent.id, {
+          spans: [{ type: 'PLAINTEXT', text: 'still here' }],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: {
+          errorCode: ErrorCode.DM_BLOCKED,
+          message: 'You cannot message this user',
+        },
       });
       await http()
         .post('/api/livekit/dm-token')
@@ -991,7 +987,7 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
         .expect(403);
 
       const history = await http()
-        .get(`/api/direct-messages/${dmId}/messages`)
+        .get(`/api/messages/group/${dmId}`)
         .set('Authorization', bearer(blocker))
         .expect(200);
       expect(
@@ -1188,7 +1184,7 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
 
     it('a server mute holds across leaving and rejoining until lifted', async () => {
       const user = await newUser('muted');
-      await addToCommunity(user);
+      await addToCommunityAndSettle(user);
       jest.spyOn(livekit, 'muteParticipant').mockResolvedValue(undefined);
 
       await signedWebhook('participant_joined', voiceChannelId, user.id);
@@ -1263,29 +1259,44 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
   // ---------------------------------------------------------------------------
   describe('thread replies', () => {
     const reply = (user: TestUser, parentId: string, body: object) =>
-      http()
-        .post(`/api/threads/${parentId}/replies`)
-        .set('Authorization', bearer(user))
-        .send(body);
+      threadReply(app, bearer(user), parentId, body);
 
     it.each([
-      ['spans that are no array', { spans: 'nope' }],
-      ['a span of an unknown type', { spans: [{ type: 'NOPE', text: 'x' }] }],
-      ['a span that is no object', { spans: ['nope'] }],
+      [
+        'spans that are no array',
+        { spans: 'nope' },
+        ErrorCode.VALIDATION_FAILED,
+      ],
+      [
+        'a span of an unknown type',
+        { spans: [{ type: 'NOPE', text: 'x' }] },
+        ErrorCode.VALIDATION_FAILED,
+      ],
+      [
+        'a span that is no object',
+        { spans: ['nope'] },
+        ErrorCode.VALIDATION_FAILED,
+      ],
       [
         'negative pending attachments',
         { spans: [{ type: 'PLAINTEXT', text: 'x' }], pendingAttachments: -1 },
+        ErrorCode.VALIDATION_FAILED,
       ],
       [
         'attachments that are no strings',
         { spans: [{ type: 'PLAINTEXT', text: 'x' }], attachments: [{}] },
+        // The socket DTO leaves the items to the service's ownership check
+        ErrorCode.FILE_NOT_OWNED,
       ],
-    ])('validates the REST body: %s', async (_what, body) => {
+    ])('refuses a bad body: %s', async (_what, body, errorCode) => {
       const parent = await seedMessage(member.id, {
         channelId: textChannelId,
       });
 
-      await reply(member, parent.id, body).expect(400);
+      expect(await reply(member, parent.id, body)).toMatchObject({
+        ok: false,
+        error: { errorCode },
+      });
     });
 
     it('accepts a normal reply, with the span fields clients send', async () => {
@@ -1293,36 +1304,42 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
         channelId: textChannelId,
       });
 
-      await reply(member, parent.id, {
-        spans: [
-          {
-            type: 'PLAINTEXT',
-            text: 'a reply',
-            userId: null,
-            specialKind: null,
-            communityId: null,
-            aliasId: null,
-          },
-        ],
-        attachments: [],
-      }).expect(201);
+      replyId(
+        await reply(member, parent.id, {
+          spans: [
+            {
+              type: 'PLAINTEXT',
+              text: 'a reply',
+              userId: null,
+              specialKind: null,
+              communityId: null,
+              aliasId: null,
+            },
+          ],
+          attachments: [],
+        }),
+      );
     });
 
     it('a removed parent takes no replies or subscribers, and its thread goes with it', async () => {
       const parent = await seedMessage(member.id, {
         channelId: textChannelId,
       });
-      await reply(member, parent.id, {
-        spans: [{ type: 'PLAINTEXT', text: 'said before removal' }],
-      }).expect(201);
+      replyId(
+        await reply(member, parent.id, {
+          spans: [{ type: 'PLAINTEXT', text: 'said before removal' }],
+        }),
+      );
       await db.message.update({
         where: { id: parent.id },
         data: { deletedAt: new Date() },
       });
 
-      await reply(member, parent.id, {
-        spans: [{ type: 'PLAINTEXT', text: 'said after removal' }],
-      }).expect(404);
+      expect(
+        await reply(member, parent.id, {
+          spans: [{ type: 'PLAINTEXT', text: 'said after removal' }],
+        }),
+      ).toMatchObject({ ok: false, error: { errorCode: ErrorCode.NOT_FOUND } });
       await http()
         .post(`/api/threads/${parent.id}/subscribe`)
         .set('Authorization', bearer(member))

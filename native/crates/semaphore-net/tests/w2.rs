@@ -505,7 +505,7 @@ async fn every_w2_call_over_the_wire() {
 
     // A path id that isn't a UUID is the server's 400, as a failure the UI can show.
     let error = core.leave_dm("not-a-uuid".into()).await.unwrap_err();
-    assert!(matches!(error, CoreError::Failed { .. }));
+    assert!(matches!(error, CoreError::Server { status: 400, .. }));
 
     let seen = answered(&server);
     for operation in [

@@ -24,7 +24,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: ci,
   retries: 0,
-  workers: ci ? 2 : undefined,
+  workers: ci ? 4 : undefined,
   reporter: ci
     ? [['list'], ['html', { open: 'never', outputFolder: './playwright-report/kit' }]]
     : [['list']],

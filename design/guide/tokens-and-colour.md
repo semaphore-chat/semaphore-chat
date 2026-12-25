@@ -123,6 +123,8 @@ The [Layouts](layouts.md) chapter says what changes at each width.
 |---|---|---|
 |gutter|8|The gap between islands and the padding around the screen|
 |messageGutter|62|Width of the avatar column in a message row: wide enough for "12:59 PM" at `text.small`|
+|settingsColumn|820|Widest the settings content column gets (the section and its footer)|
+|touchTarget|44|The least a control takes a press over on the web on a touch screen|
 |leftColumn|288|Width of the left column|
 |rightColumn|264|Width of the right column|
 |threadColumn|400|Width of the right column while it holds a conversation (a thread)|

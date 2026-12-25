@@ -1,6 +1,6 @@
 /**
  * Instance admin > Settings (#848 C4): the instance's name and description, who may register, and the storage limits,
- * as the classic page edits them. Reading needs `READ_INSTANCE_SETTINGS`, saving `UPDATE_INSTANCE_SETTINGS`; the server
+ * Reading needs `READ_INSTANCE_SETTINGS`, saving `UPDATE_INSTANCE_SETTINGS`; the server
  * validates the two storage values and its message is shown when it refuses.
  */
 import { useState, type JSX } from 'react';

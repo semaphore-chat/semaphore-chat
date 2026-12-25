@@ -7119,6 +7119,642 @@
         ]
       }
     },
+    "/api/notifications": {
+      "get": {
+        "operationId": "NotificationsController_getNotifications",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "default": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "unreadOnly",
+            "required": false,
+            "in": "query",
+            "description": "Only return unread notifications. Absent means all of them.",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "includeDismissed",
+            "required": false,
+            "in": "query",
+            "description": "Include dismissed notifications in the page and total. Defaults to true.",
+            "schema": {
+              "default": true,
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationListResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get notifications for current user with pagination\nGET /notifications?unreadOnly=true&limit=50&offset=0",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/unread-count": {
+      "get": {
+        "operationId": "NotificationsController_getUnreadCount",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCountResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get unread notification count\nGET /notifications/unread-count",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/{id}/read": {
+      "post": {
+        "operationId": "NotificationsController_markAsRead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Mark a notification as read\nPOST /notifications/:id/read",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/read-all": {
+      "post": {
+        "operationId": "NotificationsController_markAllAsRead",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCountResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Mark all notifications as read\nPOST /notifications/read-all",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/{id}/dismiss": {
+      "post": {
+        "operationId": "NotificationsController_dismissNotification",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Dismiss a notification\nPOST /notifications/:id/dismiss",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/{id}": {
+      "delete": {
+        "operationId": "NotificationsController_deleteNotification",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Delete a notification\nDELETE /notifications/:id",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/settings": {
+      "get": {
+        "operationId": "NotificationsController_getSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserNotificationSettingsDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get user notification settings\nGET /notifications/settings",
+        "tags": [
+          "Notifications"
+        ]
+      },
+      "put": {
+        "operationId": "NotificationsController_updateSettings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserNotificationSettingsDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Update user notification settings\nPUT /notifications/settings",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/channel-overrides": {
+      "get": {
+        "operationId": "NotificationsController_getChannelOverrides",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChannelNotificationOverrideDto"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "All of the current user's channel notification overrides, for channels they\ncan still see\nGET /notifications/channel-overrides",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/channels/{channelId}/override": {
+      "get": {
+        "operationId": "NotificationsController_getChannelOverride",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The override, or null when the user has none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ChannelNotificationOverrideDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get channel notification override\nGET /notifications/channels/:channelId/override\n\nAnswers JSON null when the user has no override: an empty 200 body cannot\nbe decoded by generated API clients.",
+        "tags": [
+          "Notifications"
+        ]
+      },
+      "put": {
+        "operationId": "NotificationsController_setChannelOverride",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateChannelOverrideDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelNotificationOverrideDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Set channel notification override\nPUT /notifications/channels/:channelId/override",
+        "tags": [
+          "Notifications"
+        ]
+      },
+      "delete": {
+        "operationId": "NotificationsController_deleteChannelOverride",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Delete channel notification override\nDELETE /notifications/channels/:channelId/override",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/debug/send-test": {
+      "post": {
+        "operationId": "NotificationsController_sendTestNotification",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendTestNotificationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebugNotificationResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "DEBUG: Send a test notification to the current user\nPOST /notifications/debug/send-test\nOnly available to OWNER users",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/debug/subscriptions": {
+      "get": {
+        "operationId": "NotificationsController_getDebugSubscriptions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebugSubscriptionsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "DEBUG: Get all push subscriptions for current user\nGET /notifications/debug/subscriptions\nOnly available to OWNER users",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/debug/clear-all": {
+      "delete": {
+        "operationId": "NotificationsController_clearDebugSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearNotificationDataResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "DEBUG: Clear all notification settings for current user\nDELETE /notifications/debug/clear-all\nOnly available to OWNER users",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/push/mark-read": {
+      "post": {
+        "operationId": "PushActionsController_markRead",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushMarkReadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessMessageDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Mark a notification as read from a push notification action button.\nPOST /notifications/push/mark-read",
+        "tags": [
+          "PushActions"
+        ]
+      }
+    },
     "/api/moderation/ban/{communityId}/{userId}": {
       "post": {
         "operationId": "ModerationController_banUser",
@@ -8114,642 +8750,6 @@
         "summary": "Get all users who have read a specific message\nGET /read-receipts/message/:messageId/readers?channelId=xxx or ?directMessageGroupId=xxx",
         "tags": [
           "ReadReceipts"
-        ]
-      }
-    },
-    "/api/notifications": {
-      "get": {
-        "operationId": "NotificationsController_getNotifications",
-        "parameters": [
-          {
-            "name": "limit",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "minimum": 1,
-              "maximum": 100,
-              "default": 50,
-              "type": "integer"
-            }
-          },
-          {
-            "name": "offset",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "minimum": 0,
-              "default": 0,
-              "type": "integer"
-            }
-          },
-          {
-            "name": "unreadOnly",
-            "required": false,
-            "in": "query",
-            "description": "Only return unread notifications. Absent means all of them.",
-            "schema": {
-              "default": false,
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "includeDismissed",
-            "required": false,
-            "in": "query",
-            "description": "Include dismissed notifications in the page and total. Defaults to true.",
-            "schema": {
-              "default": true,
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationListResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get notifications for current user with pagination\nGET /notifications?unreadOnly=true&limit=50&offset=0",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/unread-count": {
-      "get": {
-        "operationId": "NotificationsController_getUnreadCount",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnreadCountResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get unread notification count\nGET /notifications/unread-count",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/{id}/read": {
-      "post": {
-        "operationId": "NotificationsController_markAsRead",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Mark a notification as read\nPOST /notifications/:id/read",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/read-all": {
-      "post": {
-        "operationId": "NotificationsController_markAllAsRead",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnreadCountResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Mark all notifications as read\nPOST /notifications/read-all",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/{id}/dismiss": {
-      "post": {
-        "operationId": "NotificationsController_dismissNotification",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Dismiss a notification\nPOST /notifications/:id/dismiss",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/{id}": {
-      "delete": {
-        "operationId": "NotificationsController_deleteNotification",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Delete a notification\nDELETE /notifications/:id",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/settings": {
-      "get": {
-        "operationId": "NotificationsController_getSettings",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserNotificationSettingsDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get user notification settings\nGET /notifications/settings",
-        "tags": [
-          "Notifications"
-        ]
-      },
-      "put": {
-        "operationId": "NotificationsController_updateSettings",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateNotificationSettingsDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserNotificationSettingsDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Update user notification settings\nPUT /notifications/settings",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/channel-overrides": {
-      "get": {
-        "operationId": "NotificationsController_getChannelOverrides",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ChannelNotificationOverrideDto"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "All of the current user's channel notification overrides, for channels they\ncan still see\nGET /notifications/channel-overrides",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/channels/{channelId}/override": {
-      "get": {
-        "operationId": "NotificationsController_getChannelOverride",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The override, or null when the user has none",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "nullable": true,
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/ChannelNotificationOverrideDto"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get channel notification override\nGET /notifications/channels/:channelId/override\n\nAnswers JSON null when the user has no override: an empty 200 body cannot\nbe decoded by generated API clients.",
-        "tags": [
-          "Notifications"
-        ]
-      },
-      "put": {
-        "operationId": "NotificationsController_setChannelOverride",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateChannelOverrideDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChannelNotificationOverrideDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Set channel notification override\nPUT /notifications/channels/:channelId/override",
-        "tags": [
-          "Notifications"
-        ]
-      },
-      "delete": {
-        "operationId": "NotificationsController_deleteChannelOverride",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Delete channel notification override\nDELETE /notifications/channels/:channelId/override",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/debug/send-test": {
-      "post": {
-        "operationId": "NotificationsController_sendTestNotification",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SendTestNotificationDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DebugNotificationResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "DEBUG: Send a test notification to the current user\nPOST /notifications/debug/send-test\nOnly available to OWNER users",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/debug/subscriptions": {
-      "get": {
-        "operationId": "NotificationsController_getDebugSubscriptions",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DebugSubscriptionsResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "DEBUG: Get all push subscriptions for current user\nGET /notifications/debug/subscriptions\nOnly available to OWNER users",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/debug/clear-all": {
-      "delete": {
-        "operationId": "NotificationsController_clearDebugSettings",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClearNotificationDataResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "DEBUG: Clear all notification settings for current user\nDELETE /notifications/debug/clear-all\nOnly available to OWNER users",
-        "tags": [
-          "Notifications"
-        ]
-      }
-    },
-    "/api/notifications/push/mark-read": {
-      "post": {
-        "operationId": "PushActionsController_markRead",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PushMarkReadDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessMessageDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Mark a notification as read from a push notification action button.\nPOST /notifications/push/mark-read",
-        "tags": [
-          "PushActions"
         ]
       }
     },
@@ -13262,6 +13262,25 @@
           "url"
         ]
       },
+      "WebhookInfoDto": {
+        "type": "object",
+        "properties": {
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
       "SpanDto": {
         "type": "object",
         "properties": {
@@ -13339,6 +13358,16 @@
             "nullable": true,
             "format": "date-time"
           },
+          "webhook": {
+            "nullable": true,
+            "description": "The webhook the quoted post came through; null when a person wrote it.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WebhookInfoDto"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -13359,25 +13388,6 @@
           "id",
           "authorId",
           "spans"
-        ]
-      },
-      "WebhookInfoDto": {
-        "type": "object",
-        "properties": {
-          "avatarUrl": {
-            "type": "string",
-            "nullable": true
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name"
         ]
       },
       "FileType": {
@@ -15442,6 +15452,489 @@
           "memberCount"
         ]
       },
+      "NotificationType": {
+        "type": "string",
+        "enum": [
+          "USER_MENTION",
+          "SPECIAL_MENTION",
+          "DIRECT_MESSAGE",
+          "CHANNEL_MESSAGE",
+          "THREAD_REPLY"
+        ]
+      },
+      "NotificationAuthorDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string",
+            "nullable": true
+          },
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "displayName",
+          "avatarUrl"
+        ]
+      },
+      "NotificationMessageDto": {
+        "type": "object",
+        "properties": {
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpanDto"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string",
+            "nullable": true
+          },
+          "directMessageGroupId": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "spans",
+          "id",
+          "channelId",
+          "directMessageGroupId"
+        ]
+      },
+      "NotificationDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NotificationType"
+              }
+            ]
+          },
+          "channelName": {
+            "type": "string",
+            "nullable": true,
+            "description": "The channel's name, for clients showing it without the channel list."
+          },
+          "id": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string",
+            "nullable": true
+          },
+          "channelId": {
+            "type": "string",
+            "nullable": true
+          },
+          "directMessageGroupId": {
+            "type": "string",
+            "nullable": true
+          },
+          "communityId": {
+            "type": "string",
+            "nullable": true
+          },
+          "authorId": {
+            "type": "string"
+          },
+          "parentMessageId": {
+            "type": "string",
+            "nullable": true
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "dismissed": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "author": {
+            "$ref": "#/components/schemas/NotificationAuthorDto"
+          },
+          "message": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NotificationMessageDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "userId",
+          "messageId",
+          "channelId",
+          "directMessageGroupId",
+          "authorId",
+          "parentMessageId",
+          "read",
+          "dismissed",
+          "createdAt"
+        ]
+      },
+      "NotificationListResponseDto": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "unreadCount": {
+            "type": "integer"
+          },
+          "notifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationDto"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "unreadCount",
+          "notifications"
+        ]
+      },
+      "UnreadCountResponseDto": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ]
+      },
+      "UserNotificationSettingsDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "desktopEnabled": {
+            "type": "boolean"
+          },
+          "playSound": {
+            "type": "boolean"
+          },
+          "soundType": {
+            "type": "string"
+          },
+          "doNotDisturb": {
+            "type": "boolean"
+          },
+          "dndStartTime": {
+            "type": "string",
+            "nullable": true
+          },
+          "dndEndTime": {
+            "type": "string",
+            "nullable": true
+          },
+          "dndTimezone": {
+            "type": "string",
+            "nullable": true
+          },
+          "defaultChannelLevel": {
+            "type": "string"
+          },
+          "dmNotifications": {
+            "type": "boolean"
+          },
+          "friendRequestNotifications": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "desktopEnabled",
+          "playSound",
+          "soundType",
+          "doNotDisturb",
+          "dndStartTime",
+          "dndEndTime",
+          "dndTimezone",
+          "defaultChannelLevel",
+          "dmNotifications",
+          "friendRequestNotifications",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "NotificationSoundType": {
+        "type": "string",
+        "enum": [
+          "default",
+          "mention",
+          "dm"
+        ]
+      },
+      "NotificationLevel": {
+        "type": "string",
+        "enum": [
+          "all",
+          "mentions",
+          "none"
+        ]
+      },
+      "UpdateNotificationSettingsDto": {
+        "type": "object",
+        "properties": {
+          "soundType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NotificationSoundType"
+              }
+            ]
+          },
+          "dndStartTime": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^([01]\\d|2[0-3]):([0-5]\\d)$",
+            "description": "Start of the DND window, HH:mm (24-hour). null or an empty string clears it."
+          },
+          "dndEndTime": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^([01]\\d|2[0-3]):([0-5]\\d)$",
+            "description": "End of the DND window, HH:mm (24-hour). null or an empty string clears it."
+          },
+          "dndTimezone": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^[A-Za-z_]+(\\/[A-Za-z0-9_+-]+)*$",
+            "description": "IANA timezone for the DND window. null or an empty string clears it."
+          },
+          "defaultChannelLevel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NotificationLevel"
+              }
+            ]
+          },
+          "desktopEnabled": {
+            "type": "boolean"
+          },
+          "playSound": {
+            "type": "boolean"
+          },
+          "doNotDisturb": {
+            "type": "boolean"
+          },
+          "dmNotifications": {
+            "type": "boolean"
+          },
+          "friendRequestNotifications": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ChannelNotificationOverrideDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "channelId",
+          "level",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "UpdateChannelOverrideDto": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NotificationLevel"
+              }
+            ]
+          }
+        },
+        "required": [
+          "level"
+        ]
+      },
+      "SendTestNotificationDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NotificationType"
+              }
+            ]
+          },
+          "customMessage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "DebugNotificationResponseDto": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "notification": {
+            "$ref": "#/components/schemas/NotificationDto"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "notification",
+          "message"
+        ]
+      },
+      "DebugPushSubscriptionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "userAgent": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "endpoint",
+          "createdAt"
+        ]
+      },
+      "DebugSubscriptionsResponseDto": {
+        "type": "object",
+        "properties": {
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DebugPushSubscriptionDto"
+            }
+          },
+          "count": {
+            "type": "integer"
+          },
+          "pushEnabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "subscriptions",
+          "count",
+          "pushEnabled"
+        ]
+      },
+      "ClearNotificationDataResponseDto": {
+        "type": "object",
+        "properties": {
+          "notificationsDeleted": {
+            "type": "integer"
+          },
+          "settingsDeleted": {
+            "type": "integer"
+          },
+          "overridesDeleted": {
+            "type": "integer"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "notificationsDeleted",
+          "settingsDeleted",
+          "overridesDeleted",
+          "success",
+          "message"
+        ]
+      },
+      "PushMarkReadDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Signed action token embedded in the push payload (data.markReadToken)."
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
       "ModerationBanUserDto": {
         "type": "object",
         "properties": {
@@ -15679,6 +16172,10 @@
           "expiresAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "canLift": {
+            "type": "boolean",
+            "description": "Whether the caller may lift this timeout as far as who set it goes: not\ntheir own, and not set by a higher role (the instance owner skips both).\nRemoving it needs TIMEOUT_USER. Absent when there is no timeout, and for\ncallers without that permission."
           }
         },
         "required": [
@@ -16168,489 +16665,6 @@
           "displayName",
           "avatarUrl",
           "readAt"
-        ]
-      },
-      "NotificationType": {
-        "type": "string",
-        "enum": [
-          "USER_MENTION",
-          "SPECIAL_MENTION",
-          "DIRECT_MESSAGE",
-          "CHANNEL_MESSAGE",
-          "THREAD_REPLY"
-        ]
-      },
-      "NotificationAuthorDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "username": {
-            "type": "string"
-          },
-          "displayName": {
-            "type": "string",
-            "nullable": true
-          },
-          "avatarUrl": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "id",
-          "username",
-          "displayName",
-          "avatarUrl"
-        ]
-      },
-      "NotificationMessageDto": {
-        "type": "object",
-        "properties": {
-          "spans": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SpanDto"
-            }
-          },
-          "id": {
-            "type": "string"
-          },
-          "channelId": {
-            "type": "string",
-            "nullable": true
-          },
-          "directMessageGroupId": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "spans",
-          "id",
-          "channelId",
-          "directMessageGroupId"
-        ]
-      },
-      "NotificationDto": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/NotificationType"
-              }
-            ]
-          },
-          "channelName": {
-            "type": "string",
-            "nullable": true,
-            "description": "The channel's name, for clients showing it without the channel list."
-          },
-          "id": {
-            "type": "string"
-          },
-          "userId": {
-            "type": "string"
-          },
-          "messageId": {
-            "type": "string",
-            "nullable": true
-          },
-          "channelId": {
-            "type": "string",
-            "nullable": true
-          },
-          "directMessageGroupId": {
-            "type": "string",
-            "nullable": true
-          },
-          "communityId": {
-            "type": "string",
-            "nullable": true
-          },
-          "authorId": {
-            "type": "string"
-          },
-          "parentMessageId": {
-            "type": "string",
-            "nullable": true
-          },
-          "read": {
-            "type": "boolean"
-          },
-          "dismissed": {
-            "type": "boolean"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "author": {
-            "$ref": "#/components/schemas/NotificationAuthorDto"
-          },
-          "message": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/NotificationMessageDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "type",
-          "id",
-          "userId",
-          "messageId",
-          "channelId",
-          "directMessageGroupId",
-          "authorId",
-          "parentMessageId",
-          "read",
-          "dismissed",
-          "createdAt"
-        ]
-      },
-      "NotificationListResponseDto": {
-        "type": "object",
-        "properties": {
-          "total": {
-            "type": "integer"
-          },
-          "unreadCount": {
-            "type": "integer"
-          },
-          "notifications": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NotificationDto"
-            }
-          }
-        },
-        "required": [
-          "total",
-          "unreadCount",
-          "notifications"
-        ]
-      },
-      "UnreadCountResponseDto": {
-        "type": "object",
-        "properties": {
-          "count": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "count"
-        ]
-      },
-      "UserNotificationSettingsDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "userId": {
-            "type": "string"
-          },
-          "desktopEnabled": {
-            "type": "boolean"
-          },
-          "playSound": {
-            "type": "boolean"
-          },
-          "soundType": {
-            "type": "string"
-          },
-          "doNotDisturb": {
-            "type": "boolean"
-          },
-          "dndStartTime": {
-            "type": "string",
-            "nullable": true
-          },
-          "dndEndTime": {
-            "type": "string",
-            "nullable": true
-          },
-          "dndTimezone": {
-            "type": "string",
-            "nullable": true
-          },
-          "defaultChannelLevel": {
-            "type": "string"
-          },
-          "dmNotifications": {
-            "type": "boolean"
-          },
-          "friendRequestNotifications": {
-            "type": "boolean"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "updatedAt": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "userId",
-          "desktopEnabled",
-          "playSound",
-          "soundType",
-          "doNotDisturb",
-          "dndStartTime",
-          "dndEndTime",
-          "dndTimezone",
-          "defaultChannelLevel",
-          "dmNotifications",
-          "friendRequestNotifications",
-          "createdAt",
-          "updatedAt"
-        ]
-      },
-      "NotificationSoundType": {
-        "type": "string",
-        "enum": [
-          "default",
-          "mention",
-          "dm"
-        ]
-      },
-      "NotificationLevel": {
-        "type": "string",
-        "enum": [
-          "all",
-          "mentions",
-          "none"
-        ]
-      },
-      "UpdateNotificationSettingsDto": {
-        "type": "object",
-        "properties": {
-          "soundType": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/NotificationSoundType"
-              }
-            ]
-          },
-          "dndStartTime": {
-            "type": "string",
-            "nullable": true,
-            "pattern": "^([01]\\d|2[0-3]):([0-5]\\d)$",
-            "description": "Start of the DND window, HH:mm (24-hour). null or an empty string clears it."
-          },
-          "dndEndTime": {
-            "type": "string",
-            "nullable": true,
-            "pattern": "^([01]\\d|2[0-3]):([0-5]\\d)$",
-            "description": "End of the DND window, HH:mm (24-hour). null or an empty string clears it."
-          },
-          "dndTimezone": {
-            "type": "string",
-            "nullable": true,
-            "pattern": "^[A-Za-z_]+(\\/[A-Za-z0-9_+-]+)*$",
-            "description": "IANA timezone for the DND window. null or an empty string clears it."
-          },
-          "defaultChannelLevel": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/NotificationLevel"
-              }
-            ]
-          },
-          "desktopEnabled": {
-            "type": "boolean"
-          },
-          "playSound": {
-            "type": "boolean"
-          },
-          "doNotDisturb": {
-            "type": "boolean"
-          },
-          "dmNotifications": {
-            "type": "boolean"
-          },
-          "friendRequestNotifications": {
-            "type": "boolean"
-          }
-        }
-      },
-      "ChannelNotificationOverrideDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "userId": {
-            "type": "string"
-          },
-          "channelId": {
-            "type": "string"
-          },
-          "level": {
-            "type": "string"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "updatedAt": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "userId",
-          "channelId",
-          "level",
-          "createdAt",
-          "updatedAt"
-        ]
-      },
-      "UpdateChannelOverrideDto": {
-        "type": "object",
-        "properties": {
-          "level": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/NotificationLevel"
-              }
-            ]
-          }
-        },
-        "required": [
-          "level"
-        ]
-      },
-      "SendTestNotificationDto": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/NotificationType"
-              }
-            ]
-          },
-          "customMessage": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "DebugNotificationResponseDto": {
-        "type": "object",
-        "properties": {
-          "success": {
-            "type": "boolean"
-          },
-          "notification": {
-            "$ref": "#/components/schemas/NotificationDto"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "success",
-          "notification",
-          "message"
-        ]
-      },
-      "DebugPushSubscriptionDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "endpoint": {
-            "type": "string"
-          },
-          "userAgent": {
-            "type": "string",
-            "nullable": true
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "endpoint",
-          "createdAt"
-        ]
-      },
-      "DebugSubscriptionsResponseDto": {
-        "type": "object",
-        "properties": {
-          "subscriptions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DebugPushSubscriptionDto"
-            }
-          },
-          "count": {
-            "type": "integer"
-          },
-          "pushEnabled": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "subscriptions",
-          "count",
-          "pushEnabled"
-        ]
-      },
-      "ClearNotificationDataResponseDto": {
-        "type": "object",
-        "properties": {
-          "notificationsDeleted": {
-            "type": "integer"
-          },
-          "settingsDeleted": {
-            "type": "integer"
-          },
-          "overridesDeleted": {
-            "type": "integer"
-          },
-          "success": {
-            "type": "boolean"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "notificationsDeleted",
-          "settingsDeleted",
-          "overridesDeleted",
-          "success",
-          "message"
-        ]
-      },
-      "PushMarkReadDto": {
-        "type": "object",
-        "properties": {
-          "token": {
-            "type": "string",
-            "description": "Signed action token embedded in the push payload (data.markReadToken)."
-          }
-        },
-        "required": [
-          "token"
         ]
       },
       "ChannelCapabilitiesDto": {
@@ -17544,9 +17558,6 @@
           "matchSystem": {
             "type": "boolean"
           },
-          "newDesign": {
-            "type": "boolean"
-          },
           "loadRemoteContent": {
             "type": "boolean",
             "description": "Load pictures, site icons, GIFs and webhook avatars from other sites automatically."
@@ -17568,7 +17579,6 @@
           "intensity",
           "baseColor",
           "matchSystem",
-          "newDesign",
           "loadRemoteContent",
           "createdAt",
           "updatedAt"
@@ -17639,10 +17649,6 @@
           "matchSystem": {
             "type": "boolean",
             "description": "Follow the operating system light/dark setting"
-          },
-          "newDesign": {
-            "type": "boolean",
-            "description": "Use the new design"
           },
           "loadRemoteContent": {
             "type": "boolean",
@@ -19958,6 +19964,18 @@
             "type": "string"
           }
         }
+      },
+      "SubscribeAllResultDto": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "False when joining failed part way: some rooms are missing, so the client\nasks again."
+          }
+        },
+        "required": [
+          "ok"
+        ]
       },
       "ReauthenticateError": {
         "type": "string",

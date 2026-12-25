@@ -13,12 +13,12 @@ use async_trait::async_trait;
 use common::until;
 use semaphore_core::lifecycle::ConnectionState;
 use semaphore_core::model::{
-    CaptureRequest, ClipDestination, LoadState, LocalMediaView, LocalShare, ReplayClipResult,
-    ReplayMinutes, ReplayState, ScreenShareRequest, SessionState, ShareTracks, SoundCue,
-    VideoDemand, VoiceRoom, VoiceStatus, VoiceView,
+    CaptureRequest, ClipDestination, LoadState, LocalMediaView, LocalShare, MediaDiagnostics,
+    ReplayClipResult, ReplayMinutes, ReplayState, ScreenShareRequest, SessionState, ShareTracks,
+    SoundCue, VideoDemand, VoiceRoom, VoiceStatus, VoiceView, WatchedStream,
 };
 use semaphore_core::platform::{
-    Clock, CoreError, CoreEvent, EventSink, MediaEngine, ScreenShareStarted, SecretStore,
+    Clock, CoreError, CoreEvent, EventSink, MediaEngine, MicStart, ScreenShareStarted, SecretStore,
 };
 use semaphore_core::{Core, Services};
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource, entity_uuid};
@@ -119,6 +119,39 @@ impl MediaEngine for StandInMedia {
     async fn play_soundboard(&self, sound_id: String, bytes: Vec<u8>) -> Result<(), CoreError> {
         self.sounds.lock().unwrap().push((sound_id, bytes));
         Ok(())
+    }
+    fn set_room_muted(&self) {}
+    fn start_with(&self, _call: u64, _start: MicStart) {}
+    fn set_watched_streams(&self, _watched: Vec<WatchedStream>) {}
+    fn connectivity_changed(&self, _available: bool) {}
+    async fn set_camera(&self, _on: bool) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn stop_screen_share(&self) {}
+    fn stop_soundboard(&self) {}
+    fn plays_sound_events(&self) -> bool {
+        false
+    }
+    async fn play_sound_event(
+        &self,
+        _play_id: String,
+        _identity: String,
+        _file_id: String,
+        _bytes: Vec<u8>,
+        _start_within_ms: u64,
+    ) -> Result<Option<u32>, CoreError> {
+        Ok(None)
+    }
+    fn stop_sound_event(&self, _play_id: String) {}
+    fn set_soundboard_volume(&self, _percent: u32) {}
+    fn set_soundboard_muted(&self, _identity: String, _muted: bool) {}
+    fn can_send_soundboard_track(&self) -> bool {
+        false
+    }
+    fn set_participant_volume(&self, _identity: String, _percent: u32) {}
+    fn set_screen_share_volume(&self, _identity: String, _percent: u32) {}
+    async fn diagnostics(&self) -> Option<MediaDiagnostics> {
+        None
     }
 }
 

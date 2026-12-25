@@ -1088,7 +1088,6 @@ async fn appearance_settings_are_created_on_first_read_and_updated_partially() {
     // The backend's `DEFAULT_BASE_COLOR`, and the accent its nearest primary names.
     assert_eq!(first["baseColor"], "#8e75ff");
     assert_eq!(first["matchSystem"], false);
-    assert_eq!(first["newDesign"], true);
     assert_eq!(first["userId"], entity_uuid("me"));
     assert!(is_uuid(first["id"].as_str().unwrap()));
     let (_, again) = api.get("/api/appearance-settings", &token).await;
@@ -1196,13 +1195,13 @@ async fn the_base_colour_and_match_system_round_trip() {
     assert_eq!(echo["baseColor"], "#ff9a6b");
     assert_eq!(echo["themeMode"], "light");
 
-    // A different accent derives its primary instead, and `newDesign` is kept as sent.
+    // A different accent derives its primary instead.
     let (status, changed) = api
         .send(
             reqwest::Method::PATCH,
             "/api/appearance-settings",
             &token,
-            json!({ "accentColor": "rose", "matchSystem": false, "newDesign": false }),
+            json!({ "accentColor": "rose", "matchSystem": false }),
         )
         .await;
     assert_eq!(status, 200, "{changed}");
@@ -1210,15 +1209,9 @@ async fn the_base_colour_and_match_system_round_trip() {
         (
             &changed["baseColor"],
             &changed["accentColor"],
-            &changed["matchSystem"],
-            &changed["newDesign"]
+            &changed["matchSystem"]
         ),
-        (
-            &json!("#f43f5e"),
-            &json!("rose"),
-            &json!(false),
-            &json!(false)
-        )
+        (&json!("#f43f5e"), &json!("rose"), &json!(false))
     );
 
     // Not a #rrggbb colour, as the backend's `Matches` refuses it.
@@ -1268,18 +1261,8 @@ async fn a_first_patch_with_an_accent_derives_its_base_as_the_backend_does() {
     );
     // The rest of the row is still the server's defaults.
     assert_eq!(
-        (
-            &row["themeMode"],
-            &row["intensity"],
-            &row["matchSystem"],
-            &row["newDesign"]
-        ),
-        (
-            &json!("dark"),
-            &json!("minimal"),
-            &json!(false),
-            &json!(true)
-        )
+        (&row["themeMode"], &row["intensity"], &row["matchSystem"]),
+        (&json!("dark"), &json!("minimal"), &json!(false))
     );
     // And that row is the one read afterwards, not the defaults.
     assert_eq!(api.get("/api/appearance-settings", &token).await.1, row);

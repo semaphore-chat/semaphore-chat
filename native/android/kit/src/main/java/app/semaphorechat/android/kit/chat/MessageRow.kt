@@ -11,6 +11,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +54,7 @@ import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
@@ -82,6 +88,15 @@ object ChatKitText {
     /** The author's name, pressable when the row opens profiles. */
     const val AUTHOR_TAG = "message-author"
     const val OPEN_PROFILE = "Open profile"
+    /** The tag after an integration's name, so its post is not taken for a person's (the desktop's). */
+    const val APP_TAG = "APP"
+    const val PINNED = "Pinned"
+    /** What a tap on a reply's quote does. */
+    const val OPEN_QUOTE = "Show the original message"
+    /** The quote, when it is tappable, for tests. */
+    const val QUOTE_TAG = "message-quote"
+    /** The row a jump went to, for tests. */
+    const val HIGHLIGHT_TAG = "message-highlighted"
     fun replies(count: Int) = if (count == 1) "1 reply" else "$count replies"
 }
 
@@ -92,8 +107,11 @@ object ChatKitText {
  * is dimmed and says "Sending…"; a failed one says why it wasn't sent, with Retry ([onRetry], busy
  * while it runs) and Delete ([onDelete]) when given. [attachments] draws the files under the words; [reactions] draws the reaction chips under them; [onLongPress] opens the message's actions; [extras] are lines for what this
  * build does not draw yet. [onOpenThread] makes "N replies" open the thread; [seen] goes under it.
+ * [highlighted] is the jump target's stronger tint, faded in and out (at once with animations off).
+ * [tag] follows the name, [pinned] marks a pinned message, [lastReply] goes beside the reply
+ * count, [removedBy] under "Message removed", and [onOpenQuote] makes the quote tappable.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun MessageRow(
     author: String,
@@ -126,16 +144,33 @@ fun MessageRow(
     seen: (@Composable () -> Unit)? = null,
     /** The author's role name colour ([roleColour]); a mentioned row draws the name in `text`. */
     authorColour: Color? = null,
+    highlighted: Boolean = false,
+    tag: String? = null,
+    pinned: Boolean = false,
+    lastReply: String? = null,
+    removedBy: String? = null,
+    onOpenQuote: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val under = palette.tintBase(Kit.surface)
     val rail = palette.accent
     val railWidth = Tokens.Border.Selected
-    val background = if (mentioned) mix(palette.accent, under, Tokens.State.Pressed) else under
+    val background by animateColorAsState(
+        when {
+            highlighted -> mix(palette.accent, under, Tokens.State.HoverOnFill)
+            mentioned -> mix(palette.accent, under, Tokens.State.Pressed)
+            else -> under
+        },
+        tween(Tokens.Motion.SlowMs.toInt()),
+        label = "row-tint",
+    )
+    // A tinted row draws the name, and its quote's, in `text`: a role colour would be too faint.
+    val tinted = mentioned || highlighted
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(background, RoundedCornerShape(Tokens.Radius.Md))
+            .then(if (highlighted) Modifier.testTag(ChatKitText.HIGHLIGHT_TAG) else Modifier)
             .then(
                 if (onLongPress != null) {
                     // A long press opens the message's actions; TalkBack gets the same as a custom
@@ -216,22 +251,43 @@ fun MessageRow(
                     Box(Modifier.weight(1f, fill = false).semantics { heading() }.then(nameTap)) {
                         BasicText(
                             author,
-                            style = kitTextStyle(TextVariant.Name).copy(color = authorColour?.takeUnless { mentioned } ?: palette.text),
+                            style = kitTextStyle(TextVariant.Name).copy(color = authorColour?.takeUnless { tinted } ?: palette.text),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    tag?.let { Pill(it, small = true) }
                     Text(time, variant = TextVariant.Small, tone = TextTone.Dim)
                     marks.forEach { Text(it, variant = TextVariant.Small, tone = TextTone.Dim) }
+                    if (pinned) PinnedMark()
                 }
-            } else if (marks.isNotEmpty()) {
-                Row(dim, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            } else if (marks.isNotEmpty() || pinned) {
+                Row(dim, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
                     marks.forEach { Text(it, variant = TextVariant.Small, tone = TextTone.Dim) }
+                    if (pinned) PinnedMark()
                 }
             }
-            quote?.let { MessageQuote(if (mentioned) it.copy(authorColour = null) else it, dim) }
+            quote?.let {
+                val open = onOpenQuote?.takeUnless { _ -> it.deleted }
+                val tap = if (open != null) {
+                    Modifier
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClickLabel = ChatKitText.OPEN_QUOTE,
+                            role = Role.Button,
+                            onClick = open,
+                            onLongClick = onLongPress,
+                        )
+                        .testTag(ChatKitText.QUOTE_TAG)
+                } else {
+                    Modifier
+                }
+                MessageQuote(if (tinted) it.copy(authorColour = null) else it, dim.then(tap))
+            }
             if (removed) {
                 Text(ChatKitText.REMOVED, tone = TextTone.Dim)
+                removedBy?.let { Text(it, variant = TextVariant.Small, tone = TextTone.Danger) }
             } else {
                 if (pieces.isNotEmpty()) Box(dim) { MessageText(pieces, onLink = onLink, onMention = onMention) }
                 attachments?.invoke()
@@ -247,13 +303,16 @@ fun MessageRow(
                 } else {
                     Modifier
                 }
-                Row(
-                    link,
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
-                ) {
-                    Icon(Icons.MessageSquare, size = IconSize.Xs)
-                    Text(ChatKitText.replies(replyCount), variant = TextVariant.Small, tone = TextTone.Accent)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                    Row(
+                        link,
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+                    ) {
+                        Icon(Icons.MessageSquare, size = IconSize.Xs)
+                        Text(ChatKitText.replies(replyCount), variant = TextVariant.Small, tone = TextTone.Accent)
+                    }
+                    lastReply?.let { Text(it, variant = TextVariant.Small, tone = TextTone.Secondary) }
                 }
             }
             if (!removed) seen?.invoke()
@@ -268,6 +327,9 @@ fun MessageRow(
     }
 }
 
+@Composable
+private fun PinnedMark() = Icon(Icons.Pin, size = IconSize.Xs, label = ChatKitText.PINNED)
+
 /** The message a reply answers (the web kit's `MessageQuote`). */
 data class MessageQuoteItem(
     val author: String,
@@ -275,6 +337,8 @@ data class MessageQuoteItem(
     val deleted: Boolean = false,
     /** The quoted author's role name colour ([roleColour]). */
     val authorColour: Color? = null,
+    /** A short word after the name ("(APP)"): a long name is cut before it, never with it. */
+    val mark: String = "",
 )
 
 @Composable
@@ -294,13 +358,16 @@ fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
             Text(ChatKitText.QUOTE_DELETED, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true)
         } else {
             // The name gets up to 40% of the line, the words the rest.
+            val style = kitTextStyle(TextVariant.Small).copy(color = quote.authorColour ?: palette.textSecondary)
             BasicText(
                 quote.author,
                 modifier = Modifier.weight(0.4f, fill = false),
-                style = kitTextStyle(TextVariant.Small).copy(color = quote.authorColour ?: palette.textSecondary),
+                style = style,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Outside the name's share: it takes its own width first, so it is never cut.
+            if (quote.mark.isNotEmpty()) BasicText(quote.mark, style = style, maxLines = 1)
             Text(quote.text, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true, modifier = Modifier.weight(1f))
         }
     }

@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -538,6 +539,15 @@ export function useScreenEscape(handler: () => boolean, priority: number): void 
   const latest = useRef(handler);
   latest.current = handler;
   useEffect(() => overlay.addScreenEscape(() => latest.current(), priority), [overlay, priority]);
+}
+
+/**
+ * For screens: tells whether an element is in an open layer (a menu, a select's list, a popover, a dialog, a sheet).
+ * Code that moves focus on its own, not on the user's word, leaves it there: the stack returns it when the layer closes.
+ */
+export function useInOpenLayer(): (element: Element | null) => boolean {
+  const { overlay } = useBehaviourHost();
+  return useCallback((element) => overlay.layerOf(element) !== null, [overlay]);
 }
 
 /**

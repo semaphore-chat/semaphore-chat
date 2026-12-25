@@ -452,19 +452,6 @@ describe('Message wire contract (e2e)', () => {
       expect(count.replyCount).toBe(1);
     });
 
-    it('thread reply over REST', async () => {
-      const res = await http()
-        .post(`/api/threads/${channelMessageId}/replies`)
-        .set('Authorization', auth('author'))
-        .send({
-          parentMessageId: channelMessageId,
-          spans: spans('a REST reply'),
-          attachments: [],
-        })
-        .expect(201);
-      expectConforms('MessageDto', 'POST thread reply', res.body);
-    });
-
     it('link previews: UPDATE_MESSAGE from the preview job', async () => {
       const message = await postMessage('author', {
         spans: spans('see https://example.test'),

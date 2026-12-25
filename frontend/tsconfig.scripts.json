@@ -25,7 +25,6 @@
      browser-tests/ and its config: the Playwright kit specs (scripts/test-stack.sh <ticket> browser). */
   "include": [
     "scripts/ui-review/**/*.ts",
-    "scripts/electron-smoke/**/*.ts",
     "src/**/*.node.test.ts",
     "browser-tests/**/*.ts",
     "playwright.kit.config.ts"

@@ -68,7 +68,6 @@ import app.semaphorechat.android.screens.settingsNameError
 import app.semaphorechat.android.screens.settingsQuotaError
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.defaultInvitePicks
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.fileSizeText
 import app.semaphorechat.android.screens.validUntil
 import java.time.ZoneId
@@ -245,19 +244,8 @@ internal fun grouped(count: Long): String {
     return out.toString()
 }
 
-/** A tile's number: grouped below a million, else compact with one decimal ("1.2M"), as the web. */
-internal fun countLabel(count: Long): String {
-    if (count < 1_000_000) return grouped(count)
-    val units = listOf(1e6 to "M", 1e9 to "B", 1e12 to "T")
-    var unit = 0
-    while (unit + 1 < units.size && count >= units[unit + 1].first) unit++
-    var scaled = Math.round(count / units[unit].first * 10.0) / 10.0
-    if (scaled >= 1000 && unit + 1 < units.size) {
-        unit++
-        scaled = Math.round(count / units[unit].first * 10.0) / 10.0
-    }
-    return "$scaled${units[unit].second}"
-}
+/** A tile's number ("1,234", "1.2M"): core's, as desktop's. */
+internal fun countLabel(count: Long): String = uniffi.semaphore.countLabel(count.toULong())
 
 /** The dashboard's stats and storage, as the screen draws them. */
 internal fun dashboardModel(
@@ -426,7 +414,7 @@ internal fun roleRow(row: CoreInstanceRoleRow): InstanceRoleRow = InstanceRoleRo
 
 /** A role's users read: nothing yet while core still loads an empty list, not an empty role. */
 internal fun roleUsersLoad(state: LoadState, users: List<RoleUserRow>): Load<List<RoleUserRow>> = when (state) {
-    is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+    is LoadState.Failed -> Load.Failed(viewErrorText(state.error))
     LoadState.Loading -> if (users.isEmpty()) Load.Loading else Load.Ready(users)
     else -> Load.Ready(users)
 }
@@ -503,7 +491,7 @@ class CoreInstanceAdmin(
         val model = dashboardModel(view, rights, format(), zone)
         val state = view.state
         return when (state) {
-            is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+            is LoadState.Failed -> Load.Failed(viewErrorText(state.error))
             LoadState.Loading -> if (view.stats != null) Load.Ready(model) else Load.Loading
             LoadState.Ready -> Load.Ready(model)
         }
@@ -514,7 +502,7 @@ class CoreInstanceAdmin(
         val mapped = view.rows.map { userRow(it, format()) }
         val state = view.state
         val rows = when (state) {
-            is LoadState.Failed -> if (view.rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(mapped)
+            is LoadState.Failed -> if (view.rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(mapped)
             LoadState.Ready -> Load.Ready(mapped)
             LoadState.Loading -> if (view.rows.isEmpty()) Load.Loading else Load.Ready(mapped)
         }
@@ -527,7 +515,7 @@ class CoreInstanceAdmin(
         val view = core.adminUser(userId)
         val state = view.state
         return when (state) {
-            is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+            is LoadState.Failed -> Load.Failed(viewErrorText(state.error))
             LoadState.Ready -> view.user?.let { Load.Ready(userRow(it, format())) } ?: Load.Loading
             LoadState.Loading -> view.user?.let { Load.Ready(userRow(it, format())) } ?: Load.Loading
         }
@@ -537,7 +525,7 @@ class CoreInstanceAdmin(
         val view: AdminUserRolesView = core.adminUserRoles(userId)
         val state = view.state
         return when (state) {
-            is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+            is LoadState.Failed -> Load.Failed(viewErrorText(state.error))
             else -> Load.Ready(
                 InstanceRolesModel(
                     owner = false,
@@ -562,7 +550,7 @@ class CoreInstanceAdmin(
         val mapped = view.rows.map { inviteRow(it, now(), format(), inviteLink(it.code), rights.invitesDelete) }
         val state = view.state
         return when (state) {
-            is LoadState.Failed -> if (view.rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(mapped)
+            is LoadState.Failed -> if (view.rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(mapped)
             LoadState.Ready -> Load.Ready(mapped)
             LoadState.Loading -> if (view.rows.isEmpty()) Load.Loading else Load.Ready(mapped)
         }
@@ -594,7 +582,7 @@ class CoreInstanceAdmin(
         val mapped = view.rows.map { communityRow(it, format()) }
         val state = view.state
         val rows = when (state) {
-            is LoadState.Failed -> if (view.rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(mapped)
+            is LoadState.Failed -> if (view.rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(mapped)
             LoadState.Ready -> Load.Ready(mapped)
             LoadState.Loading -> if (view.rows.isEmpty()) Load.Loading else Load.Ready(mapped)
         }
@@ -608,7 +596,7 @@ class CoreInstanceAdmin(
         val state = view.state
         val community = view.community
         return when {
-            state is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+            state is LoadState.Failed -> Load.Failed(viewErrorText(state.error))
             community != null -> Load.Ready(InstanceCommunityDetail(communityRow(community, format()), view.messageCount.toLong()))
             state == LoadState.Loading -> Load.Loading
             else -> Load.Failed(InstanceAdminText.COMMUNITY_GONE)
@@ -622,7 +610,7 @@ class CoreInstanceAdmin(
         val mapped = view.roles.map(::roleRow)
         val state = view.state
         val rows = when (state) {
-            is LoadState.Failed -> if (view.roles.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(mapped)
+            is LoadState.Failed -> if (view.roles.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(mapped)
             LoadState.Ready -> Load.Ready(mapped)
             LoadState.Loading -> if (view.roles.isEmpty()) Load.Loading else Load.Ready(mapped)
         }
@@ -652,7 +640,7 @@ class CoreInstanceAdmin(
         val mapped = view.rows.map(::storageRow)
         val state = view.state
         val rows = when (state) {
-            is LoadState.Failed -> if (view.rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(mapped)
+            is LoadState.Failed -> if (view.rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(mapped)
             LoadState.Ready -> Load.Ready(mapped)
             LoadState.Loading -> if (view.rows.isEmpty()) Load.Loading else Load.Ready(mapped)
         }
@@ -671,7 +659,7 @@ class CoreInstanceAdmin(
         val view: InstanceSettingsView = core.instanceSettings()
         val state = view.state
         return when (state) {
-            is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+            is LoadState.Failed -> Load.Failed(viewErrorText(state.error))
             LoadState.Loading -> Load.Loading
             LoadState.Ready -> Load.Ready(
                 SettingsValues(

@@ -512,25 +512,6 @@ export class ThreadsService {
   }
 
   /**
-   * Get all subscribers for a thread (for notifications).
-   * Excludes the specified user (typically the message author).
-   */
-  async getThreadSubscribers(
-    parentMessageId: string,
-    excludeUserId?: string,
-  ): Promise<string[]> {
-    const subscribers = await this.databaseService.threadSubscriber.findMany({
-      where: {
-        parentMessageId,
-        ...(excludeUserId ? { userId: { not: excludeUserId } } : {}),
-      },
-      select: { userId: true },
-    });
-
-    return subscribers.map((s) => s.userId);
-  }
-
-  /**
    * Check if a user is subscribed to a thread.
    */
   async isSubscribed(

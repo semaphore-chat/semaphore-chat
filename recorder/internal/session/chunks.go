@@ -22,6 +22,7 @@ const maxSeqSkips = 1000
 type openChunk struct {
 	seq  int
 	file string
+	w    *webm.Writer
 }
 
 type pendingChunk struct {
@@ -103,7 +104,7 @@ func (s *chunkSink) open(c mux.Chunk) (mux.Writer, error) {
 			return nil, err
 		}
 		seq, file = n, ChunkFile(n)
-		w, err = webm.CreateH264(filepath.Join(s.dir, file), c.Width, c.Height, c.VideoConfig, c.HasAudio, aac.ASC)
+		w, err = webm.CreateH264(filepath.Join(s.dir, file), c.Width, c.Height, c.VideoConfig, c.HasAudio, aac.ASC, s.log)
 		if err == nil {
 			break
 		}
@@ -112,7 +113,7 @@ func (s *chunkSink) open(c mux.Chunk) (mux.Writer, error) {
 		}
 		s.log.Warn("chunk file exists, skipping its number", "file", file)
 	}
-	s.chunks[c.Index] = openChunk{seq: seq, file: file}
+	s.chunks[c.Index] = openChunk{seq: seq, file: file, w: w}
 	rec := s.openRecord(c, seq, file)
 	s.current = &rec
 	if len(s.pending) == 0 {
@@ -185,7 +186,7 @@ func (s *chunkSink) flush() {
 			// it took over; these chunks can't be reported any more
 			for _, p := range s.pending {
 				s.log.Warn("lease lost: dropping an unreported chunk", "file", p.event.File)
-				_ = os.Remove(filepath.Join(s.dir, p.event.File))
+				removeChunk(filepath.Join(s.dir, p.event.File))
 			}
 			s.pending = nil
 			return
@@ -215,6 +216,20 @@ func (s *chunkSink) flush() {
 	}
 }
 
+// release frees what chunks that were never closed hold (after a panic).
+// Their files stay as they are.
+func (s *chunkSink) release() {
+	for _, oc := range s.chunks {
+		oc.w.Abort()
+	}
+}
+
+// removeChunk removes a chunk and its index.
+func removeChunk(path string) {
+	_ = os.Remove(path)
+	_ = os.Remove(webm.IndexPath(path))
+}
+
 // abandon removes the chunks that failed (a write or close error; the mux
 // has closed their writers): their files, and their open record, so they
 // aren't recovered as chunks later.
@@ -228,7 +243,7 @@ func (s *chunkSink) abandon() {
 		s.log.Warn("removing a failed chunk", "file", oc.file)
 		path := filepath.Join(s.dir, oc.file)
 		_ = os.Remove(path + webm.PartSuffix)
-		_ = os.Remove(path) // its writer may have closed cleanly after the error
+		removeChunk(path) // its writer may have closed cleanly after the error
 		delete(s.chunks, i)
 	}
 	s.current = nil
@@ -242,7 +257,8 @@ func (s *chunkSink) abandon() {
 
 // recover finishes a chunk an earlier owner left open (it crashed): the
 // .part file is renamed and reported without a duration, which the backend
-// reads from the file.
+// reads from the file. Its index keeps its name; it may stop short of the
+// chunk's end.
 func (s *chunkSink) recover() error {
 	ctx, cancel := rctx()
 	defer cancel()
@@ -271,6 +287,7 @@ func (s *chunkSink) recover() error {
 		}
 	case finalErr == nil: // finished, but its report never got through
 	default:
+		_ = os.Remove(webm.IndexPath(path))
 		return nil // nothing was written
 	}
 	s.log.Info("recovered an unreported chunk", "file", o.File)

@@ -1,5 +1,5 @@
 /**
- * The new shell chat's composer (PR 10c-2a) on the shared composer model: send (with the reply's id), Enter on a
+ * The shell chat's composer (PR 10c-2a) on the shared composer model: send (with the reply's id), Enter on a
  * keyboard only and never while an input method composes, the reply banner and Escape, mentions with the combobox
  * wiring (at the caret), queued files, and the notices that replace the field.
  */

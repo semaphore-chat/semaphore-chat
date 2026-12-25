@@ -91,8 +91,8 @@ private fun Appearance(model: AppearanceModel) = AppearanceScreen(model, Appeara
 private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(model, VoiceSettingsActions(), none)
 
 @Composable
-private fun CallSounds(model: CallSoundsModel) =
-    SettingsFrame(SettingsSection.Voice.title, none) { CallSoundsSettings(model, VoiceSettingsActions()) }
+private fun CallSounds(model: CallSoundsModel, previewSilenced: Boolean = false) =
+    SettingsFrame(SettingsSection.Voice.title, none) { CallSoundsSettings(model, VoiceSettingsActions(), previewSilenced) }
 
 private fun item(id: String, name: String, current: Boolean = false, ip: String? = "203.0.113.${id.length}") =
     SessionItem(id, name, "Active 5 minutes ago" + (ip?.let { " · $it" } ?: ""), current)
@@ -135,6 +135,9 @@ private fun Profile(form: Load<ProfileForm>) = ProfileScreen(form, ProfileAction
 
 val SETTINGS_STORIES: List<Story> = listOf(
     // The list beside the open section at foldable, tablet and tablet-landscape sizes; a phone shows the section alone.
+    Story("screen-settings-list-status") {
+        SettingsListScreen(ACCOUNT.copy(status = "Shooting on Friday, back on Monday with the rest of the edit"), none, {}, none, onOpenProfile = none)
+    },
     Story("screen-settings-wide", ALL_STORY_SIZES) {
         WithImages {
             WideSettings(
@@ -243,6 +246,7 @@ val SETTINGS_STORIES: List<Story> = listOf(
         CallSounds(CallSoundsModel(off = setOf(CallSoundRow.JoinLeave, CallSoundRow.Connected)))
     },
     Story("settings-voice-call-sounds-off") { CallSounds(CallSoundsModel(enabled = false)) },
+    Story("settings-voice-call-sounds-quiet-phone") { CallSounds(CallSoundsModel(volume = 35), previewSilenced = true) },
     Story("settings-voice-changed") {
         Voice(
             VoiceSettingsModel(

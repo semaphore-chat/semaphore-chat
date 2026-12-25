@@ -12,8 +12,6 @@ import {
   reportJoinFailure,
   resetJoinFailureReporting,
 } from '../../features/voice/joinFailureReport';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
-import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 
 const failed = (patch: Partial<JoinAttempt> = {}): JoinAttempt => ({
   startedAt: 1,
@@ -30,7 +28,6 @@ describe('reportJoinFailure', () => {
   beforeEach(() => {
     mockReport.mockClear();
     resetJoinFailureReporting();
-    setElectronAPIOverride(null);
   });
 
   it('posts the failure with class, message, duration, platform and channel', () => {
@@ -97,22 +94,5 @@ describe('reportJoinFailure', () => {
     mockReport.mockRejectedValueOnce(new Error('offline'));
     expect(() => reportJoinFailure(failed(), 1_000_000)).not.toThrow();
     await Promise.resolve();
-  });
-
-  it('desktop: reports the platform and writes every failure to the app log', () => {
-    const logVoiceEvent = vi.fn();
-    setElectronAPIOverride(createFakeElectronAPI({ logVoiceEvent }));
-
-    reportJoinFailure(failed(), 1_000_000);
-    reportJoinFailure(failed(), 1_000_500); // rate-limited for the server, not the log
-
-    expect(mockReport).toHaveBeenCalledTimes(1);
-    expect(mockReport.mock.calls[0][0].body.platform).toBe('electron');
-    expect(logVoiceEvent).toHaveBeenCalledTimes(2);
-    expect(logVoiceEvent).toHaveBeenCalledWith({
-      level: 'warn',
-      event: 'join-failed',
-      data: expect.objectContaining({ errorKind: 'media_unreachable', target: 'channel' }),
-    });
   });
 });

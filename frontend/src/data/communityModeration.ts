@@ -1,6 +1,6 @@
 /**
  * A community's moderation as its settings show it (#848 C4, M2): the ban list with unbanning, the active timeouts with
- * removing one early, and the moderation log with its action filter and pages. The gates are the classic tab's and the
+ * removing one early, and the moderation log with its action filter and pages. The gates are the
  * server's: `VIEW_BAN_LIST` lists and unbans (`UNBAN_USER`) who was banned, `TIMEOUT_USER` lists timeouts and removes
  * them, and `VIEW_MODERATION_LOGS` reads the log. The instance OWNER passes every check.
  *
@@ -75,7 +75,7 @@ export function useCommunityTimeouts(
   return { timeouts: query.data ?? NO_TIMEOUTS, query: query as UseQueryResult<CommunityTimeoutDto[]> };
 }
 
-/** The server's page size, as the classic log uses. */
+/** The server's page size. */
 export const MODERATION_LOG_PAGE_SIZE = 20;
 
 /** Every action the log records, in the filter's order. */

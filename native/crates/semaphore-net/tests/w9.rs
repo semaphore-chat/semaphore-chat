@@ -201,12 +201,10 @@ async fn joining_an_invite_as_an_existing_account_over_http() {
 
     // A code the server won't honour fails with its message.
     let failure = client.core.accept_invite("GONE".into()).await.unwrap_err();
-    let semaphore_core::platform::CoreError::Failed { message } = failure else {
-        panic!("a refusal is a failure");
-    };
-    assert!(
-        message.ends_with("No invite found for the provided code."),
-        "{message}"
+    assert_eq!(
+        failure.shown(),
+        Some("No invite found for the provided code."),
+        "{failure:?}"
     );
 }
 

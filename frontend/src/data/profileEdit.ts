@@ -1,6 +1,6 @@
 /**
- * Settings > Profile in the new shell (#848 C4, U2): your display name, status, "About me", avatar and banner as a
- * draft over the saved profile (`useCurrentUser`), with the old Edit Profile page's limits. Save uploads a new
+ * Settings > Profile (#848 C4, U2): your display name, status, "About me", avatar and banner as a
+ * draft over the saved profile (`useCurrentUser`), with their limits. Save uploads a new
  * picture first (`useFileUpload`), then sends only what changed in one `PATCH /users/profile`; a removed picture is
  * sent as `""`, which the server takes as "no picture". Reset (or a successful save) drops the draft.
  *
@@ -16,14 +16,11 @@ import {
 import type { UpdateProfileDto, UserEntity } from '../api-client/types.gen';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useFileUpload } from '../hooks/useFileUpload';
+import { checkPicture, USER_PICTURE_MAX_BYTES } from '../utils/pictureFile';
 import { toPublicProfile, type PublicProfile } from './profile';
 
 /** The server's limits (`UpdateProfileDto`). */
 export const PROFILE_LIMITS = { displayName: 32, status: 128, bio: 500 } as const;
-
-/** What the server takes as an avatar or banner (`UserAvatarValidationStrategy`). */
-export const PICTURE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
-export const PICTURE_MAX_BYTES = 10 * 1024 * 1024;
 
 export interface ProfileDraft {
   displayName: string;
@@ -45,13 +42,6 @@ export function validateProfile(draft: ProfileDraft): ProfileErrors {
   if (draft.status.length > PROFILE_LIMITS.status) errors.status = `Use ${PROFILE_LIMITS.status} characters or fewer.`;
   if (draft.bio.length > PROFILE_LIMITS.bio) errors.bio = `Use ${PROFILE_LIMITS.bio} characters or fewer.`;
   return errors;
-}
-
-/** Why a picked file can't be a picture, or null when it can. */
-export function checkPicture(file: { type: string; size: number }): string | null {
-  if (!(PICTURE_TYPES as readonly string[]).includes(file.type)) return 'Pick a JPEG, PNG, GIF or WebP image.';
-  if (file.size > PICTURE_MAX_BYTES) return 'Pick an image of 10 MB or less.';
-  return null;
 }
 
 export type Picture = 'avatar' | 'banner';
@@ -182,7 +172,7 @@ export function useProfileEditor(): ProfileEditor {
 
   const pick = useCallback(
     (picture: Picture, file: File) => {
-      const problem = checkPicture(file);
+      const problem = checkPicture(file, USER_PICTURE_MAX_BYTES);
       if (problem !== null) return problem;
       const previewUrl = URL.createObjectURL(file);
       previews.current.add(previewUrl);

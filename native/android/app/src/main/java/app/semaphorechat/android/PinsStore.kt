@@ -7,9 +7,10 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.AttachmentLook
+import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.PinItem
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.previewLine
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.semaphore.AttachmentKind
+import uniffi.semaphore.AttachmentView
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.PinnedList
@@ -50,20 +53,33 @@ data class PinsState(
     val count: Int? get() = (pins as? Load.Ready)?.value?.size
 }
 
+/** The attachment a pin draws small. */
+private fun pinPreview(view: AttachmentView) = AttachmentModel(
+    view.fileId,
+    view.filename,
+    view.mimeType,
+    view.sizeBytes.toLong(),
+    if (view.kind == AttachmentKind.VIDEO) AttachmentLook.Video else AttachmentLook.Image,
+    thumbnail = view.hasThumbnail,
+)
+
 /** A pin as its row shows it, or null for one with no id (it can't be jumped to or unpinned). */
 fun pinItem(pin: PinnedRow, plainText: PlainText = NativePlainText): PinItem? {
     val row = pin.row
     val id = row.id ?: return null
-    val author = row.webhook?.name ?: row.author.displayName?.takeIf { it.isNotBlank() } ?: row.author.username
     return PinItem(
         messageId = id,
         parentMessageId = pin.parentMessageId,
         authorId = row.webhook?.id ?: row.author.id,
-        author = author,
+        author = row.authorName,
         authorAvatarFileId = row.author.avatarFileId.takeIf { row.webhook == null },
         sentAtMs = row.sentAtMs,
         text = if (row.removed) "" else previewLine(plainText(row.display, row.segs)),
         files = if (row.removed) 0 else row.attachments.size,
+        preview = row.attachments
+            .takeUnless { row.removed }
+            ?.firstOrNull { it.kind == AttachmentKind.IMAGE || it.kind == AttachmentKind.VIDEO }
+            ?.let(::pinPreview),
     )
 }
 
@@ -90,7 +106,7 @@ class PinsStore(
         val pins: Load<List<PinItem>> = when (val load = list.state) {
             LoadState.Ready -> Load.Ready(list.rows.mapNotNull { pinItem(it, plainText) }.asReversed().toList())
             LoadState.Loading -> Load.Loading
-            is LoadState.Failed -> Load.Failed(errorText(load.error.code, load.error.message))
+            is LoadState.Failed -> Load.Failed(viewErrorText(load.error))
         }
         val canUnpin = backend.canUnpin(channelId)
         state.update { it.copy(pins = pins, canUnpin = canUnpin) }

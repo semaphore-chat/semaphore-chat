@@ -4,7 +4,7 @@
  * its own, away from the socket wiring.
  */
 
-/** The desktop notification of an incoming call is tagged with this and the DM's id; Electron reports its click by it. */
+/** The desktop notification of an incoming call is tagged with this and the DM's id. */
 export const DM_CALL_ALERT_TAG_PREFIX = "dm-call-";
 
 /** The call the incoming-call banner is ringing for. */

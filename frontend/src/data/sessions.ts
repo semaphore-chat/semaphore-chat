@@ -1,6 +1,6 @@
 /**
- * The reader's signed-in sessions (Settings > Sessions), shared by both shells: the list, signing one out, and
- * signing out every other one. Lifted from the old `SessionsSettings` card, with its cache key.
+ * The reader's signed-in sessions (Settings > Sessions): the list, signing one out, and
+ * signing out every other one.
  *
  * Signing out everywhere else also ends every push subscription on the server, this device's too, so `revokeOthers`
  * re-subscribes this device's existing subscription afterwards (best effort, and only one that is this user's).
@@ -25,6 +25,7 @@ import {
 import { mayClaimPushSubscription } from '../utils/pushSession';
 import { getAccessTokenUserId } from '../utils/tokenService';
 import { logger } from '../utils/logger';
+import { byOperation } from '../utils/operationKey';
 
 export type { SessionInfoDto as SessionInfo } from '../api-client/types.gen';
 
@@ -49,7 +50,7 @@ export function useSessions(): Sessions {
   const queryClient = useQueryClient();
   const { data, isLoading, isError, isFetching, refetch } = useQuery(authControllerGetSessionsOptions());
   const invalidate = useCallback(
-    () => queryClient.invalidateQueries({ queryKey: [{ _id: 'authControllerGetSessions' }] }),
+    () => queryClient.invalidateQueries({ queryKey: byOperation('authControllerGetSessions') }),
     [queryClient],
   );
   const { mutateAsync: revokeSession } = useMutation({

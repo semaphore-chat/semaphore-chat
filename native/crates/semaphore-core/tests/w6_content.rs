@@ -732,6 +732,7 @@ async fn a_new_connection_reads_the_lists_again() {
 
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.run_until_idle().await;
     assert_eq!(counts(&rig), (2, 2, 2), "a new connection reads each again");
     assert_eq!(

@@ -20,5 +20,5 @@ export const FailedJoinLight = () => <Notice mode="light" />;
 export const CallEnded = () => <Notice {...ENDED_NOTICE} />;
 /** Why the call ended, light. */
 export const CallEndedLight = () => <Notice mode="light" {...ENDED_NOTICE} />;
-/** A join to a room that was deleted: no Retry, as in the classic app. */
+/** A join to a room that was deleted: no Retry. */
 export const NotFound = () => <Notice {...NOT_FOUND_NOTICE} />;

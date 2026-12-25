@@ -14,8 +14,45 @@ import {
   ReplaySnapshot,
 } from './replay-passthrough.service';
 import * as ffmpegExec from './ffmpeg-exec';
+import * as chunkIndex from './replay-chunk-index';
 
 jest.mock('./ffmpeg-exec');
+// The chunks here are empty files: their indexes are made up (the real reader
+// has its own spec, and the e2e specs read real chunks)
+jest.mock('./replay-chunk-index', () => ({
+  ...jest.requireActual<typeof chunkIndex>('./replay-chunk-index'),
+  readChunkIndex: jest.fn(),
+  readChunkIndexes: jest.fn(),
+}));
+
+/** A preview's head file */
+const headOf = (snapshot: { dir: string }) =>
+  path.join(snapshot.dir, 'preview.head');
+
+/** Video frame times (ms) by chunk file name; one frame at 0 otherwise */
+const frames = new Map<string, number[]>();
+
+async function fakeIndex(file: string): Promise<chunkIndex.ChunkIndex> {
+  await fs.stat(file);
+  return {
+    samples: (frames.get(path.basename(file)) ?? [0]).map((ms, i) => ({
+      offset: i,
+      size: 1,
+      ms,
+      track: 1,
+      key: i === 0,
+    })),
+    avcC: Buffer.from([1, 0x42, 0, 0x1f, 0xff, 0xe0, 0]),
+    width: 1920,
+    height: 1080,
+    size: frames.get(path.basename(file))?.length ?? 1,
+    walked: false,
+  };
+}
+
+async function fakeIndexes(chunks: { file: string }[]) {
+  return Promise.allSettled(chunks.map((c) => fakeIndex(c.file)));
+}
 
 function setup(env: Record<string, string> = {}) {
   const db = {
@@ -44,6 +81,7 @@ function setup(env: Record<string, string> = {}) {
     publish: jest.fn().mockResolvedValue(1),
     expire: jest.fn().mockResolvedValue(1),
     exists: jest.fn().mockResolvedValue(1),
+    ttl: jest.fn().mockResolvedValue(3600),
     eval: jest.fn().mockResolvedValue(1),
     // No events stream yet
     xinfo: jest.fn().mockRejectedValue(new Error('ERR no such key')),
@@ -112,7 +150,12 @@ function row(seq: number, over: Record<string, unknown> = {}) {
 }
 
 describe('ReplayPassthroughService', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    frames.clear();
+    jest.mocked(chunkIndex.readChunkIndex).mockImplementation(fakeIndex);
+    jest.mocked(chunkIndex.readChunkIndexes).mockImplementation(fakeIndexes);
+  });
 
   describe('the start lock', () => {
     beforeEach(() => jest.useFakeTimers());
@@ -377,8 +420,8 @@ describe('ReplayPassthroughService', () => {
         ...over,
       });
 
-    it('H.264: Matroska chunks into an MP4 preview; chunks of another codec are left out', async () => {
-      const { service, db } = snapshotSetup();
+    it('H.264: an MP4 index over the chunks, with no FFmpeg; other codecs are left out', async () => {
+      const { service, db, redis } = snapshotSetup();
       const rows = [
         row(0, {
           codec: 'vp8',
@@ -394,69 +437,314 @@ describe('ReplayPassthroughService', () => {
 
       const snapshot = await service.createSnapshot('user-1', session);
 
-      const snapDir = path.dirname(snapshot.path);
-      expect(path.basename(snapshot.path)).toBe('preview.mp4');
-      // Chunk 1 has no audio: silent AAC in Matroska takes its place
-      expect(ffmpeg[0]).toEqual(
-        expect.arrayContaining([
-          path.join(snapDir, 'c-000001.mkv'),
-          'aac',
-          'matroska',
-          path.join(snapDir, 'silent-1.mkv'),
-        ]),
-      );
+      expect(ffmpeg).toEqual([]);
+      expect(path.basename(snapshot.path)).toBe('no-single-file');
+      const head = await fs.readFile(headOf(snapshot));
+      expect(head.toString('latin1', 4, 8)).toBe('ftyp');
+      const layout = JSON.parse(
+        await fs.readFile(path.join(snapshot.dir, 'preview.json'), 'utf8'),
+      ) as { at: number; length: number }[];
+      const last = layout.at(-1)!;
+      expect(snapshot.previewSize).toBe(last.at + last.length);
       expect(snapshot.concat).toBe(
         [
           'ffconcat version 1.0',
-          `file '${path.join(snapDir, 'silent-1.mkv')}'`,
+          `file '${path.join(snapshot.dir, 'c-000001.mkv')}'`,
           'duration 30.000000',
-          `file '${path.join(snapDir, 'c-000002.mkv')}'`,
+          `file '${path.join(snapshot.dir, 'c-000002.mkv')}'`,
           'duration 30.000000',
           '',
         ].join('\n'),
       );
-      expect(ffmpeg[1].slice(-3)).toEqual(['-f', 'mp4', snapshot.path]);
+      // The layout stays out of the record
+      const stored = redis.set.mock.calls.at(-1)![1] as string;
+      expect(stored).not.toContain('"at"');
     });
 
-    it('H.264: remuxes the open chunk as Matroska', async () => {
-      const { service, db, redis } = snapshotSetup();
+    /** Snapshot of three chunks, the first and last without audio */
+    async function threeChunks(silent: number[]) {
+      const t = snapshotSetup();
+      const rows = [0, 1, 2].map((seq) =>
+        h264(seq, { hasAudio: !silent.includes(seq) }),
+      );
+      for (const r of rows) await fs.writeFile(path.join(dir, r.filename), '');
+      t.db.replayChunk.findMany.mockResolvedValue([...rows].reverse());
+      const snapshot = await t.service.createSnapshot('user-1', session);
+      const lists: string[] = [];
+      jest.mocked(ffmpegExec.runFfmpeg).mockImplementation(async (args) => {
+        ffmpeg.push(args);
+        if (args.includes('concat')) {
+          lists.push(await fs.readFile(args[args.indexOf('-i') + 1], 'utf8'));
+        }
+        await fs.writeFile(args[args.length - 1], 'mp4');
+        return '';
+      });
+      const names = () =>
+        [...lists.at(-1)!.matchAll(/^file '(.*)'$/gm)].map((m) =>
+          path.basename(m[1]),
+        );
+      return { ...t, snapshot, names };
+    }
+
+    it('fills silence at clip time, only for chunks in the range and the first', async () => {
+      const t = await threeChunks([2]);
+
+      const out = await t.service.copyClipNow(t.snapshot, {
+        startSeconds: 0,
+        endSeconds: 20,
+      });
+      expect(ffmpeg).toHaveLength(1);
+      expect(t.names()).toEqual([
+        'c-000000.mkv',
+        'c-000001.mkv',
+        'c-000002.mkv',
+      ]);
+
+      ffmpeg.length = 0;
+      const late = await t.service.copyClipNow(t.snapshot, {
+        startSeconds: 62,
+        endSeconds: 80,
+      });
+      expect(ffmpeg).toHaveLength(2);
+      expect(ffmpeg[0].join(' ')).toContain('anullsrc');
+      expect(t.names()[2]).toBe(`${path.basename(late)}.silent-2.mkv`);
+      // Gone with the clip, and nothing added to the snapshot
+      expect(await fs.readdir(path.dirname(out))).toEqual(
+        [path.basename(out), path.basename(late)].sort(),
+      );
+      expect(await fs.readdir(t.snapshot.dir)).not.toContain('silent-2.mkv');
+    });
+
+    it('fills the first chunk even outside the range: it gives FFmpeg its streams', async () => {
+      const t = await threeChunks([0]);
+
+      const out = await t.service.copyClipNow(t.snapshot, {
+        startSeconds: 65,
+        endSeconds: 80,
+      });
+
+      expect(t.names()[0]).toBe(`${path.basename(out)}.silent-0.mkv`);
+    });
+
+    it('copies a job queued before the upgrade by its list', async () => {
+      const t = await threeChunks([1]);
+      const job = t.service['clipJob'](
+        t.snapshot,
+        { startSeconds: 0, endSeconds: 60 },
+        path.join(root, '_replay-work', 'clips', 'old.mp4'),
+      );
+      job.source.entries = undefined;
+
+      await t.service.copyClip(job, 'old');
+
+      expect(ffmpeg).toHaveLength(1);
+      expect(t.names()).toEqual([
+        'c-000000.mkv',
+        'c-000001.mkv',
+        'c-000002.mkv',
+      ]);
+    });
+
+    const openRecord = {
+      seq: 1,
+      file: 'c-000001.mkv',
+      startSeconds: 30,
+      width: 1920,
+      height: 1080,
+      hasAudio: true,
+      sync: 'sr',
+      epochSync: 'sr',
+      codec: 'h264',
+      spsHash: 'aa11',
+    };
+
+    /** A share with one finished chunk and an open one of 8 s */
+    async function openShare(name: string) {
+      const t = snapshotSetup();
       await fs.writeFile(path.join(dir, h264(0).filename), '');
-      await fs.writeFile(path.join(dir, 'c-000001.mkv.part'), '');
-      db.replayChunk.findMany.mockResolvedValue([h264(0)]);
-      const open = {
-        seq: 1,
-        file: 'c-000001.mkv',
-        startSeconds: 30,
-        width: 1920,
-        height: 1080,
-        hasAudio: true,
-        sync: 'sr',
-        epochSync: 'sr',
-        codec: 'h264',
-        spsHash: 'aa11',
-      };
-      redis.get.mockImplementation((key: string) =>
+      await fs.writeFile(path.join(dir, name), 'open');
+      frames.set(name, [0, 4000]);
+      t.db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+      t.redis.get.mockImplementation((key: string) =>
         Promise.resolve(
-          key === 'replay:rec:open:session-1' ? JSON.stringify(open) : null,
+          key === 'replay:rec:open:session-1'
+            ? JSON.stringify(openRecord)
+            : null,
         ),
       );
-      jest.mocked(ffmpegExec.probeVideo).mockResolvedValue({
-        durationSeconds: 8,
-        startSeconds: 0,
-        width: 1920,
-        height: 1080,
-      });
+      return t;
+    }
+
+    it('links the open chunk, with the length its frames give', async () => {
+      const { service } = await openShare('c-000001.mkv.part');
 
       const snapshot = await service.createSnapshot('user-1', session);
 
-      const snapDir = path.dirname(snapshot.path);
-      expect(ffmpeg[0].slice(-4)).toEqual([
-        'copy',
-        '-f',
-        'matroska',
-        path.join(snapDir, 'open-c-000001.mkv'),
-      ]);
+      expect(ffmpeg).toEqual([]);
       expect(snapshot.plan.durationSeconds).toBe(38);
+      const link = path.join(snapshot.dir, 'c-000001.mkv.part');
+      expect((await fs.stat(link)).ino).toBe(
+        (await fs.stat(path.join(dir, 'c-000001.mkv.part'))).ino,
+      );
+      expect(chunkIndex.readChunkIndex).toHaveBeenCalledWith(link, {
+        open: true,
+        tail: false,
+        indexPath: path.join(dir, 'c-000001.idx'),
+      });
+    });
+
+    it('takes the open chunk by its final name when it has just been closed', async () => {
+      const { service } = await openShare('c-000001.mkv');
+
+      const snapshot = await service.createSnapshot('user-1', session);
+
+      expect(snapshot.plan.entries.map((e) => path.basename(e.path))).toEqual([
+        'c-000000.mkv',
+        'c-000001.mkv',
+      ]);
+    });
+
+    it.each(['EPERM', 'ENOTSUP', 'EXDEV', 'EMLINK'])(
+      'copies where the storage has no hard links (%s), warning once',
+      async (code) => {
+        const { service } = await openShare('c-000001.mkv.part');
+        const warn = jest.spyOn(service['logger'], 'warn');
+        const link = jest
+          .spyOn(fs, 'link')
+          .mockRejectedValue(Object.assign(new Error(code), { code }));
+        // The indexed bytes: 'op' of 'open'
+        jest
+          .mocked(chunkIndex.readChunkIndex)
+          .mockImplementation(async (file) => ({
+            ...(await fakeIndex(file)),
+            size: 2,
+          }));
+        try {
+          const snapshot = await service.createSnapshot('user-1', session);
+          await service.createSnapshot('user-1', session);
+
+          await expect(
+            fs.readFile(path.join(snapshot.dir, 'c-000001.mkv.part'), 'utf8'),
+          ).resolves.toBe('op');
+          expect(snapshot.plan.entries).toHaveLength(2);
+          expect(warn).toHaveBeenCalledTimes(1);
+        } finally {
+          link.mockRestore();
+        }
+      },
+    );
+
+    it('leaves out a chunk whose index cannot be read, and reaches further back', async () => {
+      const { service, db } = snapshotSetup();
+      const rows = Array.from({ length: 22 }, (_, seq) => h264(seq));
+      for (const r of rows) await fs.writeFile(path.join(dir, r.filename), '');
+      db.replayChunk.findMany.mockResolvedValue([...rows].reverse());
+      jest
+        .mocked(chunkIndex.readChunkIndexes)
+        .mockImplementation((chunks) =>
+          Promise.allSettled(
+            chunks.map((c) =>
+              c.file.endsWith('c-000010.mkv')
+                ? Promise.reject(new Error('bad'))
+                : fakeIndex(c.file),
+            ),
+          ),
+        );
+
+      const snapshot = await service.createSnapshot('user-1', session);
+
+      const seqs = snapshot.plan.entries.map((e) => e.seq);
+      expect(seqs).not.toContain(10);
+      // 600 s from the 20 newest that can be read
+      expect(seqs).toHaveLength(20);
+      expect(seqs[0]).toBe(1);
+      expect(await fs.readdir(snapshot.dir)).not.toContain('c-000010.mkv');
+      expect(await fs.readdir(snapshot.dir)).not.toContain('c-000000.mkv');
+    });
+
+    it('gives a record its full life again when read with under half an hour left', async () => {
+      const t = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      t.db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+      const snapshot = await t.service.createSnapshot('user-1', session);
+      t.redis.get.mockResolvedValue(JSON.stringify(snapshot));
+      t.redis.expire.mockClear();
+
+      t.redis.ttl.mockResolvedValue(1801);
+      await (
+        await t.service.readSnapshot('user-1', snapshot.snapshotId)
+      ).release();
+      expect(t.redis.expire).not.toHaveBeenCalled();
+
+      t.redis.ttl.mockResolvedValue(1799);
+      await (
+        await t.service.readSnapshot('user-1', snapshot.snapshotId)
+      ).release();
+      expect(t.redis.expire).toHaveBeenCalledWith(
+        `replay:snapshot:${snapshot.snapshotId}`,
+        3600,
+      );
+    });
+
+    it('a snapshot has a maximum age: reads stop renewing it after 3 hours', async () => {
+      const t = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      t.db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+      const snapshot = await t.service.createSnapshot('user-1', session);
+      t.redis.ttl.mockResolvedValue(60);
+      const read = async (age: number) => {
+        t.redis.get.mockResolvedValue(
+          JSON.stringify({ ...snapshot, createdAt: Date.now() - age }),
+        );
+        t.redis.expire.mockClear();
+        await (
+          await t.service.readSnapshot('user-1', snapshot.snapshotId)
+        ).release();
+        return t.redis.expire.mock.calls.length;
+      };
+
+      expect(await read(3 * 3600_000 - 5_000)).toBe(1);
+      expect(await read(3 * 3600_000 + 1)).toBe(0);
+    });
+
+    it("names no file in the record's path, so an older replica answers 404", async () => {
+      const t = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      t.db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+
+      const snapshot = await t.service.createSnapshot('user-1', session);
+
+      expect(path.dirname(snapshot.path)).toBe(snapshot.dir);
+      await expect(fs.stat(snapshot.path)).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    });
+
+    it('tidies for a read at most once every 30 s per session', async () => {
+      const t = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      t.db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+      const snapshot = await t.service.createSnapshot('user-1', session);
+      t.redis.get.mockResolvedValue(JSON.stringify(snapshot));
+      const tidy = jest
+        .spyOn(t.service as any, 'tidySnapshots')
+        .mockResolvedValue(undefined);
+      const start = Date.now();
+      const clock = jest.spyOn(Date, 'now');
+      const readAt = async (ms: number) => {
+        clock.mockReturnValue(start + ms);
+        await (
+          await t.service.readSnapshot('user-1', snapshot.snapshotId)
+        ).release();
+        return tidy.mock.calls.length;
+      };
+      try {
+        expect(await readAt(0)).toBe(1);
+        expect(await readAt(29_000)).toBe(1);
+        expect(await readAt(30_000)).toBe(2);
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     it('H.264: copyClipNow copies the range in the request and lets go of the snapshot', async () => {
@@ -503,7 +791,7 @@ describe('ReplayPassthroughService', () => {
       expect(ffmpeg).toHaveLength(1);
     });
 
-    it('reads the duration of a recovered chunk from its file and skips removed ones', async () => {
+    it('takes the duration of a recovered chunk from its index and skips removed ones', async () => {
       const { service, db } = snapshotSetup();
       const rows = [
         row(0),
@@ -515,12 +803,7 @@ describe('ReplayPassthroughService', () => {
         await fs.writeFile(path.join(dir, r.filename), '');
       }
       db.replayChunk.findMany.mockResolvedValue([...rows].reverse());
-      jest.mocked(ffmpegExec.probeVideo).mockResolvedValue({
-        durationSeconds: 27.25,
-        startSeconds: 0,
-        width: 1920,
-        height: 1080,
-      });
+      frames.set(row(1).filename, [0, 13625]);
 
       const snapshot = await service.createSnapshot('user-1', session);
 
@@ -548,8 +831,8 @@ describe('ReplayPassthroughService', () => {
         service.createSnapshot('user-1', session),
         service.createSnapshot('user-1', session),
       ]);
-      await expect(fs.access(a.path)).resolves.toBeUndefined();
-      await expect(fs.access(b.path)).resolves.toBeUndefined();
+      await expect(fs.access(headOf(a))).resolves.toBeUndefined();
+      await expect(fs.access(headOf(b))).resolves.toBeUndefined();
     });
 
     it('keeps at most two previews of five made in a row', async () => {
@@ -566,7 +849,7 @@ describe('ReplayPassthroughService', () => {
 
       const left = await Promise.all(
         made.map((s) =>
-          fs.access(s.path).then(
+          fs.access(headOf(s)).then(
             () => true,
             () => false,
           ),
@@ -586,10 +869,10 @@ describe('ReplayPassthroughService', () => {
       for (let i = 0; i < 3; i++) {
         await service.createSnapshot('user-1', session);
       }
-      await expect(fs.access(held.path)).resolves.toBeUndefined();
+      await expect(fs.access(headOf(held))).resolves.toBeUndefined();
 
       await service.discardSnapshot(held);
-      await expect(fs.access(held.path)).resolves.toBeUndefined();
+      await expect(fs.access(headOf(held))).resolves.toBeUndefined();
       expect(redis.del).not.toHaveBeenCalledWith(
         `replay:snapshot:${held.snapshotId}`,
       );
@@ -604,7 +887,7 @@ describe('ReplayPassthroughService', () => {
         preview: false,
       });
 
-      await expect(fs.access(snapshot.path)).rejects.toThrow();
+      await expect(fs.access(headOf(snapshot))).rejects.toThrow();
       expect(ffmpeg).toEqual([]);
       await service.discardSnapshot(snapshot);
       await expect(fs.access(snapshot.dir)).rejects.toThrow();
@@ -629,7 +912,7 @@ describe('ReplayPassthroughService', () => {
       await service.sweepWork();
       await expect(fs.access(idle.dir)).rejects.toThrow();
       await expect(fs.access(recent.dir)).resolves.toBeUndefined();
-      await expect(fs.access(shown.path)).resolves.toBeUndefined();
+      await expect(fs.access(headOf(shown))).resolves.toBeUndefined();
 
       db.egressSession.findMany.mockResolvedValue([]); // the share ended
       await service.sweepWork();
@@ -707,29 +990,29 @@ describe('ReplayPassthroughService', () => {
       const { service } = await oneChunkShare();
       fakeIntervals();
       let survived = false;
-      jest.mocked(ffmpegExec.runFfmpeg).mockImplementation(async (args) => {
-        const output = args[args.length - 1];
-        const building = path.dirname(output);
-        await age(building, 10 * MINUTES);
-        jest.advanceTimersByTime(30_000);
-        await freshened(path.join(building, '.used'));
-        await service.sweepWork();
-        await fs.writeFile(output, 'mp4');
-        survived = true;
-        return '';
-      });
+      jest
+        .mocked(chunkIndex.readChunkIndexes)
+        .mockImplementation(async (chunks) => {
+          const building = path.dirname(chunks[0].file);
+          await age(building, 10 * MINUTES);
+          jest.advanceTimersByTime(30_000);
+          await freshened(path.join(building, '.used'));
+          await service.sweepWork();
+          survived = true;
+          return fakeIndexes(chunks);
+        });
       try {
         const snapshot = await service.createSnapshot('user-1', session);
 
         expect(survived).toBe(true);
-        await expect(fs.access(snapshot.path)).resolves.toBeUndefined();
+        await expect(fs.access(headOf(snapshot))).resolves.toBeUndefined();
         expect(jest.getTimerCount()).toBe(0);
 
         jest
-          .mocked(ffmpegExec.runFfmpeg)
-          .mockRejectedValue(new Error('ffmpeg exited with 1'));
+          .mocked(chunkIndex.readChunkIndexes)
+          .mockRejectedValue(new Error('the disk is gone'));
         await expect(service.createSnapshot('user-1', session)).rejects.toThrow(
-          'ffmpeg exited with 1',
+          'the disk is gone',
         );
         expect(jest.getTimerCount()).toBe(0);
       } finally {
@@ -817,9 +1100,9 @@ describe('ReplayPassthroughService', () => {
 
       await reading.release();
 
-      await expect(fs.access(c.path)).resolves.toBeUndefined();
-      await expect(fs.access(b.path)).resolves.toBeUndefined();
-      await expect(fs.access(a.path)).rejects.toThrow();
+      await expect(fs.access(headOf(c))).resolves.toBeUndefined();
+      await expect(fs.access(headOf(b))).resolves.toBeUndefined();
+      await expect(fs.access(headOf(a))).rejects.toThrow();
     });
 
     it("one run of a clip job ending does not let go of another run's files", async () => {
@@ -887,6 +1170,7 @@ describe('ReplayPassthroughService', () => {
         await fs.writeFile(path.join(dir, row(seq).filename), '');
       }
       await fs.writeFile(path.join(dir, 'c-000003.mkv.part'), '');
+      frames.set('c-000003.mkv.part', [0, 5000]);
       db.replayChunk.findMany.mockResolvedValue([row(0)]);
       const event = (seq: number, sessionId = 'session-1') => [
         'type',
@@ -980,19 +1264,65 @@ describe('ReplayPassthroughService', () => {
       expect(snapshot.plan.durationSeconds).toBe(100);
     });
 
-    it('withSnapshotLock lets one preview per user be made at a time', async () => {
+    it('withSnapshotLock gives up with a 429 after 10 s', async () => {
       const { service, redis } = setup();
-      redis.set.mockResolvedValueOnce(null);
-      const make = jest.fn().mockResolvedValue('made');
-      await expect(service.withSnapshotLock('user-1', make)).rejects.toThrow(
-        HttpException,
-      );
-      expect(make).not.toHaveBeenCalled();
+      redis.set.mockResolvedValue(null);
+      const make = jest.fn();
+      jest.useFakeTimers();
+      try {
+        let refused: unknown;
+        const waiting = service
+          .withSnapshotLock('user-1', make)
+          .catch((error: unknown) => (refused = error));
+        await jest.advanceTimersByTimeAsync(9_900);
+        expect(refused).toBeUndefined();
+        await jest.advanceTimersByTimeAsync(200);
+        await waiting;
+        expect(refused).toBeInstanceOf(HttpException);
+        expect(refused).toMatchObject({
+          status: 429,
+          message: expect.stringContaining('already being made') as string,
+        });
+        expect(make).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
 
-      redis.set.mockResolvedValueOnce('OK');
+    it('the snapshot lock is short, renewed while the build runs, and no longer', async () => {
+      const { service, redis } = setup();
+      jest.useFakeTimers();
+      try {
+        let done!: () => void;
+        const making = service.withSnapshotLock(
+          'user-1',
+          () => new Promise<void>((resolve) => (done = resolve)),
+        );
+        await jest.advanceTimersByTimeAsync(25_000);
+        const renewals = () =>
+          redis.eval.mock.calls.filter((c) => String(c[0]).includes('PEXPIRE'))
+            .length;
+        expect(redis.set.mock.calls[0][3]).toBeLessThan(10_000);
+        expect(renewals()).toBe(10);
+        done();
+        await making;
+        await jest.advanceTimersByTimeAsync(25_000);
+        expect(renewals()).toBe(10);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('withSnapshotLock waits for the other preview, then makes this one', async () => {
+      const { service, redis } = setup();
+      redis.set.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      const make = jest.fn().mockResolvedValue('made');
+
       await expect(service.withSnapshotLock('user-1', make)).resolves.toBe(
         'made',
       );
+
+      expect(redis.set).toHaveBeenCalledTimes(3);
       expect(redis.set).toHaveBeenLastCalledWith(
         'replay:snapshot-lock:user-1',
         expect.any(String),
@@ -1107,7 +1437,8 @@ describe('ReplayPassthroughService', () => {
       userId: 'user-1',
       sessionId: 'session-1',
       dir: '/segments/_replay-work/snapshots/session-1/snap-1',
-      path: '/segments/_replay-work/snapshots/session-1/snap-1/preview.mp4',
+      path: '/segments/_replay-work/snapshots/session-1/snap-1/no-single-file',
+      createdAt: 0,
       plan: {
         entries: [],
         durationSeconds: 300,
@@ -1258,6 +1589,7 @@ describe('ReplayPassthroughService', () => {
             outputPath: `/segments/_replay-work/clips/${jobId}.mp4`,
             source: {
               concat: fixture.concat,
+              entries: [],
               durationSeconds: 300,
               hasAudio: true,
               width: 1920,

@@ -1,3 +1,4 @@
+import { threadReply } from './helpers/thread-reply';
 import { randomUUID } from 'crypto';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
 
@@ -67,12 +68,11 @@ describe('Message span validation (e2e)', () => {
       .set('Authorization', f.bearer('member'))
       .send({ spans: [{ type: 'NOPE' }] })
       .expect(400);
-    await f
-      .http()
-      .post(`/api/threads/${messageId}/replies`)
-      .set('Authorization', f.bearer('member'))
-      .send({ parentMessageId: messageId, spans: [{ type: 'NOPE' }] })
-      .expect(400);
+    expect(
+      await threadReply(f.app, f.bearer('member'), messageId, {
+        spans: [{ type: 'NOPE' }],
+      }),
+    ).toMatchObject({ ok: false, error: { errorCode: 'VALIDATION_FAILED' } });
   });
 
   it('accepts every shape the frontend sends', async () => {

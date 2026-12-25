@@ -3,6 +3,7 @@ package webm
 import (
 	"encoding/binary"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +35,7 @@ func TestH264WriterOutputReadsBackWithFFprobe(t *testing.T) {
 	nal := func(n []byte) []byte { return append(binary.BigEndian.AppendUint32(nil, uint32(len(n))), n...) }
 
 	path := filepath.Join(t.TempDir(), "c-000001.mkv")
-	w, err := CreateH264(path, 1920, 1080, avcC, true, []byte{0x11, 0x90})
+	w, err := CreateH264(path, 1920, 1080, avcC, true, []byte{0x11, 0x90}, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}

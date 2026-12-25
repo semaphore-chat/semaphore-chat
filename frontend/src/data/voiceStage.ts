@@ -4,7 +4,7 @@
  * can be: `roomMode` and `stageTiles` are plain functions; `useVoiceStage` only
  * reads the room, the people and your local media.
  *
- * Watching stays opt-in, exactly as the classic app: a published share or
+ * Watching stays opt-in: a published share or
  * camera is not received until someone calls `watch`, and neither this module
  * nor the hook does that by itself.
  *

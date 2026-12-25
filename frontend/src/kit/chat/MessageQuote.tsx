@@ -14,6 +14,8 @@ import { useRowTabIndex } from './rowTabScope';
 export interface MessageQuoteProps {
   /** Who wrote the message replied to. */
   author: string;
+  /** A webhook's post: "(APP)" follows the name, and a long name is cut before it. */
+  app?: boolean;
   /** Their role's name colour (`useRoleColour`); not drawn inside a mentioned or highlighted row. */
   authorColour?: string;
   /** One line of it; it gives way with an ellipsis. */
@@ -25,6 +27,8 @@ export interface MessageQuoteProps {
 }
 
 const DELETED_LINE = 'Original message was deleted';
+/** As the native clients' `APP_MARK`. */
+const APP_MARK = '(APP)';
 
 interface LookProps {
   $on: Surface;
@@ -35,7 +39,11 @@ const look = ({ theme, $on, $deleted }: LookProps & { theme: Parameters<typeof k
   const { palette } = kitTheme(theme);
   const type = tokens.text.small;
   return {
-    display: 'flex',
+    // Two tracks that share a short line: each gets up to half, or more when the other needs less.
+    display: 'grid',
+    gridAutoFlow: 'column',
+    gridAutoColumns: 'minmax(0, max-content)',
+    justifyContent: 'start',
     alignItems: 'baseline',
     gap: `${tokens.space.sm}px`,
     minWidth: 0,
@@ -52,7 +60,10 @@ const look = ({ theme, $on, $deleted }: LookProps & { theme: Parameters<typeof k
     fontSize: `${type.size}px`,
     lineHeight: `${type.line}px`,
     color: palette.textSecondary,
-    '& [data-author]': { flexShrink: 0, fontWeight: tokens.text.bodyStrong.weight, color: palette.text },
+    '& [data-author]': { display: 'flex', minWidth: 0, fontWeight: tokens.text.bodyStrong.weight, color: palette.text },
+    '& [data-name]': { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const },
+    // The space is inside, so the name read out keeps it.
+    '& [data-mark]': { flexShrink: 0, whiteSpace: 'pre' as const },
     '@media (hover: hover)': {
       '&:is(button):hover': { background: mix(palette.text, tintBase(palette, $on), tokens.state.hover) },
     },
@@ -82,7 +93,7 @@ const Hidden = styled('span')({ ...visuallyHidden });
  * `onOpen` it is a button that shows that message ("Reply to aiko: ok that run…"). A deleted original says so and
  * opens nothing.
  */
-export function MessageQuote({ author, authorColour, line: rawLine, deleted = false, onOpen }: MessageQuoteProps): JSX.Element {
+export function MessageQuote({ author, app = false, authorColour, line: rawLine, deleted = false, onOpen }: MessageQuoteProps): JSX.Element {
   const tinted = useContext(RowTintedContext);
   const line = stripBidiOverrides(rawLine);
   const on = useSurface();
@@ -91,7 +102,8 @@ export function MessageQuote({ author, authorColour, line: rawLine, deleted = fa
     <>
       {!deleted && (
         <span data-author="" dir="auto" style={authorColour && !tinted ? { color: authorColour } : undefined}>
-          {author}
+          <span data-name="">{author}</span>
+          {app && <span data-mark="">{` ${APP_MARK}`}</span>}
         </span>
       )}
       <Line dir="auto" $deleted={deleted}>
@@ -108,7 +120,7 @@ export function MessageQuote({ author, authorColour, line: rawLine, deleted = fa
     );
   }
   return (
-    <Pressable type="button" tabIndex={tabIndex} onClick={onOpen} aria-label={`Reply to ${author}: ${line}`} $on={on} $deleted={false}>
+    <Pressable type="button" tabIndex={tabIndex} onClick={onOpen} aria-label={`Reply to ${author}${app ? ` ${APP_MARK}` : ''}: ${line}`} $on={on} $deleted={false}>
       {content}
     </Pressable>
   );

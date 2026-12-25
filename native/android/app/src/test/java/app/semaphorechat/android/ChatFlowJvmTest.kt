@@ -37,6 +37,10 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
+import uniffi.semaphore.FileBody
+import uniffi.semaphore.MessageDraft
+import uniffi.semaphore.OutgoingFile
+import uniffi.semaphore.OutgoingState
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
@@ -216,7 +220,7 @@ class ChatFlowJvmTest {
             composer.attach(List(11) { MemoryFile("f$it", ByteArray(1)).picked })
             assertTrue(composer.state.value.files.isEmpty())
             assertEquals("Maximum 10 files per message", composer.state.value.fileProblem)
-            composer.attach(listOf(PickedFile("huge.iso", ComposerCaps.MAX_FILE_BYTES + 1, "application/octet-stream") { ByteArray(0) }))
+            composer.attach(listOf(PickedFile("huge.iso", ComposerCaps.MAX_FILE_BYTES + 1, "application/octet-stream") { ByteArray(0) }), ComposerCaps.MAX_FILE_BYTES)
             assertEquals("File \"huge.iso\" exceeds the 10 MB size limit", composer.state.value.fileProblem)
             assertTrue(composer.state.value.files.isEmpty())
 
@@ -259,6 +263,43 @@ class ChatFlowJvmTest {
         } finally {
             pipe.close()
             scope.cancel()
+            host.shutdown()
+        }
+    }
+
+    /** `Core::outgoing` and `cancel_uploads` over the bindings, with the upload held at the server. */
+    @Test
+    fun listsAnUploadUnderWayAndCancelsIt() {
+        assumeTrue("android.sh passes the fake server", server != null && channelId != null)
+        val pipe = EventPipe()
+        val host = startCore(pipe)
+        try {
+            val core = host.core()
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("sign-in and the socket") {
+                core.session() is SessionState.SignedIn && core.connection() == ConnectionState.CONNECTED
+            }
+            val channel = Conversation.Channel(channelId!!)
+            control("hold_route", """{"operationId":"FileUploadController_uploadFile"}""")
+            val file = OutgoingFile("held.txt", "text/plain", FileBody.Bytes("held".toByteArray()))
+            val nonce = runBlocking {
+                core.sendMessage(channel, MessageDraft("held upload", emptyList(), null, listOf(file)))
+            }
+            until("the upload under way") { core.outgoing().files.singleOrNull()?.state is OutgoingState.Sending }
+            val outgoing = core.outgoing()
+            assertEquals(0u, outgoing.pendingSends)
+            val held = outgoing.files.single()
+            assertEquals(nonce, held.clientNonce)
+            assertEquals("held.txt", held.name)
+            assertEquals(4uL, held.sizeBytes)
+            assertEquals(channel, held.link.conversation)
+            assertNotNull(held.link.messageId)
+            assertNull(held.parentMessageId)
+            runBlocking { core.cancelUploads(listOf(held.uploadId)) }
+            assertTrue(core.outgoing().files.isEmpty())
+        } finally {
+            control("hold_route", """{"operationId":"FileUploadController_uploadFile","on":false}""")
+            pipe.close()
             host.shutdown()
         }
     }

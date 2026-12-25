@@ -1,132 +1,19 @@
-name: Electron Smoke Build
+name: Smoke Build
 
-# PR-time sanity check that the desktop app still packages and launches.
-# The full release build (.github/workflows/electron-build.yml) only runs on
-# tags/dispatch, so a PR that breaks electron packaging or the main process
-# (frontend/electron/main.ts) otherwise sails through PR CI and only explodes
-# at release time. This workflow catches that early with a Linux --dir build
-# (no installer, no signing, no publishing) and a best-effort headless launch.
-
-# Every PR to main starts this workflow, so the smoke build always reports a
-# check and can be a required check in the main ruleset (a workflow-level
-# `paths` filter would skip the whole workflow, and a required check that is
-# never reported blocks the PR forever). The `changes` job applies the path
-# filter instead; with no frontend/shared changes the smoke build is skipped,
-# which GitHub counts as passing.
+# The Electron app is gone from main. "Smoke Build (Linux)" is still a required
+# check in the main ruleset, and a check that is never reported blocks every PR,
+# so this reports it. Delete this file once the rule no longer asks for it.
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
 
-# One in-flight run per PR ref; a newer push cancels the older run instead of
-# letting duplicate packaging builds pile up.
-concurrency:
-  group: electron-smoke-${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  changes:
-    name: Detect Electron changes
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: read
-    outputs:
-      electron: ${{ steps.filter.outputs.electron }}
-    steps:
-      # Lists the PR's files through the API, so no checkout is needed.
-      - name: Filter Electron-relevant paths
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: filter
-        with:
-          filters: |
-            electron:
-              - 'frontend/**'
-              - 'shared/**'
-              - '.github/workflows/electron-smoke.yml'
-
   smoke-build:
     name: Smoke Build (Linux)
     runs-on: ubuntu-latest
-    needs: changes
-    # Skips only when `changes` positively reported no relevant changes. If
-    # `changes` failed its output is empty and the build runs: a broken filter
-    # builds rather than skipping, which would count as passing.
-    if: ${{ !cancelled() && needs.changes.outputs.electron != 'false' }}
-
     steps:
-      # keep in sync with electron-build.yml
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      # keep in sync with electron-build.yml
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      # keep in sync with electron-build.yml
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-          cache-dependency-path: pnpm-lock.yaml
-
-      # keep in sync with electron-build.yml
-      # Installs from the workspace root (pnpm-workspace.yaml); the root
-      # "prepare" script builds @semaphore-chat/shared automatically.
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # keep in sync with electron-build.yml
-      - name: Generate API client
-        working-directory: frontend
-        run: pnpm exec openapi-ts
-
-      # keep in sync with electron-build.yml (build-linux job)
-      # Builds the renderer (vite build), compiles the electron main process
-      # (tsc via electron/tsconfig.electron.json), and compiles the preload
-      # script.
-      - name: Build renderer and electron main
-        working-directory: frontend
-        run: pnpm run build:all
-
-      # Directory-only package: no installer, no code signing, no publish.
-      # Reuses the electron-builder:linux script (package.json) so the
-      # mandated -c.productName=semaphore-chat flag (avoids the
-      # "/opt/Semaphore Chat" space in the install path, #349 — see the note
-      # in electron-builder.yml) stays centralized in one place.
-      # Deliberately no "--" before --dir/--publish: pnpm forwards trailing
-      # flags to the script fine without it, and electron-builder's yargs
-      # CLI treats everything after a literal "--" as positional args, so
-      # `-- --dir --publish never` would silently fail to parse as flags
-      # (verified locally: --dir/--publish never land in argv._ instead of
-      # argv.dir/argv.publish when "--" precedes them).
-      # Unlike electron-build.yml this intentionally does NOT set GH_TOKEN;
-      # --publish never means electron-builder never needs it.
-      - name: Package Linux app (--dir, unpacked)
-        working-directory: frontend
-        run: pnpm run electron-builder:linux --dir --publish never
-
-      # Best-effort: launch the packaged binary headlessly and confirm the
-      # main process reaches ready-to-show. Non-required (continue-on-error)
-      # because CI sandboxing/Xvfb flakiness shouldn't block PRs; the build
-      # step above is the required signal. --smoke-test makes main.ts quit
-      # on its own shortly after ready-to-show (or exit 1 after a 15s
-      # in-app safety timeout); the step-level timeout is a second backstop.
-      - name: Smoke-launch packaged app (best effort)
-        working-directory: frontend
-        timeout-minutes: 1
-        continue-on-error: true
-        run: |
-          # A 403 from a repository we don't use must not fail this (see e2e-tests.yml).
-          sudo apt-get update || echo "apt-get update failed; trying the install anyway"
-          sudo apt-get install -y xvfb
-          # --no-sandbox: the unpacked --dir build never runs the .deb postinst
-          # (deb-after-install.sh) that installs the AppArmor profile Electron's
-          # Linux sandbox needs, so a sandboxed launch would fail here even on a
-          # healthy binary. This means the smoke test does NOT exercise the real
-          # user's sandboxed launch path — do not read a pass as sandbox validation.
-          xvfb-run --auto-servernum ./release/linux-unpacked/semaphore-chat --smoke-test --no-sandbox
+      - run: echo "Nothing to build. This job only satisfies a required check."

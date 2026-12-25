@@ -798,6 +798,8 @@ mod tests {
             url,
             sha256: digest(body),
             size: body.len() as u64,
+            version: None,
+            notes_url: None,
         }
     }
 

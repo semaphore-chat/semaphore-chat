@@ -44,7 +44,7 @@ describe('useSocketHub', () => {
       await mockSocket.simulateEvent('connect');
     });
 
-    expect(mockSocket.emit).toHaveBeenCalledWith(ClientEvents.SUBSCRIBE_ALL);
+    expect(mockSocket.emit).toHaveBeenCalledWith(ClientEvents.SUBSCRIBE_ALL, expect.any(Function));
     expect(mockSocket.emit).toHaveBeenCalledWith(ClientEvents.PRESENCE_ONLINE, { idle: expect.any(Boolean) });
   });
 

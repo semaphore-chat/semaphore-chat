@@ -1,7 +1,7 @@
 /**
- * What the new shell's call slot holds, from the voice state alone (cheap: no LiveKit, no speaking): the call
+ * What the shell's call slot holds, from the voice state alone (cheap: no LiveKit, no speaking): the call
  * (joining or in it: the same condition `useCallBarModel` returns a model for), else the voice notice (out of
- * a call and not joining, as the classic bar shows it), else nothing. The frame reads `useCallSlotShown` to
+ * a call and not joining), else nothing. The frame reads `useCallSlotShown` to
  * leave no row without it; the slot renders the same condition.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).

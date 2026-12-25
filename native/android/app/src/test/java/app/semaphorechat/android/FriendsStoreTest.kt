@@ -48,14 +48,14 @@ class FriendsStoreTest {
 
         override suspend fun search(query: String, limit: UInt): List<UserView> {
             searches += query
-            if (fails) throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline")
+            if (fails) throw CoreException.Server("CLIENT_UNREACHABLE", 0u, "offline", false, null)
             return users.filter { it.username.contains(query) }
         }
 
         private suspend fun call(name: String) {
             calls += name
             gate?.await()
-            if (fails) throw CoreException.Failed("FORBIDDEN (403): no")
+            if (fails) throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
         }
 
         override suspend fun send(userId: String) = call("send $userId")
@@ -226,7 +226,7 @@ class FriendsStoreTest {
         val backend = object : FriendsBackend by FakeFriends() {
             override suspend fun block(userId: String) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate.await() }
-                throw CoreException.Failed("FORBIDDEN (403): no")
+                throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
             }
         }
         val store = FriendsStore(backend, this)

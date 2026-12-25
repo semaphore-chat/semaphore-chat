@@ -1,7 +1,6 @@
 /**
- * The new shell's banner row (shell/lounge/pieces/ShellBanners.tsx) in AppFrame's `banner` slot:
- * an incoming call, offline, a desktop sign-in, the desktop app's update (downloading, ready,
- * failed), the web app's update, the offer to install it, the offer of the native app, and several at once, which stack most
+ * The banner row (shell/lounge/pieces/ShellBanners.tsx) in AppFrame's `banner` slot:
+ * an incoming call, offline, a desktop sign-in, the web app's update, the offer to install it, the offer of the native app, and several at once, which stack most
  * urgent first. The island below stands for the
  * screen the row sits above.
  */
@@ -17,12 +16,9 @@ const noop = () => undefined;
 
 const incomingCall: ShellBannersModel['incomingCall'] = { callerName: 'pri', groupName: 'pri', onJoin: noop, onDecline: noop };
 const signIn: ShellBannersModel['signIn'] = {
-  message: "A desktop app just signed in to your account. If this wasn't you, change your password.",
+  message: "Your account was signed in to on another device. If this wasn't you, change your password.",
   onDismiss: noop,
 };
-const downloading: ShellBannersModel['update'] = { state: 'downloading', progress: 42 };
-const ready: ShellBannersModel['update'] = { state: 'ready', version: '0.11.0', onRestart: noop };
-const failed: ShellBannersModel['update'] = { state: 'error', onDismiss: noop };
 const webUpdate: ShellBannersModel['webUpdate'] = { onReload: noop };
 const install: ShellBannersModel['install'] = { ios: false, onInstall: noop, onDismiss: noop };
 const installIos: ShellBannersModel['install'] = { ios: true, onInstall: noop, onDismiss: noop };
@@ -68,17 +64,8 @@ export const Connecting = () => <Row mode="dark" model={{ connection: 'connectin
 /** The server unreachable, light. */
 export const ConnectionLight = () => <Row mode="light" model={{ connection: 'unreachable' }} />;
 
-/** A desktop app signed in to the account: stays until dismissed. */
+/** The account was signed in to on another device: stays until dismissed. */
 export const SignIn = () => <Row mode="dark" model={{ signIn }} />;
-
-/** The desktop app's update downloading (a quiet note). */
-export const UpdateDownloading = () => <Row mode="dark" model={{ update: downloading }} />;
-
-/** The update downloaded: Restart now. */
-export const UpdateReady = () => <Row mode="dark" model={{ update: ready }} />;
-
-/** The download failed. */
-export const UpdateError = () => <Row mode="dark" model={{ update: failed }} />;
 
 /** Two at once: the call above the connection notice. */
 export const TwoAtOnce = () => <Row mode="dark" model={{ incomingCall, connection: 'unreachable' }} />;
@@ -87,16 +74,16 @@ export const TwoAtOnce = () => <Row mode="dark" model={{ incomingCall, connectio
 export const TwoAtOnceLight = () => <Row mode="light" model={{ incomingCall, connection: 'unreachable' }} />;
 
 /**
- * Six pending at once (a call, the server unreachable, a desktop sign-in, an update ready, a web update,
+ * More pending than fit (a call, the server unreachable, a desktop sign-in, a web update,
  * the install offer): two show on a phone or tablet, three at wide, by priority; the rest wait.
  */
 export const SixPending = () => (
-  <Row mode="dark" model={{ incomingCall, connection: 'unreachable', signIn, update: ready, webUpdate, install }} />
+  <Row mode="dark" model={{ incomingCall, connection: 'unreachable', signIn, webUpdate, install }} />
 );
 
 /** Six pending, light. */
 export const SixPendingLight = () => (
-  <Row mode="light" model={{ incomingCall, connection: 'unreachable', signIn, update: ready, webUpdate, install }} />
+  <Row mode="light" model={{ incomingCall, connection: 'unreachable', signIn, webUpdate, install }} />
 );
 
 /** A new web version is waiting (the browser app): Reload. */
@@ -116,12 +103,6 @@ export const InstallIos = () => <Row mode="dark" model={{ install: installIos }}
 
 /** The install offer, light. */
 export const InstallLight = () => <Row mode="light" model={{ install }} />;
-
-/** The update downloading, light. */
-export const UpdateDownloadingLight = () => <Row mode="light" model={{ update: downloading }} />;
-
-/** The download failed, light. */
-export const UpdateErrorLight = () => <Row mode="light" model={{ update: failed }} />;
 
 /** The offer of the desktop app on Windows, with the unsigned installer's warning. */
 export const NativeAppWindows = () => <Row mode="dark" model={{ nativeApp: nativeApp('windows') }} />;

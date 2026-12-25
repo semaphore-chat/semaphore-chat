@@ -189,6 +189,8 @@ AudioTrackSource::InternalSource::InternalSource(
 }
 
 AudioTrackSource::InternalSource::~InternalSource() {
+  // Semaphore patch: a call's audio and screen capture stop in a fixed order when it ends.
+  audio_queue_ = nullptr;
 }
 
 bool AudioTrackSource::InternalSource::capture_frame(

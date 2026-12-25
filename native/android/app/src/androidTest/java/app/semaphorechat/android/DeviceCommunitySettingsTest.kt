@@ -403,9 +403,10 @@ class DeviceCommunitySettingsTest {
             openMembers()
             val list = hasTestTag(MembersText.LIST_TAG)
             compose.onNode(list, useUnmergedTree = true).performScrollToNode(hasText("pri"))
-            val priRow = hasText("pri") and hasClickAction()
-            waitFor(priRow)
-            compose.onNode(priRow).whenStill(compose).performTouchInput { longClick() }
+            // The home behind the sheet names pri too (a voice room's row): the sheet's one.
+            val priRow = hasText("pri") and hasAnyAncestor(list)
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { compose.onAllNodes(priRow, useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+            compose.onNode(priRow, useUnmergedTree = true).whenStill(compose).performTouchInput { longClick() }
             tap(hasTestTag(ModerationText.MANAGE_ROLES_TAG) and hasClickAction())
             val box = hasText("device-assign") and hasClickAction()
             waitFor(box and SemanticsMatcher.expectValue(Toggle, ToggleableState.Off))

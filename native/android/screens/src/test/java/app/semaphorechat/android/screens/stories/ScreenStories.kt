@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.CompositionLocalProvider
 import app.semaphorechat.android.kit.layout.SettingsLayout
 import app.semaphorechat.android.screens.LocalFirstLevelBeside
@@ -34,7 +36,6 @@ import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SignInScreen
 import app.semaphorechat.android.screens.SignInState
-import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.StartScreen
 import app.semaphorechat.android.screens.StartState
@@ -77,6 +78,29 @@ private val LUMEN_CHANNELS = CommunityChannels(
         ),
         VoiceRoomItem("vc-standup", "Standup"),
     ),
+)
+
+private val MARKED_ROOM = VoiceRoomItem(
+    "v5",
+    "Five people",
+    listOf(
+        PersonItem("u-priya", "Priya", speaking = true),
+        PersonItem("u-sam", "Sam", muted = true),
+        PersonItem("u-noor", "Noor", serverMuted = true, deafened = true),
+        PersonItem("u-ivan", "Ivan", deafened = true),
+        PersonItem("u-mae", "Someone With A Name Long Enough To Never Fit On One Phone Row", muted = true),
+    ),
+    live = listOf(PersonItem("u-priya", "Priya")),
+)
+
+/** A full room: the rows are a press target high, with no gap between them. */
+private val CROWDED_ROOM = VoiceRoomItem(
+    "v12",
+    "Lounge",
+    listOf("Priya", "Sam", "Noor", "Ivan", "Mae", "Tomas", "Aiko", "Grace", "Chloe", "Noah", "Zara", "Diego").mapIndexed { i, name ->
+        PersonItem("u-$name", name, speaking = i % 5 == 0, muted = i % 4 == 1, deafened = i == 5)
+    },
+    live = listOf(PersonItem("u-Noor", "Noor")),
 )
 
 private val LUMEN = COMMUNITIES[1]
@@ -224,10 +248,13 @@ val SCREEN_STORIES: List<Story> = listOf(
     },
     Story("screen-start-server-error") {
         StartScreen(
-            StartState.Unreachable("https://chat.lumen.studio", "UNKNOWN", SERVER_ERROR_FALLBACK),
+            StartState.Unreachable("https://chat.lumen.studio", "UNKNOWN", "The server answered with an error. Try again in a moment."),
             none,
             none,
         )
+    },
+    Story("screen-start-store-unreadable") {
+        StartScreen(StartState.Unreachable("https://chat.lumen.studio", StartState.STORE_UNREADABLE, ""), none, none)
     },
     Story("screen-start-failed") { StartScreen(StartState.StartFailed("the secret store could not be read"), none, none) },
     Story("screen-lounge") { Lounge() },
@@ -253,6 +280,9 @@ val SCREEN_STORIES: List<Story> = listOf(
     },
     Story("screen-lounge-voice-only") {
         Lounge(home = CommunityHomeModel(LUMEN, Load.Ready(CommunityChannels(emptyList(), LUMEN_CHANNELS.voice))))
+    },
+    Story("screen-lounge-voice-crowd") {
+        Lounge(home = CommunityHomeModel(LUMEN, Load.Ready(CommunityChannels(LUMEN_CHANNELS.text.take(2), listOf(CROWDED_ROOM)))))
     },
     Story("screen-lounge-long-names") {
         val long = CommunitySummary("c-long", LONG, mentions = 3)
@@ -306,6 +336,14 @@ val SCREEN_STORIES: List<Story> = listOf(
             VoiceRoomCard(LUMEN_CHANNELS.voice[1], onJoin = none)
             VoiceRoomCard(VoiceRoomItem("v", "A voice room with a name too long to fit on a phone", listOf(PersonItem("p", "Priya"))), onJoin = none)
             VoiceRoomCard(LUMEN_CHANNELS.voice[0])
+        }
+    },
+    // H1: a room with one person, five with every mark, and thirty.
+    Story("screen-lounge-voice-room-card-people") {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(Tokens.Space.Sm)) {
+            VoiceRoomCard(VoiceRoomItem("v1", "One person", listOf(PersonItem("u-priya", "Priya", serverMuted = true))), onJoin = none)
+            VoiceRoomCard(MARKED_ROOM, onJoin = none, onWatchLive = ignore, onOpenPerson = ignore)
+            VoiceRoomCard(VoiceRoomItem("v30", "Thirty people", (1..30).map { PersonItem("u-$it", "Person $it", muted = it % 4 == 0) }), onJoin = none)
         }
     },
     Story("screen-lounge-sheet") { Lounge(allOpen = true) },

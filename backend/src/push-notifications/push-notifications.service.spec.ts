@@ -586,27 +586,6 @@ describe('PushNotificationsService', () => {
     });
   });
 
-  describe('getUserSubscriptions', () => {
-    it('should return all subscriptions for user', async () => {
-      const userId = 'user-123';
-      const mockSubscriptions = [
-        { id: 'sub-1', userId, endpoint: 'https://push1.example.com' },
-        { id: 'sub-2', userId, endpoint: 'https://push2.example.com' },
-      ];
-
-      mockDatabase.pushSubscription.findMany.mockResolvedValue(
-        mockSubscriptions,
-      );
-
-      const result = await service.getUserSubscriptions(userId);
-
-      expect(result).toEqual(mockSubscriptions);
-      expect(mockDatabase.pushSubscription.findMany).toHaveBeenCalledWith({
-        where: { userId },
-      });
-    });
-  });
-
   describe('sendToUser', () => {
     const userId = 'user-123';
     const payload = {

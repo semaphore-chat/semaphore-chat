@@ -2,7 +2,7 @@
  * What a conversation is about: a community's text channel or a direct-message group. The Lounge's chat data hooks
  * (`useConversation`, `useChannelChat`, `useChannelComposer`) take one, so the DM screen runs on the same model as
  * the channel screen. The hooks underneath keep their own channel/DM options (`useReadMarks`, `useTypingUsers`,
- * `useJumpToMessage`...), so the cache keys and socket events are the classic shell's, shared with it.
+ * `useJumpToMessage`...), with their cache keys and socket events.
  */
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 

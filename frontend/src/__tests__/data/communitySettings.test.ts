@@ -1,5 +1,5 @@
 /**
- * The community settings' pure parts (#848 C4, U3a): who may open which section (the classic page's and the server's
+ * The community settings' pure parts (#848 C4, U3a): who may open which section (by the server's
  * gates), the menu's "any section" rule, name and description validation, the draft's change count, and the invites'
  * states and delete rule.
  */

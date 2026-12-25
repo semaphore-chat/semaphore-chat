@@ -1,5 +1,5 @@
 /**
- * Settings > Sessions in the new shell (`useSessions`, shared with the old page): every device signed in, this one
+ * Settings > Sessions (`useSessions`): every device signed in, this one
  * marked, a sign-out per other device, and "Sign out of all other devices" after a question (Discord's "Log out of all
  * known devices"). Results are toasts.
  */
@@ -64,6 +64,7 @@ export function SessionsSection(): JSX.Element {
         {current.map((session) => (
           <ListRow
             key={session.id}
+            wrap
             primary={session.deviceName}
             secondary={lastActive(session)}
             trailing={<Pill tone="accent">This device</Pill>}
@@ -79,6 +80,7 @@ export function SessionsSection(): JSX.Element {
             {rest.map((session) => (
               <ListRow
                 key={session.id}
+                wrap
                 primary={session.deviceName}
                 secondary={lastActive(session)}
                 trailing={

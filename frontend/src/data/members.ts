@@ -1,5 +1,5 @@
 /**
- * Community members as both shells list them: the paginated membership
+ * Community members as the app lists them: the paginated membership
  * query (the key `communityMembersQueryKey` that the community socket
  * handlers keep live), the display role, and online state from the bulk
  * presence query (patched in place by `presenceHandlers`).
@@ -587,7 +587,7 @@ export function useCommunityMembers(communityId: string, enabled = true, viewers
     groups,
     /** How many online members the server sent when it left some out; null when it sent everyone. */
     shownOnline: truncated ? (onlineData?.members.length ?? null) : null,
-    // The endpoint's count when it answers; otherwise the old page-based one
+    // The endpoint's count when it answers; otherwise the page-based one
     // (a backend without the endpoint answers 404, an error leaves it null).
     aroundCount,
     allLoaded,

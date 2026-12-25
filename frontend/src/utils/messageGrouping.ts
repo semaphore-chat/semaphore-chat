@@ -3,13 +3,15 @@
  *
  * A message is "grouped" with the one above it (rendered without avatar and
  * author line) when it continues the same author's run:
- * - same author (or the same webhook), never a deleted user,
+ * - same author (or the same webhook under the same name), never a deleted user,
  * - sent less than {@link GROUP_WINDOW_MS} after the previous message,
  * - on the same calendar day,
  * - it isn't a quote reply (which shows its own header + quote), and
  * - the previous message doesn't carry a thread (its reply badge ends the run).
  *
  * Unread-divider breaks are decided by the list, which knows where it is.
+ * The native clients decide the same in semaphore-core; the shared cases are
+ * `native/fixtures/rows/grouping.json`.
  */
 import type { Message } from '../types/message.type';
 import { isSameDay } from './messageTime';
@@ -18,7 +20,8 @@ export const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
 function authorKey(message: Message): string | null {
   if (message.authorId) return `user:${message.authorId}`;
-  if (message.webhook) return `webhook:${message.webhook.id}`;
+  // An integration may post under any name: two names on one webhook are two posters.
+  if (message.webhook) return `webhook:${message.webhook.id}:${message.webhook.name}`;
   return null;
 }
 

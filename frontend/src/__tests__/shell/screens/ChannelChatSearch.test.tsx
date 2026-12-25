@@ -1,5 +1,5 @@
 /**
- * Search in the new shell's chat at compact and wide (PR 10e, B9), on a faked conversation and search: More → Search
+ * Search in the shell's chat at compact and wide (PR 10e, B9), on a faked conversation and search: More → Search
  * opens the panel in the members' place (the right Sheet at compact) with focus in the field; a phone keeps the old
  * search screen; pins and search are one at a time; a result jumps (`?highlight=`) and the panel stays at wide (at
  * compact the jump closes the Sheet, #926); a result in

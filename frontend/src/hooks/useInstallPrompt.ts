@@ -1,5 +1,5 @@
 import { useSyncExternalStore, useCallback, useEffect, useMemo, useState } from 'react';
-import { isElectron, isDesktopBrowser } from '../utils/platform';
+import { isDesktopBrowser } from '../utils/platform';
 import { detectNativeAppPlatform } from '../utils/nativeAppPlatform';
 import {
   canInstall as canInstallStore,
@@ -17,7 +17,7 @@ let memoryDismissedAt: number | null = null;
 
 /**
  * Whether the mobile install offer was dismissed less than 7 days ago. Read from localStorage on every
- * call (a number to compare, cheap), so every caller (the old shell's snackbar, the new shell's banner)
+ * call (a number to compare, cheap), so every caller (a banner, the settings card)
  * agrees at once, a first render already knows, and a dismissal in one is seen by the other. An expired
  * entry is removed.
  */
@@ -62,7 +62,7 @@ export function dismissInstallOffer(): void {
 export interface UseInstallPromptResult {
   /**
    * A real browser install prompt has been captured and the app is eligible
-   * to install (not Electron, not already standalone). Used by the Settings
+   * to install (not already standalone). Used by the Settings
    * "Install app" card — shown on desktop too, ignores the 7-day dismissal.
    */
   canInstall: boolean;
@@ -89,8 +89,8 @@ export interface UseInstallPromptResult {
  * in utils/installPrompt.ts (which registers the beforeinstallprompt listener
  * before React mounts). Consolidates the former usePWAInstall + useInstallPrompt
  * hooks: 7-day dismissal, iOS detection, desktop suppression, standalone
- * detection. Consumed by both PWAInstallPrompt (mobile snackbar) and
- * InstallAppSettings (settings card).
+  * detection. Consumed by the install banner (data/pwa.ts) and the settings'
+  * app section.
  */
 export function useInstallPrompt(): UseInstallPromptResult {
   const installAvailable = useSyncExternalStore(subscribeInstallPrompt, canInstallStore);
@@ -129,7 +129,7 @@ export function useInstallPrompt(): UseInstallPromptResult {
 
   const dismiss = useCallback(() => dismissInstallOffer(), []);
 
-  const canInstall = installAvailable && !isElectron() && !isInstalled;
+  const canInstall = installAvailable && !isInstalled;
   // Where the Android app is offered it replaces this offer (data/nativeAppNudge).
   const hasApk =
     typeof navigator !== 'undefined' &&

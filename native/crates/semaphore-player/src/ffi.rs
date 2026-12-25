@@ -116,7 +116,7 @@ unsafe extern "C" {
         index: c_int,
         out: *mut sp_stream_info,
     ) -> c_int;
-    pub fn sp_enable(media: *mut sp_media, index: c_int) -> c_int;
+    pub fn sp_enable(media: *mut sp_media, index: c_int, threads: c_int) -> c_int;
     pub fn sp_stream_extradata(
         media: *const sp_media,
         index: c_int,

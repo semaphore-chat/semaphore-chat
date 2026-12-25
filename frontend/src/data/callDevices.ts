@@ -1,11 +1,11 @@
 /**
  * The call's devices — microphones, speakers and cameras — and the call's own selected ones, for the stage's voice
  * settings (C4 V2c). The list is the browser's (`enumerateDevices`, re-read when a device is plugged or unplugged);
- * the selection is the voice state's, and switching goes through the voice connection's classic actions
- * (`switchAudioInputDevice` and its output/video siblings), so a switch swaps the live capture track as the classic
- * settings do.
+ * the selection is the voice state's, and switching goes through the voice connection's actions
+ * (`switchAudioInputDevice` and its output/video siblings), so a switch swaps the live capture track.
  *
- * Nothing here opens a device on its own: `useDeviceSettings` (the classic panel's hook) calls getUserMedia for audio
+ *
+ * Nothing here opens a device on its own: `useDeviceSettings` calls getUserMedia for audio
  * AND video on mount, which would ask for the camera just because someone opened settings in a call. Instead, labels
  * stay hidden until the browser has been granted the microphone, and `allowMicrophone` asks for the microphone — and
  * only the microphone — on a press, stops the tracks it got at once (labels stay readable), and lists again.
@@ -46,7 +46,7 @@ export interface CallDevices {
   switchCamera(deviceId: string): void;
 }
 
-/** The device preferences the old page (`useDeviceSettings`) and the voice actions read and write. */
+/** The stored device preferences, which `useDeviceSettings` and the voice actions read and write. */
 const DEVICE_PREFERENCES_KEY = 'semaphore_device_preferences';
 
 interface DevicePreferences {
@@ -59,7 +59,7 @@ function readPreferences(): DevicePreferences {
   return getCachedItem<DevicePreferences>(DEVICE_PREFERENCES_KEY) ?? {};
 }
 
-/** "default" is the old page's default choice; the pickers show it as "System default" (no value). */
+/** "default" is the stored default choice; the pickers show it as "System default" (no value). */
 function chosen(deviceId: string | undefined): string | null {
   return deviceId === undefined || deviceId === 'default' ? null : deviceId;
 }
@@ -106,7 +106,7 @@ function switched(what: string, action: (deviceId: string) => Promise<unknown>, 
 export function useCallDevices(): CallDevices {
   const { state, actions } = useVoiceConnection();
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  // Outside a call the voice state has no selection; the old page's saved devices stand in until a call switches.
+  // Outside a call the voice state has no selection; the saved devices stand in until a call switches.
   const [preferences, setPreferences] = useState<DevicePreferences>(readPreferences);
 
   const refresh = useCallback(async () => {
@@ -171,14 +171,14 @@ export function useCallDevices(): CallDevices {
     ],
   );
 
-  // Back outside a call, show what was saved since this mount (the classic page saves there too), not the call's.
+  // Back outside a call, show what was saved since this mount, not the call's.
   const wasConnected = useRef(connected);
   useEffect(() => {
     if (wasConnected.current && !connected) setPreferences(readPreferences());
     wasConnected.current = connected;
   }, [connected]);
 
-  /** Outside a call there is no room to switch, so the choice is saved for the next one (the old page's store). */
+  /** Outside a call there is no room to switch, so the choice is saved for the next one. */
   const remember = useCallback((patch: DevicePreferences): void => {
     const next = { ...readPreferences(), ...patch };
     setCachedItem(DEVICE_PREFERENCES_KEY, next);

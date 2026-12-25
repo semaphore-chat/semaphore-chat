@@ -1,5 +1,5 @@
 /**
- * A text channel's composer for the new shell's chat screen: one hook over the shared composer layer, so the screen
+ * A text channel's composer for the chat screen: one hook over the shared composer layer, so the screen
  * stays a view and a native shell can mirror the same model. It is built from the shared hooks: the draft
  * (`useComposerDraft`), whether the reader may write (`useComposerAvailability`),
  * typing (`useTypingEmitter`), mentions (`useMentionAutocomplete`, the caret from `useMentionHandling`), queued files
@@ -12,7 +12,7 @@
  * once as its own message, pasted and dropped files into the tray, and ↑ in the empty field editing the reader's
  * last message (`onEditLastMessage`).
  *
- * A DM group's composer (`target: { kind: 'dm', dmGroupId }`) is the old DM composer's: its own draft (`dm:<id>`),
+ * A DM group's composer (`target: { kind: 'dm', dmGroupId }`): its own draft (`dm:<id>`),
  * available unless it is a 1:1 DM with someone the reader blocked (then a notice with Unblock, `useDmBlockedPartner`),
  * typing to the group, and the `@` list filtered locally from the group's members (`useDmMentionList`); no channels,
  * alias groups or custom emoji to resolve.
@@ -238,7 +238,7 @@ export function useChannelComposer({
     enabled: !!communityId,
   });
   const { emojis: customEmojis } = useCommunityCustomEmojis(communityId);
-  // A DM's mentions are its members (the same group query as the old DM screen).
+  // A DM's mentions are its members (the group query).
   const { data: dmGroup } = useQuery({
     ...directMessagesControllerFindDmGroupOptions({ path: { id: isChannel ? '' : id } }),
     enabled: !isChannel,

@@ -444,7 +444,7 @@ impl RolesPanel {
             div().w_full().child(Alert::new(
                 "roles-list-alert-1",
                 Severity::Danger,
-                error.message,
+                error.line().to_owned(),
             ))
         });
         let base = row(
@@ -507,7 +507,7 @@ impl RolesPanel {
                 return Alert::new(
                     "roles-list-alert-3",
                     Severity::Danger,
-                    format!("Failed to load roles: {}", error.message),
+                    format!("Failed to load roles: {}", error.line()),
                 )
                 .into_any_element();
             }
@@ -546,7 +546,7 @@ impl RolesPanel {
             Alert::new(
                 "roles-list-alert-4",
                 Severity::Danger,
-                error.message.clone(),
+                error.line().to_owned(),
             )
         })
         .collect();
@@ -626,7 +626,7 @@ impl RolesPanel {
                 LoadState::Failed { error } => Alert::new(
                     "roles-list-alert-6",
                     Severity::Danger,
-                    format!("Failed to load the role's members: {}", error.message),
+                    format!("Failed to load the role's members: {}", error.line()),
                 )
                 .into_any_element(),
                 LoadState::Ready if view.users.is_empty() => {

@@ -730,6 +730,7 @@ impl ParticipantMenu {
             .border_color(sem.role.hairline)
             .shadow_lg()
             .occlude()
+            .capture_key_down(crate::kit::ignore_held_activation)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down_out(cx.listener(|menu, event: &MouseDownEvent, _, cx| {
                 // The submenu hangs outside the list's bounds, but a press on it is inside.
@@ -1391,6 +1392,30 @@ mod key_tests {
         rig.with(cx, |_, _, _| ());
         press(&rig, cx, &["escape"]);
         assert_eq!(rig.events(), [ParticipantMenuEvent::Close]);
+    }
+
+    /// The Enter that opened the menu, still down: its repeats and release choose nothing.
+    #[gpui_kit::test]
+    fn a_held_enter_chooses_nothing(cx: &mut TestAppContext) {
+        let rig = menu(cx);
+        rig.with(cx, |_, window, _| window.activate_window());
+        let keystroke = Keystroke::parse("enter").unwrap();
+        let held = keystroke.clone();
+        rig.with(cx, move |_, window, cx| {
+            window.dispatch_event(
+                KeyDownEvent {
+                    keystroke: held,
+                    is_held: true,
+                    prefer_character_input: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        rig.with(cx, move |_, window, cx| {
+            window.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+        });
+        assert_eq!(rig.events(), []);
     }
 
     #[gpui_kit::test]

@@ -23,7 +23,6 @@ import {
 } from '@prisma/client';
 import { assertOwnFiles } from '@/common/utils/attachable-files.utils';
 import { escapeLikePattern } from '@/common/utils/escape-like.util';
-import { clampLimit } from '@/common/utils/clamp-limit.util';
 import { lockUserPair } from '@/common/utils/user-pair-lock.util';
 import { AdminUserEntity } from './dto/admin-user-response.dto';
 import * as bcrypt from 'bcrypt';
@@ -329,30 +328,6 @@ export class UserService {
         `A user with this ${conflictField} already exists.`,
       );
     }
-  }
-
-  async findAll(limit: number = 50, continuationToken?: string) {
-    // Callers hand us whatever ?limit= said; the page size is ours.
-    const take = clampLimit(limit, 100);
-    const query = {
-      where: {},
-      take,
-      orderBy: { username: 'asc' as const },
-      ...(continuationToken
-        ? { cursor: { id: continuationToken }, skip: 1 }
-        : {}),
-    };
-
-    const users = (
-      await this.databaseService.user.findMany({
-        ...query,
-        select: PUBLIC_USER_SELECT,
-      })
-    ).map((u) => new UserEntity(u));
-    const nextToken =
-      users.length === take ? users[users.length - 1].id : undefined;
-
-    return { users, continuationToken: nextToken };
   }
 
   /**
@@ -970,22 +945,6 @@ export class UserService {
     const block = await this.databaseService.userBlock.findUnique({
       where: {
         blockerId_blockedId: { blockerId, blockedId },
-      },
-    });
-
-    return !!block;
-  }
-
-  /**
-   * Check if either user has blocked the other (bidirectional check)
-   */
-  async areUsersBlocked(userA: string, userB: string): Promise<boolean> {
-    const block = await this.databaseService.userBlock.findFirst({
-      where: {
-        OR: [
-          { blockerId: userA, blockedId: userB },
-          { blockerId: userB, blockedId: userA },
-        ],
       },
     });
 

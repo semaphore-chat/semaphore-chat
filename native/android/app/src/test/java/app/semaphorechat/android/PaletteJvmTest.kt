@@ -127,7 +127,6 @@ class PaletteJvmTest {
             intensity = ThemeIntensity.MINIMAL,
             base = Rgb(0x8Eu, 0x75u, 0xFFu),
             matchSystem = true,
-            newDesign = false,
             baseColourSettings = true,
             loadRemoteContent = true,
             remoteContentSetting = true,

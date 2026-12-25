@@ -1,7 +1,7 @@
 /**
  * Registering in the Lounge: one card (kit SingleColumn), on the public
- * settings' registration mode. Registering signs in exactly as the classic
- * page does; when the account is made but that sign-in fails, the sign-in
+ * settings' registration mode. Registering signs in;
+ * when the account is made but that sign-in fails, the sign-in
  * screen says so instead of leaving the user on a form that would refuse a
  * second registration.
  */
@@ -20,7 +20,7 @@ export function RegisterScreen(): JSX.Element {
   const navigate = useNavigate();
 
   // A failed settings request (an older server, an offline first visit) is
-  // invite-only, exactly as the classic page treats it.
+  // invite-only.
   const registrationMode = settings?.registrationMode ?? 'INVITE_ONLY';
 
   const backToSignIn = (

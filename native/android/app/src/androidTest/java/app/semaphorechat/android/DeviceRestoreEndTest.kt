@@ -75,7 +75,7 @@ class DeviceRestoreEndTest {
         sealed.forEach(damage)
         val session = runBlocking { SemaphoreHost.get(context) }
         val deadline = System.nanoTime() + DeviceSignIn.timeoutMs * 1_000_000
-        while (session.model.start.value !is StartState.Starting) {
+        while (session.model.start.value.let { it !is StartState.Starting && it !is StartState.Unreachable }) {
             check(System.nanoTime() < deadline) { "the restore did not end: ${session.model.start.value}" }
             Thread.sleep(50)
         }
@@ -92,12 +92,13 @@ class DeviceRestoreEndTest {
 
     @Test
     fun aStoreThatCantBeReadEndsNeither() {
-        // The tag no longer matches: the read fails, as a Keystore error does.
+        // A folder in the file's place: the read fails, as a Keystore error does.
         val owner = restartAfter { file ->
-            val bytes = file.readBytes()
-            bytes[bytes.lastIndex] = (bytes.last() + 1).toByte()
-            file.writeBytes(bytes)
+            file.delete()
+            file.mkdir()
         }
+        val start = runBlocking { SemaphoreHost.get(context) }.model.start.value
+        assertEquals(StartState.STORE_UNREADABLE, (start as? StartState.Unreachable)?.code)
         assertEquals(owner, PrefsPushStore(context).owner)
         assertNotNull(LastPushedRing.held)
         assertEquals("tok", RingTokens.get("dm-held"))

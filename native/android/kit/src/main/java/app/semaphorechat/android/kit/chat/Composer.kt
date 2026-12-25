@@ -80,6 +80,10 @@ object ComposerText {
     const val EDITING = "Editing message"
     const val CANCEL_REPLY = "Cancel reply"
     const val CANCEL_EDIT = "Cancel edit"
+    /** An edit the server refused while something else was being written. */
+    const val NOT_SAVED = "Edit not saved"
+    const val EDIT_AGAIN = "Edit again"
+    const val DISCARD_EDIT = "Discard the unsaved edit"
     const val FIELD_TAG = "composer-field"
     const val BANNER_TAG = "composer-banner"
     const val NOTICE_TAG = "composer-notice"
@@ -210,7 +214,8 @@ fun ComposerField(
 /**
  * The bar above the field while a reply or an edit is open (the web's `ComposerBanner`, Discord's
  * reply bar): an [icon], the [title] ("Replying to Ava", "Editing message"), the replied message's
- * first line as [detail], and an X that ends the mode, spoken as [cancelLabel].
+ * first line as [detail], and an X that ends the mode, spoken as [cancelLabel]. With [action], its
+ * button comes before the X.
  */
 @Composable
 fun ComposerBanner(
@@ -220,6 +225,7 @@ fun ComposerBanner(
     cancelLabel: String,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    action: ComposerNoticeAction? = null,
 ) {
     Row(
         modifier = modifier
@@ -240,6 +246,7 @@ fun ComposerBanner(
             Text(title, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true)
             detail?.takeIf { it.isNotBlank() }?.let { Text(it, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true) }
         }
+        action?.let { Button(it.label, onClick = it.onClick, variant = ButtonVariant.Soft, size = ButtonSize.Sm, loading = it.busy) }
         IconButton(Icons.X, label = cancelLabel, onClick = onCancel)
     }
 }

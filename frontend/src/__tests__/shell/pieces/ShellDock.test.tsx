@@ -1,7 +1,7 @@
 /**
- * The new shell's dock (view): every state's items and accessible names, the links, one Tab stop, the
+ * The shell's dock (view): every state's items and accessible names, the links, one Tab stop, the
  * keys, and the callbacks. The connected dock (server list, unread query, live updates) is in
- * ShellDockConnected.test.tsx; the badge rule against the classic sidebar in dockBadgesMatchClassic.test.tsx.
+ * ShellDockConnected.test.tsx; the badge rule in dockBadges.test.tsx.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { screen, within } from '@testing-library/react';
@@ -94,7 +94,7 @@ describe('ShellDock (the view)', () => {
     expect(lumen).toHaveAttribute('href', '#/community/c-3');
     expect(screen.getByRole('link', { name: 'Couch Co-op, current' })).toHaveAttribute('aria-current', 'page');
     expect(lumen).not.toHaveAttribute('aria-current');
-    // The remembered-row mark RouteFocus finds after Back from the old shell
+    // The remembered-row mark RouteFocus finds after Back from outside the shell
     expect(lumen).toHaveAttribute(LOUNGE_ROW_ATTRIBUTE, 'dock:c-3');
   });
 

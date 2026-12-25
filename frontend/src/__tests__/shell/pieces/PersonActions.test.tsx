@@ -15,6 +15,7 @@ import { UserProfileContext } from '../../../contexts/UserProfileContext';
 import { ModerationHost } from '../../../shell/lounge/pieces/moderation/ModerationHost';
 import { MembersIslandConnected } from '../../../shell/lounge/pieces/MembersIsland';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
+import type { ChannelVoicePresenceResponseDto, CommunityResponseDto } from '../../../api-client/types.gen';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -88,6 +89,12 @@ beforeEach(() => {
     return HttpResponse.json({ success: true });
   };
   server.use(
+    http.get(`${API}/community/c-1`, () =>
+      HttpResponse.json<CommunityResponseDto>({ id: 'c-1', name: 'Couch Co-op', description: null, avatar: null, banner: null, createdAt: AT }),
+    ),
+    http.get(`${API}/channels/ch-2/voice-presence`, () =>
+      HttpResponse.json<ChannelVoicePresenceResponseDto>({ channelId: 'ch-2', users: [], count: 0 }),
+    ),
     http.get(`${API}/users/profile`, () => HttpResponse.json(PEOPLE.me)),
     http.get(`${API}/roles/my/community/c-1`, () =>
       HttpResponse.json({ userId: 'me', resourceId: 'c-1', resourceType: 'COMMUNITY', roles: [role('Mods', 5, myActions)] }),

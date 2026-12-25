@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { isElectron } from '../utils/platform';
 import { logger } from '../utils/logger';
 
 /**
@@ -10,8 +9,6 @@ import { logger } from '../utils/logger';
  * locking mid-call.
  *
  * - Feature-detects `navigator.wakeLock` and no-ops where unsupported.
- * - No-ops in Electron: the desktop app already keeps the machine awake via
- *   the `powerSaveBlocker` (see useBackgroundVoiceKeepAlive).
  * - Wake locks are automatically released by the browser when the page is
  *   hidden, so we re-acquire on `visibilitychange` back to visible.
  *
@@ -22,8 +19,6 @@ export function useWakeLock(active: boolean): void {
 
   useEffect(() => {
     if (!active) return;
-    // Electron keeps the screen awake through the OS power-save blocker.
-    if (isElectron()) return;
     if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
 
     let released = false;

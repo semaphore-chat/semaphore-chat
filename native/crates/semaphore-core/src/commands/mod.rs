@@ -62,6 +62,7 @@ mod roles;
 /// W5-B: the channel preset port (`shared/src/permissions/channel-presets.ts`).
 pub use roles::presets;
 mod session;
+pub mod slowmode;
 pub mod social;
 mod soundboard;
 pub(crate) mod soundboard_events;
@@ -71,13 +72,14 @@ use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
 use crate::client::{Core, Effect, State, user_view};
 use crate::lifecycle::ConnectionState;
 use crate::model::{
-    BrowserSignInView, Conversation, ErrorView, Landing, SessionState, SignOutReason, UserView,
-    ViewKey, VoiceView,
+    BrowserSignInView, Conversation, Landing, SessionState, SignOutReason, UserView, ViewKey,
+    VoiceView,
 };
 use crate::platform::{CoreError, CoreEvent};
-use crate::store::{Load, LoadTarget, Presence};
+use crate::store::{Load, LoadTarget, Presence, Window};
 use reading::OPEN_AT_UNREAD_FROM;
 use semaphore_wire::types as wire;
+use std::collections::hash_map::Entry;
 
 /// How many members a mention search asks for.
 const MENTION_SEARCH_LIMIT: i64 = 10;
@@ -240,41 +242,6 @@ fn key_for(view: &ViewKey) -> Option<QueryKey> {
     }
 }
 
-fn core_error_view(error: &CoreError) -> ErrorView {
-    match error {
-        CoreError::Unavailable { what } => ErrorView {
-            code: "UNAVAILABLE".into(),
-            message: format!("not available: {what}"),
-            retryable: false,
-            retry_after_ms: None,
-        },
-        CoreError::Failed { message } => ErrorView {
-            code: "FAILED".into(),
-            message: message.clone(),
-            retryable: true,
-            retry_after_ms: None,
-        },
-        CoreError::RoleChanged { message, .. } => ErrorView {
-            code: "CONFLICT".into(),
-            message: message.clone(),
-            retryable: false,
-            retry_after_ms: None,
-        },
-        CoreError::Refused { code, message } => ErrorView {
-            code: code.clone(),
-            message: message.clone(),
-            retryable: false,
-            retry_after_ms: None,
-        },
-        CoreError::Cancelled { .. } => ErrorView {
-            code: "CANCELLED".into(),
-            message: error.to_string(),
-            retryable: true,
-            retry_after_ms: None,
-        },
-    }
-}
-
 impl Core {
     /// Runs `change`, which supersedes any sign-in or restore running, and then tells the backend
     /// to abandon it when a new sign-in was still running before the change (never a restore,
@@ -364,6 +331,7 @@ impl State {
             self.ended_sends.pop_front();
         }
         self.typing.clear();
+        self.slowmode.clear();
         self.mention_notifications.clear();
         // Dropping each upload's cancel sender stops a running upload too.
         self.uploads.clear();
@@ -390,6 +358,7 @@ impl State {
         self.media = None;
         self.call_ended_early = None;
         self.had_connection = false;
+        self.rooms = None;
         self.connect_on_resume = false;
         self.token_expires_at_ms = None;
         self.view_changed(ViewKey::Session);
@@ -715,7 +684,7 @@ impl State {
         self.hide_if_replaced(previous, conversation);
         self.use_counter += 1;
         let used = self.use_counter;
-        let window = self.windows.entry(conversation.clone()).or_default();
+        let window = self.window_entry(conversation);
         window.last_used = used;
         window.place = Presence::Shown;
         // A visit is a reason to try a failed catch-up again now.
@@ -723,6 +692,17 @@ impl State {
         window.catch_up.ended = false;
         self.trim_windows();
         was
+    }
+
+    /// The conversation's window, made and numbered if there's none.
+    fn window_entry(&mut self, conversation: &Conversation) -> &mut Window {
+        match self.windows.entry(conversation.clone()) {
+            Entry::Occupied(window) => window.into_mut(),
+            Entry::Vacant(free) => {
+                self.next_load += 1;
+                free.insert(Window::numbered(self.next_load))
+            }
+        }
     }
 
     /// The one decision every open and jump goes through.
@@ -947,9 +927,11 @@ impl State {
         visit: bool,
         mut hides_rows: bool,
     ) -> Step {
+        // The window first: one made here is numbered before this load, so it doesn't predate it.
+        self.window_entry(conversation);
         self.next_load += 1;
         let id = self.next_load;
-        let window = self.windows.entry(conversation.clone()).or_default();
+        let window = self.window_entry(conversation);
         if let Some(old) = window.load.take() {
             old.done.send_replace(Some(Ok(())));
             hides_rows |= old.hides_rows;
@@ -967,6 +949,7 @@ impl State {
             hides_rows,
             reset: false,
             gapped: false,
+            before_rooms: false,
             asked_at: 0,
             done: tokio::sync::watch::channel(None).0,
         });

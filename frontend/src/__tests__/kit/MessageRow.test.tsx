@@ -350,7 +350,7 @@ describe('MessageRow', () => {
       fireEvent.pointerUp(target, touch);
     }
     expect(onOpenActions).not.toHaveBeenCalled();
-    // A mouse right-click on a link inside the row is still the row's menu (as classic).
+    // A mouse right-click on a link inside the row is still the row's menu.
     const link = screen.getByRole('link');
     fireEvent.pointerDown(link, { pointerId: 2, pointerType: 'mouse', button: 2, clientX: 1, clientY: 2 });
     expect(fireEvent.contextMenu(link, { clientX: 1, clientY: 2 })).toBe(false);
@@ -392,5 +392,26 @@ describe('MessageRow', () => {
       </div>,
     );
     expectNoAxeViolations(await runAxe(container));
+  });
+});
+
+describe('MessageRow tag (#1356)', () => {
+  it('draws the tag between the name and the time, and names the row with it', () => {
+    renderWithKit(<MessageRow author="Deploy bot" tag="APP" time="14:05" body="Done" />);
+    const row = screen.getByRole('article', { name: 'Deploy bot APP 14:05' });
+    const text = row.textContent ?? '';
+    expect(text.indexOf('Deploy bot')).toBeLessThan(text.indexOf('APP'));
+    expect(text.indexOf('APP')).toBeLessThan(text.indexOf('14:05'));
+  });
+
+  it('a follow-on row draws no header but its name still says the tag', () => {
+    renderWithKit(<MessageRow author="Deploy bot" tag="APP" time="14:05" continued body="Again" />);
+    expect(screen.getByRole('article', { name: 'Deploy bot APP 14:05' })).toBeInTheDocument();
+  });
+
+  it('has no tag unless given one', () => {
+    renderWithKit(<MessageRow author="aiko" time="14:05" body="Hi" />);
+    expect(screen.getByRole('article', { name: 'aiko 14:05' })).toBeInTheDocument();
+    expect(screen.queryByText('APP')).toBeNull();
   });
 });

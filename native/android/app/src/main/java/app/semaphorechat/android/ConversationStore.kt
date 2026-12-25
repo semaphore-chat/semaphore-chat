@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import java.time.Instant
+import java.time.ZoneId
 import uniffi.semaphore.LinkPreviewView
 import app.semaphorechat.android.screens.LinkCardModel
 import androidx.compose.foundation.lazy.LazyListState
@@ -38,8 +40,6 @@ import app.semaphorechat.android.screens.ReactionPeopleGroup
 import app.semaphorechat.android.screens.ReactionPeopleModel
 import app.semaphorechat.android.screens.ReactionPerson
 import app.semaphorechat.android.screens.ThreadHeaderModel
-import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
-import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -57,6 +57,7 @@ import uniffi.semaphore.ListOp
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MessagePiece
 import uniffi.semaphore.MessageRow
+import uniffi.semaphore.RowStamp
 import uniffi.semaphore.ReactionView
 import uniffi.semaphore.SegKind
 import uniffi.semaphore.SemaphoreCoreInterface
@@ -81,6 +82,10 @@ interface ChatRules {
     fun jump(newCount: Int): JumpLabel
     /** The dp box an image is drawn in (`image_box`). */
     fun imageBox(width: UInt?, height: UInt?): Pair<Float, Float>
+    /** "Removed by Ada: spam", or null when neither is known (`removed_line`). */
+    fun removedLine(by: String?, reason: String?): String?
+    /** For each row, oldest first, whether it continues the one before it (`message_continuations`). */
+    fun continuations(rows: List<RowStamp>): List<Boolean>
 
     /** `semaphore_design::chat` and `semaphore_core::links`, through the FFI. */
     object Native : ChatRules {
@@ -90,14 +95,29 @@ interface ChatRules {
         override fun jump(newCount: Int): JumpLabel =
             uniffi.semaphore.jumpText(newCount.coerceAtLeast(0).toUInt()).let { JumpLabel(it.text, it.name, it.counted) }
         override fun imageBox(width: UInt?, height: UInt?) = uniffi.semaphore.imageBox(width, height).let { it.width to it.height }
+        override fun removedLine(by: String?, reason: String?) = uniffi.semaphore.removedLine(by, reason)
+        override fun continuations(rows: List<RowStamp>) = uniffi.semaphore.messageContinuations(rows)
     }
 }
+
+/** How long the message a jump went to stays tinted (the web's flash). */
+const val HIGHLIGHT_MS = 3_000L
 
 /** How often the typing line is re-read while someone types: core expires names without an event. */
 const val TYPING_RECHECK_MS = 1_000L
 
-/** The special mentions that reach everyone, the reader included. */
+/** The special mentions whose chip is drawn as the reader's own. */
 private val EVERYONE = setOf("here", "channel", "everyone")
+
+/** What core's grouping reads of a row, its day counted in [zone]. */
+fun rowStamp(row: MessageRow, zone: ZoneId): RowStamp = RowStamp(
+    authorId = row.author.id,
+    webhook = row.webhook,
+    sentAtMs = row.sentAtMs,
+    utcOffsetSecs = zone.rules.getOffset(Instant.ofEpochMilli(row.sentAtMs)).totalSeconds,
+    reply = row.replyTo != null,
+    replyCount = row.replyCount,
+)
 
 /**
  * Applies core's list changes, in order, to [rows]. Returns how many rows by others landed at the
@@ -176,18 +196,11 @@ fun chatMessage(
     reactionLabel: (String) -> String = { it },
     customEmoji: (String) -> CustomEmojiRef? = { null },
 ): ChatMessage {
-    val mentionsMe = !row.mine && row.segs.any { seg ->
-        when (val kind = seg.kind) {
-            is SegKind.UserMention -> kind.userId == meId
-            is SegKind.SpecialMention -> kind.kind in EVERYONE
-            else -> false
-        }
-    }
     return ChatMessage(
         key = row.seq,
         id = row.id,
         authorId = row.webhook?.id ?: row.author.id,
-        author = row.webhook?.name ?: nameOf(row.author),
+        author = row.authorName,
         sentAtMs = row.sentAtMs,
         pieces = rules.pieces(row.display, row.segs).map { chatPiece(it, meId, customEmoji) },
         edited = row.edited,
@@ -197,11 +210,15 @@ fun chatMessage(
             SendState.Pending -> MessageState.Pending
             // The server's reason when it gave one; a generic failure reads "Not sent".
             is SendState.Failed -> MessageState.Failed(
-                errorText(state.error.code, state.error.message).takeUnless { it == SERVER_ERROR_FALLBACK } ?: ChatKitText.NOT_SENT,
+                viewErrorText(state.error)
+                    .takeUnless { it == SERVER_ERROR_FALLBACK || state.error.code == "UNKNOWN" }
+                    ?: ChatKitText.NOT_SENT,
             )
         },
-        mentionsMe = mentionsMe,
-        replyTo = row.replyTo?.let { QuoteItem(nameOf(it.author), it.text, it.deleted, authorId = it.author.id) },
+        mentionsMe = row.mentionsMe,
+        replyTo = row.replyTo?.let {
+            QuoteItem(it.authorName, it.text, it.deleted, authorId = it.author.id, mark = it.authorMark, messageId = it.messageId.takeUnless { _ -> it.deleted })
+        },
         replyCount = row.replyCount.toInt(),
         attachments = row.attachments.map { attachmentModel(it, rules) },
         uploads = row.uploads.map { upload ->
@@ -210,7 +227,7 @@ fun chatMessage(
                 upload.name,
                 upload.sizeBytes.toLong(),
                 upload.sentBytes.toLong(),
-                upload.failed?.let { errorText(it.code, it.message) },
+                upload.failed?.let { viewErrorText(it) },
             )
         },
         clientNonce = row.clientNonce,
@@ -221,6 +238,9 @@ fun chatMessage(
         linkCards = if (row.removed) emptyList() else row.linkPreviews.map(::linkCardModel),
         gif = row.gif?.url?.takeIf { !row.removed },
         authorAvatarFileId = row.author.avatarFileId.takeIf { row.webhook == null },
+        webhook = row.webhook != null,
+        lastReplyAtMs = row.lastReplyAtMs,
+        removedBy = if (row.removed) rules.removedLine(row.removedBy?.let(::nameOf), row.removedReason) else null,
     )
 }
 
@@ -275,6 +295,7 @@ class RowMapper(
     private val rules: ChatRules,
     private val reactionLabel: (String) -> String = { it },
     private val customEmoji: (String) -> CustomEmojiRef? = { null },
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
     private val cache = HashMap<Long, Pair<MessageRow, ChatMessage>>()
 
@@ -290,14 +311,15 @@ class RowMapper(
 
     fun map(rows: List<MessageRow>, meId: String?): List<ChatMessage> {
         val seen = HashSet<Long>(rows.size)
-        val mapped = rows.map { row ->
+        val zone = zone()
+        val continued = rules.continuations(rows.map { rowStamp(it, zone) })
+        val mapped = rows.mapIndexed { index, row ->
             seen += row.seq
-            val cached = cache[row.seq]
-            if (cached != null && cached.first == row) {
-                cached.second
-            } else {
-                chatMessage(row, meId, rules, reactionLabel, customEmoji).also { cache[row.seq] = row to it }
-            }
+            val cached = cache[row.seq]?.takeIf { it.first == row }?.second
+            val message = cached ?: chatMessage(row, meId, rules, reactionLabel, customEmoji)
+            // The one thing a row takes from its neighbour, so it is set apart from the cached rest.
+            val result = if (message.continues == continued[index]) message else message.copy(continues = continued[index])
+            result.also { cache[row.seq] = row to it }
         }
         cache.keys.retainAll(seen)
         return mapped
@@ -398,6 +420,9 @@ class ConversationStore(
     private val retrying = HashSet<String>()
     /** The message the list should show and scroll to (a mention's, a thread reply's), by id. */
     private var wanted: String? = null
+    /** The message just shown by a jump, tinted until [highlightJob] ends. Under [lock]. */
+    private var highlighted: String? = null
+    private var highlightJob: Job? = null
     /** A thread's Follow/Unfollow is on its way to the server. */
     private var followingBusy = false
     /** Reactions whose toggle is on its way ("messageId|key"): drawn busy, taps ignored. */
@@ -529,7 +554,7 @@ class ConversationStore(
             publish()
             ++openSeq
         }
-        run(seq) {
+        run(seq, jump = target != null) {
             val at = target
             if (at != null) core.openConversationAt(conversation, at) else core.openConversationUnread(conversation)
         }
@@ -537,16 +562,17 @@ class ConversationStore(
 
     /**
      * Runs an open or a jump. Success changes nothing here: [landed] does. A failure may still come
-     * with rows (the ones shown, or the newest page after a failed jump): then the chat stays.
+     * with rows (the ones shown, or the newest page after a failed jump): then the chat stays, and
+     * a failed [jump] says so on the problem line.
      */
-    private fun run(seq: Int, command: suspend () -> Unit) {
+    private fun run(seq: Int, jump: Boolean, command: suspend () -> Unit) {
         synchronized(lock) { opening++ }
         scope.launch {
             val failure = try {
                 command()
                 null
             } catch (error: CoreException) {
-                errorText("", error.message.orEmpty())
+                failureText(error, SERVER_ERROR_FALLBACK)
             }
             // Core counts an opened conversation as the one on screen. With no screen showing it (a
             // thread's channel opened around its parent, a jump the reader has moved on from), its
@@ -569,6 +595,7 @@ class ConversationStore(
                     if (seq != openSeq) return@synchronized
                     wanted = null
                     face = if (rows.isEmpty()) ChatFace.Failed(failure) else ChatFace.Ready
+                    if (jump && rows.isNotEmpty()) actionProblem = MessageActionText.COULDNT_JUMP
                     publish()
                 }
             }
@@ -601,6 +628,8 @@ class ConversationStore(
     fun focus(messageId: String) {
         val fetch = synchronized(lock) {
             wanted = messageId
+            // The last jump's failure says nothing about this one.
+            if (actionProblem == MessageActionText.COULDNT_JUMP) actionProblem = null
             // Rows a late open left in a chat that was left aren't held: core has it closed.
             val held = !left && rows.any { it.id == messageId }
             publish()
@@ -611,8 +640,29 @@ class ConversationStore(
 
     /** The list scrolled to [wanted]: it need not be scrolled to again. */
     fun clearFocus() = synchronized(lock) {
+        // Tinted from when it is on screen, however long it took to load.
+        wanted?.let(::highlight)
         wanted = null
         publish()
+    }
+
+    /** Tints a message that is on screen but not among the rows: a thread's parent. */
+    fun tint(messageId: String) = synchronized(lock) {
+        highlight(messageId)
+        publish()
+    }
+
+    /** Under [lock]. */
+    private fun highlight(messageId: String) {
+        highlighted = messageId
+        highlightJob?.cancel()
+        highlightJob = scope.launch {
+            delay(HIGHLIGHT_MS)
+            synchronized(lock) {
+                highlighted = null
+                publish()
+            }
+        }
     }
 
     /** Reads the window around [messageId] (the mention jump, the parent a thread needs). */
@@ -623,7 +673,7 @@ class ConversationStore(
             publish()
             ++openSeq
         }
-        run(seq) { core.openConversationAt(conversation, messageId) }
+        run(seq, jump = true) { core.openConversationAt(conversation, messageId) }
     }
 
     /**
@@ -671,7 +721,7 @@ class ConversationStore(
                 core.loadOlder(conversation)
                 null
             } catch (error: CoreException) {
-                errorText("", error.message.orEmpty())
+                failureText(error, SERVER_ERROR_FALLBACK)
             }
             onCollector {
                 synchronized(lock) {
@@ -754,6 +804,8 @@ class ConversationStore(
         away = false
         olderFailed = null
         wanted = null
+        highlightJob?.cancel()
+        highlighted = null
         displayed = false
         covered = false
         left = true
@@ -952,7 +1004,7 @@ class ConversationStore(
         val parent = (conversation as? Conversation.Thread)?.parentMessageId ?: return null
         val info = runCatching { core.threadInfo(parent) }.getOrNull()
             ?: return ThreadHeaderModel(loading = false, failed = SERVER_ERROR_FALLBACK)
-        val failed = (info.state as? LoadState.Failed)?.let { errorText(it.error.code, it.error.message) }
+        val failed = (info.state as? LoadState.Failed)?.let { viewErrorText(it.error) }
         return ThreadHeaderModel(
             following = info.subscribed,
             replyCount = info.replyCount.toInt(),
@@ -1087,16 +1139,13 @@ class ConversationStore(
             olderFailed = olderFailed,
             typing = if (typingNames.isEmpty()) "" else rules.typing(typingNames),
             jump = if (away || !atLiveEdge) rules.jump(newCount) else null,
-            connection = when (connection) {
-                ConnectionState.OFFLINE -> ChatConnection.Offline
-                ConnectionState.DISCONNECTED -> ChatConnection.Reconnecting
-                else -> ChatConnection.Live
-            },
+            connection = connection.toChat(),
             rights = cachedRights ?: readRights().also { cachedRights = it },
             people = readPeople(),
             actionProblem = actionProblem,
             thread = readThread(),
             focusKey = wanted?.let { id -> rows.firstOrNull { it.id == id }?.seq },
+            highlightedId = highlighted,
             unread = readUnread(),
             landing = landing,
             landingAt = landingAt,
@@ -1114,4 +1163,11 @@ class ConversationStore(
             }
         }
     }
+}
+
+/** Core's connection as the screens' line says it. */
+internal fun ConnectionState.toChat(): ChatConnection = when (this) {
+    ConnectionState.OFFLINE -> ChatConnection.Offline
+    ConnectionState.DISCONNECTED -> ChatConnection.Reconnecting
+    else -> ChatConnection.Live
 }

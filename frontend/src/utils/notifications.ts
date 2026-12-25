@@ -1,11 +1,10 @@
 /**
  * Notification Utility
  *
- * Handles browser Notification API and Electron notification integration.
- * Provides platform-agnostic notification display with permission management.
+ * The browser Notification API, with permission management.
  */
 
-import { isElectron, getElectronAPI, isSecureContext } from './platform';
+import { isSecureContext } from './platform';
 import { logger } from './logger';
 import { NotificationType } from '../types/notification.type';
 
@@ -25,12 +24,7 @@ export const isNotificationPermissionGranted = (): boolean => {
  * Check if notifications are supported in the current environment
  */
 export const supportsNotifications = (): boolean => {
-  if (isElectron()) {
-    // Electron always supports notifications
-    return true;
-  }
-
-  // Browser: Check for Notification API support and secure context
+  // Check for Notification API support and secure context
   return (
     typeof window !== 'undefined' &&
     'Notification' in window &&
@@ -46,11 +40,6 @@ export const getNotificationPermission = (): NotificationPermission => {
     return 'denied';
   }
 
-  if (isElectron()) {
-    // Electron notifications don't require explicit permission
-    return 'granted';
-  }
-
   return Notification.permission as NotificationPermission;
 };
 
@@ -62,11 +51,6 @@ export const requestNotificationPermission = async (): Promise<NotificationPermi
   if (!supportsNotifications()) {
     logger.warn('[Notifications] Notifications not supported in this environment');
     return 'denied';
-  }
-
-  if (isElectron()) {
-    // Electron doesn't require permission
-    return 'granted';
   }
 
   try {
@@ -93,7 +77,7 @@ export interface ShowNotificationOptions {
 }
 
 /**
- * Show a platform-specific notification
+ * Show a notification
  */
 export const showNotification = async (
   options: ShowNotificationOptions
@@ -105,11 +89,7 @@ export const showNotification = async (
     return null;
   }
 
-  if (isElectron()) {
-    return showElectronNotification(options);
-  } else {
-    return showBrowserNotification(options);
-  }
+  return showBrowserNotification(options);
 };
 
 /**
@@ -138,38 +118,6 @@ const showBrowserNotification = (
     return notification;
   } catch (error) {
     logger.error('[Notifications] Error showing browser notification:', error);
-    return null;
-  }
-};
-
-/**
- * Show an Electron notification via IPC
- */
-const showElectronNotification = (
-  options: ShowNotificationOptions
-): globalThis.Notification | null => {
-  const electronAPI = getElectronAPI();
-
-  if (!electronAPI || typeof electronAPI.showNotification !== 'function') {
-    logger.error('[Notifications] Electron notification API not available');
-    return null;
-  }
-
-  try {
-    // Send notification to Electron main process
-    electronAPI.showNotification({
-      title: options.title,
-      body: options.body,
-      icon: options.icon,
-      tag: options.tag,
-      silent: options.silent,
-    });
-
-    // Electron IPC doesn't return a Notification object, so we return null
-    // The click handler will be managed by Electron's IPC
-    return null;
-  } catch (error) {
-    logger.error('[Notifications] Error showing Electron notification:', error);
     return null;
   }
 };
@@ -223,25 +171,10 @@ export const formatNotificationContent = (
   }
 };
 
-/**
- * Clear all notifications with a specific tag
- */
-export const clearNotificationsByTag = (tag: string): void => {
-  // Browser API doesn't provide a way to clear notifications by tag
-  // Electron will need to implement this via IPC
-  if (isElectron()) {
-    const electronAPI = getElectronAPI();
-    if (electronAPI && typeof electronAPI.clearNotifications === 'function') {
-      electronAPI.clearNotifications(tag);
-    }
-  }
-};
-
 export default {
   supportsNotifications,
   getNotificationPermission,
   requestNotificationPermission,
   showNotification,
   formatNotificationContent,
-  clearNotificationsByTag,
 };

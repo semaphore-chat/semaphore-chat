@@ -29,7 +29,9 @@ describe('TokenBlacklistService', () => {
         'EX',
         expect.any(Number),
       );
-      await expect(service.isBlacklisted('jti-1')).resolves.toBe(true);
+      await expect(
+        service.isRevoked({ sub: 'user-1', jti: 'jti-1', iat: 1 }),
+      ).resolves.toBe(true);
     });
 
     it('skips tokens that already expired', async () => {

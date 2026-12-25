@@ -1,6 +1,6 @@
 /**
- * A channel's pinned messages in the new shell's chat (PR 10d-B): a kit Sheet from the header's More menu, on the
- * shared pinned-list model (`data/chat/usePinnedList`, the old panel's list, Unpin and who may unpin). A pin's row
+ * A channel's pinned messages in the chat (PR 10d-B): a kit Sheet from the header's More menu, on the
+ * shared pinned-list model (`data/chat/usePinnedList`: the list, Unpin and who may unpin). A pin's row
  * shows who wrote it and its words (or its files); pressing it closes the sheet and jumps to the message (a thread
  * reply: to its parent, then its thread opens). Unpin, for those who may, only in a known text channel; the list
  * stays current through the socket's pin events and Unpin's refresh. Focus returns to More when the sheet closes; a

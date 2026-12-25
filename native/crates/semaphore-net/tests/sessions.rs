@@ -15,7 +15,7 @@ use semaphore_core::model::{RestoreOutcome, SessionState};
 use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
 use semaphore_core::realtime::{Realtime, RealtimeError};
 use semaphore_core::{Core, Services};
-use semaphore_net::{ClientInfo, HttpBackend};
+use semaphore_net::{ClientInfo, HttpBackend, Timeouts};
 use serde_json::Value;
 
 const PROFILE: &str = "get /api/users/profile";
@@ -889,6 +889,342 @@ async fn reading_the_storage_state_does_not_wait_for_a_slow_store() {
     secrets.unblock();
     login.await.unwrap().unwrap();
     assert_eq!(backend.session_storage(), SessionStorage::Stored);
+}
+
+/// A backend over `secrets` that tries a failed save again after `retry`.
+fn retrying(secrets: &Arc<Secrets>, retry: Duration) -> HttpBackend {
+    let timeouts = Timeouts {
+        store_retry: retry,
+        ..Timeouts::default()
+    };
+    HttpBackend::with_timeouts(secrets.clone(), timeouts, ClientInfo::desktop())
+}
+
+async fn flush(backend: &HttpBackend) -> bool {
+    let backend = backend.clone();
+    tokio::task::spawn_blocking(move || backend.flush(Duration::from_secs(5)))
+        .await
+        .unwrap()
+}
+
+const SOON: Duration = Duration::from_millis(2);
+const NOT_IN_THIS_TEST: Duration = Duration::from_secs(3600);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_save_that_fails_is_tried_again_until_it_is_stored() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    let backend = retrying(&secrets, SOON);
+    secrets.fail_saves(4);
+    signed_in(&backend, &stub).await;
+
+    until("the token to be stored", || {
+        secrets.get(&stub.key()).as_deref() == Some("a-refresh-l1")
+    })
+    .await;
+    assert!(flush(&backend).await);
+    assert_eq!(backend.session_storage(), SessionStorage::Stored);
+    assert_eq!(secrets.log(), ["save a-refresh-l1"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_newer_token_replaces_the_one_still_to_be_saved() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    let backend = retrying(&secrets, NOT_IN_THIS_TEST);
+    signed_in(&backend, &stub).await;
+    secrets.fail_saves(usize::MAX);
+    backend.refresh_access_token().await.unwrap();
+    backend.refresh_access_token().await.unwrap();
+    assert!(!flush(&backend).await, "nothing is written yet");
+    assert_eq!(backend.session_storage(), SessionStorage::Unavailable);
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-l1"));
+
+    // A flush (the app goes to the background) doesn't wait for the next try's time.
+    secrets.fail_saves(0);
+    assert!(flush(&backend).await);
+    assert_eq!(secrets.log(), ["save a-refresh-l1", "save a-refresh-r2"]);
+    assert_eq!(backend.session_storage(), SessionStorage::Stored);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_out_cancels_a_save_still_to_be_tried_again() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    let backend = retrying(&secrets, NOT_IN_THIS_TEST);
+    secrets.fail_saves(1);
+    signed_in(&backend, &stub).await;
+    backend.auth_controller_logout(logout_body()).await.unwrap();
+    assert!(flush(&backend).await);
+    drop(backend);
+    until("the store thread to end", || {
+        Arc::strong_count(&secrets) == 1
+    })
+    .await;
+    assert_eq!(secrets.log(), ["delete"]);
+    assert_eq!(secrets.get(&stub.key()), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_save_is_tried_once_more_at_exit() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    let backend = retrying(&secrets, NOT_IN_THIS_TEST);
+    signed_in(&backend, &stub).await;
+    secrets.fail_saves(1);
+    backend.refresh_access_token().await.unwrap();
+    assert_eq!(secrets.saves_to_fail(), 0);
+    drop(backend);
+    until("the store thread to end", || {
+        Arc::strong_count(&secrets) == 1
+    })
+    .await;
+
+    let next = restoring(&secrets, &stub);
+    next.set_server_url(stub.url.clone());
+    next.refresh_access_token().await.unwrap();
+    let sent = stub.to(REFRESH);
+    assert!(sent[1].body.contains("a-refresh-r1"));
+}
+
+fn restoring(secrets: &Arc<Secrets>, stub: &Stub) -> HttpBackend {
+    let (store, url) = (secrets.clone(), stub.url.clone());
+    within("constructing", move || {
+        HttpBackend::restoring(store, Some(url), ClientInfo::desktop())
+    })
+}
+
+const DEVICE: &str = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+
+/// A start that couldn't read the store reads it again later, in the same run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_that_could_not_be_read_at_start_is_read_again() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    secrets.put("device-id", DEVICE);
+    secrets.put(&stub.key(), "a-refresh-old");
+    // The device id and the token, at the start; then both once more.
+    secrets.fail_loads(4);
+    let backend = restoring(&secrets, &stub);
+    let core = core_over(&backend);
+    let restored = core.restore_session(stub.url.clone()).await.unwrap();
+    assert_eq!(restored, RestoreOutcome::NoSession);
+    assert_eq!(core.session_storage(), SessionStorage::Unavailable);
+
+    let reread = || core.reread_session(format!("{}/", stub.url));
+    assert_eq!(reread().await.unwrap(), SessionStorage::Unavailable);
+    assert!(!backend.has_stored_session());
+    assert_eq!(reread().await.unwrap(), SessionStorage::Stored);
+    assert!(backend.has_stored_session());
+
+    backend.refresh_access_token().await.unwrap();
+    let sent = &stub.to(REFRESH)[0];
+    assert!(sent.body.contains("a-refresh-old"));
+    assert!(sent.head.contains(DEVICE));
+    assert_eq!(secrets.get("device-id").as_deref(), Some(DEVICE));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reading_again_leaves_a_session_in_use_alone() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    let backend = retrying(&secrets, NOT_IN_THIS_TEST);
+    signed_in(&backend, &stub).await;
+    // Something older in the store.
+    secrets.put(&stub.key(), "a-refresh-old");
+    backend.reread_session(stub.url.clone()).await;
+    backend.refresh_access_token().await.unwrap();
+    assert!(stub.to(REFRESH)[0].body.contains("a-refresh-l1"));
+}
+
+/// The device id `request` carries.
+fn device_of(request: &Request) -> String {
+    let line = request
+        .head
+        .lines()
+        .find_map(|line| line.strip_prefix("x-device-id: "));
+    line.expect("a device id").trim().to_owned()
+}
+
+/// Restarts over `secrets` and refreshes: the device id the next start sends.
+async fn device_after_restart(secrets: &Arc<Secrets>, stub: &Stub) -> String {
+    let next = restoring(secrets, stub);
+    next.set_server_url(stub.url.clone());
+    next.refresh_access_token().await.unwrap();
+    device_of(stub.to(REFRESH).last().unwrap())
+}
+
+async fn stopped(backend: HttpBackend, secrets: &Arc<Secrets>) {
+    drop(backend);
+    until("the store thread to end", || {
+        Arc::strong_count(secrets) == 1
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_id_that_cannot_be_read_is_not_replaced() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    secrets.put("device-id", DEVICE);
+    secrets.fail_loads(1);
+    let backend = retrying(&secrets, NOT_IN_THIS_TEST);
+    signed_in(&backend, &stub).await;
+    assert_eq!(device_of(&stub.to(LOGIN)[0]), DEVICE);
+    assert!(flush(&backend).await);
+    assert_eq!(secrets.get("device-id").as_deref(), Some(DEVICE));
+    stopped(backend, &secrets).await;
+    assert_eq!(device_after_restart(&secrets, &stub).await, DEVICE);
+}
+
+/// A start that read the token but not the device id reads that again for its refresh.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refresh_reads_the_device_id_again() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    secrets.put("device-id", DEVICE);
+    secrets.put(&stub.key(), "a-refresh-old");
+    secrets.fail_loads(1);
+    assert_eq!(device_after_restart(&secrets, &stub).await, DEVICE);
+}
+
+/// Not readable for the sign-in either: later starts send the id it used, in this run too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_device_id_a_sign_in_used_is_the_one_kept() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    secrets.put("device-id", DEVICE);
+    secrets.fail_loads(2);
+    let backend = retrying(&secrets, NOT_IN_THIS_TEST);
+    signed_in(&backend, &stub).await;
+    let used = device_of(&stub.to(LOGIN)[0]);
+    assert_ne!(used, DEVICE);
+    backend.refresh_access_token().await.unwrap();
+    assert_eq!(device_of(&stub.to(REFRESH)[0]), used);
+    assert!(flush(&backend).await);
+    stopped(backend, &secrets).await;
+    assert_eq!(device_after_restart(&secrets, &stub).await, used);
+}
+
+/// The read is answered after the sign-in stopped waiting for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_device_id_does_not_replace_the_one_a_sign_in_used() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    let _unblock = Unblock(secrets.clone());
+    secrets.put("device-id", DEVICE);
+    secrets.fail_loads(1);
+    let timeouts = Timeouts {
+        store_wait: Duration::from_millis(50),
+        ..Timeouts::default()
+    };
+    let backend = HttpBackend::with_timeouts(secrets.clone(), timeouts, ClientInfo::desktop());
+    secrets.block_loads();
+    signed_in(&backend, &stub).await;
+    let used = device_of(&stub.to(LOGIN)[0]);
+    assert_ne!(used, DEVICE);
+    secrets.unblock();
+    assert!(flush(&backend).await);
+    assert_eq!(secrets.get("device-id"), Some(used.clone()));
+    backend.refresh_access_token().await.unwrap();
+    assert_eq!(device_of(&stub.to(REFRESH)[0]), used);
+}
+
+/// A locked desktop keyring asks its user on every save: only a new token's save does that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_locked_store_is_not_asked_again_on_a_timer() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    let backend = retrying(&secrets, Duration::ZERO);
+    signed_in(&backend, &stub).await;
+    secrets.lock_saves(true);
+    let before = secrets.save_tries();
+    backend.refresh_access_token().await.unwrap();
+    // Nothing to wait for: a timer would have fired many times over by then.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(secrets.save_tries(), before + 1);
+    assert_eq!(backend.session_storage(), SessionStorage::Unavailable);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_locked_store_is_not_asked_at_a_flush_or_at_exit_but_with_the_next_token() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    let backend = retrying(&secrets, NOT_IN_THIS_TEST);
+    signed_in(&backend, &stub).await;
+    secrets.lock_saves(true);
+    let before = secrets.save_tries();
+    backend.refresh_access_token().await.unwrap();
+    assert!(!flush(&backend).await);
+    assert_eq!(secrets.save_tries(), before + 1, "asked at the flush");
+    backend.refresh_access_token().await.unwrap();
+    assert_eq!(secrets.save_tries(), before + 2);
+    secrets.lock_saves(false);
+    backend.refresh_access_token().await.unwrap();
+    assert!(flush(&backend).await);
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-r3"));
+
+    secrets.lock_saves(true);
+    let before = secrets.save_tries();
+    backend.refresh_access_token().await.unwrap();
+    stopped(backend, &secrets).await;
+    assert_eq!(secrets.save_tries(), before + 1, "asked at exit");
+}
+
+/// The device id waits for the token's save, so a locked store is asked once at a sign-in; both
+/// are stored once it is open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_asks_a_locked_store_once() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    secrets.put("device-id", DEVICE);
+    secrets.fail_loads(2);
+    let backend = retrying(&secrets, NOT_IN_THIS_TEST);
+    secrets.lock_saves(true);
+    signed_in(&backend, &stub).await;
+    assert_eq!(secrets.save_tries(), 1);
+    secrets.lock_saves(false);
+    backend.refresh_access_token().await.unwrap();
+    assert!(flush(&backend).await);
+    let used = device_of(&stub.to(LOGIN)[0]);
+    assert_eq!(secrets.get("device-id"), Some(used));
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-r1"));
+}
+
+/// What was read for a server that isn't in use belongs to the time it was asked for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_that_finishes_after_a_server_change_is_dropped() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    let _unblock = Unblock(secrets.clone());
+    secrets.put(&stub.key(), "a-refresh-old");
+    let backend = retrying(&secrets, NOT_IN_THIS_TEST);
+    backend.set_server_url(stub.url.clone());
+    secrets.block_loads();
+    let (reading, url) = (backend.clone(), stub.url.clone());
+    let read = tokio::spawn(async move { reading.reread_session(url).await });
+    until("the read", || secrets.loads_waiting() == 1).await;
+    backend.set_server_url("http://127.0.0.1:9".into());
+    secrets.unblock();
+    assert_eq!(read.await.unwrap(), SessionStorage::Stored);
+    backend.set_server_url(stub.url.clone());
+    assert!(!backend.has_stored_session());
+}
+
+/// A new install whose first save fails keeps the id it is already using.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_device_id_is_saved_in_the_end() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    secrets.fail_saves(1);
+    let backend = retrying(&secrets, SOON);
+    until("the device id to be stored", || {
+        secrets.get("device-id").is_some()
+    })
+    .await;
+    signed_in(&backend, &stub).await;
+    let id = secrets.get("device-id").unwrap();
+    assert!(stub.to(LOGIN)[0].head.contains(&id));
 }
 
 /// What `Core::test_server` needs of a server: public settings and its set-up status.

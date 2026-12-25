@@ -40,7 +40,7 @@ const listeners = new Set<() => void>();
 
 /**
  * Subscribes to changes this module writes to a stored volume (any writer,
- * classic's menus included). Returns the unsubscribe. Components read the
+ * every control's included). Returns the unsubscribe. Components read the
  * value with `useSyncExternalStore`, so several controls for one person — the
  * menu, the share's button — always show the same value.
  */
@@ -121,10 +121,10 @@ export function getStoredRestorePercent(
 }
 
 /**
- * Writes a person's volume for an audio source, as the 0-2.0 float classic
+ * Writes a person's volume for an audio source, as the 0-2.0 float
  * stores (percent / 100, clamped to 0-200 first), and — for any value above 0 —
  * that value as the one an unmute restores. Every writer goes through here, so
- * classic's menus keep the restore value current too. The persistent volume
+ * every control keeps the restore value current too. The persistent volume
  * hooks apply it on (re)subscribe; a live change is applied with
  * `applyParticipantVolume`.
  */

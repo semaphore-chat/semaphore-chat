@@ -1,8 +1,8 @@
 /**
  * The Lounge's auth screens: the kit's theme fed from the user's appearance settings, around one
  * screen (signing in, registering, asking for a reset link, choosing a new password). Its own lazy
- * chunk (shell/loungeAuthChunk.ts), apart from the signed-in shell's: with the design off nothing
- * of it is requested.
+ * chunk (shell/loungeAuthChunk.ts), apart from the signed-in shell's (which main.tsx starts loading on
+ * every page load).
  *
  * Import boundary (design §2): like shell/lounge/**, this chunk imports the kit through its index,
  * src/data and the router; never components/, pages/ or MUI.
@@ -11,6 +11,7 @@ import type { ComponentType, JSX } from 'react';
 import { KitProvider } from '../../../kit';
 import { useAppearance } from '../../../hooks/useAppearance';
 import type { AuthScreenId } from '../../AuthRoute';
+import { AuthBanners } from './AuthBanners';
 import { DesktopLoginScreen } from './DesktopLoginScreen';
 import { ForgotPasswordScreen } from './ForgotPasswordScreen';
 import { JoinInviteScreen } from './JoinInviteScreen';
@@ -42,7 +43,9 @@ export default function LoungeAuthRoot({ screen }: LoungeAuthRootProps): JSX.Ele
     <KitProvider base={baseColor} mode={mode} intensity={intensity}>
       {/* `display: contents`: a marker for tests and the bundle check, with no box of its own. */}
       <div data-lounge-auth={LOUNGE_AUTH_MARKER} style={{ display: 'contents' }}>
-        <Screen />
+        <AuthBanners>
+          <Screen />
+        </AuthBanners>
       </div>
     </KitProvider>
   );

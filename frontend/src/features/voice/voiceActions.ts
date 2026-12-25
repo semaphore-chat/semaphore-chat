@@ -17,12 +17,11 @@ import {
 import { livekitControllerGenerateToken, livekitControllerGenerateDmToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerRefreshPresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState, soundboardControllerPlaySound, soundboardControllerStopSound } from "../../api-client/sdk.gen";
 import { queryClient } from "../../queryClient";
 
-import { getScreenShareSettings, DEFAULT_SCREEN_SHARE_SETTINGS } from "../../utils/screenShareState";
+import { DEFAULT_SCREEN_SHARE_SETTINGS } from "../../utils/screenShareState";
 import { getScreenShareAudioConfig } from "../../utils/screenShareResolution";
 import { getMicPublishDefaults, type MicQuality } from "../../utils/voiceQuality";
 import { publishScreenShare } from "./screenSharePublish";
 import { logger } from "../../utils/logger";
-import { isElectron } from "../../utils/platform";
 import { getCachedItem, setCachedItem, removeCachedItem } from "../../utils/storage";
 import { getAccessToken, getAccessTokenUserId } from "../../utils/tokenService";
 import { fetchWithSession } from "../../utils/authenticatedFetch";
@@ -41,6 +40,7 @@ import { soundboardGrantAllows } from "./soundboardGrant";
 import { ErrorCode } from "@semaphore-chat/shared";
 import { getSoundboardVolume } from "./soundboardVolume";
 import { isVoiceTestHookEnabled, type VoiceTestHookWindow } from "./voiceTestHooks.types";
+import { byOperation } from '../../utils/operationKey';
 
 // Storage key must match data/callDevices.ts
 const DEVICE_PREFERENCES_KEY = 'semaphore_device_preferences';
@@ -852,7 +852,7 @@ export async function joinVoiceChannel(
     });
 
     // Suppress the "Update available" reload prompt while in a call — a
-    // mid-call SW reload would drop the connection (see swUpdate / UpdateToast).
+    // mid-call SW reload would drop the connection (see swUpdate).
     setUpdateDeferred(true);
 
     // Connected: free the join slot now, so a slow presence request below
@@ -896,9 +896,9 @@ export async function joinVoiceChannel(
       });
     }
 
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence' }] });
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'userVoicePresenceControllerGetMyVoiceChannels' }] });
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'dmVoicePresenceControllerGetDmPresence' }] });
+    queryClient.invalidateQueries({ queryKey: byOperation('voicePresenceControllerGetChannelPresence') });
+    queryClient.invalidateQueries({ queryKey: byOperation('userVoicePresenceControllerGetMyVoiceChannels') });
+    queryClient.invalidateQueries({ queryKey: byOperation('dmVoicePresenceControllerGetDmPresence') });
 
     saveConnectionState({
       contextType: VoiceSessionType.Channel,
@@ -1141,9 +1141,9 @@ export async function joinDmVoice(
     // Suppress the update-reload prompt while in a call (see above).
     setUpdateDeferred(true);
 
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence' }] });
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'userVoicePresenceControllerGetMyVoiceChannels' }] });
-    queryClient.invalidateQueries({ queryKey: [{ _id: 'dmVoicePresenceControllerGetDmPresence' }] });
+    queryClient.invalidateQueries({ queryKey: byOperation('voicePresenceControllerGetChannelPresence') });
+    queryClient.invalidateQueries({ queryKey: byOperation('userVoicePresenceControllerGetMyVoiceChannels') });
+    queryClient.invalidateQueries({ queryKey: byOperation('dmVoicePresenceControllerGetDmPresence') });
 
     saveConnectionState({
       contextType: VoiceSessionType.Dm,
@@ -1467,13 +1467,12 @@ export async function toggleScreenShareUnified(deps: VoiceActionDeps) {
 
   try {
     if (newState) {
-      const settings = getScreenShareSettings() || DEFAULT_SCREEN_SHARE_SETTINGS;
+      const settings = DEFAULT_SCREEN_SHARE_SETTINGS;
       logger.info('[Voice] Screen share settings:', settings);
 
       const audioConfig = getScreenShareAudioConfig(settings.enableAudio !== false);
 
       logger.info('[Voice] Screen share audio config passed to LiveKit:', JSON.stringify(audioConfig));
-      logger.info('[Voice] Platform:', isElectron() ? 'electron' : 'web');
 
       try {
         await publishScreenShare(room, settings, audioConfig);

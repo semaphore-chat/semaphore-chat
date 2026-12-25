@@ -1,6 +1,6 @@
 /**
  * What the current user may do in a community, from the same permission
- * checks the classic screens use (`useCanPerformAction`). The new shell's
+ * checks (`useCanPerformAction`). The shell's
  * community menu offers only these (design risk 2).
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
@@ -13,7 +13,7 @@ import { RBAC_ACTIONS } from '../constants/rbacActions';
 import type { QueryStatus } from './channels';
 
 export interface CommunityActions {
-  /** Community settings (classic: the edit button, `UPDATE_COMMUNITY`). */
+  /** Community settings (`UPDATE_COMMUNITY`). */
   canEdit: boolean;
   /** Create an invite: the community's `CREATE_INVITE`, or instance invite authority (`CREATE_INSTANCE_INVITE`), as the server accepts. */
   canInvite: boolean;
@@ -34,7 +34,7 @@ export interface CommunitySummary {
 }
 
 /**
- * One community as both shells show it in a header (`communityControllerFindOne`, the key the
+ * One community as its header shows it (`communityControllerFindOne`, the key the
  * community socket handlers invalidate on an update). `error` is the client's error body: a 403 or
  * 404 means the user is not a member (`isPermanentAccessError`).
  */

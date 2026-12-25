@@ -34,8 +34,8 @@ export function userSettingsPath(section: string): string {
 }
 
 /**
- * The voice and video section's path. It is the new shell's now (U1b), as is this row; the stage's quick panel still
- * links here ("More voice settings"), which lands on this section.
+ * The voice and video section's path. The stage's quick panel
+ * links here ("More voice settings").
  */
 export const CLASSIC_VOICE_SETTINGS_PATH = '/settings/voice';
 
@@ -53,5 +53,5 @@ export function sectionFor(id: string | undefined, privacy: boolean, app = false
 }
 
 // Where Back leaves settings to lives in the eager shell (settingsReturn.ts): the session's sign-out clears it, and
-// that path must not load a Lounge module with the new design off.
+// that path must not load a Lounge module on the first page load.
 export { noteSettingsEntry, settingsReturnPath, forgetSettingsReturn } from '../../../settingsReturn';

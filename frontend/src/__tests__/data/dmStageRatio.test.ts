@@ -1,4 +1,4 @@
-/** The DM call's split ratio, saved under the old DM page's key so both shells agree. */
+/** The DM call's split ratio, saved under a stored key. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { DM_STAGE_RATIO_KEY, readDmStageRatio, useDmStageRatio } from '../../data/dmStageRatio';

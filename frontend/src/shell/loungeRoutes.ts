@@ -1,6 +1,5 @@
 /**
- * The registry of routes the shell ("the Lounge") shows, at every width. The only signed-in pages not listed here
- * are the debug pages, which show without the shell (`chooseShell`).
+ * The registry of routes the shell ("the Lounge") shows, at every width: every signed-in page is listed here.
  *
  * Eager and tiny on purpose: it imports types only. Each screen is its own
  * lazy chunk under shell/lounge/screens/, loaded through `load`, so nothing of
@@ -50,7 +49,7 @@ export function loungeCommunityFixturePath(communityId: string): string {
 }
 
 /**
- * A hidden chat fixture: the new shell's text channel chat inside the community's frame, reached from the community
+ * A hidden chat fixture: the text channel chat inside the community's frame, reached from the community
  * fixture's channel rows. The same screen as the real `CHANNEL_CHAT_PATH`, with the fixtures' links.
  */
 export const LOUNGE_CHAT_FIXTURE_PATH = '/__lounge/community/:communityId/channel/:channelId';
@@ -89,7 +88,7 @@ export function loungeStageFixturePath(communityId: string, channelId: string): 
 export const COMMUNITY_HOME_PATH = '/community/:communityId';
 
 /**
- * A channel's route. The new shell's at every width, whatever the channel's type: the screen picks a text channel's
+ * A channel's route, at every width, whatever the channel's type: the screen picks a text channel's
  * chat or a voice channel's room by the channel's type (`ChannelChatScreen`).
  */
 export const CHANNEL_CHAT_PATH = '/community/:communityId/channel/:channelId';
@@ -108,9 +107,8 @@ export const CHANNEL_SEARCH_PATH = '/community/:communityId/channel/:channelId/s
 export const COMMUNITIES_PATH = '/communities';
 
 /**
- * The Lounge's not-found screen (the router's `*`). It is only for a path the app does not serve: a route known
- * without a screen here shows without the shell (`chooseShell` checks `src/data/appRoutes`), and the fixtures below
- * stay out.
+ * The Lounge's not-found screen (the router's `*`): any path no other entry matches, and a fixture that was not
+ * asked for.
  */
 export const NOT_FOUND_PATH = '*';
 
@@ -147,14 +145,14 @@ export const USER_SETTINGS_SECTION_PATH = '/settings/:section';
  */
 export const HOME_PATH = '/';
 
-/** The classic own-profile addresses: Settings > Profile replaces them. */
+/** The old own-profile addresses: Settings > Profile replaces them. */
 export const OWN_PROFILE_PATH = '/profile';
 export const OWN_PROFILE_EDIT_PATH = '/profile/edit';
 
 /** A person's profile by address (`ProfileScreen`); your own id is Settings > Profile. */
 export const USER_PROFILE_PATH = '/profile/:userId';
 
-/** The classic community settings address: replaced by the section its `?tab=` names (`RedirectScreens`). */
+/** The old community settings address: replaced by the section its `?tab=` names (`RedirectScreens`). */
 export const COMMUNITY_EDIT_PATH = '/community/:communityId/edit';
 
 /**

@@ -1,6 +1,6 @@
 //! Files on their way to a message.
 
-use super::ErrorView;
+use super::{ErrorView, MessageLink};
 use std::path::PathBuf;
 
 /// A file to send with a message.
@@ -9,6 +9,48 @@ pub struct DraftFile {
     pub name: String,
     pub mime_type: String,
     pub bytes: Vec<u8>,
+}
+
+/// `Core::outgoing`: what this client has sent and the server doesn't fully have yet, in every
+/// conversation, loaded or not. `ViewKey::Outgoing` says when to read it again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutgoingView {
+    /// Messages the server hasn't acknowledged yet, failed ones left out.
+    pub pending_sends: u32,
+    /// Files not attached to their message yet, in the order they were sent.
+    pub files: Vec<OutgoingFileView>,
+}
+
+/// One file of [`OutgoingView`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutgoingFileView {
+    pub client_nonce: String,
+    /// [`super::UploadView::id`], for `Core::retry_upload` and `Core::remove_upload`.
+    pub upload_id: u64,
+    /// Where its message is: a channel or DM, with the message's id once the server has it. A
+    /// thread reply's is the thread itself only when core never learnt where the thread is.
+    pub link: MessageLink,
+    /// Set for a thread reply: opening it opens this thread.
+    pub parent_message_id: Option<String>,
+    pub name: String,
+    pub size_bytes: u64,
+    pub sent_bytes: u64,
+    pub state: OutgoingState,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum OutgoingState {
+    /// Not started: its message isn't acknowledged, an earlier file is going up, or it waits for
+    /// the network to try again by itself.
+    #[default]
+    Waiting,
+    Sending,
+    /// Uploaded, being attached to the message: it can't be removed now.
+    Attaching,
+    /// It, or its message's send, failed.
+    Failed {
+        error: ErrorView,
+    },
 }
 
 /// A file to send with a message. Unlike [`DraftFile`] it can be read from disk as it uploads, so

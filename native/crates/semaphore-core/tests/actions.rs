@@ -1509,6 +1509,36 @@ async fn edits_and_updates_reach_the_cached_pins() {
 }
 
 #[tokio::test]
+async fn others_reactions_reach_the_cached_pins() {
+    let id = uuid(1);
+    let mut pinned = message_json(&id, "ava", "x");
+    pinned["pinned"] = json!(true);
+    let mut rig = rig_with(vec![dto(pinned.clone())]).await;
+    rig.backend.set_pins(&[dto(pinned)]);
+    rig.core.pinned_messages(CHANNEL.into());
+    rig.settle().await;
+
+    rig.core.ingest(reaction_added(&id, "👍", &["ava"]));
+    let events = rig.sync();
+    assert!(views(&events).contains(&ViewKey::Pins {
+        channel_id: CHANNEL.into()
+    }));
+    let list = rig.core.pinned_messages(CHANNEL.into());
+    assert_eq!(list.rows[0].row.reactions[0].count, 1);
+
+    rig.core.ingest(event(
+        "reactionRemoved",
+        json!({
+            "messageId": id, "channelId": CHANNEL, "directMessageGroupId": null,
+            "parentMessageId": null, "emoji": "👍", "reactions": [],
+        }),
+    ));
+    rig.sync();
+    let list = rig.core.pinned_messages(CHANNEL.into());
+    assert!(list.rows[0].row.reactions.is_empty());
+}
+
+#[tokio::test]
 async fn a_moderator_rereads_a_removed_message_instead_of_taking_the_blank_socket_copy() {
     let id = uuid(1);
     let mut kept = message_json(&id, "ava", "kept");
@@ -2087,6 +2117,7 @@ async fn an_answer_after_sign_out_leaves_the_next_session_alone() {
         .unwrap();
     rig.core.run_until_idle().await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.open_conversation(channel()).await.unwrap();
     rig.sync();
     assert!(rig.row(&id).reactions.is_empty());
@@ -2208,6 +2239,7 @@ async fn a_failed_pin_keeps_what_a_reconnect_read() {
     rig.backend.set_messages(vec![pinned_by(&id, ME)]);
     serve(&rig, pinned_by(&id, ME));
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert!(rig.row(&id).pinned, "precondition");
     rig.backend.fail_next("pin", refusal(0, "NETWORK"));
@@ -2450,4 +2482,44 @@ async fn a_lost_pin_echo_does_not_hide_a_later_pin() {
     rig.core.ingest(pinned_event(&id, ME));
     rig.sync();
     assert!(rig.row(&id).pinned);
+}
+
+#[tokio::test]
+async fn a_removed_message_read_in_an_ended_session_does_not_reach_the_next() {
+    let id = uuid(1);
+    let mut rig = rig_with_capabilities(vec![message(&id, "ava", "rude")], true, true, true).await;
+    rig.settle().await;
+    let mut server_copy = message_json(&id, "ava", "rude");
+    server_copy["deletedAt"] = json!("2026-09-22T19:00:00Z");
+    rig.backend
+        .actions
+        .found
+        .lock()
+        .unwrap()
+        .insert(id.clone(), dto(server_copy));
+    let release = rig.backend.hold_next_action();
+    rig.core.ingest(event(
+        "deleteMessage",
+        json!({
+            "messageId": id, "channelId": CHANNEL, "directMessageGroupId": null,
+            "removal": "soft",
+        }),
+    ));
+    let core = rig.core.clone();
+    let reading = tokio::spawn(async move { core.run_until_idle().await });
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    rig.someone_else().await;
+    rig.sync();
+    rig.rows.clear();
+    // The next reader's server shows it as it is for them.
+    rig.backend
+        .set_messages(vec![message(&id, "ava", "for the new reader")]);
+    rig.core.open_conversation(channel()).await.unwrap();
+    release.send(()).unwrap();
+    reading.await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.row(&id).display, "for the new reader");
+    assert!(!rig.row(&id).removed);
 }

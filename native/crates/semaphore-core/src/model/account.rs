@@ -233,8 +233,6 @@ pub struct Appearance {
     pub base: Rgb,
     /// `matchSystem`: follow the operating system's light/dark setting.
     pub match_system: bool,
-    /// `newDesign`: the new design, stored here for the UI that will use it.
-    pub new_design: bool,
     /// `loadRemoteContent`: pictures, site icons, GIFs and webhook avatars from other sites may
     /// load. The server's default is on. Read with `remote_content_setting`: a server older than
     /// the setting sends none (read as on here), and the host gates on its own stored switch there.
@@ -257,7 +255,6 @@ impl Default for Appearance {
             intensity: ThemeIntensity::default(),
             base: DEFAULT_BASE,
             match_system: false,
-            new_design: false,
             load_remote_content: true,
             remote_content_setting: true,
             base_colour_settings: true,

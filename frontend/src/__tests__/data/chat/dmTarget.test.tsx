@@ -2,7 +2,7 @@
  * The Lounge's chat data hooks on a DM target (`{ kind: 'dm', dmGroupId }`), on the real hooks and the MSW API: the
  * conversation loads the group's messages and pages back, shows who is typing in the group, and marks the group
  * read; the composer keeps the old DM composer's draft, types to the group, offers the group's members to mention
- * and sends; edits and deletes land in the DM cache the conversation reads (the one the old shell uses too).
+ * and sends; edits and deletes land in the DM cache the conversation reads.
  */
 import { createRef, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +27,7 @@ import { useChannelComposer } from '../../../data/chat/useChannelComposer';
 import { useMessageActions } from '../../../data/chat/useMessageActions';
 import type { ChatTarget } from '../../../data/chat/chatTarget';
 import type { NotificationDto } from '../../../api-client/types.gen';
+import type { BlockedStatusResponseDto } from '../../../api-client/types.gen';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -110,6 +111,9 @@ beforeEach(() => {
   };
   server.events.on('request:start', onRequestStart);
 
+  server.use(
+    http.get(`${BASE}/api/users/blocked/other-user-1`, () => HttpResponse.json<BlockedStatusResponseDto>({ blocked: false })),
+  );
   // The conversation reads notifications (and marks the DM's unread ones read): none by default.
   server.use(http.get(`${BASE}/api/notifications`, () => HttpResponse.json({ notifications: [], total: 0, unreadCount: 0 })));
 });
@@ -130,7 +134,7 @@ describe('useConversation on a DM target', () => {
     expect(requests[0]).toMatch(/^dm-1\?/);
     expect(result.current.list.resetKey).toBe(DM);
     expect(result.current.isLoading).toBe(false);
-    // The classic shell's DM cache: one cache for both shells.
+    // The DM cache the conversation reads.
     expect(queryClient.getQueryData(dmMessagesQueryKey(DM))).toBeDefined();
   });
 

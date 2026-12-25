@@ -1,7 +1,7 @@
 /**
  * The open thread lives in the chat's URL as `?thread=<parent message id>`, beside `?highlight=` (a jump in the
- * channel), on the channel's own path: Back closes the thread, a reload or a link opens it again, and both shells
- * read it. Pure.
+ * channel), on the channel's own path: Back closes the thread, a reload or a link opens it again. Pure.
+ *
  */
 
 export const THREAD_PARAM = 'thread';

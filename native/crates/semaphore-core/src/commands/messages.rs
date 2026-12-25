@@ -25,32 +25,18 @@ pub enum OpenFailure {
     Other,
 }
 
-/// Reads the failure a first page load got as the three faces the list draws. Backend errors
-/// carry the server's code and status at the front of their message (`NOT_FOUND (404): ...`),
-/// where a refusal carries the code itself.
+/// Reads the failure a first page load got as the three faces the list draws.
 pub fn open_failure(error: &CoreError) -> OpenFailure {
     match error {
-        CoreError::Failed { message } => {
-            let (code, status) = match message.split_once(' ') {
-                Some((code, rest)) => {
-                    let status = rest
-                        .strip_prefix('(')
-                        .and_then(|rest| rest.split_once(')'))
-                        .and_then(|(status, _)| status.parse::<u16>().ok());
-                    (code, status)
-                }
-                None => (message.as_str(), None),
-            };
-            match code {
-                "NOT_FOUND" => OpenFailure::NotFound,
-                "FORBIDDEN" => OpenFailure::NoAccess,
-                _ => match status {
-                    Some(404) => OpenFailure::NotFound,
-                    Some(403) => OpenFailure::NoAccess,
-                    _ => OpenFailure::Other,
-                },
-            }
-        }
+        CoreError::Server { code, status, .. } => match code.as_str() {
+            "NOT_FOUND" => OpenFailure::NotFound,
+            "FORBIDDEN" => OpenFailure::NoAccess,
+            _ => match status {
+                404 => OpenFailure::NotFound,
+                403 => OpenFailure::NoAccess,
+                _ => OpenFailure::Other,
+            },
+        },
         CoreError::Refused { code, .. } => match code.as_str() {
             "NOT_FOUND" => OpenFailure::NotFound,
             "FORBIDDEN" => OpenFailure::NoAccess,
@@ -198,7 +184,11 @@ impl Core {
             };
             let page = self.fetch_page(&conversation, cursor.clone()).await;
             let again = self.write(|state, _| {
-                let Some(window) = state.windows.get_mut(&conversation) else {
+                let Some(window) = state
+                    .windows
+                    .get_mut(&conversation)
+                    .filter(|window| window.is_own_read(epoch))
+                else {
                     return false;
                 };
                 let mut again = false;
@@ -243,9 +233,9 @@ impl Core {
                     return None;
                 };
                 window.loading_newer = true;
-                Some((window.begin_fetch(), cursor))
+                Some((window.begin_fetch(), window.gaps, cursor))
             });
-            let Some((epoch, cursor)) = begun else {
+            let Some((epoch, gaps, cursor)) = begun else {
                 return Ok(());
             };
             let page = self
@@ -258,17 +248,28 @@ impl Core {
             let again = self.write(|state, _| {
                 let mut out_of_room = false;
                 let mut again = false;
-                if let Some(window) = state.windows.get_mut(&conversation) {
+                let mut behind = false;
+                if let Some(window) = state
+                    .windows
+                    .get_mut(&conversation)
+                    .filter(|window| window.is_own_read(epoch))
+                {
                     if let Ok((rows, token)) = &page
                         && window.epoch == epoch
                     {
                         again = window.newer_cursor().as_ref() != Some(&cursor);
                         out_of_room =
                             !again && !window.apply_newer_page(rows.clone(), token.is_some());
+                        // Read before a gap or before the rooms were joined, its end may no
+                        // longer be the newest.
+                        behind = window.gaps != gaps && !window.is_detached_from_live_edge();
                     }
                     window.loading_newer = false;
                     window.end_fetch();
                     window.evict_oldest();
+                }
+                if behind {
+                    state.catch_up_live_edge(&conversation);
                 }
                 if out_of_room {
                     state.request_reset(&conversation, LoadTarget::Newest);
@@ -371,29 +372,33 @@ impl Core {
         let ended = self.counts_read_ended().notified();
         let mut ended = std::pin::pin!(ended);
         ended.as_mut().enable();
-        let waiting_as = self.write(|state, now| {
-            if matches!(conversation, Conversation::Thread { .. }) {
-                return None;
-            }
-            state.reading.opens += 1;
-            let wait = state.main_conversation.as_ref() != Some(&conversation)
-                && state.cache.unread_counts(&counts).is_none()
-                && !state.reading.counts_wait_spent
-                && !state.failed_queries.waiting(&counts, now)
-                && !matches!(
-                    state.connection,
-                    ConnectionState::Offline | ConnectionState::Suspended
-                );
-            if !wait {
-                return None;
-            }
-            state.ensure_query(counts.clone());
-            // No read on its way (no backend, or nobody signed in): nothing to wait for.
-            if !state.fetching.contains_key(&counts) {
-                return None;
-            }
-            state.reading.waiting = Some(conversation.clone());
-            Some(state.reading.opens)
+        let (session, waiting_as) = self.write(|state, now| {
+            let session = state.session_epoch;
+            let waiting_as = (|| {
+                if matches!(conversation, Conversation::Thread { .. }) {
+                    return None;
+                }
+                state.reading.opens += 1;
+                let wait = state.main_conversation.as_ref() != Some(&conversation)
+                    && state.cache.unread_counts(&counts).is_none()
+                    && !state.reading.counts_wait_spent
+                    && !state.failed_queries.waiting(&counts, now)
+                    && !matches!(
+                        state.connection,
+                        ConnectionState::Offline | ConnectionState::Suspended
+                    );
+                if !wait {
+                    return None;
+                }
+                state.ensure_query(counts.clone());
+                // No read on its way (no backend, or nobody signed in): nothing to wait for.
+                if !state.fetching.contains_key(&counts) {
+                    return None;
+                }
+                state.reading.waiting = Some(conversation.clone());
+                Some(state.reading.opens)
+            })();
+            (session, waiting_as)
         });
         let mut timed_out = false;
         if waiting_as.is_some() {
@@ -401,6 +406,10 @@ impl Core {
             timed_out = tokio::time::timeout(wait, ended).await.is_err();
         }
         let step = self.write(|state, _| {
+            // Signed out meanwhile: the count of opens starts over, and says nothing.
+            if state.session_epoch != session {
+                return Step::Done;
+            }
             if let Some(mine) = waiting_as {
                 if timed_out {
                     state.reading.counts_wait_spent = true;
@@ -602,13 +611,16 @@ impl Core {
 
     /// The mark core owes for what the reader has seen (`Effect::MarkRead`).
     pub(crate) async fn send_read_mark(&self, conversation: Conversation, message_id: String) {
+        let session = self.read(|state| state.session_epoch);
         if self
             .mark_read(conversation.clone(), message_id)
             .await
             .is_err()
         {
             self.write(|state, _| {
-                if let Some(window) = state.windows.get_mut(&conversation) {
+                if state.session_epoch == session
+                    && let Some(window) = state.windows.get_mut(&conversation)
+                {
                     window.mark_failed = true;
                 }
             });
@@ -671,19 +683,15 @@ impl Core {
             Err(error) if route_missing(&error) => {
                 return self.mark_channels_read(channels, epoch).await;
             }
-            Err(error) => {
-                // A body that isn't the API's (a proxy's page) is not the server's own words.
-                let own_words = error.code.as_str() != "UNKNOWN";
-                Err(match self.backend_refused(error) {
-                    refused @ CoreError::Refused { .. } if own_words => refused,
-                    other => {
-                        log::warn!("marking a community read failed: {other}");
-                        CoreError::Failed {
-                            message: COMMUNITY_READ_FAILED.into(),
-                        }
+            Err(error) => Err(match self.backend_refused(error) {
+                refused @ CoreError::Refused { .. } => refused,
+                other => {
+                    log::warn!("marking a community read failed: {other}");
+                    CoreError::Failed {
+                        message: COMMUNITY_READ_FAILED.into(),
                     }
-                })
-            }
+                }
+            }),
             Ok(positions) => {
                 self.write(|state, _| state.community_read(&before, &positions));
                 Ok(())
@@ -832,59 +840,40 @@ mod tests {
 
     #[test]
     fn open_failure_reads_the_server_code_and_status() {
-        let failed = |message: &str| CoreError::Failed {
-            message: message.into(),
+        let server = |code: &str, status| CoreError::Server {
+            code: code.into(),
+            status,
+            message: "words".into(),
+            retryable: false,
+            retry_after_ms: None,
         };
-        assert_eq!(
-            open_failure(&failed("NOT_FOUND (404): Channel not found")),
-            OpenFailure::NotFound
-        );
-        assert_eq!(
-            open_failure(&failed("FORBIDDEN (403): Missing permission")),
-            OpenFailure::NoAccess
-        );
-        assert_eq!(
-            open_failure(&failed("INTERNAL_SERVER_ERROR (500): boom")),
-            OpenFailure::Other
-        );
-        assert_eq!(
-            open_failure(&failed("SOMETHING_NEW (404): gone")),
-            OpenFailure::NotFound
-        );
-        assert_eq!(
-            open_failure(&failed("SOMETHING_NEW (403): off limits")),
-            OpenFailure::NoAccess
-        );
-        assert_eq!(
-            open_failure(&failed("not available on this platform: the backend")),
-            OpenFailure::Other
-        );
-        assert_eq!(
-            open_failure(&CoreError::Refused {
-                code: "NOT_FOUND".into(),
-                message: "Channel not found".into(),
-            }),
-            OpenFailure::NotFound
-        );
-        assert_eq!(
-            open_failure(&CoreError::Refused {
-                code: "FORBIDDEN".into(),
-                message: "Missing permission".into(),
-            }),
-            OpenFailure::NoAccess
-        );
-        assert_eq!(
-            open_failure(&CoreError::Refused {
-                code: "RATE_LIMITED".into(),
-                message: "Slow down".into(),
-            }),
-            OpenFailure::Other
-        );
-        assert_eq!(
-            open_failure(&CoreError::Unavailable {
-                what: "the backend".into()
-            }),
-            OpenFailure::Other
-        );
+        let refused = |code: &str| CoreError::Refused {
+            code: code.into(),
+            message: "words".into(),
+        };
+        let cases = [
+            (server("NOT_FOUND", 404), OpenFailure::NotFound),
+            (server("CHANNEL_NOT_FOUND", 404), OpenFailure::NotFound),
+            (server("FORBIDDEN", 403), OpenFailure::NoAccess),
+            (server("MISSING_PERMISSION", 403), OpenFailure::NoAccess),
+            (server("INTERNAL_SERVER_ERROR", 500), OpenFailure::Other),
+            (server("CLIENT_UNREACHABLE", 0), OpenFailure::Other),
+            (refused("NOT_FOUND"), OpenFailure::NotFound),
+            (refused("FORBIDDEN"), OpenFailure::NoAccess),
+            (refused("CONFLICT"), OpenFailure::Other),
+            (
+                CoreError::Failed {
+                    message: "NOT_FOUND".into(),
+                },
+                OpenFailure::Other,
+            ),
+            (
+                CoreError::Cancelled { what: "it".into() },
+                OpenFailure::Other,
+            ),
+        ];
+        for (error, face) in cases {
+            assert_eq!(open_failure(&error), face, "{error:?}");
+        }
     }
 }

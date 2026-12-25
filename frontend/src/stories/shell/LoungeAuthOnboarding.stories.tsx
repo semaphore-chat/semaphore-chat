@@ -233,7 +233,7 @@ export const OnboardingSetupFailed = story({
   actions: [...DONE, { fill: { setupToken: 'secret-token' } }, { press: 'Complete setup' }, { scrollEnd: true }],
 });
 
-/** The pasted token does not match: the classic explanation says where the live one is. */
+/** The pasted token does not match: the explanation says where the live one is. */
 export const OnboardingInvalidSetupToken = story({
   setup: setupTokenRefused,
   actions: [...DONE, { fill: { setupToken: 'wrong-token' } }, { press: 'Complete setup' }, { scrollEnd: true }],
@@ -247,7 +247,7 @@ export const OnboardingLoading = story({
 /** The status request failed: the message and Retry. */
 export const OnboardingStatusError = story({ statusRequest: statusFailed });
 
-/** The server neither requires nor sends a token: the classic missing-token message. */
+/** The server neither requires nor sends a token: the missing-token message. */
 export const OnboardingMissingToken = story({
   status: { setupTokenRequired: false },
 });

@@ -1,5 +1,5 @@
 /**
- * The new design's marker screen (`/__lounge`, shell/lounge/screens/MarkerScreen.tsx) in its frame:
+ * The marker screen (`/__lounge`, shell/lounge/screens/MarkerScreen.tsx) in its frame:
  * the ground, one island, the user's name, whether they are in a call and where, and the way back.
  * A test fixture of the shell switch, not a template screen; the UI review shoots it at phone,
  * tablet and desktop width.

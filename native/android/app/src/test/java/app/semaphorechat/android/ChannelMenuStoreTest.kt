@@ -69,9 +69,9 @@ class ChannelMenuStoreTest {
             set += level
             refusedAfter[level]?.let { gate ->
                 gate.await()
-                throw CoreException.Failed("FORBIDDEN (403): no")
+                throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
             }
-            if (setFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            if (setFails) throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
             own = level
         }
         override suspend fun markRead(channelId: String): Boolean {

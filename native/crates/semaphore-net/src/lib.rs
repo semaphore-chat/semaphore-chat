@@ -82,12 +82,19 @@ pub struct Timeouts {
     pub refresh_total: Duration,
     /// For a caller waiting on its own write to the secret store, which stays queued after that.
     pub store_wait: Duration,
+    /// Before the first new try of a save the secret store failed; each later wait is twice as
+    /// long, up to 32 times this. A store that is locked or not running is asked again only with
+    /// the next save.
+    pub store_retry: Duration,
     /// An upload fails when the connection takes none of the file for this long, or the file takes
     /// this long to open. This client sets no limit on the whole upload, so a large file on a slow
     /// link isn't cut off here; the server, or a proxy in front of it, may have one.
     pub upload_stall: Duration,
     /// For the answer, once the last of the file has been taken.
     pub upload_reply: Duration,
+    /// The read deadline of a replay preview snapshot: the server copies the whole buffer before
+    /// it answers.
+    pub snapshot: Duration,
 }
 
 impl Default for Timeouts {
@@ -97,8 +104,10 @@ impl Default for Timeouts {
             read: Duration::from_secs(30),
             refresh_total: Duration::from_secs(45),
             store_wait: Duration::from_secs(5),
+            store_retry: Duration::from_secs(2),
             upload_stall: Duration::from_secs(120),
             upload_reply: LONG_READ,
+            snapshot: Duration::from_secs(180),
         }
     }
 }

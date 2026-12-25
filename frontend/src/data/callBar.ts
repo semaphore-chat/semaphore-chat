@@ -1,9 +1,7 @@
 /**
- * The call bar as both shells show it: where the call is, its phase, the mic
+ * The call bar's model: where the call is, its phase, the mic
  * (tap to mute, push-to-talk key, touch hold-to-talk, blocked, server-muted),
- * deafen, screen share, who is talking, and the actions. The classic
- * `VoiceBottomBarContent` renders its labels from this model, so the two bars
- * cannot drift (design §5).
+ * deafen, screen share, who is talking, and the actions (design §5).
  *
  * No hook here changes the call by itself: the call's behaviour runs in
  * `VoiceSessionEffects`. The model only reads state and hands out actions.
@@ -23,7 +21,6 @@ import { useVoicePublishPermissions } from '../hooks/useVoicePublishPermissions'
 import { useSpeaking } from '../hooks/useSpeaking';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { logger } from '../utils/logger';
-import { isElectron } from '../utils/platform';
 
 export type CallPhase = 'connecting' | 'connected' | 'reconnecting';
 
@@ -89,19 +86,16 @@ export interface CallBarMic {
   speaking: boolean;
 }
 
-/**
- * The bar's actions. Each is the classic bar's function for the same action; a failure (for example the room
- * dropped mid-press) is logged as a warning, never left as an unhandled rejection.
- */
+/** The bar's actions. A failure (for example the room dropped mid-press) is logged as a warning, never left as an unhandled rejection. */
 export interface CallBarActions {
   toggleMute(): void;
   toggleDeafen(): void;
   leave(): void;
   /** Cancel an automatic reconnect (hangs up). */
   cancel(): void;
-  /** Stop your screen share (no-op when not sharing). Starting one needs the picker: classic only. */
+  /** Stop your screen share (no-op when not sharing). */
   stopSharing(): void;
-  /** Go to the call's route (the Lounge's room on the stage, or the classic call view). */
+  /** Go to the call's route (the room on the stage, or the DM conversation). */
   openCallView(): void;
   /** Touch hold-to-talk: start transmitting. False when nothing started (server-muted). */
   holdStart(): boolean;
@@ -126,7 +120,7 @@ export interface CallBarModel {
   /** Who else is talking ("dropbear"), first speaker only; null when nobody is. */
   talking: string | null;
   actions: CallBarActions;
-  /** The classic voice room or DM route. */
+  /** The voice room or DM route. */
   callViewPath: string;
 }
 
@@ -144,14 +138,9 @@ function settle(what: string, action: () => Promise<unknown> | unknown): void {
 
 /**
  * @param touch the layout is touch-first: push-to-talk becomes hold-to-talk on the mic button.
- * @param options.shell which shell's bar this is. The Lounge's call view is the route itself (a channel's room on the
- *   stage, or a DM conversation with its call inline), so its Open call view only navigates, carrying the state a DM
- *   conversation shows its call from: there is no classic stage to reveal the video tiles on. The classic shell (the
- *   default) also reveals them, and so does a DM call in the desktop app, whose DM routes are the old shell's.
  * @returns null when not in a call (or joining one).
  */
-export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'classic' } = {}): CallBarModel | null {
-  const shell = options.shell ?? 'classic';
+export function useCallBarModel(touch: boolean): CallBarModel | null {
   const navigate = useNavigate();
   const { state, actions } = useVoiceConnection();
   const { isMicrophoneEnabled, isScreenShareEnabled } = useLocalMediaState();
@@ -178,7 +167,7 @@ export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'c
     return true;
   }, [pttRelease]);
 
-  // In a call = in a channel or a DM; the context type picks which (as the classic bar always did).
+  // In a call = in a channel or a DM; the context type picks which .
   const place = useMemo<CallPlace | null>(() => {
     if (!state.currentChannelId && !state.currentDmGroupId) return null;
     if (state.contextType === VoiceSessionType.Dm) {
@@ -202,15 +191,11 @@ export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'c
         ? `/community/${place.communityId}/channel/${place.channelId}`
         : '/';
 
-  const { revealVideoTiles, toggleScreenShare } = actions;
+  const { toggleScreenShare } = actions;
   const openCallView = useCallback(() => {
-    // The state asks a Lounge DM conversation to show its call (it may be hidden in the conversation already).
+    // The state asks a DM conversation to show its call (it may be hidden in the conversation already).
     navigate(callViewPath, { state: { showCall: true } });
-    // The classic call view shows the video tiles only once they are revealed. The Lounge's views show them
-    // themselves: a channel's stage, and a DM conversation's inline call. The desktop app keeps a DM's route on
-    // the old shell (the Lounge is web-only), so there its conversation is the classic call view and needs them.
-    if (shell === 'classic' || (place?.kind === 'dm' && isElectron())) revealVideoTiles();
-  }, [navigate, callViewPath, shell, place, revealVideoTiles]);
+  }, [navigate, callViewPath]);
   const stopSharing = useCallback(() => {
     if (isScreenShareEnabled) settle('stop sharing', toggleScreenShare);
   }, [isScreenShareEnabled, toggleScreenShare]);

@@ -1,6 +1,6 @@
 /**
  * The headless onboarding data: where the setup token comes from, the wizard's draft
- * and field rules, the setup body the classic step sends, and the one setup request
+ * and field rules, the setup body the wizard sends, and the one setup request
  * with the server's message for a refusal.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';

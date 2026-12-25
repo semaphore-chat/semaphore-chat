@@ -243,8 +243,14 @@ export class ModerationController {
   async getTimeoutStatus(
     @Param('communityId', ParseUUIDPipe) communityId: string,
     @Param('userId', ParseUUIDPipe) userId: string,
+    @Req() req: AuthenticatedRequest,
   ): Promise<TimeoutStatusResponseDto> {
-    return this.moderationService.isUserTimedOut(communityId, userId);
+    return this.moderationService.getTimeoutStatus(
+      communityId,
+      userId,
+      req.user.id,
+      req.user.role,
+    );
   }
 
   // =========================================

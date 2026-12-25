@@ -32,11 +32,11 @@ import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.ShareTarget
 import app.semaphorechat.android.screens.SignInState
 import app.semaphorechat.android.screens.StartState
-import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -376,26 +376,37 @@ class AppModel(
         scope.launch {
             // Left for the sign-in screen before this ran: there is nothing to restore any more.
             if (synchronized(retryLock) { restoreAttempt != attempt }) return@launch
+            var reread: SessionStorage? = null
             val outcome = try {
+                // The last attempt may not have been able to read the session.
+                if (retry) reread = core.rereadSession(server)
                 core.restoreSessionWith(server, ticket)
             } catch (failure: CoreException) {
-                RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("", failure.message.orEmpty(), true, null))
+                RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("", "", true, null))
             }
+            var unreadable = false
             val current = synchronized(retryLock) {
                 if (restoreAttempt != attempt) return@synchronized false
+                // A store that couldn't be read is no sign-out. One that answered only after
+                // [reread] stopped waiting says it is fine by now, but this attempt had no answer.
+                unreadable = outcome == RestoreOutcome.NoSession &&
+                    (reread == SessionStorage.UNAVAILABLE || core.sessionStorage() == SessionStorage.UNAVAILABLE)
                 restoreRunning = false
                 // In the same step as the check: [useAnotherServer] comes wholly before or after.
                 if (outcome is RestoreOutcome.Unreachable) {
                     startState.value = StartState.Unreachable(
                         server,
                         outcome.error.code,
-                        errorText(outcome.error.code, outcome.error.message),
+                        viewErrorText(outcome.error),
                     )
                     scheduleRetry(outcome.error.retryAfterMs)
+                } else if (unreadable) {
+                    startState.value = StartState.Unreachable(server, StartState.STORE_UNREADABLE, "")
+                    scheduleRetry(null)
                 }
                 true
             }
-            if (!current) return@launch
+            if (!current || unreadable) return@launch
             when (outcome) {
                 RestoreOutcome.SignedIn -> {
                     // onSession opens the Lounge; a success starts the failures again.
@@ -406,12 +417,8 @@ class AppModel(
                 // ended) is not for the next one, and the sign-in screen is not a place to keep it.
                 RestoreOutcome.NoSession -> {
                     stopAutomaticRetry(resetFailures = true)
-                    // A store that couldn't be read may still hold the session: nothing of it ends,
-                    // and the next start reads it again.
-                    if (core.sessionStorage() != SessionStorage.UNAVAILABLE) {
-                        recents.clear()
-                        onRestoredSignedOut()
-                    }
+                    recents.clear()
+                    onRestoredSignedOut()
                     dropPendingLink()
                     toConnect(server, notice = null)
                 }
@@ -544,6 +551,8 @@ class AppModel(
             startState.value = StartState.Starting
         }
         core.cancelRestore()
+        // The place and the taps that waited were the session's left here.
+        dropPendingLink()
         stopAutomaticRetry(resetFailures = true)
         auth.clearBrowserNote()
         toConnect(lastServer.orEmpty(), notice = null)
@@ -598,7 +607,7 @@ class AppModel(
             val outcome = try {
                 core.probeServer(url)
             } catch (failure: CoreException) {
-                ProbeOutcome.Failed(uniffi.semaphore.ErrorView("", failure.message.orEmpty(), false, null))
+                ProbeOutcome.Failed(uniffi.semaphore.ErrorView("", "", false, null))
             }
             // The address changed while the probe ran: this answer is for another one, and the
             // spinner it started must not outlive it.
@@ -626,7 +635,7 @@ class AppModel(
                 is ProbeOutcome.Unreachable -> fail(ConnectFailure.Unreachable)
                 is ProbeOutcome.TlsRefused -> fail(ConnectFailure.TlsRefused)
                 ProbeOutcome.NotSemaphore -> fail(ConnectFailure.NotSemaphore)
-                is ProbeOutcome.Failed -> fail(ConnectFailure.Failed(errorText(outcome.error.code, outcome.error.message)))
+                is ProbeOutcome.Failed -> fail(ConnectFailure.Failed(viewErrorText(outcome.error)))
             }
         }
     }
@@ -724,17 +733,21 @@ class AppModel(
                 synchronized(linkLock) { pendingInvite.also { pendingInvite = null } }
                     ?.takeIf { it != registeredWith }
                     ?.let(store.communityAdd::openInvite)
+                account = "$server|${session.me.id}"
                 navigator.reset(Route.Community(null))
                 onCommunities(store.communities.value)
                 // After `server` is set: the push decision needs the origin the subscription
                 // belongs to, and the UI's effect may run before this collector.
                 server?.let(onSignedIn)
                 var call: CallTap? = null
+                var place: SavedPlace? = null
                 var friendsTap: FriendsTap? = null
                 var invite: String? = null
                 var appLink: AppLink? = null
                 val tapped = synchronized(linkLock) {
                     wasSignedIn = true
+                    place = pendingPlace
+                    pendingPlace = null
                     call = pendingCall
                     pendingCall = null
                     // One that came during the steps above.
@@ -747,6 +760,8 @@ class AppModel(
                     pendingFriends = null
                     pendingLink.also { pendingLink = null }
                 }
+                // Under anything tapped since: the taps open over it.
+                place?.let(::openPlace)
                 tapped?.let { go(it.link, it.parentMessageId) }
                 friendsTap?.let(::goFriendRequests)
                 appLink?.let(::goApp)
@@ -768,6 +783,7 @@ class AppModel(
                     pendingLink = null
                     pendingFriends = null
                     pendingCall = null
+                    pendingPlace = null
                     pendingAppLink = null
                     awaitingList = null
                     pendingReset = null
@@ -859,7 +875,7 @@ class AppModel(
         val now = synchronized(linkLock) {
             // Restoring, or the session signed in and onSession hasn't marked it yet (the same
             // window openLink keeps its tap through): held, and replayed by onSession.
-            val signingIn = startState.value is StartState.Restoring || store.session.value is SessionState.SignedIn
+            val signingIn = sessionOnItsWay()
             if (!wasSignedIn && signingIn) pendingCall = tap
             wasSignedIn
         }
@@ -1492,6 +1508,15 @@ class AppModel(
     }
 
     /**
+     * Restoring, or about to try again (a tap from while the start waits is kept too), or signed in
+     * with the Lounge on its way (onSession hasn't marked it yet, #1052).
+     */
+    private fun sessionOnItsWay(): Boolean = when (startState.value) {
+        is StartState.Restoring, is StartState.Unreachable -> true
+        else -> store.session.value is SessionState.SignedIn
+    }
+
+    /**
      * A tapped notification: its channel, over its community's home (Back goes there). A DM opens
      * its conversation over the inbox; a thread reply opens its thread ([parentMessageId]). A tap
      * that started the app waits for the restore it started — and only that one: signed out, or on
@@ -1501,7 +1526,7 @@ class AppModel(
         val now = synchronized(linkLock) {
             // Restoring, or signed in with the Lounge on its way (onSession hasn't marked it yet,
             // #1052): kept, and opened by onSession's hand-over.
-            val signingIn = startState.value is StartState.Restoring || store.session.value is SessionState.SignedIn
+            val signingIn = sessionOnItsWay()
             if (!wasSignedIn && signingIn) pendingLink = PendingTap(link, parentMessageId)
             wasSignedIn
         }
@@ -1509,6 +1534,7 @@ class AppModel(
     }
 
     private fun dropPendingLink() = synchronized(linkLock) {
+        pendingPlace = null
         pendingLink = null
         pendingFriends = null
         pendingCall = null
@@ -1520,7 +1546,7 @@ class AppModel(
      */
     fun openFriendRequests(tap: FriendsTap) {
         val now = synchronized(linkLock) {
-            val signingIn = startState.value is StartState.Restoring || store.session.value is SessionState.SignedIn
+            val signingIn = sessionOnItsWay()
             if (!wasSignedIn && signingIn) pendingFriends = tap
             wasSignedIn
         }
@@ -1566,6 +1592,106 @@ class AppModel(
         }
         server?.let { lastCommunity.set(it, community) }
         navigator.replace(Route.Community(community), Route.Channel(community, channel.id))
+    }
+
+    // ----- the place a killed process comes back to ----------------------------------------------
+
+    /** A killed process's place, kept until the session is back. Guarded by [linkLock]. */
+    private var pendingPlace: SavedPlace? = null
+
+    /**
+     * Whose the screens are: what the activity saved for them (a photo being taken, a file being
+     * picked) comes back to this account only. Set before the screens open; kept at a sign-out,
+     * whose screens are already going.
+     */
+    @Volatile
+    var account: String = ""
+        private set
+
+    /** The screens to save with the activity (ids only), or null when there is nothing to keep. */
+    fun savedPlace(): String? {
+        val (signedIn, pending) = synchronized(linkLock) { wasSignedIn to pendingPlace }
+        // Not back yet (saved again while restoring): the place still waiting is the place.
+        if (!signedIn) return pending?.encode()
+        val on = server ?: return null
+        val userId = signedInUser() ?: return null
+        return SavedPlace(on, userId, navigator.stack.value).encode().ifEmpty { null }
+    }
+
+    /**
+     * A new process's activity has [saved], from the one Android killed: its screens open once the
+     * session is back, for the same account on the same server, so what was being picked there (a
+     * photo, a file) lands in its conversation. A tap that started the app opens over them.
+     */
+    fun restorePlace(saved: String?) {
+        val place = SavedPlace.decode(saved) ?: return
+        val now = synchronized(linkLock) {
+            if (!wasSignedIn) pendingPlace = place
+            wasSignedIn
+        }
+        // A process that restored without an activity (a push) still shows its untouched home.
+        val stack = navigator.stack.value
+        if (now && stack.size == 1 && stack.first() is Route.Community) openPlace(place)
+    }
+
+    private fun signedInUser(): String? = (core.session() as? SessionState.SignedIn)?.me?.id
+
+    private fun openPlace(place: SavedPlace) {
+        if (place.server != server || place.userId != signedInUser()) return
+        val routes = place.routes
+        if (Route.Inbox in routes) store.watchInbox()
+        if (Route.Friends in routes) store.watchFriends()
+        // A thread's parent is read from its conversation's list.
+        for (thread in routes.filterIsInstance<Route.Thread>()) {
+            val community = thread.communityId
+            val channel = thread.channelId
+            val dm = thread.dmId
+            if (dm != null) {
+                dmChat(dm).focus(thread.parentMessageId)
+            } else if (community != null && channel != null) {
+                chat(channel, community).focus(thread.parentMessageId)
+            }
+        }
+        navigator.replace(*routes.toTypedArray())
+        routes.forEach(::checkStillThere)
+    }
+
+    /** Whether the account is in [community], once the list says so. */
+    private suspend fun inCommunity(community: String): Boolean =
+        (store.communities.first { it is Load.Ready } as Load.Ready).value.any { it.id == community }
+
+    /** A restored community or conversation that is gone by now: the normal start instead, once its list says so. */
+    private fun checkStillThere(route: Route) {
+        val community = Navigator.communityOf(route)
+        val channel = when (route) {
+            is Route.Channel -> route.communityId to route.channelId
+            is Route.Thread -> route.communityId?.let { community -> route.channelId?.let { community to it } }
+            else -> null
+        }
+        val dm = when (route) {
+            is Route.Dm -> route.id
+            is Route.Thread -> route.dmId
+            else -> null
+        }
+        if (community == null && dm == null) return
+        scope.launch {
+            val there = if (community != null && !inCommunity(community)) {
+                false
+            } else if (channel != null) {
+                val channels = store.watch(channel.first).first { it is Load.Ready } as Load.Ready
+                channels.value.text.any { it.id == channel.second }
+            } else if (dm != null) {
+                val inbox = store.inbox.state.first { it.dms is Load.Ready }.dms as Load.Ready
+                inbox.value.any { it.id == dm }
+            } else {
+                true
+            }
+            // Only while it is still where the user is: they may have gone elsewhere meanwhile.
+            if (!there && route in navigator.stack.value) {
+                navigator.reset(Route.Community(null))
+                onCommunities(store.communities.value)
+            }
+        }
     }
 
     /** The system Back with no overlay open: one screen back, or `false` for the platform's. A

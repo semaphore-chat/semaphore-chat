@@ -96,6 +96,7 @@ async fn reconnecting_while_a_fetch_runs_fetches_again_after_it() {
     ));
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.run_until_idle().await;
     rig.core.channels("comm".into());
     rig.core.run_until_idle().await;
@@ -144,6 +145,7 @@ async fn reconnecting_refetches_only_what_is_read_again() {
     // A gap: what the reconnect table names may have missed events.
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
 
     // Nothing is fetched yet, but the views that show it are told to read again...

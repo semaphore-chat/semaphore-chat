@@ -7,6 +7,7 @@ import { LoadFailedScreen } from '../../components/AppErrorFallback';
 import { defineComponent } from '../fixtures/componentStory';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 import { ThemeProvider, useTheme } from '../../contexts/ThemeContext';
+import { setUpdateHeld } from '../../utils/swUpdate';
 
 const noop = () => undefined;
 const stillFails = () => Promise.reject(new Error('offline'));
@@ -49,3 +50,13 @@ function RetriedInCall() {
   );
 }
 export const StillFailingInCall = defineComponent(bigCommunityScenario, () => <RetriedInCall />, { maxWidth: false });
+
+/** Reload held back: a web update is waiting and another tab is busy. */
+function HeldByAnotherTab() {
+  useEffect(() => {
+    setUpdateHeld(true);
+    return () => setUpdateHeld(false);
+  }, []);
+  return <LoadFailedScreen load={stillFails} onLoaded={noop} />;
+}
+export const UpdateHeld = defineComponent(bigCommunityScenario, () => <HeldByAnotherTab />, { maxWidth: false });

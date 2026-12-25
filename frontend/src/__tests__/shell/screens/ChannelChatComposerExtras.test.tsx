@@ -1,5 +1,5 @@
 /**
- * The new shell chat's composer extras (PR 10d-C), on a faked conversation: the emoji picker inserts at the caret,
+ * The shell chat's composer extras (PR 10d-C), on a faked conversation: the emoji picker inserts at the caret,
  * More reactions reacts through the same picker, a GIF pick sends at once, a pasted or dropped file goes to the
  * tray, ↑ in the empty field edits the reader's last message, and an edit in place shows Discord's hint.
  * (The setup is ChannelChatWrite.test.tsx's.)
@@ -28,6 +28,7 @@ import {
 import { clearComposerDrafts } from '../../../hooks/useComposerDraft';
 import { createChannel, createMessage, createTestQueryClient, renderWithProviders, resetFactoryCounter } from '../../test-utils';
 import { SpanType, type Message } from '../../../types/message.type';
+import { chatScreenHandlers } from '../../msw/chatScreenHandlers';
 
 // The API client against MSW (the channel list's pending and failed cases are served per test).
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
@@ -242,6 +243,8 @@ beforeEach(() => {
     // no storage
   }
 });
+
+beforeEach(() => server.use(...chatScreenHandlers));
 
 describe('ChannelChat composer extras', () => {
   it('the emoji picker inserts at the caret, closes and gives the field its focus back', async () => {

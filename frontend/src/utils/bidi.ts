@@ -1,5 +1,5 @@
 /**
- * Bidi control characters in text. No imports: classic code and the kit both use these, and the kit's own chunk
+ * Bidi control characters in text. No imports: app code and the kit both use these, and the kit's own chunk
  * must stay out of the first page load.
  */
 

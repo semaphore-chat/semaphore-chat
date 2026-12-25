@@ -1,8 +1,8 @@
 /**
- * A thread, shared by both shells: its replies (`useThreadReplies`, oldest first), loading the next page of them
+ * A thread: its replies (`useThreadReplies`, oldest first), loading the next page of them
  * into the same cache entry (so live replies and pages land in one list), whether the reader follows it
  * (`useThreadSubscription`), and its parent message: the one the caller already has (the channel's loaded window, the
- * old shell's clicked row) or, when none is given, the message fetched by id (a reload or a link on `?thread=`).
+ * clicked row) or, when none is given, the message fetched by id (a reload or a link on `?thread=`).
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */

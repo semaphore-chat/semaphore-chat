@@ -444,6 +444,9 @@ pub type SendMessageAck = types::SendAckDto;
 /// The ack `sendThreadReply` resolves with.
 pub type SendThreadReplyAck = types::SendAckDto;
 
+/// The ack `subscribeAll` resolves with.
+pub type SubscribeAllAck = types::SubscribeAllResultDto;
+
 fn payload_value<T: serde::Serialize>(payload: &T) -> Value {
     serde_json::to_value(payload).expect("a typed payload always serialises to JSON")
 }

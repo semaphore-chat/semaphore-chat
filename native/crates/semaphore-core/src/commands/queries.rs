@@ -1,7 +1,7 @@
 //! Fetching queries into the cache, and what a UI reads about their load state.
 
 use super::community_admin::admin_keys;
-use super::{MAX_MEMBERS, MEMBER_PAGE_SIZE, MENTION_SEARCH_LIMIT, core_error_view, key_for};
+use super::{MAX_MEMBERS, MEMBER_PAGE_SIZE, MENTION_SEARCH_LIMIT, key_for};
 use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
 use crate::client::{Core, State};
 use crate::model::{LoadState, SessionState, SignOutReason, ViewKey};
@@ -138,7 +138,7 @@ impl Core {
                     let shown = State::shows_failure(&key);
                     let retry_at = state.failed_queries.record(
                         key.clone(),
-                        shown.then(|| core_error_view(&error)),
+                        shown.then(|| error.view()),
                         class,
                         now,
                         state.retry_seed,
@@ -453,12 +453,27 @@ impl Core {
         failed(error)
     }
 
+    /// As [`Self::backend_failed`], for a read begun in session `session`: one that has ended
+    /// since says nothing about this one, so its refusal doesn't end it.
+    pub(crate) fn read_failed(
+        &self,
+        session: u64,
+        error: crate::backend::BackendError,
+    ) -> CoreError {
+        if self.read(|state| state.session_epoch) != session {
+            return failed(error);
+        }
+        self.backend_failed(error)
+    }
+
     /// As [`Self::backend_failed`], but a refusal the server explained (a 4xx other than 401 and
     /// 429, with a message) is `CoreError::Refused`, its message shown as it is.
     pub(crate) fn backend_refused(&self, error: crate::backend::BackendError) -> CoreError {
         let explained = (400..500).contains(&error.status)
             && !matches!(error.status, 401 | 429)
-            && !error.message.trim().is_empty();
+            && !crate::platform::server_words(&error.code.as_str(), error.status, &error.message)
+                .trim()
+                .is_empty();
         if explained {
             self.probe_failure(&error);
             return CoreError::Refused {

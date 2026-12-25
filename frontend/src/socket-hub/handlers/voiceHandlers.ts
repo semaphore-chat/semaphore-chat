@@ -6,11 +6,12 @@ import {
 } from '../../api-client/@tanstack/react-query.gen';
 import type { VoicePresenceUserDto, ChannelVoicePresenceResponseDto, DmVoicePresenceResponseDto } from '../../api-client/types.gen';
 import type { SocketEventHandler } from './types';
+import { byOperation } from '../../utils/operationKey';
 
 function invalidateVoiceQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'userVoicePresenceControllerGetMyVoiceChannels' }] });
-  queryClient.invalidateQueries({ queryKey: [{ _id: 'dmVoicePresenceControllerGetDmPresence' }] });
+  queryClient.invalidateQueries({ queryKey: byOperation('voicePresenceControllerGetChannelPresence') });
+  queryClient.invalidateQueries({ queryKey: byOperation('userVoicePresenceControllerGetMyVoiceChannels') });
+  queryClient.invalidateQueries({ queryKey: byOperation('dmVoicePresenceControllerGetDmPresence') });
 }
 
 /**

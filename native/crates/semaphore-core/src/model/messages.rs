@@ -100,6 +100,10 @@ pub struct ReactionView {
 pub struct ReplyToView {
     pub message_id: String,
     pub author: UserView,
+    /// Who the quote is shown as (`quote_author_name`): the webhook's name for a webhook's post.
+    pub author_name: String,
+    /// What follows the name, never cut with it: `APP_MARK` for a webhook's post, else blank.
+    pub author_mark: String,
     /// Plain text. Blank when the message was removed.
     pub text: String,
     pub deleted: bool,
@@ -111,6 +115,29 @@ pub struct WebhookView {
     pub id: String,
     pub name: String,
     pub avatar_url: Option<String>,
+}
+
+/// A webhook's name without bidi or control characters (line breaks included), or `None` when
+/// none is left to show.
+pub fn webhook_name(name: &str) -> Option<String> {
+    let name: String = crate::links::strip_bidi(name)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Says a name is an integration's, not a person's, where the APP tag isn't drawn.
+pub const APP_MARK: &str = "(APP)";
+
+/// The mark after a quoted name (`ReplyToView::author_mark`).
+pub fn quote_author_mark(webhook: Option<&str>) -> String {
+    webhook.map(|_| APP_MARK.to_owned()).unwrap_or_default()
+}
+
+/// Who a quote is shown as: named as the message it quotes is (`author_name`).
+pub fn quote_author_name(webhook: Option<&str>, author: &UserView) -> String {
+    super::row_facts::name_to_show(webhook, author)
 }
 
 /// As sent. The image and favicon are third-party URLs: core passes them on and loads nothing.
@@ -185,6 +212,10 @@ pub struct MessageRow {
     pub uploads: Vec<UploadView>,
     /// Bumped whenever the row changes, so a view can keep its shaped text until then.
     pub revision: u64,
+    /// The name to show (`author_name`).
+    pub author_name: String,
+    /// It addresses the signed-in user (`mentions_user`).
+    pub mentions_me: bool,
 }
 
 /// How a conversation's rows changed. Indices are into the list after the earlier ops.
@@ -265,4 +296,23 @@ pub struct MessageDraft {
     /// Sent after the message, as the web does: the message goes with `pendingAttachments` set to
     /// how many, then each file uploads against it. Core holds the bytes only until each one has.
     pub files: Vec<OutgoingFile>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quote_of_a_deleted_account_is_named_as_its_message_would_be() {
+        assert_eq!(
+            quote_author_name(None, &UserView::default()),
+            super::super::DELETED_USER
+        );
+        // A profile not read yet has its id, and no name to show yet.
+        let unread = UserView {
+            id: "u1".into(),
+            ..UserView::default()
+        };
+        assert_eq!(quote_author_name(None, &unread), "");
+    }
 }

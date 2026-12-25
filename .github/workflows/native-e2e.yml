@@ -1,9 +1,10 @@
 name: Native end to end
 
 # The headless end-to-end suite (`native/scripts/slice-e2e.sh`: the real app on lavapipe twice
-# against the fake server, every run compared shot for shot). It takes about 13 minutes locally,
-# which is too slow for every pull request, so it runs nightly and on dispatch only. The pull
-# request gates stay in native-spike.yml (build, policy, headless render).
+# against the fake server, every run compared shot for shot), and the media engine's video tests
+# against a real LiveKit. It takes about half an hour, which is too slow for every pull request, so
+# it runs nightly and on dispatch only. The pull request gates stay in native.yml (build,
+# policy, headless render).
 on:
   schedule:
     # 03:00 UTC, before the working day in Europe; the schedule only exists on the default branch.
@@ -26,13 +27,15 @@ jobs:
   slice-e2e:
     name: Headless end to end (fake server, lavapipe)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 30 to 35 minutes on most nights. Some runners take twice as long for every step, the build
+    # included (2026-12-23: cancelled at 60 minutes with one steps file to go).
+    timeout-minutes: 90
     # Same runner, same pinned image and the same script a local run uses: the step is
     # `scripts/in-image.sh scripts/slice-e2e.sh`, which builds or reuses the image on
     # `semaphore-test`. The suite needs the image (Arch's glib2, lavapipe, clang/lld from the
     # pinned snapshot); on the bare runner the .cargo/config.toml link args find no glib and the
     # run is not the deterministic one the shot comparison expects. The cargo registry is restored
-    # from the copy native-spike.yml saves on main; the target directory is not cached.
+    # from the copy native.yml saves on main; the target directory is not cached.
     defaults:
       run:
         working-directory: native
@@ -52,14 +55,15 @@ jobs:
             ${{ env.NATIVE_CARGO_CACHE }}/git/db
           key: native-cargo-desktop-${{ hashFiles('native/Cargo.lock') }}
           restore-keys: native-cargo-desktop-
-      - name: Run the default suite
-        run: scripts/in-image.sh scripts/slice-e2e.sh
       # The media engine against a real LiveKit server (lk-stack.sh on semaphore-test): camera and
       # screen share, and which streams are received only while watched. Without LK_URL these
-      # tests skip, so this is the only CI run that exercises them.
+      # tests skip, so this is the only CI run that exercises them. First, because it takes a few
+      # minutes and a slow night must not leave it out.
       - name: Media engine against a real LiveKit (video)
-        if: ${{ !cancelled() }}
         run: crates/semaphore-media-livekit/proof/test-video.sh
+      - name: Run the default suite
+        if: ${{ !cancelled() }}
+        run: scripts/in-image.sh scripts/slice-e2e.sh
       # The rig's own log, the steps, the fake server's log and the shots: what a failing run
       # needs, including the first of the two runs' images.
       - uses: actions/upload-artifact@v7
@@ -68,3 +72,48 @@ jobs:
           name: native-e2e-results
           path: native/results/slice/
           if-no-files-found: ignore
+
+  # Pull requests render a second time only the stories that differ from their base
+  # (ui-review.sh), so a story that renders non-deterministically but matched is not listed there.
+  # This renders every story twice and lists the unstable ones, in the job summary and the
+  # artifact. With the working tree as its own base, anything listed (unstable, or changed) renders
+  # differently from one run to the next.
+  story-stability:
+    name: Unstable stories (every story rendered twice)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The base commit is checked out into a worktree.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Point the caches at the runner's temp directory
+        run: |
+          echo "NATIVE_CARGO_CACHE=$RUNNER_TEMP/native-cache/cargo" >> "$GITHUB_ENV"
+      - name: Restore the cargo registry
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.NATIVE_CARGO_CACHE }}/registry/index
+            ${{ env.NATIVE_CARGO_CACHE }}/registry/cache
+            ${{ env.NATIVE_CARGO_CACHE }}/git/db
+          key: native-cargo-desktop-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-cargo-desktop-
+      - name: Render every story twice
+        env:
+          UI_REVIEW_SHARDS: 4
+        run: |
+          set +e
+          native/scripts/ui-review.sh --base HEAD --full-second-render
+          status=$?
+          if [ -f native/.ui-review/out/pr-block.md ]; then
+            cat native/.ui-review/out/pr-block.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-unstable-stories
+          path: native/.ui-review/out/
+          if-no-files-found: warn

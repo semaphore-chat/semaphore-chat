@@ -358,7 +358,7 @@ describe('useSystemBack', () => {
     expect(page()).toBe('before');
   });
 
-  it('does nothing when off (Electron, a mouse)', async () => {
+  it('does nothing when off (a mouse)', async () => {
     renderWithKit(
       <Bridge enabled={false}>
         <TestScreen />

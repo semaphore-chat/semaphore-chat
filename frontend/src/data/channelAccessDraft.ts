@@ -1,5 +1,5 @@
 /**
- * The new design's channel permissions draft (#1306): a preset choice or the advanced editor's raw rows, plus who
+ * A channel permissions draft (#1306): a preset choice or the advanced editor's raw rows, plus who
  * may see the channel (role View entries). The rules are the shared ones (`@semaphore-chat/shared`), so what an editor
  * blocks here is what the server would refuse. Pure and headless.
  */

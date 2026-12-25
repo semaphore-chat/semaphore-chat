@@ -515,7 +515,7 @@ export const ControlsVoiceSettingsLight = () => (
 );
 ControlsVoiceSettingsLight.meta = { viewports: ['desktop'] };
 
-/** Voice settings open above its cog: the pickers, the meter and the way to the classic settings. */
+/** Voice settings open above its cog: the pickers, the meter and the way to all voice settings. */
 export const ControlsVoiceSettingsOpen = () => <Call people={SHARE_PEOPLE} soundboard settingsOpen />;
 ControlsVoiceSettingsOpen.meta = { viewports: ['tablet', 'desktop'] };
 export const ControlsVoiceSettingsOpenLight = () => (

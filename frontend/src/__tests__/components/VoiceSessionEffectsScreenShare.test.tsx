@@ -1,6 +1,6 @@
 /**
  * The screen share's session effects run with the call (VoiceSessionEffects),
- * not with the classic voice bar (design F6, R9): a share's audio-failed
+ * not with the call bar (design F6, R9): a share's audio-failed
  * notice and own-share reveal work on any screen.
  */
 import { describe, it, expect, vi } from 'vitest';

@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AxiosError, type AxiosResponse } from 'axios';
-import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 
 vi.mock('../../utils/logger', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), dev: vi.fn(), info: vi.fn(), debug: vi.fn() },
@@ -16,7 +15,6 @@ vi.mock('axios', async (importOriginal) => {
 });
 
 type TokenService = typeof import('../../utils/tokenService');
-type ElectronBridge = typeof import('../../utils/electronBridge');
 
 /** An axios error with an HTTP response of `status`. */
 function httpError(status: number): AxiosError {
@@ -48,16 +46,11 @@ function removeLocks() {
 
 describe('tokenService refreshSessionWithRetry', () => {
   let ts: TokenService;
-  let bridge: ElectronBridge;
 
   beforeEach(async () => {
     // Fresh module state (single-flight promises, cooldown) for every test
     vi.resetModules();
     ts = await import('../../utils/tokenService');
-    // The bridge module tokenService just loaded (resetModules gave it a
-    // fresh instance, not the one a static import would see).
-    bridge = await import('../../utils/electronBridge');
-    bridge.setElectronAPIOverride(null);
     mockPost.mockReset();
     removeLocks();
     vi.useFakeTimers();
@@ -234,15 +227,10 @@ describe('tokenService refreshSessionWithRetry', () => {
 
 describe('tokenService refresh request', () => {
   let ts: TokenService;
-  let bridge: ElectronBridge;
 
   beforeEach(async () => {
     vi.resetModules();
     ts = await import('../../utils/tokenService');
-    // The bridge module tokenService just loaded (resetModules gave it a
-    // fresh instance, not the one a static import would see).
-    bridge = await import('../../utils/electronBridge');
-    bridge.setElectronAPIOverride(null);
     mockPost.mockReset();
     removeLocks();
   });
@@ -259,18 +247,6 @@ describe('tokenService refresh request', () => {
       expect.stringContaining('/auth/refresh'),
       {},
       expect.objectContaining({ timeout: 10_000, withCredentials: true }),
-    );
-  });
-
-  it('times out Electron refreshes too', async () => {
-    bridge.setElectronAPIOverride(createFakeElectronAPI({ getRefreshToken: vi.fn().mockResolvedValue('rt') }));
-    mockPost.mockResolvedValue(ok());
-    await ts.refreshSession();
-
-    expect(mockPost).toHaveBeenCalledWith(
-      expect.stringContaining('/auth/refresh'),
-      { refreshToken: 'rt' },
-      expect.objectContaining({ timeout: 10_000 }),
     );
   });
 
@@ -291,7 +267,6 @@ describe('tokenService refreshSessionUntilAnswered', () => {
   beforeEach(async () => {
     vi.resetModules();
     ts = await import('../../utils/tokenService');
-    (await import('../../utils/electronBridge')).setElectronAPIOverride(null);
     mockPost.mockReset();
     removeLocks();
     vi.useFakeTimers();
@@ -415,15 +390,10 @@ describe('sessionRefreshPolicy nextSessionRefreshDelayMs', () => {
 
 describe('tokenService cross-tab refresh lock', () => {
   let ts: TokenService;
-  let bridge: ElectronBridge;
 
   beforeEach(async () => {
     vi.resetModules();
     ts = await import('../../utils/tokenService');
-    // The bridge module tokenService just loaded (resetModules gave it a
-    // fresh instance, not the one a static import would see).
-    bridge = await import('../../utils/electronBridge');
-    bridge.setElectronAPIOverride(null);
     mockPost.mockReset();
     removeLocks();
   });

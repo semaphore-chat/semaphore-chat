@@ -1,15 +1,12 @@
 /**
- * What the new shell does to the page while it is shown (design §4): it says it is shown (the old-look
- * global views yield, shell/shownShellKind.ts), presents the app's transient notice as a kit toast
- * (contexts/noticeChannel.ts), and paints the browser's `theme-color` with its ground. All undone when it
- * goes; a notice still showing then goes back to the old shell's snackbar.
+ * What the shell does to the page while it is shown (design §4): it presents the app's transient notice
+ * as a kit toast (contexts/noticeChannel.ts) and paints the browser's `theme-color` with its ground. All
+ * undone when it goes.
  */
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useKitPalette, useToasts, type ToastTone } from '../../../kit';
-import { publishShownShellKind } from '../../shownShellKind';
 import {
   dismissNotice,
-  markNoticeAnnounced,
   useNotice,
   type NotificationSeverity,
 } from '../../../contexts/noticeChannel';
@@ -24,10 +21,10 @@ const TONE: Record<NotificationSeverity, ToastTone> = {
   error: 'danger',
 };
 
-/** How long a notice counts as shown here: the old snackbar's time, so a flip mid-way hands it on. */
+/** How long a notice shows. */
 export const NOTICE_SHOWN_MS = 3000;
 
-/** The app's notice as a kit toast. Same text and severity: one toast (the latest wins, as in the old snackbar). */
+/** The app's notice as a kit toast. Same text and severity: one toast (the latest wins). */
 function useNoticePresenter(): void {
   const toasts = useToasts();
   const notice = useNotice();
@@ -39,7 +36,6 @@ function useNoticePresenter(): void {
     if (shown === null) return undefined;
     const id = `notice:${shown.severity}:${shown.message}`;
     toasts.show({ id, message: shown.message, tone: TONE[shown.severity] });
-    markNoticeAnnounced(shown.key);
     const timer = setTimeout(() => dismissNotice(shown.key), NOTICE_SHOWN_MS);
     return () => {
       clearTimeout(timer);
@@ -50,11 +46,6 @@ function useNoticePresenter(): void {
 
 export function ShellEffects(): null {
   const { ground } = useKitPalette();
-
-  useLayoutEffect(() => {
-    publishShownShellKind('lounge');
-    return () => publishShownShellKind('classic');
-  }, []);
 
   useNoticePresenter();
   // A clip asked for here is made in the background: its ready or failed notice, wherever you are by then.

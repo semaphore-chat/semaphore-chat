@@ -6,7 +6,7 @@ use crate::types::CreateMessageSpanDto;
 
 /// `AppearanceSettingsResponseDto`, `GET` and `PATCH /api/appearance-settings`.
 ///
-/// `baseColor`, `matchSystem` and `newDesign` came with the base-colour settings, and
+/// `baseColor` and `matchSystem` came with the base-colour settings, and
 /// `loadRemoteContent` came with the third-party content switch; a server older than any of them
 /// sends none (wire-contract rule 4). The generated shape makes them required, which would lose
 /// the whole read on such a server; defaults here let core fall back to the accent's primary
@@ -32,8 +32,6 @@ pub struct AppearanceSettingsResponseDto {
     pub load_remote_content: ::std::option::Option<bool>,
     #[serde(rename = "matchSystem", default)]
     pub match_system: bool,
-    #[serde(rename = "newDesign", default)]
-    pub new_design: bool,
     #[serde(rename = "themeMode")]
     pub theme_mode: ::std::string::String,
     #[serde(rename = "updatedAt")]
@@ -159,7 +157,6 @@ mod tests {
             intensity: "minimal".to_owned(),
             load_remote_content: Some(true),
             match_system: true,
-            new_design: true,
             theme_mode: "dark".to_owned(),
             updated_at: at,
             user_id: "user".to_owned(),

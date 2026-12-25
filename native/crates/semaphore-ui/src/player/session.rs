@@ -6,7 +6,7 @@
 
 use super::model::{self, Phase};
 use crate::voice::VideoFrames;
-use gpui_kit::Nv12Frame;
+use gpui_kit::{Context, Nv12Frame, Task};
 use semaphore_core::player::{
     MediaPlayer, PlaybackSource, PlayerEvent, PlayerEvents, PlayerFactory,
 };
@@ -184,6 +184,53 @@ impl PlayerSurface {
     }
 }
 
+/// How long a seek may take before a spinner goes over the picture that is still there.
+pub const SPINNER_AFTER: Duration = Duration::from_millis(150);
+
+/// The delay before a seek's spinner, so a fast seek never flashes one. With no picture at all
+/// the spinner is there at once.
+#[derive(Default)]
+pub(crate) struct WaitSpinner {
+    due: bool,
+    timer: Option<Task<()>>,
+}
+
+impl WaitSpinner {
+    /// Call whenever the view takes the player's events. `this` finds this spinner in its view.
+    pub fn update<V: 'static>(
+        &mut self,
+        seeking: bool,
+        this: fn(&mut V) -> &mut WaitSpinner,
+        cx: &mut Context<V>,
+    ) {
+        if !seeking {
+            self.due = false;
+            self.timer = None;
+        } else if self.timer.is_none() {
+            self.timer = Some(cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(SPINNER_AFTER).await;
+                view.update(cx, |view, cx| {
+                    this(view).due = true;
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
+    }
+
+    /// A story's screenshot takes no time: show it as if the wait had passed.
+    #[cfg(feature = "stories")]
+    pub fn elapse(&mut self) {
+        self.due = true;
+        self.timer = Some(Task::ready(()));
+    }
+
+    /// Whether to draw it now.
+    pub fn shown(&self, playback: &Playback) -> bool {
+        playback.waiting() && (self.due || !playback.has_frame())
+    }
+}
+
 /// One attachment's player and what it last said.
 pub(crate) struct Playback {
     pub source: PlaybackSource,
@@ -205,6 +252,10 @@ pub(crate) struct Playback {
     pub autoplay: bool,
     /// The decoder's frame size, once opened.
     pub natural: Option<(u32, u32)>,
+    /// The player is looking for the picture of a seek (or of the open).
+    pub seeking: bool,
+    /// It has found one since this open: with no frame on the surface now, none is coming.
+    landed: bool,
     pub volume: f32,
     pub muted: bool,
     /// One of [`model::SPEEDS`]: the player's, kept across pause, seek and Retry.
@@ -232,6 +283,8 @@ impl Playback {
             duration: None,
             buffered: Vec::new(),
             natural: None,
+            seeking: false,
+            landed: false,
             volume: 1.0,
             muted: false,
             speed: 1.0,
@@ -246,6 +299,15 @@ impl Playback {
         self.frames
             .as_ref()
             .is_some_and(|frames| frames.has_frame(&self.key()))
+    }
+
+    /// Opened, and the picture isn't the one asked for yet: none so far, or a seek is on its way.
+    pub fn waiting(&self) -> bool {
+        let none_yet = self.has_video && self.frames.is_some() && !self.landed && !self.has_frame();
+        matches!(
+            self.phase,
+            Phase::Playing | Phase::Paused | Phase::Buffering
+        ) && (self.seeking || none_yet)
     }
 
     pub fn frames(&self) -> Option<&Arc<VideoFrames>> {
@@ -268,6 +330,8 @@ impl Playback {
             frames.end(&self.key());
         }
         self.phase = Phase::Loading;
+        self.seeking = false;
+        self.landed = false;
         self.position = self.source.start();
         self.buffered.clear();
         let inbox = self.inbox.clone();
@@ -321,6 +385,8 @@ impl Playback {
             frames.end(&self.key());
         }
         self.phase = Phase::Idle;
+        self.seeking = false;
+        self.landed = false;
         self.position = Duration::ZERO;
         self.buffered.clear();
     }
@@ -330,8 +396,9 @@ impl Playback {
         self.open();
     }
 
+    /// While the file is opening the player keeps the seek, and runs it once it has.
     pub fn seek(&mut self, to: Duration) {
-        if !self.phase.is_open() {
+        if !self.phase.is_open() && self.phase != Phase::Loading {
             return;
         }
         let to = self.duration.map_or(to, |d| to.min(d));
@@ -418,6 +485,10 @@ impl Playback {
             }
             PlayerEvent::Position(position) => self.position = position,
             PlayerEvent::Buffered(ranges) => self.buffered = ranges,
+            PlayerEvent::Seeking(seeking) => {
+                self.seeking = seeking;
+                self.landed |= !seeking;
+            }
         }
     }
 }

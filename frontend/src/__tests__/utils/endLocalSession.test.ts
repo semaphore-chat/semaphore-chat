@@ -1,5 +1,5 @@
 /**
- * endLocalSession clears the new design's session state (review I5, joined with #807's teardown):
+ * endLocalSession clears the shell's session state (review I5, joined with #807's teardown):
  * one clearShellSessionState call, after the per-tab drafts and before the cache clear.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -76,11 +76,13 @@ describe('endLocalSession: the new design session state', () => {
 
   it('removes profiles kept in localStorage, and leaves other keys', () => {
     localStorage.setItem('user_u1', '{}');
+    localStorage.setItem('semaphore:lastCommunityId', 'c1');
     localStorage.setItem('unrelated', 'keep');
 
     endLocalSession(createTestQueryClient());
 
     expect(localStorage.getItem('user_u1')).toBeNull();
+    expect(localStorage.getItem('semaphore:lastCommunityId')).toBeNull();
     expect(localStorage.getItem('unrelated')).toBe('keep');
   });
 

@@ -1,7 +1,7 @@
 /**
  * A hidden settings fixture (`/__lounge/settings` and `/__lounge/settings/:section`): the `settings` template with
  * the shell's pieces (the dock, the user's card, the call bar) around placeholder sections, until the first real
- * settings screen (U1) is registered. With the design off it is the old shell's not-found page.
+ * settings screen (U1) is registered. Without the fixtures asked for it is the not-found screen.
  *
  * The list path shows the list on a phone and the first section beside it at compact and wide; a section's path shows
  * that section (Back on a phone returns to the list). "Notifications" has a switch whose change pins the

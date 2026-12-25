@@ -644,6 +644,48 @@ async fn the_board_says_why_it_is_disabled() {
     );
 }
 
+/// "A moderator muted you" is for a mute one holds now. A lifted one leaves the mic off like my
+/// own mute does, and a right to speak lost (or a timeout) is named for what it is.
+#[tokio::test(start_paused = true)]
+async fn only_a_moderators_standing_mute_is_named_on_the_board() {
+    use semaphore_core::model::{LocalMediaView, VoiceStatus, VoiceView};
+    let rig = joined(NEW, 100).await;
+    // The engine keeps `server_muted` on while the mic is off from the room's mute.
+    let muted_by_the_room = |may_speak| VoiceView {
+        status: VoiceStatus::Connected,
+        muted: true,
+        server_muted: true,
+        local: LocalMediaView {
+            may_speak,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let blocked = || rig.core.soundboard(COMMUNITY.into()).blocked;
+    let held = |muted| {
+        rig.core
+            .ingest(presence_event("voiceChannelUserUpdated", ME, muted));
+    };
+
+    held(true);
+    rig.core.ingest_media(1, muted_by_the_room(false));
+    wait(10).await;
+    assert_eq!(blocked(), Some(SoundboardBlocked::ServerMuted));
+
+    held(false);
+    rig.core.ingest_media(1, muted_by_the_room(true));
+    wait(10).await;
+    assert_eq!(blocked(), None, "lifted: as with my own mute");
+
+    rig.core.ingest_media(1, muted_by_the_room(false));
+    assert_eq!(blocked(), Some(SoundboardBlocked::CannotSpeak));
+
+    // My own mute, for comparison.
+    rig.core.ingest_media(1, muted_by_the_room(true));
+    rig.core.set_muted(true).await.unwrap();
+    assert_eq!(blocked(), None);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_sounds_are_read_ahead_after_the_join_unless_the_volume_is_zero() {
     let rig = joined(NEW, 100).await;
@@ -698,6 +740,7 @@ async fn a_timer_from_the_last_session_leaves_the_next_ones_sound_alone() {
         .await
         .unwrap();
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.channels(COMMUNITY.into());
     rig.settle().await;
     rig.core.join_voice(VOICE.into()).await.unwrap();

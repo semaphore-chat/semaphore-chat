@@ -25,7 +25,7 @@ export interface ThreadReplyRequest {
 }
 
 /**
- * Sends a thread reply over the socket (SEND_THREAD_REPLY), shared by both shells' thread composers: the one place
+ * Sends a thread reply over the socket (SEND_THREAD_REPLY): the one place
  * a thread reply reaches the raw socket (a named emitter of the Lounge import boundary). The same nonce goes with
  * the same text until it goes through, so sending it again after a lost ack cannot post it twice. Never rejects.
  *

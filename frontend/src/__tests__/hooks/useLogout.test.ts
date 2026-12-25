@@ -37,11 +37,6 @@ vi.mock('../../utils/socketSingleton', () => ({
   disconnectSocket: () => mockDisconnectSocket(),
 }));
 
-let mockIsElectronValue = false;
-const mockGetElectronRefreshToken = vi.fn().mockImplementation(async () => {
-  callOrder.push('getElectronRefreshToken');
-  return 'refresh-token-123';
-});
 const mockClearTokens = vi.fn().mockImplementation(() => {
   callOrder.push('clearTokens');
 });
@@ -49,15 +44,10 @@ const mockMarkServerSignOutOwed = vi.fn();
 const mockClearServerSignOutOwed = vi.fn();
 vi.mock('../../utils/tokenService', () => ({
   clearTokens: () => mockClearTokens(),
-  getElectronRefreshToken: () => mockGetElectronRefreshToken(),
   markServerSignOutOwed: () => mockMarkServerSignOutOwed(),
   clearServerSignOutOwed: () => mockClearServerSignOutOwed(),
   getAccessTokenUserId: () => 'user-a',
   isServerSignOutOwed: () => false,
-}));
-
-vi.mock('../../utils/platform', () => ({
-  isElectron: () => mockIsElectronValue,
 }));
 
 let lastLogoutBody: unknown;
@@ -96,7 +86,6 @@ describe('useLogout', () => {
     vi.clearAllMocks();
     callOrder.length = 0;
     mockIsConnected = false;
-    mockIsElectronValue = false;
     lastLogoutBody = undefined;
     lastLogoutSignal = undefined;
     vi.useRealTimers();
@@ -173,49 +162,14 @@ describe('useLogout', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/login');
   });
 
-  it('electron: still clears tokens and navigates when fetching the refresh token throws', async () => {
-    mockIsElectronValue = true;
-    mockGetElectronRefreshToken.mockRejectedValueOnce(new Error('ipc failed'));
+  it('sends no refreshToken in the logout body (it travels in the cookie)', async () => {
     const { result } = renderUseLogout();
 
     await act(async () => {
       await result.current.handleLogout();
     });
 
-    expect(mockLogoutMutationFn).not.toHaveBeenCalled();
-    expect(mockClearTokens).toHaveBeenCalled();
-    expect(mockNavigate).toHaveBeenCalledWith('/login');
-  });
-
-  it('web: sends no refreshToken in the logout body', async () => {
-    const { result } = renderUseLogout();
-
-    await act(async () => {
-      await result.current.handleLogout();
-    });
-
-    expect(mockGetElectronRefreshToken).not.toHaveBeenCalled();
-    expect(lastLogoutBody).toEqual({ refreshToken: undefined });
-  });
-
-  it('electron: fetches and sends the refresh token in the logout body, before the mutation fires', async () => {
-    mockIsElectronValue = true;
-    const { result } = renderUseLogout();
-
-    await act(async () => {
-      await result.current.handleLogout();
-    });
-
-    expect(callOrder).toEqual([
-      'clearSavedConnection',
-      'disconnectSocket',
-      'getElectronRefreshToken',
-      'logoutMutation',
-      'clearSavedConnection',
-      'disconnectSocket',
-      'clearTokens',
-    ]);
-    expect(lastLogoutBody).toEqual({ refreshToken: 'refresh-token-123' });
+    expect(lastLogoutBody).toEqual({});
   });
 
   it('exposes logoutLoading: true while a sign-out runs, false after', async () => {
@@ -287,7 +241,7 @@ describe('useLogout', () => {
       expect(result.current.logoutLoading).toBe(false);
     });
 
-    it('web: remembers that the server sign-out is still owed', async () => {
+    it('remembers that the server sign-out is still owed', async () => {
       vi.useFakeTimers();
       mockLogoutMutationFn.mockImplementationOnce(hangingLogout);
       const { result } = renderUseLogout();
@@ -302,7 +256,7 @@ describe('useLogout', () => {
     });
   });
 
-  it('web: a refused logout (HTTP error) leaves the server sign-out owed', async () => {
+  it('a refused logout (HTTP error) leaves the server sign-out owed', async () => {
     mockLogoutMutationFn.mockResolvedValueOnce({ response: { ok: false, status: 500 } });
     const { result } = renderUseLogout();
     await act(async () => {
@@ -313,7 +267,7 @@ describe('useLogout', () => {
     expect(mockClearTokens).toHaveBeenCalled();
   });
 
-  it('web: a confirmed logout owes nothing', async () => {
+  it('a confirmed logout owes nothing', async () => {
     const { result } = renderUseLogout();
     await act(async () => {
       await result.current.handleLogout();
@@ -322,17 +276,6 @@ describe('useLogout', () => {
     expect(mockMarkServerSignOutOwed.mock.invocationCallOrder[0]).toBeLessThan(
       mockClearServerSignOutOwed.mock.invocationCallOrder[0],
     );
-  });
-
-  it('electron: a failed logout owes nothing (the stored refresh token is deleted locally)', async () => {
-    mockIsElectronValue = true;
-    mockLogoutMutationFn.mockResolvedValueOnce({ response: { ok: false, status: 500 } });
-    const { result } = renderUseLogout();
-    await act(async () => {
-      await result.current.handleLogout();
-    });
-    expect(mockMarkServerSignOutOwed).not.toHaveBeenCalled();
-    expect(mockClearTokens).toHaveBeenCalled();
   });
 
   it('clears saved composer drafts so the next user on this tab does not see them', async () => {

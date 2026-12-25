@@ -29,7 +29,7 @@ export const FULL_MEMBER_LIST_MAX_PAGES = 4;
  *
  * Both this key and `allCommunityMembersQueryKey` keep the generated
  * `_id: 'membershipControllerFindAllForCommunity'` marker, so the existing
- * partial-key invalidation (`[{ _id: ... }]`) in queryInvalidation.ts and
+ * partial-key invalidation (`byOperation(...)`) in queryInvalidation.ts and
  * roleHandlers.ts matches them unchanged.
  */
 export function communityMembersQueryKey(communityId: string) {

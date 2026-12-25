@@ -18,7 +18,6 @@ import app.semaphorechat.android.screens.WebhookSecret
 import app.semaphorechat.android.screens.WebhookText
 import app.semaphorechat.android.screens.WebhooksModel
 import app.semaphorechat.android.screens.addCandidates
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.personRow
 import app.semaphorechat.android.screens.webhookCreated
 import app.semaphorechat.android.screens.webhookNameError
@@ -55,7 +54,7 @@ internal fun userPersonRow(user: UserView) = personRow(user.id, user.username, u
 
 internal fun <T> loaded(state: LoadState, rows: List<T>, empty: Boolean = rows.isEmpty()): Load<List<T>> = when (state) {
     LoadState.Ready -> Load.Ready(rows)
-    is LoadState.Failed -> if (empty) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows)
+    is LoadState.Failed -> if (empty) Load.Failed(viewErrorText(state.error)) else Load.Ready(rows)
     LoadState.Loading -> if (empty) Load.Loading else Load.Ready(rows)
 }
 

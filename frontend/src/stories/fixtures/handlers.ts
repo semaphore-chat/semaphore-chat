@@ -176,8 +176,6 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         .filter((u) => banned === null || String(u.banned) === banned);
       return HttpResponse.json({ users });
     }),
-    http.get('/api/users', () => HttpResponse.json(allScenarioUsers(scenario))),
-
     http.get('/api/users/username/:name', ({ params }) => {
       const user = allScenarioUsers(scenario).find((u) => u.username === params.name);
       return user ? HttpResponse.json(user) : HttpResponse.json({ message: 'Not found' }, { status: 404 });

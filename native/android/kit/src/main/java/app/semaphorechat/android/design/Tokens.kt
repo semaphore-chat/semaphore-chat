@@ -215,6 +215,10 @@ object Tokens {
         val DialogSm: Dp = 400.dp
         /** `layout.dialogMd`, dp. */
         val DialogMd: Dp = 560.dp
+        /** `layout.settingsColumn`, dp. */
+        val SettingsColumn: Dp = 820.dp
+        /** `layout.touchTarget`, dp. */
+        val TouchTarget: Dp = 44.dp
     }
 
     object Icon {

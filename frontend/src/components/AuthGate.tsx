@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, type RefObject } from "react";
-import { Outlet, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Outlet, Navigate, useLocation } from "react-router-dom";
 import { DESKTOP_LOGIN_PATH } from "../utils/desktopLogin";
 import { Box, CircularProgress, Typography } from "@mui/material";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,14 +18,9 @@ import { userControllerGetProfile } from "../api-client/sdk.gen";
 import { SocketProvider } from "../utils/SocketProvider";
 import { AvatarCacheProvider } from "../contexts/AvatarCacheContext";
 import { NotificationProvider } from "../contexts/NotificationContext";
-import { SecureStorageWarning } from "./Electron/SecureStorageWarning";
-import { takeStashedDeepLinkRoute } from "../utils/deepLinkStash";
-import { mapDeepLinkRouteToPath } from "../utils/deepLinkRoute";
 import { VoiceProvider } from "../contexts/VoiceProvider";
-import { ConnectionStatusBanner } from "./ConnectionStatusBanner";
 import { RoomProvider } from "../contexts/RoomContext";
 import { SpeakingProvider } from "../contexts/SpeakingContext";
-import { UserProfileProvider } from "../contexts/UserProfileProvider";
 import { logger } from "../utils/logger";
 import { removeUnobservedQueries } from "../utils/clearSessionCaches";
 import { endLocalSession } from "../utils/endLocalSession";
@@ -48,8 +43,8 @@ enum AuthState {
 }
 
 /**
- * Get an access token through the refresh token (cookie, or Electron's
- * stored token). Only a refused session (401/403, no refresh token) means
+ * Get an access token through the refresh cookie. Only a refused session
+ * (401/403, or a server sign-out still owed) means
  * signing in again. When the server can't answer (network error, 5xx, 429),
  * AuthGate keeps "Connecting..." and tries again (refreshSessionUntilAnswered):
  * the login page would sign out a user whose session is fine. After
@@ -88,7 +83,6 @@ export function AuthGate() {
   const [authState, setAuthState] = useState<AuthState>(AuthState.Loading);
   // Why the server signed us out, for the login page to explain
   const [signOutReason, setSignOutReason] = useState<SignOutReason | null>(null);
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const location = useLocation();
   // Ends a session refresh still waiting for the server when AuthGate unmounts
@@ -132,7 +126,7 @@ export function AuthGate() {
         return;
       }
       // No in-memory token (e.g. page refresh). Attempt silent refresh
-      // using httpOnly refresh_token cookie (web) or stored token (Electron).
+      // using the httpOnly refresh_token cookie.
       logger.dev("[AuthGate] No token in memory, attempting silent refresh...");
       const status = await refreshSessionOnLoad(refreshAbort);
       if (status === null) return;
@@ -226,19 +220,6 @@ export function AuthGate() {
     };
   }, [authState, queryClient]);
 
-  // Flush any deep link stashed by useDeepLinks (mounted in App.tsx, alive
-  // even while unauthenticated) once sign-in completes. AuthGate is the one
-  // place every sign-in path — LoginPage, RegisterPage, JoinInvitePage,
-  // onboarding completion, and silent refresh — funnels through and
-  // observes Authenticated, so it's the right place to own the flush.
-  useEffect(() => {
-    if (authState !== AuthState.Authenticated) return;
-    const pending = takeStashedDeepLinkRoute();
-    if (!pending) return;
-    const path = mapDeepLinkRouteToPath(pending);
-    if (path) navigate(path);
-  }, [authState, navigate]);
-
   /** "Try again": a new attempt now, without waiting out a pause. */
   function retryAfterUnavailable() {
     endRefreshCooldown();
@@ -306,14 +287,10 @@ export function AuthGate() {
     <SocketProvider>
       <AvatarCacheProvider>
         <NotificationProvider>
-          <SecureStorageWarning />
           <VoiceProvider>
-            <ConnectionStatusBanner />
             <RoomProvider>
               <SpeakingProvider>
-                <UserProfileProvider>
-                  <Outlet />
-                </UserProfileProvider>
+                <Outlet />
               </SpeakingProvider>
             </RoomProvider>
           </VoiceProvider>

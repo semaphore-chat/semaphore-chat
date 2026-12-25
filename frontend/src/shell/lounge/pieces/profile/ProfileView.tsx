@@ -1,5 +1,5 @@
 /**
- * A person's profile as the new shell shows it (#848 C4, U2): the kit `ProfileCover` (banner and avatar), their name
+ * A person's profile (#848 C4, U2): the kit `ProfileCover` (banner and avatar), their name
  * and handle, their status and their "About me", in a community their "Member since" and roles, then the caller's
  * actions. The profile Sheet, the 1:1 conversation's
  * right island and Settings > Profile's preview all draw this one view.

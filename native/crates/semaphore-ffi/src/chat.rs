@@ -6,7 +6,7 @@
 //! Pure functions of their arguments: they touch no core and no runtime, so they are free exports
 //! rather than `SemaphoreCore` methods, and the `run`/`sync` rule does not apply.
 
-use semaphore_core::model::{SegKind, TextSeg, TextStyle};
+use semaphore_core::model::{RowStamp, SegKind, TextSeg, TextStyle, WebhookView};
 
 /// A web link a message may show and open (`semaphore_core::links::CheckedLink`).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -25,6 +25,23 @@ pub fn check_link(href: String) -> Option<CheckedLink> {
         href: link.href,
         label: link.label,
     })
+}
+
+#[uniffi::remote(Record)]
+pub struct RowStamp {
+    pub author_id: String,
+    pub webhook: Option<WebhookView>,
+    pub sent_at_ms: i64,
+    pub utc_offset_secs: i32,
+    pub reply: bool,
+    pub reply_count: u32,
+}
+
+/// For each row of a list, oldest first, whether it continues the one before it
+/// (`semaphore_core::model::continuations`).
+#[uniffi::export]
+pub fn message_continuations(rows: Vec<RowStamp>) -> Vec<bool> {
+    semaphore_core::model::continuations(&rows)
 }
 
 /// One run of a message's words, cut out of `MessageRow.display`, ready to draw.

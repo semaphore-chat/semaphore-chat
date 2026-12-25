@@ -120,18 +120,4 @@ describe('Push endpoints on private networks (e2e)', () => {
 
     expect(await db.pushSubscription.count({ where: { userId } })).toBe(0);
   });
-
-  it('lists the subscription by its host only', async () => {
-    await subscribe('https://ntfy.lan/upSecretTopic?up=1').expect(201);
-
-    const res = await request(app.getHttpServer())
-      .get('/api/push/subscriptions')
-      .set('Authorization', `Bearer ${token}`)
-      .expect(200);
-
-    expect(res.body).toEqual([
-      expect.objectContaining({ endpointHost: 'ntfy.lan' }),
-    ]);
-    expect(JSON.stringify(res.body)).not.toContain('upSecretTopic');
-  });
 });

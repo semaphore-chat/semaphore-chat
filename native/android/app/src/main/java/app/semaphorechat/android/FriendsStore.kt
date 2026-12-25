@@ -20,7 +20,6 @@ import app.semaphorechat.android.screens.FriendsTab
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.RequestItem
 import app.semaphorechat.android.screens.SearchStatus
-import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -77,7 +76,7 @@ fun friendsData(view: FriendsView): Load<FriendsData> {
     )
     val nothing = data.friends.isEmpty() && data.incoming.isEmpty() && data.outgoing.isEmpty() && data.blocked.isEmpty()
     return when (val state = view.state) {
-        is LoadState.Failed -> if (nothing) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(data)
+        is LoadState.Failed -> if (nothing) Load.Failed(viewErrorText(state.error)) else Load.Ready(data)
         LoadState.Loading -> if (nothing) Load.Loading else Load.Ready(data)
         LoadState.Ready -> Load.Ready(data)
     }
@@ -176,7 +175,7 @@ class FriendsStore(
 
     /** A refusal, where it was asked: [profile]'s sheet, or the Friends screen when null. */
     private fun refused(profile: String?, error: CoreException) {
-        val text = errorText("", error.message.orEmpty())
+        val text = failureText(error, SERVER_ERROR_FALLBACK)
         if (profile == null) {
             modelState.update { it.copy(error = text) }
         } else {
@@ -200,7 +199,7 @@ class FriendsStore(
             } catch (error: CoreException) {
                 when {
                     !current() -> Unit
-                    onRefused != null -> onRefused(errorText("", error.message.orEmpty()))
+                    onRefused != null -> onRefused(failureText(error, SERVER_ERROR_FALLBACK))
                     else -> refused(profile, error)
                 }
             }
@@ -214,7 +213,7 @@ class FriendsStore(
     /**
      * Unblock [userId], from their profile ([fromProfile]), the Friends screen, or the notice in
      * their DM, whose refusal goes to [onRefused] (the chat's problem line) instead (#1259): the
-     * notice's own words, since a bare [errorText] there is always the generic fallback.
+     * notice's own words, about the unblock, as desktop says them.
      */
     fun unblock(userId: String, fromProfile: Boolean = false, onRefused: ((String) -> Unit)? = null) =
         change(
@@ -237,7 +236,7 @@ class FriendsStore(
             } catch (error: CoreException) {
                 if (current()) {
                     refused(profile, error)
-                    if (!fromProfile) addState.update { it.copy(error = errorText("", error.message.orEmpty())) }
+                    if (!fromProfile) addState.update { it.copy(error = failureText(error, SERVER_ERROR_FALLBACK)) }
                 }
             } finally {
                 if (current()) addState.update { it.copy(sending = it.sending - userId) }
@@ -264,7 +263,7 @@ class FriendsStore(
                     is FriendConfirm.Block -> backend.block(confirm.userId)
                 }
             } catch (error: CoreException) {
-                if (current()) confirmState.value = FriendConfirmState(confirm, error = errorText("", error.message.orEmpty()))
+                if (current()) confirmState.value = FriendConfirmState(confirm, error = failureText(error, SERVER_ERROR_FALLBACK))
                 return@launchAction
             }
             if (current()) confirmState.value = FriendConfirmState()

@@ -29,6 +29,13 @@ pub trait SessionBackend: Send + Sync {
         SessionStorage::Unknown
     }
 
+    /// Reads the session stored for `server_url` (canonical) again, for a start that couldn't read
+    /// it: `Stored` when the store answered, and then `has_stored_session` says whether there is
+    /// one. Waits on the store for a bounded time. A session in use is left alone.
+    async fn reread_session(&self, _server_url: String) -> SessionStorage {
+        self.session_storage()
+    }
+
     /// Asks `server_url` (canonical) about itself like the public settings and set-up calls do,
     /// but as a throwaway client of its own: no token, cookie or user name goes out, and nothing
     /// here changes the server in use or the session. For `Core::test_server`.

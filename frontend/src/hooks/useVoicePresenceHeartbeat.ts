@@ -21,7 +21,7 @@ interface VoicePresenceHeartbeatParams {
   /**
    * The LiveKit room. Heartbeats only go out while it is connected (or
    * briefly reconnecting): a dead room must not keep refreshing presence, or
-   * others see a ghost (e.g. a minimized Electron window whose call died).
+   * others see a ghost (e.g. a background tab whose call died).
    */
   room: Room | null;
 }

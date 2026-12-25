@@ -48,7 +48,7 @@ export function MicControl({
       ref={buttonRef}
       icon={live ? 'Mic' : 'MicOff'}
       label={mic.label}
-      // The name stays "Mute" and pressed means muted (as the classic bar's aria-pressed); the tooltip says what a
+      // The name stays "Mute" and pressed means muted; the tooltip says what a
       // press does now.
       tip={mic.description ?? reason ?? (mic.on ? 'Mute' : 'Unmute')}
       size={size}

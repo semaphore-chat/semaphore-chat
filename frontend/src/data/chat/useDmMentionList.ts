@@ -1,5 +1,5 @@
 /**
- * The `@` list of a DM composer, shared by both shells: a DM has no server-backed list (`useMentionAutocomplete`
+ * The `@` list of a DM composer: a DM has no server-backed list (`useMentionAutocomplete`
  * reads a community), so the group's members are filtered locally by the query at the caret.
  */
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';

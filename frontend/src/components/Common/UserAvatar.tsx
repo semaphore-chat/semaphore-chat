@@ -2,7 +2,6 @@ import React from "react";
 import { Avatar, Skeleton, Box } from "@mui/material";
 import { useAuthenticatedImage } from "../../hooks/useAuthenticatedImage";
 import UserStatusIndicator from "../Message/UserStatusIndicator";
-import { useUserProfile } from "../../contexts/UserProfileContext";
 import { useUser } from "../../hooks/useUser";
 
 type AvatarSize = "small" | "medium" | "large" | "xlarge" | "fluid";
@@ -21,7 +20,6 @@ interface UserAvatarProps {
   size?: AvatarSize;
   showStatus?: boolean;
   isOnline?: boolean;
-  clickable?: boolean;
 }
 
 const UserAvatar: React.FC<UserAvatarProps> = ({
@@ -30,24 +28,16 @@ const UserAvatar: React.FC<UserAvatarProps> = ({
   size = "medium",
   showStatus = false,
   isOnline = false,
-  clickable = false,
 }) => {
   // "fluid" fills the parent container instead of using a fixed pixel size
   const avatarSize = size === "fluid" ? "100%" : sizeMap[size];
   const { data: user } = useUser(userId);
   const { blobUrl, isLoading } = useAuthenticatedImage(user?.avatarUrl);
-  const { openProfile } = useUserProfile();
 
   const getInitials = () => {
     const name = user?.displayName || user?.username || displayName;
     if (!name) return "?";
     return name.charAt(0).toUpperCase();
-  };
-
-  const handleClick = () => {
-    if (clickable && userId) {
-      openProfile(userId);
-    }
   };
 
   if (isLoading) {
@@ -66,11 +56,7 @@ const UserAvatar: React.FC<UserAvatarProps> = ({
       sx={{
         width: avatarSize,
         height: avatarSize,
-        cursor: clickable && userId ? "pointer" : "default",
-        transition: "opacity 0.2s",
-        "&:hover": clickable && userId ? { opacity: 0.8 } : {},
       }}
-      onClick={handleClick}
     >
       {getInitials()}
     </Avatar>

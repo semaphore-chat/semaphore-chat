@@ -1,7 +1,7 @@
 /**
  * The Lounge call slot with the real data layer (useCallBarModel, useVoiceNotice, useCallVideo) over mocked
- * voice hooks: each control reaches the very function the classic bar (or classic stage tile, or classic
- * VoiceNotice) calls for that action; the surface's chunk loads only when there is video to offer; the slot's
+ * voice hooks: each control reaches the very function of the voice layer (mute, watch, retry)
+ * for that action; the surface's chunk loads only when there is video to offer; the slot's
  * "shown" flag agrees with what it renders.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -25,15 +25,14 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   useNavigate: () => mockNavigate,
 }));
 
-// The classic bar's functions: VoiceBottomBarContent calls these (toggleMute, toggleDeafen,
-// leaveVoiceChannel, cancelReconnect, revealVideoTiles, toggleScreenShare); the classic stage tiles call the
-// watch ones; the classic VoiceNotice's Retry joins again.
+// The call actions the call bar presses (toggleMute, toggleDeafen,
+// leaveVoiceChannel, cancelReconnect, toggleScreenShare), the stage tiles'
+// watch ones, and Retry on the voice notice, which joins again.
 const actions = {
   toggleMute: vi.fn(),
   toggleDeafen: vi.fn(),
   leaveVoiceChannel: vi.fn(),
   cancelReconnect: vi.fn(),
-  revealVideoTiles: vi.fn(),
   toggleScreenShare: vi.fn().mockResolvedValue(undefined),
   joinVoiceChannel: vi.fn().mockResolvedValue(undefined),
   joinDmVoice: vi.fn().mockResolvedValue(undefined),
@@ -186,13 +185,13 @@ describe('ShellCall: the controls are the classic bar functions', () => {
     click('Mute');
     expect(actions.toggleMute).toHaveBeenCalledTimes(1);
     expect(actions.toggleDeafen).not.toHaveBeenCalled();
-    // What the classic toggleMicrophone leaves behind: the mic on, still deafened.
+    // What toggleMicrophone leaves behind: the mic on, still deafened.
     m.media = { ...m.media, isMicrophoneEnabled: true };
     rerender(<ShellCall />);
     expect(screen.getByRole('button', { name: 'Mute' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: 'Deafen' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('lounge-call-line')).toHaveTextContent('Deafened · your mic is on');
-    // Undeafen is on screen; pressing it is the classic toggleDeafen.
+    // Undeafen is on screen; pressing it is toggleDeafen.
     click('Deafen');
     expect(actions.toggleDeafen).toHaveBeenCalledTimes(1);
   });
@@ -222,13 +221,12 @@ describe('ShellCall: the controls are the classic bar functions', () => {
     expect(actions.cancelReconnect).toHaveBeenCalledTimes(1);
   });
 
-  it("Open call view goes to the call's route and reveals no classic tiles (the Lounge's route is the stage)", () => {
+  it("Open call view goes to the call's route (the room is the stage)", () => {
     renderWithKit(<ShellCall />);
     // The room's row is the control, at every width.
     expect(screen.queryByRole('button', { name: 'Open call view' })).toBeNull();
     click('Open call view, Squad Up');
     expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1', { state: { showCall: true } });
-    expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
   it('touch hold-to-talk presses and releases through usePushToTalkStatus (the classic bar path)', () => {
@@ -352,7 +350,6 @@ describe('ShellCall: the call surface', () => {
     click('Stop watching');
     expect(actions.stopWatchingScreenShare).toHaveBeenCalledWith('u-drop');
     expect(actions.stopWatchingCamera).toHaveBeenCalledWith('u-pri');
-    expect(m.state.showVideoTiles).toBeUndefined();
   });
 
   it('Stop watching also stops a watched camera that is turned off (no tile, still watched)', async () => {
@@ -416,8 +413,6 @@ describe('ShellCall: the call surface', () => {
     expect(screen.getAllByText('1 screen shared · 5 cameras on').length).toBeGreaterThan(0);
     click('See all in the call view');
     expect(mockNavigate).toHaveBeenCalledWith('/community/c-1/channel/vc-1', { state: { showCall: true } });
-    // The Lounge's call view is the room on the stage: nothing to reveal on a classic stage.
-    expect(actions.revealVideoTiles).not.toHaveBeenCalled();
   });
 
   it('shares come first, then cameras', async () => {

@@ -77,35 +77,3 @@ export class UnreadCountResponseDto {
   @ApiProperty({ type: 'integer' })
   count: number;
 }
-
-export class DebugNotificationResponseDto {
-  success: boolean;
-  notification: NotificationDto;
-  message: string;
-}
-
-export class DebugPushSubscriptionDto {
-  id: string;
-  endpoint: string;
-  userAgent?: string | null;
-  createdAt: Date;
-}
-
-export class DebugSubscriptionsResponseDto {
-  @ApiProperty({ type: [DebugPushSubscriptionDto] })
-  subscriptions: DebugPushSubscriptionDto[];
-  @ApiProperty({ type: 'integer' })
-  count: number;
-  pushEnabled: boolean;
-}
-
-export class ClearNotificationDataResponseDto {
-  success: boolean;
-  @ApiProperty({ type: 'integer' })
-  notificationsDeleted: number;
-  @ApiProperty({ type: 'integer' })
-  settingsDeleted: number;
-  @ApiProperty({ type: 'integer' })
-  overridesDeleted: number;
-  message: string;
-}

@@ -117,7 +117,7 @@ impl RoleAssignmentDialog {
         [AdminActionKind::AssignRole, AdminActionKind::UnassignRole]
             .into_iter()
             .find_map(|kind| failure(&self.member.op, &role_action(kind, Some(role_id))))
-            .map(|error| error.message.clone())
+            .map(|error| error.line().to_owned())
     }
 
     /// Why this role's box is off.
@@ -168,7 +168,7 @@ impl RoleAssignmentDialog {
             return Alert::new(
                 "roles-assign-alert-1",
                 Severity::Danger,
-                format!("Failed to load role information: {}", error.message),
+                format!("Failed to load role information: {}", error.line()),
             )
             .into_any_element();
         }

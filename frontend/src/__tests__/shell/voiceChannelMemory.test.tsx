@@ -1,5 +1,5 @@
 /**
- * voiceChannelMemory: the voice channel ids the new shell has seen, the first-render hint for a channel route's kind
+ * voiceChannelMemory: the voice channel ids the shell has seen, the first-render hint for a channel route's kind
  * (`ChannelChatScreen`). A new snapshot only when something changed.
  */
 import { describe, it, expect, beforeEach } from 'vitest';

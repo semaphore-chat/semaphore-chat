@@ -9,7 +9,7 @@
 //! to queries it doesn't hold (notifications, peer reads, presence) have nothing to change.
 
 use crate::cache::keys;
-use crate::client::{Core, State};
+use crate::client::{Core, Rooms, State};
 use crate::commands::community_admin::admin_keys::VIEWERS;
 use crate::lifecycle::ConnectionState;
 use crate::model::VoiceRoom;
@@ -43,6 +43,28 @@ const CHANNEL_PERMISSIONS: [&str; 4] = [
 const CONTEXT_MESSAGES: [&str; 2] = [
     "messagesControllerFindAllForChannel:channelId",
     "messagesControllerFindAllForGroup:groupId",
+];
+/// One channel's pins, which the web reads again when the event's message is among them. Core
+/// patches the pin instead, except on a pin or unpin.
+const PINNED_LIST: &str = "moderationControllerGetPinnedMessages:channelId";
+/// Everywhere the web writes a changed message besides threads and the pins. Core holds no query
+/// for the last three: a jump is the conversation's own window, and a thread's parent is its
+/// channel's row.
+const MESSAGE_COPIES: [&str; 5] = [
+    CONTEXT_MESSAGES[0],
+    CONTEXT_MESSAGES[1],
+    "messagesControllerFindAroundForChannel:channelId",
+    "messagesControllerFindAroundForGroup:groupId",
+    "messagesControllerFindOne:id",
+];
+/// [`MESSAGE_COPIES`] and the thread, for an event that can be about a reply.
+const MESSAGE_AND_REPLY_COPIES: [&str; 6] = [
+    MESSAGE_COPIES[0],
+    MESSAGE_COPIES[1],
+    MESSAGE_COPIES[2],
+    MESSAGE_COPIES[3],
+    MESSAGE_COPIES[4],
+    "threadsControllerGetReplies:parentMessageId",
 ];
 const VOICE_FALLBACK: &[&str] = &[
     "dmVoicePresenceControllerGetDmPresence",
@@ -78,14 +100,19 @@ const NEW_MESSAGE_RULE: EventRule = EventRule {
     remove: &[],
     reset: &CONTEXT_MESSAGES,
 };
-const REACTION_RULE: EventRule = sets(&[
-    CONTEXT_MESSAGES[0],
-    CONTEXT_MESSAGES[1],
-    "threadsControllerGetReplies:parentMessageId",
-]);
+const MESSAGE_CHANGE_RULE: EventRule = EventRule {
+    invalidate: &[PINNED_LIST],
+    set: &MESSAGE_AND_REPLY_COPIES,
+    remove: &[],
+    reset: &[],
+};
 const PIN_RULE: EventRule = EventRule {
-    invalidate: &["moderationControllerGetPinnedMessages:channelId"],
-    set: &["messagesControllerFindAllForChannel:channelId"],
+    invalidate: &[PINNED_LIST],
+    set: &[
+        "messagesControllerFindAllForChannel:channelId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindOne:id",
+    ],
     remove: &[],
     reset: &[],
 };
@@ -100,6 +127,7 @@ const MODERATION_REMOVED_RULE: EventRule = invalidates(&[
     "membershipControllerFindViewersForChannel",
     "moderationControllerGetBanList",
     "moderationControllerGetModerationLogs",
+    "moderationControllerGetTimeoutStatus",
 ]);
 const TIMEOUT_RULE: EventRule = invalidates(&[
     CHANNEL_PERMISSIONS[0],
@@ -123,6 +151,7 @@ const ROLE_ASSIGNMENT_RULE: EventRule = EventRule {
         "membershipControllerFindOne",
         "membershipControllerFindOnline:communityId",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -141,6 +170,7 @@ const ROLE_CHANGE_RULE: EventRule = invalidates(&[
     "membershipControllerFindAllForCommunity",
     "membershipControllerFindOne",
     "membershipControllerFindViewersForChannel",
+    "moderationControllerGetTimeoutStatus",
     "rolesControllerGetCommunityRoles",
     "rolesControllerGetMyRolesForChannel",
     "rolesControllerGetMyRolesForCommunity",
@@ -163,12 +193,14 @@ const FRIENDS_RULE: EventRule = invalidates(&[
 
 /// What a role event's rule names that the reducer reads again more narrowly, or not at all:
 /// presence only for the call I'm in (`reread_moderation`), channel lists only for my own roles,
-/// and the styles and online list of that community alone (`role_styles_event`).
-const ROLE_EVENT_NARROWED: [&str; 4] = [
+/// the styles and online list of that community alone (`role_styles_event`), and only the
+/// timeout statuses of that community that are running (`w5b_reread_timed_out`).
+const ROLE_EVENT_NARROWED: [&str; 5] = [
     keys::VOICE_PRESENCE,
     keys::CHANNELS,
     keys::ROLE_STYLES,
     keys::ONLINE_MEMBERS,
+    crate::commands::moderation::keys::TIMEOUT_STATUS,
 ];
 /// What a timeout's rule names that `w5b_moderated` reads again for that community alone, and
 /// the member list, whose rows show nothing of a timeout.
@@ -211,14 +243,22 @@ pub fn rule(name: &str) -> Option<EventRule> {
             "channelsControllerFindAllForCommunity:communityId",
             "communityControllerFindAllMine",
             "communityControllerFindOne:id",
+            "moderationControllerGetTimeoutStatus",
         ]),
         "communityUpdated" => invalidates(&[
             "communityControllerFindAllMine",
             "communityControllerFindOne",
         ]),
         "deleteMessage" => EventRule {
-            invalidate: &[],
-            set: &CONTEXT_MESSAGES,
+            invalidate: &["messagesControllerFindOne:id", PINNED_LIST],
+            // Without the by-id copy, which is read again rather than written.
+            set: &[
+                CONTEXT_MESSAGES[0],
+                CONTEXT_MESSAGES[1],
+                "messagesControllerFindAroundForChannel:channelId",
+                "messagesControllerFindAroundForGroup:groupId",
+                "threadsControllerGetReplies:parentMessageId",
+            ],
             remove: &["threadsControllerGetReplies:parentMessageId"],
             reset: &[],
         },
@@ -266,8 +306,13 @@ pub fn rule(name: &str) -> Option<EventRule> {
             "notificationsControllerGetChannelOverrides",
         ]),
         "notificationSettingsUpdated" => invalidates(&["notificationsControllerGetSettings"]),
+        // The scope that says which rows is read by the reducer; the unread counts are its own.
+        "notificationsRead" => invalidates(&[
+            "notificationsControllerGetNotifications",
+            "notificationsControllerGetUnreadCount",
+        ]),
         "newThreadReply" => sets(&["threadsControllerGetReplies:parentMessageId"]),
-        "reactionAdded" | "reactionRemoved" => REACTION_RULE,
+        "reactionAdded" | "reactionRemoved" | "updateMessage" => MESSAGE_CHANGE_RULE,
         "readReceiptUpdated" => EventRule {
             invalidate: &["readReceiptsControllerGetDmPeerReads:directMessageGroupId"],
             set: &[
@@ -323,7 +368,12 @@ pub fn rule(name: &str) -> Option<EventRule> {
             CHANNEL_PERMISSIONS[2],
             CHANNEL_PERMISSIONS[3],
         ]),
-        "threadReplyCountUpdated" | "updateMessage" => sets(&CONTEXT_MESSAGES),
+        "threadReplyCountUpdated" => EventRule {
+            invalidate: &[PINNED_LIST],
+            set: &MESSAGE_COPIES,
+            remove: &[],
+            reset: &[],
+        },
         "timeoutRemoved" | "userTimedOut" => TIMEOUT_RULE,
         // A ban was lifted: the ban list and the log have a new entry; the membership list does
         // not change, as the user has to rejoin.
@@ -511,8 +561,10 @@ impl State {
                 .get(&send.conversation)
                 .is_some_and(|window| window.holds_placeholder(&send.client_id))
         });
-        if !waiting {
-            self.sends.remove(nonce);
+        if !waiting && let Some(send) = self.sends.remove(nonce) {
+            // The ack will find nothing left to settle: the slow-mode wait starts here.
+            let now = self.w4_platform.now_ms;
+            self.slowmode_delivered(send.slowmode_channel.as_deref(), now);
         }
     }
 
@@ -914,15 +966,19 @@ impl State {
                 self.heard_reaction(&event.message_id);
                 self.confirm_reaction_added(&event.message_id, &reaction);
                 self.reaction_users_changed(Some(&event.message_id));
+                let change = |dto: &mut MessageDto| {
+                    match dto.reactions.iter_mut().find(|r| r.emoji == reaction.emoji) {
+                        Some(existing) => *existing = reaction.clone(),
+                        None => dto.reactions.push(reaction.clone()),
+                    }
+                };
                 self.edit_rows(
                     context(&event.channel_id, &event.direct_message_group_id),
                     event.parent_message_id.as_deref(),
                     &event.message_id,
-                    |dto| match dto.reactions.iter_mut().find(|r| r.emoji == reaction.emoji) {
-                        Some(existing) => *existing = reaction.clone(),
-                        None => dto.reactions.push(reaction.clone()),
-                    },
+                    change,
                 );
+                self.edit_pins(&event.message_id, change);
                 self.reapply_pending_reactions(&event.message_id);
             }
             ServerEvent::ReactionRemoved(event) => {
@@ -930,12 +986,14 @@ impl State {
                 self.heard_reaction(&event.message_id);
                 self.confirm_reactions(&event.message_id, &reactions);
                 self.reaction_users_changed(Some(&event.message_id));
+                let change = |dto: &mut MessageDto| dto.reactions = reactions.clone();
                 self.edit_rows(
                     context(&event.channel_id, &event.direct_message_group_id),
                     event.parent_message_id.as_deref(),
                     &event.message_id,
-                    |dto| dto.reactions = reactions.clone(),
+                    change,
                 );
+                self.edit_pins(&event.message_id, change);
                 self.reapply_pending_reactions(&event.message_id);
             }
             ServerEvent::MessagePinned(event) => {
@@ -1139,6 +1197,7 @@ impl State {
             // "Your account signed in on a desktop app": a warning, and a new row in the sessions.
             ServerEvent::DesktopSignIn(event) => {
                 self.push_event(crate::platform::CoreEvent::DesktopSignedIn {
+                    user_id: self.me_id().to_owned(),
                     ip_address: event.ip_address.clone().filter(|ip| !ip.is_empty()),
                     at_ms: event.signed_in_at.as_millisecond(),
                 });
@@ -1295,20 +1354,47 @@ impl State {
                 if self.connection != ConnectionState::Suspended {
                     self.set_connection(ConnectionState::Connected);
                 }
-                // Role, overwrite and timeout events sent while the socket was down never
-                // reached core: read each held community's channel capabilities again, as the
-                // web's handlers would have, so the composer and the timeout notice are current.
-                self.refresh_channel_capabilities();
-                // The first connection follows nothing, so there's no gap to close.
-                if std::mem::replace(&mut self.had_connection, true) {
-                    self.start_resync();
+                // What was sent while the socket was down is missing, and more can be until the
+                // server has joined the rooms: windows are marked now, before this connection's
+                // events land in them, and read on `Subscribed`. The first connection follows no
+                // gap, only what was asked before it.
+                let after_gap = std::mem::replace(&mut self.had_connection, true);
+                self.rooms = Some(Rooms {
+                    after_gap,
+                    joined: false,
+                });
+                let conversations: Vec<Conversation> = self.windows.keys().cloned().collect();
+                for conversation in conversations {
+                    if after_gap {
+                        self.mark_window_stale(&conversation);
+                    } else {
+                        self.catch_up_live_edge(&conversation);
+                    }
                 }
                 // Whatever failed may have failed for want of this connection.
                 self.retry_failed_queries();
                 self.release_parked_sends();
             }
+            RealtimeEvent::Subscribed => {
+                // Nothing to do if its connection is gone.
+                if let Some(rooms) = &mut self.rooms {
+                    rooms.joined = true;
+                    let after_gap = rooms.after_gap;
+                    // Role, overwrite and timeout events sent while the socket was down never
+                    // reached core: read each held community's channel capabilities again, as
+                    // the web's handlers would have, so the composer and the timeout notice are
+                    // current.
+                    self.refresh_channel_capabilities();
+                    if after_gap {
+                        self.start_resync();
+                    } else {
+                        self.catch_up_first_connection();
+                    }
+                }
+            }
             RealtimeEvent::Disconnected { reason } => {
                 log::debug!("socket disconnected: {reason}");
+                self.rooms = None;
                 // Events missed from here on would make the waiting ones wrong.
                 self.w2.pending_presence.clear();
                 self.actions.forget_pin_echoes();

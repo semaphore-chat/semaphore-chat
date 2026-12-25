@@ -21,7 +21,6 @@ import app.semaphorechat.android.screens.MentionKind
 import app.semaphorechat.android.screens.MentionOptions
 import app.semaphorechat.android.screens.dmName
 import app.semaphorechat.android.screens.dmPreview
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.mentionTitle
 import app.semaphorechat.android.screens.mentionPreview
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +58,13 @@ fun dmItem(row: DmRow, meId: String?): DmItem {
         online = if (row.isGroup) null else row.online,
         idle = if (row.isGroup) false else row.idle,
     )
+}
+
+/** [inbox] with the conversation whose call this phone is in ([dmId]) marked. */
+fun markingCall(inbox: InboxModel, dmId: String?): InboxModel {
+    val dms = (inbox.dms as? Load.Ready)?.value ?: return inbox
+    if (dmId == null) return inbox
+    return inbox.copy(dms = Load.Ready(dms.map { if (it.id == dmId) it.copy(inCall = true) else it }))
 }
 
 /** A conversation's header in its chat, from its row. */
@@ -102,7 +108,7 @@ fun mentionItem(row: NotificationRow): MentionItem {
 
 /** Core's load state with the rows it has: rows win over a failure or a reload, as the lists elsewhere. */
 fun <T> loadOf(state: LoadState, rows: List<T>): Load<List<T>> = when (state) {
-    is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows)
+    is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(rows)
     LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(rows)
     LoadState.Ready -> Load.Ready(rows)
 }

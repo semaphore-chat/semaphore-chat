@@ -3,6 +3,7 @@
 package app.semaphorechat.android
 
 import android.app.Application
+import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
@@ -95,6 +96,45 @@ class CallCuesRobolectricTest {
     }
 
     @Test
+    fun aPreviewOutOfACallIsAnInterfaceSoundAtTheChosenVolume() {
+        audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        assertEquals(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION, SoundPoolCuePlayer.PREVIEW_ATTRIBUTES.usage)
+        val player = SoundPoolCuePlayer(app)
+        assertTrue(player.preview(R.raw.cue_error, 40))
+        assertNull("not through the call's audio", player.poolForTest())
+        val pool = player.outsideForTest()!!.poolForTest()!!
+        SoundPoolCuePlayer.CUE_FILES.forEach { shadowOf(pool).notifyResourceLoaded(it, true) }
+        assertTrue(shadowOf(pool).wasResourcePlayed(R.raw.cue_error))
+        assertEquals(0.4f, shadowOf(pool).getResourcePlaybacks(R.raw.cue_error).last().leftVolume, 0.001f)
+        // A call starting takes the previews with it.
+        player.preload()
+        assertNull(player.outsideForTest())
+    }
+
+    @Test
+    fun aPreviewIsSilentOnSilentVibrateAndDoNotDisturb() {
+        val notifications = app.getSystemService(NotificationManager::class.java)
+        val player = SoundPoolCuePlayer(app)
+        listOf(AudioManager.RINGER_MODE_SILENT, AudioManager.RINGER_MODE_VIBRATE).forEach { mode ->
+            audio.ringerMode = mode
+            assertFalse(player.preview(R.raw.cue_error, 100))
+        }
+        audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        shadowOf(notifications).setNotificationPolicyAccessGranted(true)
+        listOf(
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+            NotificationManager.INTERRUPTION_FILTER_ALARMS,
+            NotificationManager.INTERRUPTION_FILTER_NONE,
+        ).forEach { filter ->
+            notifications.setInterruptionFilter(filter)
+            assertFalse(player.preview(R.raw.cue_error, 100))
+        }
+        assertNull("nothing was even loaded", player.outsideForTest())
+        notifications.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+        assertTrue(player.preview(R.raw.cue_error, 100))
+    }
+
+    @Test
     fun theSettingIsKeptOnThisPhoneAndStartsAllOn() {
         val prefs = app.getSharedPreferences(PrefsCallSoundsStorage.FILE, Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
@@ -111,6 +151,11 @@ class CallCuesRobolectricTest {
         // A row this build doesn't know (a newer one's) is ignored, not an error.
         prefs.edit().putStringSet(PrefsCallSoundsStorage.OFF, setOf("mic-muted", "deafened")).commit()
         assertEquals(setOf(CallSoundRow.MicMuted), PrefsCallSoundsStorage(prefs).load().off)
+        // What an older build stored has no volume: full, with its switches kept.
+        prefs.edit().remove(PrefsCallSoundsStorage.VOLUME).commit()
+        assertEquals(CallSoundsModel(enabled = false, off = setOf(CallSoundRow.MicMuted), volume = 100), PrefsCallSoundsStorage(prefs).load())
+        CallSoundsStore(PrefsCallSoundsStorage(prefs)).setVolume(30)
+        assertEquals(30, PrefsCallSoundsStorage(prefs).load().volume)
     }
 
     @Test
@@ -125,11 +170,12 @@ class CallCuesRobolectricTest {
             "cue_user_left.wav" to "desc-fourth.wav",
             "cue_mic_muted.wav" to "desc-step.wav",
             "cue_mic_unmuted.wav" to "asc-step.wav",
+            "cue_error.wav" to "pluck-high.wav",
         ).forEach { (bundled, original) ->
             val bytes = File(res, bundled).readBytes()
             assertArrayEquals(bundled, File(root, "frontend/public/sounds/$original").readBytes(), bytes)
             assertArrayEquals(bundled, File(desktop, original).readBytes(), bytes)
         }
-        assertEquals(5, SoundPoolCuePlayer.CUE_FILES.size)
+        assertEquals(6, SoundPoolCuePlayer.CUE_FILES.size)
     }
 }

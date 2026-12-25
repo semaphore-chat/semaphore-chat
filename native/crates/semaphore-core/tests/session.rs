@@ -57,7 +57,12 @@ async fn a_failed_list_says_so_and_waits_for_a_retry() {
     let LoadState::Failed { error } = rig.core.load_state(ViewKey::Communities) else {
         panic!("expected a failure");
     };
-    assert!(error.message.contains("INTERNAL"), "{error:?}");
+    // A 500's words say nothing: the view keeps the code alone.
+    assert_eq!(
+        (error.code.as_str(), error.message.as_str()),
+        ("INTERNAL", ""),
+        "{error:?}"
+    );
     let before = community_requests(&rig);
     // A UI reading every frame must not turn one failure into a request per frame.
     for _ in 0..5 {
@@ -95,6 +100,7 @@ async fn a_new_connection_retries_what_failed() {
     *rig.backend.communities_error.lock().unwrap() = None;
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.run_until_idle().await;
     assert_eq!(rig.core.load_state(ViewKey::Communities), LoadState::Ready);
 }
@@ -576,6 +582,7 @@ async fn a_reason_the_session_survived_is_forgotten() {
     rig.core.ingest(terminated("ACCOUNT_BANNED"));
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rest_401(&rig).await;
     assert_eq!(rig.core.last_sign_out(), Some(SignOutReason::Expired));
 
@@ -1022,6 +1029,8 @@ async fn session_storage_is_what_the_backend_says() {
     assert_eq!(rig.core.session_storage(), SessionStorage::Unknown);
     *rig.backend.storage.lock().unwrap() = SessionStorage::Unavailable;
     assert_eq!(rig.core.session_storage(), SessionStorage::Unavailable);
+    let reread = rig.core.reread_session("https://chat.example".into()).await;
+    assert_eq!(reread.unwrap(), SessionStorage::Unavailable);
     *rig.backend.storage.lock().unwrap() = SessionStorage::Stored;
     assert_eq!(rig.core.session_storage(), SessionStorage::Stored);
 }
@@ -1263,6 +1272,7 @@ async fn the_session_after_a_sign_out_starts_disconnected_and_hears_its_connecti
         Some("resume(false)")
     );
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     assert_eq!(connection_changes(&rig), [ConnectionState::Connected]);
 }
 
@@ -1276,6 +1286,7 @@ async fn a_lost_session_is_disconnected_but_offline_and_suspended_stand() {
         .await
         .unwrap();
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     assert_eq!(rig.core.connection(), ConnectionState::Connected);
     rig.core.run_until_idle().await;
     assert_eq!(rig.core.session(), SessionState::SignedOut);

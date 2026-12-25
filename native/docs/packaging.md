@@ -6,7 +6,8 @@ by `native/scripts/test-packages.sh`. The Windows installer is built by
 `native/scripts/test-package-windows.sh`. CI (`.github/workflows/native-package.yml`) runs all
 of them and uploads the artifacts; it never publishes a release or a repository.
 
-The Electron app remains the reference for names and desktop integration: `Semaphore Chat`, the
+The Electron app is no longer built (0.16.1 was its last version; its source paths named in this
+file are on the `electron-classic` branch). It remains the reference for names and desktop integration: `Semaphore Chat`, the
 `semaphore://` scheme, `Network;InstantMessaging;AudioVideo;` and the same user-facing
 description. The native client has its own stable application id,
 `app.semaphorechat.semaphore`, because its runtime registers and detects that id (see
@@ -89,7 +90,6 @@ All three carry the same tree:
 /usr/share/icons/hicolor/{16x16,24x24,32x32,48x48,64x64,128x128,256x256,512x512}/apps/app.semaphorechat.semaphore.png
 /usr/share/metainfo/app.semaphorechat.semaphore.metainfo.xml
 /usr/share/doc/semaphore-chat-native/LICENSE.md
-/usr/share/doc/semaphore-chat-native/LICENSE_COM.md
 /usr/share/doc/semaphore-chat-native/copyright
 /usr/share/doc/semaphore-chat-native/THIRD-PARTY-LICENCES.txt
 ```
@@ -188,7 +188,7 @@ dialog, nothing is sent anywhere). Remote reporting is not built: the Electron a
 ## Importing the Electron app's settings
 
 The app reads the Electron app's `userData/settings.json`: `closeToTray`, and a `native` block the
-Electron app writes at each start (`frontend/electron/native-handover.ts`). The Electron folder is
+Electron app (last built for 0.16.1) wrote at each start. The Electron folder is
 `~/.config/Semaphore Chat` on Linux, `%APPDATA%\Semaphore Chat` on Windows and
 `~/Library/Application Support/Semaphore Chat` on macOS. The file is only read
 (`semaphore-app/src/electron_import.rs`); `shared/fixtures/electron-handover.json` is an example
@@ -242,6 +242,11 @@ next to the packages it built, which `scripts/test-packages.sh` checks:
   version newer. **A stable build ignores pre-release versions** in the feed; a pre-release build
   (`2.0.0-beta.1`) accepts them.
 - `notes_url` is optional; the update card links it when it is there.
+- **The top-level `version` and `notes_url` are the desktop's.** An artifact may have its own
+  `version` and `notes_url`, under the same rules (a bad one rejects the whole manifest), and the
+  release writes both on the `apk` entry. Android compares that version, takes its notes link only from there, and
+  uses the top-level pair only when the entry has no `version`. Desktop ignores them. After a
+  release of one app (below, "Releasing one app") the two versions differ.
 - `kind` is `appimage`, `deb`, `rpm`, `windows-zip`, `windows-nsis` (the installer, which an
   installer-installed copy downloads and runs; the portable zip is only announced) or `apk` (the
   Android release APK, `arch: arm64`). A kind this build doesn't know, or another
@@ -374,8 +379,7 @@ minute is given up.
 Native never asks for elevated rights: installing a package is left to the user's package manager.
 The update card and Settings > Desktop app show the command, with "Copy command" to put it on the
 clipboard. A path that no command can name (not UTF-8) gets no command and no button, only the folder.
-That is a deliberate difference from Electron, which installs `.deb`/`.rpm` under `pkexec` (see
-`frontend/src/__tests__/electron/linuxUpdaterInstall.node.test.ts` and `patches/README.md`).
+That is a deliberate difference from Electron, which installed `.deb`/`.rpm` under `pkexec`.
 
 A Windows installer left in `<cache>/updates/` is removed on the next start: either it ran (this
 is the new build) or the user never restarted, and the check downloads the current one again, so
@@ -732,7 +736,7 @@ stock NSIS 3.08, `7z`) with no network:
   `update/installer.rs`.
 
 The updater's Windows-only code runs on a real Windows runner in the `windows-link` job of
-`native-spike.yml` ("Windows-only updater tests", the `windows_only_*` tests): the owner and
+`native.yml` ("Windows-only updater tests", the `windows_only_*` tests): the owner and
 access-list check on a new `%LOCALAPPDATA%` folder (plain and `\\?\` canonical paths) and its
 refusal of `C:\ProgramData` and `C:\Windows\Temp`; the installer lock (writing, renaming and
 deleting the checked file fail while its handle is held, and `CreateProcess` on it succeeds);
@@ -798,7 +802,7 @@ compile on both versions is the guard.
 - **linux-packages** (`ubuntu-latest`, 120 min): checkout, `scripts/package-linux.sh`,
   `scripts/test-packages.sh`, upload `native/dist-packages/*` as `native-linux-packages`.
 - **windows-portable** (`windows-latest`, 120 min): rustup from `rust-toolchain.toml`, the same
-  `fxc.exe` and vendored-renderer checks as `native-spike.yml`, `cargo build --locked --profile
+  `fxc.exe` and vendored-renderer checks as `native.yml`, `cargo build --locked --profile
   dist -p semaphore-app --features player` with `SEMAPHORE_PACKAGED=1`, `dumpbin /dependents` (fails if a
   non-system DLL is needed), and a zip with the exe, both licence files, the generated
   third-party list and a README, uploaded as `native-windows-portable`. Then it asserts
@@ -817,7 +821,7 @@ runs the same release path with a throwaway key on every pull request that touch
 such a break shows before a tag. See "Releasing".
 
 Triggers: `workflow_dispatch` (optional `version` input) and pull requests whose paths match the
-packaging scripts, the package Dockerfiles, the NSIS script and its icon, this document, the app
+packaging scripts, the package Dockerfiles, the NSIS script and its icon, the app
 crate, the workspace manifests, the app's `semaphore://` registration or the workflow itself.
 There is no `push`/tag trigger. Workflow permissions are `contents: read`, and the jobs only
 upload artifacts: no release, tag, registry push or publish step. Actions are pinned to full
@@ -825,49 +829,78 @@ commit SHAs (`actions/checkout` v7 and `actions/upload-artifact` v7).
 
 ## Releasing
 
-From 0.12.0 on, the native clients ship in **the** release: a `vX.Y.Z` tag builds them next to
-Electron, and `.github/workflows/release.yml` publishes everything in one GitHub release
+From 0.12.0 on, the native clients ship in **the** release: a `vX.Y.Z` tag builds them, and `.github/workflows/release.yml` publishes everything in one GitHub release
 `vX.Y.Z`, titled `Semaphore Chat X.Y.Z`. Native's version is the release's (0.1.1 jumped to
 0.12.0; the updater compares semantic versions and has no channels, and the Android versionCode
 goes 1001 → 12000). Docker images and the Helm chart come from the same tag through
 `docker-publish.yml` and `helm-publish.yml`, which never touch the GitHub release.
 
+A patch release can leave out the server or the apps, with a `Parts:` line in its `CHANGELOG.md`
+section (CLAUDE.md, "Cutting a release"; `.github/scripts/release-parts.sh`), and can ship only one
+of the apps (below). Without the server, the native release is made as below and no
+images or chart are published. With `Parts: Server`, nothing native is built: the release is
+`Server X.Y.Z` with notes only, it is not "Latest" (so the stable links keep working) and the feed
+doesn't move. A version the apps skipped is never built for them later.
+
+### Releasing one app
+
+An Android-only or desktop-only hotfix is the normal hotfix (CLAUDE.md, "Cutting a release"), with
+`Parts: Android` or `Parts: Desktop` in the version's changelog section. The last Android app
+released must be 0.17.0 or later: an older one reads only the feed's top-level version.
+
+1. Fix it on `main`, then `git fetch origin --tags && git switch -c hotfix/X.Y.Z <newest v* tag>`
+   and cherry-pick the fix. A change to the shared core changes both apps: ship both.
+2. Add the changelog section with its `Parts:` line, commit and push the branch.
+3. Dry run: `gh workflow run release.yml --ref hotfix/X.Y.Z -f version=X.Y.Z`. In the artifact
+   `release-X.Y.Z`: the new files of that app only, the five fixed names, and in
+   `native-latest.json` two different versions (top level: desktop; the `apk` entry: Android).
+4. Tag it on the hotfix branch (step 3 of "Procedure", below), then check the feed, that the
+   released app offers the update and that the other says it is up to date. Copy the changelog
+   section to `main`.
+
+What the workflows do: only that app is built. `previous_tag`, the newest earlier release that
+published the left-out app, gives its `native-latest.json`, which `scripts/previous-manifest.sh` checks
+against the committed public key (no secret, so dry runs do it too). The new manifest copies the
+other app's entries from it unchanged, so it still lists all six packages; a desktop-only one
+keeps the APK entry, and an Android-only one keeps the top-level version and notes link. The other
+app's fixed-name downloads are fetched from the releases those entries name, checked by size and
+SHA-256, and put on the new release, which is "Latest". It is titled `Semaphore Chat X.Y.Z` with a
+new APK, else `Desktop X.Y.Z` (so Obtainium's title filter passes it over). `SHA256SUMS` covers
+every asset. The feed compares both versions and doesn't move if either would go back.
+
+If the update signing key was replaced since the previous release, its manifest doesn't verify:
+ship both apps.
+
 ### How the release is built
 
-`release.yml`, on a `v*.*.*` tag:
+`release.yml`, on a `v*.*.*` tag that ships the apps:
 
-1. `prepare` resolves the version (plain `X.Y.Z` while native is included), refuses a version that
+1. `prepare` resolves the version (plain `X.Y.Z`), reads which parts ship, refuses a version that
    a retired `native-v*` tag already used (the old `native-v0.1.0` and `native-v0.1.1`
    pre-releases still exist), and finds the previous `v*` tag (named explicitly for GitHub's
    generated notes, which could otherwise pick one of those pre-releases).
-2. `electron` calls `electron-build.yml` (builds only; its `create-release` job runs for
-   `electron-v*` tags alone), and `native` calls `native-build-release.yml`: the packages
-   (`native-package.yml`), the APK and the `assemble` job, which signs `latest.json` with
-   `NATIVE_UPDATE_SIGNING_KEY` (read-only token; the key in a mode-600 file, removed in an
-   `always()` step) and verifies it with `packaging/update-signing-key.pub.pem`. **A native
-   failure fails the release.**
-3. `assemble` (read-only) runs `.github/scripts/combine-release.py`: exactly Electron's seven files
-   and native's six, native's manifest renamed `native-latest.json` (+ `.sig`) so it can't be
-   mistaken for Electron's `latest.yml`, five copies of native packages under stable names (below), and one
-   `SHA256SUMS` over every asset. It refuses a
-   missing, extra or wrongly versioned file, two files of one name, and any native file
-   electron-updater could read (`latest*.yml`). The body is `.github/scripts/release-notes.sh`:
-   the version's `CHANGELOG.md` section (or GitHub's generated notes), "Desktop and Android apps"
-   (`scripts/release-notes.sh --section`), the images and chart, and the older Electron app.
+2. `native` calls `native-build-release.yml`: the packages (`native-package.yml`), the APK and
+   the `assemble` job, which signs `latest.json` with `NATIVE_UPDATE_SIGNING_KEY` (read-only
+   token; the key in a mode-600 file, removed in an `always()` step) and verifies it with
+   `packaging/update-signing-key.pub.pem`. **A native failure fails the release.**
+3. `assemble` (read-only) runs `.github/scripts/combine-release.py`: exactly native's packages
+   (all six; see "Releasing one app"), its manifest renamed `native-latest.json` (+ `.sig`), five copies of packages under
+   stable names (below), and one `SHA256SUMS` over every asset. It refuses a missing, extra or
+   wrongly versioned file, two files of one name, and any `latest*.yml`: the old Electron app
+   (last built for 0.16.1) reads those from the Latest release. The body is
+   `.github/scripts/release-notes.sh`: the version's `CHANGELOG.md` section (or GitHub's
+   generated notes), "Desktop and Android apps" (`scripts/release-notes.sh --section`), and the
+   images and chart.
 4. `publish`, the only job that writes the release (and never sees a key), creates it as a
-   **draft** with every asset, checks the assets, and publishes it as **Latest** (what the
-   Electron app's updater reads). Only then does the `feed` job move the feed
+   **draft** with every asset, checks the assets, and publishes it as **Latest** (what the stable
+   download links follow). Only then does the `feed` job move the feed
    (`scripts/update-feed.sh`). Nobody, human or updater, sees a release with half its files.
    Both jobs are re-runnable on their own (below, "If a release run fails").
 
-The dispatch input `include_native` (default on) is the escape hatch for a dry run of an
-Electron-only release; there is no Electron-only *tag* for full releases (use `electron-vX.Y.Z`
-for an Electron re-release). A dispatch runs from a branch only.
+A dispatch is always a dry run, and runs from a branch only.
 
-**Tags are plain `vX.Y.Z`.** A pre-release tag such as `v1.0.0-rc.1` still matches
-`docker-publish.yml` and `helm-publish.yml`, so it publishes images and the chart, but
-`release.yml` refuses it: no GitHub release, no Electron or native files. Don't push one; dry-run
-instead.
+**Tags are plain `vX.Y.Z`.** A pre-release tag such as `v1.0.0-rc.1` still starts the three
+workflows, and each refuses it: nothing is published. Don't push one; dry-run instead.
 
 ### Stable download links
 
@@ -876,11 +909,8 @@ Five native packages are on each release a second time, under a name without a v
 the newest: `Semaphore-Chat-Windows.exe` (the installer), `Semaphore-Chat-Linux.AppImage`, `.deb`,
 `.rpm` and `Semaphore-Chat-Android.apk`. The web app's "Get the app" offers
 (`frontend/src/utils/nativeApps.ts`) and the docs link these names, so never rename one. No updater
-reads them (electron-updater reads `latest*.yml` and the files they name; native reads the feed,
-which names the versioned files), and they don't match the Obtainium APK filter. They are in
-`SHA256SUMS`. The links 404 while "Latest" is a release without them: one made before they existed,
-or an `electron-vX.Y.Z` re-release (re-mark the `vX.Y.Z` release as Latest once Electron copies
-have updated).
+reads them (native reads the feed, which names the versioned files), and they don't match the Obtainium APK filter. They are in
+`SHA256SUMS`. The links 404 while "Latest" is a release without them (one made before they existed).
 
 ### The update feed
 
@@ -890,11 +920,11 @@ are `latest.json` and `latest.json.sig`, copied from the release's `native-lates
 `.../releases/download/native-preview-feed/latest.json`; the artifact URLs inside point at the
 versioned release. The tag keeps its name: every installed copy has that URL compiled in.
 
-**Why not `releases/latest/download/latest.json`.** "Latest" can be an `electron-v*` re-release
-without native files (every installed copy would show an update error), a native-only release
-could never reach it, it loses the never-backwards rule, and the manifest and its signature are
+**Why not `releases/latest/download/latest.json`.** "Latest" can be any release,
+including one without native files (every installed copy would show an update error), it loses the never-backwards rule, and the manifest and its signature are
 fetched separately, so "Latest" could move between the two. The feed release has none of these.
-The feed never moves backwards: re-running an older release leaves a newer feed alone.
+The feed never moves backwards, for either app: it compares the top-level (desktop) version and the
+APK entry's separately, so re-running an older release leaves a newer feed alone.
 `update-feed.sh` never leaves a half-written feed: it uploads the pair under temporary names
 (`latest.json.new`, `latest.json.sig.new`), so a failed upload leaves the live pair untouched,
 then swaps them in, the signature first (delete the live file, rename the new one), then
@@ -916,7 +946,9 @@ GH_REPO=semaphore-chat/semaphore-chat native/scripts/update-feed.sh \
 
 To move the feed *back* to an older release, the never-backwards rule refuses; delete the feed's
 `latest.json` asset first (`gh release delete-asset native-preview-feed latest.json`), then run
-the script. The feed is broken for the minute in between.
+the script. The feed is broken for the minute in between. The next release must then ship the app
+you backed out: a release that leaves it out carries its entries from the newest **published**
+release, not from the feed, and would offer the bad build again.
 
 Versions are plain `X.Y.Z` (the Windows package step takes no `-rc.1`), validated before anything
 builds; the packages are built as that version, assembly refuses a file whose name carries
@@ -928,20 +960,26 @@ the Windows job checks the exe's.
 The release steps are the repository's (CLAUDE.md, "Cutting a release"); for native:
 
 1. **Dry run first**, from the commit you mean to release: Actions > Release > Run workflow,
-   `version` = `X.Y.Z` (CLI: `gh workflow run release.yml -f version=X.Y.Z`). It builds Electron
-   and every native package with the feed URL compiled in, signs with throwaway keys, uses no
+   `version` = `X.Y.Z` (CLI: `gh workflow run release.yml -f version=X.Y.Z`). It builds
+   every native package with the feed URL compiled in, signs with throwaway keys, uses no
    secret, creates no tag or release, writes the notes into the run summary and uploads the
    whole release (`assets/` and `notes.md`) as the artifact `release-X.Y.Z`. A pull request that
    touches the release plumbing runs the same dry run for the next minor version.
 2. Check the artifact: install a package, `semaphore-app --version`, read `notes.md`.
-3. **Publish** by pushing the tag: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
+3. **Publish** by pushing the tag, on the commit you dry-ran: `git tag -a vX.Y.Z -m "vX.Y.Z" &&
+   git push origin vX.Y.Z`. A full release is tagged on `main`; a hotfix on its `hotfix/X.Y.Z`
+   branch, not on `main` (`git switch hotfix/X.Y.Z && git pull --ff-only` first). Before tagging a hotfix that ships
+   the server, run `gh workflow run docker-publish.yml --ref hotfix/X.Y.Z` **without** a version
+   and wait for it: it builds and scans the images, and pushes them under the branch name and
+   `sha-` tags only (never `latest`, `main` or a version).
    (Dispatch never publishes: a tag created by the workflow's token would not start
    `docker-publish.yml` and `helm-publish.yml`.)
-4. Verify: `gh release view vX.Y.Z` lists Electron's files, native's, `native-latest.json`,
+4. Verify: `gh release view vX.Y.Z` lists the native files, `native-latest.json`,
    `native-latest.json.sig` and `SHA256SUMS`, and
    `curl -sL https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json`
    shows the new version; an installed older native copy offers the update within an hour (or
-   at once from Settings > Desktop app > Check for updates).
+   at once from Settings > Desktop app > Check for updates). A release with `Parts: Server` has
+   none of the native files and leaves the feed at the previous version.
 
 ### If a release run fails
 
@@ -957,8 +995,15 @@ jobs; never delete a published release.**
   job per concurrency group (`native-release-feed`); a third
   arrival cancels the pending one before it starts. Nothing is half-written; it only needs a
   re-run. If re-running isn't possible, use "Manual feed recovery" above.
-- A build job failed: fix it on `main`, delete the tag, and tag the fixed commit (nothing was
-  published yet).
+- `feed` failed with "one app is newer and the other would go back": an earlier release published
+  after this one was built, so this one carries the older build of the other app. The feed is
+  unchanged. Release the next version of this release's app: it carries the newer build.
+- A build job failed: a re-run fixes a passing fault. For a code fault, fix it on `main` and tag
+  the **next** version (release tags can't be moved or deleted); for a failed hotfix, cherry-pick
+  the fix onto its branch and tag the next version there. If the failed version had a
+  `Parts:` line or was a full release, list in the next one every part
+  that isn't published yet: CI asks what was published, and a failed tag doesn't count for what
+  it didn't publish.
 
 If a published native build turns out bad, stop further uptake by moving the feed back to the
 previous release (above; copies already updated don't go back), and fix forward with a patch

@@ -87,14 +87,6 @@ export class TokenBlacklistService {
   }
 
   /**
-   * Check if a token JTI is blacklisted.
-   */
-  async isBlacklisted(jti: string): Promise<boolean> {
-    const result = await this.redis.exists(`${BLACKLIST_PREFIX}${jti}`);
-    return result === 1;
-  }
-
-  /**
    * Revoke every access token issued from a session (refresh token family).
    * Only call this once the session's refresh tokens are gone, or the session
    * would keep minting access tokens that are rejected.

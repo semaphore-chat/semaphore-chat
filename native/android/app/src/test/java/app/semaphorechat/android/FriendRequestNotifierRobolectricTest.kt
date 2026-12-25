@@ -160,9 +160,9 @@ class FriendRequestNotifierRobolectricTest {
         }
         val notifications = SessionNotifications(notifier(), owners)
         notifier().friendRequest(alert())
-        notifications.signedIn(me.server, me.userId)
+        assertEquals(false, notifications.signedIn(me.server, me.userId))
         assertNotNull(posted())
-        notifications.signedIn(me.server, "someone-else")
+        assertEquals(true, notifications.signedIn(me.server, "someone-else"))
         assertNull(posted())
     }
 

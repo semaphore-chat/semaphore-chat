@@ -66,6 +66,9 @@ export class ReplyToPreviewDto {
   sentAt: string;
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   deletedAt: string | null;
+  /** The webhook the quoted post came through; null when a person wrote it. */
+  @ApiPropertyOptional({ type: WebhookInfoDto, nullable: true })
+  webhook?: WebhookInfoDto | null;
 }
 
 export class LinkPreviewDto {

@@ -1,5 +1,5 @@
 /**
- * One message of the new shell's chat: the separators above it and a kit `MessageRow` with its words, quote,
+ * One message of the chat: the separators above it and a kit `MessageRow` with its words, quote,
  * files, reactions and replies count. `renderRow` unpacks the list core's context into the scalar props here, so
  * the `memo` skips every row whose message and place did not change (a focus move re-renders two rows).
  *
@@ -208,7 +208,8 @@ function Quote({ replyTo }: { replyTo: NonNullable<Message['replyTo']> }): JSX.E
   const colour = useRoleColour(useAuthorColour(shared.communityId, quote.deleted ? null : quote.authorId));
   return (
     <MessageQuote
-      author={name ?? quote.authorId ?? 'Unknown'}
+      author={quote.webhookName ?? name ?? quote.authorId ?? 'Unknown'}
+      app={quote.app}
       authorColour={colour}
       line={quote.line}
       deleted={quote.deleted}
@@ -256,7 +257,7 @@ function FileAttachment({ file, message }: { file: AttachmentView; message?: Mes
  */
 function VideoAttachment({ file }: { file: AttachmentView }): JSX.Element {
   const [play, setPlay] = useState(false);
-  const { url } = useVideoUrl(play ? file.id : null);
+  const url = useVideoUrl(play ? file.id : null);
   const poster = useVideoPoster(file);
   return (
     <AttachmentTile
@@ -683,6 +684,7 @@ function ChatRowBody({
       {showUnreadDivider && <ListSeparator variant="unread" label={UNREAD_LABEL} />}
       <MessageRow
         author={view.author}
+        tag={isWebhook ? 'APP' : undefined}
         authorColour={authorColour}
         avatarSrc={(loadRemote ? view.webhookAvatar : undefined) ?? avatar ?? undefined}
         // A person's colour from their id; a webhook keeps the neutral fill.

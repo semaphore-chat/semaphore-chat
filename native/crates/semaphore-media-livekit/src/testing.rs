@@ -426,11 +426,41 @@ impl crate::video::local::VideoSources for FakeVideoSources {
     }
 }
 
-/// System audio for a screen share in tests: silence, or a failure, without PipeWire or WASAPI.
+/// System audio for a screen share in tests: silence, a tone, or a failure, without PipeWire or
+/// WASAPI.
 #[derive(Default)]
 pub struct FakeSystemAudio {
     pub fail_with: Mutex<Option<String>>,
     pub starts: std::sync::atomic::AtomicU32,
+    /// The captures from here on play this sine, in Hz, until they are dropped.
+    pub tone: Mutex<Option<f64>>,
+}
+
+/// A capture's own thread, playing `hz` every 10 ms until the capture is dropped.
+fn play_tone(
+    hz: f64,
+    mut on_audio: crate::audio::system::SystemAudioCallback,
+) -> crate::audio::AudioStream {
+    let (keep, dropped) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let mut mic = ToneMic::new(hz, 0.3);
+        let mut mono = [0i16; crate::audio::FRAME_SAMPLES];
+        let started = std::time::Instant::now();
+        for tick in 1u32.. {
+            mic.fill(&mut mono);
+            let stereo: Vec<f32> = mono
+                .iter()
+                .flat_map(|sample| [f32::from(*sample) / f32::from(i16::MAX); 2])
+                .collect();
+            on_audio(&stereo);
+            let next = started + std::time::Duration::from_millis(10) * tick;
+            let wait = next.saturating_duration_since(std::time::Instant::now());
+            if dropped.recv_timeout(wait) == Err(std::sync::mpsc::RecvTimeoutError::Disconnected) {
+                return;
+            }
+        }
+    });
+    crate::audio::AudioStream::new(keep)
 }
 
 impl crate::audio::system::SystemAudioCapture for FakeSystemAudio {
@@ -441,14 +471,17 @@ impl crate::audio::system::SystemAudioCapture for FakeSystemAudio {
     fn start(
         &self,
         _scope: crate::audio::system::CaptureScope,
-        _on_audio: crate::audio::system::SystemAudioCallback,
+        on_audio: crate::audio::system::SystemAudioCallback,
         _on_error: crate::audio::ErrorCallback,
     ) -> Result<crate::audio::AudioStream, String> {
         self.starts
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match lock(&self.fail_with).clone() {
             Some(why) => Err(why),
-            None => Ok(crate::audio::AudioStream::new(())),
+            None => Ok(match *lock(&self.tone) {
+                Some(hz) => play_tone(hz, on_audio),
+                None => crate::audio::AudioStream::new(()),
+            }),
         }
     }
 }

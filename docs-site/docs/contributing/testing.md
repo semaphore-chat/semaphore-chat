@@ -72,6 +72,10 @@ it('should not expose sensitive fields', () => {
 
 Test files live in `frontend/src/__tests__/` organized by type: `components/`, `hooks/`, `features/`.
 
+A request with no MSW handler fails the test that sent it, even when the component
+swallows the error. Add a handler in that test with `server.use(...)`, typed with the
+generated response type; `msw/handlers.ts` holds only the defaults shared by many screens.
+
 ```bash
 # All tests
 docker compose run --rm frontend pnpm run test
@@ -206,8 +210,7 @@ it('shows error on failure', async () => {
 Unit tests check behaviour; sandbox stories show what the UI looks like. A
 change that builds or changes frontend UI adds or updates Ladle stories in the
 same pull request, covering the states it introduces or touches (loading,
-empty, error, long content, narrow phone width, permission variants,
-Electron-only UI). The [UI review](ui-review.md) screenshots them for the PR.
+empty, error, long content, narrow phone width, permission variants). The [UI review](ui-review.md) screenshots them for the PR.
 See [Writing Sandbox Stories](stories.md).
 
 ---

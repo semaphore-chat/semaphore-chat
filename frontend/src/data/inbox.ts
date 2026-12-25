@@ -1,7 +1,6 @@
 /**
- * The inbox (design "Left island, inbox"): direct messages and mentions, as the new shell's left island reads
- * them. The same queries and cache keys as the old shell (`DirectMessageList`, `NotificationList`), so the
- * socket handlers keep both live and the two shells never disagree. The tab counts are not here: they come from
+ * The inbox (design "Left island, inbox"): direct messages and mentions, as the left island reads
+ * them. The socket handlers keep these queries and cache keys live. The tab counts are not here: they come from
  * `useUnreadSummary().inbox` (data/unread.ts), the one definition of the inbox count.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
@@ -59,7 +58,7 @@ export function inboxTabPath(tab: InboxTab): string {
   return tab === 'messages' ? `${INBOX_PATH}?${INBOX_TAB_PARAM}=messages` : INBOX_PATH;
 }
 
-/** A conversation's route: the Lounge's (I2b), and the old shell's for a DM call. */
+/** A conversation's route. */
 export function dmConversationPath(dmGroupId: string): string {
   return `/direct-messages/${dmGroupId}`;
 }
@@ -389,8 +388,8 @@ function optimistic(queryClient: QueryClient, apply: (id: string) => void, remov
 }
 
 /**
- * The Mentions tab's rows (the notifications query of the old page, limit 50), marking them read and dismissing
- * them (the old list's calls). `markRead` and `dismiss` show at once and reject when the server refuses.
+ * The Mentions tab's rows (the notifications query, limit 50), marking them read and dismissing
+ * them. `markRead` and `dismiss` show at once and reject when the server refuses.
  */
 export function useInboxMentions() {
   const { notifications, query, handleMarkAllAsRead, isMarkingAllRead } = useNotifications();

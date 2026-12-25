@@ -14,6 +14,9 @@ import android.content.SharedPreferences
 interface UpdateStorage {
     var automatic: Boolean
     var lastChecked: Long
+
+    /** The version whose update row was closed. */
+    var dismissedVersion: String?
 }
 
 class PrefsUpdateStorage(private val prefs: SharedPreferences) : UpdateStorage {
@@ -31,9 +34,16 @@ class PrefsUpdateStorage(private val prefs: SharedPreferences) : UpdateStorage {
             prefs.edit().putLong(LAST_CHECKED, value).apply()
         }
 
+    override var dismissedVersion: String?
+        get() = runCatching { prefs.getString(DISMISSED, null) }.getOrNull()
+        set(value) {
+            prefs.edit().putString(DISMISSED, value).apply()
+        }
+
     companion object {
         const val FILE = "updates"
         const val AUTOMATIC = "automatic"
         const val LAST_CHECKED = "last_checked"
+        const val DISMISSED = "dismissed_version"
     }
 }

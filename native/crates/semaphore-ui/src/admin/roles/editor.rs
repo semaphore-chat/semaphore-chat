@@ -444,7 +444,7 @@ impl InstanceRolesPage {
             .flex_col()
             .gap(spacing(2.))
             .child(heading)
-            .children(error.map(|error| Alert::new("admin-roles-editor-alert-1", Severity::Danger, error.message)))
+            .children(error.map(|error| Alert::new("admin-roles-editor-alert-1", Severity::Danger, error.line().to_owned())))
             .when(editor.is_default, |body| {
                 body.child(Alert::new("admin-roles-editor-alert-2", 
                     Severity::Info,

@@ -1,7 +1,6 @@
 /**
  * The clip library: a user's clips (your own, or another's public ones), making one public or private, deleting it,
- * downloading it and sharing it to a channel or a DM. Shared by the classic `ClipLibrary` and `ShareClipDialog` and
- * the new design's. The notices are the app's (a kit toast in the new design).
+ * downloading it and sharing it to a channel or a DM. The notices are the app's (a kit toast).
  */
 import { useCallback, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';

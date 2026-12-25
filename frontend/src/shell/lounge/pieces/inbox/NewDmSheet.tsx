@@ -4,8 +4,8 @@
  * above the results, and one primary button, "Message" for one person and "Create group" for two or more.
  *
  * `NewDmSheet` is the view (closed props, stories); `NewDmSheetConnected` reads `data/inbox` (`useNewDm`), keeps the
- * selection, and on success closes and opens the conversation (`/direct-messages/:id`, the old shell's route until
- * I2b). A failed create keeps the selection and says so in a toast.
+ * selection, and on success closes and opens the conversation (`/direct-messages/:id`).
+ * A failed create keeps the selection and says so in a toast.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';

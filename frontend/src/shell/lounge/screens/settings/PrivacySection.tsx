@@ -1,6 +1,6 @@
 /**
- * Settings > Privacy in the new shell: whether pictures from other sites load on their own (`usePrivacySettings`,
- * shared with the old page). The switch saves at once and goes back if the save fails. The nav leaves the section out
+ * Settings > Privacy: whether pictures from other sites load on their own (`usePrivacySettings`).
+ * The switch saves at once and goes back if the save fails. The nav leaves the section out
  * on a server without the setting.
  */
 import type { JSX } from 'react';

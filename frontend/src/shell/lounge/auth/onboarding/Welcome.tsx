@@ -1,6 +1,5 @@
 /**
  * The wizard's first step: what the instance gives the user, then the way on.
- * The classic WelcomeStep's list, on the kit.
  */
 import type { JSX } from 'react';
 import { Button, Icon, ListRow, Stack, Text } from '../../../../kit';

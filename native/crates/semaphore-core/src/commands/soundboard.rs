@@ -7,7 +7,7 @@
 
 use crate::cache::keys;
 use crate::client::Core;
-use crate::model::{ErrorView, SoundboardSound, SoundboardView, ViewKey, VoiceRoom, VoiceStatus};
+use crate::model::{SoundboardSound, SoundboardView, ViewKey, VoiceRoom, VoiceStatus};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 
@@ -144,15 +144,7 @@ impl Core {
                 state.w4.sound_playing = None;
             }
             if let Err(error) = &result {
-                state.w4.sound_error = Some((
-                    community_id.clone(),
-                    ErrorView {
-                        code: "FAILED".into(),
-                        message: error.to_string(),
-                        retryable: true,
-                        retry_after_ms: None,
-                    },
-                ));
+                state.w4.sound_error = Some((community_id.clone(), error.view()));
             }
             state.view_changed(ViewKey::Soundboard { community_id });
         });

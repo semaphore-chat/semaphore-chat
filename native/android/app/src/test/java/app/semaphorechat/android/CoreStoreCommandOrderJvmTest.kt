@@ -89,7 +89,7 @@ class CoreStoreCommandOrderJvmTest {
             ),
             attachments = emptyList(), reactions = emptyList(), replyCount = 0u, lastReplyAtMs = null, replyTo = null,
             linkPreviews = emptyList(), gif = null, pinned = false, pinnedBy = null, pinnedAtMs = null, webhook = null,
-            sendState = SendState.Sent, pendingAttachments = 0u, uploads = emptyList(), revision = 0u,
+            sendState = SendState.Sent, pendingAttachments = 0u, uploads = emptyList(), revision = 0u, authorName = "A", mentionsMe = false,
         )
     }
 

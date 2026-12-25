@@ -50,6 +50,7 @@ import {
   ReplayPassthroughService,
 } from './replay-passthrough.service';
 import { SNAPSHOT_PREVIEW } from './replay-media';
+import type { PreviewFile } from './replay-preview-response';
 import { SlotWaitTimeoutError } from '@/common/utils/process-slots.util';
 import { ReplayBusyException } from './exceptions/replay-busy.exception';
 import { assertH264Codec } from './replay-recorder.util';
@@ -991,23 +992,22 @@ export class LivekitReplayService implements OnModuleDestroy {
   }
 
   /**
-   * Path and content type of one of the caller's snapshots (MP4). The file
-   * stays until `release`, to be called once it has been sent.
+   * One of the caller's preview snapshots (MP4). Its files stay until
+   * `release`, to be called once it has been sent.
    */
-  async getPreviewSnapshotPath(
+  async getPreviewSnapshot(
     userId: string,
     snapshotId: string,
-  ): Promise<{
-    path: string;
-    contentType: string;
-    release: () => Promise<void>;
-  }> {
+  ): Promise<PreviewFile & { release: () => Promise<void> }> {
     const { snapshot, release } = await this.passthrough.readSnapshot(
       userId,
       snapshotId,
     );
     return {
-      path: snapshot.path,
+      snapshotId,
+      dir: snapshot.dir,
+      // Absent for a snapshot from before an upgrade: answered as expired
+      size: snapshot.previewSize,
       contentType: SNAPSHOT_PREVIEW.contentType,
       release,
     };

@@ -96,6 +96,7 @@ object StartText {
     const val FAILED_TITLE = "Semaphore Chat didn't start"
     const val TRY_AGAIN = "Try again"
     const val OTHER_SERVER = "Use another server"
+    const val SIGN_IN_AGAIN = "Sign in again"
 
     fun signingIn(server: String) = "Signing in to $server"
 }
@@ -146,6 +147,9 @@ internal fun startUnreachableText(state: StartState.Unreachable): Pair<String, S
     "CLIENT_UNREACHABLE" ->
         "Can't reach ${hostOf(state.server)}" to
             "Check your connection. You're still signed in: try again when you're back online."
+    StartState.STORE_UNREADABLE ->
+        "Your sign-in isn't available yet" to
+            "This phone's secure storage didn't answer. This doesn't sign you out: try again in a moment."
     else -> "${hostOf(state.server)} had a problem" to state.message
 }
 
@@ -683,7 +687,8 @@ fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Uni
                         action = AlertAction(StartText.TRY_AGAIN, onRetry),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row { Button(StartText.OTHER_SERVER, onClick = onOtherServer, variant = ButtonVariant.Text) }
+                    val leave = if (state.code == StartState.STORE_UNREADABLE) StartText.SIGN_IN_AGAIN else StartText.OTHER_SERVER
+                    Row { Button(leave, onClick = onOtherServer, variant = ButtonVariant.Text) }
                 }
             }
         }

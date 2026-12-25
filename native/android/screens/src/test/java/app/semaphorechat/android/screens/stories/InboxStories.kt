@@ -156,6 +156,8 @@ private val GROUP = ChatHeaderModel("Launch crew 🚀", dm = DmHeaderModel(isGro
 
 val INBOX_STORIES: List<Story> = listOf(
     Story("screen-inbox-all") { Inbox(ready(InboxTab.All)) },
+    // H4: the conversation whose call you are in.
+    Story("screen-inbox-in-call") { Inbox(ready(InboxTab.Messages, DMS.map { if (it.id == "dm-priya") it.copy(inCall = true) else it })) },
     Story("screen-inbox-messages") { Inbox(ready(InboxTab.Messages)) },
     // The Friends entry above the tabs: online friends, and a badge for requests waiting on you.
     Story("screen-inbox-friends") { Inbox(ready(InboxTab.All), FriendsSummary(online = 3)) },

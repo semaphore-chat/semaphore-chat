@@ -48,11 +48,15 @@ import app.semaphorechat.android.kit.layout.WidthRange
 /**
  * How many sheets are open, for what one may hide: the chat marks nothing read under a sheet
  * (#1415). A [Sheet] counts itself in the watch provided around it, so none can be forgotten.
- * Menus and dialogs are not sheets and don't count.
+ * Menus and dialogs are not sheets and don't count. It also counts the fullscreen [Overlay]s, for
+ * what must not take room from them.
  */
 class SheetWatch {
     var open by mutableIntStateOf(0)
     val covering: Boolean get() = open > 0
+
+    /** How many fullscreen overlays (a shared screen, the media viewer) are up. */
+    var fullscreen by mutableIntStateOf(0)
 }
 
 val LocalSheetWatch = staticCompositionLocalOf<SheetWatch?> { null }

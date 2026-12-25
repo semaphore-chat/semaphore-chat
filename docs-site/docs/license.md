@@ -1,46 +1,31 @@
 # License
 
-Semaphore Chat is **dual-licensed** under the AGPLv3 and a commercial license.
-
-## AGPLv3 (default)
-
-The [GNU Affero General Public License v3](https://www.gnu.org/licenses/agpl-3.0.html) is the default license. It's free for everyone — including commercial use — as long as you comply with its terms. The primary requirement: if you modify and deploy Semaphore Chat, you must share your source code.
-
-## Commercial license
-
-A commercial license is available for those who want to keep modifications proprietary or avoid AGPL source-sharing obligations. Contact **licensing {at} semaphorechat [dot] app** for details.
+Semaphore Chat is licensed under the [GNU Affero General Public License, version 3 only](https://www.gnu.org/licenses/agpl-3.0.html) (AGPL-3.0-only). That is its only license: no commercial license is offered. This page is a summary; the license text is what applies.
 
 ---
 
 ## Frequently asked questions
 
-**Can I use Semaphore Chat for free?**
-:   Yes. Anyone may use Semaphore Chat under the AGPLv3, including for commercial purposes, as long as you comply with the AGPL terms (share your source code if you modify and deploy it).
+**Can I use it for free, including in a business?**
+:   Yes.
 
-**I'm a student, educator, or non-profit. Do I need a commercial license?**
-:   No. Use under AGPLv3 is free for everyone, including academic and non-profit organizations.
+**Can I self-host it for myself, my friends or my community?**
+:   Yes.
 
-**I want to self-host Semaphore Chat for myself, my friends, or my community. Do I need a commercial license?**
-:   No. Personal, hobby, and self-hosted instances — including those you run for free for your own community — do not require a commercial license. Just follow the AGPLv3 terms.
+**Can I charge money for hosting it?**
+:   Yes, as long as you follow the AGPL.
 
-**I want to host Semaphore Chat as a free public service. Do I need a commercial license?**
-:   No. Hosting Semaphore Chat as a free, open, non-profit community service is allowed under the AGPLv3.
+**What do I have to do if I modify it?**
+:   If people use your modified version over a network, you must offer them its complete corresponding
+    source code under the AGPL (section 13). If you give copies to others, modified or not, the AGPL's
+    conditions on distribution apply, including providing the source (sections 4 to 6).
 
-**I want to modify or contribute to Semaphore Chat. Do I need a commercial license?**
-:   Contributions and modifications are welcome under the AGPLv3. As long as you release your modified source code per the AGPL terms, no commercial license is needed.
+**Can I put it into a closed-source product?**
+:   No. A work based on Semaphore Chat must be released under the AGPL.
 
-**I want to run Semaphore Chat in my startup or SaaS offering. Do I need a commercial license?**
-:   Not necessarily. Businesses can use Semaphore Chat under the AGPLv3 — but AGPL requires that you make the complete source code of your deployment (including modifications) available to your users. If you don't want that obligation, you need a commercial license.
-
-**I want to offer Semaphore Chat as a paid hosted service. What are my obligations?**
-:   You have two options: (1) comply with the AGPLv3 by making your full service source code available, or (2) purchase a commercial license to keep your source proprietary.
-
-**I want to integrate Semaphore Chat into a closed-source or proprietary product.**
-:   The AGPLv3 does not allow this — you would need to open-source the combined work. If you want to keep your product closed-source, you must purchase a commercial license.
-
-**I'm still unsure.**
-:   Email **licensing {at} semaphorechat [dot] app** for clarification.
+**What about third-party components?**
+:   They keep their own licenses. The native apps ship a list of them.
 
 ---
 
-See also: [LICENSE](https://github.com/semaphore-chat/semaphore-chat/blob/main/LICENSE.md) | [LICENSE_COM](https://github.com/semaphore-chat/semaphore-chat/blob/main/LICENSE_COM.md)
+See also: [LICENSE](https://github.com/semaphore-chat/semaphore-chat/blob/main/LICENSE.md)

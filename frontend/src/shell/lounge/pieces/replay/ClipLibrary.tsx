@@ -1,5 +1,5 @@
 /**
- * A clip library in the new shell (the old `ClipLibrary`, on `useClips`): your own clips (play, download, share, show
+ * A clip library (on `useClips`): your own clips (play, download, share, show
  * on your profile, delete after a question) or another person's public ones (play and download; nothing when none). Nothing of a video
  * is fetched until Play; leaving the library takes its players with it. Its own chunk.
  */
@@ -26,19 +26,14 @@ const WRAP = { overflowWrap: 'anywhere' } as const;
 
 function ClipVideo({ clip }: { clip: Clip }): JSX.Element {
   const [play, setPlay] = useState(false);
-  const { url, isLoading, refresh } = useVideoUrl(play ? clip.fileId : null);
+  const url = useVideoUrl(play ? clip.fileId : null);
   return (
     <AttachmentTile
       kind="video"
       name={clip.filename}
       src={play ? (url ?? undefined) : undefined}
       fill
-      // The desktop app asks for a signed address: busy while it does, and a press after a failure asks again.
-      busy={isLoading}
-      onOpen={() => {
-        if (play) refresh();
-        else setPlay(true);
-      }}
+      onOpen={() => setPlay(true)}
     />
   );
 }

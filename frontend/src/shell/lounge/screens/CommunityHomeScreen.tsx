@@ -4,7 +4,7 @@
  * the dock as the bottom bar and the members as a Sheet from the header's "N online". At compact and wide the centre
  * (`CommunityRedirect`) opens the last or first text channel in its place (PR 10e). No `links`: the dock and the "All communities"
  * sheet lead to the app's routes, so moving between communities stays on this screen and the frame stays
- * mounted. A text channel opens the new shell's chat (`ChannelChatScreen`) in the same frame.
+ * mounted. A text channel opens the chat (`ChannelChatScreen`) in the same frame.
  */
 import type { ThreeIslandsScreen } from '../screen';
 import { useCommunityTitle } from './communityHomeParts';

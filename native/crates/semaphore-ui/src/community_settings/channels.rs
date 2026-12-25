@@ -479,7 +479,7 @@ impl ChannelsTab {
         // This row's own failure: its delete's, else its move's.
         let row_error = failure(&self.op, &delete_action)
             .or_else(|| failure(&self.op, &move_action))
-            .map(|error| error.message.clone());
+            .map(|error| error.line().to_owned());
         let update_locked = (!self.caps.update_channel).then(|| needs("Edit channels"));
         let delete_locked = (!self.caps.delete_channel).then(|| needs("Delete channels"));
         let show_delete = channel.name != GENERAL_CHANNEL;
@@ -847,8 +847,8 @@ impl ChannelsTab {
                         let id = hook.id.clone();
                         let delete = act(AdminActionKind::DeleteWebhook, Some(&hook.id));
                         let busy = running(&self.webhooks.op, &delete);
-                        let delete_error =
-                            failure(&self.webhooks.op, &delete).map(|error| error.message.clone());
+                        let delete_error = failure(&self.webhooks.op, &delete)
+                            .map(|error| error.line().to_owned());
                         settings_row(
                             SharedString::from(format!("webhook-{id}")),
                             hook.name.clone(),

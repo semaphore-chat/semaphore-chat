@@ -15,10 +15,10 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty-one components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Sixty-two components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
-LevelMeter, Skeleton, Alert, LoadState,
+MediaLoading (native kit only so far), LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
@@ -136,8 +136,8 @@ setting on or off. Use Switch.
 |`type`|`button`, `submit`|`button`|Use `submit` for the button that sends a form.|
 
 A small button (`sm`) keeps its look but, on a touch screen (a coarse
-pointer), its hit area reaches the touch minimum (`control.md`), as a small
-IconButton's does. Web kit only so far.
+pointer), its hit area reaches `control.md`. An Alert's actions reach the touch
+minimum, `layout.touchTarget`. Web kit only so far.
 
 ### Which variant
 
@@ -202,6 +202,19 @@ A button that shows only an icon.
 such as a toolbar or a row of actions.
 
 **Do not use it when** the action needs words to be understood. Use Button.
+
+On a touch screen (a coarse pointer) the web's `sm` and `md` buttons keep their
+look and take a press over `layout.touchTarget` (44) each way. Two of them side
+by side need room for both areas: twice the reach, 12 between two `sm` and 4
+between two `md`, 8 between one of each. ListRow's and Table's slots leave it;
+a screen that lines buttons up itself uses a `Stack` gap that does.
+
+Rows are stacked with little or nothing between them, so in a ListRow's
+`trailing` and `hoverTrailing` slots the area goes up and down only as far as
+the row does: the edge of a button you can see is always its own. A `md` row
+with a control in `trailing` is `layout.touchTarget` high on a touch screen; a
+`sm` row (a channel) keeps its height, and a small button in it takes presses
+over 32 up and down.
 
 It always needs a `label`. The label is not drawn. It names the button for
 screen readers, so write it to read well as a tooltip too: sentence case, what a
@@ -558,6 +571,9 @@ picked).
 |`disabled`|true, false|false|Nothing can change it.|
 |`labelHidden`|true, false|false|Hides the label from the eye (a heading above already says it). It still names the group.|
 
+On a touch screen (a coarse pointer) each swatch takes a press over
+`layout.touchTarget`; it is drawn no bigger.
+
 The swatches are native radios, so the arrows move between them and only the
 chosen one is a Tab stop. The chosen swatch has a ring of the text colour with a
 gap, and a check in whichever of black or white reads on it. The hex field keeps
@@ -580,6 +596,84 @@ Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--disabled`, `kit-colour-field--narrow`,
 `kit-colour-field--light`, `kit-colour-field--tinted`,
 `kit-colour-field--none`. Desktop also `--invalid`.
+
+## PictureField
+
+A profile's or a community's picture or banner: how it looks now, Upload (or
+Change) and Remove.
+
+**Use it when** the user sets one of their own pictures or a community's: the
+avatar and banner in Settings > Profile, a community's picture and banner in its
+Overview.
+
+**Do not use it when** the file is a message attachment, a custom emoji or a
+sound: those have their own lists and limits.
+
+It takes JPEG, PNG, GIF and WebP. A still picture can be up to 25 MB, as the
+crop shrinks it; the file handed over (a moving one as picked) must be within
+`maxBytes`. It says why it refuses another file. It changes nothing itself: the owner keeps the draft and uploads it. Web
+only for now; the native counterpart is a follow-up.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|Names the field.|
+|`noun`|text|none (required)|What the buttons call it: "Upload `noun`", "Change `noun`", "Remove `noun`".|
+|`helper`|text|none|A line under the label.|
+|`shape`|`round`, `rounded`, `banner`|none (required)|A person's picture, a community's, or a 3:1 banner.|
+|`picture`|an address, a `File`, none|none (required)|What shows now. A `File` is shown through an address the field makes and releases.|
+|`hasPicture`|true, false|none (required)|There is a picture, even while its address loads.|
+|`name`|text|none (required)|For the letters while there is no picture.|
+|`maxBytes`|a number|none (required)|The most the server takes for this picture.|
+|`preview`|true, false|true|False where the screen already shows the picture.|
+|`onPick`|a function|none (required)|A file that passed the checks.|
+|`onRemove`|a function|none (required)|Remove was pressed.|
+|`busy`|true, false|false|This picture is uploading.|
+|`disabled`|true, false|false|Nothing can change it.|
+
+A picked picture is cropped first (PictureCrop). A moving GIF, WebP or PNG is
+taken as it is, and a picture the browser can't decode says so in the field.
+
+Stories: `kit-picture-field--fields`, `kit-picture-field--fields-light`,
+`kit-picture-field--fields-tinted`, `kit-picture-field--pick`,
+`kit-picture-field--cannot-open`, `kit-picture-field--no-preview`.
+
+## PictureCrop
+
+The crop step of a PictureField: a Sheet (a bottom sheet on phones) with the
+picture under a frame in the shape it will show in. Screens do not use it on
+their own.
+
+**Use it when** a PictureField's pick is a still picture: it opens by itself.
+
+**Do not use it when** the file is uploaded as it is (attachments, emoji) or
+moves (cropping on a canvas would freeze it).
+
+Drag to move; zoom with the slider (up to 400%), the wheel or a pinch. The
+picture takes focus: the arrows move it (Shift: further) and `+` and `-` zoom.
+Reset puts it back, Cancel takes nothing, Apply saves what the frame shows.
+The hint names touch on a touch device, mouse and keys elsewhere. The frame is
+capped by the window's height, so nothing needs scrolling on a small phone; in
+a low window the slider goes beside it. The three actions keep one row on phones
+(Sheet's `inlineActions`).
+
+|Shape|Frame|Saved at most|
+|---|---|---|
+|`round`|circle|1024 × 1024|
+|`rounded`|rounded square|1024 × 1024|
+|`banner`|3:1|1500 × 500|
+
+A picture is never scaled up. JPEG stays JPEG, PNG and WebP keep their type
+and transparency, a still GIF becomes a PNG. EXIF orientation is applied. Web
+only for now; the native counterpart is a follow-up.
+
+Stories: `kit-picture-field--crop-avatar`,
+`kit-picture-field--crop-avatar-light`,
+`kit-picture-field--crop-community-picture`, `kit-picture-field--crop-banner`,
+`kit-picture-field--crop-banner-light`, `kit-picture-field--crop-zoomed`,
+`kit-picture-field--crop-phone-small`,
+`kit-picture-field--crop-banner-phone-small`,
+`kit-picture-field--crop-phone-landscape`,
+`kit-picture-field--crop-banner-phone-landscape`.
 
 ## ColourDot
 
@@ -929,7 +1023,8 @@ Play) or a call participant (MediaTile).
 |---|---|---|---|
 |`label`|text|none (required)|Names the video.|
 |`videoRef`|a ref to the `<video>`|none|The owner's handle on it.|
-|`busy`|boolean|false|A spinner over the box.|
+|`busy`|boolean|false|A spinner over the box, a status.|
+|`busyLabel`|text|"Loading video"|What that status is called.|
 |`children`|a node|none|Drawn over the top of the box, such as an Alert for a video that could not load.|
 
 Stories: `kit-video-preview--idle`, `kit-video-preview--busy`, `kit-video-preview--failed`.
@@ -1010,6 +1105,31 @@ sign that something is busy.
 |`label`|text|none|Names the busy state for screen readers.|
 
 Stories: `kit-spinner--sizes`.
+
+## MediaLoading
+
+The wait for a picture, over the whole of the picture's box: what is there is dimmed, and in the
+middle a large spinner and a few words sit on a dark rounded backing, so they read on any picture,
+white or black. Native kit only so far.
+
+**Use it when** a video or preview is on its way: before its first frame, or while a seek that is
+taking a while leaves an older frame on screen (which would otherwise look finished).
+
+**Do not use it when** the wait is in a button or a small panel (use Spinner) or you know the shape
+of what is coming (use Skeleton).
+
+It is a polite `status` named by its words, and takes no clicks. A screen that shows it in more
+than one box in turn makes it `silent` and announces the wait itself, once.
+
+|Option|Values|Default|Meaning|
+|---|---|---|---|
+|words|text|none (required)|What is loading. Also the accessible name.|
+|`compact`|true, false|false|For a box too small for the words: the spinner alone on its backing.|
+|`silent`|true, false|false|Not a `status` of its own.|
+|`radius`|a length|0|The box's corner radius.|
+|`clear_of`|a length|0|The height of a bar over the bottom of the box: the badge sits above it.|
+
+Stories: `kit-media-loading--over-pictures`, `kit-media-loading--over-pictures-light`.
 
 ## LinearProgress
 
@@ -1133,7 +1253,7 @@ that field.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`severity`|`info`, `success`, `warning`, `danger`|none (required)|What kind of message. It sets the icon and its colour.|
+|`severity`|`info`, `success`, `warning`, `danger`|none (required)|What kind of message. It sets the icon and its colour. `danger` also has a `border.selected` border in `danger`, the invalid field's mark, so an error reads at a glance (web kit only so far).|
 |`title`|text|none|A bold first line.|
 |`children`|text or content|none (required)|The message.|
 |`action`|a `label` and an `onClick`|none|One action, shown as a text button under the message.|
@@ -1304,9 +1424,10 @@ used.
 |`primaryColour`|a colour from `useRoleColour`|none|A person's role colour on `primary`. Not drawn on a selected, muted or disabled row. Web kit only so far. Stories: `kit-list-row--role-colours`, `--role-colours-light`.|
 |`primarySuffix`|text|none|The rest of the main line in the row's own ink (" · 14:05" after a coloured name). Web kit only so far.|
 |`secondary`|text|none|A second, smaller line. It is cut to one line too.|
+|`wrap`|true, false|false|Both lines wrap instead of being cut, and the row grows. For words that must be read in full on a narrow screen (a device's name in Sessions). Web kit only so far.|
 |`leading`|an Avatar or an Icon|none|What sits before the text. See below.|
 |`trailing`|a Badge, a Pill or an IconButton|none|What sits at the end of the row. See below.|
-|`size`|`sm`, `md`, `lg`|`md`|`sm` is a compact one line high and fully rounded. `md` is one line high and fully rounded. `lg` has room for two lines and rounded corners like a card.|
+|`size`|`sm`, `md`, `lg`|`md`|`sm` is a compact one line high and fully rounded. On Android it is `density.touch.hitArea` (48) high, still a whole press target, for a long list of people (`kit-list-row-sm`; a voice room's on the community home). `md` is one line high and fully rounded. `lg` has room for two lines and rounded corners like a card.|
 |`selected`|true, false|false|The current item: the solid accent pill.|
 |`unread`|true, false|false|A bolder main line in the full text colour, and ", unread" in the row's name.|
 |`trailingLabel`|text|none|What the trailing slot means, added to the row's name ("2 mentions", "admin"). See below.|
@@ -1676,7 +1797,7 @@ To edit a message in place, the `body` is a Composer with `inline` and
 |`failedReason`|text|none|Why it failed, shown in place of "Not sent".|
 |`retrying`|true, false|false|A retry is on its way: Retry is busy and ignores presses.|
 |`edited`, `pinned`|true, false|false|"(edited)" and the pin mark after the time.|
-|`tag`|text|none|A small neutral pill after the name ("APP"), so a post by an integration is not taken for a person's. Native only for now.|
+|`tag`|text|none|A small neutral pill after the name ("APP"), so a post by an integration is not taken for a person's. It is part of the row's name. A follow-on row draws no header, so no pill.|
 |`quote`, `body`, `attachments`, `reactions`, `footer`|kit pieces|none|The slots, in that order. Reactions wrap. `body` is a MessageText, or an inline Composer to edit.|
 |`actions`|IconButtons|none|The hover and focus toolbar (compact and wide; never on a device that cannot hover).|
 |`onOpenActions`|function of `{ via, x, y }` (`touch`, `pointer`) or `{ via }` (`keyboard`)|none|Long press, right-click or the context-menu key, and where.|
@@ -2138,6 +2259,7 @@ A deleted original reads "Original message was deleted" and opens nothing.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`author`|text|none (required)|Who wrote the original.|
+|`app`|true, false|false|The original is a webhook's post: "(APP)" follows the name, and a long name is cut before it, never with it. Desktop takes the word itself (`mark`), Android `MessageQuoteItem.mark`, both from core's `author_mark`.|
 |`authorColour`|a colour from `useRoleColour`|none|The author's role colour on the name. Not drawn inside a mentioned or highlighted row. Web kit only so far.|
 |`line`|text|none (required)|One line of it.|
 |`deleted`|true, false|false|The original is gone.|
@@ -2374,11 +2496,18 @@ row may be `selected` ("Remove your thumbs up reaction"): it is drawn with the
 accent border and tint and announced as on, and choosing it does what its
 `onSelect` says. The row is one stop in the Up and Down order, Left and Right
 move inside it (and wrap at its ends, skipping an item that is disabled), and
-Enter chooses and closes. The menu opens with focus on the first item that is
-not disabled, which is the row's first item when the row comes first. A row
-never wraps: when it is wider than the menu would be, the menu grows. A row with
-no items draws nothing and is not a stop. Native only for now; the web gets the
-same entry in a follow-up.
+Enter chooses and closes. **A menu never opens with focus in a row**: on the
+web focus starts on the first ordinary item that is not disabled (Reply in the
+message menu), so a row on top is one Up away, and Home goes to it. A row's
+items act at once, and the Enter that follows a right-click, or a held Enter
+that opened the menu, must not post a reaction. With no ordinary item to start
+on, focus goes to the menu itself and the arrows lead into it. A held Enter or
+Space chooses nothing anywhere in the menu. The native kit does the same; it
+knows a held key only where GPUI marks repeats (Wayland and Windows, not X11).
+A row never wraps: when it is wider than the menu would be, the menu grows. A row with
+no items draws nothing and is not a stop. On a touch screen the web's squares
+are `layout.touchTarget`. The message menu (a pointer's; a phone's Sheet has
+its own) puts the quick reactions in a row on top.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -2395,9 +2524,13 @@ An item has an `id`, a `label` and an `onSelect` function, and optionally an
 to true.
 
 Stories: `kit-menu--open`, `kit-menu--placements`, `kit-menu--open-light`,
-`kit-menu--open-tinted`. Native, for the row: `kit-menu-reaction-row`,
+`kit-menu--open-tinted`, `kit-menu--reaction-row`, `kit-menu--reaction-row-light`,
+`kit-menu--reaction-row-unavailable`, `kit-menu--reaction-row-empty`,
+`kit-menu--reaction-row-others-unavailable`. Native, for
+the row: `kit-menu-reaction-row`,
 `kit-menu-reaction-row-light`, `kit-menu-reaction-row-narrow`,
 `kit-menu-reaction-row-unavailable`, `kit-menu-reaction-row-empty`,
+`kit-menu-reaction-row-opened-focused`, `kit-menu-reaction-row-only`,
 `kit-menu-reaction-row-selected-focused`,
 `kit-menu-reaction-row-selected-focused-light`.
 
@@ -2991,6 +3124,7 @@ a request.
 |`title`|text|none (required)|Names the sheet. It is the heading.|
 |`children`|content|none (required)|The body. It scrolls.|
 |`actions`|Buttons|none|The buttons, in a row pinned to the bottom. On a phone they stack.|
+|`inlineActions`|true, false|false|The actions keep their row on a phone too. For a few short words, where the body needs the height. Web kit only so far.|
 |`top`|content|none|Content fixed under the title, above the scrolling body, such as a heading and a search field that filters the body. It never scrolls out of view. Web kit only so far.|
 |`size`|`md`, `lg`|`md`|The width. `md` is 560 pixels and `lg` is 800.|
 |`opener`|element|what had focus|Where focus returns when it closes. For a sheet opened from a layer that closes at the same moment (a "See reactions" row in another sheet), so focus does not return into the gone layer. Web kit only so far.|

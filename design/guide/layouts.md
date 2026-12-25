@@ -44,6 +44,10 @@ first connect, a short drop) never shows. It sits inside the safe area, takes it
 template below fills what is left, so no island is pushed off the screen. With
 no banner there is no row and no gap.
 
+A screen that does not build its own frame's `banner`, such as a sign-in screen,
+can be given one from above with `FrameBannerProvider` (web): every `AppFrame`
+inside it shows that row, unless the frame has a `banner` of its own.
+
 **The on-screen keyboard (phones).** While the keyboard is up, the frame ends
 where the keyboard starts, and it gives up the home-indicator padding, because
 the bottom of the screen is now the keyboard. A template that has a dock bar
@@ -459,6 +463,18 @@ wide).
 |Content|The section being edited|A second navigation. If a section needs sub-sections, use Tabs inside it|
 |Footer (optional)|A bar pinned to the bottom of the content island, such as "unsaved changes" with Save and Discard|Anything that is not about the whole page of settings|
 
+**Content width.** The section is a centred column at most
+`layout.settingsColumn` (820) wide, padding included, and the footer's buttons
+line up with it. A narrower island gives it all its width. The desktop client's
+settings use the same width.
+
+A section made of a wide table opts out with `width="full"` (the web kit's
+`SettingsLayout`; a screen descriptor's `contentWidth: 'full'`): the column
+would push its last columns into a sideways scroll while the island has room.
+Its heading and filters take the same width, so they line up with the table.
+The instance admin's Users, Communities, Invites and Storage pages do. Forms
+and lists keep the column.
+
 **How the phone panes behave.** The screen chooses which pane a phone shows:
 the nav (the default) or the content. The content pane gets a header with a
 Back button, which calls the screen's `onBack` (every screen must supply it: a
@@ -673,9 +689,8 @@ make up an answer on your own screen.
 
 ## Registering a screen
 
-The web app's signed-in pages all show in the shell, at every width. The only
-pages shown without it are the debug pages. Registering a screen takes two
-things and nothing else:
+The web app's signed-in pages all show in the shell, at every width.
+Registering a screen takes two things and nothing else:
 
 1. **One entry in `LOUNGE_ROUTES`** (`frontend/src/shell/loungeRoutes.ts`):
 

@@ -176,6 +176,11 @@ class MediaViewerJvmTest {
         var released = 0
         var playing = false
         var muted: Boolean? = null
+        var rate = 1f
+
+        override fun setSpeed(speed: Float) {
+            rate = speed
+        }
 
         override fun open(listener: PlayerListener) {
             opened++
@@ -247,13 +252,14 @@ class MediaViewerJvmTest {
         owner: Owner = Owner(),
         audio: FakeAudio = FakeAudio(),
         open: () -> Boolean = { true },
+        speeds: PlaybackSpeeds? = null,
     ) {
         rule.setContent {
             CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
                 SemaphoreTheme(palette) {
                     KitRoot {
                         if (open()) {
-                            MediaViewerHost(items, 0, onClose = {}, engines = engines, onShare = {}, onSave = {}, audio = audio)
+                            MediaViewerHost(items, 0, onClose = {}, engines = engines, onShare = {}, onSave = {}, audio = audio, speeds = speeds)
                         }
                     }
                 }
@@ -276,6 +282,18 @@ class MediaViewerJvmTest {
         open = false
         rule.waitForIdle()
         assertEquals(1, player.released)
+    }
+
+    @Test
+    fun theSpeedButtonSetsThePlayersSpeedAndTheNextVideoKeepsIt() {
+        val engines = Engines()
+        show(engines, speeds = PlaybackSpeeds(listOf(1f, 2f)) { "${it}x" })
+        rule.onNodeWithContentDescription("Playback speed 1.0x").performClick()
+        rule.waitForIdle()
+        assertEquals(2f, engines.made.single().rate)
+        rule.onNodeWithTag("media-viewer").performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        assertEquals(2f, engines.made.last().rate)
     }
 
     @Test

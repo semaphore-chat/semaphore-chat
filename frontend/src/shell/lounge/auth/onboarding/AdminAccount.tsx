@@ -1,5 +1,5 @@
 /**
- * The wizard's admin account step: the classic AdminSetupStep's fields and rules.
+ * The wizard's admin account step: its fields and rules.
  * The username and password rules are the shared ones the server enforces; the
  * email is optional, as it is there.
  */

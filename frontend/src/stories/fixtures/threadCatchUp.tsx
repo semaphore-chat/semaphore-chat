@@ -10,6 +10,7 @@ import { handleReconnect } from '../../socket-hub/handlers/reconnectHandlers';
 import { handleNewThreadReply } from '../../socket-hub/handlers/threadHandlers';
 import { createMessage } from '../../__tests__/test-utils/factories';
 import type { Message } from '../../types/message.type';
+import { byOperation } from '../../utils/operationKey';
 
 /** `authorId`: who wrote the replies. */
 export function threadCatchUp(authorId: string) {
@@ -35,7 +36,7 @@ export function threadCatchUp(authorId: string) {
       reconnected = false;
       const onLive = () => {
         // The thread that is open: the only one read.
-        const [query] = queryClient.getQueryCache().findAll({ queryKey: [{ _id: 'threadsControllerGetReplies' }] });
+        const [query] = queryClient.getQueryCache().findAll({ queryKey: byOperation('threadsControllerGetReplies') });
         const { path } = query.queryKey[0] as { path: { parentMessageId: string } };
         void handleNewThreadReply({ parentMessageId: path.parentMessageId, reply: live } as never, queryClient);
       };
