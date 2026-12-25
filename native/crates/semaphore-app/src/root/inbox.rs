@@ -1607,6 +1607,7 @@ pub(super) mod tests {
             ptt_held: false,
             ptt_key_held: None,
             mic_holds: false,
+            quit_question: None,
             test_audio_error: None,
             root_focus: cx.focus_handle(),
             server_info: None,

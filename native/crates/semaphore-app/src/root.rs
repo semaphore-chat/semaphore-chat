@@ -59,6 +59,7 @@ pub mod moderation;
 pub mod onboarding;
 pub mod openh264;
 pub mod prejoin;
+pub mod quit;
 mod recent_emoji;
 pub mod rejoin;
 pub mod replay;
@@ -223,6 +224,8 @@ pub struct AppRoot {
     /// What a test says the engine's audio devices failed with.
     #[cfg(test)]
     test_audio_error: Option<String>,
+    /// The question a quit is waiting on, while files are on their way (`quit`).
+    quit_question: Option<quit::QuitThen>,
     /// The window's fallback focus: with no widget focused, window keys still reach the root.
     root_focus: FocusHandle,
     /// What the server said about itself when it was last probed.
@@ -412,6 +415,7 @@ impl AppRoot {
             mic_holds: false,
             #[cfg(test)]
             test_audio_error: None,
+            quit_question: None,
             root_focus,
             server_info: None,
             window: window.window_handle(),
@@ -1116,6 +1120,7 @@ impl AppRoot {
     }
 
     fn on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+        self.settle_quit_question(cx);
         match event {
             CoreEvent::ViewChanged {
                 view: ViewKey::Session,
@@ -2251,7 +2256,14 @@ impl AppRoot {
         semaphore_ui::kit::Toasts::for_window(self.window)
     }
 
+    /// The quit question is inside the root, so that push to talk's release is still heard while it
+    /// is open, and its last child, so that it is over any dialog that was open already.
     fn render_app(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let question = self.quit_dialog(cx);
+        self.render_screen(window, cx).children(question)
+    }
+
+    fn render_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         self.reconcile(window, cx);
         // Window keys (push to talk above all) dispatch along the focus path. Nothing focused means
         // the window's root node, outside this view: give the root the focus so they reach here.
@@ -2528,6 +2540,8 @@ mod share_tests {
 mod crash_notice_tests;
 #[cfg(test)]
 mod downloads_tests;
+#[cfg(test)]
+mod quit_tests;
 #[cfg(test)]
 mod reopen_tests;
 #[cfg(test)]

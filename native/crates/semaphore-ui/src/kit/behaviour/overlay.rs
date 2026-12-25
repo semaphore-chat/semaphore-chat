@@ -667,6 +667,13 @@ pub(crate) fn close_anchored(host: &Entity<BehaviourHost>, window: &mut Window, 
     }
 }
 
+/// [`close_anchored`] for an app's dialog: menus and popovers are drawn over dialogs.
+pub fn close_dropdowns(window: &mut Window, cx: &mut App) {
+    if let Some(host) = BehaviourHost::of(window, cx) {
+        close_anchored(&host, window, cx);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // What the window reports
 

@@ -40,6 +40,7 @@ pub use confirm::{
 pub use host::{BehaviourHost, BehaviourRoot};
 pub use load::{LoadResult, LoadState, LoadStateView, use_load_state};
 pub use overlay::{
-    CloseReason, LayerKind, escape_open_layer, layer_open, screen_escape, screen_focus_target,
+    CloseReason, LayerKind, close_dropdowns, escape_open_layer, layer_open, screen_escape,
+    screen_focus_target,
 };
 pub use toasts::{ToastRegion, ToastRequest, Toasts};

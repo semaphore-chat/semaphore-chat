@@ -23,6 +23,7 @@ pub mod notifications;
 pub mod panel;
 pub mod player;
 pub mod profile;
+pub mod quit_question;
 pub mod replay;
 pub mod roles;
 pub mod settings;

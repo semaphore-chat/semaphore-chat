@@ -269,17 +269,46 @@ pub fn close_or_hide(
         })
         .unwrap_or(false);
     let available = tray.is_some_and(|tray| tray.available());
+    let hides = hides_on_close(setting, available, window.can_hide_window());
+    close_step(
+        app,
+        hides,
+        |window| window.set_window_visible(false),
+        hidden,
+        window,
+        cx,
+    )
+}
+
+/// [`close_or_hide`] once it is known whether closing hides; `hide` hides the window, and says
+/// whether it could. A close that would quit is held while files are on their way (`root::quit`).
+pub(crate) fn close_step(
+    app: &WeakEntity<AppRoot>,
+    hides: bool,
+    hide: impl FnOnce(&mut Window) -> bool,
+    hidden: &Cell<bool>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let held = |cx: &mut App| {
+        app.update(cx, |root, cx| {
+            root.hold_quit(crate::root::quit::QuitThen::Quit, cx)
+        })
+        .unwrap_or(false)
+    };
+    if !hides && held(cx) {
+        return false;
+    }
     // Hidden or closing, nothing of a settings-page test may stay open behind it.
     app.update(cx, |root, cx| root.window_hidden(cx)).ok();
-    if hides_on_close(setting, available, window.can_hide_window())
-        && window.set_window_visible(false)
-    {
+    if hides && hide(window) {
         log::debug!("window hidden reason=close-to-tray");
         hidden.set(true);
         app.update(cx, |root, cx| root.check_idle(cx)).ok();
         return false;
     }
-    true
+    // A window that should have hidden and couldn't closes, which quits.
+    !(hides && held(cx))
 }
 
 /// Wires the window to the desktop: close to tray, the event channel, the taskbar dot. Call once,
@@ -324,6 +353,42 @@ pub fn attach(services: DesktopServices, app: &Entity<AppRoot>, window: &mut Win
     .detach();
 }
 
+/// The window back on screen, for a question it has to ask, with no dropdown over it. A hidden
+/// window that can't be shown again can't ask: the app quits.
+pub(crate) fn bring_up(cx: &mut App) {
+    let Some(shell) = cx.try_global::<DesktopShell>() else {
+        return;
+    };
+    let (window, app, hidden) = (shell.window, shell.app.clone(), shell.hidden.clone());
+    let shown = window.update(cx, |_, window, cx| {
+        semaphore_ui::kit::close_dropdowns(window, cx);
+        show(window, &hidden, None);
+    });
+    if shown.is_err() || hidden.get() {
+        crate::root::quit::quit(cx);
+        return;
+    }
+    let _ = app.update(cx, |root, cx| root.check_idle(cx));
+}
+
+/// A shell with no tray and no notifier, so a test can send the tray's events.
+#[cfg(test)]
+pub(crate) fn test_shell(app: &Entity<AppRoot>, window: AnyWindowHandle, cx: &mut App) {
+    cx.set_global(DesktopShell {
+        tray: None,
+        notifier: None,
+        window,
+        app: app.downgrade(),
+        hidden: Rc::default(),
+    });
+}
+
+/// As if closed to the tray. The test platform can't show a window again.
+#[cfg(test)]
+pub(crate) fn test_hide(cx: &mut App) {
+    cx.global::<DesktopShell>().hidden.set(true);
+}
+
 /// Shows the window if it's hidden, and brings it to the front.
 fn show(window: &mut Window, hidden: &Cell<bool>, token: Option<&str>) {
     if hidden.get() && window.set_window_visible(true) {
@@ -336,7 +401,7 @@ fn show(window: &mut Window, hidden: &Cell<bool>, token: Option<&str>) {
     }
 }
 
-fn handle(event: DesktopEvent, cx: &mut App) {
+pub(crate) fn handle(event: DesktopEvent, cx: &mut App) {
     let Some(shell) = cx.try_global::<DesktopShell>() else {
         return;
     };
@@ -376,7 +441,7 @@ fn handle(event: DesktopEvent, cx: &mut App) {
         }
         DesktopEvent::Quit => {
             log::debug!("tray action quit");
-            cx.quit();
+            crate::root::quit::request(&app, cx);
         }
         DesktopEvent::Opened {
             urls,
