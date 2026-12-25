@@ -33,7 +33,9 @@ use semaphore_core::model::{
     MessageRow, SessionState, ViewKey,
 };
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent};
-use semaphore_ui::composer::{Availability, Composer, ComposerConfig, DraftStore, MentionSource};
+use semaphore_ui::composer::{
+    Availability, Composer, ComposerConfig, DraftStore, MentionSource, SlowmodeWait,
+};
 use semaphore_ui::kit::{ChatPane, Speaker, TypingLine, WidthRange, on_core_event};
 use semaphore_ui::messages::{
     ListData, ListOptions, ListPermissions, ListStatus, MessageList, ReplyPreview, TimeFormat,
@@ -691,6 +693,7 @@ impl ConversationPane {
                 let composer = cx.new(|cx| {
                     let mut composer = Composer::new(config, window, cx);
                     composer.set_gifs_enabled(self.media_gifs_enabled(), cx);
+                    composer.set_slowmode_wait(self.slowmode_wait(), window, cx);
                     composer
                 });
                 self._subscriptions.push(cx.subscribe_in(
@@ -939,13 +942,12 @@ impl ConversationPane {
     fn apply_availability(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let availability = self.availability(cx);
         self.end_edit_if_blocked(&availability, window, cx);
-        let slowmode = self.channel.as_ref().map(|row| row.slowmode_seconds);
         // The thread first and the main composer last: opening a closed composer takes focus.
         self.apply_thread_availability(window, cx);
         if let Some(composer) = &self.composer {
             composer.update(cx, |composer, cx| {
                 composer.set_availability(availability, window, cx);
-                composer.set_slowmode(slowmode, cx);
+                composer.refresh_slowmode(window, cx);
             });
         }
     }
@@ -959,10 +961,9 @@ impl ConversationPane {
         let Some((composer, availability)) = self.thread_availability(cx) else {
             return;
         };
-        let slowmode = self.channel.as_ref().map(|row| row.slowmode_seconds);
         composer.update(cx, |composer, cx| {
             composer.set_availability(availability, window, cx);
-            composer.set_slowmode(slowmode, cx);
+            composer.refresh_slowmode(window, cx);
         });
     }
 
@@ -970,6 +971,10 @@ impl ConversationPane {
         let Some(conversation) = self.conversation.clone() else {
             return;
         };
+        // A send, its delivery or its refusal starts or ends a slow-mode wait.
+        if matches!(event, CoreEvent::MessagesChanged { .. }) {
+            self.refresh_slowmode(cx);
+        }
         match event {
             CoreEvent::MessagesChanged {
                 conversation: changed,
@@ -1113,6 +1118,34 @@ impl ConversationPane {
             _ => {}
         }
         self.seen_on_core(event, cx);
+    }
+
+    /// The slow-mode line of the channel on screen, for its two boxes: a thread's sends count
+    /// against its channel, and a DM has no slow mode.
+    fn slowmode_wait(&self) -> SlowmodeWait {
+        let (core, on_screen) = (self.core.clone(), self.mentions.clone());
+        Rc::new(move || {
+            let community = on_screen.community_id.borrow().clone()?;
+            let channel = on_screen.channel_id.borrow().clone()?;
+            core.slowmode_wait(&community, &channel)
+        })
+    }
+
+    fn refresh_slowmode(&mut self, cx: &mut Context<Self>) {
+        let composers = self
+            .composer
+            .iter()
+            .chain(self.thread.as_ref().map(|thread| &thread.composer))
+            .cloned()
+            .collect::<Vec<_>>();
+        let window = self.window;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                for composer in composers {
+                    composer.update(cx, |composer, cx| composer.refresh_slowmode(window, cx));
+                }
+            });
+        });
     }
 
     /// Re-reads the composer's suggestions and availability, in a frame of its own.
@@ -1549,10 +1582,6 @@ mod tests {
         with(rig, cx, |window, cx| {
             composer.update(cx, |composer, cx| composer.focus(window, cx));
         });
-    }
-
-    fn slowmode_left(cx: &mut TestAppContext, composer: &Entity<Composer>) -> Option<Duration> {
-        cx.update(|cx| composer.read(cx).slowmode_left(cx))
     }
 
     // ---- Typing signals: a start at most every 3 s, a stop after 5 s idle or at once on
@@ -2288,62 +2317,6 @@ mod tests {
         assert!(!composer_focus(&rig, cx, &main));
     }
 
-    #[gpui_kit::test]
-    fn slow_mode_wait_from_the_main_box_reaches_the_thread_box(cx: &mut TestAppContext) {
-        let rig = pane_rig(cx, 900.);
-        let here = channel("ch");
-        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
-        open_pane_thread(&rig, cx, "p", here);
-        let (main, thread) = rig.pane.read_with(cx, |pane, _| {
-            (
-                pane.composer().cloned().expect("main"),
-                pane.thread.as_ref().expect("thread").composer.clone(),
-            )
-        });
-        with(&rig, cx, |_, cx| {
-            main.update(cx, |main, cx| main.set_slowmode(Some(30), cx));
-            thread.update(cx, |thread, cx| thread.set_slowmode(Some(30), cx));
-        });
-        focus_composer(&rig, cx, &main);
-        type_text(&rig, cx, "hello");
-        press(&rig, cx, "enter");
-        with(&rig, cx, |window, cx| {
-            main.update(cx, |main, cx| main.send_settled(Ok(()), window, cx));
-        });
-        let left = slowmode_left(cx, &main).expect("main waits");
-        assert!(left <= Duration::from_secs(30) && left > Duration::from_secs(29));
-        let sibling = slowmode_left(cx, &thread).expect("thread waits too");
-        assert!(sibling <= Duration::from_secs(30) && sibling > Duration::from_secs(29));
-    }
-
-    #[gpui_kit::test]
-    fn slow_mode_wait_from_the_thread_box_reaches_the_main_box(cx: &mut TestAppContext) {
-        let rig = pane_rig(cx, 390.);
-        let here = channel("ch");
-        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
-        open_pane_thread(&rig, cx, "p", here);
-        let (main, thread) = rig.pane.read_with(cx, |pane, _| {
-            (
-                pane.composer().cloned().expect("main"),
-                pane.thread.as_ref().expect("thread").composer.clone(),
-            )
-        });
-        with(&rig, cx, |_, cx| {
-            main.update(cx, |main, cx| main.set_slowmode(Some(30), cx));
-            thread.update(cx, |thread, cx| thread.set_slowmode(Some(30), cx));
-        });
-        focus_composer(&rig, cx, &thread);
-        type_text(&rig, cx, "reply");
-        press(&rig, cx, "enter");
-        with(&rig, cx, |window, cx| {
-            thread.update(cx, |thread, cx| thread.send_settled(Ok(()), window, cx));
-        });
-        let left = slowmode_left(cx, &thread).expect("thread waits");
-        assert!(left <= Duration::from_secs(30) && left > Duration::from_secs(29));
-        let sibling = slowmode_left(cx, &main).expect("main waits too");
-        assert!(sibling <= Duration::from_secs(30) && sibling > Duration::from_secs(29));
-    }
-
     /// An edit has its own box in its row, so a reply takes no typed words from it.
     #[gpui_kit::test]
     fn a_reply_leaves_the_edited_words_alone(cx: &mut TestAppContext) {
@@ -2366,36 +2339,6 @@ mod tests {
         assert_eq!(value.as_ref(), "old and new");
         rig.pane
             .read_with(cx, |pane, _| assert!(pane.editing.is_some()));
-    }
-
-    #[gpui_kit::test]
-    fn opening_a_thread_mid_wait_gives_it_the_remaining_time(cx: &mut TestAppContext) {
-        let rig = pane_rig(cx, 900.);
-        let here = channel("ch");
-        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
-        let main = rig
-            .pane
-            .read_with(cx, |pane, _| pane.composer().cloned())
-            .expect("main");
-        with(&rig, cx, |window, cx| {
-            main.update(cx, |main, cx| {
-                main.start_slowmode_wait(Duration::from_secs(30), window, cx)
-            });
-        });
-        cx.executor().advance_clock(Duration::from_secs(10));
-        cx.run_until_parked();
-        open_pane_thread(&rig, cx, "p", here);
-        let thread = rig
-            .pane
-            .read_with(cx, |pane, _| {
-                pane.thread.as_ref().map(|thread| thread.composer.clone())
-            })
-            .expect("thread");
-        let left = slowmode_left(cx, &thread).expect("the thread box has the remaining wait");
-        assert!(
-            left <= Duration::from_secs(20) && left > Duration::from_secs(19),
-            "remaining wait was {left:?}"
-        );
     }
 
     #[gpui_kit::test]

@@ -12,7 +12,7 @@ use common::{
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::cache::keys;
-use semaphore_core::model::GifView;
+use semaphore_core::model::{GifView, MessageDraft};
 use semaphore_core::realtime::RealtimeEvent;
 use semaphore_ui::gifs::GifPickerEvent;
 use semaphore_wire::events::MARK_AS_READ;
@@ -1142,40 +1142,153 @@ fn pick_gif(reader: &mut Reader, cx: &mut TestAppContext, composer: &Entity<Comp
     reader.pump(cx);
 }
 
-fn slow_reader(cx: &mut TestAppContext) -> (Reader, Entity<Composer>) {
-    let mut reader = reader(cx, 5, 4, 0);
-    reader.open(cx, here());
-    let composer = reader
+/// `here` waits an hour between messages and `there` five seconds.
+fn slow_reader(cx: &mut TestAppContext) -> Reader {
+    let rig = fake_server(5, 4, 0);
+    {
+        let mut channels = rig.backend.channels.lock().unwrap();
+        channels[0]["slowmodeSeconds"] = json!(3600);
+        channels[1]["slowmodeSeconds"] = json!(5);
+    }
+    let core = Arc::new(rig.core.clone());
+    let open: OpenAttachment = Rc::new(|_, _, _: OpenHow, _, _| {});
+    let pane = pane_rig_sized(cx, size(px(900.), px(800.)), true, core, open);
+    let core = pane.runtime.block_on(ready(rig));
+    core.core.set_focused(true);
+    Reader { core, pane }
+}
+
+/// Shows the channel as the app does, with its community and row.
+fn show_channel(reader: &mut Reader, cx: &mut TestAppContext, id: &str) -> Entity<Composer> {
+    let row = reader
+        .core
+        .core
+        .channels("comm".into())
+        .into_iter()
+        .find(|row| row.id == id)
+        .expect("the channel");
+    let conversation = Conversation::Channel { id: id.into() };
+    reader.pane_does(cx, |pane, window, cx| {
+        pane.show(conversation, Some("comm".into()), Some(row), window, cx)
+    });
+    reader.pump(cx);
+    reader
         .pane
         .pane
         .read_with(cx, |pane, _| pane.composer().cloned())
-        .expect("the composer");
-    composer.update(cx, |composer, cx| composer.set_slowmode(Some(30), cx));
-    (reader, composer)
+        .expect("the composer")
+}
+
+/// Types into `composer` and presses Enter.
+fn say(reader: &mut Reader, cx: &mut TestAppContext, composer: &Entity<Composer>, text: &str) {
+    cx.update_window(reader.pane.window, |_, window, cx| {
+        composer.update(cx, |composer, cx| composer.focus(window, cx));
+        window.render_frame(cx);
+        window.input(text, cx);
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("window");
+    reader.pump(cx);
+}
+
+/// The slow-mode line on screen.
+fn wait_line(reader: &mut Reader, cx: &mut TestAppContext) -> Option<String> {
+    cx.update_window(reader.pane.window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .try_find("composer-slowmode")
+            .map(|line| line.label().unwrap_or_default().to_owned())
+    })
+    .expect("window")
+}
+
+fn sends(reader: &Reader) -> usize {
+    reader.core.realtime.sent.lock().unwrap().len()
+}
+
+#[gpui_kit::test]
+fn a_refused_send_starts_no_slow_mode_wait(cx: &mut TestAppContext) {
+    let mut reader = slow_reader(cx);
+    let composer = show_channel(&mut reader, cx, CHANNEL);
+    reader.core.realtime.ack(common::Ack::Now(Ok(vec![
+        json!({ "ok": false, "error": "No." }),
+    ])));
+    say(&mut reader, cx, &composer, "one");
+    assert_eq!(sends(&reader), 1);
+    assert_eq!(wait_line(&mut reader, cx), None);
+}
+
+#[gpui_kit::test]
+fn each_channel_has_its_own_slow_mode_wait(cx: &mut TestAppContext) {
+    let mut reader = slow_reader(cx);
+    let composer = show_channel(&mut reader, cx, CHANNEL);
+    reader.core.realtime.ack_ok("real");
+    say(&mut reader, cx, &composer, "one");
+    let hour = wait_line(&mut reader, cx).expect("the hour's wait");
+
+    // The other channel is free: the hour is not its.
+    let composer = show_channel(&mut reader, cx, OTHER);
+    assert_eq!(wait_line(&mut reader, cx), None);
+    reader.core.realtime.ack_ok("real-2");
+    say(&mut reader, cx, &composer, "two");
+    assert_eq!(sends(&reader), 2);
+
+    show_channel(&mut reader, cx, CHANNEL);
+    assert_eq!(wait_line(&mut reader, cx), Some(hour));
+}
+
+/// Both boxes ask core, so they agree; a thread reply counts against its channel.
+#[gpui_kit::test]
+fn a_thread_reply_starts_the_channels_wait(cx: &mut TestAppContext) {
+    let mut reader = slow_reader(cx);
+    show_channel(&mut reader, cx, CHANNEL);
+    reader.pane.open_thread(cx, "m-4", here());
+    reader.pump(cx);
+    let thread = reader.pane.pane.read_with(cx, |pane, _| {
+        pane.thread.as_ref().expect("the thread").composer.clone()
+    });
+    assert_eq!(wait_line(&mut reader, cx), None);
+    reader.core.realtime.ack_ok("reply");
+    let reply = MessageDraft {
+        text: "reply".into(),
+        ..MessageDraft::default()
+    };
+    let in_thread = Conversation::Thread {
+        parent_message_id: "m-4".into(),
+    };
+    reader
+        .pane
+        .runtime
+        .block_on(reader.core.core.send_message(in_thread, reply))
+        .expect("sent");
+    reader.pump(cx);
+    let line = wait_line(&mut reader, cx).expect("the channel's box waits");
+    assert_eq!(
+        thread.read_with(cx, |thread, _| thread.slowmode_wait()),
+        Some(line)
+    );
 }
 
 #[gpui_kit::test]
 fn a_gif_picked_during_the_slow_mode_wait_is_not_sent(cx: &mut TestAppContext) {
-    let (mut reader, composer) = slow_reader(cx);
-    reader.pane_does(cx, |_, window, cx| {
-        composer.update(cx, |composer, cx| {
-            composer.start_slowmode_wait(std::time::Duration::from_secs(30), window, cx)
-        })
-    });
+    let mut reader = slow_reader(cx);
+    let composer = show_channel(&mut reader, cx, CHANNEL);
+    reader.core.realtime.ack_ok("real");
+    say(&mut reader, cx, &composer, "one");
     pick_gif(&mut reader, cx, &composer);
-    assert_eq!(reader.core.realtime.sent.lock().unwrap().len(), 0);
+    assert_eq!(sends(&reader), 1);
 }
 
 #[gpui_kit::test]
 fn a_sent_gif_starts_the_slow_mode_wait(cx: &mut TestAppContext) {
-    let (mut reader, composer) = slow_reader(cx);
-    reader.core.realtime.ack(common::Ack::Now(Ok(vec![
-        json!({ "ok": true, "messageId": "real" }),
-    ])));
+    let mut reader = slow_reader(cx);
+    let composer = show_channel(&mut reader, cx, CHANNEL);
+    reader.core.realtime.ack_ok("real");
     pick_gif(&mut reader, cx, &composer);
-    assert_eq!(reader.core.realtime.sent.lock().unwrap().len(), 1);
+    assert_eq!(sends(&reader), 1);
     assert!(
-        composer.read_with(cx, |composer, cx| composer.slowmode_left(cx).is_some()),
+        wait_line(&mut reader, cx).is_some(),
         "the wait runs after a GIF"
     );
 }

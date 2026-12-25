@@ -420,6 +420,98 @@ class OutgoingCopyJvmTest {
         composer.close()
     }
 
+    /** A composer on screen, editing "m1" with words the reader changed; "the draft" is put aside. */
+    private fun changedEdit(before: ComposerStore.() -> Unit = {}): ComposerStore {
+        val composer = composer()
+        composer.setShown(true)
+        composer.userTypes(TextFieldValue("the draft", TextRange(9)))
+        composer.before()
+        assertTrue(composer.startEdit("m1", hasAttachments = false))
+        composer.fieldShows(composer.draft)
+        composer.userTypes(TextFieldValue("old words, better", TextRange(17)))
+        return composer
+    }
+
+    @Test
+    fun anotherEditLeavesAChangedEditOpen() {
+        val composer = changedEdit()
+        assertFalse(composer.startEdit("m2", hasAttachments = false))
+        assertEquals(ComposerMode.Editing("m1", false), composer.state.value.mode)
+        assertEquals("old words, better", composer.draft.text)
+        // The same message's Edit again changes nothing either.
+        assertTrue(composer.startEdit("m1", hasAttachments = false))
+        assertEquals("old words, better", composer.draft.text)
+        composer.cancelMode()
+        assertEquals("the draft", composer.draft.text)
+        composer.close()
+    }
+
+    @Test
+    fun theChatSaysWhyAReplyOrAnotherEditDidNotStart() {
+        val composer = changedEdit()
+        val said = mutableListOf<String>()
+        composer.replyOr("m2", "Sam", "theirs", said::add)
+        composer.editOr("m2", false, said::add)
+        assertEquals(List(2) { "Save or cancel your edit first" }, said)
+        composer.close()
+    }
+
+    @Test
+    fun anEmptiedEditThatCannotBeSavedEndsForAReply() {
+        val composer = changedEdit()
+        composer.userTypes(TextFieldValue())
+        composer.reply("m2", "Sam", "theirs")
+        assertEquals(ComposerMode.Replying("m2", "Sam", "theirs"), composer.state.value.mode)
+        assertEquals("the draft", composer.draft.text)
+        composer.close()
+    }
+
+    @Test
+    fun aShareDuringAChangedEditSaysSo() {
+        val composer = changedEdit()
+        composer.share("a link", listOf(PickedFile("big.txt", 2_000 * kb, "text/plain") { ByteArray(1) }))
+        assertEquals("Added to your draft. Finish your edit to see it.", composer.state.value.fileProblem)
+        composer.cancelMode()
+        assertEquals("File \"big.txt\" exceeds the 1 MB size limit", composer.state.value.fileProblem)
+        composer.close()
+    }
+
+    @Test
+    fun aShareThatAddsNothingDoesNotSayItDid() {
+        val composer = changedEdit()
+        composer.share(null, emptyList(), problem = "1 file can't be shared from there")
+        assertNull(composer.state.value.fileProblem)
+        composer.cancelMode()
+        assertEquals("1 file can't be shared from there", composer.state.value.fileProblem)
+        composer.close()
+    }
+
+    @Test
+    fun aShareDuringAnEditClearsOnlyAPutAsideLineTheReaderSaw() {
+        val seen = changedEdit { unreadable("seen.txt") }
+        seen.share(null, listOf(PickedFile("a.txt", 3, "text/plain") { ByteArray(3) }))
+        seen.cancelMode()
+        assertNull(seen.state.value.fileProblem)
+        seen.close()
+
+        val unseen = changedEdit()
+        unseen.share(null, emptyList(), problem = "1 file can't be shared from there")
+        unseen.share(null, listOf(PickedFile("b.txt", 3, "text/plain") { ByteArray(3) }))
+        unseen.cancelMode()
+        assertEquals("1 file can't be shared from there", unseen.state.value.fileProblem)
+        unseen.close()
+    }
+
+    @Test
+    fun aShareDuringAnEditKeepsThePutAsideReply() {
+        val composer = changedEdit { reply("m2", "Sam", "theirs") }
+        composer.share("a link", emptyList())
+        composer.cancelMode()
+        assertEquals(ComposerMode.Replying("m2", "Sam", "theirs"), composer.state.value.mode)
+        assertEquals("the draft\na link", composer.draft.text)
+        composer.close()
+    }
+
     @Test
     fun aPickThatLandsDuringAnEditWaitsForTheDraft() {
         for ((pick, problem, names) in listOf(

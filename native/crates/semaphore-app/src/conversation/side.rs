@@ -607,6 +607,7 @@ impl ConversationPane {
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(config, window, cx);
             composer.set_gifs_enabled(self.media_gifs_enabled(), cx);
+            composer.set_slowmode_wait(self.slowmode_wait(), window, cx);
             composer
         });
         let pane = {
@@ -646,12 +647,10 @@ impl ConversationPane {
         self.apply_thread_availability(window, cx);
         if let (Some(main), Some(thread)) = (&self.composer, &self.thread) {
             let (main, thread_composer) = (main.clone(), thread.composer.clone());
-            main.update(cx, |main, cx| {
-                main.set_sibling(Some(thread_composer.downgrade()), window, cx)
+            main.update(cx, |main, _| {
+                main.set_sibling(Some(thread_composer.downgrade()))
             });
-            thread_composer.update(cx, |thread, cx| {
-                thread.set_sibling(Some(main.downgrade()), window, cx)
-            });
+            thread_composer.update(cx, |thread, _| thread.set_sibling(Some(main.downgrade())));
         }
         self.sync_side(cx);
         // A phone shows the thread as a cover: the caret goes into it, as into a screen.
@@ -713,11 +712,11 @@ impl ConversationPane {
         }
         if let Some(thread) = self.thread.take() {
             if let Some(main) = &self.composer {
-                main.update(cx, |main, cx| main.set_sibling(None, window, cx));
+                main.update(cx, |main, _| main.set_sibling(None));
             }
             thread
                 .composer
-                .update(cx, |thread, cx| thread.set_sibling(None, window, cx));
+                .update(cx, |thread, _| thread.set_sibling(None));
             self.sync_side(cx);
             // Opened from a search result, the search comes back with focus on that result (B9).
             let mut moved = false;

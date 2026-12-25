@@ -40,7 +40,7 @@ use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{AVATAR_XL, SPACE_MD, SPACE_SM, TEXT_SMALL};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// `MAX_FILES_PER_MESSAGE` and `MAX_FILE_SIZE` in `constants/messages.ts`.
 const MAX_FILES: usize = 10;
@@ -49,6 +49,12 @@ const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_SUGGESTIONS: usize = 10;
 /// The toast a failed send or a refused file shows (one at a time: a new one replaces it).
 const ERROR_TOAST: &str = "composer-error";
+/// Why a picked GIF didn't go.
+const HELD_TOAST: &str = "composer-held";
+
+/// The channel's slow-mode line while the next message must wait (core's answer), as the owner
+/// reads it.
+pub type SlowmodeWait = Rc<dyn Fn() -> Option<String>>;
 /// The same words, drawn above the field of a thread reply or an inline edit, which can sit far
 /// from the window's toast (a different id from the toast's: both can be on screen at once).
 const ERROR_ALERT: &str = "composer-error-alert";
@@ -125,12 +131,9 @@ pub struct Composer {
     seen_composing: bool,
 
     in_flight: Option<InFlight>,
-    /// A picked GIF is on its way: it holds the box under slow mode as a text send does.
-    gif_sending: bool,
     error: Option<SharedString>,
-    slowmode: Option<Duration>,
-    slowmode_until: Option<Instant>,
-    /// The main/thread box sharing the server's slow mode; weak so closing it drops no owner.
+    slowmode: Option<SlowmodeWait>,
+    /// The other of the main and thread boxes; weak so closing it drops no owner.
     sibling: Option<WeakEntity<Composer>>,
     emoji_open: bool,
     /// The server offers GIF search (`ServerInfo::gif_search`): the GIF button shows.
@@ -205,10 +208,8 @@ impl Composer {
             seen: (SharedString::default(), 0),
             seen_composing: false,
             in_flight: None,
-            gif_sending: false,
             error: None,
             slowmode: None,
-            slowmode_until: None,
             sibling: None,
             emoji_open: false,
             gifs_enabled: false,
@@ -441,7 +442,7 @@ impl Composer {
         self.unblocking = None;
         self.load_draft(window, cx);
         self.focus(window, cx);
-        cx.notify();
+        self.refresh_slowmode(window, cx);
     }
 
     /// Files are dragged over the conversation (ChatPane's `on_files_over`): drawn as where they
@@ -532,91 +533,45 @@ impl Composer {
         cx.notify();
     }
 
-    /// The channel's `slowmodeSeconds`: the gap the server enforces after each message.
-    pub fn set_slowmode(&mut self, seconds: Option<u32>, cx: &mut Context<Self>) {
-        self.slowmode = seconds
-            .filter(|seconds| *seconds > 0)
-            .map(|seconds| Duration::from_secs(seconds.into()));
-        if self.slowmode.is_none() {
-            self.slowmode_until = None;
+    /// Where the slow-mode line comes from. The owner calls `Composer::refresh_slowmode` when
+    /// its answer may have changed.
+    pub fn set_slowmode_wait(
+        &mut self,
+        wait: SlowmodeWait,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.slowmode = Some(wait);
+        self.refresh_slowmode(window, cx);
+    }
+
+    /// Asks again: a wait that has started counts down.
+    pub fn refresh_slowmode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.slowmode_wait().is_some() {
+            self.start_ticker(window, cx);
         }
         cx.notify();
     }
 
-    /// Starts the wait now, for when the server says more time is left than this client knows,
-    /// and in the sibling when a thread is open.
-    pub fn start_slowmode_wait(
-        &mut self,
-        left: Duration,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_slowmode_wait_here(left, window, cx);
-        if let Some(sibling) = self.sibling.as_ref().and_then(WeakEntity::upgrade) {
-            sibling.update(cx, |sibling, cx| {
-                sibling.start_slowmode_wait_here(left, window, cx)
-            });
-        }
+    /// The line to show while nothing may be sent here yet.
+    pub fn slowmode_wait(&self) -> Option<String> {
+        self.slowmode.as_ref().and_then(|wait| wait())
     }
 
-    fn start_slowmode_wait_here(
-        &mut self,
-        left: Duration,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.slowmode_until = Some(cx.background_executor().now() + left);
-        self.start_ticker(window, cx);
-        cx.notify();
-    }
-
-    /// How long the slow-mode wait has left, if it is running.
-    pub fn slowmode_left(&self, cx: &App) -> Option<Duration> {
-        let until = self.slowmode_until?;
-        let now = cx.background_executor().now();
-        (until > now).then(|| until - now)
-    }
-
-    /// Whether a picked GIF may go now, as a text send may: not during the slow-mode wait, nor
-    /// while a send that will start one is out. After `true`, call `Composer::gif_settled`.
-    pub fn claim_gif_send(&mut self, cx: &App) -> bool {
-        let held = self.slowmode.is_some() && (self.gif_sending || self.in_flight.is_some());
-        if held || self.slowmode_left(cx).is_some() {
+    /// Whether slow mode holds a picked GIF back, as it does text; if so, says why in a toast.
+    pub fn hold_gif(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(line) = self.slowmode_wait() else {
             return false;
+        };
+        if let Some(toasts) = Toasts::of(window, cx) {
+            toasts.show(ToastRequest::new(line).id(HELD_TOAST), cx);
         }
-        self.gif_sending = true;
         true
     }
 
-    /// Answers a claimed GIF send: one that went starts the slow-mode wait.
-    pub fn gif_settled(&mut self, sent: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.gif_sending = false;
-        if let (true, Some(gap)) = (sent, self.slowmode) {
-            self.start_slowmode_wait(gap, window, cx);
-        }
-        cx.notify();
-    }
-
-    /// Links the main and thread boxes, carrying a running wait across to the other.
-    pub fn set_sibling(
-        &mut self,
-        sibling: Option<WeakEntity<Composer>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Links the main and thread boxes, so that neither takes focus from the other.
+    pub fn set_sibling(&mut self, sibling: Option<WeakEntity<Composer>>) {
         self.sibling = sibling;
-        let Some(other) = self.sibling.as_ref().and_then(WeakEntity::upgrade) else {
-            return;
-        };
-        if let Some(left) = self.slowmode_left(cx) {
-            if other.read(cx).slowmode_left(cx).is_none() {
-                other.update(cx, |other, cx| {
-                    other.start_slowmode_wait_here(left, window, cx)
-                });
-            }
-        } else if let Some(left) = other.read(cx).slowmode_left(cx) {
-            self.start_slowmode_wait_here(left, window, cx);
-        }
     }
 
     fn sibling_has_focus(&self, window: &Window, cx: &App) -> bool {
@@ -728,11 +683,7 @@ impl Composer {
             return;
         };
         match result {
-            Ok(()) => {
-                if let Some(gap) = self.slowmode {
-                    self.start_slowmode_wait(gap, window, cx);
-                }
-            }
+            Ok(()) => self.refresh_slowmode(window, cx),
             Err(message) => {
                 let error = if message.is_empty() {
                     SEND_FAILED.to_owned()
@@ -1061,8 +1012,7 @@ impl Composer {
     fn may_send(&self, cx: &App) -> bool {
         self.can_compose()
             && self.in_flight.is_none()
-            && !(self.gif_sending && self.slowmode.is_some())
-            && self.slowmode_left(cx).is_none()
+            && self.slowmode_wait().is_none()
             && self.has_content(cx)
             && !self.draft_length(cx).over
     }
@@ -1174,10 +1124,7 @@ impl Composer {
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let now = cx.background_executor().now();
-        if self.slowmode_until.is_some_and(|until| until <= now) {
-            self.slowmode_until = None;
-        }
-        let mut counting = self.slowmode_until.is_some();
+        let mut counting = self.slowmode_wait().is_some();
         if let Availability::TimedOut {
             until: Some(until), ..
         } = self.availability
@@ -1532,8 +1479,7 @@ impl Composer {
 
     /// The slow-mode wait, a quiet line above the field (the web Lounge has none yet).
     fn slowmode_line(&self, cx: &App) -> Option<AnyElement> {
-        let left = self.slowmode_left(cx)?;
-        let copy = semaphore_core::wording::slowmode_line(left.as_millis() as u64);
+        let copy = self.slowmode_wait()?;
         let secondary = cx.sem().role.text_secondary;
         Some(
             div()
@@ -1632,7 +1578,7 @@ impl Render for Composer {
         let sendable = if editing {
             self.may_save_edit(cx)
         } else {
-            self.has_content(cx) && self.slowmode_left(cx).is_none() && !length.over
+            self.has_content(cx) && self.slowmode_wait().is_none() && !length.over
         };
         let keys = this.clone();
         let submit = this.clone();

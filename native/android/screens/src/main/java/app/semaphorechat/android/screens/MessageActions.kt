@@ -120,6 +120,10 @@ object MessageActionText {
     const val COULDNT_JUMP = "Couldn't load that message. Try again."
     const val COULDNT_EDIT = "Couldn't edit the message. Try again."
     const val EDIT_GONE = "The message you were editing is no longer here."
+    /** A reply or another edit, refused so the open edit's changed words aren't lost. */
+    const val SAVE_OR_CANCEL_EDIT = "Save or cancel your edit first"
+    /** A share that arrived during such an edit. */
+    const val ADDED_TO_DRAFT = "Added to your draft. Finish your edit to see it."
     const val COPY = "Copy message content"
     const val COPIED = "Message copied"
     const val SELECT = "Select text"

@@ -1131,14 +1131,28 @@ fn up_in_an_empty_composer_asks_to_edit_the_last_message(cx: &mut TestAppContext
     assert_eq!(rig.log.borrow().edit_last, 1);
 }
 
+/// The owner's slow-mode line, set by the test.
+fn wait_source(
+    rig: &Rig,
+    cx: &mut TestAppContext,
+) -> std::rc::Rc<std::cell::RefCell<Option<String>>> {
+    let line = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let read = line.clone();
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |c, cx| {
+            c.set_slowmode_wait(std::rc::Rc::new(move || read.borrow().clone()), window, cx)
+        })
+    });
+    line
+}
+
 #[gpui_kit::test]
 fn slow_mode_holds_the_send_but_not_the_typing(cx: &mut TestAppContext) {
     let rig = rig(cx);
-    rig.with(cx, |composer, _, cx| {
-        composer.update(cx, |c, cx| c.set_slowmode(Some(30), cx))
-    });
+    let wait = wait_source(&rig, cx);
     rig.typed(cx, "one");
     rig.press(cx, "enter");
+    *wait.borrow_mut() = Some("wait 30 s".into());
     rig.settle(cx, Ok(()));
     assert_eq!(rig.sends(), 1);
 
@@ -1149,10 +1163,7 @@ fn slow_mode_holds_the_send_but_not_the_typing(cx: &mut TestAppContext) {
                 .map(|status| status.label().unwrap_or_default().to_owned())
         })
     };
-    assert_eq!(
-        status(&rig, cx).as_deref(),
-        Some("Slow mode: you can send again in 30 s")
-    );
+    assert_eq!(status(&rig, cx).as_deref(), Some("wait 30 s"));
 
     rig.typed(cx, "two");
     assert_eq!(rig.value(cx), "two");
@@ -1161,18 +1172,39 @@ fn slow_mode_holds_the_send_but_not_the_typing(cx: &mut TestAppContext) {
     assert_eq!(rig.value(cx), "two", "and not lost");
     assert!(unavailable(&rig, cx, "Send message"));
 
-    cx.executor().advance_clock(Duration::from_secs(12));
+    // The line is asked for again each second.
+    *wait.borrow_mut() = Some("wait 18 s".into());
+    cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
-    assert_eq!(
-        status(&rig, cx).as_deref(),
-        Some("Slow mode: you can send again in 18 s")
-    );
+    assert_eq!(status(&rig, cx).as_deref(), Some("wait 18 s"));
 
-    cx.executor().advance_clock(Duration::from_secs(19));
+    *wait.borrow_mut() = None;
+    cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(status(&rig, cx), None);
     rig.press(cx, "enter");
     assert_eq!(rig.sends(), 2);
+}
+
+#[gpui_kit::test]
+fn a_gif_held_by_slow_mode_says_so_in_a_toast(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let wait = wait_source(&rig, cx);
+    let hold = |rig: &Rig, cx: &mut TestAppContext| {
+        rig.with(cx, |composer, window, cx| {
+            composer.update(cx, |c, cx| c.hold_gif(window, cx))
+        })
+    };
+    assert!(!hold(&rig, cx));
+    *wait.borrow_mut() = Some("wait 30 s".into());
+    assert!(hold(&rig, cx));
+    cx.run_until_parked();
+    let toast = rig.with(cx, |_, window, _| {
+        window
+            .try_find("composer-held")
+            .and_then(|toast| toast.label().map(str::to_owned))
+    });
+    assert_eq!(toast.as_deref(), Some("wait 30 s"));
 }
 
 #[gpui_kit::test]
