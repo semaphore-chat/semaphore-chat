@@ -398,6 +398,12 @@ When implementing a feature, fixing a bug, or modifying behavior in either the b
 - TypeScript strict mode enabled
 - Consistent import path aliases using `@/` for backend src
 
+### Guards against copies
+
+- **A sentence, limit or rule that both native apps need goes into semaphore-core** and is exported through `semaphore-ffi`. `native/scripts/check-shared-text.py` fails on a sentence of four or more words typed in both apps; `native/scripts/shared-text-allowed.txt` holds the old copies and only shrinks (`--update` drops lines you've made stale).
+- **Never edit generated Rust** (`semaphore-wire`, `semaphore-api`): `native/scripts/gen-api.sh --check` runs in `verify.sh`.
+- Which `native/fixtures` files are live, checked or frozen: `native/fixtures/README.md`.
+
 ### Important Code Patterns
 
 #### RBAC Usage

@@ -486,6 +486,7 @@ class SettingsScreensTest {
             UpdatesScreen(
                 UpdateSettingsModel(automatic = true),
                 UpdateSettingsActions(onAutomatic = { automatic = it }, onCheckNow = { checks++ }),
+                TEST_DEVICE_WORDS,
                 onBack = {},
             )
         }
@@ -503,6 +504,7 @@ class SettingsScreensTest {
             UpdatesScreen(
                 UpdateSettingsModel(state = UpdateState.Available(update)),
                 UpdateSettingsActions(onInstall = { installed++ }),
+                TEST_DEVICE_WORDS,
                 onBack = {},
             )
         }
@@ -519,6 +521,7 @@ class SettingsScreensTest {
             UpdatesScreen(
                 UpdateSettingsModel(state = UpdateState.NeedsPermission(update)),
                 UpdateSettingsActions(onOpenSettings = { settings++ }),
+                TEST_DEVICE_WORDS,
                 onBack = {},
             )
         }

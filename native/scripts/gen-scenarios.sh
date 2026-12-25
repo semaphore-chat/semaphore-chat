@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# The committed files are frozen (../fixtures/README.md): nothing runs this any more.
 # Export the web client's Ladle scenarios and check them against the API contract.
 #
 #   native/scripts/gen-scenarios.sh          # write native/fixtures/scenarios

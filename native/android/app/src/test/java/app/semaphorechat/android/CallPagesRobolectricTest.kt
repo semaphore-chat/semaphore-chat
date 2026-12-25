@@ -170,9 +170,9 @@ class CallPagesRobolectricTest {
 
     private fun openSettingsFromTheCallMenu() {
         press(CallDetailsText.MORE)
-        rule.onNodeWithText(CallDetailsText.VOICE_SETTINGS).performClick()
+        rule.onNodeWithText(DEVICE_WORDS.voiceAndVideoSettings).performClick()
         until("Voice & video over the call") { model.navigator.top == Route.Settings(SettingsSection.Voice) }
-        rule.onNodeWithText(CallDetailsText.ONLY_SHARING).assertDoesNotExist()
+        rule.onNodeWithText(DEVICE_WORDS.onlyShowSharing).assertDoesNotExist()
     }
 
     private fun back() {

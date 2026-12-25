@@ -129,8 +129,6 @@ private fun isIpLiteral(text: String): Boolean {
 object CallDetailsText {
     const val TITLE = "Call details"
     const val MENU_TITLE = "Call options"
-    const val VOICE_SETTINGS = "Voice and video settings"
-    const val ONLY_SHARING = "Only show people sharing"
     const val MORE = "More call options"
     const val COPY = "Copy report"
     const val COPIED = "Report copied"
@@ -190,16 +188,17 @@ fun CallMenuSheet(
     onOnlySharing: (Boolean) -> Unit,
     /** Opens Settings > Voice and video; the caller closes the sheet. */
     onVoiceSettings: () -> Unit,
+    words: DeviceWords,
 ) {
     Sheet(open = open, onClose = onClose, title = CallDetailsText.MENU_TITLE) {
         Switch(
             checked = onlySharing,
             onCheckedChange = onOnlySharing,
-            label = CallDetailsText.ONLY_SHARING,
+            label = words.onlyShowSharing,
             description = "Hide people with no camera or screen share",
         )
         ListRow(
-            primary = CallDetailsText.VOICE_SETTINGS,
+            primary = words.voiceAndVideoSettings,
             leading = { app.semaphorechat.android.kit.Icon(Icons.Mic) },
             onClick = onVoiceSettings,
             chevron = true,

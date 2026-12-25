@@ -200,6 +200,7 @@ internal fun SheetsHost(
             callMenuOpen = false
             model.openSettingsSection(SettingsSection.Voice)
         },
+        words = DEVICE_WORDS,
     )
     // After the pre-join sheet: a failed join's Details opens it over that sheet.
     CallDetailsSheet(

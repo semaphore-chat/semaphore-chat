@@ -28,6 +28,7 @@ use gpui_kit::*;
 use semaphore_core::model::{
     LocalShare, ParticipantView, PlayingSoundView, VoiceRoom, VoiceStatus,
 };
+use semaphore_core::wording::ONLY_SHOW_SHARING;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     BORDER_HAIRLINE, ICON_MD, RADIUS_CARD, RADIUS_FULL, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS,
@@ -1753,16 +1754,12 @@ impl VoiceStage {
                 .gap(px(SPACE_XS));
             let stage = entity.clone();
             group = group.child(
-                IconButton::new(
-                    "voice-filter-sharing",
-                    LoungeIcon::Users,
-                    "Only show people sharing",
-                )
-                .small()
-                .selected(self.view.prefs.tiles == TileFilter::Sharing)
-                .on_click(move |_, _, cx| {
-                    stage.update(cx, |stage, cx| stage.toggle_filter(cx)).ok();
-                }),
+                IconButton::new("voice-filter-sharing", LoungeIcon::Users, ONLY_SHOW_SHARING)
+                    .small()
+                    .selected(self.view.prefs.tiles == TileFilter::Sharing)
+                    .on_click(move |_, _, cx| {
+                        stage.update(cx, |stage, cx| stage.toggle_filter(cx)).ok();
+                    }),
             );
             for (mode, id, icon, label) in [
                 (

@@ -1,0 +1,211 @@
+# Sentences typed in both native apps today (native/scripts/check-shared-text.py). This list may
+# only shrink: move a sentence into semaphore-core and delete its line. Never add one.
+A brief description of your instance
+A brief description of your instance (optional)
+A moderator muted you, so you can't play sounds.
+Add single people in Private channels. A role you choose can read everything already posted.
+Add someone by their username and they'll show up here once they accept.
+Adjusted where needed so it stays readable on each theme.
+All good: nothing needs attention.
+Allow it for them
+Anyone with an invite link can join this community.
+Attaching files is turned off in #{}
+Attaching files is turned off in this channel
+Back to sign in
+Back to the channel
+Back to the conversation
+Ban {}? They're signed out and can't sign in until unbanned.
+Bans, timeouts and what moderators have done here.
+Camera on and off
+Check your connection and try again.
+Choose an MP3, WAV, OGG, WebM, or AAC file.
+Choose an image file (PNG, GIF, or WebP, max 256KB).
+Clear speech with the least bandwidth.
+Clear this role's changes
+Connect to a server
+Couldn't check this invite
+Couldn't check what you can do
+Couldn't delete the community. Try again.
+Couldn't generate a password. Try again.
+Couldn't load pinned messages
+Couldn't load the admin dashboard
+Couldn't load the instance settings
+Couldn't load the picture
+Couldn't load this profile
+Couldn't load your communities
+Couldn't load your communities. New people join this instance only.
+Couldn't load your messages
+Couldn't load your privacy settings
+Couldn't load your settings
+Couldn't mark this community as read. Try again.
+Couldn't remove {} from the call.
+Couldn't save the setting. Pictures from other sites stay off on this device until it saves.
+Couldn't save the setting. Try again.
+Couldn't save. Try again.
+Couldn't sign in through the browser. Try again.
+Couldn't tell which server this app uses, so the link can't be checked.
+Couldn't unblock. Try again.
+Create a group so members can mention several people at once, like @designers.
+Create a role to delegate admin permissions to users.
+Default storage quota for new users (at least 1 GB)
+Delete {}? This can't be undone.
+Description must be {} characters or fewer
+Direct messages and mentions of you show up here.
+Emoji must not exceed 16 characters
+End of the log
+Enter a colour like #8e75ff.
+Enter a whole number of GB
+Enter your account email and we'll send you a link to reset your password.
+Everyone reads. Only chosen roles post or react.
+Failed to load communities
+Failed to load invites
+Failed to reset password. Please try again.
+File "{}" exceeds the {} size limit
+For instruments and music: highest bitrate, never gates silence.
+GIFs load from Giphy, which sees your address.
+Get notified for every direct message.
+Get notified for every message in channels.
+Group name can only contain letters, numbers, hyphens, and underscores
+Group name is required
+Group name must not exceed 50 characters
+Have a reset link? Paste it here to finish in the app.
+If an account with that email exists, we've sent a reset link.
+Inherit uses each person's roles.
+Inherit uses each person's roles. To hide this channel from everyone, turn on Private.
+Invite created. Link copied.
+It has permissions you don't have
+Join the call to play sounds.
+Keep the reason to {} characters
+Leave empty for unlimited uses
+Load pictures and previews from other sites
+Loading storage and server status
+Loading the moderation log
+Locked roles rank at or above yours and keep what they have.
+Make {} an instance owner? Owners can do everything.
+Mark all as read
+Max uses is too large
+Max uses must be a whole number
+Max uses must be at least 1
+Maximum {} files per message
+Members can attach files
+Muted by a moderator
+Name must be 2-32 characters of lowercase letters, numbers, or underscores, and include at least one letter.
+Name must be {} characters or fewer
+New users will automatically join the selected communities
+No channel notifications. You can still choose per channel.
+No channels yet. They show here once someone creates one.
+No communities match your search
+No community picked. New people join this instance only.
+No instance roles found
+No invites created yet
+No members in this community yet. Add members to the community first.
+No members match your search.
+No members yet. People show here once they join.
+No mention groups yet
+No moderation logs found
+No notifications between these times, in this device's time zone.
+No permission matches that search.
+No roles below yours to choose from.
+No text channels yet.
+No text channels yet. Pick a room on the left to talk.
+No users have this role yet.
+No users match these filters
+Not encrypted — messages and passwords can be read on the network.
+Only an instance owner can grant or remove the owner role
+Only chosen roles post. Everyone can react.
+Only get notified when someone mentions you.
+Only members you add can see it.
+Only people you add and roles you choose can see it.
+Optional: ask someone on this server for an invite code
+Optional: for resetting your password
+Original message was deleted
+Password must be at least 8 characters
+Password must be at most 128 characters
+Permissions you don't have are off: you can only grant what you hold.
+Pick a channel on the left.
+Pick a channel or a room on the left.
+Pick a colour and the app works out the rest. Changes apply as you go.
+Play a sound when a notification arrives.
+Quota must be at least {} GB
+Records more detail for 24 hours. Logs stay on this device.
+Registration failed. Please try again.
+Registration is closed on this server. Ask an administrator for an account.
+Remove the timeout for {}
+Remove {} from the call?
+Remove {}'s owner role?
+Replied in a thread
+Request a new link
+Requires an invite code to register
+Reset link or token
+Role must have at least one permission
+Role name must not be empty
+Role name must not exceed 50 characters
+Roles that can post
+Roles that can see this channel
+Same as the preset
+Saved on this device. Your server doesn't sync this setting.
+Saved. Changes made in the meantime were kept.
+Search by username to find someone to add.
+Set both times, or neither for all day
+Set with the advanced editor.
+Show members separately in the member list
+Show the message from {}
+Shown in the moderation log
+Shows link pictures, site icons, GIFs and webhook avatars automatically. Turn this off to keep other sites from seeing your IP address: links then show their text only.
+Sign-in was cancelled in the browser.
+Someone else changed this role's colour or grouping. Saving again replaces their change with yours.
+Someone joins or leaves
+Something went wrong. Please try again.
+Sound is too large. Maximum size is 1MB.
+Sound name can only contain letters, numbers, spaces, hyphens, and underscores
+Sound name must not be empty
+Sound name must not exceed 50 characters
+That doesn't look like a reset link.
+That's an instance owner
+The Instance Admin role can't be deleted
+The browser didn't finish signing in in time. Try again.
+The last owner can't be demoted
+The most this user's files may take, in GB. 0 sets no quota.
+The name of your instance
+They can join again.
+They hold permissions you don't have
+This also loads link-preview images.
+This channel has custom permissions
+This community has more members than are shown here.
+This community is no longer there
+This deletes {} for everyone: its channels, messages, roles and files. It can't be undone.
+This permanently deletes “{}” for everyone: its channels, messages, members and files. This can't be undone.
+This server is invite-only: enter the code you were given
+This user is an instance owner and automatically has all permissions. Assigning roles gives them permissions if they are demoted.
+Type part of a username. People you add get a request to accept.
+Undeafen to play sounds.
+Unpin the message from {}
+Update the server to choose which roles can see this channel.
+Users at 75–90% of quota
+Waiting for your browser...
+Waiting for your settings
+What is this community about?
+When someone @mentions you or replies in your thread, it shows up here.
+When someone sends you a friend request.
+You are not signed in anywhere else.
+You can listen but not speak here
+You can listen, but you can't speak until {}
+You can turn it off in Settings > Privacy.
+You can't send messages to a user you blocked.
+You don't have permission to do that
+You don't have permission to join this voice channel.
+You need the “{}” permission
+You wouldn't be able to see this channel any more. Keep a role of yours allowed to view it.
+You'll also leave the voice call.
+You'll leave any call you're in, and you'll need to sign in again on this device.
+You'll lose access to its channels and messages. To come back, you'll need a new invite.
+You're in “{}”. Joining moves you here.
+You're not in any communities yet. New people join this instance only.
+You're not in any community yet. Create one, or join one with an invite link.
+You're not in any community yet. Join one with an invite link.
+Your direct messages and group chats show up here.
+less than a minute
+muted by a moderator
+the call was left while joining
+{} also has settings this app can't show.
+{} is read-only. Only {} can post.

@@ -44,6 +44,7 @@ import app.semaphorechat.android.screens.CallDetailsModel
 import app.semaphorechat.android.screens.CallDetailsSheet
 import app.semaphorechat.android.screens.CallMediaDetails
 import app.semaphorechat.android.screens.CallMenuSheet
+import app.semaphorechat.android.screens.TEST_DEVICE_WORDS
 import app.semaphorechat.android.screens.FailedJoinDetails
 import app.semaphorechat.android.screens.CallSound
 import app.semaphorechat.android.screens.CallSoundboardModel
@@ -349,13 +350,13 @@ val VOICE_STORIES: List<Story> = listOf(
     Story("screen-voice-call-menu") {
         Box(Modifier.fillMaxSize()) {
             VoiceCallScreen(call(people = CLEAN(4)), none, none, none, none, none, onResume = none, onMore = none)
-            CallMenuSheet(true, none, none, onlySharing = false, onOnlySharing = {}, onVoiceSettings = none)
+            CallMenuSheet(true, none, none, onlySharing = false, onOnlySharing = {}, onVoiceSettings = none, words = TEST_DEVICE_WORDS)
         }
     },
     Story("screen-voice-call-menu-only-sharing") {
         Box(Modifier.fillMaxSize()) {
             VoiceCallScreen(call(people = CLEAN(4)).copy(onlySharing = true), none, none, none, none, none, onResume = none, onMore = none)
-            CallMenuSheet(true, none, none, onlySharing = true, onOnlySharing = {}, onVoiceSettings = none)
+            CallMenuSheet(true, none, none, onlySharing = true, onOnlySharing = {}, onVoiceSettings = none, words = TEST_DEVICE_WORDS)
         }
     },
     Story("screen-voice-details") { Details(DETAILS) },
