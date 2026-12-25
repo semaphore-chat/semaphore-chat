@@ -15,13 +15,7 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 import type { AppearanceSettingsResponseDto } from '../api-client/types.gen';
 
-/** An older server does not know the setting: nothing to switch, and its pictures stay on. */
-export const privacyUnsupported = (data: unknown, isError: boolean): boolean =>
-  !isError && !!data && typeof (data as { loadRemoteContent?: unknown }).loadRemoteContent !== 'boolean';
-
 export interface PrivacySettings {
-  /** False on a server that does not know the setting: show no Privacy section. True while loading or on an error. */
-  supported: boolean;
   /** The current value; undefined while loading or on an error. */
   loadRemoteContent: boolean | undefined;
   loading: boolean;
@@ -59,10 +53,8 @@ export function usePrivacySettings(): PrivacySettings {
     (value: boolean) => mutate({ body: { loadRemoteContent: value } }),
     [mutate],
   );
-  const supported = !privacyUnsupported(data, isError);
   return {
-    supported,
-    loadRemoteContent: supported && data ? data.loadRemoteContent : undefined,
+    loadRemoteContent: data?.loadRemoteContent,
     loading: isPending,
     error: isError,
     saving,

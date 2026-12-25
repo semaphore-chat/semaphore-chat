@@ -15,7 +15,7 @@ export const OVERWRITES_MERGED_MESSAGE =
 export const OVERWRITES_NOTHING_LEFT_MESSAGE =
   "Someone else changed this channel's permissions, and nothing of yours is left to save.";
 
-/** A role's name colour and whether it is shown as its own group; both absent on an older server. */
+/** A role's name colour and whether it is shown as its own group; the Member role has neither. */
 export interface RoleDisplay {
   colour?: string | null;
   hoist?: boolean;
@@ -30,8 +30,8 @@ export function roleUpdateBody<A extends string>(
   const baseColour = opened.colour ?? null;
   const baseHoist = opened.hoist ?? false;
   return {
-    // Colour and grouping go only when changed, each with what it started from. A draft without them (Member, an
-    // older server) sends neither.
+    // Colour and grouping go only when changed, each with what it started from. A draft without them (Member) sends
+    // neither.
     ...(draft.colour !== undefined && draft.colour !== baseColour && { colour: draft.colour, baseColour }),
     ...(draft.hoist !== undefined && draft.hoist !== baseHoist && { hoist: draft.hoist, baseHoist }),
     ...(name !== opened.name.trim() && { name }),
@@ -47,7 +47,7 @@ export function keptOtherChanges(sent: readonly string[], saved: readonly string
   return wanted.size !== stored.size || [...wanted].some((action) => !stored.has(action));
 }
 
-/** The `expectedRevision` field of a permissions save: left out when the server gave no `revision` (older servers). */
+/** The `expectedRevision` field of a permissions save: left out when there is no `revision`. */
 export function expectedRevisionField(revision: string | undefined): { expectedRevision?: string } {
   return revision === undefined ? {} : { expectedRevision: revision };
 }

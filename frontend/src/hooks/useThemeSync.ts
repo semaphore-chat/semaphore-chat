@@ -16,7 +16,6 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 
 import {
-  isAccentColor,
   isThemeIntensity,
   isThemeMode,
   normalizeBaseColor,
@@ -33,9 +32,7 @@ import { byOperation } from '../utils/operationKey';
  * got wrong leaves the local one in place.
  *
  * A valid `baseColor` always wins the accent too, as the server keeps the two
- * in step. A server older than the base colour still names the accent it
- * stores, so that accent wins instead: the local base moves to its primary
- * unless it already shows that accent.
+ * in step.
  */
 function settingsFromServer(server: AppearanceSettingsResponseDto, local: ThemeSettings): ThemeSettings {
   const mode = isThemeMode(server.themeMode) ? server.themeMode : local.mode;
@@ -47,17 +44,6 @@ function settingsFromServer(server: AppearanceSettingsResponseDto, local: ThemeS
     return { mode, accentColor: nearestAccent(baseColor), intensity, baseColor, matchSystem };
   }
 
-  if (isAccentColor(server.accentColor)) {
-    const accentColor = server.accentColor;
-    return {
-      mode,
-      accentColor,
-      intensity,
-      baseColor: nearestAccent(local.baseColor) === accentColor ? local.baseColor : ACCENT_PRIMARY[accentColor],
-      matchSystem,
-    };
-  }
-
   return {
     mode,
     accentColor: local.accentColor,
@@ -67,20 +53,13 @@ function settingsFromServer(server: AppearanceSettingsResponseDto, local: ThemeS
   };
 }
 
-/**
- * The fields that differ, never both colour fields. A named pick goes out as
- * the accent alone: the server derives its primary, and a server without
- * `baseColor` understands it. Any other base colour goes out as the base
- * alone, which both servers understand.
- */
+/** The fields that differ, never both colour fields: the base colour carries the accent with it. */
 function changedFields(previous: ThemeSettings, next: ThemeSettings): UpdateAppearanceSettingsDto {
   const body: UpdateAppearanceSettingsDto = {};
   if (next.mode !== previous.mode) body.themeMode = next.mode;
   if (next.intensity !== previous.intensity) body.intensity = next.intensity;
   if (next.baseColor !== previous.baseColor) {
-    const namedPick = next.accentColor !== previous.accentColor && next.baseColor === ACCENT_PRIMARY[next.accentColor];
-    if (namedPick) body.accentColor = next.accentColor;
-    else body.baseColor = next.baseColor;
+    body.baseColor = next.baseColor;
   } else if (next.accentColor !== previous.accentColor) {
     body.accentColor = next.accentColor;
   }

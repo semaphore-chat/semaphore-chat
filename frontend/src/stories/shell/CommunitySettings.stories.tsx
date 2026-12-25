@@ -384,12 +384,12 @@ const myRoles = (actions: string[]) =>
       roles: [{ id: 'r-admin', name: 'Admin', position: 1, isDefault: false, createdAt: AT, actions }],
     }),
   );
-/** What a current server accepts in an overwrite; an older one sends no list. */
+/** What the server accepts in an overwrite. */
 const OVERRIDABLE = [
   'READ_CHANNEL', 'CREATE_MESSAGE', 'ATTACH_FILES', 'CREATE_REACTION', 'PIN_MESSAGE', 'UNPIN_MESSAGE', 'DELETE_ANY_MESSAGE',
   'JOIN_CHANNEL', 'SPEAK', 'VIDEO', 'SCREEN_SHARE', 'MUTE_PARTICIPANT', 'CAPTURE_REPLAY',
 ];
-const permissionHandlers = (overwrites: unknown[] = [], { roles: storyRoles = STORY_ROLES, oldServer = false, preset = 'NORMAL' } = {}): HttpHandler[] => [
+const permissionHandlers = (overwrites: unknown[] = [], { roles: storyRoles = STORY_ROLES, preset = 'NORMAL' } = {}): HttpHandler[] => [
   http.get(`${CHANNELS_URL}/permissions/me`, () =>
     HttpResponse.json({
       communityId: LOUNGE_COMMUNITY_ID,
@@ -402,7 +402,7 @@ const permissionHandlers = (overwrites: unknown[] = [], { roles: storyRoles = ST
     }),
   ),
   http.get(`/api/roles/community/${LOUNGE_COMMUNITY_ID}`, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, roles: storyRoles })),
-  http.get('/api/channels/:id/overwrites', ({ params }) => HttpResponse.json({ channelId: params.id, preset, overwrites, ...(oldServer ? {} : { overridableActions: OVERRIDABLE, keptOnListCount: 212 }) }),
+  http.get('/api/channels/:id/overwrites', ({ params }) => HttpResponse.json({ channelId: params.id, preset, overwrites, overridableActions: OVERRIDABLE, keptOnListCount: 212 }),
   ),
   http.get('/api/channels/:channelId/webhooks', () =>
     HttpResponse.json([
@@ -562,7 +562,6 @@ const openAdvanced = (target?: string, row?: string): DriverStep[] => [
 interface AccessStory {
   overwrites?: unknown[];
   roles?: typeof STORY_ROLES;
-  oldServer?: boolean;
   preset?: string;
   /** The signed-in user's role: below Admin, so Admin is above them. */
   as?: { position: number; actions: string[] };
@@ -570,7 +569,7 @@ interface AccessStory {
   clicks: () => DriverStep[];
 }
 
-const accessStory = ({ overwrites = [], roles: storyRoles = STORY_ROLES, oldServer, preset, as, handlers = [], clicks }: AccessStory) =>
+const accessStory = ({ overwrites = [], roles: storyRoles = STORY_ROLES, preset, as, handlers = [], clicks }: AccessStory) =>
   settingsStory('channels', {
     handlers: [
       ...handlers,
@@ -586,7 +585,7 @@ const accessStory = ({ overwrites = [], roles: storyRoles = STORY_ROLES, oldServ
           )
         : myRoles([...ADMIN, ...OVERRIDABLE]),
       channelMembersHandler(PRIVATE_MEMBERS),
-      ...permissionHandlers(overwrites, { roles: storyRoles, oldServer, preset }),
+      ...permissionHandlers(overwrites, { roles: storyRoles, preset }),
     ],
     clicks,
   });
@@ -687,9 +686,6 @@ export const ChannelEditSaving = accessStory({
   handlers: [http.put('/api/channels/:id/overwrites', async () => { await delay('infinite'); return HttpResponse.json({}); })],
   clicks: () => [...openPermissions(), clickPart('label', 'Announcement'), wait(200), clickPart('[role="dialog"] button', 'Save changes')],
 });
-
-/** An older server: no roles to choose for a private channel, and no View row. */
-export const ChannelEditOldServer = accessStory({ oldServer: true, clicks: () => openPermissions('#mod-room') });
 
 /** Long role names in the roles that can see a private channel. */
 export const ChannelEditLongRoleNames = accessStory({ overwrites: MODS_SEE, roles: ACCESS_LONG_ROLES, clicks: () => openPermissions('#mod-room') });
@@ -1022,12 +1018,6 @@ export const RoleEditorInvalidHex = rolesStory({
 
 /** The default Member role has no colour or grouping. */
 export const RoleEditorMemberRole = rolesStory({ clicks: () => [...roleRowAction('Member', 'Edit role')] });
-
-/** A server without role colours: neither control. */
-export const RoleEditorOldServer = rolesStory({
-  handlers: [rolesHandler(STORY_PEOPLE_ROLES.map((role) => ({ ...role, colour: undefined, hoist: undefined }))), roleHoldersHandler()],
-  clicks: () => [...roleRowAction('Event host', 'Edit role')],
-});
 
 /** Someone else changed the colour meanwhile: the user's choice stays, with what is saved now and "Use theirs". */
 function colourConflictStory() {

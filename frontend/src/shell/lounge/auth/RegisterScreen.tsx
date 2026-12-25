@@ -20,8 +20,7 @@ export function RegisterScreen(): JSX.Element {
   const { settings, pending: settingsPending } = usePublicSettingsState();
   const navigate = useNavigate();
 
-  // A failed settings request (an older server, an offline first visit) is
-  // invite-only.
+  // A failed settings request (an offline first visit) is invite-only.
   const registrationMode = settings?.registrationMode ?? 'INVITE_ONLY';
 
   const backToSignIn = (

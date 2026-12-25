@@ -4,7 +4,7 @@
  * then id), so the first one a person holds wins, for each of the two on its own. Kept live by the role and
  * moderation socket handlers (`socket-hub/handlers/roleStylesCache.ts`).
  *
- * An older server has no such endpoint (404) and someone without READ_MEMBER gets 403: nobody has a colour, and the
+ * Someone without READ_MEMBER gets 403: nobody has a colour, and the
  * answer is not asked again until a reconnect or a role event.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).

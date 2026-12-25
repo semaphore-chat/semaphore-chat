@@ -11,7 +11,7 @@ import { getIsIdle, subscribeIdleChange } from '../hooks/useActivityDetector';
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
-/** How long to wait for the server to answer SUBSCRIBE_ALL before reading anyway (an older server never does). */
+/** How long to wait for the server to answer SUBSCRIBE_ALL before reading anyway. */
 export const SUBSCRIBE_ANSWER_TIMEOUT_MS = 5_000;
 
 /** The longest waits before SUBSCRIBE_ALL is sent again when the server could not join every room. */

@@ -27,7 +27,6 @@ import {
   type PresetBase,
 } from '../../../../data/channelAdmin';
 import {
-  VIEW,
   accessChanged,
   accessDraftFrom,
   draftSet,
@@ -113,30 +112,25 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
     // Once for each set of missing roles (not for a new `refetch`)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unknownRoles]);
-  const viewSupported = presetData.overridableActions?.includes(VIEW) === true;
-  // From the permissions once loaded; an older server does not say, so then as the editor opened
+  // From the permissions once loaded; until then, or without the right to read them, as the editor opened
   const basePrivate = presetBase?.isPrivate ?? base.isPrivate;
   const isPrivate = privacy ?? basePrivate;
   const privacyChanged = managePermissions && isPrivate !== basePrivate;
-  // A server with View entries saves the privacy with the permissions; an older one with the channel
-  const body = channelUpdateBody(
-    { name, isPrivate: privacyChanged && !viewSupported ? isPrivate : basePrivate },
-    { name: base.name, isPrivate: basePrivate },
-  );
+  // The privacy is saved with the permissions
+  const body = channelUpdateBody(name, base.name);
   const presetDirty =
     managePermissions && preset !== null && presetBase !== null && accessChanged(preset, presetBase.stored, storedRows, roles, actor);
-  const permissionsDirty = presetDirty || (viewSupported && privacyChanged);
+  const permissionsDirty = presetDirty || privacyChanged;
   const dirty = body !== null || permissionsDirty;
   // Saving permissions now would leave the unknown role's row out; a rename alone is fine
   const roleLoading = unknownRoles !== '' && permissionsDirty;
 
   // The server refuses a save that would hide the channel from the person saving: say so instead.
   const { user } = useCurrentUser();
-  const people = usePrivateChannelMembers(managePermissions && viewSupported && basePrivate ? channel.id : null);
+  const people = usePrivateChannelMembers(managePermissions && basePrivate ? channel.id : null);
   const drafted = preset !== null && presetBase !== null ? draftSet(preset, presetBase.stored, storedRows, roles, actor) : null;
   const privatizing = !basePrivate && isPrivate;
   const locksOut =
-    viewSupported &&
     drafted !== null &&
     canView() &&
     // Making it private cannot lock you out: the server adds you to its list
@@ -183,15 +177,14 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
         ? {
             preset: drafted.preset,
             overwrites: drafted.rows,
-            includesView: viewSupported,
-            ...(viewSupported && privacyChanged ? { isPrivate } : {}),
+            ...(privacyChanged ? { isPrivate } : {}),
             ...(presetBase?.isPrivate === undefined ? {} : { expectedIsPrivate: presetBase.isPrivate }),
           }
         : null;
     try {
       await save(channel.id, { body, preset: change, expectedRevision: presetBase?.revision }, () =>
         // A retry of the other half starts from what is stored now
-        setBase({ name: name.trim(), isPrivate: body?.isPrivate ?? basePrivate }),
+        setBase({ name: name.trim(), isPrivate: basePrivate }),
       );
       onClose();
     } catch (cause) {

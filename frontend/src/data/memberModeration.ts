@@ -123,7 +123,7 @@ export function useMemberModeration(communityId: string | null, userId: string, 
   if (!mayAny) return NOTHING;
   if (them.isError || (membership.isError && !notMember)) return { ...NOTHING, status: 'error' };
   if (!known || (options.removeTimeout && timeout.isPending)) return { ...NOTHING, status: 'loading' };
-  // Who set it decides too, and only the server knows that (absent: an older server, which still refuses).
+  // Who set it decides too, and only the server knows that (absent: the reader can't time people out, and the server refuses).
   const removeTimeout = options.removeTimeout && timeout.data?.canLift !== false;
   return { status: 'ready', options: { ...options, removeTimeout }, timedOut: timeout.data?.isTimedOut === true };
 }

@@ -50,7 +50,7 @@ export const loungeBulkPresence = (idle: readonly string[] = []): HttpHandler =>
 const ONLINE = ['me', 'u-samira', 'u-dropbear', 'u-gracie', 'u-aiko', 'u-chlo', 'u-kwam3', 'u-pri', 'u-tomatillo'];
 
 const memberRole = { id: 'r-member', name: 'Member', position: 100, isDefault: true };
-const role = (id: string, name: string, position: number) => ({ id, name, position, isDefault: false });
+const role = (id: string, name: string, position: number) => ({ id, name, position, isDefault: false, hoist: true });
 const ROLES: Record<string, unknown[]> = {
   'u-samira': [memberRole, role('r-admin', 'admin', 1)],
   'u-dropbear': [memberRole, role('r-mod', 'mod', 5)],
@@ -142,7 +142,7 @@ export const loungeCommunityHandlers: HttpHandler[] = [
   ),
   loungeBulkPresence(),
   http.get(`/api/presence/community/${COMMUNITY}`, () =>
-    HttpResponse.json({ communityId: COMMUNITY, onlineUserIds: ONLINE, onlineCount: ONLINE.length, memberCount: Object.keys(PEOPLE).length }),
+    HttpResponse.json({ communityId: COMMUNITY, onlineUserIds: ONLINE, idleUserIds: [], onlineCount: ONLINE.length, memberCount: Object.keys(PEOPLE).length }),
   ),
 ];
 

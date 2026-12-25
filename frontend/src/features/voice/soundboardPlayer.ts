@@ -44,7 +44,7 @@ export interface LegacyPlayOptions {
  *       ├→ MediaStreamAudioDestinationNode → MediaStreamTrack → publishTrack()  (remote participants)
  *       └→ AudioContext.destination                                            (local monitor)
  *
- * Only used while the call needs the old way (an old server, or `carrier: 'track'`, #1309).
+ * Only used while the call needs the old way (`carrier: 'track'`, #1309).
  * The published track is kept alive for the whole voice session (published lazily
  * on first play) rather than published/unpublished per clip. This avoids a
  * subscribe race — republishing on every trigger would make remote clients

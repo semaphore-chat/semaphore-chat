@@ -168,14 +168,10 @@ describe('useStartConversation and useUserPresence', () => {
     server.use(
       http.get(`${API}/presence/user/u-2`, () => HttpResponse.json({ userId: 'u-2', isOnline: true, status: 'online' })),
       http.get(`${API}/presence/user/u-3`, () => HttpResponse.json({ userId: 'u-3', isOnline: true, status: 'idle' })),
-      http.get(`${API}/presence/user/u-4`, () => HttpResponse.json({ userId: 'u-4', isOnline: true })),
     );
     const online = renderHook(() => useUserPresence('u-2', true), { wrapper: wrapper() });
     await waitFor(() => expect(online.result.current).toBe('online'));
     const away = renderHook(() => useUserPresence('u-3', true), { wrapper: wrapper() });
     await waitFor(() => expect(away.result.current).toBe('away'));
-    // An old server sends no status: online when isOnline.
-    const old = renderHook(() => useUserPresence('u-4', true), { wrapper: wrapper() });
-    await waitFor(() => expect(old.result.current).toBe('online'));
   });
 });

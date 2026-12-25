@@ -11,11 +11,10 @@
  * The community-wide online count comes from the community presence endpoint
  * (`useCommunityPresence`), so "N online" is right before every page is
  * loaded; the loaded pages still decide which rows show as online, and the
- * count falls back to them when the endpoint is missing (an older backend).
+ * count falls back to them when that request fails.
  *
  * Role colour and grouping (#1285): the community's online members come from their own endpoint and are grouped and
- * coloured by the role styles (`data/roleStyles.ts`); a server without them answers 404, and the loaded pages group
- * the list as before.
+ * coloured by the role styles (`data/roleStyles.ts`); when that request fails, the loaded pages group the list.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
@@ -52,10 +51,10 @@ const byRank = (a: RoleDto, b: RoleDto) => a.position - b.position || a.id.local
 
 /**
  * A member's "display role", their group in the list: the highest role shown separately, excluding the default
- * "Member" role. An older server says nothing about `hoist`: every role groups, as it did there.
+ * "Member" role.
  */
 export function computeDisplayRole(roles?: RoleDto[]): MemberDisplayRole | undefined {
-  const best = roles?.filter((r) => !isDefaultMember(r) && r.hoist !== false).sort(byRank)[0];
+  const best = roles?.filter((r) => !isDefaultMember(r) && r.hoist).sort(byRank)[0];
   return best && { id: best.id, name: best.name, position: best.position };
 }
 
@@ -182,17 +181,15 @@ export function useBulkPresence(enabled = true) {
  * the community-wide count without downloading the instance's presence. Live
  * via the presence handlers (they invalidate it), refetched on reconnect.
  *
- * A 404 means a backend older than the endpoint: the query errors and callers
- * fall back to what the loaded member pages say.
+ * When it fails, callers fall back to what the loaded member pages say.
  */
 export function useCommunityPresence(communityId: string | undefined, enabled = true) {
   return useQuery({
     ...presenceControllerGetCommunityPresenceOptions({ path: { communityId: communityId ?? '' } }),
     enabled: enabled && !!communityId,
     staleTime: 60_000,
-    // A 404 is an older backend without the endpoint: retrying it only delays
-    // the fallback to the loaded pages. Retry once for what a retry can fix
-    // (a network error, or a 5xx), and never for another 4xx.
+    // Retry once for what a retry can fix (a network error, or a 5xx), and never
+    // for a 4xx: that only delays the fallback to the loaded pages.
     retry: (failureCount, error) => {
       if (failureCount >= 1) return false;
       const status = getHttpStatus(error);
@@ -217,8 +214,8 @@ export interface CommunityMemberPages {
 
 /**
  * Where a channel's member list comes from. `community`: everyone sees it. `viewers`: the server says it is
- * restricted (private, or a role is denied View), so ask who sees it. `rows`: an older server, which doesn't say:
- * a private channel's member list, as before. `pending`: not known yet, so list nobody (the community's roster must
+ * restricted (private, or a role is denied View), so ask who sees it. `rows`: the channel's permissions can't be
+ * read: a private channel's member list. `pending`: not known yet, so list nobody (the community's roster must
  * not show, not even for a moment, as the members of a restricted channel).
  */
 export type MemberSource = 'pending' | 'community' | 'viewers' | 'rows';
@@ -284,18 +281,7 @@ function useMemberPages(
   });
   const { data, isLoading, error, status, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = query;
 
-  const memberships = useMemo(
-    () =>
-      data?.pages.flatMap((page) => {
-        // Version-skew tolerance: pre-0.4.0 backends return a plain membership
-        // array instead of the { members, continuationToken } envelope. Treat
-        // it as one full page, and any other shape as an empty page rather
-        // than letting `undefined` entries crash the screen.
-        if (Array.isArray(page)) return page as MembershipResponseDto[];
-        return page?.members ?? [];
-      }),
-    [data],
-  );
+  const memberships = useMemo(() => data?.pages.flatMap((page) => page?.members ?? []), [data]);
 
   const loadMore = useCallback(() => {
     if (!isFetchingNextPage && hasNextPage) void fetchNextPage();
@@ -336,8 +322,7 @@ export interface MemberSummary {
  * The community's members **of the loaded pages** (the first 100 until
  * `loadMore`): complete only when `allLoaded`. `aroundCount` is the whole
  * community's online count from the community presence endpoint, so it is
- * known before every page is loaded; when that request fails (or the backend
- * predates the endpoint, a 404) it falls back to the online members among the
+ * known before every page is loaded; when that request fails it falls back to the online members among the
  * loaded pages and is null until `allLoaded` — then show `loadedAroundCount`
  * as "N+" next to "Show more".
  */
@@ -458,7 +443,7 @@ export function groupMembers(entries: readonly MemberEntry[]): { groups: MemberG
   };
 }
 
-/** The community's online members, grouped-role holders first, at most 1000. A 404 is an older server. */
+/** The community's online members, grouped-role holders first, at most 1000. */
 export function useOnlineMembers(communityId: string | undefined, enabled = true) {
   return useQuery({
     ...membershipControllerFindOnlineOptions({ path: { communityId: communityId ?? '' } }),
@@ -587,8 +572,7 @@ export function useCommunityMembers(communityId: string, enabled = true, viewers
     groups,
     /** How many online members the server sent when it left some out; null when it sent everyone. */
     shownOnline: truncated ? (onlineData?.members.length ?? null) : null,
-    // The endpoint's count when it answers; otherwise the page-based one
-    // (a backend without the endpoint answers 404, an error leaves it null).
+    // The endpoint's count when it answers; otherwise the page-based one.
     aroundCount,
     allLoaded,
     loadMore: pages.loadMore,
@@ -614,7 +598,7 @@ const noop = () => undefined;
 
 /**
  * The members of a channel (design F4, #1349). Who is listed follows `memberSource`: the community's members for a
- * channel everyone sees; the people who see it, with their roles, for a restricted one; and, from an older server, a
+ * channel everyone sees; the people who see it, with their roles, for a restricted one; and, when the permissions can't be read, a
  * private channel's member list (no display roles, so no role groups). While that is not known nothing is fetched and
  * nothing is listed.
  */

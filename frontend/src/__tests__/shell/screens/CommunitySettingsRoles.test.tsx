@@ -612,16 +612,6 @@ describe('Role colour and grouping', () => {
     expect(within(sheet).queryByRole('switch', { name: /Show members separately/ })).toBeNull();
   });
 
-  it('an older server without the fields shows neither and is sent neither', async () => {
-    roles = [ADMIN, MOD, HOST, MEMBER];
-    const { user, sheet } = await openRole('Event host');
-    expect(within(sheet).queryByRole('group', { name: 'Name colour' })).toBeNull();
-    expect(within(sheet).queryByRole('switch', { name: /Show members separately/ })).toBeNull();
-    await user.click(save(sheet));
-    await waitFor(() => expect(requests.map((r) => r.path)).toContain(PUT));
-    expect(lastPut()).toEqual(UNCHANGED);
-  });
-
   it('the list marks a coloured role with a dot in its colour', async () => {
     roles = roles.map((r) => (r.id === HOST.id ? styled(HOST, '#6fb1f5', false) : r));
     renderAt('/community/c-1/settings/roles');

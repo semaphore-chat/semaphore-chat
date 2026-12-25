@@ -206,7 +206,7 @@ export function buildMissedCallNotification(
 
 /**
  * Whether a cancel is about an earlier call than the one a notification of its
- * DM shows: that ring stays. Without both starts (an older server) it is not.
+ * DM shows: that ring stays. Without both starts it is not.
  */
 export function isStaleCancel(
   payload: DmCallCancelPushPayload,

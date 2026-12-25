@@ -430,7 +430,7 @@ function presenceHandlers(scenario: Scenario): HttpHandler[] {
         idleUserIds: [],
       })),
     http.get('/api/presence/user/:userId', ({ params }) =>
-      HttpResponse.json({ userId: String(params.userId), isOnline: online(String(params.userId)) })),
+      HttpResponse.json({ userId: String(params.userId), isOnline: online(String(params.userId)), status: online(String(params.userId)) ? 'online' : 'offline' })),
     http.get('/api/presence/users/bulk', () =>
       HttpResponse.json({ presence: bulk([scenario.me, ...scenario.users].map((u) => u.id)) })),
     http.get('/api/presence/users/:userIds', ({ params }) =>

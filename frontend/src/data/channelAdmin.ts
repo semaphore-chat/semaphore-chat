@@ -344,13 +344,13 @@ export interface ChannelPresetData {
   actor: PresetActor;
   stored: StoredDetected;
   overwrites: ChannelOverwriteDto[];
-  /** The stored privacy; undefined before it loads, and from an older server. */
+  /** The stored privacy; undefined before it loads. */
   isPrivate?: boolean;
-  /** The stored set's `revision`; undefined before it loads, and from an older server. */
+  /** The stored set's `revision`; undefined before it loads. */
   revision?: string;
-  /** What this server accepts in an overwrite; absent from older servers. */
+  /** What this server accepts in an overwrite; undefined before it loads. */
   overridableActions?: readonly string[];
-  /** For a public channel: how many on its list would stay if it were made private. Absent from older servers. */
+  /** For a public channel: how many on its list would stay if it were made private; undefined before it loads and for a private channel. */
   keptOnListCount?: number;
   refetch(): void;
   /** Loads the stored set and the roles again; null when that fails. */
@@ -361,7 +361,7 @@ export interface ChannelPresetData {
 export interface PresetBase {
   stored: StoredDetected;
   revision?: string;
-  /** The stored privacy; undefined from an older server. */
+  /** The stored privacy. */
   isPrivate?: boolean;
   /** The stored rows themselves. */
   rows?: PresetOverwrite[];
@@ -456,30 +456,25 @@ export class ChannelSaveError extends Error {
   }
 }
 
-/** Pure: the PATCH body for what changed from the base the editor opened with, or null when nothing did. */
-export function channelUpdateBody(draft: ChannelBase, base: ChannelBase): UpdateChannelDto | null {
-  const body: UpdateChannelDto = {};
-  const name = draft.name.trim();
-  if (name !== base.name) body.name = name;
-  if (draft.isPrivate !== base.isPrivate) body.isPrivate = draft.isPrivate;
-  return Object.keys(body).length > 0 ? body : null;
+/** Pure: the PATCH body for what changed from the name the editor opened with, or null when nothing did. */
+export function channelUpdateBody(draftName: string, baseName: string): UpdateChannelDto | null {
+  const name = draftName.trim();
+  return name === baseName ? null : { name };
 }
 
 /** The overwrites half of a save. */
 export interface PermissionsChange {
   preset: StoredPresetId;
   overwrites: PresetOverwrite[];
-  /** The set includes the View entries (only for a server that accepts them). */
-  includesView?: boolean;
-  /** The privacy, when it changes and the server saves it with the overwrites (one with View entries). */
+  /** The privacy, when it changes: saved with the overwrites. */
   isPrivate?: boolean;
-  /** The privacy the draft started from, when the server says it: a save after it changed is refused (409). */
+  /** The privacy the draft started from: a save after it changed is refused (409). */
   expectedIsPrivate?: boolean;
 }
 
 /**
- * Saves the editor: one PATCH with what changed of the channel itself, then one PUT with the permissions. A server
- * with View entries takes the privacy in that PUT, saved with them or not at all; an older one takes it in the PATCH.
+ * Saves the editor: one PATCH with what changed of the channel itself, then one PUT with the permissions, which
+ * takes the privacy too, saved with them or not at all.
  * `onChannelSaved` tells the caller the first half went through, so a retry does not send it again.
  */
 export function useSaveChannel(): {
@@ -518,7 +513,8 @@ export function useSaveChannel(): {
               body: {
                 preset: preset.preset,
                 overwrites: preset.overwrites as ReplaceOverwriteInputDto[],
-                ...(preset.includesView ? { includesView: true } : {}),
+                // The set holds the View entries too.
+                includesView: true,
                 ...(preset.isPrivate === undefined ? {} : { isPrivate: preset.isPrivate }),
                 ...(preset.expectedIsPrivate === undefined ? {} : { expectedIsPrivate: preset.expectedIsPrivate }),
                 ...expectedRevisionField(expectedRevision),

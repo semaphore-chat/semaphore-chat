@@ -16,6 +16,7 @@ import {
   createTestWrapper,
   createMessage,
 } from '../test-utils';
+import type { SendAck } from '@semaphore-chat/shared';
 import type { MockSocket } from '../test-utils';
 
 let queryClient: ReturnType<typeof createTestQueryClient>;
@@ -89,7 +90,7 @@ describe('useSendMessage', () => {
 
     it('returns success with messageId on acknowledgment', async () => {
       mockSocket.emit.mockImplementation((_event, _payload, ack) => {
-        (ack as (id: string) => void)('msg-123');
+        (ack as (ack: SendAck) => void)({ ok: true, messageId: 'msg-123' });
       });
 
       const { result } = renderSendMessage(VoiceSessionType.Channel);
@@ -106,7 +107,7 @@ describe('useSendMessage', () => {
     it('calls callback with messageId on success', async () => {
       const callback = vi.fn();
       mockSocket.emit.mockImplementation((_event, _payload, ack) => {
-        (ack as (id: string) => void)('msg-456');
+        (ack as (ack: SendAck) => void)({ ok: true, messageId: 'msg-456' });
       });
 
       const { result } = renderSendMessage(VoiceSessionType.Channel, { callback });
@@ -133,7 +134,7 @@ describe('useSendMessage', () => {
     it('waits for reconnection when socket is disconnected', async () => {
       mockSocket.connected = false;
       mockSocket.emit.mockImplementation((_event, _payload, ack) => {
-        (ack as (id: string) => void)('msg-reconnected');
+        (ack as (ack: SendAck) => void)({ ok: true, messageId: 'msg-reconnected' });
       });
 
       const { result } = renderSendMessage(VoiceSessionType.Channel, { isConnected: false });

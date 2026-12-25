@@ -12,7 +12,7 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
   };
 });
 
-import { privacyUnsupported, usePrivacySettings } from '../../data/privacySettings';
+import { usePrivacySettings } from '../../data/privacySettings';
 
 const URL = 'http://localhost:3000/api/appearance-settings';
 
@@ -49,21 +49,11 @@ function serve(
 
 const render = () => renderHook(() => usePrivacySettings(), { wrapper: createTestWrapper({ queryClient: createTestQueryClient() }) });
 
-describe('privacyUnsupported', () => {
-  it('is true only for a loaded row without the boolean', () => {
-    expect(privacyUnsupported(undefined, false)).toBe(false);
-    expect(privacyUnsupported({}, true)).toBe(false);
-    expect(privacyUnsupported({ loadRemoteContent: false }, false)).toBe(false);
-    expect(privacyUnsupported({ themeMode: 'dark' }, false)).toBe(true);
-  });
-});
-
 describe('usePrivacySettings', () => {
-  it('is supported (and undecided) while loading', () => {
+  it('is undecided while loading', () => {
     serve(createAppearanceSettings());
     const { result } = render();
     expect(result.current.loading).toBe(true);
-    expect(result.current.supported).toBe(true);
     expect(result.current.loadRemoteContent).toBeUndefined();
   });
 
@@ -71,15 +61,6 @@ describe('usePrivacySettings', () => {
     serve(createAppearanceSettings({ loadRemoteContent: false }));
     const { result } = render();
     await waitFor(() => expect(result.current.loadRemoteContent).toBe(false));
-  });
-
-  it('is unsupported on a server without the setting', async () => {
-    const { loadRemoteContent: _omit, ...old } = createAppearanceSettings();
-    serve(old);
-    const { result } = render();
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.supported).toBe(false);
-    expect(result.current.loadRemoteContent).toBeUndefined();
   });
 
   it('moves at once and keeps the value once saved', async () => {

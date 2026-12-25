@@ -96,7 +96,7 @@ function serve() {
     http.get(`${BASE}/api/channels/community/c-1`, () => HttpResponse.json([general, clips, lfg, squad, afk])),
     http.get(`${BASE}/api/read-receipts/unread-counts`, () => HttpResponse.json(unread)),
     http.get(`${BASE}/api/presence/community/c-1`, () =>
-      HttpResponse.json({ onlineUserIds: online, onlineCount: online.length, memberCount: 9 }),
+      HttpResponse.json({ onlineUserIds: online, idleUserIds: [], onlineCount: online.length, memberCount: 9 }),
     ),
     http.get(`${BASE}/api/channels/vc-afk/voice-presence`, () =>
       HttpResponse.json({ channelId: 'vc-afk', users: [presenceUser('u-kwam3', 'kwam3')], count: 1 }),

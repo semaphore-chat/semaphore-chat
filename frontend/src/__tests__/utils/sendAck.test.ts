@@ -15,10 +15,6 @@ const failure = (errorCode: string, message = "from the server") =>
   new SendFailedError(errorCode, message);
 
 describe("readSendAck", () => {
-  it("reads the plain id an older server acks", () => {
-    expect(readSendAck("msg-1")).toEqual({ success: true, messageId: "msg-1" });
-  });
-
   it("reads a typed success", () => {
     expect(readSendAck({ ok: true, messageId: "msg-1" })).toEqual({
       success: true,

@@ -365,7 +365,7 @@ describe('prependOrReconcileOptimistic', () => {
     expect(messages.find(m => m.id === 'pending-b')).toMatchObject({ sendStatus: 'pending' });
   });
 
-  it('an echo without a nonce (an older server) never matches by content', () => {
+  it('an echo without a nonce never matches by content', () => {
     const optimistic = createMessage({
       id: 'pending-abc', authorId: 'user-1', clientId: 'pending-abc', clientNonce: 'nonce-abc',
       sendStatus: 'pending', spans: plaintextSpans('hello'),

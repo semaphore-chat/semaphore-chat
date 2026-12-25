@@ -94,13 +94,10 @@ describe('channel names', () => {
 });
 
 describe('channelUpdateBody', () => {
-  const base = { name: 'clips', isPrivate: false };
-  it('sends only what changed from the base the editor opened with', () => {
-    expect(channelUpdateBody({ name: 'clips', isPrivate: false }, base)).toBeNull();
-    expect(channelUpdateBody({ name: '  clips  ', isPrivate: false }, base)).toBeNull();
-    expect(channelUpdateBody({ name: ' Clips ', isPrivate: false }, base)).toEqual({ name: 'Clips' });
-    expect(channelUpdateBody({ name: 'clips', isPrivate: true }, base)).toEqual({ isPrivate: true });
-    expect(channelUpdateBody({ name: 'best-clips', isPrivate: true }, base)).toEqual({ name: 'best-clips', isPrivate: true });
+  it('sends the name only when it changed from the one the editor opened with', () => {
+    expect(channelUpdateBody('clips', 'clips')).toBeNull();
+    expect(channelUpdateBody('  clips  ', 'clips')).toBeNull();
+    expect(channelUpdateBody(' Clips ', 'clips')).toEqual({ name: 'Clips' });
   });
 });
 

@@ -60,10 +60,10 @@ const NONE_MUTED: ReadonlySet<string> = new Set();
 
 /**
  * Which of `channelIds` are muted (their level, or the default where they have none, is "Nothing"). Never one
- * request per channel: empty while loading, and on a server without the list of overrides.
+ * request per channel: empty while loading, and when the list of overrides can't be read.
  */
 export function useMutedChannels(channelIds: readonly string[]): ReadonlySet<string> {
-  // The server sends an event for a level changed elsewhere; an older one does not, so focus reads again.
+  // A level changed elsewhere arrives as an event; focus reads again in case one was missed.
   const { data: overrides } = useQuery({
     queryKey: notificationsControllerGetChannelOverridesQueryKey(),
     queryFn: ({ signal }) => fetchChannelOverrides(signal),

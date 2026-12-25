@@ -25,7 +25,7 @@ export interface AdvancedPermissionsProps {
   onChange(rows: PresetOverwrite[]): void;
   onBack(): void;
   context: LockContext;
-  /** What this server accepts; absent from older servers, which have no View. */
+  /** What this server accepts. */
   overridableActions?: readonly string[];
   voice: boolean;
   /** Roles a save will give an allow so they lose nothing. */
@@ -53,9 +53,8 @@ export function AdvancedPermissions({
   // A role deleted meanwhile falls back to @everyone.
   const role: PresetRole | null = roles.find((entry) => entry.id === targetId) ?? null;
   const row = rows.find((r) => (role === null ? r.targetType === 'EVERYONE' : r.roleId === role.id));
-  const viewSupported = overridableActions?.includes(VIEW) === true;
   const offered = (action: string) =>
-    action === VIEW ? viewSupported && role !== null : (overridableActions?.includes(action) ?? true);
+    (action !== VIEW || role !== null) && (overridableActions?.includes(action) ?? true);
   const groups = CHANNEL_ACTION_GROUPS.filter((group) => voice || !group.voiceOnly)
     .map((group) => ({ ...group, actions: group.actions.filter(offered) }))
     .filter((group) => group.actions.length > 0);
@@ -82,7 +81,8 @@ export function AdvancedPermissions({
       {role === null && (
         <Text tone="secondary" as="p">
           Inherit uses each person&apos;s roles.
-          {viewSupported && ' To hide this channel from everyone, turn on Private.'}
+          {' '}
+          To hide this channel from everyone, turn on Private.
         </Text>
       )}
       {groups.map((group) => (

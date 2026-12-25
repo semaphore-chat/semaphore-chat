@@ -250,7 +250,7 @@ describe('MembersIsland (view)', () => {
 });
 
 const memberRole = { id: 'r-member', name: 'Member', position: 100, isDefault: true };
-const modRole = { id: 'r-mod', name: 'Moderators', position: 5, isDefault: false };
+const modRole = { id: 'r-mod', name: 'Moderators', position: 5, isDefault: false, hoist: true };
 
 function membership(n: number) {
   return {
@@ -271,12 +271,12 @@ function serveMembers(total: number, online: Record<string, boolean>, communityO
       const next = start + 100;
       return HttpResponse.json({ members: all.slice(start, next), continuationToken: next < total ? String(next) : undefined });
     }),
-    http.get(`${BASE}/api/presence/users/bulk`, () => HttpResponse.json({ presence: online })),
+    http.get(`${BASE}/api/presence/users/bulk`, () => HttpResponse.json({ presence: online, idleUserIds: [] })),
     http.get(`${BASE}/api/channels/community/c-1`, () => HttpResponse.json([])),
     http.get(`${BASE}/api/presence/community/c-1`, () => {
       const ids = Object.keys(online).filter((id) => online[id]);
       const count = communityOnline ? communityOnline() : ids.length;
-      return HttpResponse.json({ onlineUserIds: ids, onlineCount: count, memberCount: total });
+      return HttpResponse.json({ onlineUserIds: ids, idleUserIds: [], onlineCount: count, memberCount: total });
     }),
   );
 }
@@ -341,7 +341,7 @@ describe('MembersIslandConnected', () => {
       ['u-c', 'chlo', 'off', null],
       ['u-k', 'kwam3', 'on', 'mod'],
     ] as const;
-    const roles: Record<string, unknown> = { admin: { id: 'r-admin', name: 'Admin', position: 1, isDefault: false }, mod: { id: 'r-mod', name: 'Moderators', position: 5, isDefault: false } };
+    const roles: Record<string, unknown> = { admin: { id: 'r-admin', name: 'Admin', position: 1, isDefault: false, hoist: true }, mod: { id: 'r-mod', name: 'Moderators', position: 5, isDefault: false, hoist: true } };
     const online = Object.fromEntries(people.filter((p) => p[2] === 'on').map((p) => [p[0], true]));
     server.use(
       http.get(`${BASE}/api/membership/community/c-1`, () =>
@@ -356,9 +356,9 @@ describe('MembersIslandConnected', () => {
           })),
         }),
       ),
-      http.get(`${BASE}/api/presence/users/bulk`, () => HttpResponse.json({ presence: online })),
+      http.get(`${BASE}/api/presence/users/bulk`, () => HttpResponse.json({ presence: online, idleUserIds: [] })),
       http.get(`${BASE}/api/channels/community/c-1`, () => HttpResponse.json([])),
-      http.get(`${BASE}/api/presence/community/c-1`, () => HttpResponse.json({ onlineUserIds: Object.keys(online), onlineCount: 5, memberCount: 8 })),
+      http.get(`${BASE}/api/presence/community/c-1`, () => HttpResponse.json({ onlineUserIds: Object.keys(online), idleUserIds: [], onlineCount: 5, memberCount: 8 })),
     );
     renderConnected();
     await screen.findByRole('button', { name: /^zara/ });
