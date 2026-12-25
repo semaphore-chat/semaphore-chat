@@ -1,5 +1,4 @@
 //! Exported Ladle scenarios as view models, for stories. Behind the `fixtures` feature.
-//! Unit U3 owns this file; see `native/docs/slice-units/U3-scenarios.md`.
 //!
 //! The JSON comes from `scripts/gen-scenarios.sh`, which exports the web client's story fixtures
 //! at the commit in `contract/PIN` and validates every entity against `contract/openapi.json`.

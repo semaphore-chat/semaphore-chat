@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline presence comparison of T8 transcripts. Reads only.
 
-    presence.py results/t8/pre-fix/cycles results/t8/cycles ...
+    presence.py <cycles-out-dir> [<cycles-out-dir> ...]
 
 For each run: was a presence event ever missed by a client that was connected when the other got
 it, and how long after connecting does the first client to connect see its own userOnline? The

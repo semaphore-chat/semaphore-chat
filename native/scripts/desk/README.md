@@ -22,8 +22,8 @@ Then it prints a five-line summary against the bar in `docs/spike-results.md`.
 - **An empty workspace on the monitor you want measured**, focused, so the window gets the whole
   monitor and stays visible. The summary records which monitor and its refresh rate.
 - Run from a terminal on the Hyprland session (`WAYLAND_DISPLAY` set), from the repo root or anywhere.
-- First run of each builds first: a few minutes for the video image and rig, about a minute for rig-list,
-  several minutes to package the Electron app. Later runs reuse all of it.
+- First run of each builds first: a few minutes for the video image and rig, about a minute for rig-list.
+  Later runs reuse all of it.
 - Ctrl-C at any point stops the windows and containers the script started.
 - `--dry-run` on any script does everything except open the window and measure. Its output goes
   to `native/results/desk/<test>/dry-run/` (gitignored).
@@ -81,26 +81,6 @@ native/scripts/desk/t1-video.sh
   decode:** the rig replays raw frames. The brief's CPU bar includes decode, so add the decode rig's
   figure (container runs, `gpui-results.json`, `decode` rows) before calling them.
 
-## Electron baseline
-
-```bash
-native/scripts/desk/baseline.sh            # about 50 minutes
-native/scripts/desk/baseline.sh --short    # about 20 minutes, without the 30-minute idle-growth scenario
-```
-
-- **Takes:** as above, plus packaging the app the first time (`--rebuild` repackages).
-- **Close first,** as `scripts/native-baseline/README.md` says: Semaphore itself, every
-  Chromium-based browser and Electron app, games, video, screen capture, anything in Docker.
-- **You see:** the packaged Semaphore app opens with a throwaway profile (not yours, not your keyring),
-  signs in, sits idle, scrolls, joins a call, then a 10-tile video grid, closing and reopening for
-  cold starts.
-- **You do:** nothing. Keep it visible and unobscured, and keep the pointer off it.
-- **Pass:** there is no bar: this is the comparison for the native client. The run is usable when
-  the summary's first line says `provisional: False` and every scenario is valid. The harness exits
-  3 if a scenario failed its own validation (for example, a video stream that didn't arrive at full
-  resolution). If Chromium's sandbox can't start, pass the harness's `--no-sandbox` by running
-  `scripts/native-baseline/run.sh --host --no-sandbox ...` directly.
-
 ## The slice app: T4 IME, T5 screen reader
 
 ```bash
@@ -123,4 +103,3 @@ native/scripts/slice-run.sh                 # the real app against the fake serv
 - `rig-list select`: `--expected-out` writes the text the selection should copy, `--wait-secs` holds the
   window (and so the clipboard) for the external check, and Ctrl+C is bound to copy.
 - `scripts/in-image.sh --print-image` and `NATIVE_IMAGE`, for the layered video image.
-- `scripts/native-baseline/run.sh --dry-run`.
