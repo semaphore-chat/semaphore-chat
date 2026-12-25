@@ -188,6 +188,15 @@ pub(super) fn stories() -> Vec<crate::stories::Story> {
             })
             .into()
         }),
+        Story::new("restore-server-too-old-light", |_, _, cx| {
+            crate::stories::light_theme(cx);
+            cx.new(|_| TooOld {
+                url: "https://chat.example.com",
+                name: Some("Couch Co-op"),
+                retrying: false,
+            })
+            .into()
+        }),
         Story::new("restore-server-too-old-long-address", |_, _, cx| {
             cx.new(|_| TooOld {
                 url: "https://a-rather-long-server-name-for-the-weekend-crew.chat.example.community:8443",
