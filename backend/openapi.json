@@ -2912,6 +2912,117 @@
         ]
       }
     },
+    "/api/instance/oidc": {
+      "get": {
+        "operationId": "OidcSettingsController_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "OidcSettings"
+        ]
+      },
+      "patch": {
+        "operationId": "OidcSettingsController_update",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOidcSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "OidcSettings"
+        ]
+      }
+    },
+    "/api/instance/oidc/check": {
+      "post": {
+        "operationId": "OidcSettingsController_check",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckOidcProviderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcProviderCheckResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "OidcSettings"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "HealthController_check",
@@ -12129,6 +12240,28 @@
           "documentBytes"
         ]
       },
+      "PublicOidcDto": {
+        "type": "object",
+        "properties": {
+          "buttonText": {
+            "type": "string",
+            "description": "The text for the sign-in button."
+          },
+          "autoLaunch": {
+            "type": "boolean",
+            "description": "Start the provider sign-in without waiting for a click."
+          },
+          "startUrl": {
+            "type": "string",
+            "description": "The sign-in page on the server's own address. A page open on another\naddress goes there first: the sign-in cookie would not come back."
+          }
+        },
+        "required": [
+          "buttonText",
+          "autoLaunch",
+          "startUrl"
+        ]
+      },
       "PublicSettingsResponseDto": {
         "type": "object",
         "properties": {
@@ -12173,6 +12306,20 @@
           "appBrowserLogin": {
             "type": "boolean",
             "description": "The Android app can sign in through the browser: the web page's\n`/#/desktop-login?return=android` hands the code back to the app with an\nintent for its package instead of a loopback redirect. Older servers\ndon't send it: the app hides the button for them."
+          },
+          "passwordSignIn": {
+            "type": "boolean",
+            "description": "Off: a password can't start a session and nobody can register with one."
+          },
+          "oidc": {
+            "nullable": true,
+            "description": "Signing in with the server's own OpenID Connect provider; null = off.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicOidcDto"
+              }
+            ]
           }
         },
         "required": [
@@ -12184,7 +12331,9 @@
           "gifSearchEnabled",
           "passwordResetEnabled",
           "desktopBrowserLogin",
-          "appBrowserLogin"
+          "appBrowserLogin",
+          "passwordSignIn",
+          "oidc"
         ]
       },
       "InstanceSettingsResponseDto": {
@@ -12312,6 +12461,186 @@
           "totalMessages",
           "activeInvites",
           "bannedUsers"
+        ]
+      },
+      "OidcSettingsResponseDto": {
+        "type": "object",
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "nullable": true
+          },
+          "adminClaim": {
+            "type": "string",
+            "nullable": true
+          },
+          "publicUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "redirectUri": {
+            "type": "string",
+            "nullable": true,
+            "description": "The address to register at the provider."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuerUrl": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "string"
+          },
+          "buttonText": {
+            "type": "string"
+          },
+          "autoRegister": {
+            "type": "boolean"
+          },
+          "autoLaunch": {
+            "type": "boolean"
+          },
+          "publicUrlFromEnvironment": {
+            "type": "boolean",
+            "description": "PUBLIC_APP_URL is set, so `publicUrl` is not used."
+          },
+          "hasClientSecret": {
+            "type": "boolean"
+          },
+          "clientSecretUnreadable": {
+            "type": "boolean",
+            "description": "A secret is stored but can't be read (JWT_SECRET changed): enter it again."
+          },
+          "passwordSignIn": {
+            "type": "boolean"
+          },
+          "youAreLinked": {
+            "type": "boolean",
+            "description": "Whether the owner asking is linked to this provider."
+          },
+          "accountsWithoutPassword": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "issuer",
+          "adminClaim",
+          "publicUrl",
+          "redirectUri",
+          "enabled",
+          "issuerUrl",
+          "clientId",
+          "scopes",
+          "buttonText",
+          "autoRegister",
+          "autoLaunch",
+          "publicUrlFromEnvironment",
+          "hasClientSecret",
+          "clientSecretUnreadable",
+          "passwordSignIn",
+          "youAreLinked",
+          "accountsWithoutPassword"
+        ]
+      },
+      "UpdateOidcSettingsDto": {
+        "type": "object",
+        "properties": {
+          "adminClaim": {
+            "type": "string",
+            "nullable": true,
+            "description": "null or \"\" turns the admin claim off.",
+            "maxLength": 255
+          },
+          "publicUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "This server's address, used when PUBLIC_APP_URL is not set.",
+            "maxLength": 2048
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuerUrl": {
+            "type": "string",
+            "description": "Changing it needs `clientSecret` in the same request.",
+            "maxLength": 2048
+          },
+          "clientId": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "clientSecret": {
+            "type": "string",
+            "description": "Write-only: no answer ever contains it.",
+            "maxLength": 1024
+          },
+          "scopes": {
+            "type": "string",
+            "maxLength": 512,
+            "pattern": "(^|\\s)openid(\\s|$)"
+          },
+          "buttonText": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "autoRegister": {
+            "type": "boolean"
+          },
+          "autoLaunch": {
+            "type": "boolean"
+          },
+          "passwordSignIn": {
+            "type": "boolean",
+            "description": "Off: a password can no longer start a session."
+          }
+        }
+      },
+      "CheckOidcProviderDto": {
+        "type": "object",
+        "properties": {
+          "issuerUrl": {
+            "type": "string",
+            "description": "Left out: the saved one.",
+            "maxLength": 2048
+          }
+        }
+      },
+      "OidcProviderCheckResponseDto": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string",
+            "description": "Why discovery failed."
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "tokenEndpointAuthMethod": {
+            "type": "string"
+          },
+          "hasUserInfo": {
+            "type": "boolean"
+          },
+          "reportsAuthTime": {
+            "type": "boolean",
+            "description": "False: app sign-in may not be able to tell that a sign-in is fresh."
+          },
+          "signingAlgorithms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "ok"
         ]
       },
       "CreateCommunityDto": {

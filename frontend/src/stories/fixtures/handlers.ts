@@ -126,6 +126,8 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         passwordResetEnabled: true,
         desktopBrowserLogin: true,
         appBrowserLogin: true,
+        passwordSignIn: true,
+        oidc: null,
       } satisfies PublicSettingsResponseDto)),
 
     http.get('/api/instance/settings', () =>

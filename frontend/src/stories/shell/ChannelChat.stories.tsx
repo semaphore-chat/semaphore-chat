@@ -1027,6 +1027,8 @@ const gifSearchOn = http.get('/api/instance/settings/public', () =>
     passwordResetEnabled: true,
     desktopBrowserLogin: true,
     appBrowserLogin: true,
+    passwordSignIn: true,
+    oidc: null,
   }),
 );
 

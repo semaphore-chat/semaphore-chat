@@ -116,6 +116,12 @@ backend:
   #     # Push services on a private network (UnifiedPush, self-hosted ntfy)
   #     - name: PUSH_PRIVATE_HOSTS
   #       value: "ntfy.home.arpa"
+  #     # This server's address, for links and the OIDC redirect address
+  #     - name: PUBLIC_APP_URL
+  #       value: "https://chat.example.com"
+  #     # An OIDC provider on http: or loopback (closed networks only)
+  #     - name: OIDC_ALLOW_INSECURE_HTTP
+  #       value: "true"
   extraEnv: []
 
   # Extra pod labels, e.g. for a scheduler or admission webhook that selects pods by label

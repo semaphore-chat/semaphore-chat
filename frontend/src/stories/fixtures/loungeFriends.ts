@@ -138,6 +138,8 @@ export function loungeFriendsHandlers({
         passwordResetEnabled: true,
         desktopBrowserLogin: true,
         appBrowserLogin: true,
+        passwordSignIn: true,
+        oidc: null,
       }),
     ),
   ];

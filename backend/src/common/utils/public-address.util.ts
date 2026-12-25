@@ -169,12 +169,15 @@ export function classifyAddress(address: string): AddressClass {
 function addressesAllowed(
   addresses: string[],
   allowPrivateNetwork: boolean,
+  alsoAllow?: (address: string) => boolean,
 ): boolean {
   if (addresses.length === 0) return false;
   return addresses.every((address) => {
     const kind = classifyAddress(address);
     return (
-      kind === 'public' || (allowPrivateNetwork && kind === 'private-network')
+      kind === 'public' ||
+      (allowPrivateNetwork && kind === 'private-network') ||
+      (alsoAllow?.(address) ?? false)
     );
   });
 }
@@ -205,10 +208,12 @@ export async function resolvesToPublicOrPrivateNetwork(
  * A `lookup` for HTTP agents that refuses, at connection time, every address
  * `addressesAllowed` refuses, so a name can't pass a check and then resolve
  * somewhere internal. `allowPrivateNetwork(hostname)` names the hosts that
- * may reach private networks (never loopback or link-local).
+ * may reach private networks (never loopback or link-local). `alsoAllow`
+ * admits further addresses, for a caller with an operator's say-so.
  */
 export function guardedLookup(
   allowPrivateNetwork: (hostname: string) => boolean,
+  alsoAllow?: (address: string) => boolean,
 ): LookupFunction {
   return (hostname, options, callback) => {
     dnsLookup(hostname, options, (error, address, family) => {
@@ -219,7 +224,8 @@ export function guardedLookup(
       const addresses: string[] = Array.isArray(address)
         ? address.map((entry: { address: string }) => entry.address)
         : [address];
-      if (!addressesAllowed(addresses, allowPrivateNetwork(hostname))) {
+      const allowPrivate = allowPrivateNetwork(hostname);
+      if (!addressesAllowed(addresses, allowPrivate, alsoAllow)) {
         const refused: NodeJS.ErrnoException = new Error(
           `Refusing to connect to a non-public address for ${hostname}`,
         );

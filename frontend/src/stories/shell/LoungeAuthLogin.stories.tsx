@@ -37,6 +37,8 @@ const SETTINGS: PublicSettingsResponseDto = {
   passwordResetEnabled: true,
   desktopBrowserLogin: true,
   appBrowserLogin: true,
+  passwordSignIn: true,
+  oidc: null,
 };
 
 const publicSettings = (overrides: Partial<PublicSettingsResponseDto>): HttpHandler =>

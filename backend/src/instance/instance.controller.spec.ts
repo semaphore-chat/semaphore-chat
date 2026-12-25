@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { InstanceController } from './instance.controller';
 import { InstanceService } from './instance.service';
 import { MailerService } from '@/mailer/mailer.service';
+import { OidcSettingsService } from '@/oidc/oidc-settings.service';
 import { RegistrationMode } from '@prisma/client';
 import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
 import {
@@ -18,6 +19,7 @@ describe('InstanceController', () => {
   let service: Mocked<InstanceService>;
   let configService: Mocked<ConfigService>;
   let mailerService: Mocked<MailerService>;
+  let oidcSettings: Mocked<OidcSettingsService>;
 
   beforeEach(async () => {
     const { unit, unitRef } =
@@ -28,6 +30,8 @@ describe('InstanceController', () => {
     configService = unitRef.get(ConfigService);
     configService.get.mockReturnValue(undefined);
     mailerService = unitRef.get(MailerService);
+    oidcSettings = unitRef.get(OidcSettingsService);
+    oidcSettings.getProvider.mockResolvedValue(null);
 
     // MailerService.isEnabled is a getter, which automocking libraries don't
     // stub the way they do regular methods — define it explicitly so tests
@@ -58,6 +62,7 @@ describe('InstanceController', () => {
         defaultStorageQuotaBytes: BigInt(53687091200),
         createdAt: new Date(),
         updatedAt: new Date(),
+        passwordSignIn: true,
       };
 
       service.getSettings.mockResolvedValue(mockSettings as any);
@@ -79,7 +84,33 @@ describe('InstanceController', () => {
         passwordResetEnabled: false,
         desktopBrowserLogin: true,
         appBrowserLogin: true,
+        passwordSignIn: true,
+        oidc: null,
       });
+    });
+
+    it('should offer the provider while one is on, without its secret', async () => {
+      service.getSettings.mockResolvedValue({
+        maxFileSizeBytes: BigInt(1),
+        passwordSignIn: false,
+      } as any);
+      oidcSettings.getProvider.mockResolvedValue({
+        buttonText: 'Sign in with Example',
+        autoLaunch: true,
+        startUrl: 'https://chat.example.com/#/login',
+        clientId: 'chat',
+        clientSecret: 'very-secret',
+      } as any);
+
+      const result = await controller.getPublicSettings();
+
+      expect(result.passwordSignIn).toBe(false);
+      expect(result.oidc).toEqual({
+        buttonText: 'Sign in with Example',
+        autoLaunch: true,
+        startUrl: 'https://chat.example.com/#/login',
+      });
+      expect(JSON.stringify(result)).not.toContain('very-secret');
     });
 
     it('should return the four attachment type caps', async () => {
