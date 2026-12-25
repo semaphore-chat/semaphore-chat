@@ -124,7 +124,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Pre-join sheet, join, leave | done | `screens/PrejoinSheet.kt`, `app/VoiceStore.kt:101` | |
 | Voice | Mute, deafen | done | `screens/CallControlsRow.kt` | |
 | Voice | Speaking indicators | done | `kit/kit/voice/SpeakingAvatar.kt:37` | |
-| Voice | Video tiles, screen-share tile | done | `kit/kit/voice/ParticipantGrid.kt:117`, `kit/kit/voice/ScreenShareTile.kt:57` | |
+| Voice | Video tiles, screen-share tile | done: a tap on a share or a camera (your own included) shows it large with the whole picture, the others in a strip under it (beside it in a much wider than tall space); a tap on the large one goes back, a tap in the strip swaps, a long press opens the person's options (a tap still does on a tile with only an avatar) | `kit/kit/voice/ParticipantGrid.kt`, `kit/kit/voice/FocusedStream.kt`, `screens/VoiceScreens.kt` | |
 | Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/FullscreenShare.kt`, `app/FullscreenWindow.kt` | #994 |
 | Voice | Watch / Stop watching (opt-in streams) | done: a camera or share downloads nothing until Watch (tile button, tap on a share, or the options sheet); Stop watching in the sheet, the large view and fullscreen; core's `track_reception` decides, and a watched picture off screen is paused, not dropped | `app/voice/SubscriptionPolicy.kt`, `app/voice/CallWatches.kt`, `kit/kit/voice/ParticipantGrid.kt` | #1125 |
 | Voice | Finding shares | done: Live marks on tiles and on the current room's card, "Live: Sam" in the call's status line and call bar, moving between shares under the large one; who is live in a room you are not in is missing (the server does not send it) | `kit/voice/ParticipantGrid.kt`, `screens/VoiceScreens.kt`, `screens/LoungeScreens.kt` | |
@@ -147,7 +147,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Screen share publish | n/a: the phone only watches shares | — | |
 | Voice | Replay capture, trim, share; clip library | missing (FFI replay calls unused but `retry_replay`) | — | #1184 |
 | Voice | Voice diagnostics sheet, join-failure report | done: Call options › Call details (engine stats through `MediaEngineHost.diagnostics`, Copy report); classified failed-join alert with Retry and Details; core sends the join-failure report | `screens/CallDetails.kt`, `app/voice/StatsSummary.kt` | #1185 |
-| Voice | Keep awake during a call | done | `app/KeepAwake.kt:24` | |
+| Voice | Keep awake during a call | done: the call keeps running with the screen off; the screen itself stays on while the call page shows a picture | `app/KeepAwake.kt`, `screens/KeepScreenOn.kt` | |
 | Voice | Call notification with mute / camera | done (Android only) | `app/CallNotification.kt:101` | |
 
 ### Presence

@@ -42,7 +42,8 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.voice.AudioOutputKind
-import app.semaphorechat.android.kit.voice.FocusedShare
+import app.semaphorechat.android.kit.voice.CallTile
+import app.semaphorechat.android.kit.voice.FocusedStream
 import app.semaphorechat.android.kit.voice.ParticipantGrid
 import app.semaphorechat.android.kit.voice.QualityBars
 import app.semaphorechat.android.kit.voice.SWITCH_CAMERA
@@ -50,6 +51,7 @@ import app.semaphorechat.android.kit.voice.StreamKind
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.icon
 import app.semaphorechat.android.kit.voice.live
+import app.semaphorechat.android.kit.voice.offersCameraWatch
 
 /** The call screen's control names and states, shared with the tests. */
 object VoiceCallText {
@@ -81,12 +83,14 @@ object VoiceCallText {
  * Leave works.
  *
  * Streams are opt-in: someone's camera or share downloads nothing until Watch ([ParticipantActions.watch]).
- * A press of someone's screen share watches it if need be and shows it large ([FocusedShare]) until
- * it is pressed again, Back is pressed, Stop watching is pressed, or the share ends; going from it to
- * another share stops watching it. Its Fullscreen button shows it alone ([FullscreenShare]), leaving
- * again on Back, its exit button, or when the share or the call ends. [focusedShare] opens a story
- * on it. A press of someone's tile, or a long press of any tile, opens their options
- * ([ParticipantSheet], through [participants]).
+ * As on Discord, a press of a tile with a picture (a share, or a camera) shows it large
+ * ([FocusedStream]) until it is pressed again, Back is pressed, or that camera or share ends or its
+ * person leaves; a share not watched yet is watched by the same press. Going from one share to
+ * another stops watching the first. A share's Fullscreen button shows it alone ([FullscreenShare]),
+ * leaving again on Back, its exit button, or when the share or the call ends. [focusedShare] and
+ * [focusedCamera] open a story on one. A press of an avatar's tile, or a long press of any tile,
+ * opens their options ([ParticipantSheet], through [participants]). The screen stays on while any
+ * tile shows a picture ([KeepScreenOn]).
  */
 @Composable
 fun VoiceCallScreen(
@@ -117,37 +121,64 @@ fun VoiceCallScreen(
     onShareOpened: () -> Unit = {},
     /** Resume a DM call the phone put on hold ([VoiceCallModel.onHold]). */
     onResume: () -> Unit,
+    /** A story opens on someone's camera shown large. */
+    focusedCamera: String? = null,
 ) {
-    var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
+    var focusedId by rememberSaveable { mutableStateOf(focusedCamera ?: focusedShare) }
+    var focusedKind by rememberSaveable { mutableStateOf(if (focusedCamera != null) StreamKind.Camera else StreamKind.Screen) }
+    // A camera whose Watch was just asked for: not ended, only not watched yet.
+    var awaiting by rememberSaveable { mutableStateOf(false) }
     var fullscreen by rememberSaveable { mutableStateOf(fullscreenOpen) }
-    // A share that ended (or someone who left) takes its large view with it, fullscreen included.
-    val sharer = model.participants.firstOrNull { it.id == focusedId && it.screenTrack != null && !it.self }
-    // Forget the focus once its sharer is gone: the same person sharing again opens in the grid,
-    // not large by itself. A call that ends lets go of the share too.
-    LaunchedEffect(sharer == null, model.status) {
-        if (sharer == null || model.status == CallStatus.Disconnected) {
+    // A camera or share that ended (or someone who left) takes its large view with it, fullscreen
+    // included; so does Stop watching on a camera.
+    val focused = model.participants.firstOrNull { it.id == focusedId }?.let { person ->
+        when (focusedKind) {
+            StreamKind.Screen -> CallTile.Screen(person).takeIf { person.live }
+            StreamKind.Camera -> CallTile.Person(person)
+                .takeIf { person.cameraTrack != null && (person.self || person.cameraWatched || awaiting) }
+        }
+    }
+    val sharer = (focused as? CallTile.Screen)?.person
+    // Forget the focus once its stream is gone: the same person sharing again opens in the grid,
+    // not large by itself. A call that ends lets go of it too.
+    LaunchedEffect(focused == null, model.status) {
+        if (focused == null || model.status == CallStatus.Disconnected) {
             focusedId = null
             fullscreen = false
         }
     }
-    // Watch stream and View large are one press, as Discord's tap on a stream.
+    LaunchedEffect((focused as? CallTile.Person)?.person?.cameraWatched) {
+        if ((focused as? CallTile.Person)?.person?.cameraWatched == true) awaiting = false
+    }
+    // Watch and view large are one press, as Discord's tap on a stream.
     // Going to another share from a large one stops watching the one left, as Discord does: it must
-    // not keep playing, sound included. Going back to the grid keeps watching.
-    val openLarge = { id: String ->
-        sharer?.id?.takeIf { it != id }?.let { participants.watch(it, StreamKind.Screen, false) }
-        if (model.participants.any { it.id == id && !it.screenWatched }) {
-            participants.watch(id, StreamKind.Screen, true)
+    // not keep playing, sound included. Going back to the grid, or to a camera, keeps watching.
+    val openLarge = { id: String, kind: StreamKind ->
+        val person = model.participants.firstOrNull { it.id == id }
+        if (kind == StreamKind.Screen) {
+            sharer?.id?.takeIf { it != id }?.let { participants.watch(it, StreamKind.Screen, false) }
+            if (person != null && !person.screenWatched) participants.watch(id, StreamKind.Screen, true)
+            awaiting = false
+        } else {
+            val watch = person != null && person.offersCameraWatch()
+            awaiting = watch
+            if (watch) participants.watch(id, StreamKind.Camera, true)
         }
         focusedId = id
+        focusedKind = kind
+        fullscreen = false
     }
+    val openShareLarge = { id: String -> openLarge(id, StreamKind.Screen) }
+    val openCameraLarge = { id: String -> openLarge(id, StreamKind.Camera) }
+    KeepScreenOn(model.status != CallStatus.Disconnected && model.participants.any { it.video != null || it.screenVideo != null })
     // Declared after the forgetting above, so a request on the first frame is not forgotten.
     LaunchedEffect(openShare) {
         val wanted = openShare ?: return@LaunchedEffect
-        if (model.participants.any { it.id == wanted && it.live }) openLarge(wanted)
+        if (model.participants.any { it.id == wanted && it.live }) openShareLarge(wanted)
         onShareOpened()
     }
     // Back from the large view returns to the grid; fullscreen handles its own Back.
-    BackHandler(enabled = sharer != null && !fullscreen) { focusedId = null }
+    BackHandler(enabled = focused != null && !fullscreen) { focusedId = null }
     // Leaving the call view watches nothing: its tiles' cameras and shares (and share audio) stop
     // downloading until it is open again. Here, not in the grid, so switching between the grid and
     // the large share does not drop and resubscribe a stream.
@@ -205,24 +236,26 @@ fun VoiceCallScreen(
                             tone = TextTone.Secondary,
                         )
                     }
-                } else if (sharer != null) {
-                    FocusedShare(
-                        sharer,
+                } else if (focused != null) {
+                    FocusedStream(
+                        focused,
                         model.participants,
                         onBack = { focusedId = null },
                         onVideoTiles = onVideoTiles,
                         onOpenPerson = participants.open,
                         onFullscreen = { fullscreen = true },
                         onStopWatching = stopWatching,
-                        onOpenShare = openLarge,
+                        onOpenShare = openShareLarge,
+                        onOpenCamera = openCameraLarge,
                     )
                 } else {
                     ParticipantGrid(
                         model.participants,
                         onVideoTiles = onVideoTiles,
-                        onOpenShare = openLarge,
+                        onOpenShare = openShareLarge,
                         onOpenPerson = participants.open,
                         onWatch = { id, kind -> participants.watch(id, kind, true) },
+                        onOpenCamera = openCameraLarge,
                     )
                 }
             }

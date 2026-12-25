@@ -52,8 +52,8 @@ import java.time.ZoneId
 private val none: () -> Unit = {}
 
 @Composable
-internal fun Call(model: VoiceCallModel, focused: String? = null, soundboard: (() -> Unit)? = null) =
-    VoiceCallScreen(model, none, none, none, none, none, onResume = none, focusedShare = focused, onSoundboard = soundboard)
+internal fun Call(model: VoiceCallModel, focused: String? = null, soundboard: (() -> Unit)? = null, camera: String? = null) =
+    VoiceCallScreen(model, none, none, none, none, none, onResume = none, focusedShare = focused, onSoundboard = soundboard, focusedCamera = camera)
 
 private val SOUNDS = listOf(
     CallSound("s1", "Airhorn", "\uD83D\uDCEF"),
