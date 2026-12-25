@@ -65,7 +65,7 @@ data class PrejoinModel(
 )
 
 /** The count under the pre-join's name (the desktop's `count_label`); `null` while loading. */
-fun prejoinCountLine(people: List<*>?): String? = when (people?.size) {
+fun prejoinCountLine(people: List<PrejoinPerson>?): String? = when (people?.size) {
     null -> null
     0 -> "Nobody's here yet"
     1 -> "1 person here"

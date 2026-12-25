@@ -773,7 +773,8 @@ class VoiceStore(
     /** Reads the open sheet again, keeping what the sheet itself knows: the mic and a running join. */
     private fun rereadPrejoin() {
         val room = prejoinRoom ?: return
-        val read = runCatching { core.prejoin(room.communityId, room.channelId) }.getOrNull() ?: return
+        val community = room.communityId ?: return
+        val read = runCatching { core.prejoin(community, room.channelId) }.getOrNull() ?: return
         // Closed, or another room's, by the time core answered.
         if (prejoinRoom != room) return
         val shown = prejoinState.value ?: return
