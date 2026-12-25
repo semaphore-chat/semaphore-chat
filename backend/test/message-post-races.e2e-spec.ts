@@ -152,9 +152,10 @@ describe('Posting while rows are deleted (e2e)', () => {
   it('a reply against its parent being deleted', async () => {
     const member = await newMember();
     const channelId = await newChannel();
-    const parent = (await send(owner, channelId).expect(201)).body as {
-      id: string;
-    };
+    // Not sent: a send's read mark, which nothing awaits, would count as blocked
+    const parent = await db.message.create({
+      data: { channelId, authorId: member.id },
+    });
     const blocker = locks.hold(
       (tx) =>
         tx.$queryRaw`SELECT 1 FROM "Message" WHERE id = ${parent.id} FOR UPDATE`,
