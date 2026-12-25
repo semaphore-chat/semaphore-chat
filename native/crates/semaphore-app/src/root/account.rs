@@ -1254,6 +1254,7 @@ impl AppRoot {
             links_blocked: registrar.as_ref().and_then(|links| links.blocked()),
             update,
             update_enabled,
+            auto_update: settings.auto_update,
             update_note,
             log_folder: true,
             debug_logging,
@@ -1444,6 +1445,7 @@ impl AppRoot {
             DesktopAppEvent::SetCloseToTray(on) => self.set_close_to_tray(on, cx),
             DesktopAppEvent::SetOpenLinks(on) => self.set_open_links(on, cx),
             DesktopAppEvent::CheckForUpdates => self.check_for_updates(cx),
+            DesktopAppEvent::SetAutoUpdate(on) => self.set_auto_update(on, cx),
             DesktopAppEvent::OpenLogFolder => {
                 // The app's open seam, so tests and rigs record it instead of opening anything.
                 let dir = crate::logging::logs_dir(&self.config.data_dir);

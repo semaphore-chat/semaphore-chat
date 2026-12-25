@@ -665,6 +665,8 @@ pub struct DesktopAppState {
     /// Whether "Check for updates" does anything (a feed is configured and this install kind can
     /// update at all).
     pub update_enabled: bool,
+    /// "Check for updates automatically", shown only where `update_enabled`.
+    pub auto_update: bool,
     /// Why updates aren't offered, when they aren't.
     pub update_note: Option<String>,
     /// Whether the app has a log folder, which shows the log controls in About.
@@ -684,6 +686,8 @@ pub enum DesktopAppEvent {
     ChangeServer,
     /// W13: "Check for updates".
     CheckForUpdates,
+    /// "Check for updates automatically".
+    SetAutoUpdate(bool),
     /// "Open log folder": the owner opens the logs directory through its open seam.
     OpenLogFolder,
     /// "Debug logging": record at debug level for 24 hours, or stop at once.
