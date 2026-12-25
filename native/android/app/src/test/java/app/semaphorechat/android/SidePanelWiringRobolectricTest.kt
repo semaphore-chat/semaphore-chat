@@ -111,6 +111,7 @@ class SidePanelWiringRobolectricTest {
     private lateinit var side: SidePanelWiring
     private var menuOver: String? = null
     private var showDm by mutableStateOf(false)
+    private var account by mutableStateOf("server|u-me")
 
     @Before
     fun clearPrefs() {
@@ -130,7 +131,7 @@ class SidePanelWiringRobolectricTest {
             SemaphoreTheme(palette) {
                 KitRoot {
                     val routes by model.navigator.stack.collectAsState()
-                    shown = rememberOpenSheets(anchorOf(routes))
+                    shown = rememberOpenSheets(anchorOf(routes), account)
                     side = SidePanelWiring(model, shown, prefs, range, routes)
                     menuOver = memberMenuOver(model, shown, side.panel, "c1")
                     if (showDm) {
@@ -262,20 +263,90 @@ class SidePanelWiringRobolectricTest {
      * A killed process: the new one starts on the start screen, and opens the saved place once the
      * session is back. The sheets' saved state is restored over the start screen.
      */
-    @Test
-    fun pinsComeBackAfterAProcessDeath() {
+    private fun afterProcessDeath(vararg stack: Route, signedInAs: String = account, open: () -> Unit) {
         val tester = StateRestorationTester(rule)
-        show(home, general) { screen ->
+        show(*stack) { screen ->
             tester.setContent {
                 screen()
                 DisposableEffect(Unit) { onDispose { model.navigator.replace(Route.Start) } }
             }
         }
-        act { openPinsFromMenu(model, shown, "general") }
+        act(open)
         tester.emulateSavedInstanceStateRestore()
+        account = signedInAs
         act { model.navigator.replace(Route.Community(null)) }
-        act { model.navigator.replace(home, general) }
+        act { model.navigator.replace(*stack) }
+    }
+
+    @Test
+    fun pinsComeBackAfterAProcessDeath() {
+        afterProcessDeath(home, general) { openPinsFromMenu(model, shown, "general") }
         assertEquals(SidePanel.Pins("c1", "general"), side.panel)
+    }
+
+    @Test
+    fun aProfileComesBackAfterAProcessDeath() {
+        afterProcessDeath(home, general) { shown.profileUser = "u-sam" }
+        assertEquals("u-sam", shown.profileUser)
+        assertNull(shown.profileFromCall)
+    }
+
+    @Test
+    fun aProfileOpenedFromACallComesBackWithTheCallsCommunity() {
+        afterProcessDeath(home, general) { shown.openCallProfile("u-sam", "c2") }
+        assertEquals("u-sam", shown.profileUser)
+        assertEquals("c2", shown.profileFromCall)
+    }
+
+    @Test
+    fun membersComeBackAfterAProcessDeath() {
+        range = WidthRange.Compact
+        afterProcessDeath(home, general) { side.openMembers() }
+        assertTrue(shown.members)
+    }
+
+    @Test
+    fun dmDetailsComeBackAfterAProcessDeath() {
+        range = WidthRange.Compact
+        afterProcessDeath(Route.Inbox, Route.Dm("g1")) { side.openDmDetails() }
+        assertEquals(DmSheet.Details, shown.dmSheet)
+    }
+
+    @Test
+    fun theNewMessagePickerComesBackAfterAProcessDeath() {
+        afterProcessDeath(Route.Inbox) { shown.composing = true }
+        assertTrue(shown.composing)
+    }
+
+    @Test
+    fun addFriendComesBackAfterAProcessDeath() {
+        afterProcessDeath(Route.Inbox, Route.Friends) { shown.addingFriend = true }
+        assertTrue(shown.addingFriend)
+    }
+
+    @Test
+    fun anotherAccountDoesNotGetTheSheetsAfterAProcessDeath() {
+        afterProcessDeath(Route.Inbox, Route.Friends, signedInAs = "server|u-other") {
+            shown.profileUser = "u-sam"
+            shown.addingFriend = true
+        }
+        assertNull(shown.profileUser)
+        assertFalse(shown.addingFriend)
+    }
+
+    @Test
+    fun signingOutDropsAnOpenSheet() {
+        show(Route.Inbox, Route.Friends)
+        act { shown.profileUser = "u-sam" }
+        act { model.navigator.replace(Route.SignIn) }
+        act { model.navigator.replace(Route.Inbox, Route.Friends) }
+        assertNull(shown.profileUser)
+    }
+
+    @Test
+    fun theChannelMenuStaysClosedAfterAProcessDeath() {
+        afterProcessDeath(home, general) { shown.channelMenuFor = "general" }
+        assertNull(shown.channelMenuFor)
     }
 
     @Test

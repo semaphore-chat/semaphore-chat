@@ -97,9 +97,9 @@ internal class OpenSheets(
 internal fun profileCommunityOf(fromCall: String?, listed: String?, sheetRoute: Route): String? =
     if (fromCall != null) fromCall.ifEmpty { null } else listed ?: (sheetRoute as? Route.Thread)?.communityId
 
-/** The open sheets' state. [sheetRoute] is the screen on top. */
+/** The open sheets' state. [sheetRoute] is the screen on top, [account] whose it is. */
 @Composable
-internal fun rememberOpenSheets(sheetRoute: Route): OpenSheets {
+internal fun rememberOpenSheets(sheetRoute: Route, account: String): OpenSheets {
     val audio = remember { mutableStateOf(false) }
     val callMenu = remember { mutableStateOf(false) }
     val soundboard = remember { mutableStateOf(false) }
@@ -107,18 +107,19 @@ internal fun rememberOpenSheets(sheetRoute: Route): OpenSheets {
     val micSettings = rememberSaveable { mutableStateOf(false) }
     val cameraSettings = rememberSaveable { mutableStateOf(false) }
     // The inbox's New message picker and a conversation's sheets: they belong to the screen they
-    // opened on, so another one starts them closed.
-    val composing = rememberSaveable(sheetRoute) { mutableStateOf(false) }
-    val dmSheet = rememberSaveable(sheetRoute) { mutableStateOf(DmSheet.None) }
-    val members = rememberSaveable(sheetRoute) { mutableStateOf(false) }
+    // opened on, so another one starts them closed. A killed process brings them back there.
+    val composing = rememberPlacedState(sheetRoute, account, false)
+    val dmSheet = rememberPlacedState(sheetRoute, account, DmSheet.None)
+    val members = rememberPlacedState(sheetRoute, account, false)
+    // A long-press menu: it doesn't come back.
     val channelMenuFor = rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
-    val pinsFor = rememberPlacedState(sheetRoute)
+    val pinsFor = rememberPlacedState<String?>(sheetRoute, account, null)
     // A person's profile (their user id), over the screen or over the members or details sheet it
     // was opened from, which shows again when it closes.
-    val profileUser = rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
-    val profileCall = rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
+    val profileUser = rememberPlacedState<String?>(sheetRoute, account, null)
+    val profileCall = rememberPlacedState<String?>(sheetRoute, account, null)
     // Friends' Add friend search, over the Friends screen.
-    val addingFriend = rememberSaveable(sheetRoute) { mutableStateOf(false) }
+    val addingFriend = rememberPlacedState(sheetRoute, account, false)
     return OpenSheets(audio, callMenu, soundboard, micSettings, cameraSettings, composing, dmSheet, members, channelMenuFor, pinsFor, profileUser, profileCall, addingFriend)
 }
 
