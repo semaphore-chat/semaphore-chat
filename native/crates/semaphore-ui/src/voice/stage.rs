@@ -376,6 +376,11 @@ impl VoiceStage {
         }
     }
 
+    /// The call as this view was last handed it.
+    pub fn model(&self) -> &VoiceStageModel {
+        &self.model
+    }
+
     pub fn set_model(&mut self, model: VoiceStageModel, cx: &mut Context<Self>) {
         // Leaving the call forgets the view, as the web's `SetDisconnected`: the next call starts
         // on the grid with nothing hidden. So does a move straight to another room (core's
@@ -2316,15 +2321,19 @@ impl Render for VoiceStage {
                     .child(ToastAnchor::new()),
             )
             .children(fill)
-            .children(in_call.then(|| {
-                voice_bar(
-                    &self.model,
-                    &self.soundboard,
-                    narrow,
-                    self.controller.clone(),
-                    cx,
-                )
-            }))
+            .children(
+                in_call
+                    .then(|| {
+                        voice_bar(
+                            &self.model,
+                            &self.soundboard,
+                            narrow,
+                            self.controller.clone(),
+                            cx,
+                        )
+                    })
+                    .flatten(),
+            )
             // Last in paint order, so every tile has reported by now.
             .child(
                 canvas(

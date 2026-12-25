@@ -336,6 +336,85 @@ fn the_menus_mute_soundboard_is_saved_and_reaches_core(cx: &mut TestAppContext) 
     }
 }
 
+/// A join the engine drops for a reason it names is an ending with its own words, not a failed
+/// join.
+#[gpui_kit::test]
+fn a_join_dropped_for_a_named_reason_shows_that_endings_notice(cx: &mut TestAppContext) {
+    let mut app = sound_app(cx, |_| {});
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    *app.core.media.report_during_connect.lock().unwrap() =
+        Some(semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Disconnected,
+            error: Some("DuplicateIdentity".into()),
+            ..Default::default()
+        });
+    cx.update_window(app.app.window, |_, window, cx| {
+        app.app.root.update(cx, |root, cx| {
+            root.join_from_card(CHANNEL.into(), window, cx)
+        })
+    })
+    .expect("window");
+    app.pump(cx);
+    // This rig's root doesn't hear core: tell it, as `on_core` would.
+    app.app.root.update(cx, |root, cx| {
+        root.calls_on_core(
+            &semaphore_core::CoreEvent::ViewChanged {
+                view: semaphore_core::model::ViewKey::Voice,
+            },
+            cx,
+        )
+    });
+    assert_eq!(
+        app.app
+            .root
+            .read_with(cx, |root, _| root.voice_notice())
+            .as_deref(),
+        Some("You joined from another device")
+    );
+}
+
+/// Core keeps no timer: the app draws the call again when my timeout's time passes.
+#[gpui_kit::test]
+fn the_call_is_drawn_again_when_my_timeout_passes(cx: &mut TestAppContext) {
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    // The rig's clock starts at 1 000 s.
+    *rig.backend.capabilities.lock().unwrap() = Some(serde_json::json!({
+        "communityId": "comm",
+        "channels": [{
+            "channelId": CHANNEL, "view": true, "post": true, "attach": true, "react": true,
+            "threadReply": true, "connect": true, "speak": false, "video": true, "share": true,
+            "managePermissions": false, "postingRoleNames": [],
+            "pin": true, "deleteAny": true, "seeRemoved": true,
+            "timedOutUntil": "1970-01-01T00:20:00.000Z",
+        }],
+    }));
+    let mut app = app_over(cx, 900., rig, |_| {});
+    let clock = app.core.clock.clone();
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    app.pump(cx);
+    app.app.root.update(cx, |root, cx| root.refresh_stage(cx));
+    // The call view's copy of the call: only a refresh changes it.
+    let shown = |app: &App, cx: &mut TestAppContext| {
+        app.app.root.read_with(cx, |root, cx| {
+            let stage = root.stage.as_ref().expect("the call view");
+            stage.read(cx).model().timed_out_until.clone()
+        })
+    };
+    assert!(shown(&app, cx).is_some(), "the timeout runs");
+
+    clock.advance(200_000);
+    // The app's test clock reads 0, so its timer is set for the whole 1 200 s.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1_200));
+    cx.run_until_parked();
+    assert_eq!(shown(&app, cx), None, "drawn again, with nothing from core");
+}
+
 /// #1270: the menu's "Remove from call" asks first, then takes them out; the confirm goes when
 /// they leave the call unanswered (#1274: and when they turn out to be out of reach).
 #[gpui_kit::test]

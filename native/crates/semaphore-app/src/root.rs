@@ -651,7 +651,12 @@ impl AppRoot {
         });
         let connected = voice.status == VoiceStatus::Connected;
         let timed_out_until = self.timed_out_until_label(&core);
+        let mic_failed = self
+            .voice
+            .as_ref()
+            .is_some_and(|voice| mic_failed(voice.engine.snapshot().audio_error.as_deref()));
         VoiceStageModel {
+            mic_failed,
             timed_out_until,
             reconnect_attempt: voice.reconnect_attempt,
             voice,
@@ -675,8 +680,10 @@ impl AppRoot {
     /// channel: what the mic, camera and share say when they can't be used.
     fn timed_out_until_label(&self, core: &semaphore_core::Core) -> Option<String> {
         let until = core.voice_timed_out_until_ms()?;
-        let time = self.config.time;
-        (until > time.now.now_ms()).then(|| semaphore_ui::voice::prejoin::until_label(&time, until))
+        Some(semaphore_ui::voice::prejoin::until_label(
+            &self.config.time,
+            until,
+        ))
     }
 
     /// Push to talk is on in settings and this call supports it: the mode the key and the bar's
@@ -830,6 +837,7 @@ impl AppRoot {
             self.call_in_room();
         }
         self.apply_server_mute(model.voice.server_muted);
+        self.keep_call_timeout(cx);
         self.keep_stats_polled(calls::polls_stats(&model.voice), cx);
         // The call sending the camera ends the test: the engine let go of the camera when it
         // opened its own, and the tab says why it can't start another.
@@ -1855,23 +1863,13 @@ impl AppRoot {
 
     /// The narrow bar's "more": the screen share, which has no room on the bar, and settings.
     fn more_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let local = self
-            .core()
-            .map(|core| core.voice().local)
-            .unwrap_or_default();
+        let screen = self.stage_model().controls().map(|c| c.screen);
         let recording = self.core().is_some_and(|core| {
             matches!(
                 core.voice().replay,
                 semaphore_core::model::ReplayState::Recording { .. }
             )
         });
-        let look = semaphore_ui::voice::ShareLook::of(&local.screen, local.may_share);
-        let share_label = semaphore_ui::voice::screen_label_for(
-            look,
-            self.core()
-                .and_then(|core| self.timed_out_until_label(&core))
-                .as_deref(),
-        );
         let this = cx.entity().downgrade();
         let (share, settings, close, done) =
             (this.clone(), this.clone(), this.clone(), this.clone());
@@ -1886,47 +1884,48 @@ impl AppRoot {
             .body(
                 Menu::new(
                     "Call options",
-                    vec![
-                        MenuItem::new("more-share", share_label, move |_, cx| {
-                            share
-                                .update(cx, |root, cx| {
-                                    shut(root, cx);
-                                    if let Some(voice) = &root.voice {
-                                        voice.toggle_screen_share();
-                                    }
-                                })
-                                .ok();
+                    screen
+                        .map(|screen| {
+                            MenuItem::new("more-share", screen.label.clone(), move |_, cx| {
+                                share
+                                    .update(cx, |root, cx| {
+                                        shut(root, cx);
+                                        if let Some(voice) = &root.voice {
+                                            voice.toggle_screen_share();
+                                        }
+                                    })
+                                    .ok();
+                            })
+                            .disabled(!screen.enabled())
                         })
-                        .disabled(!look.clickable()),
-                    ]
-                    .into_iter()
-                    .chain(recording.then(|| {
-                        // W4: Capture, while the replay buffer records.
-                        MenuItem::new("more-capture", "Capture replay", move |window, cx| {
-                            capture
-                                .update(cx, |root, cx| {
-                                    shut(root, cx);
-                                    root.open_capture(window, cx);
-                                })
-                                .ok();
-                        })
-                    }))
-                    .chain([MenuItem::new(
-                        "more-settings",
-                        "Voice settings",
-                        move |_, cx| {
-                            settings
-                                .update(cx, |root, cx| {
-                                    shut(root, cx);
-                                    root.open_settings(
-                                        semaphore_ui::settings::SettingsTab::VoiceVideo,
-                                        cx,
-                                    );
-                                })
-                                .ok();
-                        },
-                    )])
-                    .collect::<Vec<_>>(),
+                        .into_iter()
+                        .chain(recording.then(|| {
+                            // W4: Capture, while the replay buffer records.
+                            MenuItem::new("more-capture", "Capture replay", move |window, cx| {
+                                capture
+                                    .update(cx, |root, cx| {
+                                        shut(root, cx);
+                                        root.open_capture(window, cx);
+                                    })
+                                    .ok();
+                            })
+                        }))
+                        .chain([MenuItem::new(
+                            "more-settings",
+                            "Voice settings",
+                            move |_, cx| {
+                                settings
+                                    .update(cx, |root, cx| {
+                                        shut(root, cx);
+                                        root.open_settings(
+                                            semaphore_ui::settings::SettingsTab::VoiceVideo,
+                                            cx,
+                                        );
+                                    })
+                                    .ok();
+                            },
+                        )])
+                        .collect::<Vec<_>>(),
                 )
                 // The dialog's body, not a floating menu: not a layer of its own.
                 .inline()
@@ -1950,6 +1949,11 @@ impl AppRoot {
                 close.update(cx, shut).ok();
             })
     }
+}
+
+/// Whether the engine's audio trouble is the microphone's (the speakers' says "speakers:").
+fn mic_failed(audio_error: Option<&str>) -> bool {
+    audio_error.is_some_and(|error| error.starts_with("microphone:"))
 }
 
 /// Core's side of an OS event. On the net runtime: `resume` and `network_changed` reach the socket,
@@ -2286,6 +2290,19 @@ impl AppRoot {
 /// "Loading" for a screen reader (the kit's spinner is decorative without a label).
 fn app_loader(id: &'static str) -> Spinner {
     Spinner::new(id).size(IconSize::Xl).label("Loading")
+}
+
+#[cfg(test)]
+mod mic_failed_tests {
+    use super::mic_failed;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn only_the_microphones_trouble_counts() {
+        assert!(mic_failed(Some("microphone: no device")));
+        assert!(!mic_failed(Some("speakers: no device")));
+        assert!(!mic_failed(None));
+    }
 }
 
 #[cfg(test)]

@@ -14,11 +14,15 @@ use crate::kit::{AppFrame, CallStack, PhonePane, ThreeIslands};
 use crate::stories::Story;
 use crate::theme::{self, DEFAULT_BASE, SemTheme, ThemeInput};
 use crate::voice::{
-    CallStats, NoController, QualityLevel, ShareLook, SoundboardBar, VideoFrames, test_card,
+    CallStats, NoController, PttState, QualityLevel, SoundboardBar, VideoFrames, VoiceStageModel,
+    test_card,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{JoinFailureClass, SendingVideo, VoiceEndReason};
+use semaphore_core::model::{
+    CallNotice, JoinFailureClass, LocalMediaView, LocalShare, SendingVideo, VoiceEndReason,
+    VoiceRoom, VoiceStatus, VoiceView, call_ended_notice, join_failed_notice,
+};
 use semaphore_design::lounge::{self as t, SPACE_SM};
 use semaphore_design::{Intensity, Mode};
 use std::rc::Rc;
@@ -32,7 +36,7 @@ struct Scene {
     sharing: bool,
     /// Watched tiles have frames (otherwise they wait for their first).
     frames: bool,
-    notice: Option<VoiceNoticeModel>,
+    notice: Option<CallNotice>,
     extras: BarExtras,
     card: Option<CardScene>,
 }
@@ -55,32 +59,71 @@ struct BarExtras {
     inner_width: Option<f32>,
 }
 
-fn connected() -> CallBarModel {
-    CallBarModel {
-        room: "Squad Up".into(),
-        is_dm: false,
-        phase: CallPhase::Connected,
-        muted: false,
-        transmitting: false,
-        speaking: false,
-        mode: MicMode::Toggle,
-        server_muted: false,
-        speak_blocked: false,
-        timed_out_until: None,
-        deafened: false,
-        talking: None,
-        sharing_screen: false,
-        camera: ShareLook::Off,
-        screen: ShareLook::Off,
-        replay_recording: false,
-        quality: QualityLevel::Good,
+/// A connected call with everything allowed: what the bar's stories edit.
+fn call() -> VoiceStageModel {
+    VoiceStageModel {
+        voice: VoiceView {
+            status: VoiceStatus::Connected,
+            rights_known: true,
+            room: Some(VoiceRoom::Channel {
+                channel_id: "vc".into(),
+                community_id: Some("c".into()),
+            }),
+            local: LocalMediaView {
+                may_speak: true,
+                may_camera: true,
+                may_share: true,
+                ..LocalMediaView::default()
+            },
+            ..VoiceView::default()
+        },
+        channel_name: "Squad Up".into(),
+        local_quality: QualityLevel::Good,
         stats: Some(CallStats {
             rtt_ms: Some(38),
             loss_tenths: Some(2),
             jitter_ms: Some(3),
             sending: None,
         }),
+        ..VoiceStageModel::default()
     }
+}
+
+fn connected() -> CallBarModel {
+    CallBarModel::from_stage(&call()).expect("a call")
+}
+
+/// The bar of an edited call.
+fn staged(edit: impl FnOnce(&mut VoiceStageModel)) -> Scene {
+    let mut stage = call();
+    edit(&mut stage);
+    let mut scene = scene(|_| {});
+    scene.bar = CallBarModel::from_stage(&stage);
+    scene
+}
+
+fn muted(stage: &mut VoiceStageModel) {
+    stage.voice.muted = true;
+    stage.voice.mic_off = true;
+}
+
+fn timed_out(stage: &mut VoiceStageModel) {
+    stage.voice.local.may_speak = false;
+    stage.voice.local.may_camera = false;
+    stage.voice.local.may_share = false;
+    stage.timed_out_until = Some("3:40 PM".into());
+}
+
+fn push_to_talk(stage: &mut VoiceStageModel, held: bool) {
+    stage.ptt = Some(PttState {
+        held,
+        key_label: "V".into(),
+    });
+}
+
+fn with_extras(mut scene: Scene, extras: BarExtras) -> Scene {
+    scene.extras = extras;
+    scene
 }
 
 /// A connected bar with `extras`.
@@ -135,7 +178,7 @@ fn with_tiles(tiles: Vec<SurfaceTile>, sharing: bool) -> Scene {
     scene
 }
 
-fn notice(model: VoiceNoticeModel) -> Scene {
+fn notice(model: CallNotice) -> Scene {
     Scene {
         mode: Mode::Dark,
         bar: None,
@@ -334,53 +377,56 @@ pub fn stories() -> Vec<Story> {
         story!("shell-call-bar-speaking", || scene(
             |bar| bar.speaking = true
         )),
-        story!("shell-call-bar-recording", || scene(|bar| {
-            bar.screen = ShareLook::On;
-            bar.sharing_screen = true;
-            bar.replay_recording = true;
+        story!("shell-call-bar-recording", || {
+            let mut scene = staged(|stage| stage.voice.local.screen = LocalShare::On);
+            if let Some(bar) = &mut scene.bar {
+                bar.replay_recording = true;
+            }
+            scene
+        }),
+        story!("shell-call-bar-muted", || staged(muted)),
+        story!("shell-call-bar-muted-light", || light(staged(muted))),
+        story!("shell-call-bar-server-muted", || staged(|stage| {
+            stage.voice.server_muted = true;
+            stage.voice.muted = true;
         })),
-        story!("shell-call-bar-muted", || scene(|bar| bar.muted = true)),
-        story!("shell-call-bar-muted-light", || light(scene(|bar| bar
-            .muted =
-            true))),
-        story!("shell-call-bar-server-muted", || scene(|bar| bar
-            .server_muted =
+        story!("shell-call-bar-cannot-speak", || staged(|stage| {
+            stage.voice.local.may_speak = false;
+        })),
+        story!("shell-call-bar-timed-out", || staged(timed_out)),
+        story!("shell-call-bar-timed-out-light", || light(staged(
+            timed_out
+        ))),
+        story!("shell-call-bar-mic-failed", || staged(|stage| stage
+            .mic_failed =
             true)),
-        story!("shell-call-bar-cannot-speak", || scene(|bar| {
-            bar.speak_blocked = true;
+        story!("shell-call-bar-deafened", || staged(|stage| {
+            stage.voice.muted = true;
+            stage.voice.deafened = true;
         })),
-        story!("shell-call-bar-timed-out", || scene(|bar| {
-            bar.speak_blocked = true;
-            bar.timed_out_until = Some("3:40 PM".into());
-            bar.camera = ShareLook::NotAllowed;
-            bar.screen = ShareLook::NotAllowed;
-        })),
-        story!("shell-call-bar-timed-out-light", || light(scene(|bar| {
-            bar.speak_blocked = true;
-            bar.timed_out_until = Some("3:40 PM".into());
-            bar.camera = ShareLook::NotAllowed;
-            bar.screen = ShareLook::NotAllowed;
-        }))),
-        story!("shell-call-bar-deafened", || scene(|bar| {
-            bar.muted = true;
-            bar.deafened = true;
-        })),
-        story!("shell-call-bar-deafened-mic-on", || scene(|bar| bar
+        story!("shell-call-bar-deafened-mic-on", || staged(|stage| stage
+            .voice
             .deafened =
             true)),
-        story!("shell-call-bar-ptt-key", || scene(
-            |bar| bar.mode = MicMode::PushToTalk { key: "V".into() }
-        )),
-        story!("shell-call-bar-ptt-key-held", || scene(|bar| {
-            bar.mode = MicMode::PushToTalk { key: "V".into() };
-            bar.transmitting = true;
+        story!("shell-call-bar-ptt-key", || staged(|stage| push_to_talk(
+            stage, false
+        ))),
+        story!("shell-call-bar-ptt-key-held", || staged(|stage| {
+            push_to_talk(stage, true);
+        })),
+        story!("shell-call-bar-ptt-muted", || staged(|stage| {
+            push_to_talk(stage, false);
+            muted(stage);
         })),
         story!("shell-call-bar-joining", || scene(
             |bar| bar.phase = CallPhase::Connecting
         )),
-        story!("shell-call-bar-reconnecting", || scene(
-            |bar| bar.phase = CallPhase::Reconnecting(2)
-        )),
+        story!("shell-call-bar-reconnecting", || staged(|stage| {
+            stage.voice.status = VoiceStatus::Reconnecting;
+            stage.voice.rights_known = false;
+            stage.voice.local = LocalMediaView::default();
+            stage.reconnect_attempt = Some(2);
+        })),
         story!("shell-call-bar-long-name", || scene(|bar| {
             bar.room = "The extremely long voice room name for the Friday night raid".into();
             bar.talking = Some("a-person-with-a-very-long-display-name".into());
@@ -390,19 +436,24 @@ pub fn stories() -> Vec<Story> {
             bar.is_dm = true;
         })),
         // Row two's Camera and Share, More, and the connection's bars.
-        story!("shell-call-bar-camera-on", || scene(
-            |bar| bar.camera = ShareLook::On
-        )),
-        story!("shell-call-bar-sharing", || scene(|bar| {
-            bar.screen = ShareLook::On;
-            bar.sharing_screen = true;
+        story!("shell-call-bar-camera-on", || staged(|stage| stage
+            .voice
+            .local
+            .camera =
+            LocalShare::On)),
+        story!("shell-call-bar-sharing", || staged(|stage| stage
+            .voice
+            .local
+            .screen =
+            LocalShare::On)),
+        story!("shell-call-bar-share-failed", || staged(|stage| {
+            stage.voice.local.screen = LocalShare::Failed {
+                message: "the picker was closed".into(),
+            };
         })),
-        story!("shell-call-bar-share-failed", || scene(
-            |bar| bar.screen = ShareLook::Failed
-        )),
-        story!("shell-call-bar-shares-not-allowed", || scene(|bar| {
-            bar.camera = ShareLook::NotAllowed;
-            bar.screen = ShareLook::NotAllowed;
+        story!("shell-call-bar-shares-not-allowed", || staged(|stage| {
+            stage.voice.local.may_camera = false;
+            stage.voice.local.may_share = false;
         })),
         story!("shell-call-bar-more-open", || extra(
             |_| {},
@@ -446,8 +497,8 @@ pub fn stories() -> Vec<Story> {
                 ..BarExtras::default()
             }
         )),
-        story!("shell-call-bar-narrow-folded", || extra(
-            |bar| bar.camera = ShareLook::On,
+        story!("shell-call-bar-narrow-folded", || with_extras(
+            staged(|stage| stage.voice.local.camera = LocalShare::On),
             BarExtras {
                 more_open: true,
                 inner_width: Some(180.),
@@ -496,17 +547,17 @@ pub fn stories() -> Vec<Story> {
                 ..BarExtras::default()
             }
         ))),
-        story!("shell-call-bar-connection-sending", || extra(
-            |bar| {
-                bar.camera = ShareLook::On;
-                if let Some(stats) = &mut bar.stats {
+        story!("shell-call-bar-connection-sending", || with_extras(
+            staged(|stage| {
+                stage.voice.local.camera = LocalShare::On;
+                if let Some(stats) = &mut stage.stats {
                     stats.sending = Some(SendingVideo {
                         width: 1920,
                         height: 1080,
                         fps: 30,
                     });
                 }
-            },
+            }),
             BarExtras {
                 connection_open: true,
                 ..BarExtras::default()
@@ -747,14 +798,6 @@ pub fn stories() -> Vec<Story> {
 }
 
 /// A call that ended for `reason`.
-fn ended(reason: VoiceEndReason) -> VoiceNoticeModel {
-    ended_notice(&semaphore_core::model::VoiceEnded {
-        room: semaphore_core::model::VoiceRoom::Dm {
-            dm_group_id: "d".into(),
-        },
-        reason,
-        while_reconnecting: reason == VoiceEndReason::ReconnectFailed,
-        error: None,
-        options: Default::default(),
-    })
+fn ended(reason: VoiceEndReason) -> CallNotice {
+    call_ended_notice(reason)
 }
