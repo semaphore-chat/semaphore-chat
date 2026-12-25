@@ -73,7 +73,6 @@ import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.VoiceJoinOptions
-import uniffi.semaphore.VoicePreJoinView
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.VoiceStatus
 import uniffi.semaphore.VoiceView
@@ -94,7 +93,7 @@ private const val TAG = "SemaphoreVoice"
 interface VoiceCore {
     fun view(): VoiceView
 
-    fun prejoin(communityId: String, channelId: String): VoicePreJoinView
+    fun prejoin(communityId: String, channelId: String): PrejoinRead
 
     suspend fun join(channelId: String, options: VoiceJoinOptions)
 
@@ -164,8 +163,8 @@ interface VoiceCore {
 class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override fun view(): VoiceView = core.voice()
 
-    override fun prejoin(communityId: String, channelId: String): VoicePreJoinView =
-        core.voicePrejoin(communityId, channelId)
+    override fun prejoin(communityId: String, channelId: String): PrejoinRead =
+        prejoinRead(core.voicePrejoin(communityId, channelId), core.channels(communityId))
 
     override suspend fun join(channelId: String, options: VoiceJoinOptions) =
         core.joinVoiceWith(channelId, options)
@@ -676,6 +675,13 @@ class VoiceStore(
                 .collectMerged { refresh() }
         }
         work.launch { refresh() }
+        // People arrive, leave and are muted while the sheet is open (and may not be known yet
+        // when it opens).
+        work.launch {
+            events.filterIsInstance<CoreEvent.ViewChanged>()
+                .filter { it.view == ViewKey.Voice }
+                .collectMerged { rereadPrejoin() }
+        }
         // Without its service the call dies, silently, once the app is off screen: say so instead.
         val refusedBefore = platform.startsRefused.value
         work.launch { platform.startsRefused.filter { it != refusedBefore }.collect { serviceRefused() } }
@@ -759,9 +765,19 @@ class VoiceStore(
             joinErrorState.value = null
             dmJoin = null
             prejoinRoom = VoiceRoomRef(communityId, channelId)
-            val view = runCatching { core.prejoin(communityId, channelId) }.getOrNull() ?: return@launch
-            prejoinState.value = prejoinModel(view, micDenied)
+            val read = runCatching { core.prejoin(communityId, channelId) }.getOrNull() ?: return@launch
+            prejoinState.value = prejoinModel(read, micDenied)
         }
+    }
+
+    /** Reads the open sheet again, keeping what the sheet itself knows: the mic and a running join. */
+    private fun rereadPrejoin() {
+        val room = prejoinRoom ?: return
+        val read = runCatching { core.prejoin(room.communityId, room.channelId) }.getOrNull() ?: return
+        // Closed, or another room's, by the time core answered.
+        if (prejoinRoom != room) return
+        val shown = prejoinState.value ?: return
+        prejoinState.value = prejoinModel(read, shown.micDenied).copy(joiningMuted = shown.joiningMuted)
     }
 
     /** The sheet closed. A join already on its way still finishes and opens the call. */

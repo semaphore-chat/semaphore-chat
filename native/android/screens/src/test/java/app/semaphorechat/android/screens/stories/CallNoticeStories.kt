@@ -15,7 +15,7 @@ import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.CallEndedModel
 import app.semaphorechat.android.screens.CallEndedNotice
 import app.semaphorechat.android.screens.JoinMode
-import app.semaphorechat.android.screens.PersonItem
+import app.semaphorechat.android.screens.PrejoinPerson
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.PrejoinModel
 import app.semaphorechat.android.screens.JoinFailureAlert
@@ -25,9 +25,9 @@ import app.semaphorechat.android.screens.JoinFailureNotice
 private val none: () -> Unit = {}
 
 private val PEOPLE = listOf(
-    PersonItem("u-1", "Priya Raman", speaking = true),
-    PersonItem("u-2", "Sam Okafor"),
-    PersonItem("u-3", "Noor Haddad"),
+    PrejoinPerson("u-1", "Priya Raman"),
+    PrejoinPerson("u-2", "Sam Okafor"),
+    PrejoinPerson("u-3", "Noor Haddad"),
 )
 
 @Composable
@@ -41,6 +41,20 @@ private fun Prejoin(model: PrejoinModel) {
 val CALL_NOTICE_STORIES: List<Story> = listOf(
     Story("screen-voice-prejoin") {
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full))
+    },
+    Story("screen-voice-prejoin-marks") {
+        Prejoin(
+            PrejoinModel(
+                "Lounge",
+                listOf(
+                    PrejoinPerson("u-1", "Priya Raman", deafened = true),
+                    PrejoinPerson("u-2", "Sam Okafor", serverMuted = true),
+                    PrejoinPerson("u-3", "Noor Haddad"),
+                    PrejoinPerson("u-4", "A person with a very long display name that cannot fit on one line", deafened = true, serverMuted = true),
+                ),
+                JoinMode.Full,
+            ),
+        )
     },
     Story("screen-voice-prejoin-empty") {
         Prejoin(PrejoinModel("Standup", emptyList(), JoinMode.Full))
@@ -61,7 +75,7 @@ val CALL_NOTICE_STORIES: List<Story> = listOf(
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full, joiningMuted = false))
     },
     Story("screen-voice-prejoin-many") {
-        Prejoin(PrejoinModel("A voice room with a name too long to fit on a phone", (1..14).map { PersonItem("u-$it", if (it % 3 == 0) "A person with a very long display name indeed" else "Person $it") }, JoinMode.Full))
+        Prejoin(PrejoinModel("A voice room with a name too long to fit on a phone", (1..14).map { PrejoinPerson("u-$it", if (it % 3 == 0) "A person with a very long display name indeed" else "Person $it") }, JoinMode.Full))
     },
     Story("screen-voice-ended-retry") {
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { CallEndedNotice(CallEndedModel("Lounge", whileReconnecting = true), none, none) }

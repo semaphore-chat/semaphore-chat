@@ -51,7 +51,7 @@ import uniffi.semaphore.LocalShare
 import uniffi.semaphore.ReplayState
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.ShareVideoCodec
-import uniffi.semaphore.VoicePreJoinView
+import app.semaphorechat.android.PrejoinRead
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.VoiceDiagnosticsView
 import uniffi.semaphore.VoiceStatus
@@ -78,7 +78,7 @@ class TelecomCoreActionsTest {
 
         override suspend fun dmCallHasOthers(dmGroupId: String): Boolean = true
 
-        override fun prejoin(communityId: String, channelId: String): VoicePreJoinView = error("unused")
+        override fun prejoin(communityId: String, channelId: String): PrejoinRead = error("unused")
 
         override suspend fun join(channelId: String, options: uniffi.semaphore.VoiceJoinOptions) = Unit
 

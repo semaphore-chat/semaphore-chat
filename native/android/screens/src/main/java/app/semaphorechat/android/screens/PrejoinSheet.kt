@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
@@ -35,11 +36,23 @@ import app.semaphorechat.android.kit.voice.SpeakingAvatar
 /** `VoiceJoinMode`: which join controls the channel offers. */
 enum class JoinMode { None, ListenOnly, Full }
 
+/**
+ * Someone in the room, as far as it is known before joining: [deafened] and [serverMuted] are the
+ * server's presence marks. Their own mute is not known from outside the call, so there is no such mark.
+ */
+data class PrejoinPerson(
+    val id: String,
+    val name: String,
+    val avatarFileId: String? = null,
+    val deafened: Boolean = false,
+    val serverMuted: Boolean = false,
+)
+
 /** `VoicePreJoinView` plus what the device says about the microphone. */
 data class PrejoinModel(
     val roomName: String,
     /** Who is in the call now; `null` until the presence read has come back. */
-    val people: List<PersonItem>?,
+    val people: List<PrejoinPerson>?,
     val mode: JoinMode,
     /** The user refused the microphone permission: the join can only listen. */
     val micDenied: Boolean = false,
@@ -52,7 +65,7 @@ data class PrejoinModel(
 )
 
 /** The count under the pre-join's name (the desktop's `count_label`); `null` while loading. */
-fun prejoinCountLine(people: List<PersonItem>?): String? = when (people?.size) {
+fun prejoinCountLine(people: List<*>?): String? = when (people?.size) {
     null -> null
     0 -> "Nobody's here yet"
     1 -> "1 person here"
@@ -112,7 +125,10 @@ fun ColumnScope.PrejoinContent(
             people.forEach { person ->
                 ListRow(
                     person.name,
-                    leading = { SpeakingAvatar(person.name, colourId = person.id, size = AvatarSize.Md, speaking = person.speaking, picture = person.avatarFileId) },
+                    // One stop for TalkBack: the name, then the marks.
+                    modifier = Modifier.semantics(mergeDescendants = true) {},
+                    leading = { SpeakingAvatar(person.name, colourId = person.id, size = AvatarSize.Md, picture = person.avatarFileId) },
+                    trailing = { VoiceMarks(PersonItem(person.id, person.name, deafened = person.deafened, serverMuted = person.serverMuted), isLive = false) },
                 )
             }
         }
