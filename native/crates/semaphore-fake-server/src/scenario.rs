@@ -171,7 +171,9 @@ fn second_texts(root: &mut serde_json::Value) {
         "messagesByDmGroup",
         "threadRepliesByParent",
     ] {
-        let lists = root[key].as_object_mut().into_iter().flatten();
+        // Not `root[key]`: that would add a `null` where a scenario leaves the map out.
+        let map = root.get_mut(key).and_then(serde_json::Value::as_object_mut);
+        let lists = map.into_iter().flatten();
         for message in lists.flat_map(|(_, list)| list.as_array_mut().into_iter().flatten()) {
             let spans = message["spans"].as_array_mut().into_iter().flatten();
             for span in spans.filter(|span| span["type"] == "PLAINTEXT") {
@@ -455,4 +457,16 @@ fn sort_messages(messages: &mut [MessageDto]) {
 /// so equal timestamps still have one total order.
 pub fn sorted(messages: &mut [MessageDto]) {
     sort_messages(messages);
+}
+
+#[cfg(test)]
+mod second_tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_scenario_without_a_message_map_gets_none() {
+        let mut scenario = json!({ "messagesByChannel": {} });
+        super::second_texts(&mut scenario);
+        assert_eq!(scenario, json!({ "messagesByChannel": {} }));
+    }
 }

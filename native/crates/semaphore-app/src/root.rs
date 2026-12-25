@@ -134,6 +134,9 @@ fn share_settings_of(model: &ShareDialogModel) -> ShareSettings {
     }
 }
 
+/// One write to `servers.json` or `last-server`, waiting its turn.
+type ListJob = Box<dyn FnOnce() + Send>;
+
 pub struct AppRoot {
     config: Rc<AppConfig>,
     activity: Arc<Activity>,
@@ -169,6 +172,8 @@ pub struct AppRoot {
     startup: startup::Startup,
     /// The server the last-server file names, once written for this session.
     remembered: Option<String>,
+    /// The `servers.json` jobs' queue, made with the first of them ([`Self::list_job`]).
+    list_jobs: Option<async_channel::Sender<ListJob>>,
     os_watcher: Option<OsWatcher>,
     voice: Option<Arc<AppVoice>>,
     stage: Option<Entity<VoiceStage>>,
@@ -387,6 +392,7 @@ impl AppRoot {
             restore: Restore::Idle,
             startup: Default::default(),
             remembered: None,
+            list_jobs: None,
             os_watcher: None,
             voice: None,
             stage: None,
@@ -1121,21 +1127,45 @@ impl AppRoot {
 
     /// Off the main thread: what core's session says of the server in use goes into
     /// `servers.json`, and then `last_server`, if given, into its file.
-    fn record_server(&self, last_server: Option<String>) {
+    fn record_server(&mut self, last_server: Option<String>) {
         let Some(services) = &self.services else {
             return;
         };
-        let Some(url) = services.backend.server_url() else {
-            return;
-        };
-        let name = self.settings.get().name_for(&url).map(str::to_owned);
-        let (core, data_dir) = (services.core.clone(), services.data_dir.clone());
-        services.exec.handle().spawn_blocking(move || {
-            servers::record_session(&data_dir, &core, &url, name.as_deref());
+        let saved = self.settings.get().server_name.clone();
+        let (core, backend) = (services.core.clone(), services.backend.clone());
+        let data_dir = services.data_dir.clone();
+        self.list_job(move || {
+            // The address is read here, with the session: a job that waited sees both as they are.
+            if let Some(url) = backend.server_url() {
+                let name = saved
+                    .as_ref()
+                    .filter(|saved| saved.url == url)
+                    .map(|saved| saved.name.as_str());
+                servers::record_session(&data_dir, &core, &url, name);
+            }
             if let Some(last_server) = last_server {
                 services::write_last_server(&data_dir, &last_server);
             }
         });
+    }
+
+    /// Runs a `servers.json` job off the main thread: one at a time, in the order asked for.
+    fn list_job(&mut self, job: impl FnOnce() + Send + 'static) {
+        let Some(services) = &self.services else {
+            return;
+        };
+        let jobs = self.list_jobs.get_or_insert_with(|| {
+            let (sender, jobs) = async_channel::unbounded::<ListJob>();
+            services.exec.handle().spawn(async move {
+                while let Ok(job) = jobs.recv().await {
+                    if let Err(error) = tokio::task::spawn_blocking(job).await {
+                        log::warn!("saving the server list: {error}");
+                    }
+                }
+            });
+            sender
+        });
+        jobs.try_send(Box::new(job)).ok();
     }
 
     fn on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {

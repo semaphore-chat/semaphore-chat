@@ -2,10 +2,13 @@
 //! notifications. Plain logic with no network, shared by every app.
 //!
 //! An app today has one server: the one `last-server` names, which the apps still write and start
-//! from. So the list holds that one entry ([`start`], [`record_session`]):
-//! - signing in on another server replaces it, with its pins;
-//! - signing out keeps it, with no account;
-//! - a `last-server` it doesn't name was written by a build without the list, so its entry is made
+//! from. In the list it is the entry `last` names, and the only one this build changes ([`start`],
+//! [`record_session`]). Any other entry, and its pins, is left as it is:
+//! - signing in on a server the list doesn't have replaces that entry, with its pins (another
+//!   account on the same address is added beside it instead);
+//! - signing in on one it does have makes that one `last`;
+//! - signing out keeps the entry, with no account;
+//! - a `last-server` no entry has was written by a build without the list, so its entry is made
 //!   from that file, as on the first start after the update.
 //!
 //! Nothing here fails a start or a session: a file that can't be written costs the list its next
@@ -32,7 +35,14 @@ use std::sync::{Mutex, PoisonError};
 pub const SERVERS_FILE: &str = "servers.json";
 /// The file that names the server signed in to last. Not a secret: the token is in the secret store.
 pub const LAST_SERVER_FILE: &str = "last-server";
-/// The newest `servers.json` this build reads and writes.
+/// The newest `servers.json` this build reads and writes. A later build needs version 2 for a
+/// change this build would get wrong, because it leaves such a file alone:
+/// - a field it reads (`servers`, `id`, `url`, `name`, `account.user_id`, `account.username`,
+///   `legacy`, `pins`, `last`) changes its type or meaning, or goes away;
+/// - the entry `last` names may no longer be renamed, signed out, or replaced with its pins by a
+///   change of server.
+///
+/// New fields and more entries don't: both are kept.
 const VERSION: u64 = 1;
 
 /// The server signed in to last, if any.
@@ -62,7 +72,10 @@ pub struct ServerEntry {
     /// `None` until signed in, and after a sign-out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<SavedAccount>,
-    /// The server of a build that had no list, whose files on this device name no server.
+    /// The server whose files on this device name no server. This build names none of them by
+    /// server (the bare user ids of the volume and mute maps, the default push registration,
+    /// notification tags), so it writes `true` on every entry it uses. A later build may write
+    /// `false` once it names all of those by server, and only for a server it added itself.
     #[serde(default)]
     pub legacy: bool,
     #[serde(flatten)]
@@ -118,37 +131,75 @@ fn canonical(url: &str) -> Option<String> {
 
 impl ServerList {
     pub fn entry(&self, url: &str) -> Option<&ServerEntry> {
-        let url = canonical(url)?;
-        self.servers.iter().find(|entry| entry.url == url)
+        let index = self.find(&canonical(url)?, None)?;
+        self.servers.get(index)
     }
 
-    /// Makes `url`'s entry the only one, adding it if it isn't there. `false`: `url` is no server
-    /// address, or no id could be made.
-    fn keep_only(&mut self, url: &str, legacy: bool) -> bool {
-        let Some(url) = canonical(url) else {
-            return false;
-        };
-        let id = match self.servers.iter().find(|entry| entry.url == url) {
-            Some(entry) => entry.id.clone(),
+    fn last_index(&self) -> Option<usize> {
+        let last = self.last.as_ref()?;
+        self.servers.iter().position(|entry| entry.id == *last)
+    }
+
+    /// The entry for `url` (canonical), signed in as `user_id` if a session says who: `last`
+    /// unless it holds another account, else that account's, else the only one at the address.
+    fn find(&self, url: &str, user_id: Option<&str>) -> Option<usize> {
+        let user_of = |entry: &ServerEntry| entry.account.as_ref().map(|a| a.user_id.clone());
+        let last = self.last_index().filter(|&index| {
+            let entry = &self.servers[index];
+            entry.url == url
+                && (user_id.is_none() || user_of(entry).is_none_or(|u| Some(u.as_str()) == user_id))
+        });
+        last.or_else(|| {
+            let user_id = user_id?;
+            self.servers
+                .iter()
+                .position(|entry| entry.url == url && user_of(entry).as_deref() == Some(user_id))
+        })
+        .or_else(|| {
+            let mut at = (0..self.servers.len()).filter(|&index| self.servers[index].url == url);
+            at.next().filter(|_| at.next().is_none())
+        })
+    }
+
+    /// Makes `url`'s entry the one in use (`last`). A new one takes the place of the entry that
+    /// was, unless that is another account on the same address. `None`: no id could be made.
+    fn select(&mut self, url: String, user_id: Option<&str>) -> Option<usize> {
+        let index = match self.find(&url, user_id) {
+            Some(index) => index,
             None => {
-                let Some(id) = ServerId::random() else {
-                    return false;
-                };
+                let id = ServerId::random()?;
+                if let Some(old) = self.last_index().filter(|&i| self.servers[i].url != url) {
+                    let old = self.servers.remove(old);
+                    self.pins.retain(|pin| pin.server != old.id);
+                }
                 self.servers.push(ServerEntry {
-                    id: id.clone(),
+                    id,
                     url,
                     name: None,
                     account: None,
-                    legacy,
+                    legacy: true,
                     extra: Map::new(),
                 });
-                id
+                self.servers.len() - 1
             }
         };
-        self.servers.retain(|entry| entry.id == id);
-        self.pins.retain(|pin| pin.server == id);
-        self.last = Some(id);
-        true
+        let entry = &mut self.servers[index];
+        entry.legacy = true;
+        self.last = Some(entry.id.clone());
+        Some(index)
+    }
+
+    /// `last` comes to name what `last-server` does. Several accounts there, none of them `last`:
+    /// left for the session to say which.
+    fn follow(&mut self, url: &str) -> bool {
+        let Some(url) = canonical(url) else {
+            return false;
+        };
+        let before = self.clone();
+        if self.find(&url, None).is_some() || !self.servers.iter().any(|entry| entry.url == url) {
+            self.select(url, None);
+        }
+        *self != before
     }
 
     /// A session on `url`. `name` of `None` leaves the name as it is.
@@ -159,47 +210,51 @@ impl ServerList {
         username: &str,
         name: Option<&str>,
     ) -> bool {
-        let before = self.clone();
-        if !self.keep_only(url, false) {
+        let Some(url) = canonical(url) else {
             return false;
-        }
-        if let Some(entry) = self.servers.first_mut() {
-            let extra = entry
-                .account
-                .take()
-                .filter(|account| account.user_id == user_id)
-                .map(|account| account.extra)
-                .unwrap_or_default();
-            entry.account = Some(SavedAccount {
-                user_id: user_id.to_owned(),
-                username: username.to_owned(),
-                extra,
-            });
-            if let Some(name) = name {
-                entry.name = Some(name.to_owned());
-            }
+        };
+        let before = self.clone();
+        let Some(index) = self.select(url, Some(user_id)) else {
+            return false;
+        };
+        let entry = &mut self.servers[index];
+        let extra = entry
+            .account
+            .take()
+            .filter(|account| account.user_id == user_id)
+            .map(|account| account.extra)
+            .unwrap_or_default();
+        entry.account = Some(SavedAccount {
+            user_id: user_id.to_owned(),
+            username: username.to_owned(),
+            extra,
+        });
+        if let Some(name) = name {
+            entry.name = Some(name.to_owned());
         }
         *self != before
     }
 
-    /// The session on `url` ended. Another address has no entry to change.
+    /// The session on `url` ended: the entry in use, if it is that address's, has no account.
     pub fn signed_out(&mut self, url: &str) -> bool {
-        self.change(url, |entry| entry.account = None)
+        let index = self
+            .last_index()
+            .filter(|&index| canonical(url).as_deref() == Some(&self.servers[index].url));
+        self.change(index, |entry| entry.account = None)
     }
 
     /// The name of `url`'s entry, or none.
     pub fn set_name(&mut self, url: &str, name: Option<&str>) -> bool {
-        self.change(url, |entry| entry.name = name.map(str::to_owned))
+        let index = canonical(url).and_then(|url| self.find(&url, None));
+        self.change(index, |entry| entry.name = name.map(str::to_owned))
     }
 
-    fn change(&mut self, url: &str, change: impl FnOnce(&mut ServerEntry)) -> bool {
-        let Some(url) = canonical(url) else {
-            return false;
-        };
-        let Some(entry) = self.servers.iter_mut().find(|entry| entry.url == url) else {
+    fn change(&mut self, index: Option<usize>, change: impl FnOnce(&mut ServerEntry)) -> bool {
+        let Some(entry) = index.and_then(|index| self.servers.get_mut(index)) else {
             return false;
         };
         let before = entry.clone();
+        entry.legacy = true;
         change(entry);
         *entry != before
     }
@@ -233,7 +288,7 @@ pub fn start(data_dir: &Path, name: impl FnOnce(&str) -> Option<String>) {
         let Some(url) = last_server else {
             return false;
         };
-        let mut changed = list.entry(url).is_none() && list.keep_only(url, true);
+        let mut changed = list.follow(url);
         if let Some(name) = name(url) {
             changed |= list.set_name(url, Some(&name));
         }
@@ -241,8 +296,9 @@ pub fn start(data_dir: &Path, name: impl FnOnce(&str) -> Option<String>) {
     });
 }
 
-/// Writes what `core`'s session on `url` says now: signed in, or signed out for good (a restore
-/// that couldn't reach the server keeps its session, and changes nothing). The session is read
+/// Writes what `core`'s session on `url` says now: signed in, or signed out for good, which is a
+/// sign-out or a session the server ended (core has a reason for both). A restore that couldn't
+/// reach the server, or couldn't read the secret store, changes nothing. The session is read
 /// inside the write lock, so of two calls the later one has the last word. `name` is what the
 /// person typed for this server; without one the server's own is used.
 pub fn record_session(data_dir: &Path, core: &crate::Core, url: &str, name: Option<&str>) {
@@ -254,13 +310,7 @@ pub fn record_session(data_dir: &Path, core: &crate::Core, url: &str, name: Opti
                 .and_then(|info| info.name);
             list.signed_in(url, &me.id, &me.username, name.or(own.as_deref()))
         }
-        SessionState::SignedOut => {
-            let ended = core.last_sign_out().is_some()
-                || core
-                    .services()
-                    .is_some_and(|services| !services.backend.has_stored_session());
-            ended && list.signed_out(url)
-        }
+        SessionState::SignedOut => core.last_sign_out().is_some() && list.signed_out(url),
         SessionState::SigningIn | SessionState::SignInFailed { .. } => false,
     });
 }

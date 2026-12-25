@@ -1167,6 +1167,6 @@ fn the_server_list_is_made_from_last_server_and_follows_the_session() {
             && now.servers[0].url == other.url()
             && now.servers[0].account.is_some()
     });
-    assert!(!list(&dir).servers[0].legacy);
+    assert!(list(&dir).servers[0].legacy);
     app.host.shutdown();
 }

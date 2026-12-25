@@ -1578,6 +1578,7 @@ pub(super) mod tests {
             restore: super::super::Restore::Idle,
             startup: Default::default(),
             remembered: None,
+            list_jobs: None,
             os_watcher: None,
             voice: None,
             stage: None,

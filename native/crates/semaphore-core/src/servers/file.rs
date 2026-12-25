@@ -52,7 +52,7 @@ impl ServerList {
             ..Self::default()
         };
         if let Some(url) = last_server {
-            list.unsaved = list.keep_only(url, true);
+            list.unsaved = list.follow(url);
         }
         list
     }

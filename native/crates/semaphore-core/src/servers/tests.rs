@@ -221,15 +221,37 @@ fn the_file_is_its_owners_only_and_holds_no_secret() {
 }
 
 #[test]
-fn two_starts_at_once_leave_one_whole_entry() {
+fn changes_made_at_once_all_survive() {
     let dir = Dir::new();
     dir.last_server(A);
+    dir.start();
+    let server = only(&dir.list()).id.clone();
+    let together = std::sync::Barrier::new(16);
     std::thread::scope(|scope| {
-        for _ in 0..8 {
-            scope.spawn(|| dir.start());
+        for n in 0..16 {
+            let (dir, server, together) = (&dir, server.clone(), &together);
+            scope.spawn(move || {
+                together.wait();
+                update(&dir.0, |list, _| {
+                    list.pins.push(Pin {
+                        server,
+                        community_id: format!("c{n:02}"),
+                        extra: Map::new(),
+                    });
+                    true
+                });
+            });
         }
     });
-    assert_eq!(only(&dir.list()).url, A);
+    let mut pinned: Vec<String> = dir
+        .list()
+        .pins
+        .into_iter()
+        .map(|p| p.community_id)
+        .collect();
+    pinned.sort();
+    let all: Vec<String> = (0..16).map(|n| format!("c{n:02}")).collect();
+    assert_eq!(pinned, all);
     assert_eq!(dir.files(), [LAST_SERVER_FILE, SERVERS_FILE]);
 }
 
@@ -266,7 +288,7 @@ fn a_sign_in_on_another_server_replaces_the_entry_and_its_pins() {
     let list = dir.list();
     assert_eq!(only(&list).url, B);
     assert_ne!(only(&list).id, first);
-    assert!(!only(&list).legacy);
+    assert!(only(&list).legacy, "its files name no server either");
     assert!(list.pins.is_empty());
 }
 
@@ -321,4 +343,107 @@ fn tags_round_trip_with_their_server() {
     for tag in ["dm:1", "dm:a/b", "0123456789ABCDEF/x", "0123/x"] {
         assert_eq!(split_tag(tag), None, "{tag}");
     }
+}
+
+/// What a later build may leave: three servers, two of them accounts on one address, with pins and
+/// fields this build doesn't know.
+const THREE: &str = r#"{"version":1,"later":1,"last":"000000000000000a",
+    "servers":[
+      {"id":"000000000000000a","url":"https://chat.example.com","legacy":false,
+       "account":{"user_id":"alice","username":"alice","home":"x"},"notifications":false},
+      {"id":"000000000000000b","url":"https://chat.example.com","legacy":false,"name":"Work",
+       "account":{"user_id":"bob","username":"bob"},"notifications":true},
+      {"id":"000000000000000c","url":"http://10.0.0.2:3000","legacy":false,
+       "account":{"user_id":"carol","username":"carol"}}],
+    "pins":[{"server":"000000000000000a","community_id":"a"},
+            {"server":"000000000000000b","community_id":"b","order":2},
+            {"server":"000000000000000c","community_id":"c"}]}"#;
+
+/// The entry and pins of each of `ids`, as the file holds them.
+fn held(dir: &Dir, ids: &[&str]) -> Vec<Value> {
+    let value: Value = serde_json::from_str(&dir.text()).unwrap();
+    let of = |list: &str, key: &str| -> Vec<Value> {
+        let all = value[list].as_array().unwrap().iter();
+        all.filter(|item| ids.iter().any(|id| item[key] == *id))
+            .cloned()
+            .collect()
+    };
+    [of("servers", "id"), of("pins", "server")].concat()
+}
+
+#[test]
+fn servers_this_build_is_not_using_are_left_alone() {
+    let (a, b, c) = ("000000000000000a", "000000000000000b", "000000000000000c");
+    let dir = Dir::new();
+    dir.write(THREE);
+    dir.last_server(A);
+    let others = held(&dir, &[b, c]);
+    assert_eq!(others.len(), 4);
+
+    // A restore: the start, then the session.
+    dir.start();
+    sign_in(&dir, A, "alice");
+    assert_eq!(held(&dir, &[b, c]), others);
+    let list = dir.list();
+    assert_eq!(list.last.as_ref().unwrap().as_str(), a);
+    assert!(list.servers[0].legacy, "the one in use");
+    assert_eq!(list.servers[0].account.as_ref().unwrap().extra["home"], "x");
+
+    record_sign_out(&dir.0, A);
+    assert_eq!(held(&dir, &[b, c]), others);
+    assert_eq!(dir.list().servers[0].account, None);
+
+    // A change to a server the list doesn't have takes the place of the one in use, only.
+    let new = "https://new.example.com";
+    sign_in(&dir, new, "dan");
+    assert_eq!(held(&dir, &[b, c]), others);
+    let list = dir.list();
+    assert_eq!(list.servers.len(), 3, "{list:?}");
+    assert_eq!(list.pins.len(), 2);
+    let added = list.entry(new).unwrap();
+    assert!(added.legacy);
+    assert_eq!(list.last.as_ref(), Some(&added.id));
+    assert_eq!(dir.list().extra["later"], 1);
+
+    // And to one it has: that one is used, and the one left stays.
+    let added = added.id.to_string();
+    record_sign_out(&dir.0, new);
+    let kept = held(&dir, &[b, &added]);
+    sign_in(&dir, B, "carol");
+    assert_eq!(held(&dir, &[b, &added]), kept);
+    assert_eq!(dir.list().last.unwrap().as_str(), c);
+}
+
+#[test]
+fn two_accounts_on_one_address_both_survive() {
+    let (a, b) = ("000000000000000a", "000000000000000b");
+    let dir = Dir::new();
+    dir.write(THREE);
+    dir.last_server(A);
+    // `last` holds alice: bob's session goes to bob's entry.
+    let alice = held(&dir, &[a]);
+    sign_in(&dir, A, "bob");
+    assert_eq!(held(&dir, &[a]), alice);
+    assert_eq!(dir.list().last.unwrap().as_str(), b);
+    // A third account is added beside them.
+    let both = held(&dir, &[a, b]);
+    sign_in(&dir, A, "erin");
+    assert_eq!(held(&dir, &[a, b]), both);
+    assert_eq!(dir.list().servers.len(), 4);
+}
+
+#[test]
+fn several_accounts_and_none_in_use_wait_for_the_session() {
+    let dir = Dir::new();
+    dir.write(&THREE.replace(
+        r#""last":"000000000000000a""#,
+        r#""last":"000000000000000c""#,
+    ));
+    dir.last_server(A);
+    let text = dir.text();
+    dir.start();
+    assert_eq!(dir.text(), text);
+    sign_in(&dir, A, "bob");
+    assert_eq!(dir.list().last.unwrap().as_str(), "000000000000000b");
+    assert_eq!(dir.list().servers.len(), 3);
 }
