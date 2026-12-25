@@ -24,7 +24,7 @@ semver = "1"
 sha2 = "0.10"
 url = "2"
 # The sign-in-with-browser listener (`loopback`). Not zbus: see the Linux section below.
-tokio = { workspace = true, features = ["io-util", "net", "rt", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
 
 # logind, NetworkManager, notifications and the tray. async-io only, never `tokio`: see src/lifecycle.rs.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -76,7 +76,7 @@ windows = { version = "=0.62.2", features = [
 proptest.workspace = true
 # `signature::fake`, for the update tests that cannot link ring.
 semaphore-update = { workspace = true, features = ["test-support"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util", "time"] }
 
 # The updater's tests build an HTTP client. In a workspace build reqwest is compiled with
 # semaphore-net's `rustls-no-provider`, so a client needs a crypto provider installed first --

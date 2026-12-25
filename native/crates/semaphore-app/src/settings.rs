@@ -210,6 +210,9 @@ pub struct Settings {
     /// Whose soundboard sounds are muted here ("Mute soundboard"), by user id.
     pub soundboard_muted: std::collections::BTreeSet<String>,
     pub close_to_tray: bool,
+    /// Settings › Desktop app, "Check for updates automatically". On by default, and missing
+    /// from older files reads as on.
+    pub auto_update: bool,
     /// The app's zoom in percent, one of `semaphore_ui::zoom::ZOOM_STEPS`. On this device only:
     /// it depends on the monitor.
     #[serde(deserialize_with = "lenient_zoom")]
@@ -480,6 +483,7 @@ impl Default for Settings {
             soundboard_muted: std::collections::BTreeSet::new(),
             // On, like Electron. Closing only hides while a tray host shows our icon.
             close_to_tray: true,
+            auto_update: true,
             zoom_percent: semaphore_ui::zoom::DEFAULT_ZOOM,
             window: None,
             last_channels: BTreeMap::new(),
@@ -1528,6 +1532,17 @@ mod tests {
         assert_eq!(saved["voice"]["input_mode"]["mode"], "push_to_talk");
         assert_eq!(saved["voice"]["mic_quality"], "standard");
         assert!(saved["voice"].get("push_to_talk").is_none());
+    }
+
+    #[test]
+    fn a_file_from_before_the_update_switch_loads_as_on() {
+        let dir = TempDir::new();
+        std::fs::write(dir.file(), r#"{"version":4,"close_to_tray":false}"#).unwrap();
+        let mut store = SettingsStore::load(&dir.0);
+        assert!(!store.get().close_to_tray, "an old file loads");
+        assert!(store.get().auto_update);
+        store.update(|s| s.auto_update = false).unwrap();
+        assert!(!SettingsStore::load(&dir.0).get().auto_update);
     }
 
     #[test]

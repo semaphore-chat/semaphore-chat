@@ -3,7 +3,7 @@
 //! - **Start** (`started`): build the updater from `AppConfig::update` and the net runtime's HTTP
 //!   client (the app's one TLS trust), and start the schedule, three seconds from now and then
 //!   hourly. A build with no feed, or an install that can't update, starts nothing and keeps the
-//!   reason for the settings row.
+//!   reason for the settings row. "Check for updates automatically" switches the schedule off.
 //! - **States** arrive on a channel from whichever thread the check ran on and become the card in
 //!   the shell's notice corner and the settings row's status line.
 //! - **Dismiss** is per version (saved in the settings), so a card for 1.4.0 stays away until
@@ -147,6 +147,7 @@ impl AppRoot {
         // starts) and a download killed half way.
         self.updates.install_failed = updater.take_install_failure();
         updater.clear_leftovers();
+        updater.set_automatic(self.settings.get().auto_update);
         let (sender, receiver) = async_channel::unbounded();
         let activity = self.activity.clone();
         updater.set_sink(Arc::new(move |state| {
@@ -345,6 +346,15 @@ impl AppRoot {
         self.show_update_banner(cx);
         self.refresh_desktop_tab(cx);
         cx.notify();
+    }
+
+    /// "Check for updates automatically": saved, and the schedule told (on checks at once).
+    pub(crate) fn set_auto_update(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.update_settings(cx, |settings| settings.auto_update = on);
+        if let Some(updater) = &self.updates.updater {
+            updater.set_automatic(on);
+        }
+        self.refresh_desktop_tab(cx);
     }
 
     /// "Check for updates" in the settings, the app menu or the tray, or Retry on a failed card.
@@ -570,6 +580,77 @@ mod tests {
             version: version.into(),
             notes_url: None,
         }
+    }
+
+    /// The saved switch reaches the updater before its schedule starts, and switching it on
+    /// checks at once.
+    #[gpui_kit::test]
+    fn the_saved_switch_holds_the_schedule_until_switched_on(cx: &mut gpui_kit::TestAppContext) {
+        use crate::root::inbox::tests::app_rig;
+        use crate::root::server::tests::{TestClock, TestSecrets};
+        use crate::update::{UpdateOptions, UpdateStart};
+        use gpui_kit::AppContext as _;
+        use semaphore_platform_desktop::update::{InstallKind, Schedule, SignatureCheck};
+        use std::time::{Duration, Instant};
+
+        let feed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        feed.set_nonblocking(true).unwrap();
+        // Whether anything connects to the feed within `limit`.
+        let asked = |limit: Duration| {
+            let deadline = Instant::now() + limit;
+            while Instant::now() < deadline {
+                if feed.accept().is_ok() {
+                    return true;
+                }
+                std::thread::yield_now();
+            }
+            false
+        };
+        let app = app_rig(cx, false);
+        let activity = std::sync::Arc::new(crate::runtime::Activity::default());
+        let (mut services, _) = crate::services::test_services(
+            semaphore_net::HttpBackend::new(
+                std::sync::Arc::new(TestSecrets),
+                semaphore_net::ClientInfo::desktop(),
+            ),
+            std::sync::Arc::new(TestClock),
+            activity,
+        );
+        services.data_dir = std::env::temp_dir().join("semaphore-app-update-switch-test");
+        let options = UpdateOptions {
+            manifest_url: format!("http://{}/latest.json", feed.local_addr().unwrap()),
+            install: InstallKind::WindowsZip,
+            cache_dir: services.data_dir.join("cache"),
+            schedule: Schedule {
+                settle: Duration::ZERO,
+                interval: Duration::from_secs(3600),
+            },
+            signature: SignatureCheck::Off,
+        };
+        cx.update_window(app.window, |_, window, cx| {
+            app.root.update(cx, |root, cx| {
+                std::rc::Rc::get_mut(&mut root.config).unwrap().update =
+                    UpdateStart::On(Box::new(options));
+                root.update_settings(cx, |settings| {
+                    settings.voice.openh264 = false;
+                    settings.auto_update = false;
+                });
+                root.started(services, window, cx)
+            });
+        })
+        .unwrap();
+        assert!(
+            !asked(Duration::from_millis(500)),
+            "switched off, yet it asked"
+        );
+        app.root
+            .update(cx, |root, cx| root.set_auto_update(true, cx));
+        assert!(asked(Duration::from_secs(10)), "switching on didn't check");
+        assert!(
+            app.root
+                .read_with(cx, |root, _| root.settings().auto_update)
+        );
+        app.root.update(cx, |root, _| root.stop_updates());
     }
 
     #[test]
