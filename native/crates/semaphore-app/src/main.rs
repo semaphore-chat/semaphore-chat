@@ -347,6 +347,9 @@ fn main() -> ExitCode {
                 keep_awake: Some(Arc::new(
                     semaphore_platform_desktop::keep_awake::DesktopKeepAwake::new(),
                 )),
+                system_idle: Some(Arc::new(
+                    semaphore_platform_desktop::idle::DesktopIdle::new(),
+                )),
                 // Pictures from other sites never load from private addresses in the app.
                 media_allow_private: false,
                 crash_report,

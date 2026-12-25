@@ -14,16 +14,35 @@ use crate::model::{
     BlockedRow, FriendRequestRow, FriendRow, FriendsView, FriendshipState, OwnPresence, UserView,
     ViewKey,
 };
-use crate::platform::CoreError;
+use crate::platform::{CoreError, IdleReading};
 use crate::resync::unavailable;
 use semaphore_wire::enums::{FriendshipDirection, FriendshipStatus};
 use semaphore_wire::types as wire;
 
-/// No input for this long makes the user idle, as the web's `useActivityDetector`. A hidden or
-/// minimised window is idle at once. The app watches input and calls [`Core::set_idle`]. The
+/// No input for this long makes the user idle, as the web's `useActivityDetector`. The app calls
+/// [`Core::set_idle`]; the desktop's rule is [`user_is_idle`]. The
 /// server shows the user as idle to others once every live connection has been idle past its
 /// own five-minute grace.
 pub const IDLE_AFTER_MS: u64 = 5 * 60 * 1000;
+
+/// Whether to tell the server the user is idle (the desktop's rule).
+///
+/// - A locked screen is idle at once.
+/// - Where the OS says how long the whole computer has been idle, that decides, and a hidden
+///   window doesn't matter: working in another program is not idle.
+/// - Otherwise only the app's own window counts: hidden, or no input for [`IDLE_AFTER_MS`].
+///
+/// `app_quiet_ms` is the time since the last input in the app's window.
+pub fn user_is_idle(system: Option<IdleReading>, app_quiet_ms: u64, hidden: bool) -> bool {
+    let Some(system) = system else {
+        return hidden || app_quiet_ms >= IDLE_AFTER_MS;
+    };
+    system.locked
+        || match system.idle_ms {
+            Some(idle_ms) => idle_ms.min(app_quiet_ms) >= IDLE_AFTER_MS,
+            None => hidden || app_quiet_ms >= IDLE_AFTER_MS,
+        }
+}
 
 #[derive(Clone, Copy)]
 enum FriendChange {
@@ -431,4 +450,58 @@ where
         out_a.expect("polled to completion"),
         out_b.expect("polled to completion"),
     )
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+
+    const LONG: u64 = IDLE_AFTER_MS;
+
+    fn system(idle_ms: Option<u64>, locked: bool) -> Option<IdleReading> {
+        Some(IdleReading { idle_ms, locked })
+    }
+
+    #[test]
+    fn without_the_os_only_our_window_counts() {
+        assert!(!user_is_idle(None, 0, false));
+        assert!(!user_is_idle(None, LONG - 1, false));
+        assert!(user_is_idle(None, LONG, false));
+        assert!(user_is_idle(None, 0, true));
+    }
+
+    #[test]
+    fn using_another_program_is_not_idle() {
+        // Our window untouched for an hour, or hidden; the computer in use.
+        assert!(!user_is_idle(system(Some(0), false), 12 * LONG, false));
+        assert!(!user_is_idle(
+            system(Some(LONG - 1), false),
+            12 * LONG,
+            true
+        ));
+    }
+
+    #[test]
+    fn an_idle_computer_is_idle_after_the_same_five_minutes() {
+        assert!(user_is_idle(system(Some(LONG), false), LONG, false));
+        assert!(user_is_idle(system(Some(3 * LONG), false), 3 * LONG, true));
+    }
+
+    #[test]
+    fn input_in_our_window_counts_even_if_the_os_has_not_caught_up() {
+        assert!(!user_is_idle(system(Some(3 * LONG), false), 0, false));
+    }
+
+    #[test]
+    fn a_locked_screen_is_idle_at_once() {
+        assert!(user_is_idle(system(Some(0), true), 0, false));
+        assert!(user_is_idle(system(None, true), 0, false));
+    }
+
+    #[test]
+    fn a_reading_with_no_idle_time_falls_back_to_our_window() {
+        assert!(!user_is_idle(system(None, false), 0, false));
+        assert!(user_is_idle(system(None, false), 0, true));
+        assert!(user_is_idle(system(None, false), LONG, false));
+    }
 }
