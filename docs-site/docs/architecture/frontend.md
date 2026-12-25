@@ -95,7 +95,6 @@ Components are organized by feature under `components/`:
 | `Thread/` | Thread panel and reply list |
 | `Voice/` | Voice/video UI, controls, participant tiles |
 | `admin/` | Instance admin panel |
-| `Electron/` | Desktop app specific components |
 | `PWA/` | Progressive Web App install prompts |
 
 ---
@@ -123,7 +122,7 @@ React contexts provide cross-cutting state:
 
 **Messaging**: `useMessages`, `useSendMessage`, `useMentionAutocomplete`, `useMessagePermissions`, `useMessageVisibility`, `useMessageFileUpload`
 
-**Voice**: `useVoiceConnection`, `useRoom`, `useScreenShareSession` (what a share does to the call: the audio-failed notice, opening the video panel on your own share; mounted once per call by `VoiceSessionEffects`), `useLocalMediaState`, `usePushToTalk`, `useSpeakingDetection`, `useVoicePresenceHeartbeat`, `useVoiceRecovery`, `useVoiceSettings`, `useParticipantTracks`, `useDeafenEffect`
+**Voice**: `useVoiceConnection`, `useRoom`, `useScreenShareSession` (what a share does to the call: the audio-failed notice; mounted once per call by `VoiceSessionEffects`), `useLocalMediaState`, `usePushToTalk`, `useSpeakingDetection`, `useVoicePresenceHeartbeat`, `useVoiceRecovery`, `useVoiceSettings`, `useParticipantTracks`, `useDeafenEffect`
 
 **Real-time**: `useSocket`, `useTypingUsers`, `useTypingEmitter`, `useNotifications`, `useNotificationSideEffects`, `useAutoMarkNotificationsRead`, `useReadReceipts`
 
@@ -131,13 +130,13 @@ React contexts provide cross-cutting state:
 
 **Media**: `useAuthenticatedFile`, `useAuthenticatedImage`, `useFileUpload`, `useReplayBuffer`
 
-**UI**: `useResponsive`, `useHapticFeedback`, `useDebounce`, `useThemeSync`
+**UI**: `useHapticFeedback`, `useDebounce`, `useThemeSync`
 
 **Profile**: `useCurrentUser`
 
 ### The shell
 
-The web and desktop apps show the new design (`shell/lounge/`, built on `src/kit`). `shell/useShellChoice.ts` picks the screen for the route; the debug pages are the only signed-in routes shown without the shell around them. `main.tsx` starts fetching the shell's chunk before React renders.
+The web and desktop apps show the new design (`shell/lounge/`, built on `src/kit`). `shell/useShellChoice.ts` picks the screen for the route; every signed-in route has one. `main.tsx` starts fetching the shell's chunk before React renders.
 
 ### The shared data layer (`src/data/`)
 
@@ -153,12 +152,8 @@ The uploads run outside React, so leaving the conversation doesn't stop them, an
 
 ---
 
-## Platform Separation (Web vs Electron)
+## Platforms
 
-Use the centralized platform utility for detection:
+`frontend/` is a web app only. The desktop and Android apps are native clients (`native/`) that share no web code.
 
-```typescript
-import { isElectron, isWeb, hasElectronFeature } from './utils/platform';
-```
-
-Platform differences are encapsulated in hooks (e.g., `useScreenShareSession()`). Keep platform checks out of components. The Electron preload API (`window.electronAPI`) is read only by `utils/electronBridge.ts`: non-React code calls `getElectronAPI()`, components and hooks call `useElectronAPI()` (overridable with `<ElectronProvider>`), and tests fake it with `createFakeElectronAPI()`. See [Code Patterns](../contributing/code-patterns.md#the-electron-bridge).
+Browser and device checks live in `utils/platform.ts`; keep them out of components. See [Code Patterns](../contributing/code-patterns.md#platform-checks).

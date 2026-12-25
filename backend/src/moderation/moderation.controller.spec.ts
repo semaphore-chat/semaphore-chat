@@ -212,19 +212,22 @@ describe('ModerationController', () => {
   });
 
   describe('getTimeoutStatus', () => {
-    it('should return timeout status for user', async () => {
+    it('should return timeout status for user, as the caller sees it', async () => {
       const status = { isTimedOut: true, expiresAt: new Date() } as any;
-      moderationService.isUserTimedOut.mockResolvedValue(status);
+      moderationService.getTimeoutStatus.mockResolvedValue(status);
 
       const result = await controller.getTimeoutStatus(
         communityId,
         targetUserId,
+        { user: { id: 'viewer', role: 'USER' } } as any,
       );
 
       expect(result).toEqual(status);
-      expect(moderationService.isUserTimedOut).toHaveBeenCalledWith(
+      expect(moderationService.getTimeoutStatus).toHaveBeenCalledWith(
         communityId,
         targetUserId,
+        'viewer',
+        'USER',
       );
     });
   });

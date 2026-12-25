@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { screen } from '@testing-library/react';
 import { Alert } from '../../kit';
 import { renderWithKit } from '../test-utils/renderWithKit';
+import { derivePalette } from '../../theme/derive/derivePalette';
+import { contrastRatio, parseHex } from '../../theme/derive/oklch';
+import { tokens } from '../../theme/generated/tokens';
 
 let consoleError: MockInstance;
 beforeEach(() => {
@@ -100,3 +103,37 @@ describe('Alert secondaryAction (K5)', () => {
     expect(getComputedStyle(button.parentElement as HTMLElement).flexWrap).toBe('wrap');
   });
 });
+
+describe('Alert error look (#941)', () => {
+  const root = (node: HTMLElement) => getComputedStyle(node);
+
+  it.each(['dark', 'light'] as const)('a danger alert has a danger border that stands out, in %s mode', (mode) => {
+    renderWithKit(<Alert severity="danger">Failed</Alert>, { mode });
+    const palette = derivePalette('#8E75FF', mode, 'minimal');
+    const style = root(screen.getByRole('alert'));
+    expect(style.borderStyle).toBe('solid');
+    expect(style.borderWidth).toBe(`${tokens.border.selected}px`);
+    expect(parseColour(style.borderColor)).toBe(palette.danger.toLowerCase());
+    // A non-text mark needs 3:1: against the box itself and against what the box sits on.
+    for (const under of [palette.fill, palette.surface, palette.ground]) {
+      expect(contrastRatio(parseHex(palette.danger), parseHex(under))).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('the border takes its room from the padding, so the words do not move', () => {
+    renderWithKit(<Alert severity="danger">Failed</Alert>);
+    expect(root(screen.getByRole('alert')).paddingTop).toBe(`${tokens.space.lg - tokens.border.selected}px`);
+  });
+
+  it.each(['info', 'success', 'warning'] as const)('a %s alert has no border', (severity) => {
+    renderWithKit(<Alert severity={severity}>Hi</Alert>);
+    expect(root(screen.getByRole(severity === 'warning' ? 'alert' : 'status')).borderStyle).not.toBe('solid');
+  });
+});
+
+/** jsdom gives `rgb(r, g, b)`; the palette speaks hex. */
+function parseColour(value: string): string {
+  const channels = value.match(/\d+/g);
+  if (channels === null) return value.toLowerCase();
+  return `#${channels.slice(0, 3).map((c) => Number(c).toString(16).padStart(2, '0')).join('')}`;
+}

@@ -5,7 +5,7 @@ import {
   nearestAccent,
 } from '@semaphore-chat/shared';
 
-// The web client picks the old shell's accent from an arbitrary base colour;
+// The web client picks a named accent from an arbitrary base colour;
 // the backend derives `accentColor` with the same function. Both consumers run
 // these vectors so a change to the shared module cannot drift on one side.
 describe('nearestAccent', () => {

@@ -11,7 +11,7 @@
  * from native: other rooms still show mic off (a moderator's mute) and headphones off from the server's presence,
  * where native shows no marks outside your own room.
  *
- * Join is offered only when the classic pre-join screen would offer it (`useChannelPermissions(...).can('connect')`);
+ * Join is offered only when `useChannelPermissions(...).can('connect')`;
  * without it the speaker is a lock and the row only opens the room.
  */
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type JSX } from 'react';
@@ -61,7 +61,7 @@ export interface VoiceRoomCardProps {
   youAreHere: boolean;
   /** The room's stage is the screen on show: the selected row. */
   open: boolean;
-  /** Join is allowed here (the classic pre-join rule). */
+  /** Join is allowed here. */
   canJoin: boolean;
   /** Your join to this room is running. */
   joining: boolean;

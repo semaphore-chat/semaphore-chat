@@ -170,7 +170,7 @@ impl Shell {
             Load::Loading => (Vec::new(), Face::Loading),
             Load::Failed(error) => (
                 Vec::new(),
-                Face::Error(error.message, Retry::new(self.retry(cx))),
+                Face::Error(error.line().to_owned(), Retry::new(self.retry(cx))),
             ),
         };
         let call_community = match self.source.voice().room {
@@ -397,7 +397,7 @@ impl Shell {
             .collect();
         let face = match &channels {
             Load::Loading => Face::Loading,
-            Load::Failed(error) => Face::Error(error.message.clone(), Retry::new(self.retry(cx))),
+            Load::Failed(error) => Face::Error(error.line().to_owned(), Retry::new(self.retry(cx))),
             Load::Ready(_) if text_rows.is_empty() => Face::Empty,
             Load::Ready(_) => Face::Ready,
         };
@@ -674,12 +674,12 @@ impl Shell {
         ) {
             (Load::Loading, _) => HomeState::Loading,
             (Load::Failed(error), _) => {
-                HomeState::CommunityError(error.message, Retry::new(self.retry(cx)))
+                HomeState::CommunityError(error.line().to_owned(), Retry::new(self.retry(cx)))
             }
             (Load::Ready(_), _) if community.is_none() => HomeState::NotMember,
             (Load::Ready(_), Load::Loading) => HomeState::Loading,
             (Load::Ready(_), Load::Failed(error)) => {
-                HomeState::ChannelsError(error.message, Retry::new(self.retry(cx)))
+                HomeState::ChannelsError(error.line().to_owned(), Retry::new(self.retry(cx)))
             }
             (Load::Ready(_), Load::Ready(rows)) => HomeState::Ready {
                 text_channels: rows.iter().any(|row| row.kind == ChannelKind::Text),
@@ -750,7 +750,7 @@ impl Shell {
             Load::Loading => (Default::default(), Face::Loading),
             Load::Failed(error) => (
                 Default::default(),
-                Face::Error(error.message.clone(), Retry::new(self.retry(cx))),
+                Face::Error(error.line().to_owned(), Retry::new(self.retry(cx))),
             ),
         };
         if let Some(total) = online.total.filter(|_| online.truncated) {

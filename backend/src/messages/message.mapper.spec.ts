@@ -222,7 +222,17 @@ describe('toMessageDto', () => {
         'id',
         'sentAt',
         'spans',
+        'webhook',
       ]);
+    });
+
+    it('names the webhook a quoted post came through', () => {
+      const webhook = { id: 'w1', name: 'CI', avatarUrl: null };
+      const { replyTo } = toMessageDto(
+        row({ replyToMessage: { ...quoted, authorId: null, webhook } }),
+      );
+
+      expect(replyTo?.webhook).toEqual(webhook);
     });
 
     it('is blank for a deleted message', () => {

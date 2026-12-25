@@ -2,7 +2,7 @@
  * The channel editor (#848 C4 U3a part 2), from the Channels section's Edit and the channel list's gear: General (the
  * name), Permissions (Private and the presets, for someone the server lets manage this channel's permissions:
  * `caps.managePermissions`) and Webhooks (a text channel, with `MANAGE_WEBHOOKS`). Save sends what changed in General
- * and Permissions, as the classic dialog's Save; Webhooks act at once. A bottom sheet on a phone.
+ * and Permissions; Webhooks act at once. A bottom sheet on a phone.
  *
  * The draft starts from the channel as it was when the editor opened (and the preset as it loads, following reloads
  * until the user edits it), and only what differs from that is sent: a rename or preset change someone else makes meanwhile is not undone by fields this

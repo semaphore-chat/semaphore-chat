@@ -232,23 +232,9 @@ fun storedSetLines(info: ChannelPermissionsInfo, access: AccessModel): List<Stri
 /** An action as the channel editor names it. */
 fun channelActionLabel(action: String): String = if (action == VIEW_ACTION) "View channel" else RoleText.actionLabel(action)
 
-/** What it lets someone do (the web's `ACTION_DESCRIPTIONS`, for the channel's actions). */
-fun channelActionDescription(action: String): String? = when (action) {
-    VIEW_ACTION -> "See the channel and everything in it."
-    "CREATE_MESSAGE" -> "Send messages in channels."
-    "ATTACH_FILES" -> "Attach files to messages."
-    "CREATE_REACTION" -> "Add reactions to messages."
-    "PIN_MESSAGE" -> "Pin messages in a channel."
-    "UNPIN_MESSAGE" -> "Unpin messages."
-    "DELETE_ANY_MESSAGE" -> "Delete anyone's messages."
-    "JOIN_CHANNEL" -> "Join voice channels."
-    "SPEAK" -> "Talk in voice channels."
-    "VIDEO" -> "Turn their camera on."
-    "SCREEN_SHARE" -> "Share their screen in a call."
-    "MUTE_PARTICIPANT" -> "Mute people in a voice call."
-    "CAPTURE_REPLAY" -> "Capture voice replays."
-    else -> null
-}
+/** What it lets someone do, in the channel's words for viewing and core's otherwise. */
+fun channelActionDescription(action: String): String? =
+    if (action == VIEW_ACTION) "See the channel and everything in it." else PERMISSION_DESCRIPTIONS[action]
 
 private const val VIEW_ACTION = "READ_CHANNEL"
 

@@ -71,20 +71,26 @@ fn call(lk_url: &str, room: &str, method: &str, body: serde_json::Value) -> serd
     serde_json::from_str(payload).expect("JSON")
 }
 
-/// What `identity` publishes in `room`, by source (`MICROPHONE`, `CAMERA`, ...), or `None` when
-/// they aren't in it.
-#[allow(dead_code)]
-pub fn published(lk_url: &str, room: &str, identity: &str) -> Option<Vec<String>> {
+/// `identity` as the server lists it in `room`, or `None` when they aren't in it.
+fn participant(lk_url: &str, room: &str, identity: &str) -> Option<serde_json::Value> {
     let listed = call(
         lk_url,
         room,
         "ListParticipants",
         serde_json::json!({ "room": room }),
     );
-    let participant = listed["participants"]
+    listed["participants"]
         .as_array()?
         .iter()
-        .find(|participant| participant["identity"] == identity)?;
+        .find(|participant| participant["identity"] == identity)
+        .cloned()
+}
+
+/// What `identity` publishes in `room`, by source (`MICROPHONE`, `CAMERA`, ...), or `None` when
+/// they aren't in it.
+#[allow(dead_code)]
+pub fn published(lk_url: &str, room: &str, identity: &str) -> Option<Vec<String>> {
+    let participant = participant(lk_url, room, identity)?;
     Some(
         participant["tracks"]
             .as_array()
@@ -95,15 +101,14 @@ pub fn published(lk_url: &str, room: &str, identity: &str) -> Option<Vec<String>
     )
 }
 
-/// `identity`'s published tracks with this source (`MICROPHONE`, `SCREEN_SHARE_AUDIO`, ...).
+/// `identity`'s published tracks with this source (`MICROPHONE`, `SCREEN_SHARE_AUDIO`, ...). None
+/// while they aren't in the room: the server can drop them from its list for a moment as a rejoin
+/// replaces their old session.
 #[allow(dead_code)]
 pub fn track_sids(lk_url: &str, room: &str, identity: &str, source: &str) -> Vec<String> {
-    let participant = call(
-        lk_url,
-        room,
-        "GetParticipant",
-        serde_json::json!({ "room": room, "identity": identity }),
-    );
+    let Some(participant) = participant(lk_url, room, identity) else {
+        return Vec::new();
+    };
     participant["tracks"]
         .as_array()
         .into_iter()

@@ -50,6 +50,7 @@ nav:
       - TURN behind a reverse proxy: installation/livekit-turn.md
       - Push Notifications: installation/push-notifications.md
       - First Run: installation/first-run.md
+      - Uninstall the Apps: installation/uninstall.md
   - Architecture:
       - Overview: architecture/overview.md
       - Backend: architecture/backend.md
@@ -85,7 +86,11 @@ nav:
       - Extending the system: design-guide/extending.md
       - Exceptions: design-guide/exceptions.md
   - Security: security.md
-  - License: license.md
+  - Privacy: privacy.md
+  - Code signing policy: code-signing-policy.md
+  - License:
+      - License: license.md
+      - Third-party notices: third-party-notices.md
 
 extra_css:
   - stylesheets/tour.css

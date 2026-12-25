@@ -77,8 +77,7 @@ class CameraActions(val takePhoto: (() -> Unit)?, val recordVideo: (() -> Unit)?
  * for first, as the call's camera button asks, and a permanent refusal opens the app's settings.
  * The capture is tied to [conversation] (a stable key): kept across the activity being recreated
  * (rememberSaveable), its result lands in that conversation and never in another one. After a
- * process death the app's screens start over and the capture is dropped: [ShareStore.get]
- * deletes it.
+ * process death the screen is brought back ([SavedPlace]) and the result lands there too.
  */
 @Composable
 fun rememberCamera(conversation: String, readLimit: () -> Long, onCaptured: (SharedFile) -> Unit): CameraActions {

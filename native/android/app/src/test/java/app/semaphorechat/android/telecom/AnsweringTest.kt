@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -93,12 +94,16 @@ class AnsweringTest {
     private class FakeActions : AnswerActions {
         val log = mutableListOf<String>()
         var canOpen = true
+
+        /** The notification service answers only then, as one whose lock is taken. */
+        var openGate: CompletableDeferred<Unit>? = null
         var joins = 0
         var result = CompletableDeferred<AnsweredJoin>()
         var now = AnswerEvent.CoreChanged(ring(), false, 1)
 
-        override fun openScreen(ring: Ring): Boolean {
+        override suspend fun openScreen(ring: Ring): Boolean {
             log += "open"
+            openGate?.await()
             return canOpen
         }
 
@@ -181,6 +186,37 @@ class AnsweringTest {
     @Test
     fun aScreenAlreadyResumedNeedsNoNotification() = runTest {
         assertTrue(answered(screen = true).log.isEmpty())
+    }
+
+    /** Telecom waits for the answer's return with its lock held, which the open may need (#1634). */
+    @Test
+    fun anAnswerReturnsWhileItsScreenIsStillBeingOpened() = runTest {
+        val w = World(this)
+        w.actions.openGate = CompletableDeferred()
+        withTimeout(1_000) { w.answering.answer(mine, video = false) }
+        assertEquals(listOf("open"), w.log)
+        assertEquals(AnswerStep.WaitingForScreen, w.state.value?.step)
+
+        // The line is free too: a screen that is there anyway joins.
+        send(w, AnswerEvent.ScreenResumed)
+        assertEquals(1, w.actions.joins)
+    }
+
+    @Test
+    fun aScreenRefusedAfterItsAnswerEndedChangesNothing() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val w = answered { actions.canOpen = false; actions.openGate = gate }
+        assertTrue(w.answering.hungUp("dm-1"))
+        val next = ring(startedAtMs = 60_000)
+        w.actions.canOpen = true
+        w.actions.openGate = null
+        w.actions.now = AnswerEvent.CoreChanged(next, false, 1)
+        w.answering.answer(next, video = false)
+        w.actions.canOpen = false
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("the next answer waits on", next, w.state.value?.ring)
+        assertFalse("missed" in w.log)
     }
 
     @Test

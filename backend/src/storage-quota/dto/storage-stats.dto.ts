@@ -1,10 +1,5 @@
-import { IsNumber, IsOptional, Min, Max } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  MAX_FILE_SIZE_BYTES,
-  MIN_FILE_SIZE_BYTES,
-  MIN_STORAGE_QUOTA_BYTES,
-} from '@/common/constants/storage-limits.constant';
+import { IsNumber, Min } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
 
 /**
  * User storage stats response
@@ -138,24 +133,6 @@ export class UpdateUserQuotaDto {
   @Min(0)
   @ApiProperty({ type: 'integer', format: 'int64' })
   quotaBytes: number;
-}
-
-/**
- * Update instance storage settings request
- */
-export class UpdateStorageSettingsDto {
-  @IsOptional()
-  @IsNumber()
-  @Min(MIN_STORAGE_QUOTA_BYTES)
-  @ApiPropertyOptional({ type: 'integer', format: 'int64' })
-  defaultStorageQuotaBytes?: number;
-
-  @IsOptional()
-  @IsNumber()
-  @Min(MIN_FILE_SIZE_BYTES)
-  @Max(MAX_FILE_SIZE_BYTES)
-  @ApiPropertyOptional({ type: 'integer', format: 'int64' })
-  maxFileSizeBytes?: number;
 }
 
 /**

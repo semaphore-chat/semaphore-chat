@@ -1660,6 +1660,18 @@ fn every_failed_test_has_its_own_words_and_a_server_that_answered_has_none() {
             },
         }),
     ];
+    // A proxy's page leaves no words: the line stands alone, with nothing dangling after it.
+    assert_eq!(
+        said(ProbeOutcome::Failed {
+            error: ErrorView {
+                code: "UNKNOWN".into(),
+                message: String::new(),
+                retryable: true,
+                retry_after_ms: None,
+            },
+        }),
+        Some(semaphore_core::wording::SERVER_ERROR.to_owned())
+    );
     assert!(all.iter().all(Option::is_some));
     assert!(
         all[0]

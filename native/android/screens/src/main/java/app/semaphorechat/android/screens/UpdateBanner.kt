@@ -20,7 +20,10 @@ import androidx.compose.ui.platform.testTag
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
+import app.semaphorechat.android.kit.IconButton
+import app.semaphorechat.android.kit.KitText
 import app.semaphorechat.android.kit.Card
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconSize
@@ -32,7 +35,7 @@ import app.semaphorechat.android.kit.TextVariant
  * The update as a non-blocking row over the screens: "Update available (0.12.0)" with Update, the
  * download's progress, "Open settings" while Android's install permission is missing, or the
  * failure with Try again. Nothing here starts work; the host wires the buttons to
- * `UpdateController`.
+ * `UpdateController`. [onClose] puts a close button on the row while nothing is under way.
  */
 @Composable
 fun UpdateBanner(
@@ -41,16 +44,10 @@ fun UpdateBanner(
     onOpenSettings: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
 ) {
-    val update = when (state) {
-        is UpdateState.Available -> state.update
-        is UpdateState.Downloading -> state.update
-        is UpdateState.Verifying -> state.update
-        is UpdateState.Installing -> state.update
-        is UpdateState.NeedsPermission -> state.update
-        is UpdateState.Failed -> state.update
-        UpdateState.Idle, UpdateState.Checking, UpdateState.UpToDate -> return
-    }
+    if (state is UpdateState.Idle || state is UpdateState.Checking || state is UpdateState.UpToDate) return
+    val update = state.offered
     Card(modifier = modifier.fillMaxWidth().testTag(UpdateBannerTags.BANNER).semantics {
         liveRegion = LiveRegionMode.Polite
     }) {
@@ -78,6 +75,9 @@ fun UpdateBanner(
                 if (state is UpdateState.Failed) {
                     Text(state.message, variant = TextVariant.Meta, tone = TextTone.Secondary)
                 }
+            }
+            if (onClose != null && state.closable) {
+                IconButton(Icons.X, label = KitText.DISMISS, onClick = onClose, size = ButtonSize.Sm)
             }
         }
         when (state) {
@@ -109,6 +109,29 @@ fun UpdateBanner(
         }
     }
 }
+
+/** The release [UpdateState] is about, if it names one. */
+val UpdateState.offered: UpdateInfo?
+    get() = when (this) {
+        is UpdateState.Available -> update
+        is UpdateState.Downloading -> update
+        is UpdateState.Verifying -> update
+        is UpdateState.Installing -> update
+        is UpdateState.NeedsPermission -> update
+        is UpdateState.Failed -> update
+        UpdateState.Idle, UpdateState.Checking, UpdateState.UpToDate -> null
+    }
+
+/** A row waiting for the user can be closed; a download or install under way cannot. */
+private val UpdateState.closable: Boolean
+    get() = this is UpdateState.Available || this is UpdateState.NeedsPermission || this is UpdateState.Failed
+
+/**
+ * Whether the update row shows: never during a call (installing ends it), and not for a version
+ * the user closed ([dismissed]) unless its download or install is under way.
+ */
+fun updateRowShown(state: UpdateState, dismissed: String?, inCall: Boolean): Boolean =
+    !inCall && !(state.closable && dismissed != null && state.offered?.version == dismissed)
 
 object UpdateBannerTags {
     const val BANNER = "update-banner"

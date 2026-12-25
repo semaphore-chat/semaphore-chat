@@ -355,3 +355,17 @@ describe('ListRow hoverReplaces (the inbox’s dismiss over the time)', () => {
     }
   });
 });
+
+describe('ListRow wrap (#941)', () => {
+  it('lets both lines wrap, and cuts them without it', () => {
+    renderWithKit(
+      <>
+        <ListRow wrap primary="A long device name" secondary="Active now" />
+        <ListRow primary="Cut name" />
+      </>,
+    );
+    expect(getComputedStyle(screen.getByText('A long device name')).whiteSpace).toBe('normal');
+    expect(getComputedStyle(screen.getByText('Active now')).whiteSpace).toBe('normal');
+    expect(getComputedStyle(screen.getByText('Cut name')).whiteSpace).toBe('nowrap');
+  });
+});

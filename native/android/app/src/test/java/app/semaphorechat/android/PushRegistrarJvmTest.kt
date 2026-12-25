@@ -281,7 +281,7 @@ class PushRegistrarJvmTest {
     private class FlakyUnsubscribe(private val real: PushCore) : PushCore by real {
         var failing = false
         override suspend fun unsubscribe(endpoint: String) {
-            if (failing) throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline")
+            if (failing) throw CoreException.Server("CLIENT_UNREACHABLE", 0u, "offline", false, null)
             real.unsubscribe(endpoint)
         }
     }
@@ -429,10 +429,10 @@ class PushRegistrarJvmTest {
     }
 
     @Test
-    fun aCoreFailureStatusIsReadFromItsMessage() {
-        assertEquals(410, httpStatus(CoreException.Failed("CLIENT_GONE (410): gone")))
-        assertEquals(404, httpStatus(CoreException.Failed("NOT_FOUND (404): not found")))
-        assertNull("no response: a network error", httpStatus(CoreException.Failed("CLIENT_UNREACHABLE (0): offline")))
+    fun aServerFailureCarriesItsStatus() {
+        assertEquals(410, httpStatus(CoreException.Server("CLIENT_GONE", 410u, "gone", false, null)))
+        assertEquals(404, httpStatus(CoreException.Server("NOT_FOUND", 404u, "not found", false, null)))
+        assertNull("no response: a network error", httpStatus(CoreException.Server("CLIENT_UNREACHABLE", 0u, "offline", false, null)))
         assertNull(httpStatus(RuntimeException("no status")))
     }
 }

@@ -20,7 +20,7 @@ sealed interface MessageState {
     data object Sent : MessageState
     /** On its way: dimmed, "Sending…". */
     data object Pending : MessageState
-    /** Not sent: [reason] is the line to show, already through [errorText]. [retrying] while Retry runs. */
+    /** Not sent: [reason] is the line to show, already worded. [retrying] while Retry runs. */
     data class Failed(val reason: String, val retrying: Boolean = false) : MessageState
 }
 
@@ -43,6 +43,10 @@ data class QuoteItem(
     val deleted: Boolean = false,
     /** Whose message it is, for their name's role colour. */
     val authorId: String? = null,
+    /** Core's `author_mark`: "(APP)" for a webhook's post, else blank. */
+    val mark: String = "",
+    /** The message quoted, for a tap on it; null when there is nothing to go to. */
+    val messageId: String? = null,
 )
 
 data class ChatMessage(
@@ -82,6 +86,14 @@ data class ChatMessage(
     val reactions: List<ReactionModel> = emptyList(),
     /** The author's avatar file id; null for none, and for a webhook (its avatar is another site's). */
     val authorAvatarFileId: String? = null,
+    /** It continues the row before it in its list (core's `continuations`): no avatar or name of its own. */
+    val continues: Boolean = false,
+    /** An integration's post: tagged "APP", and its name opens no profile. */
+    val webhook: Boolean = false,
+    /** When its thread was last answered. */
+    val lastReplyAtMs: Long? = null,
+    /** "Removed by Ada: spam" (core's `removed_line`): only moderators are sent who and why. */
+    val removedBy: String? = null,
 )
 
 /**
@@ -150,12 +162,17 @@ data class AttachmentModel(
 
 /**
  * A file on its way (core's `UploadView`): [id] names it for Retry and Remove while the rest come
- * and go, [failed] is why it stopped, already through errorText.
+ * and go, [failed] is why it stopped, already worded.
  */
 data class UploadModel(val id: ULong, val name: String, val sizeBytes: Long, val sentBytes: Long, val failed: String? = null)
 
 /** A file picked in the composer, not sent yet. */
-data class PickedFileModel(val name: String, val sizeBytes: Long)
+data class PickedFileModel(
+    val name: String,
+    val sizeBytes: Long,
+    /** The path of the app's copy, for a picture: the tray draws it small. */
+    val picture: String? = null,
+)
 
 /** The words and the accessible name of the "Jump to latest" control (the FFI's `jump_text`). */
 data class JumpLabel(val text: String, val name: String, val counted: Boolean)
@@ -233,6 +250,8 @@ data class ChatModel(
      * scrolls to it and then clears it ([focusShown]).
      */
     val focusKey: Long? = null,
+    /** The message a jump just went to, tinted for a moment. */
+    val highlightedId: String? = null,
     /** The unread divider and bar; null with nothing unread, in a thread, or once marked read. */
     val unread: UnreadModel? = null,
     /**
@@ -377,6 +396,8 @@ data class MentionSuggestion(
     val insertText: String,
     /** A member's avatar file id, for their row in the list. */
     val avatarFileId: String? = null,
+    /** The quieter line: a handle, who @here reaches, how many a group holds (core's words). */
+    val detail: String? = null,
 )
 
 /** What Send does: send a new message, send one as a reply, or save an edit. */
@@ -407,6 +428,10 @@ data class ComposerModel(
     val overLimit: Boolean = false,
     /** Picked files still being copied in; Send waits for them. */
     val preparing: PreparingModel? = null,
+    /** Core's slow-mode line while the next message must wait; Send stays off. */
+    val slowmode: String? = null,
+    /** The first line of an edit the server refused, offered back; null when there is none. */
+    val refusedEdit: String? = null,
 )
 
 /**

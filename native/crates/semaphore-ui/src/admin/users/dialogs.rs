@@ -544,7 +544,7 @@ impl UsersPage {
         let action = act(kind, Some(&role.id));
         let busy = running(&op, &action);
         let refused =
-            failure(&op, &action).map(|error| format!("Last try failed: {}", error.message));
+            failure(&op, &action).map(|error| format!("Last try failed: {}", error.line()));
         let id = role.id.clone();
         let button = if held {
             Button::new(

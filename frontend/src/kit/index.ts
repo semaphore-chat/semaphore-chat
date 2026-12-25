@@ -27,6 +27,9 @@ export type { PasswordFieldProps } from './fields/PasswordField';
 export { ColourField } from './fields/ColourField';
 export { parseHex } from './fields/parseHex';
 export type { ColourFieldProps, ColourSwatch } from './fields/ColourField';
+export { PictureField } from './fields/PictureField';
+export type { PictureFieldProps } from './fields/PictureField';
+export type { PictureShape } from './fields/cropMath';
 export { ColourDot } from './display/ColourDot';
 export type { ColourDotProps } from './display/ColourDot';
 export { NameColourPreview } from './display/NameColourPreview';
@@ -82,7 +85,7 @@ export type { PickerGridItem, PickerGridProps, PickerGridSection, PickerGridVari
 export { Table } from './lists/Table';
 export type { TableColumn, TableProps, TableRow } from './lists/Table';
 export { Menu } from './overlays/Menu';
-export type { MenuEntry, MenuProps } from './overlays/Menu';
+export type { MenuEntry, MenuRowItem, MenuProps } from './overlays/Menu';
 export { Popover } from './overlays/Popover';
 export type { PopoverProps } from './overlays/Popover';
 export { Tooltip } from './overlays/Tooltip';
@@ -104,7 +107,7 @@ export type {
   UseQueryLoadStateOptions,
 } from './behaviour/hosts/loadState';
 export type { DialogCloseReason, SheetCloseReason } from './overlays/modal';
-export { ESCAPE_PRIORITY, useScreenEscape, useScreenFocusTarget } from './behaviour/hosts/overlay';
+export { ESCAPE_PRIORITY, useInOpenLayer, useScreenEscape, useScreenFocusTarget } from './behaviour/hosts/overlay';
 export { useSystemBack } from './behaviour/hosts/systemBack';
 export { useAnnounce } from './behaviour/hosts/announce';
 export { useToastClearance, useToasts } from './behaviour/hosts/toasts';
@@ -131,7 +134,7 @@ export type { DockItemProps } from './dock/DockItem';
 export { media, useWidthRange } from './layout/breakpoints';
 export type { WidthRange } from './layout/breakpoints';
 export { useKeyboardInset } from './layout/useKeyboardInset';
-export { AppFrame } from './layout/AppFrame';
+export { AppFrame, FrameBannerProvider } from './layout/AppFrame';
 export type { AppFrameProps } from './layout/AppFrame';
 export { Stack } from './layout/Stack';
 export type { StackGap, StackProps } from './layout/Stack';

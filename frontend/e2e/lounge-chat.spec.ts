@@ -11,7 +11,7 @@
  * Run: scripts/run-e2e.sh lounge-chat
  */
 import type { Page } from '@playwright/test';
-import { test, expect, TEST_USER, API_BASE, openSession, shot, sendTestMessage, deleteWorlds } from './fixtures';
+import { test, expect, TEST_USER, API_BASE, openSession, shot, sendTestMessage, sendThreadReply, deleteWorlds } from './fixtures';
 import { chatPath, LOUNGE_WHERES, loungePath, loungeWorld, openFixture, type LoungeWhere } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
@@ -472,11 +472,7 @@ test.describe('The Lounge chat: threads and pinned messages (390 px, real route)
   test('another user’s thread: the reader opens it, replies, the other user sees it; reload and Back', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const parent = await sendTestMessage(request, world.c1.lobbyId, 'shall we start a thread?', world.owner.token);
-    const started = await request.post(`${API_BASE}/threads/${parent.id}/replies`, {
-      data: { spans: [{ type: 'PLAINTEXT', text: 'first reply from the owner' }], attachments: [] },
-      headers: { Authorization: `Bearer ${world.owner.token}` },
-    });
-    expect(started.ok()).toBe(true);
+    await sendThreadReply(parent.id, 'first reply from the owner', world.owner.token);
     const real = chatPath('real', world.c1.id, world.c1.lobbyId);
     const reader = await openSession(browser, world.member, PHONE);
     try {
@@ -526,12 +522,7 @@ test.describe('The Lounge chat: threads and pinned messages (390 px, real route)
     const world = await loungeWorld(request);
     const pinnedOne = await sendTestMessage(request, world.c1.lobbyId, 'the pinned rules of the lobby', world.owner.token);
     const parent = await sendTestMessage(request, world.c1.lobbyId, 'a thread with a pinned reply', world.owner.token);
-    const reply = await request.post(`${API_BASE}/threads/${parent.id}/replies`, {
-      data: { spans: [{ type: 'PLAINTEXT', text: 'the pinned reply' }], attachments: [] },
-      headers: { Authorization: `Bearer ${world.owner.token}` },
-    });
-    expect(reply.ok()).toBe(true);
-    const replyId = ((await reply.json()) as { id: string }).id;
+    const replyId = await sendThreadReply(parent.id, 'the pinned reply', world.owner.token);
     for (const id of [pinnedOne.id, replyId]) {
       const pinned = await request.post(`${API_BASE}/moderation/pin/${id}`, { data: {}, headers: { Authorization: `Bearer ${world.owner.token}` } });
       expect(pinned.ok()).toBe(true);

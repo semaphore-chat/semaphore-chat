@@ -126,14 +126,20 @@
       "set": []
     },
     "deleteMessage": {
-      "invalidate": [],
+      "invalidate": [
+        "messagesControllerFindOne:id",
+        "moderationControllerGetPinnedMessages:channelId"
+      ],
       "remove": [
         "threadsControllerGetReplies:parentMessageId"
       ],
       "reset": [],
       "set": [
         "messagesControllerFindAllForChannel:channelId",
-        "messagesControllerFindAllForGroup:groupId"
+        "messagesControllerFindAllForGroup:groupId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindAroundForGroup:groupId",
+        "threadsControllerGetReplies:parentMessageId"
       ]
     },
     "desktopSignIn": {
@@ -302,7 +308,8 @@
       "invalidate": [
         "channelsControllerFindAllForCommunity:communityId",
         "communityControllerFindAllMine",
-        "communityControllerFindOne:id"
+        "communityControllerFindOne:id",
+        "moderationControllerGetTimeoutStatus"
       ],
       "remove": [],
       "reset": [],
@@ -315,7 +322,9 @@
       "remove": [],
       "reset": [],
       "set": [
-        "messagesControllerFindAllForChannel:channelId"
+        "messagesControllerFindAllForChannel:channelId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindOne:id"
       ]
     },
     "messageUnpinned": {
@@ -325,7 +334,9 @@
       "remove": [],
       "reset": [],
       "set": [
-        "messagesControllerFindAllForChannel:channelId"
+        "messagesControllerFindAllForChannel:channelId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindOne:id"
       ]
     },
     "newDirectMessage": {
@@ -407,7 +418,10 @@
       "set": []
     },
     "notificationsRead": {
-      "invalidate": [],
+      "invalidate": [
+        "notificationsControllerGetNotifications",
+        "notificationsControllerGetUnreadCount"
+      ],
       "remove": [],
       "reset": [],
       "set": []
@@ -439,22 +453,32 @@
       "set": []
     },
     "reactionAdded": {
-      "invalidate": [],
+      "invalidate": [
+        "moderationControllerGetPinnedMessages:channelId"
+      ],
       "remove": [],
       "reset": [],
       "set": [
         "messagesControllerFindAllForChannel:channelId",
         "messagesControllerFindAllForGroup:groupId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindAroundForGroup:groupId",
+        "messagesControllerFindOne:id",
         "threadsControllerGetReplies:parentMessageId"
       ]
     },
     "reactionRemoved": {
-      "invalidate": [],
+      "invalidate": [
+        "moderationControllerGetPinnedMessages:channelId"
+      ],
       "remove": [],
       "reset": [],
       "set": [
         "messagesControllerFindAllForChannel:channelId",
         "messagesControllerFindAllForGroup:groupId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindAroundForGroup:groupId",
+        "messagesControllerFindOne:id",
         "threadsControllerGetReplies:parentMessageId"
       ]
     },
@@ -504,6 +528,7 @@
         "membershipControllerFindOne",
         "membershipControllerFindOnline:communityId",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -538,6 +563,7 @@
         "membershipControllerFindAllForCommunity",
         "membershipControllerFindOne",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -559,6 +585,7 @@
         "membershipControllerFindOne",
         "membershipControllerFindOnline:communityId",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -581,6 +608,7 @@
         "membershipControllerFindAllForCommunity",
         "membershipControllerFindOne",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -626,12 +654,17 @@
       "set": []
     },
     "threadReplyCountUpdated": {
-      "invalidate": [],
+      "invalidate": [
+        "moderationControllerGetPinnedMessages:channelId"
+      ],
       "remove": [],
       "reset": [],
       "set": [
         "messagesControllerFindAllForChannel:channelId",
-        "messagesControllerFindAllForGroup:groupId"
+        "messagesControllerFindAllForGroup:groupId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindAroundForGroup:groupId",
+        "messagesControllerFindOne:id"
       ]
     },
     "timeoutRemoved": {
@@ -657,12 +690,18 @@
       "set": []
     },
     "updateMessage": {
-      "invalidate": [],
+      "invalidate": [
+        "moderationControllerGetPinnedMessages:channelId"
+      ],
       "remove": [],
       "reset": [],
       "set": [
         "messagesControllerFindAllForChannel:channelId",
-        "messagesControllerFindAllForGroup:groupId"
+        "messagesControllerFindAllForGroup:groupId",
+        "messagesControllerFindAroundForChannel:channelId",
+        "messagesControllerFindAroundForGroup:groupId",
+        "messagesControllerFindOne:id",
+        "threadsControllerGetReplies:parentMessageId"
       ]
     },
     "userBanned": {
@@ -672,7 +711,8 @@
         "membershipControllerFindOne",
         "membershipControllerFindViewersForChannel",
         "moderationControllerGetBanList",
-        "moderationControllerGetModerationLogs"
+        "moderationControllerGetModerationLogs",
+        "moderationControllerGetTimeoutStatus"
       ],
       "remove": [],
       "reset": [],
@@ -694,7 +734,8 @@
         "membershipControllerFindOne",
         "membershipControllerFindViewersForChannel",
         "moderationControllerGetBanList",
-        "moderationControllerGetModerationLogs"
+        "moderationControllerGetModerationLogs",
+        "moderationControllerGetTimeoutStatus"
       ],
       "remove": [],
       "reset": [],

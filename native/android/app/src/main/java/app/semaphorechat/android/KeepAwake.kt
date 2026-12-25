@@ -17,11 +17,11 @@ import uniffi.semaphore.KeepAwakeHost
  * Core's sleep inhibitor on Android: a partial wake lock (the CPU stays up; the screen may go) and
  * a Wi-Fi lock (the call keeps its network) while a call runs. Core toggles it when a call starts
  * connecting and when it ends, never twice the same way; both operations are safe to repeat
- * anyway.
+ * anyway. [UploadService] holds one of its own, under its own [tag].
  *
  * Installed with [uniffi.semaphore.SemaphoreCore.setKeepAwake] where the host builds core.
  */
-class KeepAwake(context: Context) : KeepAwakeHost {
+class KeepAwake(context: Context, private val tag: String = "semaphore:call") : KeepAwakeHost {
     private val power = checkNotNull(context.getSystemService(PowerManager::class.java)) {
         "no PowerManager"
     }
@@ -45,7 +45,7 @@ class KeepAwake(context: Context) : KeepAwakeHost {
 
     private fun acquire(): Boolean {
         val wakeLock = try {
-            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG)
+            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag)
         } catch (failed: RuntimeException) {
             return false
         }
@@ -59,7 +59,7 @@ class KeepAwake(context: Context) : KeepAwakeHost {
                 } else {
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 },
-                TAG,
+                tag,
             )
             wakeLock.setReferenceCounted(false)
             wifiLock?.setReferenceCounted(false)
@@ -80,9 +80,5 @@ class KeepAwake(context: Context) : KeepAwakeHost {
         runCatching { network?.release() }
         wake = null
         network = null
-    }
-
-    private companion object {
-        const val TAG = "semaphore:call"
     }
 }

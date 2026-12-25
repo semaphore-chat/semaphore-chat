@@ -166,6 +166,10 @@ fn start_session(command: &Value, out: &mpsc::UnboundedSender<Value>) -> Session
                 SocketEvent::Event { name, payload } => {
                     json!({"k":"ev","t":t,"conn":conn,"e":name,"p":payload})
                 }
+                SocketEvent::Subscribed => {
+                    core_events.ingest(RealtimeEvent::Subscribed);
+                    json!({"k":"subscribed","t":t,"conn":conn})
+                }
                 SocketEvent::Resumed => {
                     core_events.ingest(RealtimeEvent::Resumed);
                     json!({"k":"resumed","t":t,"conn":conn})
@@ -214,14 +218,9 @@ fn handle(session: &mut Option<Session>, command: Value, out: &mpsc::UnboundedSe
         "resume" => {
             active.core.suspend();
             let plan = active.core.resume();
-            let stale: Vec<String> = plan
-                .stale_queries
-                .iter()
-                .map(|key| format!("{key:?}"))
-                .collect();
             let _ = out.send(json!({
                 "k":"resync_plan","t":now_ms(),"reconnect":plan.reconnect_socket,
-                "refresh":plan.refresh_token,"stale":stale,
+                "refresh":plan.refresh_token,
             }));
             active.client.resume(plan.refresh_token);
         }

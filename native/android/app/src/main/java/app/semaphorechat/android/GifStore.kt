@@ -11,7 +11,6 @@ import app.semaphorechat.android.kit.chat.GifAllow
 import app.semaphorechat.android.kit.chat.GifItem
 import app.semaphorechat.android.kit.chat.GifPanel
 import app.semaphorechat.android.screens.PrivacyModel
-import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -178,7 +177,7 @@ fun panelOf(view: GifResultsView, moreFailed: Boolean = false): GifPanel = when 
     )
     else -> when (val state = view.state) {
         is LoadState.Loading -> GifPanel.Loading
-        is LoadState.Failed -> GifPanel.Failed(errorText(state.error.code, state.error.message))
+        is LoadState.Failed -> GifPanel.Failed(viewErrorText(state.error))
         is LoadState.Ready -> GifPanel.Results(emptyList())
     }
 }

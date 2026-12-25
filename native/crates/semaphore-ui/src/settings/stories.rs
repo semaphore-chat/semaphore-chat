@@ -199,7 +199,6 @@ fn appearance_view(
             intensity,
             base: accent.primary(),
             match_system: false,
-            new_design: false,
             load_remote_content: true,
             remote_content_setting: true,
             base_colour_settings: true,

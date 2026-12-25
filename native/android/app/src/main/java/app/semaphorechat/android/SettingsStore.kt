@@ -29,7 +29,6 @@ import app.semaphorechat.android.screens.SettingsNotice
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SettingsText
 import app.semaphorechat.android.screens.SignOutPhase
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.sessionDetail
 import app.semaphorechat.android.screens.validTime
 import app.semaphorechat.android.screens.validateProfile
@@ -225,7 +224,7 @@ class NotificationsStore(
             if (!watched) return
             if (saving) return
             when (val load = view.state) {
-                is LoadState.Failed -> failure = if (saved == null) errorText(load.error.code, load.error.message) else null
+                is LoadState.Failed -> failure = if (saved == null) viewErrorText(load.error) else null
                 LoadState.Loading -> if (saved == null) failure = null
                 LoadState.Ready -> {
                     val loaded = notificationValues(view.settings)
@@ -624,7 +623,7 @@ class ProfileEditStore(
                 else -> {
                     val load = view.state
                     if (load is LoadState.Failed) {
-                        failure = errorText(load.error.code, load.error.message)
+                        failure = viewErrorText(load.error)
                     } else if (saved == null) {
                         failure = null
                     }

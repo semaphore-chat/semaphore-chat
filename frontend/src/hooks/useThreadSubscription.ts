@@ -8,6 +8,7 @@ import {
 
 import type { ThreadMetadataDto } from "../api-client";
 import { logger } from "../utils/logger";
+import { byOperation } from '../utils/operationKey';
 
 /**
  * Hook wrapping TanStack Query for thread subscription status.
@@ -41,7 +42,7 @@ export function useThreadSubscription(parentMessageId: string) {
         return { ...old, isSubscribed: false };
       });
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: [{ _id: 'threadsControllerGetMetadata' }] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: byOperation('threadsControllerGetMetadata') }),
   });
 
   const { mutateAsync: unsubscribe } = useMutation({
@@ -58,7 +59,7 @@ export function useThreadSubscription(parentMessageId: string) {
         return { ...old, isSubscribed: true };
       });
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: [{ _id: 'threadsControllerGetMetadata' }] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: byOperation('threadsControllerGetMetadata') }),
   });
 
   const toggleSubscription = async () => {

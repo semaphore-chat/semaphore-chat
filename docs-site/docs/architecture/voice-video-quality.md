@@ -65,7 +65,7 @@ Only the top layer is uncapped:
 
 For example, 4K60 is sent as 2160p60, 1080p30 and 540p15.
 
-On the web and in the Electron app, a capture under 960 px on the long side (a
+On the web, a capture under 960 px on the long side (a
 small window, or the 480p choice) is sent as one stream, without simulcast. A
 viewer on a slow connection has no smaller layer to fall back to. The reason:
 with exactly two layers, which livekit-client would publish at these sizes,
@@ -108,7 +108,7 @@ bandwidth for that, or ask people to share at 1080p.
 ### Codec
 
 Screen shares use **H.264 with simulcast**, with **VP8 as the backup codec**,
-on the web, in the Electron app and in the native desktop app. The Android app
+on the web and in the native desktop app. The Android app
 watches shares and does not share the phone's screen.
 Cameras stay on VP8.
 
@@ -117,7 +117,7 @@ Cameras stay on VP8.
   clip is posted. H.264 is a non-SVC codec in livekit-client 2.22.3, so a share
   keeps the three simulcast layers above.
 - **Encoders.** Browsers send Constrained Baseline: the hardware encoder where
-  there is one, otherwise OpenH264 (built into Chrome, Edge and Electron;
+  there is one, otherwise OpenH264 (built into Chrome and Edge;
   Firefox downloads it as a plugin). A browser that can't encode H.264 (for
   example Firefox before its plugin is in) shares in VP8 as before. The native desktop app uses the platform's
   GPU encoder where it has one (VideoToolbox on macOS, VA-API on x86 Linux,

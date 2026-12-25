@@ -1,12 +1,11 @@
 /**
- * The video of the call you are in, as the new shell's call surface shows it: each remote screen share and
+ * The video of the call you are in, as the shell's call surface shows it: each remote screen share and
  * camera that is published (shares first, then cameras), whether you watch it, and its track once it is
  * subscribed. (Your own share is the call bar model's `sharingScreen`.)
  *
- * Watching stays opt-in, exactly as in the classic app (`useTrackSubscription`): a published share or camera
+ * Watching stays opt-in (`useTrackSubscription`): a published share or camera
  * is not received until the user watches it, and nothing here watches anything by itself. `watch` and
- * `stopWatching` are the classic watch/stop-watching functions (`TrackSubscriptionContext`, the ones the
- * classic stage tiles call), so both shells see the same watch state.
+ * `stopWatching` are the watch/stop-watching functions of `TrackSubscriptionContext`.
  *
  * Headless and free of livekit-client values (the room's event names and track sources are the string
  * mirrors in features/voice/livekitEvents), so the call slot can tell whether the lazy surface is needed
@@ -32,7 +31,7 @@ export interface CallVideoTile {
   /** Display name of who shares it. */
   name: string;
   kind: 'screen' | 'camera';
-  /** You chose to watch it (the classic watch state). */
+  /** You chose to watch it. */
   watched: boolean;
   /** The subscribed, unmuted track: there is a picture to show. Null until the subscription lands. */
   track: CallVideoTrack | null;
@@ -42,14 +41,14 @@ export interface CallVideoTile {
 export interface CallVideo {
   /** Remote shares first, then remote cameras, in the room's participant order. */
   tiles: CallVideoTile[];
-  /** Start watching one tile (subscribes it), as the classic "Click to watch" tile does. */
+  /** Start watching one tile (subscribes it). */
   watch(tile: Pick<CallVideoTile, 'identity' | 'kind'>): void;
   /**
-   * Stop watching everything you watch in the call (unsubscribes it), as the classic stage tile's stop button
-   * does for one: each watched tile, and a watched camera that is turned off (no tile, still watched).
+   * Stop watching everything you watch in the call (unsubscribes it):
+   * each watched tile, and a watched camera that is turned off (no tile, still watched).
    */
   stopWatching(): void;
-  /** Stop watching one share or camera (only that identity's), as the classic stage tile's stop button does. */
+  /** Stop watching one share or camera (only that identity's). */
   stopWatchingTile(tile: Pick<CallVideoTile, 'identity' | 'kind'>): void;
 }
 

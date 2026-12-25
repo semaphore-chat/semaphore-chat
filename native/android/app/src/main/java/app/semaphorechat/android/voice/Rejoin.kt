@@ -2,13 +2,9 @@
 
 package app.semaphorechat.android.voice
 
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-
-/** Whether the device has a network. */
-typealias NetworkUp = StateFlow<Boolean>
 
 /**
  * How long a dropped call waits before each rejoin, and when it gives up: 500 ms, then double, up
@@ -29,20 +25,21 @@ internal object Rejoin {
      */
     const val MAX_OFFLINE_MS = 10 * 60_000L
 
-    /** A network nobody watches. */
-    fun alwaysUp(): NetworkUp = MutableStateFlow(true)
+    /**
+     * The network as core knows it. [returns] counts the times it was said to be there: a return,
+     * a switch to another one, or the phone waking.
+     */
+    data class Network(val up: Boolean = true, val returns: Int = 0)
 
-    /** Waits [ms], or only until a network that went comes back: that is worth trying at once. */
-    suspend fun backOff(network: NetworkUp, ms: Long) {
-        withTimeoutOrNull(ms) {
-            network.first { !it }
-            network.first { it }
-        }
+    /** Waits [ms], or only until the network is said to be there again: worth trying at once. */
+    suspend fun backOff(network: StateFlow<Network>, ms: Long) {
+        val before = network.value.returns
+        withTimeoutOrNull(ms) { network.first { it.returns != before } }
     }
 
     /** Waits for the network to come, at most [ms]; false when there is still none. */
-    suspend fun awaitNetwork(network: NetworkUp, ms: Long): Boolean =
-        withTimeoutOrNull(ms) { network.first { it } } != null
+    suspend fun awaitNetwork(network: StateFlow<Network>, ms: Long): Boolean =
+        withTimeoutOrNull(ms) { network.first { it.up } } != null
 
     /** The wait before attempt [attempt], numbered from 1. */
     fun delayMs(attempt: UInt): Long {

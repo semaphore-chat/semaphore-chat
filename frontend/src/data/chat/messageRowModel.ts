@@ -131,6 +131,10 @@ export function toReactionViews(
 export interface QuoteView {
   id: string;
   authorId: string | null;
+  /** The webhook's name, for a quoted webhook post (it has no author). */
+  webhookName: string | null;
+  /** A webhook's post: marked as an app wherever it is quoted. */
+  app: boolean;
   /** The first plain text of the original, or "Message" (as the old quote). */
   line: string;
   deleted: boolean;
@@ -145,7 +149,8 @@ export function toQuoteView(replyTo: Message['replyTo']): QuoteView | null {
   if (!replyTo) return null;
   const deleted = !!replyTo.deletedAt;
   const line = stripBidiOverrides(replyTo.spans.find((s) => s.type === SpanType.PLAINTEXT)?.text ?? '') || 'Message';
-  return { id: replyTo.id, authorId: replyTo.authorId, line, deleted };
+  const webhookName = stripBidiOverrides(replyTo.webhook?.name ?? '') || null;
+  return { id: replyTo.id, authorId: replyTo.authorId, webhookName, app: !!replyTo.webhook, line, deleted };
 }
 
 /** What a file is to the reader, from its type (as the old attachment preview): drawn, played, or downloaded. */

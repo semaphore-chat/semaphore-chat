@@ -1163,20 +1163,7 @@ impl ConversationPane {
             let mut noted = false;
             for row in rows {
                 if let Some(reply) = &row.reply_to {
-                    let author = reply
-                        .author
-                        .display_name
-                        .clone()
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| reply.author.username.clone());
-                    replies.insert(
-                        row.seq,
-                        ReplyPreview {
-                            author,
-                            text: reply.text.clone(),
-                            deleted: reply.deleted,
-                        },
-                    );
+                    replies.insert(row.seq, ReplyPreview::from(reply));
                     noted = true;
                 }
             }
@@ -1749,8 +1736,12 @@ mod tests {
         rig.pane.update(cx, |pane, cx| {
             pane.open_settled(
                 &here,
-                Err(CoreError::Failed {
-                    message: "FORBIDDEN (403): Missing permission".into(),
+                Err(CoreError::Server {
+                    code: "FORBIDDEN".into(),
+                    status: 403,
+                    message: "Missing permission".into(),
+                    retryable: false,
+                    retry_after_ms: None,
                 }),
                 cx,
             );
@@ -1822,8 +1813,12 @@ mod tests {
         rig.pane.update(cx, |pane, cx| {
             pane.open_settled(
                 &here,
-                Err(CoreError::Failed {
-                    message: "NOT_FOUND (404): Channel not found".into(),
+                Err(CoreError::Server {
+                    code: "NOT_FOUND".into(),
+                    status: 404,
+                    message: "Channel not found".into(),
+                    retryable: false,
+                    retry_after_ms: None,
                 }),
                 cx,
             );

@@ -198,7 +198,7 @@ describe('useReadMarks', () => {
     expect(resetToPresent).toHaveBeenCalledTimes(1);
   });
 
-  describe('keepMarker: the held unread divider', () => {
+  describe('the held unread divider', () => {
     const ordered = () => [createMessage({ id: 'a' }), createMessage({ id: 'b' }), createMessage({ id: 'c' })];
     const entry = (more: Partial<UnreadCountDto>) =>
       ({ channelId: CHANNEL, unreadCount: 2, mentionCount: 0, lastReadMessageId: 'a', ...more }) as UnreadCountDto;
@@ -206,7 +206,7 @@ describe('useReadMarks', () => {
     it('stays where it was at open while the read mark moves on, until cleared', () => {
       seedUnread([entry({})]);
       const messages = ordered();
-      const { result } = renderReadMarks({ orderedMessages: messages, keepMarker: true });
+      const { result } = renderReadMarks({ orderedMessages: messages });
 
       act(() => result.current.handleVisibleRangeChange(0, 2));
       expect(unread()![0]).toMatchObject({ unreadCount: 0, lastReadMessageId: 'c' });
@@ -218,7 +218,7 @@ describe('useReadMarks', () => {
 
     it('holds nothing when nothing was unread at open, and a later arrival is not held', () => {
       seedUnread([entry({ unreadCount: 0, lastReadMessageId: 'c' })]);
-      const { result } = renderReadMarks({ orderedMessages: ordered(), keepMarker: true });
+      const { result } = renderReadMarks({ orderedMessages: ordered() });
       act(() => {
         seedUnread([entry({ unreadCount: 1, lastReadMessageId: 'b' })]);
       });
@@ -242,7 +242,7 @@ describe('useReadMarks', () => {
           staleTime: 0,
         })
         .catch(() => undefined);
-      const view = renderReadMarks({ orderedMessages: ordered(), keepMarker: true });
+      const view = renderReadMarks({ orderedMessages: ordered() });
       const settle = async (finish: () => void) => {
         await act(async () => {
           finish();
@@ -295,7 +295,7 @@ describe('useReadMarks', () => {
 
     it('clearing can be undone (a failed Mark as read)', () => {
       seedUnread([entry({})]);
-      const { result } = renderReadMarks({ orderedMessages: ordered(), keepMarker: true });
+      const { result } = renderReadMarks({ orderedMessages: ordered() });
       let undo!: () => void;
       act(() => {
         undo = result.current.clearMarker();
@@ -308,18 +308,10 @@ describe('useReadMarks', () => {
     it('takes the next conversation\'s own on a switch', () => {
       seedUnread([entry({}), entry({ channelId: 'channel-2', unreadCount: 1, lastReadMessageId: 'b' })]);
       const messages = ordered();
-      const { result, rerender } = renderReadMarks({ orderedMessages: messages, keepMarker: true });
-      rerender({ orderedMessages: messages, keepMarker: true, channelId: 'channel-2', contextKey: 'channel-2' });
+      const { result, rerender } = renderReadMarks({ orderedMessages: messages });
+      rerender({ orderedMessages: messages, channelId: 'channel-2', contextKey: 'channel-2' });
       expect(result.current.marker).toEqual({ lastReadMessageId: 'b', unreadCount: 1 });
     });
 
-    it('without it the divider follows the read receipts', () => {
-      seedUnread([entry({})]);
-      const { result } = renderReadMarks({ orderedMessages: ordered() });
-      act(() => result.current.handleVisibleRangeChange(0, 2));
-      act(() => vi.advanceTimersByTime(1));
-      expect(result.current.marker).toBeNull();
-      expect(result.current.unreadCount).toBe(0);
-    });
   });
 });

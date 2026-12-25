@@ -25,7 +25,6 @@ import app.semaphorechat.android.screens.canManageWebhooks
 import app.semaphorechat.android.screens.channelChanges
 import app.semaphorechat.android.screens.channelLabel
 import app.semaphorechat.android.screens.channelNameError
-import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,7 +70,7 @@ class CoreChannelAdmin(private val core: SemaphoreCoreInterface) : ChannelAdminB
 
 /** Core's channel list as the settings name it: what is known is shown, a failure only with nothing. */
 fun channelAdminList(state: LoadState, rows: List<ChannelRow>): Load<List<ChannelAdminItem>> = when (state) {
-    is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows.map(::channelAdminItem))
+    is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(rows.map(::channelAdminItem))
     LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(rows.map(::channelAdminItem))
     LoadState.Ready -> Load.Ready(rows.map(::channelAdminItem))
 }

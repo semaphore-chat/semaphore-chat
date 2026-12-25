@@ -10,6 +10,7 @@ import {
 } from '../../api-client/@tanstack/react-query.gen';
 import type { CommunityRoleStylesDto, OnlineMembersDto, PaginatedMembershipsResponseDto } from '../../api-client/types.gen';
 import { communityMembersQueryKey } from '../../utils/membershipQueryKeys';
+import { byOperation } from '../../utils/operationKey';
 
 export const ONLINE_REFETCH_INTERVAL_MS = 10_000;
 export const ONLINE_REFETCH_JITTER_MS = 5_000;
@@ -18,10 +19,10 @@ const STYLES_KEY = 'rolesControllerGetRoleStyles';
 const ONLINE_KEY = 'membershipControllerFindOnline';
 
 const stylesFilter = (communityId?: string) => ({
-  queryKey: [{ _id: STYLES_KEY, ...(communityId ? { path: { communityId } } : {}) }],
+  queryKey: byOperation(STYLES_KEY, communityId ? { path: { communityId } } : {}),
 });
 const onlineFilter = (communityId?: string) => ({
-  queryKey: [{ _id: ONLINE_KEY, ...(communityId ? { path: { communityId } } : {}) }],
+  queryKey: byOperation(ONLINE_KEY, communityId ? { path: { communityId } } : {}),
 });
 
 export function invalidateRoleStyles(queryClient: QueryClient): void {

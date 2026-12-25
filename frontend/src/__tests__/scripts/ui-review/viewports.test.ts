@@ -56,6 +56,11 @@ describe('viewportsForStory', () => {
     ]);
   });
 
+  it('has a small phone and a sideways one, opt-in', () => {
+    expect(viewportsForStory('x--y')).toEqual(['phone', 'tablet', 'desktop']);
+    expect(viewportsForStory('x--y', REVIEW_VIEWPORTS, ['phone-landscape', 'phone-small'])).toEqual(['phone-small', 'phone-landscape']);
+  });
+
   it('only returns requested viewports (the probe order, for instance)', () => {
     expect(viewportsForStory('x--y', ['desktop', 'tablet', 'phone', 'phone-short'], ['phone', 'tablet'])).toEqual(['tablet', 'phone']);
   });

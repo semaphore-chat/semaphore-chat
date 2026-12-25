@@ -16,6 +16,12 @@ on:
       - 'frontend/**'
       - 'shared/**'
       - 'backend/openapi.json'
+      - 'native/fixtures/cache/**'
+      - 'native/fixtures/rows/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
+      - '.npmrc'
       - 'patches/**'
       - '.github/workflows/frontend-tests.yml'
 
@@ -52,6 +58,12 @@ jobs:
               - 'frontend/**'
               - 'shared/**'
               - 'backend/openapi.json'
+              - 'native/fixtures/cache/**'
+              - 'native/fixtures/rows/**'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - 'package.json'
+              - '.npmrc'
               - 'patches/**'
               - '.github/workflows/frontend-tests.yml'
             # The kit's real-browser tests (kit-browser): the UI and the design tokens it is built from.
@@ -59,6 +71,12 @@ jobs:
               - 'frontend/**'
               - 'design/**'
               - 'shared/**'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - 'package.json'
+              - '.npmrc'
+              - 'patches/**'
+              - '.github/workflows/frontend-tests.yml'
 
   # The jobs below skip only when `changes` positively reported no frontend
   # changes (output 'false'). If `changes` was skipped (a push) or failed, the

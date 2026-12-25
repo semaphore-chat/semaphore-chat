@@ -598,7 +598,7 @@ Phase 1 work.
 load1 at 53 on this machine. Don't quote these as client numbers.
 
 **Not run, because the branch isn't pushed:** every job in
-`.github/workflows/native-spike.yml`.
+`.github/workflows/native.yml`.
 
 - The `windows-link` job has never run. libwebrtc plus GPUI on MSVC remains unproven.
 - The `core-mobile` job runs outside the image, on a stock runner. Its commands passed in the

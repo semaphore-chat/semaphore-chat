@@ -125,6 +125,9 @@ pub struct Load {
     pub reset: bool,
     /// A gap opened while it ran: what it reads may be from before it.
     pub gapped: bool,
+    /// It was asked for before the server had joined the rooms: rows that end at the newest may
+    /// miss a message.
+    pub before_rooms: bool,
     /// The [`Window::touch_mark`] when its rows were asked for.
     pub asked_at: usize,
     /// Where calls joining this load hear how it ended.
@@ -252,7 +255,9 @@ pub struct Window {
     /// rows that aren't loaded, so no newer page may start from it, and the page that holds it
     /// moves it to its place.
     off_path: Vec<String>,
-    /// Changes when the rows are replaced, so a response to an older request is dropped.
+    /// Changes when the rows are replaced, so a response to an older request is dropped. The high
+    /// half is the window's own number (`Window::numbered`), which is never used again: a read
+    /// made for a window since dropped, by a sign-out or to save room, matches no other.
     pub epoch: u64,
     pub loading_older: bool,
     pub loading_newer: bool,
@@ -294,6 +299,25 @@ impl Window {
     /// The web's `old`, when it's `undefined`: nothing loaded, so every updater does nothing.
     pub fn unloaded() -> Self {
         Self::default()
+    }
+
+    /// An unloaded window, numbered from `State::next_load`.
+    pub(crate) fn numbered(number: u64) -> Self {
+        Self {
+            epoch: number << 32,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a read that began at `epoch` was for this window.
+    pub(crate) fn is_own_read(&self, epoch: u64) -> bool {
+        self.epoch >> 32 == epoch >> 32
+    }
+
+    /// Whether load `id` was started before this window was made: loads and windows are
+    /// numbered from one counter.
+    pub(crate) fn predates(&self, load: u64) -> bool {
+        load < self.epoch >> 32
     }
 
     /// A loaded window from rows newest first, as a page holds them. `detached` is the web's
@@ -533,7 +557,7 @@ impl Window {
         true
     }
 
-    fn is_tombstoned(&self, id: &str) -> bool {
+    pub(crate) fn is_tombstoned(&self, id: &str) -> bool {
         self.tombstones.iter().any(|gone| gone == id)
     }
 
@@ -1488,9 +1512,17 @@ pub fn project(
     };
     let reply_to = dto.reply_to.as_ref().map(|reply| {
         let deleted = reply.deleted_at.is_some();
+        let author = view_of(&reply.author_id);
         ReplyToView {
             message_id: reply.id.clone(),
-            author: view_of(&reply.author_id),
+            author_mark: crate::model::quote_author_mark(
+                reply.webhook.as_ref().map(|webhook| webhook.name.as_str()),
+            ),
+            author_name: crate::model::quote_author_name(
+                reply.webhook.as_ref().map(|webhook| webhook.name.as_str()),
+                &author,
+            ),
+            author,
             text: if deleted {
                 String::new()
             } else {
@@ -1547,6 +1579,9 @@ pub fn project(
         crate::text::gif::lone_gif_url(&display)
     };
     MessageRow {
+        author_name: crate::model::author_name(webhook.as_ref(), &author),
+        // Which mention groups the reader is in isn't read by core yet.
+        mentions_me: crate::model::mentions_user(&segs, me_id, &[]),
         seq: row.seq,
         id: (!message.is_placeholder()).then(|| dto.id.clone()),
         client_nonce: dto.client_nonce.clone(),
@@ -1603,6 +1638,7 @@ pub fn project(
             .client_id
             .as_ref()
             .and_then(|client_id| uploads.get(client_id))
+            .or_else(|| uploads.get(&dto.id))
             .cloned()
             .unwrap_or_default(),
         revision: row.revision,

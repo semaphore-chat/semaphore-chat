@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -265,6 +265,12 @@ pub struct Secrets {
     blocked: Mutex<bool>,
     unblocked: Condvar,
     waiting: AtomicUsize,
+    failing_saves: AtomicUsize,
+    failing_loads: AtomicUsize,
+    locked: AtomicBool,
+    save_tries: AtomicUsize,
+    loads_blocked: Mutex<bool>,
+    loads_waiting: AtomicUsize,
     on_a_runtime: AtomicUsize,
 }
 
@@ -288,9 +294,60 @@ impl Secrets {
         *self.blocked.lock().unwrap() = true;
     }
 
+    /// Reads stop until [`Self::unblock`].
+    pub fn block_loads(&self) {
+        *self.loads_blocked.lock().unwrap() = true;
+    }
+
+    /// Reads stopped at the block right now.
+    pub fn loads_waiting(&self) -> usize {
+        self.loads_waiting.load(Ordering::SeqCst)
+    }
+
+    /// While locked, saves fail as `Unavailable`, as a locked desktop keyring's do.
+    pub fn lock_saves(&self, locked: bool) {
+        self.locked.store(locked, Ordering::SeqCst);
+    }
+
+    /// Saves tried so far, whatever came of them.
+    pub fn save_tries(&self) -> usize {
+        self.save_tries.load(Ordering::SeqCst)
+    }
+
     pub fn unblock(&self) {
         *self.blocked.lock().unwrap() = false;
+        *self.loads_blocked.lock().unwrap() = false;
         self.unblocked.notify_all();
+    }
+
+    /// The next `count` saves (the device id's too) fail.
+    pub fn fail_saves(&self, count: usize) {
+        self.failing_saves.store(count, Ordering::SeqCst);
+    }
+
+    /// The next `count` reads fail.
+    pub fn fail_loads(&self, count: usize) {
+        self.failing_loads.store(count, Ordering::SeqCst);
+    }
+
+    /// Saves still to fail.
+    pub fn saves_to_fail(&self) -> usize {
+        self.failing_saves.load(Ordering::SeqCst)
+    }
+
+    fn fails(left: &AtomicUsize) -> Result<(), CoreError> {
+        match left.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            left.checked_sub(1)
+        }) {
+            Ok(_) => Err(CoreError::Failed {
+                message: "busy".into(),
+            }),
+            Err(_) => Ok(()),
+        }
+    }
+
+    pub fn put(&self, key: &str, value: &str) {
+        self.map.lock().unwrap().insert(key.into(), value.into());
     }
 
     /// Saves stopped at the block right now.
@@ -307,11 +364,26 @@ impl Secrets {
 impl SecretStore for Secrets {
     fn load(&self, key: String) -> Result<Option<String>, CoreError> {
         self.note_thread();
+        Self::fails(&self.failing_loads)?;
+        self.loads_waiting.fetch_add(1, Ordering::SeqCst);
+        let mut blocked = self.loads_blocked.lock().unwrap();
+        while *blocked {
+            blocked = self.unblocked.wait(blocked).unwrap();
+        }
+        drop(blocked);
+        self.loads_waiting.fetch_sub(1, Ordering::SeqCst);
         Ok(self.get(&key))
     }
 
     fn save(&self, key: String, value: String) -> Result<(), CoreError> {
         self.note_thread();
+        self.save_tries.fetch_add(1, Ordering::SeqCst);
+        if self.locked.load(Ordering::SeqCst) {
+            return Err(CoreError::Unavailable {
+                what: "locked".into(),
+            });
+        }
+        Self::fails(&self.failing_saves)?;
         if key != "device-id" {
             self.waiting.fetch_add(1, Ordering::SeqCst);
             let mut blocked = self.blocked.lock().unwrap();

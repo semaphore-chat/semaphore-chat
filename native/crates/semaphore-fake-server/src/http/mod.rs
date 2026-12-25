@@ -12,6 +12,7 @@ mod admin_storage;
 mod admin_users;
 mod communities;
 mod community_admin;
+mod control_ids;
 mod dms;
 mod files;
 mod gifs;
@@ -49,6 +50,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
+pub(crate) use control_ids::ControlIds;
 pub(crate) use soundboard::{seed_files as seed_sound_files, sound_ids};
 
 pub(crate) fn router(inner: Arc<Inner>) -> Router {
@@ -243,6 +245,7 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
     if let Some(delay) = inner.route_delay(operation) {
         tokio::time::sleep(delay).await;
     }
+    inner.wait_for_release(operation).await;
 
     // The idle control waits for every request to finish; the control request
     // itself must not count, or it would wait for itself.
@@ -343,8 +346,20 @@ fn failure_response(failure: &SendFailure) -> Response {
 async fn control(
     State(inner): State<Arc<Inner>>,
     Path(name): Path<String>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let run = run_control(inner.clone(), name.clone(), body);
+    match headers
+        .get(control_ids::CONTROL_ID)
+        .and_then(|id| id.to_str().ok())
+    {
+        Some(id) => inner.control_ids.once(id, &name, run).await,
+        None => run.await,
+    }
+}
+
+async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
     let request: Value = if body.is_empty() {
         Value::Null
     } else {
@@ -861,6 +876,23 @@ async fn control(
                 inner.delay_route(operation, std::time::Duration::from_millis(millis));
             }
         }
+        // `{ "operationId": string, "on"?: bool, "limitMs"?: number }`: the operation's requests
+        // wait, before their handler, until `"on": false` (or `reset`) releases them all. The
+        // hold ends by itself after `limitMs` (a minute), so a forgotten one can't hang a run.
+        "hold_route" => {
+            let Some(operation) = request.get("operationId").and_then(Value::as_str) else {
+                return invalid("operationId is required");
+            };
+            if request.get("on").and_then(Value::as_bool).unwrap_or(true) {
+                let limit = request
+                    .get("limitMs")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(60_000);
+                inner.hold_route(operation, std::time::Duration::from_millis(limit));
+            } else {
+                inner.release_route(operation);
+            }
+        }
         // D8: a real Web Push message for a stored subscription, for a client or device test.
         "push_message" => return push::message_control(&inner, &request),
         "push_dm_call" => return push::dm_call_control(&inner, &request),
@@ -901,6 +933,7 @@ async fn control(
             lock(&inner.calls).track_sounds = track;
         }
         "idle" => inner.idle().await,
+        "reset" => inner.reset(),
         // Presence: move a user online, idle or offline, sending the matching event with its
         // `status` and changing what `GET /api/presence/users/bulk` answers.
         "set_presence" => {

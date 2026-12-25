@@ -75,7 +75,7 @@ Build them with the fixture builder:
 - `edgeScreen(scenario, path, { theme, offline, voice, extraHandlers, overlay })` for edge states.
 - Data comes from `buildScenario({ seed, ... })` plus the `with*` modifiers.
 
-Cover the edge cases your change can break: long and unbroken names, empty lists, many items, loading, errors, unread and mention badges, permission variants, dark and light, and Electron-only UI (`asElectron`). How to write them, the helpers, story ids, per-story viewports and the determinism rules are in **[reference/stories.md](reference/stories.md)**. Two rules catch people out:
+Cover the edge cases your change can break: long and unbroken names, empty lists, many items, loading, errors, unread and mention badges, permission variants, dark and light. How to write them, the helpers, story ids, per-story viewports and the determinism rules are in **[reference/stories.md](reference/stories.md)**. Two rules catch people out:
 
 - **Every export of a story file is a story.** Put shared helpers and data in `frontend/src/stories/fixtures/` (for example `fixtures/edge/nav.ts`), not in a story file.
 - **A story that only makes sense at some widths** (a 320 px column is a phone layout) sets `MyStory.meta = { viewports: ['phone'] };`. Otherwise it is also captured at tablet and desktop, in layouts the app never produces.

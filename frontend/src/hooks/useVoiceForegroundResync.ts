@@ -7,7 +7,6 @@ import {
   VoiceSessionType,
   type VoiceState,
 } from '../contexts/VoiceContext';
-import { useElectronAPI } from '../contexts/ElectronContext';
 import { setUpdateDeferred } from '../utils/swUpdate';
 import { logger } from '../utils/logger';
 import {
@@ -107,7 +106,7 @@ function isReadyToRejoin(): boolean {
  * definitive refusal (401 after the session refresh, 403, 404) ends it at
  * once with its own reason; network, timeout and 5xx errors keep retrying.
  * Hanging up cancels the loop. Foreground transitions (visibility, pageshow,
- * resume, online, Electron wake from sleep / unlock) skip the current wait.
+ * resume, online) skip the current wait.
  *
  * A room-level disconnect with DUPLICATE_IDENTITY, PARTICIPANT_REMOVED or
  * ROOM_DELETED ends the call (with that reason) instead of rejoining.
@@ -118,7 +117,6 @@ function isReadyToRejoin(): boolean {
  */
 export function useVoiceForegroundResync({ room, getRoom, state, actions }: UseVoiceForegroundResyncOptions): void {
   const { dispatch } = useVoiceDispatch();
-  const electronAPI = useElectronAPI();
   const loopRef = useRef<AbortController | null>(null);
   /** Ends the current backoff wait early (a foreground transition). */
   const wakeRef = useRef<(() => void) | null>(null);
@@ -375,18 +373,13 @@ export function useVoiceForegroundResync({ room, getRoom, state, actions }: UseV
     window.addEventListener('online', handleOnline);
     // Page Lifecycle API: fired when a frozen page is resumed (Chromium)
     document.addEventListener('resume', handleResume);
-    // Electron: wake from sleep / screen unlock. After a lid close the window
-    // never stopped being "visible", so no visibilitychange fires.
-    const unsubscribeSystemResume = electronAPI?.onSystemResume?.(() => void runResync('resume'));
-
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('resume', handleResume);
-      unsubscribeSystemResume?.();
     };
-  }, [state.isConnected, electronAPI]);
+  }, [state.isConnected]);
 
   // The call ended (hang-up, or a final disconnect): stop any rejoin loop.
   useEffect(() => {

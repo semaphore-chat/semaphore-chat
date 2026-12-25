@@ -1,5 +1,5 @@
 /**
- * Clip and replay downloads, the image/sound upload and the debug panel, when
+ * Clip and replay downloads and the image/sound upload, when
  * the access token has just expired: one refresh, then the request again.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -8,7 +8,6 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useClipActions, type Clip } from '../../data/clips';
 import { useReplayCapture } from '../../data/replayCapture';
-import { useDebugStatus } from '../../hooks/useDebugPanel';
 import { useFileUpload } from '../../hooks/useFileUpload';
 import { showNotice } from '../../contexts/noticeChannel';
 import { downloadBlob } from '../../utils/format';
@@ -163,21 +162,5 @@ describe('image and sound upload', () => {
     refreshIsRefused();
     expect(await upload()).toMatchObject({ statusCode: 401 });
     expect(server).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('debug panel', () => {
-  it('reads the status after a refresh', async () => {
-    expiringServer(() => new Response(JSON.stringify({ enabled: true })));
-    refreshSucceeds();
-    const { result } = renderHook(() => useDebugStatus(), { wrapper });
-    await waitFor(() => expect(result.current.isEnabled).toBe(true));
-  });
-
-  it('is unavailable when the refresh is refused', async () => {
-    expiringServer();
-    refreshIsRefused();
-    const { result } = renderHook(() => useDebugStatus(), { wrapper });
-    await waitFor(() => expect(result.current.isUnavailable).toBe(true));
   });
 });

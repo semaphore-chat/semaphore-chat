@@ -5,15 +5,17 @@
 use super::display::rgb_token;
 use super::{
     Alert, Avatar, AvatarShape, AvatarSize, AvatarStack, Badge, BadgeTone, ControlHeight,
-    IconButton, IconSize, LinearProgress, Pill, PillSize, PillTone, Presence, ProgressTone,
-    Severity, Skeleton, Spinner, StackPerson, Toast, ToastTone,
+    IconButton, IconSize, LinearProgress, MediaLoading, Pill, PillSize, PillTone, Presence,
+    ProgressTone, Severity, Skeleton, Spinner, StackPerson, Toast, ToastTone,
 };
 use crate::stories::Story;
 use crate::theme::{self, FONT_FAMILY, SemTheme, ThemeInput};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::colour_params::PEOPLE;
-use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_MD, SPACE_SM, SPACE_XL, TEXT_SMALL};
+use semaphore_design::lounge::{
+    LAYOUT_GUTTER, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XL, TEXT_SMALL,
+};
 use semaphore_design::{Intensity, LoungeIcon, Mode, Rgba as Token};
 use std::sync::Arc;
 
@@ -546,6 +548,50 @@ fn spinner_body(cx: &App) -> Vec<AnyElement> {
     ]
 }
 
+fn media_loading_body(cx: &App) -> Vec<AnyElement> {
+    let picture = |fill: Option<Hsla>, width: f32, height: f32, wait: MediaLoading| {
+        any(div()
+            .relative()
+            .w(px(width))
+            .h(px(height))
+            .rounded(px(RADIUS_SM))
+            .bg(fill.unwrap_or_else(black))
+            .child(wait.radius(px(RADIUS_SM))))
+    };
+    let wait = |id: &'static str| MediaLoading::new(id, "Loading preview");
+    vec![
+        row(
+            "Over a white picture, a dark one, none",
+            cx,
+            vec![
+                picture(Some(white()), 320., 180., wait("white")),
+                picture(Some(rgb(0x1d3b63).into()), 320., 180., wait("dark")),
+                picture(None, 320., 180., wait("none")),
+            ],
+        ),
+        row(
+            "A long wait",
+            cx,
+            vec![picture(
+                Some(white()),
+                320.,
+                180.,
+                MediaLoading::new("slow", "Still loading, this is taking longer than usual"),
+            )],
+        ),
+        row(
+            "A box too small for the words",
+            cx,
+            vec![picture(
+                Some(white()),
+                160.,
+                90.,
+                MediaLoading::new("compact", "Loading").compact(true),
+            )],
+        ),
+    ]
+}
+
 // Progress and loading ---------------------------------------------------------------------------
 
 fn progress_body(cx: &App) -> Vec<AnyElement> {
@@ -827,6 +873,12 @@ pub fn stories() -> Vec<Story> {
         story!("kit-pill--tones-tinted", Tinted, pill_body),
         story!("kit-spinner--sizes", Dark, spinner_body),
         story!("kit-spinner--sizes-light", Light, spinner_body),
+        story!("kit-media-loading--over-pictures", Dark, media_loading_body),
+        story!(
+            "kit-media-loading--over-pictures-light",
+            Light,
+            media_loading_body
+        ),
         story!("kit-linear-progress--values", Dark, progress_body),
         story!("kit-linear-progress--values-light", Light, progress_body),
         story!("kit-linear-progress--values-tinted", Tinted, progress_body),

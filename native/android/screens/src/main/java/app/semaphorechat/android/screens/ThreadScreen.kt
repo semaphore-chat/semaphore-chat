@@ -106,6 +106,7 @@ fun ThreadScreen(
     var actionId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirming by rememberSaveable { mutableStateOf(false) }
     var reactId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectId by rememberSaveable { mutableStateOf<String?>(null) }
     var emojiPanel by rememberSaveable { mutableStateOf(false) }
     val messages = remember(chat.messages, parent) { listOfNotNull(parent) + chat.messages }
     val actionMessage = actionId?.let { id -> messages.firstOrNull { it.id == id } }
@@ -193,6 +194,11 @@ fun ThreadScreen(
             actions,
             onMoreReactions = emoji?.let { { key -> reactId = messages.firstOrNull { it.key == key }?.id } },
             emoji = emoji,
+            onSelectText = { selectId = it.id },
+        )
+        SelectTextSheet(
+            selectId?.let { id -> messages.firstOrNull { it.id == id && !it.removed }?.copyText },
+            onClose = { selectId = null },
         )
         ReactionPickerSheet(emoji, reactMessage, onClose = { reactId = null }, actions)
         ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
@@ -258,6 +264,19 @@ private fun ThreadList(
     audio: AudioPlayback,
     onMessageActions: (ChatMessage) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    // The thread's parent is above its replies, not among them: a quote of it scrolls up to it.
+    val openQuote: (String) -> Unit = { id ->
+        if (id == parent?.id) {
+            scope.launch {
+                listState.animateScrollToItem(0)
+                actions.onTint(id)
+            }
+        } else {
+            actions.onOpenQuote(id)
+        }
+    }
+    val highlighted = { message: ChatMessage -> message.id != null && message.id == chat.highlightedId }
     LaunchedEffect(chat.focusKey, entries) {
         val focus = chat.focusKey ?: return@LaunchedEffect
         val index = entries.indexOfFirst { it.key == "m-$focus" }
@@ -273,7 +292,7 @@ private fun ThreadList(
     ) {
             item(key = "parent", contentType = "parent") {
                 if (parent != null) {
-                    MessageItem(ChatEntry.Message(parent, false), format, actions, chat.rights, audio, onMessageActions, inThread = true)
+                    MessageItem(ChatEntry.Message(parent, false), format, actions, chat.rights, audio, onMessageActions, inThread = true, highlighted = highlighted(parent), onOpenQuote = openQuote)
                 } else {
                     Text(
                         ThreadText.PARENT_MISSING,
@@ -291,7 +310,7 @@ private fun ThreadList(
                     is ChatEntry.Day -> DayDivider(entry.label)
                     // A thread has no unread divider (core keeps none for it).
                     is ChatEntry.Unread -> Unit
-                    is ChatEntry.Message -> MessageItem(entry, format, actions, chat.rights, audio, onMessageActions, inThread = true)
+                    is ChatEntry.Message -> MessageItem(entry, format, actions, chat.rights, audio, onMessageActions, inThread = true, highlighted = highlighted(entry.message), onOpenQuote = openQuote)
                 }
             }
         }

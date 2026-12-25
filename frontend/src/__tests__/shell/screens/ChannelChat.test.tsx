@@ -1,5 +1,5 @@
 /**
- * The new shell's chat screen (PR 10c-1), on a faked conversation: what it shows for each state, its header, Back,
+ * The shell's chat screen (PR 10c-1), on a faked conversation: what it shows for each state, its header, Back,
  * Jump to latest, the typing line and the rows. The conversation's behaviour is the shared layer's own (its hooks
  * have their own tests); here only the screen's wiring is checked.
  */
@@ -303,6 +303,26 @@ describe('ChannelChat (the new shell’s chat, read side)', () => {
     expect(counts.colours.has('CI bot')).toBe(true);
     expect(counts.colours.get('CI bot')).toBeUndefined();
     expect(counts.colours.get('Deleted user')).toBeUndefined();
+  });
+
+  it('a quote of a webhook’s post reads the webhook’s name, marked as an app', () => {
+    conversation.current = makeConversation({
+      orderedMessages: [
+        createMessage({
+          id: 'm-2',
+          replyTo: {
+            id: 'm-1',
+            authorId: null,
+            webhook: { id: 'w-ci', name: 'Aiko', avatarUrl: null },
+            sentAt: '2026-11-16T10:00:00Z',
+            deletedAt: null,
+            spans: [{ type: SpanType.PLAINTEXT, text: 'green' }],
+          },
+        } as Partial<Message>),
+      ],
+    });
+    setup();
+    expect(screen.getByRole('button', { name: 'Reply to Aiko (APP): green' })).toBeInTheDocument();
   });
 
   it('a replies count is a button that opens the thread on the chat’s own path (PR 10d-B)', () => {

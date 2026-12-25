@@ -37,11 +37,11 @@ use semaphore_core::model::{
     DraftFile, DraftLength, DraftMention, EmojiView, ErrorView, FileBody, FileRange, Landing,
     LinkPreviewView, ListOp, LoadState, LocalMediaView, LocalShare, MemberList, MemberView,
     MentionCandidate, MentionKind, MessageDraft, MessageLink, MessageRow, OutgoingFile,
-    ParticipantView, PinnedList, PinnedRow, RailCounts, ReactionUsers, ReactionView, ReplyToView,
-    SearchHit, SearchScope, SegKind, SendState, SessionState, ShareVideoCodec, ShareVideoFormat,
-    ShareVp8Reason, TextSeg, TextStyle, ThreadInfo, UnreadMarker, UploadView, UserView,
-    VideoDemand, VideoTrackView, ViewKey, VoiceEndReason, VoiceEnded, VoiceJoinOptions,
-    VoiceStatus, VoiceView, WebhookView,
+    OutgoingFileView, OutgoingState, OutgoingView, ParticipantView, PinnedList, PinnedRow,
+    RailCounts, ReactionUsers, ReactionView, ReplyToView, SearchHit, SearchScope, SegKind,
+    SendState, SessionState, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, TextSeg, TextStyle,
+    ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand, VideoTrackView, ViewKey,
+    VoiceEndReason, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
 use semaphore_core::model::{
@@ -62,6 +62,7 @@ mod actions;
 mod admin_w5a;
 mod admin_w5b;
 mod admin_w6;
+mod call_words;
 mod chat;
 mod design;
 mod dms;
@@ -75,6 +76,7 @@ mod reading;
 mod reception;
 mod social;
 mod voice_w4;
+mod wording;
 
 /// The host's voice engine (Kotlin or Swift), plugged into a networked core as its media engine
 /// (`semaphore-mobile`'s `start`). `SemaphoreCore::ingest_media_report` takes what it sees.
@@ -238,6 +240,8 @@ pub struct ReactionView {
 pub struct ReplyToView {
     pub message_id: String,
     pub author: UserView,
+    pub author_name: String,
+    pub author_mark: String,
     pub text: String,
     pub deleted: bool,
 }
@@ -298,6 +302,8 @@ pub struct MessageRow {
     pub pending_attachments: u32,
     pub uploads: Vec<UploadView>,
     pub revision: u64,
+    pub author_name: String,
+    pub mentions_me: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -328,6 +334,32 @@ uniffi::custom_type!(PathBuf, String, {
     lower: |path| path.to_string_lossy().into_owned(),
     try_lift: |path| Ok(PathBuf::from(path)),
 });
+
+#[uniffi::remote(Record)]
+pub struct OutgoingView {
+    pub pending_sends: u32,
+    pub files: Vec<OutgoingFileView>,
+}
+
+#[uniffi::remote(Record)]
+pub struct OutgoingFileView {
+    pub client_nonce: String,
+    pub upload_id: u64,
+    pub link: MessageLink,
+    pub parent_message_id: Option<String>,
+    pub name: String,
+    pub size_bytes: u64,
+    pub sent_bytes: u64,
+    pub state: OutgoingState,
+}
+
+#[uniffi::remote(Enum)]
+pub enum OutgoingState {
+    Waiting,
+    Sending,
+    Attaching,
+    Failed { error: ErrorView },
+}
 
 #[uniffi::remote(Record)]
 pub struct OutgoingFile {
@@ -496,6 +528,10 @@ pub struct VoiceView {
     pub channel_id: Option<String>,
     pub room: Option<VoiceRoom>,
     pub muted: bool,
+    #[uniffi(default = false)]
+    pub mic_off: bool,
+    #[uniffi(default = false)]
+    pub rights_known: bool,
     pub deafened: bool,
     pub participants: Vec<ParticipantView>,
     pub reconnect_attempt: Option<u32>,
@@ -597,6 +633,7 @@ pub enum ViewKey {
     },
     Rail,
     Voice,
+    Outgoing,
     Typing {
         conversation: Conversation,
     },
@@ -871,7 +908,6 @@ pub enum NetworkState {
 pub struct ResyncPlan {
     pub reconnect_socket: bool,
     pub refresh_token: bool,
-    pub stale_queries: Vec<QueryKey>,
 }
 
 #[uniffi::remote(Record)]
@@ -914,6 +950,7 @@ pub enum CoreEvent {
         read: Option<ReadMark>,
     },
     DesktopSignedIn {
+        user_id: String,
         ip_address: Option<String>,
         at_ms: i64,
     },
@@ -957,6 +994,13 @@ pub enum CoreError {
         message: String,
         colour: Option<String>,
         hoist: Option<bool>,
+    },
+    Server {
+        code: String,
+        status: u16,
+        message: String,
+        retryable: bool,
+        retry_after_ms: Option<u64>,
     },
 }
 
@@ -1187,6 +1231,16 @@ impl SemaphoreCore {
         self.sync(move |core| core.channels(community_id))
     }
 
+    /// Whether the message is known to be deleted or removed, not merely unloaded.
+    pub fn message_deleted(&self, message_id: String) -> bool {
+        self.sync(move |core| core.message_deleted(message_id))
+    }
+
+    /// The slow-mode line while this person may not send in the channel yet.
+    pub fn slowmode_wait(&self, community_id: String, channel_id: String) -> Option<String> {
+        self.sync(move |core| core.slowmode_wait(&community_id, &channel_id))
+    }
+
     pub fn channel_mention_candidates(
         &self,
         community_id: String,
@@ -1206,6 +1260,12 @@ impl SemaphoreCore {
 
     pub fn voice(&self) -> VoiceView {
         self.sync(move |core| core.voice())
+    }
+
+    /// When my community timeout ends, while I'm in a channel's call and one runs; `None` once it
+    /// has passed. Core keeps no timer, so the app sets its own for this time.
+    pub fn voice_timed_out_until_ms(&self) -> Option<i64> {
+        self.sync(|core| core.voice_timed_out_until_ms())
     }
 
     pub fn members(&self, community_id: String) -> Option<MemberList> {
@@ -1340,6 +1400,13 @@ impl SemaphoreCore {
         self.sync(move |core| core.session_storage())
     }
 
+    /// Reads the stored session for `server_url` again after such a `NoSession`. `Stored` when the
+    /// store answered this time: then restore again.
+    pub async fn reread_session(&self, server_url: String) -> Result<SessionStorage, CoreError> {
+        self.run(move |core| async move { core.reread_session(server_url).await })
+            .await
+    }
+
     /// Stops waiting for a restore that is running: its result writes nothing, and the stored
     /// session is kept. Core is signed out afterwards.
     pub fn cancel_restore(&self) {
@@ -1456,6 +1523,16 @@ impl SemaphoreCore {
         upload_id: u64,
     ) -> Result<(), CoreError> {
         self.run(move |core| async move { core.remove_upload(client_nonce, upload_id).await })
+            .await
+    }
+
+    /// Unfinished sends and uploads, in every conversation: `ViewKey::Outgoing`.
+    pub fn outgoing(&self) -> OutgoingView {
+        self.sync(move |core| core.outgoing())
+    }
+
+    pub async fn cancel_uploads(&self, upload_ids: Vec<u64>) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.cancel_uploads(upload_ids).await })
             .await
     }
 
@@ -1585,6 +1662,7 @@ mod tests {
             ("admin_w5a.rs", include_str!("admin_w5a.rs")),
             ("admin_w5b.rs", include_str!("admin_w5b.rs")),
             ("admin_w6.rs", include_str!("admin_w6.rs")),
+            ("call_words.rs", include_str!("call_words.rs")),
             ("design.rs", include_str!("design.rs")),
             ("dms.rs", include_str!("dms.rs")),
             ("emoji.rs", include_str!("emoji.rs")),
@@ -1597,6 +1675,7 @@ mod tests {
             ("reception.rs", include_str!("reception.rs")),
             ("social.rs", include_str!("social.rs")),
             ("voice_w4.rs", include_str!("voice_w4.rs")),
+            ("wording.rs", include_str!("wording.rs")),
         ];
         let listed = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))
             .unwrap()
@@ -1706,6 +1785,16 @@ mod tests {
         let state = core.members_presence();
         assert_ne!(state, LoadState::Ready, "no presence map has loaded");
         assert_eq!(state, core.core().members_presence());
+    }
+
+    #[test]
+    fn dm_presence_and_mentions_pass_core_through() {
+        let core = SemaphoreCore::new(Arc::new(FixedClock), Arc::new(Listener::default()));
+        assert_eq!(core.dm_presence("dm".into()), None, "no list has it");
+        assert!(
+            core.dm_mention_candidates("dm".into(), "a".into())
+                .is_empty()
+        );
     }
 
     #[test]

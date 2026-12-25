@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom/vitest';
-import { configure } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { beforeAll, afterEach, afterAll } from 'vitest';
 import { server } from './msw/server';
+import { expectNoUnplannedRequests, onUnplanned, watchRequests } from './msw/unplannedRequests';
 
 // Note: axe-core a11y assertions use `expectNoAxeViolations()` from
 // `../test-utils/a11y`, not a `toHaveNoViolations` custom matcher.
@@ -19,19 +20,23 @@ import { server } from './msw/server';
 // bump alone.
 configure({ asyncUtilTimeout: 5000 });
 
-// msw 3 renamed `onUnhandledRequest` to `onUnhandledFrame` (the option now
-// covers any unhandled network frame, not just HTTP requests). `'bypass'`
-// keeps the old behaviour: a request with no matching handler goes to the
-// real network instead of being reported.
-beforeAll(() => server.listen({ onUnhandledFrame: 'bypass' }));
+// A request with no matching handler fails the test (msw/unplannedRequests.ts).
+beforeAll(() => {
+  watchRequests(server);
+  server.listen({ onUnhandledFrame: onUnplanned });
+});
 afterEach(async () => {
+  // Unmount first: what a component sends while unmounting belongs to this test.
+  cleanup();
+  try {
+    await expectNoUnplannedRequests();
+  } finally {
+    await resetAfterTest();
+  }
+});
+
+async function resetAfterTest() {
   server.resetHandlers();
-  // A test that faked the Electron bridge (setElectronAPIOverride) must not
-  // leave the next test running "in Electron". Imported here rather than at
-  // the top so that after a test's vi.resetModules() this clears the bridge
-  // instance the test's modules actually use, not a stale one.
-  const { setElectronAPIOverride } = await import('../utils/electronBridge');
-  setElectronAPIOverride(undefined);
   // Composer drafts (useComposerDraft) live in sessionStorage; don't let one
   // test's unsent text show up in the next test's composer.
   try {
@@ -39,5 +44,13 @@ afterEach(async () => {
   } catch {
     // ignore: storage may be stubbed by a test
   }
+}
+
+afterAll(async () => {
+  try {
+    // Anything sent after the last test's check.
+    await expectNoUnplannedRequests();
+  } finally {
+    server.close();
+  }
 });
-afterAll(() => server.close());

@@ -1,0 +1,43 @@
+[
+  {
+    "file": "c-000000.mkv",
+    "durationSeconds": 2,
+    "width": 320,
+    "height": 180,
+    "hasAudio": true
+  },
+  {
+    "file": "c-000001.mkv",
+    "durationSeconds": 2,
+    "width": 320,
+    "height": 180,
+    "hasAudio": true
+  },
+  {
+    "file": "c-000002.mkv",
+    "durationSeconds": 2,
+    "width": 256,
+    "height": 144,
+    "hasAudio": true
+  },
+  {
+    "file": "c-000003.mkv",
+    "durationSeconds": 2,
+    "width": 320,
+    "height": 180,
+    "hasAudio": false
+  },
+  {
+    "file": "c-000004.mkv",
+    "durationSeconds": 2,
+    "width": 320,
+    "height": 180,
+    "hasAudio": true
+  },
+  {
+    "file": "c-000005.mkv.part",
+    "width": 320,
+    "height": 180,
+    "hasAudio": true
+  }
+]

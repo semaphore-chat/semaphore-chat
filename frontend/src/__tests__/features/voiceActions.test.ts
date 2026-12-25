@@ -124,7 +124,6 @@ vi.mock('../../utils/storage', () => ({
 }));
 
 vi.mock('../../utils/screenShareState', () => ({
-  getScreenShareSettings: vi.fn().mockReturnValue(null),
   DEFAULT_SCREEN_SHARE_SETTINGS: { resolution: '1080p', fps: 30, enableAudio: true },
 }));
 
@@ -135,10 +134,6 @@ vi.mock('../../utils/screenShareResolution', () => ({
 
 vi.mock('../../features/voice/screenSharePublish', () => ({
   publishScreenShare: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock('../../utils/platform', () => ({
-  isElectron: vi.fn().mockReturnValue(false),
 }));
 
 vi.mock('../../hooks/useSound', () => ({
@@ -192,7 +187,6 @@ import { livekitControllerGenerateDmToken } from '../../api-client/sdk.gen';
 import { VoiceActionType, VoiceEndReason, VoiceFailureKind, VoiceSessionType, type VoiceState } from '../../contexts/VoiceContext';
 import { playSound } from '../../hooks/useSound';
 import { setVoiceReconnectCanceller } from '../../features/voice/reconnectControl';
-import { VideoLayoutMode } from '../../types/videoLayout';
 import type { Room } from 'livekit-client';
 import { livekitControllerGenerateToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState } from '../../api-client/sdk.gen';
 import { getCachedItem, setCachedItem } from '../../utils/storage';
@@ -202,7 +196,7 @@ import { getJoinAttempts, resetJoinAttempts } from '../../features/voice/joinAtt
 import { resetJoinFailureReporting } from '../../features/voice/joinFailureReport';
 import { voiceDiagnosticsControllerReportJoinFailure } from '../../api-client/sdk.gen';
 import { publishScreenShare } from '../../features/voice/screenSharePublish';
-import { getScreenShareSettings, DEFAULT_SCREEN_SHARE_SETTINGS } from '../../utils/screenShareState';
+import { DEFAULT_SCREEN_SHARE_SETTINGS } from '../../utils/screenShareState';
 import { getScreenShareAudioConfig } from '../../utils/screenShareResolution';
 import { getMicPublishDefaults } from '../../utils/voiceQuality';
 
@@ -239,8 +233,6 @@ function createMockDeps(overrides: Partial<{
       dmGroupName: null,
       isDeafened: overrides.isDeafened ?? false,
       isServerMuted: overrides.isServerMuted ?? false,
-      showVideoTiles: false,
-      pipCollapsed: false,
       screenShareAudioFailed: false,
       selectedAudioInputId: 'selectedAudioInputId' in overrides ? (overrides.selectedAudioInputId ?? null) : null,
       selectedAudioOutputId: null,
@@ -249,10 +241,6 @@ function createMockDeps(overrides: Partial<{
       watchingCameras: new Set<string>(),
       watchingScreenShares: new Set<string>(),
       hiddenLocalTiles: new Set<string>(),
-      stageMounted: false,
-      layoutMode: VideoLayoutMode.Grid,
-      pinnedTileId: null,
-      spotlightTileId: null,
       reconnect: null,
       lastEnded: null,
       joinFailure: null,
@@ -271,7 +259,6 @@ describe('voiceActions', () => {
     Object.keys(roomEventHandlers).forEach((key) => delete roomEventHandlers[key]);
     roomCtorArgs.length = 0;
     vi.mocked(getCachedItem).mockReturnValue(null);
-    vi.mocked(getScreenShareSettings).mockReturnValue(undefined);
     vi.mocked(publishScreenShare).mockResolvedValue(undefined);
     mockLocalParticipant.isScreenShareEnabled = false;
   });
@@ -1239,16 +1226,6 @@ describe('voiceActions', () => {
 
       expect(publishScreenShare).toHaveBeenCalledWith(mockRoomInstance, DEFAULT_SCREEN_SHARE_SETTINGS, true);
       expect(mockLocalParticipant.setScreenShareEnabled).not.toHaveBeenCalled();
-    });
-
-    it('uses stored settings when present', async () => {
-      const stored = { resolution: '4k', fps: 60, enableAudio: false };
-      vi.mocked(getScreenShareSettings).mockReturnValue(stored as never);
-      vi.mocked(getScreenShareAudioConfig).mockReturnValue(false);
-      await toggleScreenShareUnified(createMockDeps());
-
-      expect(getScreenShareAudioConfig).toHaveBeenCalledWith(false);
-      expect(publishScreenShare).toHaveBeenCalledWith(mockRoomInstance, stored, false);
     });
 
     it('retries without audio on NotReadableError and flags the failure', async () => {

@@ -1,6 +1,6 @@
 /**
  * The microphone level of the call you are in, for the stage's voice settings (C4 V2c): the published local mic
- * track, through an AnalyserNode, read as the same 0–100 voice-band level the classic settings meter shows
+ * track, through an AnalyserNode, read as a 0–100 voice-band level
  * (`computeVoiceLevel`). Measuring the published track means the meter shows what the call is actually sending, and
  * the track only ever gets an analyser attached: nothing stops, replaces or re-captures it.
  *

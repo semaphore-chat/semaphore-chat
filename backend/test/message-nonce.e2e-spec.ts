@@ -323,14 +323,7 @@ describe('Client nonce and send acks (e2e)', () => {
 
       const first = await send(client, ClientEvents.SEND_THREAD_REPLY, reply);
       const second = await send(client, ClientEvents.SEND_THREAD_REPLY, reply);
-      const rest = await http()
-        .post(`/api/threads/${parentMessageId}/replies`)
-        .set('Authorization', auth('sender'))
-        .send(reply)
-        .expect(201);
-
       expect(second.ack).toBe(first.ack);
-      expect((rest.body as { id: string }).id).toBe(first.ack);
       expect(await rows(clientNonce)).toBe(1);
       const row = await db.message.findUniqueOrThrow({
         where: { id: parentMessageId },

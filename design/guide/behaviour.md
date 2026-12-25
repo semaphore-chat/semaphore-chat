@@ -40,7 +40,9 @@ called a host.
   a step to the screen's Escape chain (`ESCAPE_PRIORITY.panel` closes the docked
   panel, `ESCAPE_PRIORITY.conversation` marks as read), and
   `useScreenFocusTarget` names where focus goes when nothing else can take it
-  (the composer on a chat screen).
+  (the composer on a chat screen). A screen that moves focus on its own (the
+  shell, to the heading of a new page) asks `useInOpenLayer` first: focus in an
+  open layer stays there.
 - The web kit has the toast queue's host too. Screens show toasts with
   `useToasts()` (`show({id, tone, message, action})` and `dismiss(id)`) and
   never render a Toast themselves. `AppFrame` renders the toast region at the
@@ -230,7 +232,7 @@ it does what the effect's description says to do instead.
   no longer open (left under a route an action pushed before its layer closed,
   or from before a reload) are stepped over in the direction the user went, so
   neither Back nor Forward lands on a dead entry. On
-  the web it is on for a touch pointer only, never in Electron: with a mouse,
+  the web it is on for a touch pointer only: with a mouse,
   the browser's Back keeps its plain meaning. The open thread is not a layer: it
   has its own route entry (`?thread=`), so Back already closes it.
 - **The opener when nothing had focus.** Some platforms do not focus a button

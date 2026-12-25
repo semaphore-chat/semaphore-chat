@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { SYSTEM_BACK_QUERY, useSystemBackEnabled } from '../../data/systemBack';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
-import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 
 function pointer(coarse: boolean): void {
   vi.stubGlobal(
@@ -28,12 +26,6 @@ describe('useSystemBackEnabled', () => {
 
   it('is off with a mouse', () => {
     pointer(false);
-    expect(renderHook(() => useSystemBackEnabled()).result.current).toBe(false);
-  });
-
-  it('is off in Electron, even on a touch screen', () => {
-    pointer(true);
-    setElectronAPIOverride(createFakeElectronAPI());
     expect(renderHook(() => useSystemBackEnabled()).result.current).toBe(false);
   });
 });

@@ -70,7 +70,6 @@ import {
 import { UploadAbortedError, UploadHttpError, uploadFileWithProgress } from "./uploadFileWithProgress";
 import { setUpdateUploading } from "./swUpdate";
 import { getHttpStatus } from "./httpError";
-import { isElectron } from "./platform";
 import { applyToMessage, replacedBy } from "../socket-hub/messageSync";
 import { VoiceSessionType } from "../contexts/VoiceContext";
 import { logger } from "./logger";
@@ -124,8 +123,7 @@ function guardUploads(): void {
   const uploading = isUploading();
   if (uploading === guarded) return;
   guarded = uploading;
-  // Not in Electron: there a prevented unload shows no question, it just silently keeps the app from quitting.
-  if (uploading && !isElectron()) window.addEventListener("beforeunload", warnBeforeLeaving);
+  if (uploading) window.addEventListener("beforeunload", warnBeforeLeaving);
   else window.removeEventListener("beforeunload", warnBeforeLeaving);
   setUpdateUploading(uploading);
 }

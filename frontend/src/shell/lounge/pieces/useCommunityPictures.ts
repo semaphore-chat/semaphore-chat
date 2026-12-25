@@ -1,6 +1,6 @@
 /**
  * Community pictures for the dock and the "All communities" sheet. A community's avatar is an
- * authenticated file (`useAuthenticatedImage`, the classic rail's source and cache); that hook takes one
+ * authenticated file (`useAuthenticatedImage` and its cache); that hook takes one
  * file, so `CommunityPictureProbes` renders one probe per picture that reports its address here. The
  * views then take a plain `src` (closed props).
  */

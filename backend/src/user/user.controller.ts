@@ -21,7 +21,6 @@ import { UserService } from './user.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import {
   UserEntity,
-  UserListResponseDto,
   AdminUserListResponseDto,
   BlockedStatusResponseDto,
 } from './dto/user-response.dto';
@@ -120,21 +119,6 @@ export class UserController {
     @Query('limit', new DefaultValuePipe(25), ParseIntPipe) limit?: number,
   ): Promise<UserEntity[]> {
     return this.userService.searchUsers(query, communityId, limit, req.user);
-  }
-
-  @Get()
-  @UseGuards(JwtAuthGuard, RbacGuard)
-  @RequiredActions(RbacActions.READ_USER)
-  @RbacResource({
-    type: RbacResourceType.INSTANCE,
-  })
-  @ApiOkResponse({ type: UserListResponseDto })
-  @ApiQuery({ name: 'limit', required: false, type: 'integer' })
-  findAllUsers(
-    @Query('limit', ParseIntPipe) limit?: number,
-    @Query('continuationToken') continuationToken?: string,
-  ): Promise<UserListResponseDto> {
-    return this.userService.findAll(limit, continuationToken);
   }
 
   // ============================================

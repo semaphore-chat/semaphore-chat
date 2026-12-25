@@ -48,7 +48,7 @@ describe('moderationHandlers', () => {
 
     it('invalidates members, one member’s entry, communities, the ban list and the log', () => {
       handleUserBanned({} as never, queryClient);
-      expect(invalidateSpy).toHaveBeenCalledTimes(6);
+      expect(invalidateSpy).toHaveBeenCalledTimes(7);
     });
   });
 
@@ -107,7 +107,7 @@ describe('moderationHandlers', () => {
 
     it('invalidates members, one member’s entry, communities, the ban list and the log', () => {
       handleUserKicked({} as never, queryClient);
-      expect(invalidateSpy).toHaveBeenCalledTimes(6);
+      expect(invalidateSpy).toHaveBeenCalledTimes(7);
     });
   });
 

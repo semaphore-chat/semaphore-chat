@@ -46,6 +46,10 @@ test.describe('Profiles on the Lounge', () => {
       await page.getByRole('textbox', { name: /Status/ }).fill('Testing the Lounge');
       await page.getByRole('textbox', { name: /About me/ }).fill('Line one\nLine two');
       await page.getByLabel('Choose a new avatar').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: PNG });
+      const crop = page.getByRole('dialog', { name: 'Edit avatar' });
+      await expect(crop).toBeVisible(EVENTUAL);
+      await crop.getByRole('button', { name: 'Apply' }).click();
+      await expect(crop).toBeHidden(EVENTUAL);
       await expect(page.getByRole('button', { name: 'Remove avatar' })).toBeVisible();
       await expect(page.getByText('4 unsaved changes')).toBeVisible();
       await shot(page, testInfo, 'profile-unsaved');

@@ -282,8 +282,12 @@ suspend fun runPushTest(mode: PushMode, tester: PushTester): TestOutcome {
             429 -> TestOutcome.Throttled
             404 -> TestOutcome.NotConfigured
             else -> {
-                val message = (failed as? CoreException.Failed)?.failureMessage ?: failed.message
-                TestOutcome.Failed(message?.substringAfter("): ")?.takeIf { it.isNotBlank() } ?: "network error")
+                val message = when (failed) {
+                    is CoreException.Server -> failed.serverMessage
+                    is CoreException.Failed -> failed.failureMessage
+                    else -> failed.message
+                }
+                TestOutcome.Failed(message?.takeIf { it.isNotBlank() } ?: "network error")
             }
         }
     }

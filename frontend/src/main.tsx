@@ -7,7 +7,6 @@ import App from "./App.tsx";
 import { HashRouter } from "react-router-dom";
 import { configureApiClient } from "./api-client-config";
 import { settleOwedServerSignOut } from "./utils/serverSignOut";
-import { isElectron } from "./utils/platform";
 import { queryClient } from "./queryClient";
 import { pathLinkToHash } from "./utils/pathLinkToHash";
 import { loadLoungeRoot } from "./shell/loungeRootChunk";
@@ -24,19 +23,17 @@ void settleOwedServerSignOut();
 // fire beforeinstallprompt before React mounts (side-effect import)
 import "./utils/installPrompt";
 
-// Register service worker only in web browser (not Electron file:// context).
+// Register the service worker.
 // registerType is "prompt": instead of silently reloading, we surface an
-// "Update available" toast (UpdateToast) and apply the update on user consent.
-if (!isElectron()) {
-  Promise.all([
-    import("virtual:pwa-register"),
-    import("./utils/swUpdate"),
-  ])
-    .then(([{ registerSW }, { startServiceWorker }]) => startServiceWorker(registerSW))
-    .catch((error) => {
-      console.error("Failed to register service worker:", error);
-    });
-}
+// "Update available" banner and apply the update on user consent.
+Promise.all([
+  import("virtual:pwa-register"),
+  import("./utils/swUpdate"),
+])
+  .then(([{ registerSW }, { startServiceWorker }]) => startServiceWorker(registerSW))
+  .catch((error) => {
+    console.error("Failed to register service worker:", error);
+  });
 
 // Old password-reset emails link to /reset-password?token=...; HashRouter
 // would ignore that path, so move it into the hash before rendering.

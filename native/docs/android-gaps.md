@@ -8,7 +8,8 @@ Lounge shell in `frontend/src/shell/lounge`) and on desktop native (`native/crat
 can't apply on a phone, and where the two differ, do what Discord's mobile app does. The UI bar
 (Mike, 2026-11-30): Discord-dense, no dead space, consistent rounding, plain labels.
 
-Read against the code on `main` at `30631b6bc` (2026-12-13).
+Read against the code on `main` at `30631b6bc` (2026-12-13). Slow mode, quotes, pins, webhook
+posts, idle presence and the counts were corrected on 2026-12-24.
 
 States: **done**; **partial** (what's missing is said); **missing**; **in flight** (a PR or
 worktree is building it now); **n/a** (doesn't apply on a phone, with the reason).
@@ -37,6 +38,8 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Auth | Registration (server mode, invite code) | done: in the app, with the server's mode, core's field rules and the server's refusal; an opened invite link fills the code (#1202) | `screens/AuthScreens.kt` (`RegisterScreen`), `app/AuthStore.kt` | #1170 |
 | Auth | Forgot / reset password | done: in the app: send the mail, then paste the link or token, or open `semaphore://reset-password`; another server's link never sends its token (#1202) | `screens/AuthScreens.kt` (`ForgotPasswordScreen`, `ResetPasswordScreen`), `app/AuthStore.kt` | #1170 |
 | Auth | Sign in with the browser (PKCE) | done: a Custom Tab opens the server's page; it hands the code back in an `app.semaphorechat.android://sign-in` link to `BrowserSignInActivity`, not a loopback listener, which a frozen background app can't answer; shown only where the server says `appBrowserLogin` | `screens/AuthScreens.kt` (`BrowserSignInPanel`), `app/AuthStore.kt`, `app/BrowserSignInActivity.kt` | #1170 |
+| Auth | Warning when a desktop app signs in | done: a banner with Review sessions and Dismiss, on whatever screen is up, per account | `app/AccountNoticeStore.kt`, `screens/TopChrome.kt` | |
+| Auth | Warning when the phone can't keep you signed in | done: once per run after sign-in, and on the sign-in screen when the saved session couldn't be read | `app/AccountNoticeStore.kt`, `screens/TopChrome.kt` | |
 | Auth | First-run instance setup | n/a: finished on the web, as on desktop (owner decision) | `screens/AuthScreens.kt:181` | |
 | Auth | Join a community by invite link or code | done: "Add a community" sheet (dock "+", sheet foot, empty state); core reads the link and refuses another server's | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
 | Auth | Create a community | done: same sheet, core's field rules, shown only with the permission | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
@@ -49,9 +52,9 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | All communities sheet with find | done (its foot has "Add a community"; it lacks the web's Notifications and Your profile rows: #1157) | `screens/LoungeScreens.kt:402` | |
 | Communities | Community icons and avatars as pictures | done: avatars and community icons load through core's file cache | `kit/kit/Avatar.kt:106` (#1197) | |
 | Communities | Channel list with unread and mention marks | done | `screens/LoungeScreens.kt:305` | |
-| Communities | Voice room cards with who's in and who's talking | done | `screens/LoungeScreens.kt:331` | |
+| Communities | Voice room cards with who's in and who's talking | done: everyone is listed by name with muted, moderator-muted and deafened marks (muted only in the room you are in); a press opens their profile, on someone live their share (long press: profile) | `screens/LoungeScreens.kt:331` | |
 | Communities | Private channels (shown to members, lock icon) | done | `screens/ChatScreen.kt:649` | |
-| Communities | Composer gates: read-only, slowmode, timeout | done | `app/Composer.kt:320` | |
+| Communities | Composer gates: read-only, slowmode, timeout | done: in slow mode the words stay, Send is off and core's line counts down (read-only and timeout replace the field) | `app/Composer.kt`, `screens/ComposerArea.kt`, `native/crates/semaphore-core/src/commands/slowmode.rs` | |
 | Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
 | Communities | Member list: online/offline, hoisted roles, role colours | done: the members sheet, with a group per role shown separately (core's, by role id), Online and Offline, names in role colours (core's `role_colour` for the theme; offline ones stay dim), "N online" and "Showing N online members" when the online list is cut. Names on messages, reply quotes, search results and pins are coloured too (not in DMs, on webhooks or on rows that mention you), and a profile's role pills carry the dot | `screens/MembersSheet.kt:50`, `app/CoreStore.kt:909` (#1194) | |
 | Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; friends and Block in its action slot, #1174; moderation goes there too: #1190) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
@@ -67,47 +70,48 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Send with nonce, optimistic row, retry/discard a failed send | done | `app/Composer.kt:570`, `app/ConversationStore.kt:636` | |
 | Messaging | Markdown display (bold, italic, strike, code, code blocks, links) | done | `kit/kit/chat/MessageText.kt:166` | |
 | Messaging | Drafts per conversation | done (in memory) | `app/AppModel.kt:526` | |
-| Messaging | Mentions: @user, @here/@everyone, groups, #channel autocomplete | done | `app/Composer.kt:256` | |
-| Messaging | Replies: quote, jump to the original, reply from a message | done | `screens/ChatScreen.kt:845`, `app/ConversationStore.kt:492` | |
-| Messaging | Pending reply shows its quote | done: the reply banner shows the parent's author and first line, and the pending row carries the quote at once | `app/Composer.kt:751`, `screens/ChatScreen.kt:696` (#1169) | #1163 |
+| Messaging | Mentions: @user, @here/@everyone, groups, #channel autocomplete | done: in DMs and groups their people, in a private channel those who see it; a row says who @here reaches and how many a group holds (core's words). A thread in a DM suggests nobody | `app/Composer.kt` | |
+| Messaging | Replies: quote, jump to the original, reply from a message | done: a tap on a quote goes to the original, loading it when needed; a jump tints its message for 3 s | `screens/ChatScreen.kt`, `app/ConversationStore.kt` | |
+| Messaging | Pending reply shows its quote | done: the reply banner shows the parent's author and first line, and the pending row carries the quote at once | `app/Composer.kt:751`, `screens/ComposerArea.kt` (#1169) | #1163 |
 | Messaging | Threads: screen, replies, composer, follow | done | `screens/ThreadScreen.kt:83`, `app/ConversationStore.kt:525` | |
 | Messaging | Reactions: toggle, add any, who reacted | done | `app/ConversationStore.kt:675`, `screens/MessageActionSheets.kt:208` | |
 | Messaging | Emoji picker (unicode and custom, search) | done | `kit/kit/chat/EmojiPicker.kt:222` | |
 | Messaging | Recently used emoji (picker section, quick reactions) | done | `app/RecentEmoji.kt`, `kit/kit/chat/EmojiPicker.kt` | #1164 |
 | Messaging | GIF embeds | done | `kit/kit/chat/RemotePictures.kt:210` | |
 | Messaging | GIF picker (the emoji panel's GIFs tab) | done | `kit/kit/chat/GifPicker.kt`, `app/GifStore.kt` | #1060 |
-| Messaging | Edit message | done | `app/Composer.kt:740` | |
-| Messaging | Delete message | done (a moderator's removal asks for a reason, #1190) | `app/ConversationStore.kt` | |
-| Messaging | Actions sheet: quick reactions, reply, thread, edit, copy, delete, pin | done | `screens/MessageActionSheets.kt:57` | |
+| Messaging | Edit message | done: words the server refuses are never lost: the edit reopens, or if you are writing something else a bar offers Edit again | `app/Composer.kt`, `screens/ComposerArea.kt` | |
+| Messaging | Delete message | done (a moderator's removal asks for a reason, #1190, and moderators see who removed a message and why) | `app/ConversationStore.kt` | |
+| Messaging | Actions sheet: quick reactions, reply, thread, edit, copy, delete, pin | done (also Select text, which opens the words in a sheet to copy a part) | `screens/MessageActionSheets.kt:57` | |
 | Messaging | Copy message link; this server's links open in the app | done: Copy message link (a thread's messages link to the thread, at its first message, the web's form) and a channel's Copy link; this server's channel, DM and message links open in the app at the message (same scheme, host and port); other links open in a Custom Tab | `app/LinkOpener.kt`, `app/AppModel.kt` (`openAppLink`), `screens/MessageActionSheets.kt`, `screens/ChannelMenu.kt`, core `deep_links.rs` | #1177 |
-| Messaging | Pin / unpin | done | `app/ConversationStore.kt:697` | |
-| Messaging | Pinned messages list | done (a sheet from the channel sheet's "Pinned messages (n)": newest pin first, Unpin for those who may, live as pins change; a pin jumps to its message or thread through `AppModel.openMessage`) | `screens/PinsSheet.kt`, `app/PinsStore.kt`, `app/PinsHost.kt` | #1161 |
+| Messaging | Pin / unpin | done: a pinned message has a pin mark | `app/ConversationStore.kt`, `kit/kit/chat/MessageRow.kt` | |
+| Messaging | Pinned messages list | done: a sheet from the channel sheet's "Pinned messages (n)", newest pin first, a small picture or video still before the words, Unpin for those who may, live as pins change; a pin jumps to its message or thread through `AppModel.openMessage` | `screens/PinsSheet.kt`, `app/PinsStore.kt`, `app/PinsHost.kt` | #1161 |
 | Messaging | Message search | done (a screen from the channel sheet's "Search messages" and the DM details sheet's "Search messages" (Info), as Discord mobile: "This channel" / "All channels", results a page at a time, kept per conversation for the session; a result jumps through `AppModel.openMessage`) | `screens/SearchScreen.kt`, `app/SearchStore.kt`, `app/SearchHost.kt` | #1171 |
-| Messaging | Attachments: send photos/videos and files, progress, retry, remove | done | `screens/ChatScreen.kt:419`, `screens/ChatScreen.kt:928` | |
+| Messaging | Attachments: send photos/videos and files, progress, retry, remove | done: pictures show small in the tray and while they go up, with the percent | `screens/ChatScreen.kt:419`, `screens/MessageAttachments.kt`, `kit/kit/chat/FilePictures.kt` | |
 | Messaging | Attachments: take a photo or video; share into the app from other apps | done: the attach sheet's Take a photo and Record a video (the camera app through the FileProvider, after the camera permission the app's call camera already declares); a share's text and files land in the chosen conversation's composer, unsent, through a "Share to" picker (recent, DMs, channels, search) | `screens/ChatScreen.kt` (`AttachSheet`), `screens/ShareSheet.kt`, `app/CameraCapture.kt`, `app/ShareHost.kt` | #1178 |
+| Messaging | Paste a picture, or send one from the keyboard | missing: the message field is Compose's value-based `BasicTextField`, which never takes pictures (`contentReceiver` and `commitContent` work only with a `TextFieldState` field), so the field has to move first | `kit/kit/chat/Composer.kt` | |
 | Messaging | Server's `max_file_bytes` in the composer | done: the picker and share use the server's `maxFileBytes`, capped by Android's own limit | `app/Attachments.kt:61`, `screens/ChatModels.kt:320` (#1198) | #1160 |
-| Messaging | Images inline, file cards | done | `kit/kit/chat/Attachment.kt:110`, `:166` | |
+| Messaging | Images inline, file cards | done: files and sounds have a Save button, also in the message's actions (the system's save dialog) | `kit/kit/chat/Attachment.kt`, `screens/MessageAttachments.kt` | |
 | Messaging | In-app image and video viewer, video playback | done: zoom, swipe, swipe to close, Share, Save, videos play in it; deep zoom is soft (tiled decoding: #1232) | `kit/kit/chat/MediaViewer.kt`, `app/MediaViewerHost.kt` | #1159 |
-| Messaging | Inline audio player | done: the row plays in place (play/pause, position and length, a seek bar, loading and failure); one sound at a time, transient media focus so another app or a call pauses it, and it stops when the conversation closes or a call is joined | `kit/kit/chat/AudioRow.kt`, `app/AudioPlayer.kt`, `screens/ChatScreen.kt` | #1176 |
+| Messaging | Inline audio player | done: the row plays in place (play/pause, position and length, a seek bar, speed from 0.5x to 2x as on videos, loading and failure); one sound at a time, transient media focus so another app or a call pauses it, and it stops when the conversation closes or a call is joined | `kit/kit/chat/AudioRow.kt`, `app/AudioPlayer.kt`, `screens/ChatScreen.kt` | #1176 |
 | Messaging | Link previews | done | `app/ConversationStore.kt:198`, `kit/kit/chat/RemotePictures.kt:132` | |
 | Messaging | Custom emoji in message text | done (reply quotes are core's plain text: `:name:`) | `kit/kit/chat/MessageText.kt` | #1175 |
-| Messaging | Webhook messages | done | `app/ConversationStore.kt:166` | |
+| Messaging | Webhook messages | done: tagged APP, and the name opens no profile | `app/ConversationStore.kt`, `kit/kit/chat/MessageRow.kt` | |
 | Messaging | Typing: send and show | done | `app/Composer.kt:423`, `screens/ChatScreen.kt:354` | |
 | Messaging | Typing stops after 5 s idle | done: "stopped typing" goes 5 s after the last keystroke | `app/Composer.kt:497` (#1206) | #1162 |
 | Messaging | Mark read | done | `app/ConversationStore.kt:622` | |
 | Messaging | Unread divider and jump to first unread | done | `screens/ChatScreen.kt` (ChatList), `app/ConversationStore.kt` (`readUnread`, `markAllRead`) | #1173 |
 | Messaging | DM "Seen by" | done: under my newest sent message in a DM or group, live; a group's line opens everyone in a sheet (DMs only, as the web) | `app/ConversationStore.kt` (`readSeen`), `kit/kit/chat/ChatBits.kt` (`SeenLine`), `screens/MessageActionSheets.kt` (`SeenBySheet`) | #1173 |
 | Messaging | TalkBack announcement of new messages | done: a polite live region says "Author: preview" for one message arriving while the reader is scrolled up, or "N new messages" for a burst in the 2 s window, as the web and desktop do | `screens/MessageAnnouncer.kt`, `screens/ChatScreen.kt` | #1193 |
-| Messaging | Message length limit and counter | done: the server's `maxMessageLength` counter by Send in its last tenth, Send off over it | `app/Composer.kt:958`, `screens/ChatScreen.kt:727` (#1230) | #1167 |
+| Messaging | Message length limit and counter | done: the server's `maxMessageLength` counter by Send in its last tenth, Send off over it | `app/Composer.kt:958`, `screens/ComposerArea.kt` (#1230) | #1167 |
 | Messaging | Composer formatting keys (Ctrl+B/I) | n/a: no keyboard shortcuts on a phone, as Discord mobile | — | |
 
 ### DMs, groups and friends
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
-| DMs | DM and group list in the inbox | done | `screens/InboxScreen.kt:185` | |
+| DMs | DM and group list in the inbox | done; the conversation whose call you are in is marked | `screens/InboxScreen.kt:185` | |
 | DMs | DM conversation | done | `screens/ChatScreen.kt:268` | |
-| DMs | New DM / group (people picker) | done | `screens/PeopleSheets.kt:84`, `app/PeopleStore.kt:52` | |
+| DMs | New DM / group (people picker) | done; a new group can be named, and its details list who is online and offline | `screens/PeopleSheets.kt:84`, `app/PeopleStore.kt:52` | |
 | DMs | Group details: members, add people, leave | done | `screens/PeopleSheets.kt:224` | |
 | DMs | DM unread counts (dock badge) | done | `screens/LoungeScreens.kt:353` | |
 | DMs | Friends: list, requests, add, remove | done (the inbox's Friends entry with a requests badge; Online / All / Pending / Blocked; Add friend by username; Remove on the profile. A request from another person raises one silent alert, with Accept and Decline, that opens Friends > Pending and goes when the request ends; a switch turns it off: #1251) | `screens/FriendsScreen.kt`, `app/FriendsStore.kt`, `app/FriendsHosts.kt` | #1174 |
@@ -117,20 +121,20 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
-| Voice | Pre-join sheet, join, leave | done | `screens/VoiceScreens.kt:254`, `app/VoiceStore.kt:101` | |
-| Voice | Mute, deafen | done | `screens/VoiceScreens.kt:185` | |
+| Voice | Pre-join sheet, join, leave | done | `screens/PrejoinSheet.kt`, `app/VoiceStore.kt:101` | |
+| Voice | Mute, deafen | done | `screens/CallControlsRow.kt` | |
 | Voice | Speaking indicators | done | `kit/kit/voice/SpeakingAvatar.kt:37` | |
 | Voice | Video tiles, screen-share tile | done | `kit/kit/voice/ParticipantGrid.kt:117`, `kit/kit/voice/ScreenShareTile.kt:57` | |
-| Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/VoiceScreens.kt` (`FullscreenShare`), `app/FullscreenWindow.kt` | #994 |
+| Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/FullscreenShare.kt`, `app/FullscreenWindow.kt` | #994 |
 | Voice | Watch / Stop watching (opt-in streams) | done: a camera or share downloads nothing until Watch (tile button, tap on a share, or the options sheet); Stop watching in the sheet, the large view and fullscreen; core's `track_reception` decides, and a watched picture off screen is paused, not dropped | `app/voice/SubscriptionPolicy.kt`, `app/voice/CallWatches.kt`, `kit/kit/voice/ParticipantGrid.kt` | #1125 |
 | Voice | Finding shares | done: Live marks on tiles and on the current room's card, "Live: Sam" in the call's status line and call bar, moving between shares under the large one; who is live in a room you are not in is missing (the server does not send it) | `kit/voice/ParticipantGrid.kt`, `screens/VoiceScreens.kt`, `screens/LoungeScreens.kt` | |
-| Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
+| Voice | Persistent call bar elsewhere in the app | done: it and the other app-wide rows sit above the page, not over its header | `kit/kit/voice/CallBar.kt:52` | |
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
 | Voice | Connection quality indicator | done: your bars always in the call's header (and on the call bar when poor); a tile's only when poor or lost | `kit/kit/voice/QualityBars.kt`, `screens/VoiceScreens.kt` | #1183 |
 | Voice | Audio output choice (speaker, earpiece, Bluetooth) | done | `kit/kit/voice/AudioOutputSheet.kt:29` | |
 | Voice | Mic test and level meter | done | `screens/SettingsScreens.kt:526` | |
 | Voice | Voice processing, mic quality, voice-activity threshold | done | `app/voice/MicProcessor.kt:28`, `screens/SettingsScreens.kt:443` | |
-| Voice | Push to talk (hold-to-talk button); camera flip | done: Settings > Voice & video > Input mode (voice activity or push to talk, stored on the phone); with push to talk the call bar's talk button opens the mic only while held, a muted mic stays muted, and the ring follows the gate; with the camera on, the call bar's flip switches the phone's camera for the call (a rejoin and a camera off/on keep it) | `app/voice/MicProcessor.kt`, `app/voice/LiveKitMediaEngine.kt`, `screens/VoiceScreens.kt`, `screens/SettingsScreens.kt` | #1057 |
+| Voice | Push to talk (hold-to-talk button); camera flip | done: Settings > Voice & video > Input mode (voice activity or push to talk, stored on the phone); with push to talk the call bar's talk button opens the mic only while held (the hold lasts until that finger lifts, wherever it slid to, with a short vibration on open and close unless a screen reader explores by touch), a muted mic stays muted, and the ring follows the gate; with the camera on, the call bar's flip switches the phone's camera for the call (a rejoin and a camera off/on keep it) | `app/voice/MicProcessor.kt`, `app/voice/LiveKitMediaEngine.kt`, `screens/VoiceScreens.kt`, `screens/SettingsScreens.kt` | #1057 |
 | Voice | Per-user volume, mute for me, stream volume | done (a tap or long press of a tile; kept on the phone per signed-in account) | `screens/ParticipantSheet.kt`, `app/ParticipantVolumes.kt` | #1181 |
 | Voice | Server mute shown and enforced | done | `screens/VoiceModels.kt:80` | |
 | Voice | Moderator server mute / remove from call | done (removal from the call only, `remove_from_call`; community kick is #1190) | `screens/ParticipantSheet.kt`, `app/VoiceStore.kt` | #1181 |
@@ -138,7 +142,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | DM calls through Telecom (Bluetooth, car) | done, off unless turned on until it has been tried on real phones: the call system registers, rings, outgoing, audio routes and hold are in. A cellular call puts a DM call on hold: the call bar and the call screen say "On hold" and offer Resume where Mute is. Settings > Voice & video > DM calls has the switch "Use the phone's call system", shown when Telecom registered; `TelecomSwitch.DEFAULT` is false, and one last change flips it | `app/telecom/`, `app/IncomingCallNotification.kt`, `app/SettingsHost.kt`, `screens/SettingsScreens.kt`, `screens/VoiceScreens.kt`, `kit/voice/CallBar.kt` | #1008 |
 | Voice | Soundboard playback | done: the call header's Soundboard button (READ_SOUNDBOARD_SOUND, channel calls) opens the sounds. Where the server has sound events, each phone plays the file itself, muted mic or not, into the call's playout, or on a track of its own when nothing else is playing (tried on the emulator, not on a phone); with an old server or an old client in the call, a press is mixed into the mic as before. Settings > Voice & video > Soundboard volume (0 is off). Deafen, server mute and cooldown turn the board off; a playing sound can be stopped | `screens/CallSoundboard.kt`, `app/voice/EventSounds.kt`, `app/voice/SoundboardMixer.kt`, `app/CallSoundboardStore.kt` | #1182, #1309 |
 | Voice | Who played a sound, "Mute soundboard" per person | done: a chip on their tile while the sound plays (emoji and name, the emoji alone on a narrow tile), and "Mute soundboard" in someone else's sheet in a channel call | `kit/voice/ParticipantGrid.kt`, `screens/ParticipantSheet.kt`, `app/ParticipantVolumes.kt` | #1309 |
-| Voice | Join/leave and mute cues | done: core's cues in the call's audio (voice-communication usage, no focus); nothing after the call (no disconnected or call-ended sound); Settings > Voice & video > Call sounds (no deafen cue anywhere yet) | `app/CallCues.kt` | #1183 |
+| Voice | Join/leave and mute cues | done: core's cues in the call's audio (voice-communication usage, no focus); nothing after the call (no disconnected or call-ended sound); undeafen, camera on and off and a moderator's mute too; Settings > Voice & video > Call sounds has a switch and a play button for each and a volume (a preview out of a call is silent on silent, vibrate and Do Not Disturb); no "deafened" cue anywhere yet | `app/CallCues.kt` | #1183 |
 | Voice | Camera publish | done | `app/CallService.kt:73` | |
 | Voice | Screen share publish | n/a: the phone only watches shares | — | |
 | Voice | Replay capture, trim, share; clip library | missing (FFI replay calls unused but `retry_replay`) | — | #1184 |
@@ -151,7 +155,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
 | Presence | Online/offline, live | done: members and DMs show who is online, kept live from core's presence | `screens/MembersSheet.kt:111`, `app/CoreStore.kt:909` (#1194) | |
-| Presence | Idle/away | missing (FFI `set_idle` unused; nobody's idle is on the wire yet) | — | #1070 |
+| Presence | Idle/away | done: the phone reports idle, and members and DMs show who is idle | `app/HostLifecycle.kt`, `screens/MembersSheet.kt` | #1070 |
 | Presence | Status dot on avatars | done | `kit/kit/Avatar.kt:95` | |
 
 ### Notifications
@@ -174,10 +178,10 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
-| Settings | Edit profile: name, status, about, avatar, banner | done | `screens/SettingsScreens.kt:807` | |
+| Settings | Edit profile: name, status, about, avatar, banner | done; the card in the settings list shows your status and opens your profile | `screens/SettingsScreens.kt:807` | |
 | Settings | Profile of another user | done (the profile sheet) | `screens/ProfileSheet.kt` | #1157 |
 | Settings | Notifications, Voice & video, Appearance, Privacy, Sessions, Updates | done | `screens/SettingsModels.kt:20` | |
-| Settings | Self-update from the signed feed | done (Android only) | `app/UpdateController.kt:42` | |
+| Settings | Self-update from the signed feed | done (Android only): the row can be closed per version and is hidden during a call | `app/UpdateController.kt:42` | |
 | Settings | About: version, licence, source, third-party licences | done: Settings > About (the version, AGPL-3.0-only, Source code in the browser, the bundled libraries with their licences) and the version at the foot of Settings | `screens/SettingsScreens.kt` (`AboutScreen`), `app/SettingsHost.kt` | #1193 |
 | Settings | Keyboard shortcuts sheet | n/a (phone) | — | |
 | Settings | Desktop app tab (close to tray, backend URL) | n/a (desktop only) | — | |
@@ -222,10 +226,12 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 |---|---|---|---|---|
 | Platform | Refresh token in the Android keystore | done | `app/KeystoreSecretStore.kt:50` | |
 | Platform | Network loss, suspend and resume | done | `app/HostLifecycle.kt:16`, `app/SemaphoreHost.kt:385` | |
+| Platform | "You're offline" and "Reconnecting" outside chats | done: a line above every signed-in screen; chats and threads keep their own | `app/TopChromeHost.kt`, `screens/TopChrome.kt` | |
 | Platform | Copy to clipboard | done | `app/MainActivity.kt:910` | |
 | Platform | `semaphore://` links open the app | done: community, channel, DM list, DM, invite and reset-password (signed out); after sign-in when signed out; a place this account can't see says so; a link never joins, sends or calls | `app/src/main/AndroidManifest.xml`, `app/SemaphoreHost.kt` (`openAppLink`), `app/AppModel.kt` | #1177 |
 | Platform | Invite links open the join flow | done: `semaphore://join/CODE` opens the invite's check (after sign-in when signed out; Create an account gets the code); https links can't be App Links on self-hosted servers, so they are pasted | `app/src/main/AndroidManifest.xml`, `app/AppModel.kt` (`openInviteLink`) | |
 | Platform | Share target (receive from other apps) | done: `SEND`/`SEND_MULTIPLE` for text, images, video, audio and `application/*` (no `*/*`); `ShareActivity` checks the share (no `file:`, none of the app's own providers, at most 10 files) and hands it to `MainActivity` with the grant; files copied into the cache at once (the server's limit a file, 1 GB in all, free-space margin, 30 s stall), as picked files are, and uploads stream from the copy (#1222), held through a sign-in, dropped at sign-out; direct-share shortcuts for recent conversations | `app/ShareActivity.kt`, `app/ShareIntake.kt`, `app/ShareCopier.kt`, `app/ShareStore.kt`, `res/xml/shortcuts.xml` | #1178 |
+| Platform | Finish an upload after leaving the app | done: core stays connected while something sent is unfinished, push mode included; files upload under a `dataSync` foreground service with progress and Cancel, and a file that can't be sent leaves a notification; missing: an upload lost with a killed process isn't cleared up or said (#1622) | `app/UploadService.kt`, `app/UploadWatch.kt`, `app/UploadNotification.kt` | #1622 |
 | Platform | Tablet, foldable and landscape layouts | done: the list beside the chat, and the section list beside the open page in settings, community settings and the instance admin; rotating or folding without the activity restarting (a change of screen density still restarts it) (`MainActivity` configChanges; `DeviceUnfoldTest` on an emulator checks the same activity, typed text and focus; open menus, the draft and a zoomed picture are checked in unit tests); missing: the right panel (#1378) | `screens/Panes.kt`, `app/LoungeHost.kt`, `app/SettingsPagesHost.kt` | #1192 |
 | Platform | Single instance, tray, app menu, window state | n/a (desktop only) | — | |
 
@@ -235,18 +241,18 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
-| Auth and onboarding | 9 | 0 | 0 | 0 | 1 |
+| Auth and onboarding | 11 | 0 | 0 | 0 | 1 |
 | Communities and channels | 13 | 0 | 0 | 0 | 0 |
-| Messaging | 36 | 0 | 0 | 0 | 1 |
+| Messaging | 36 | 0 | 1 | 0 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 23 | 0 | 4 | 0 | 1 |
-| Presence | 2 | 0 | 1 | 0 | 0 |
+| Voice, video, replay | 26 | 0 | 1 | 0 | 1 |
+| Presence | 3 | 0 | 0 | 0 | 0 |
 | Notifications | 10 | 0 | 0 | 0 | 1 |
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 7 | 0 | 0 | 0 | 1 |
-| Platform | 6 | 0 | 1 | 0 | 1 |
-| **Total** | **134** | **0** | **6** | **0** | **8** |
+| Platform | 9 | 0 | 0 | 0 | 1 |
+| **Total** | **143** | **0** | **2** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 
@@ -265,10 +271,10 @@ All are in #1193 unless another issue is named.
 - **Loading/empty/error states.** The screens have them (Lounge, inbox, chat, thread, settings
   sections, people picker). The reaction people sheet has an empty line but no loading or error
   state (`screens/MessageActionSheets.kt:208-215`); it reads core's cache, so this is minor.
-- **Off-system toast.** "Message copied" is still a platform `Toast` (`app/MainActivity.kt:913`):
+- **Off-system toast.** "Message copied" is still a platform `Toast` (`copyToClipboard` in `app/MainActivity.kt`):
   the kit has no notice or snackbar component, so it stays until one exists.
 - **Settings rows that do nothing:** none found; every row in `SettingsSection` opens a screen.
-- **Back handling.** Back pops the app's stack (`app/MainActivity.kt:269`), overlays take it first
+- **Back handling.** Back pops the app's stack (`app/MainActivity.kt`), overlays take it first
   (kit `Dialog.kt:62`, `Overlays.kt:56`), the composer's reply/edit mode and emoji panel close on
   Back (`screens/ChatScreen.kt:490-491`), unsaved settings flag instead of leaving
   (`screens/SettingsScreens.kt:104`), and a focused share returns to the grid
@@ -292,7 +298,8 @@ All are in #1193 unless another issue is named.
   front, and the user isn't brought back). Core's app-link attempt (`start_app_browser_sign_in`,
   `finish_browser_sign_in`) has the web page hand the code to the app's package in an `intent:` URL
   (`return=android`; servers say `appBrowserLogin`).
-- **Idle on the wire**: backend and core (#1070) before Android can show anyone idle.
+- **Idle on the wire** (**done**, #1070): the server sends who is idle, core keeps it and takes the
+  phone's own state (`set_idle`).
 
 Everything else on this list has its FFI calls already.
 
@@ -375,7 +382,7 @@ shell's list).
 | # | Unit | Issues | Depends |
 |---|---|---|---|
 | 31 | Polish sweep (inline text, About, error states, toast, predictive back, TalkBack) | #1193 | after waves 1–2 settle; split per item if needed |
-| 32 | Idle presence | #1070 | backend and core first |
+| 32 | Idle presence (**done**) | #1070 | backend and core first |
 | 33 | Tablet and foldable layouts | #1192 | after the wave 1 screens exist; touches the frame of every screen, so run alone |
 | 34 | Instance administration | #1191 | after 26 (reuses the settings shell's patterns) |
 

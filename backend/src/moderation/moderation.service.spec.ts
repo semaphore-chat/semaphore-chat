@@ -855,46 +855,6 @@ describe('ModerationService', () => {
     });
   });
 
-  describe('isUserBanned', () => {
-    it('should return false when no ban exists', async () => {
-      mockDatabase.communityBan.findUnique.mockResolvedValue(null);
-
-      const result = await service.isUserBanned(communityId, userId);
-
-      expect(result).toBe(false);
-    });
-
-    it('should return true for active ban', async () => {
-      mockDatabase.communityBan.findUnique.mockResolvedValue({
-        id: 'ban-1',
-        active: true,
-        expiresAt: null,
-      } as any);
-
-      const result = await service.isUserBanned(communityId, userId);
-
-      expect(result).toBe(true);
-    });
-
-    it('should return false and auto-expire expired ban', async () => {
-      const expiredDate = new Date(Date.now() - 86400000); // yesterday
-      mockDatabase.communityBan.findUnique.mockResolvedValue({
-        id: 'ban-1',
-        active: true,
-        expiresAt: expiredDate,
-      } as any);
-      mockDatabase.communityBan.updateMany.mockResolvedValue({ count: 1 });
-
-      const result = await service.isUserBanned(communityId, userId);
-
-      expect(result).toBe(false);
-      expect(mockDatabase.communityBan.updateMany).toHaveBeenCalledWith({
-        where: { id: 'ban-1', expiresAt: { lt: expect.any(Date) } },
-        data: { active: false },
-      });
-    });
-  });
-
   describe('kickUser', () => {
     beforeEach(() => {
       // moderator position 10 < target position 100 → can moderate
@@ -1226,6 +1186,91 @@ describe('ModerationService', () => {
       expect(mockDatabase.communityTimeout.deleteMany).toHaveBeenCalledWith({
         where: { id: 'timeout-1', expiresAt: { lt: expect.any(Date) } },
       });
+    });
+  });
+
+  describe('getTimeoutStatus', () => {
+    const expiresAt = new Date(Date.now() + 600000);
+    const ranks = (setter: number, viewer: number) =>
+      communityRolesService.getUserRolesForCommunity.mockImplementation(
+        (id: string) =>
+          Promise.resolve({
+            roles: [{ position: id === 'setter' ? setter : viewer }],
+          } as any),
+      );
+    const timedOutBy = (setBy: string | null) =>
+      mockDatabase.communityTimeout.findUnique.mockResolvedValue({
+        id: 'timeout-1',
+        expiresAt,
+        moderatorId: setBy,
+      } as any);
+    const status = (viewer = moderatorId, role?: string) =>
+      service.getTimeoutStatus(communityId, userId, viewer, role);
+
+    beforeEach(() => {
+      permissionsService.verifyActionsForUserAndResource.mockResolvedValue(
+        true,
+      );
+    });
+
+    it('says nothing about lifting to a member without TIMEOUT_USER', async () => {
+      timedOutBy('setter');
+      permissionsService.verifyActionsForUserAndResource.mockResolvedValue(
+        false,
+      );
+
+      expect(await status()).toEqual({ isTimedOut: true, expiresAt });
+      expect(
+        permissionsService.verifyActionsForUserAndResource,
+      ).toHaveBeenCalledWith(moderatorId, communityId, 'COMMUNITY', [
+        'TIMEOUT_USER',
+      ]);
+    });
+
+    it('says nothing about lifting when there is no timeout', async () => {
+      mockDatabase.communityTimeout.findUnique.mockResolvedValue(null);
+
+      expect(await status()).toEqual({ isTimedOut: false });
+    });
+
+    it('cannot lift a timeout set by a higher role', async () => {
+      timedOutBy('setter');
+      ranks(10, 20);
+
+      expect(await status()).toEqual({
+        isTimedOut: true,
+        expiresAt,
+        canLift: false,
+      });
+    });
+
+    it('can lift one set by an equal or lower role', async () => {
+      timedOutBy('setter');
+      ranks(20, 20);
+
+      expect((await status()).canLift).toBe(true);
+    });
+
+    it('can lift their own setting, and one nobody is recorded for', async () => {
+      timedOutBy(moderatorId);
+      expect((await status()).canLift).toBe(true);
+      timedOutBy(null);
+      expect((await status()).canLift).toBe(true);
+    });
+
+    it('cannot lift their own timeout', async () => {
+      timedOutBy('setter');
+
+      expect((await status(userId)).canLift).toBe(false);
+    });
+
+    it('lets the instance owner lift any', async () => {
+      timedOutBy('setter');
+      ranks(10, 20);
+
+      expect((await status(moderatorId, InstanceRole.OWNER)).canLift).toBe(
+        true,
+      );
     });
   });
 
@@ -1606,44 +1651,6 @@ describe('ModerationService', () => {
 
       await expect(
         service.getCommunityIdFromChannel(channelId),
-      ).rejects.toThrow(NotFoundException);
-    });
-  });
-
-  describe('getCommunityIdFromMessage', () => {
-    it('should return community ID for valid message', async () => {
-      const channel = ChannelFactory.build({ communityId });
-      const message = MessageFactory.build({ channelId: channel.id });
-      mockDatabase.message.findUnique.mockResolvedValue({
-        ...message,
-        channel,
-      } as any);
-
-      const result = await service.getCommunityIdFromMessage(messageId);
-
-      expect(result).toBe(communityId);
-    });
-
-    it('should throw NotFoundException when message not found', async () => {
-      mockDatabase.message.findUnique.mockResolvedValue(null);
-
-      await expect(
-        service.getCommunityIdFromMessage(messageId),
-      ).rejects.toThrow(NotFoundException);
-    });
-
-    it('should throw NotFoundException for direct messages', async () => {
-      const message = MessageFactory.build({
-        channelId: null,
-        directMessageGroupId: 'dm-123',
-      });
-      mockDatabase.message.findUnique.mockResolvedValue({
-        ...message,
-        channel: null,
-      } as any);
-
-      await expect(
-        service.getCommunityIdFromMessage(message.id),
       ).rejects.toThrow(NotFoundException);
     });
   });

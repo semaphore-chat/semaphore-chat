@@ -1,6 +1,6 @@
 # Adding stories for a UI change
 
-Stories are how the UI review sees your change: a changed line that no story renders can't be screenshotted, and a state no story sets up can't be reviewed. Add stories in the same PR as the change. They're sandbox-only code (`frontend/src/stories/`), rendered by Ladle against MSW fixtures, with no backend. The contributor guide with worked examples (fake socket pushes, Electron stories, a checklist of states) is `docs-site/docs/contributing/stories.md`; this file is the agent's quick reference.
+Stories are how the UI review sees your change: a changed line that no story renders can't be screenshotted, and a state no story sets up can't be reviewed. Add stories in the same PR as the change. They're sandbox-only code (`frontend/src/stories/`), rendered by Ladle against MSW fixtures, with no backend. The contributor guide with worked examples (fake socket pushes, a checklist of states) is `docs-site/docs/contributing/stories.md`; this file is the agent's quick reference.
 
 ## Contents
 

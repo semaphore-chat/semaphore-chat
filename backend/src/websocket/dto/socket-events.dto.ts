@@ -58,6 +58,15 @@ export class DesktopSignInPayloadDto {
   signedInAt: string;
 }
 
+/** The acknowledgement of SUBSCRIBE_ALL, sent once the socket is in its rooms. */
+export class SubscribeAllResultDto {
+  /**
+   * False when joining failed part way: some rooms are missing, so the client
+   * asks again.
+   */
+  ok: boolean;
+}
+
 /** The acknowledgement of REAUTHENTICATE. */
 export class ReauthenticateResultDto {
   ok: boolean;

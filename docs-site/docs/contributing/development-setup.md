@@ -160,8 +160,7 @@ semaphore-chat/
 │   ├── prisma/        # Database schema (single schema.prisma for PostgreSQL)
 │   └── test/          # E2E tests
 ├── frontend/
-│   ├── src/           # React application
-│   └── electron/      # Electron desktop app
+│   └── src/           # React application
 ├── shared/            # Shared types and utilities (mounted in both containers)
 ├── helm/              # Kubernetes Helm chart
 ├── docs-site/         # Documentation site (MkDocs Material)

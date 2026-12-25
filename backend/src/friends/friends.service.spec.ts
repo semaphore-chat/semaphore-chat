@@ -480,27 +480,6 @@ describe('FriendsService', () => {
     });
   });
 
-  describe('areFriends', () => {
-    it('should return true when accepted friendship exists', async () => {
-      mockDatabase.friendship.findFirst.mockResolvedValue({
-        id: 'fr-1',
-        status: FriendshipStatus.ACCEPTED,
-      });
-
-      const result = await service.areFriends('userA', 'userB');
-
-      expect(result).toBe(true);
-    });
-
-    it('should return false when no accepted friendship', async () => {
-      mockDatabase.friendship.findFirst.mockResolvedValue(null);
-
-      const result = await service.areFriends('userA', 'userB');
-
-      expect(result).toBe(false);
-    });
-  });
-
   // =========================================================================
   // Socket announcements
   // =========================================================================

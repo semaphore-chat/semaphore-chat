@@ -11,7 +11,6 @@ import {
   Req,
   Res,
   HttpCode,
-  ForbiddenException,
   ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiOkResponse, getSchemaPath } from '@nestjs/swagger';
@@ -20,31 +19,22 @@ import { NotificationsService } from './notifications.service';
 import { UpdateNotificationSettingsDto } from './dto/update-notification-settings.dto';
 import { UpdateChannelOverrideDto } from './dto/update-channel-override.dto';
 import { NotificationQueryDto } from './dto/notification-query.dto';
-import { SendTestNotificationDto } from './dto/debug-notification.dto';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { AuthenticatedRequest } from '@/types';
 
-import { InstanceRole } from '@prisma/client';
 import {
   NotificationDto,
   NotificationListResponseDto,
   UnreadCountResponseDto,
   UserNotificationSettingsDto,
   ChannelNotificationOverrideDto,
-  DebugNotificationResponseDto,
-  DebugSubscriptionsResponseDto,
-  ClearNotificationDataResponseDto,
 } from './dto/notification-response.dto';
-import { PushNotificationsService } from '@/push-notifications/push-notifications.service';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
 export class NotificationsController {
-  constructor(
-    private readonly notificationsService: NotificationsService,
-    private readonly pushNotificationsService: PushNotificationsService,
-  ) {}
+  constructor(private readonly notificationsService: NotificationsService) {}
 
   /**
    * Get notifications for current user with pagination
@@ -268,87 +258,5 @@ export class NotificationsController {
       req.user.id,
       channelId,
     );
-  }
-
-  // ============================================================================
-  // DEBUG ENDPOINTS (Admin only)
-  // ============================================================================
-
-  /**
-   * Check if user is instance owner (used for debug endpoint access)
-   */
-  private assertOwner(req: AuthenticatedRequest): void {
-    if (req.user.role !== InstanceRole.OWNER) {
-      throw new ForbiddenException('Debug endpoints are admin-only');
-    }
-  }
-
-  /**
-   * DEBUG: Send a test notification to the current user
-   * POST /notifications/debug/send-test
-   * Only available to OWNER users
-   */
-  @Post('debug/send-test')
-  @HttpCode(200)
-  @ApiOkResponse({ type: DebugNotificationResponseDto })
-  @CheckedElsewhere('instance owner, checked in the handler; own data only')
-  async sendTestNotification(
-    @Req() req: AuthenticatedRequest,
-    @Body() dto: SendTestNotificationDto,
-  ): Promise<DebugNotificationResponseDto> {
-    this.assertOwner(req);
-    const notification = await this.notificationsService.createTestNotification(
-      req.user.id,
-      dto.type,
-    );
-    return {
-      success: true,
-      notification,
-      message: `Test ${dto.type} notification created`,
-    };
-  }
-
-  /**
-   * DEBUG: Get all push subscriptions for current user
-   * GET /notifications/debug/subscriptions
-   * Only available to OWNER users
-   */
-  @Get('debug/subscriptions')
-  @ApiOkResponse({ type: DebugSubscriptionsResponseDto })
-  @CheckedElsewhere('instance owner, checked in the handler; own data only')
-  async getDebugSubscriptions(
-    @Req() req: AuthenticatedRequest,
-  ): Promise<DebugSubscriptionsResponseDto> {
-    this.assertOwner(req);
-    const subscriptions =
-      await this.pushNotificationsService.getUserSubscriptions(req.user.id);
-    return {
-      subscriptions,
-      count: subscriptions.length,
-      pushEnabled: this.pushNotificationsService.isEnabled(),
-    };
-  }
-
-  /**
-   * DEBUG: Clear all notification settings for current user
-   * DELETE /notifications/debug/clear-all
-   * Only available to OWNER users
-   */
-  @Delete('debug/clear-all')
-  @HttpCode(200)
-  @ApiOkResponse({ type: ClearNotificationDataResponseDto })
-  @CheckedElsewhere('instance owner, checked in the handler; own data only')
-  async clearDebugSettings(
-    @Req() req: AuthenticatedRequest,
-  ): Promise<ClearNotificationDataResponseDto> {
-    this.assertOwner(req);
-    const result = await this.notificationsService.clearUserNotificationData(
-      req.user.id,
-    );
-    return {
-      success: true,
-      ...result,
-      message: 'All notification data cleared',
-    };
   }
 }

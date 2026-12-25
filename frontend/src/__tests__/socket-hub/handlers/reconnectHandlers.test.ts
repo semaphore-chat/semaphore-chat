@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, onTestFinished, vi, type MockInstance } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import { notificationsControllerGetChannelOverridesQueryKey } from '../../../api-client/@tanstack/react-query.gen';
-import { handleReconnect } from '../../../socket-hub/handlers/reconnectHandlers';
+import { handleReconnect, markReconnectGap } from '../../../socket-hub/handlers/reconnectHandlers';
 import { RECONNECT_LISTS_DELAY_MS } from '../../../socket-hub/handlers/listsRefetch';
 import { createInfiniteData, createMessage } from '../../test-utils';
 import { channelMessagesQueryKey, dmMessagesQueryKey } from '../../../utils/messageQueryKeys';
@@ -49,6 +49,7 @@ describe('handleReconnect', () => {
     const live = createInfiniteData([createMessage()]);
     queryClient.setQueryData(channelMessagesQueryKey('chan-live'), live);
 
+    markReconnectGap(queryClient, true);
     handleReconnect(queryClient);
 
     expect(resetSpy).toHaveBeenCalledWith({ queryKey: channelMessagesQueryKey('chan-detached'), exact: true });

@@ -1,5 +1,4 @@
 import { createContext, useContext, type Dispatch, type RefObject } from "react";
-import { VideoLayoutMode } from "../types/videoLayout";
 
 // Voice session state, actions, contexts and hooks. The provider component
 // (reducer + persistence) lives in VoiceProvider.tsx so each module only
@@ -115,8 +114,6 @@ export interface VoiceState {
   currentDmGroupId: string | null;
   dmGroupName: string | null;
   isDeafened: boolean;
-  showVideoTiles: boolean;
-  pipCollapsed: boolean;
   screenShareAudioFailed: boolean;
   selectedAudioInputId: string | null;
   selectedAudioOutputId: string | null;
@@ -126,10 +123,6 @@ export interface VoiceState {
   watchingCameras: Set<string>;
   watchingScreenShares: Set<string>;
   hiddenLocalTiles: Set<string>;
-  stageMounted: boolean;
-  layoutMode: VideoLayoutMode;
-  pinnedTileId: string | null;
-  spotlightTileId: string | null;
   /** Set while an automatic rejoin is in progress; null otherwise. */
   reconnect: VoiceReconnectState | null;
   /** Why the last call ended involuntarily; cleared by a new join or a user hang-up. */
@@ -145,8 +138,6 @@ export enum VoiceActionType {
   SetDisconnected = 'SET_DISCONNECTED',
   SetConnectionError = 'SET_CONNECTION_ERROR',
   SetDeafened = 'SET_DEAFENED',
-  SetShowVideoTiles = 'SET_SHOW_VIDEO_TILES',
-  SetPipCollapsed = 'SET_PIP_COLLAPSED',
   SetScreenShareAudioFailed = 'SET_SCREEN_SHARE_AUDIO_FAILED',
   SetSelectedAudioInputId = 'SET_SELECTED_AUDIO_INPUT_ID',
   SetSelectedAudioOutputId = 'SET_SELECTED_AUDIO_OUTPUT_ID',
@@ -159,10 +150,6 @@ export enum VoiceActionType {
   StopWatchingScreenShare = 'STOP_WATCHING_SCREEN_SHARE',
   HideLocalTile = 'HIDE_LOCAL_TILE',
   ShowLocalTile = 'SHOW_LOCAL_TILE',
-  SetStageMounted = 'SET_STAGE_MOUNTED',
-  SetLayoutMode = 'SET_LAYOUT_MODE',
-  TogglePinTile = 'TOGGLE_PIN_TILE',
-  ToggleSpotlightTile = 'TOGGLE_SPOTLIGHT_TILE',
   SetReconnect = 'SET_RECONNECT',
   SetJoinFailure = 'SET_JOIN_FAILURE',
   /** Dismiss the voice notice (join failure / why the call ended). */
@@ -176,8 +163,6 @@ export type VoiceAction =
   | { type: VoiceActionType.SetDisconnected; payload?: { reason: VoiceEndReason; error?: string | null; startMuted?: boolean } }
   | { type: VoiceActionType.SetConnectionError; payload: string }
   | { type: VoiceActionType.SetDeafened; payload: boolean }
-  | { type: VoiceActionType.SetShowVideoTiles; payload: boolean }
-  | { type: VoiceActionType.SetPipCollapsed; payload: boolean }
   | { type: VoiceActionType.SetScreenShareAudioFailed; payload: boolean }
   | { type: VoiceActionType.SetSelectedAudioInputId; payload: string | null }
   | { type: VoiceActionType.SetSelectedAudioOutputId; payload: string | null }
@@ -190,10 +175,6 @@ export type VoiceAction =
   | { type: VoiceActionType.StopWatchingScreenShare; payload: string }
   | { type: VoiceActionType.HideLocalTile; payload: string }
   | { type: VoiceActionType.ShowLocalTile; payload: string }
-  | { type: VoiceActionType.SetStageMounted; payload: boolean }
-  | { type: VoiceActionType.SetLayoutMode; payload: VideoLayoutMode }
-  | { type: VoiceActionType.TogglePinTile; payload: string }
-  | { type: VoiceActionType.ToggleSpotlightTile; payload: string }
   | { type: VoiceActionType.SetReconnect; payload: VoiceReconnectState | null }
   | { type: VoiceActionType.SetJoinFailure; payload: Omit<VoiceJoinFailure, 'at'> }
   | { type: VoiceActionType.ClearVoiceNotice };

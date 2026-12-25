@@ -17,7 +17,6 @@ import app.semaphorechat.android.screens.CommunityAddText
 import app.semaphorechat.android.screens.InviteCheck
 import app.semaphorechat.android.screens.JoinOutcome
 import app.semaphorechat.android.screens.Route
-import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.StartState
 import java.io.File
@@ -56,6 +55,7 @@ import uniffi.semaphore.ChannelPermissions
 import uniffi.semaphore.ChannelPreset
 import uniffi.semaphore.ChannelRow
 import uniffi.semaphore.CommunityRow
+import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.RemovalCause
@@ -63,6 +63,7 @@ import uniffi.semaphore.RestoreOutcome
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
+import uniffi.semaphore.SessionStorage
 import uniffi.semaphore.UserView
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
@@ -108,6 +109,15 @@ class AppFlowJvmTest {
     /** Core with its session restores counted: each is one start or one retry of it. */
     private class CountingCore(private val core: SemaphoreCore, private val offline: Boolean = false) : SemaphoreCoreInterface by core {
         val restores = AtomicInteger()
+
+        /** What a read of the store says, in place of the store's own answer. */
+        @Volatile
+        var reread: SessionStorage? = null
+
+        override suspend fun rereadSession(serverUrl: String): SessionStorage {
+            val answer = core.rereadSession(serverUrl)
+            return reread ?: answer
+        }
 
         override suspend fun restoreSessionWith(serverUrl: String, ticket: ULong): RestoreOutcome {
             restores.incrementAndGet()
@@ -273,6 +283,7 @@ class AppFlowJvmTest {
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
         inForeground: () -> Boolean = { true },
         endPush: () -> Unit = {},
+        dropCaptures: () -> Unit = {},
         actionRunning: () -> Boolean = { false },
         recents: RecentConversations? = null,
     ): Run {
@@ -301,7 +312,7 @@ class AppFlowJvmTest {
                     onSignedOut()
                     notifications?.sessionEnded()
                 },
-                onRestoredSignedOut = notifications?.let { restoredSignedOut(endPush, {}, it) } ?: {},
+                onRestoredSignedOut = notifications?.let { restoredSignedOut(endPush, {}, it, dropCaptures) } ?: {},
                 networkDebounceMs = 100,
                 inForeground = inForeground,
                 actionRunning = actionRunning,
@@ -375,6 +386,60 @@ class AppFlowJvmTest {
         model.connect()
         until("the probe of $url") { !model.connect.value.probing }
         return model.connect.value.failure
+    }
+
+    /** A process Android killed: the next one gets the screens the activity saved, and the same data. */
+    @Test
+    fun aKilledProcessComesBackToTheSameScreenForTheSameAccountOnly() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val dir = Files.createTempDirectory("semaphore-flow-place").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        signInThroughModel(first.model, url)
+        val community = (first.model.navigator.top as Route.Community).id!!
+        until("its channels") { (first.model.store.watch(community).value as? Load.Ready) != null }
+        val channel = (first.model.store.watch(community).value as Load.Ready).value.text.last().id
+        first.model.openChannelFromList(channel)
+        first.model.openSettings()
+        val stack = first.model.navigator.stack.value
+        val saved = first.model.savedPlace()!!
+        first.close()
+
+        val second = launch(dir, secrets, last)
+        second.model.restorePlace(saved)
+        until("the saved screens") { second.model.navigator.stack.value == stack }
+        // A channel that is gone by then: the normal start.
+        val gone = saved.replace(channel, "0f6f0c1e-0000-4000-8000-000000000000")
+        second.close()
+        val third = launch(dir, secrets, last)
+        third.model.restorePlace(gone)
+        until("the normal start") { third.model.navigator.stack.value == listOf(Route.Community(community)) && third.model.savedPlace() != null }
+        third.close()
+
+        // So with a community that is gone under a page that isn't its own, and a direct message.
+        val from = SavedPlace.decode(saved)!!
+        val nobodys = "0f6f0c1e-0000-4000-8000-000000000000"
+        for (routes in listOf(
+            listOf(Route.Community(nobodys), Route.Channel(nobodys, channel), Route.Settings()),
+            listOf(Route.Inbox, Route.Dm(nobodys)),
+        )) {
+            val run = launch(dir, secrets, last)
+            run.model.restorePlace(SavedPlace(from.server, from.userId, routes).encode())
+            until("the saved screens", 60_000) { run.model.savedPlace() != null }
+            until("the normal start without $routes") { run.model.navigator.stack.value == listOf(Route.Community(community)) }
+            run.close()
+        }
+
+        // Another account's place is left alone.
+        val other = saved.replace((SavedPlace.decode(saved)!!).userId, "somebody-else")
+        val fourth = launch(dir, secrets, last)
+        fourth.model.restorePlace(other)
+        until("the Lounge") { fourth.model.navigator.top is Route.Community }
+        Thread.sleep(500)
+        assertEquals(listOf(Route.Community(community)), fourth.model.navigator.stack.value)
+        fourth.close()
     }
 
     @Test
@@ -564,6 +629,8 @@ class AppFlowJvmTest {
         val url = server!!
         val run = launch(Files.createTempDirectory("semaphore-flow-revoked").toFile(), MemorySecrets(), MemoryLastCommunity())
         signInThroughModel(run.model, url)
+        // The revoke's reason is sent once, over the socket: a socket still connecting never gets it.
+        until("the live connection") { run.host.core().connection() == ConnectionState.CONNECTED }
         // Another device signs in and ends every other session, this running one's included.
         val other = launch(Files.createTempDirectory("semaphore-flow-other").toFile(), MemorySecrets(), MemoryLastCommunity())
         runBlocking { other.host.core().signIn(url, "me", "pw") }
@@ -575,7 +642,12 @@ class AppFlowJvmTest {
         val channel = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d12"
         val typist = "7d0c5a52-6b0e-4d53-9c35-5f1f3a1f0b77"
         control("emit", """{"event":"userTyping","payload":{"channelId":"$channel","userId":"$typist","isTyping":true}}""")
-        until("the event after the revoke") { run.host.core().typingUsers(Conversation.Channel(channel)).isNotEmpty() }
+        // Or the session is over already: a request still on its way from the sign-in got the 401
+        // first, and a session that ended takes its typing users with it.
+        until("the event after the revoke, or the session's end") {
+            run.host.core().typingUsers(Conversation.Channel(channel)).isNotEmpty() ||
+                run.host.core().session() !is SessionState.SignedIn
+        }
         // The running app finds out on its next authenticated call (a 401, then a refused refresh).
         until("sign-in after the revoke") {
             runCatching { runBlocking { run.host.core().file("any-file", false) } }
@@ -1063,45 +1135,157 @@ class AppFlowJvmTest {
         assertRestoreEndsPush(dir, secrets, last)
     }
 
-    @Test
-    fun aStoreThatCantBeReadEndsNothingAndTheNextStartSignsIn() {
-        assumeTrue("android.sh passes the fake server", server != null)
-        val dir = Files.createTempDirectory("semaphore-flow-unreadable").toFile()
+    /** Signed in once, with the screens saved; then a start whose store can't be read until [readable]. */
+    private class UnreadableStart(val secrets: MemorySecrets, val place: SavedPlace) {
+        val readable = java.util.concurrent.atomic.AtomicBoolean()
+        val store = object : SecretStore by secrets {
+            override fun load(key: String): String? =
+                if (readable.get()) secrets.load(key) else throw SecretStoreException.Failed("KeyStoreException: busy")
+        }
+    }
+
+    private fun unreadableStart(dir: File, last: LastCommunity): UnreadableStart {
         val secrets = MemorySecrets()
-        val last = MemoryLastCommunity()
         val first = launch(dir, secrets, last)
         signInThroughModel(first.model, server!!)
+        val community = (first.model.navigator.top as Route.Community).id!!
+        until("its channels") { (first.model.store.watch(community).value as? Load.Ready) != null }
+        first.model.openChannelFromList((first.model.store.watch(community).value as Load.Ready).value.text.last().id)
+        val place = SavedPlace.decode(first.model.savedPlace())!!
         first.close()
+        return UnreadableStart(secrets, place)
+    }
 
-        // A passing Keystore error: every read fails.
-        val unreadable = object : SecretStore by secrets {
-            override fun load(key: String): String = throw SecretStoreException.Failed("KeyStoreException: busy")
+    private fun waitsForTheStore(run: Run) = until("the start that waits for the store") {
+        (run.model.start.value as? StartState.Unreachable)?.code == StartState.STORE_UNREADABLE
+    }
+
+    @Test
+    fun aStartThatCantReadTheStoreWaitsAndGoesOnSignedIn() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        for (byHand in listOf(false, true)) {
+            val dir = Files.createTempDirectory("semaphore-flow-unreadable").toFile()
+            val last = MemoryLastCommunity()
+            val before = unreadableStart(dir, last)
+            val device = before.secrets.values["device-id"]
+            val notifier = CountingNotifier()
+            val ended = AtomicInteger()
+            val recents = RecentConversations.InMemory().apply { opened("dm:kept") }
+            val run = launch(
+                dir, before.store, last,
+                notifications = SessionNotifications(notifier, MemoryOwner()),
+                endPush = { ended.incrementAndGet() },
+                dropCaptures = { ended.incrementAndGet() },
+                recents = recents,
+                // By hand: no timer runs while the app is hidden.
+                inForeground = { !byHand },
+            )
+            try {
+                run.model.restorePlace(before.place.encode())
+                waitsForTheStore(run)
+                assertEquals(Route.Start, run.model.navigator.top)
+                assertEquals("the place is still there to save", before.place.encode(), run.model.savedPlace())
+                // Still not readable: it goes on waiting.
+                run.model.retryRestore()
+                until("the failed retry") { run.core.restores.get() >= 2 }
+                waitsForTheStore(run)
+                assertEquals("nothing ended", 0, ended.get() + notifier.cleared.get())
+                assertTrue("dm:kept" in recents.keys.value)
+
+                before.readable.set(true)
+                if (byHand) run.model.retryRestore()
+                until("the saved screens") { run.model.navigator.stack.value == before.place.routes }
+                assertTrue(run.host.core().session() is SessionState.SignedIn)
+                assertEquals(device, before.secrets.values["device-id"])
+            } finally {
+                run.close()
+            }
         }
-        val notifier = CountingNotifier()
+    }
+
+    /** The store answers after the wait for it is over: it is fine by now, this attempt had no answer. */
+    @Test
+    fun aStoreThatAnswersTooLateKeepsTheStartWaiting() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-late").toFile()
+        val last = MemoryLastCommunity()
+        val before = unreadableStart(dir, last)
+        val token = before.secrets.values.entries.single { it.key.startsWith("refresh-token") }.toPair()
         val ended = AtomicInteger()
-        val recents = RecentConversations.InMemory().apply { opened("dm:kept") }
-        val second = launch(
-            dir, unreadable, last,
-            notifications = SessionNotifications(notifier, MemoryOwner()),
+        val run = launch(
+            dir, before.store, last,
+            notifications = SessionNotifications(CountingNotifier(), MemoryOwner()),
             endPush = { ended.incrementAndGet() },
-            recents = recents,
+            // No timer: each retry is this test's.
+            inForeground = { false },
         )
         try {
-            // Not the start state: Starting is also its value before the restore.
-            until("the sign-in screens") { second.model.navigator.top == Route.Connect }
-            assertEquals(StartState.Starting, second.model.start.value)
-            assertEquals("push stays", 0, ended.get())
-            assertEquals("what was posted stays", 0, notifier.cleared.get())
-            assertEquals(listOf("dm:kept"), recents.keys.value)
-        } finally {
-            second.close()
-        }
+            waitsForTheStore(run)
+            run.core.reread = SessionStorage.UNAVAILABLE
+            before.secrets.values.remove(token.first)
+            before.readable.set(true)
+            run.model.retryRestore()
+            until("the retry") { run.core.restores.get() == 2 && run.model.start.value !is StartState.Restoring }
+            assertEquals(SessionStorage.STORED, run.core.sessionStorage())
+            waitsForTheStore(run)
+            assertEquals("nothing ended", 0, ended.get())
 
-        val third = launch(dir, secrets, last)
-        try {
-            until("the restored Lounge") { third.host.core().session() is SessionState.SignedIn }
+            run.core.reread = null
+            before.secrets.values[token.first] = token.second
+            run.model.retryRestore()
+            until("the session") { run.host.core().session() is SessionState.SignedIn }
         } finally {
-            third.close()
+            run.close()
+        }
+    }
+
+    @Test
+    fun aTapWhileTheStartWaitsOpensOnceSignedInButNotForAnotherSignIn() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        for (another in listOf(false, true)) {
+            val dir = Files.createTempDirectory("semaphore-flow-unreadable-tap").toFile()
+            val last = MemoryLastCommunity()
+            val before = unreadableStart(dir, last)
+            val channel = before.place.routes.last() as Route.Channel
+            val run = launch(dir, before.store, last)
+            try {
+                waitsForTheStore(run)
+                run.model.openLink(MessageLink(channel.communityId, Conversation.Channel(channel.channelId), null))
+                if (another) {
+                    run.model.useAnotherServer()
+                    assertEquals(Route.Connect, run.model.navigator.top)
+                }
+                before.readable.set(true)
+                if (another) {
+                    runBlocking { run.host.core().signIn(server!!, "me", "pw") }
+                    until("the Lounge") { (run.model.navigator.top as? Route.Community)?.id != null }
+                    assertEquals(1, run.model.navigator.stack.value.size)
+                } else {
+                    until("the tapped channel") { run.model.navigator.top == channel }
+                }
+            } finally {
+                run.close()
+            }
+        }
+    }
+
+    /** Signed out while the app was gone: the photo that session was taking goes too. */
+    @Test
+    fun aRestoreThatComesBackSignedOutDropsTheCaptures() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-captures").toFile()
+        val before = unreadableStart(dir, MemoryLastCommunity())
+        before.secrets.values.keys.removeAll { it.startsWith("refresh-token") }
+        val dropped = AtomicInteger()
+        val run = launch(
+            dir, before.secrets, MemoryLastCommunity(),
+            notifications = SessionNotifications(CountingNotifier(), MemoryOwner()),
+            dropCaptures = { dropped.incrementAndGet() },
+        )
+        try {
+            until("the captures dropped") { dropped.get() == 1 }
+        } finally {
+            run.close()
         }
     }
 
@@ -1252,7 +1436,7 @@ class AppFlowJvmTest {
                 id = id, communityId = "c", name = id, kind = kind, isPrivate = private, position = 0,
                 unreadCount = 0u, mentionCount = 2u,
                 voiceUsers = listOf(UserView("u", "priya", "Priya", null), UserView("v", "sam", null, null)),
-                voiceDeafened = emptyList(), voiceServerMuted = emptyList(),
+                voiceDeafened = listOf("u"), voiceServerMuted = listOf("v"),
                 slowmodeSeconds = 0u, permissions = null as ChannelPermissions?, preset = preset,
             )
         val mapped = CoreStore.channelsOf(
@@ -1265,6 +1449,8 @@ class AppFlowJvmTest {
         )
         assertEquals(listOf(ChannelIcon.Megaphone, ChannelIcon.Lock), mapped.text.map { it.icon })
         assertEquals(listOf("Priya", "sam"), mapped.voice.single().people.map { it.name })
+        assertEquals(listOf(true, false), mapped.voice.single().people.map { it.deafened })
+        assertEquals(listOf(false, true), mapped.voice.single().people.map { it.serverMuted })
         assertEquals("You were banned from Lumen.", CoreStore.removalMessage("Lumen", RemovalCause.Banned(null, null)))
         assertEquals("A community you were in was deleted.", CoreStore.removalMessage("", RemovalCause.Deleted))
         // Leaving is the user's own doing: nothing to say.

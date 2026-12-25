@@ -144,7 +144,8 @@ internal object DeviceUi {
             if (stuck != null) {
                 throw timedOut(compose, "Waited ${timeoutMs / 1000}s for $what, and no compose hierarchy was attached (${stuck.message})", stuck)
             }
-            throw timedOut(compose, timeout.message ?: "timed out waiting for $what", timeout)
+            // What was waited for goes first: Gradle prints the message's first line only (#1678).
+            throw timedOut(compose, "timed out waiting for $what (${timeout.message})", timeout)
         } finally {
             // Before the next thing is typed: an inset animation is counted from its start.
             watchInsetAnimations(compose)

@@ -79,7 +79,6 @@ pub struct Appearance {
     pub intensity: ThemeIntensity,
     pub base: Rgb,
     pub match_system: bool,
-    pub new_design: bool,
     pub base_colour_settings: bool,
     pub load_remote_content: bool,
     pub remote_content_setting: bool,

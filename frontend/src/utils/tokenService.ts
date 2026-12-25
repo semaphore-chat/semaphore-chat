@@ -6,13 +6,10 @@
  */
 
 import axios from "axios";
-import { getApiBaseUrl, getApiUrl, normalizeUrlForComparison } from "../config/env";
-import { isElectron } from "./platform";
-import { getElectronAPI } from "./electronBridge";
+import { getApiUrl } from "../config/env";
 import { logger } from "./logger";
 import { nextSessionRefreshDelayMs } from "./sessionRefreshPolicy";
 import { deviceIdHeaders } from "./deviceId";
-import { clientTypeHeaders } from "./clientType";
 import { claimComposerDrafts } from "../hooks/useComposerDraft";
 import type { SessionTerminatedReason } from "@semaphore-chat/shared";
 
@@ -33,8 +30,8 @@ const authFailureListeners: Set<AuthFailureListener> = new Set();
 /**
  * How a token refresh went:
  * - refreshed: a new access token
- * - rejected: the server refused the session (401/403, or no refresh token
- *   to send); only signing in again helps
+ * - rejected: the server refused the session (401/403), or a sign-out is
+ *   still owed to it; only signing in again helps
  * - unavailable: no answer about the session (network error, 5xx, 429...);
  *   trying again later may work
  */
@@ -85,127 +82,13 @@ export const REFRESH_REQUEST_TIMEOUT_MS = 10_000;
 /** Web Lock that serializes refreshes across tabs of this origin. */
 export const REFRESH_LOCK_NAME = "semaphore:auth-refresh";
 
-/** Thrown when there is no refresh token to send (Electron). */
-class NoRefreshTokenError extends Error {}
-
-// ─── Secure Storage Availability Warning (Electron) ─────────────────────────
-//
-// When the OS keychain isn't available (e.g. no keyring daemon on Linux),
-// or the encrypted write itself fails despite the keychain being available,
-// storeElectronRefreshToken() falls back to persisting the refresh token in
-// plain localStorage instead of encrypted OS-backed storage. That's an
-// invisible security downgrade unless we surface it. We log every occurrence
-// (for diagnostics/support), but only ever show the user-visible UI warning
-// once — see `onSecureStorageWarning` below, subscribed to by
-// `SecureStorageWarning` (components/Electron/SecureStorageWarning.tsx).
-//
-// Delivery has two paths, because the very first (and often only, in dev)
-// unavailable-store event usually happens during AuthGate's pre-mount silent
-// refresh on cold launch (AuthGate.tsx validateToken()) — before
-// NotificationProvider/SecureStorageWarning exist anywhere in the tree. The
-// same is true of LoginPage/RegisterPage/JoinInvitePage/onboarding's
-// CompletionStep, which all persist a token before the authenticated shell
-// mounts. Waiting for a live listener to eventually show up is not reliable:
-// on a cold launch the *next* trigger is typically next launch's pre-mount
-// refresh again, so the live-only approach could mean the user never sees
-// the warning even though it fires every launch.
-//
-// So: `SECURE_STORAGE_WARNING_KEY` is the "shown" flag — once set, the
-// warning never shows again, full stop. `SECURE_STORAGE_WARNING_PENDING_KEY`
-// is a separate, durable "pending" marker: set whenever an unavailable
-// persist happens with no live listener subscribed. `SecureStorageWarning`
-// consumes it at mount time (see `consumePendingSecureStorageWarning`),
-// which closes the gap — the warning is guaranteed to surface the next time
-// the authenticated shell mounts, with no further trigger event required.
-
-const SECURE_STORAGE_WARNING_KEY = "semaphore:secureStorageWarningShown";
-const SECURE_STORAGE_WARNING_PENDING_KEY = "semaphore:secureStorageWarningPending";
-
-type SecureStorageWarningListener = () => void;
-const secureStorageWarningListeners: Set<SecureStorageWarningListener> = new Set();
-
-/**
- * Subscribe to the one-time "secure storage unavailable" warning's live
- * delivery path (used when a listener is already mounted at trigger time).
- * @returns Unsubscribe function
- */
-export function onSecureStorageWarning(listener: SecureStorageWarningListener): () => void {
-  secureStorageWarningListeners.add(listener);
-  return () => secureStorageWarningListeners.delete(listener);
-}
-
-/**
- * Consume a pending "secure storage unavailable" warning at mount time.
- *
- * Called by `SecureStorageWarning` on mount. Returns true (and marks the
- * warning permanently shown) exactly once — the first time a pending
- * warning is found and the warning hasn't already been shown/dismissed.
- * This is what makes delivery work even when no event fires after mount:
- * the pending flag was already persisted in localStorage by an earlier,
- * pre-mount `triggerSecureStorageWarning()` call.
- */
-export function consumePendingSecureStorageWarning(): boolean {
-  if (localStorage.getItem(SECURE_STORAGE_WARNING_KEY) === "true") {
-    // Already shown/dismissed — pending is irrelevant now; clear it
-    // defensively so it doesn't linger.
-    localStorage.removeItem(SECURE_STORAGE_WARNING_PENDING_KEY);
-    return false;
-  }
-
-  if (localStorage.getItem(SECURE_STORAGE_WARNING_PENDING_KEY) !== "true") {
-    return false;
-  }
-
-  localStorage.setItem(SECURE_STORAGE_WARNING_KEY, "true");
-  localStorage.removeItem(SECURE_STORAGE_WARNING_PENDING_KEY);
-  return true;
-}
-
-/**
- * Called whenever a token persist falls back to localStorage instead of
- * encrypted OS-backed storage. Always logs the supplied message (so it's
- * visible in devtools/support bundles on every affected launch — the message
- * distinguishes *why* the downgrade happened: keychain unavailable vs. a
- * failed write despite available encryption). If the warning has already
- * been shown (or dismissed), this is a no-op beyond logging. Otherwise:
- *  - if a listener is currently subscribed (live path), notify it
- *    immediately and mark the warning as permanently shown;
- *  - if not, persist a durable "pending" marker so `SecureStorageWarning`
- *    can consume it and show the warning as soon as it next mounts, even if
- *    this is the only trigger event that ever fires (see
- *    `consumePendingSecureStorageWarning`).
- */
-function triggerSecureStorageWarning(logMessage: string): void {
-  logger.warn(logMessage);
-
-  if (localStorage.getItem(SECURE_STORAGE_WARNING_KEY) === "true") {
-    return;
-  }
-
-  if (secureStorageWarningListeners.size === 0) {
-    // No live listener mounted right now — persist a durable marker so a
-    // later mount (e.g. SecureStorageWarning once the authenticated shell
-    // renders) can still deliver the warning without needing another event.
-    localStorage.setItem(SECURE_STORAGE_WARNING_PENDING_KEY, "true");
-    return;
-  }
-
-  localStorage.setItem(SECURE_STORAGE_WARNING_KEY, "true");
-  localStorage.removeItem(SECURE_STORAGE_WARNING_PENDING_KEY);
-  secureStorageWarningListeners.forEach((listener) => {
-    try {
-      listener();
-    } catch (error) {
-      logger.error("[TokenService] Error in secure storage warning listener:", error);
-    }
-  });
-}
+/** Thrown when a refresh is not sent, or its token not kept, because a server sign-out is owed. */
+class SignOutOwedError extends Error {}
 
 // In-memory access token storage.
 // Stored in a module-scoped variable instead of localStorage to prevent
 // XSS-based token theft. On page refresh, the token is recovered via
-// silent refresh using the httpOnly refresh_token cookie (web) or
-// stored refresh token (Electron).
+// silent refresh using the httpOnly refresh_token cookie.
 let accessTokenInMemory: string | null = null;
 
 /**
@@ -221,8 +104,8 @@ export function getAccessToken(): string | null {
 export function setAccessToken(token: string): void {
   accessTokenInMemory = token;
   sessionEnded = false;
-  // A new session (a deliberate sign-in, or a refresh, which can't run while
-  // a server sign-out is owed) supersedes the old one's owed sign-out.
+  // A new session (a deliberate sign-in, or a refresh, whose token is not kept
+  // while a server sign-out is owed) supersedes the old one's owed sign-out.
   clearServerSignOutOwed();
   const userId = tokenUserId(token);
   if (userId) claimComposerDrafts(userId);
@@ -260,7 +143,7 @@ function tokenUserId(token: string): string | null {
 }
 
 /**
- * localStorage flag (no user data): a sign-out on the web could not reach the
+ * localStorage flag (no user data): a sign-out could not reach the
  * server, so the httpOnly refresh cookie may still hold the old session.
  * While it is set, no refresh is sent (performRefresh), so nothing restores
  * that session silently; settleOwedServerSignOut() retries the logout.
@@ -294,17 +177,13 @@ export function clearServerSignOutOwed(): void {
 
 /**
  * Clear all auth tokens.
- * Access token is cleared from memory; Electron refresh token from secure storage.
+ * The access token is cleared from memory.
  */
 export function clearTokens(): void {
   sessionGeneration++;
   accessTokenInMemory = null;
   sessionEnded = true;
-  // Clear refresh token from secure storage (Electron) or localStorage (fallback)
-  const electronAPI = getElectronAPI();
-  if (electronAPI?.deleteRefreshToken) {
-    electronAPI.deleteRefreshToken().catch(() => {});
-  }
+  // Older builds could leave a refresh token here
   localStorage.removeItem("refreshToken");
 }
 
@@ -399,191 +278,38 @@ export function notifyAuthFailure(reason?: SignOutReason): void {
 /**
  * Perform the actual token refresh
  */
-/**
- * A stored refresh token is bound to the API base URL of the server that
- * issued it, so it is never sent to another server (e.g. after the active
- * server's URL changes). Stored as JSON; a plain string is an older, unbound
- * token.
- */
-interface BoundRefreshToken {
-  v: 1;
-  api: string;
-  token: string;
-}
-
-function currentApiKey(): string {
-  return normalizeUrlForComparison(getApiBaseUrl());
-}
-
-function bindRefreshToken(token: string): string {
-  const bound: BoundRefreshToken = { v: 1, api: currentApiKey(), token };
-  return JSON.stringify(bound);
-}
-
-/**
- * The token in a stored value, or null when it was issued by another server.
- * An older unbound token is accepted for the current server; the next
- * refresh stores its successor bound.
- */
-function unbindRefreshToken(stored: string): string | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stored);
-  } catch {
-    return stored;
-  }
-  if (
-    !parsed ||
-    typeof parsed !== "object" ||
-    (parsed as BoundRefreshToken).v !== 1 ||
-    typeof (parsed as BoundRefreshToken).token !== "string" ||
-    typeof (parsed as BoundRefreshToken).api !== "string"
-  ) {
-    return stored;
-  }
-  const bound = parsed as BoundRefreshToken;
-  return normalizeUrlForComparison(bound.api) === currentApiKey() ? bound.token : null;
-}
-
-async function readStoredRefreshToken(): Promise<string | null> {
-  // Try secure storage first
-  try {
-    const electronAPI = getElectronAPI();
-    if (electronAPI?.getRefreshToken) {
-      const token = await electronAPI.getRefreshToken();
-      if (token) {
-        return token;
-      }
-    }
-  } catch {
-    logger.debug("[TokenService] Secure storage read failed, falling back to localStorage");
-  }
-  // Fall back to localStorage (migration path from older builds)
-  return localStorage.getItem("refreshToken");
-}
-
-/**
- * Read the Electron refresh token from secure storage, falling back to
- * localStorage for backward compatibility with older Electron builds.
- * Returns null (and deletes the stored token) when the token was issued by a
- * server other than the active one.
- */
-export async function getElectronRefreshToken(): Promise<string | null> {
-  const stored = await readStoredRefreshToken();
-  if (!stored) return null;
-  const token = unbindRefreshToken(stored);
-  if (token === null) {
-    logger.warn("[TokenService] Stored refresh token belongs to another server; discarding it");
-    localStorage.removeItem("refreshToken");
-    try {
-      await getElectronAPI()?.deleteRefreshToken?.();
-    } catch {
-      /* nothing more to do */
-    }
-  }
-  return token;
-}
-
-/**
- * Store the Electron refresh token in secure storage, bound to the active
- * server's API base URL (see BoundRefreshToken). Also cleans up the legacy localStorage entry if present.
- */
-export async function storeElectronRefreshToken(rawToken: string): Promise<void> {
-  const token = bindRefreshToken(rawToken);
-  try {
-    const electronAPI = getElectronAPI();
-    if (electronAPI?.storeRefreshToken) {
-      const result = await electronAPI.storeRefreshToken(token);
-      if (result?.stored) {
-        // Clean up legacy localStorage entry after successful migration
-        localStorage.removeItem("refreshToken");
-        return;
-      }
-      if (result?.availability === "unavailable") {
-        triggerSecureStorageWarning(
-          "[TokenService] Secure credential storage (OS keychain) is unavailable on this " +
-          "system; your session token will be stored unencrypted in localStorage."
-        );
-      } else {
-        // Encryption is AVAILABLE but the write itself failed (e.g. disk/IPC
-        // error). This is still a silent security downgrade — log a distinct
-        // message so support can tell it apart from keychain unavailability,
-        // and surface the same one-time user-visible warning.
-        triggerSecureStorageWarning(
-          "[TokenService] Secure credential storage write failed even though OS keychain " +
-          "encryption is available; your session token will be stored unencrypted in " +
-          "localStorage."
-        );
-      }
-      // Either way the encrypted write didn't happen — fall through to
-      // localStorage below.
-    }
-  } catch {
-    logger.debug("[TokenService] Secure storage write failed, falling back to localStorage");
-  }
-  // Fallback for older Electron builds or when safeStorage is unavailable
-  localStorage.setItem("refreshToken", token);
-}
-
-/** Shape of the /auth/refresh response. Web responses omit refreshToken (cookie-based). */
+/** Shape of the /auth/refresh response (the refresh token travels as a cookie). */
 interface RefreshResponseBody {
   accessToken: string;
-  refreshToken?: string;
 }
 
 async function performRefresh(): Promise<string> {
-  const isElectronApp = isElectron();
   const generation = sessionGeneration;
 
   try {
     // A sign-out the server never confirmed: the cookie may still hold the
     // signed-out session, which must not come back silently.
     if (isServerSignOutOwed()) {
-      throw new NoRefreshTokenError("A server sign-out is still owed; not refreshing");
+      throw new SignOutOwedError("A server sign-out is still owed; not refreshing");
     }
 
-    let refreshResponse;
-
-    if (isElectronApp) {
-      const refreshToken = await getElectronRefreshToken();
-      if (!refreshToken) {
-        throw new NoRefreshTokenError("No refresh token available for Electron client");
-      }
-
-      // For Electron, send refresh token in body
-      refreshResponse = await axios.post<RefreshResponseBody>(
-        getApiUrl("/auth/refresh"),
-        { refreshToken },
-        {
-          timeout: REFRESH_REQUEST_TIMEOUT_MS,
-          headers: { ...deviceIdHeaders(), ...clientTypeHeaders() },
-        }
-      );
-    } else {
-      // For web clients, use cookie-based refresh
-      refreshResponse = await axios.post<RefreshResponseBody>(
-        getApiUrl("/auth/refresh"),
-        {},
-        { withCredentials: true, timeout: REFRESH_REQUEST_TIMEOUT_MS, headers: deviceIdHeaders() }
-      );
-    }
+    const refreshResponse = await axios.post<RefreshResponseBody>(
+      getApiUrl("/auth/refresh"),
+      {},
+      { withCredentials: true, timeout: REFRESH_REQUEST_TIMEOUT_MS, headers: deviceIdHeaders() }
+    );
 
     if (refreshResponse?.data?.accessToken) {
       const newToken = refreshResponse.data.accessToken;
       if (generation !== sessionGeneration) throw new SessionClearedError();
-
-      // The rotated token: store it for Electron whatever happens next, or
-      // the next load would send the spent one
-      const storeRotated = async () => {
-        if (isElectronApp && refreshResponse.data.refreshToken) {
-          await storeElectronRefreshToken(refreshResponse.data.refreshToken);
-        }
-      };
+      // Looked at again: signing out while refreshing stays signed out
+      if (isServerSignOutOwed()) {
+        throw new SignOutOwedError("Signed out while refreshing; dropping the token");
+      }
 
       const signedInAs = getAccessTokenUserId();
       const answeredFor = tokenUserId(newToken);
       if (signedInAs && answeredFor && signedInAs !== answeredFor) {
-        await storeRotated();
         // Nothing may use either account's token before the reload
         accessTokenInMemory = null;
         sessionEnded = true;
@@ -593,12 +319,6 @@ async function performRefresh(): Promise<string> {
       }
 
       setAccessToken(newToken);
-      await storeRotated();
-      // Signed out while the token was being stored: take it out again
-      if (generation !== sessionGeneration) {
-        if (!accessTokenInMemory) clearTokens();
-        throw new SessionClearedError();
-      }
 
       logger.dev("[TokenService] Token refreshed successfully");
       notifyTokenRefreshed(newToken);
@@ -625,7 +345,7 @@ async function performRefresh(): Promise<string> {
  * stored the rotated cookie before the next tab's request goes out; the
  * request timeout bounds how long one tab can hold the lock.
  *
- * Without the Web Locks API (jsdom, older browsers, some Electron contexts),
+ * Without the Web Locks API (jsdom, older browsers),
  * or when the lock request itself fails (e.g. SecurityError outside a secure
  * context), refresh without the lock. A failure of the refresh inside the
  * lock is passed on as is, never retried without the lock.
@@ -654,7 +374,7 @@ async function performRefreshWithCrossTabLock(): Promise<string> {
 
 /** Whether a refresh failure means the server refused the session. */
 function isRefusal(error: unknown): boolean {
-  if (error instanceof NoRefreshTokenError) return true;
+  if (error instanceof SignOutOwedError) return true;
   // No response (network error, timeout) is not a refusal
   const status = axios.isAxiosError(error) ? error.response?.status : undefined;
   return status === 401 || status === 403;

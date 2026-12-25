@@ -72,16 +72,25 @@ fn reply_to_view(
     let message_id = string(get(value, "id"))?;
     let author_id = string(get(value, "authorId")).unwrap_or_default();
     let deleted = !get(value, "deletedAt").is_null();
+    let author = authors
+        .get(&author_id)
+        .cloned()
+        .unwrap_or_else(|| UserView {
+            username: author_id.clone(),
+            id: author_id,
+            ..UserView::default()
+        });
+    let webhook = webhook_view(get(value, "webhook"));
     Some(ReplyToView {
         message_id,
-        author: authors
-            .get(&author_id)
-            .cloned()
-            .unwrap_or_else(|| UserView {
-                username: author_id.clone(),
-                id: author_id,
-                ..UserView::default()
-            }),
+        author_mark: crate::model::quote_author_mark(
+            webhook.as_ref().map(|webhook| webhook.name.as_str()),
+        ),
+        author_name: crate::model::quote_author_name(
+            webhook.as_ref().map(|webhook| webhook.name.as_str()),
+            &author,
+        ),
+        author,
         text: if deleted {
             String::new()
         } else {
@@ -341,7 +350,10 @@ fn message_row(
     } else {
         crate::text::gif::lone_gif_url(&display)
     };
+    let webhook = webhook_view(get(message, "webhook"));
     Ok(MessageRow {
+        author_name: crate::model::author_name(webhook.as_ref(), &author),
+        mentions_me: crate::model::mentions_user(&segs, me_id, &[]),
         seq: 0,
         id: string(get(message, "id")),
         client_nonce: None,
@@ -376,7 +388,7 @@ fn message_row(
         pinned: flag(get(message, "pinned")),
         pinned_by: None,
         pinned_at_ms: time_ms(get(message, "pinnedAt")),
-        webhook: webhook_view(get(message, "webhook")),
+        webhook,
         send_state: SendState::Sent,
         pending_attachments: 0,
         uploads: Vec::new(),

@@ -1,5 +1,5 @@
 /**
- * Ctrl+Shift+D in a call (the classic debug panel's shortcut), and the sheet it opens.
+ * Ctrl+Shift+D in a call, and the sheet it opens.
  *
  * The sheet is lazily imported: its own chunk, fetched on the first open. Mounted by the call slot (`ShellCall`) for
  * a call anywhere in the Lounge, and by the frame on a stage whose own controls replace the call bar. Out of a call

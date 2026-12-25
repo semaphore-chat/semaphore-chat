@@ -4,7 +4,7 @@
  * their profile; server mute/unmute; remove from your call, on the same right),
  * and whether the last mute failed.
  *
- * The RBAC check and the REST call are classic's (`VoiceUserContextMenu`):
+ * The RBAC check and the REST call:
  * MUTE_PARTICIPANT on the community, and
  * `livekitControllerMuteParticipant` on the current channel. The muted flag
  * comes from the REST voice-presence cache, which the socket hub keeps current
@@ -26,7 +26,7 @@ import { useServerMutedVoiceUsers } from '../hooks/useServerMutedVoiceUsers';
 import { logger } from '../utils/logger';
 
 export interface VoiceUserMenu {
-  /** This is your own participant: classic's menu offers only View profile. */
+  /** This is your own participant: the menu offers only View profile. */
   isLocal: boolean;
   canServerMute: boolean;
   serverMuted: boolean;

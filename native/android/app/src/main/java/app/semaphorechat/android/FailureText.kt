@@ -8,18 +8,16 @@
 package app.semaphorechat.android
 
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.ErrorView
+import uniffi.semaphore.errorLine
+import uniffi.semaphore.serverErrorText
+import uniffi.semaphore.shownError
 
-/**
- * A failed call's line: core's words, else [fallback]. A server refusal (`Refused`, the server's
- * sentence as it is) and a failure with a message (`Failed`) both show their message; anything
- * else, or a blank message, reads as the caller's own friendly line.
- */
-internal fun failureText(failure: CoreException, fallback: String): String {
-    val message = when (failure) {
-        is CoreException.Refused -> failure.refusalMessage
-        is CoreException.Failed -> failure.failureMessage
-        is CoreException.RoleChanged -> failure.changedMessage
-        else -> null
-    }
-    return message?.takeIf { it.isNotBlank() } ?: fallback
-}
+/** For a failure with nothing to show and no line of its own (core's `wording::SERVER_ERROR`). */
+internal val SERVER_ERROR_FALLBACK: String by lazy { serverErrorText() }
+
+/** A failed call's line: what core lets the user see of it (`CoreError::shown`), else [fallback]. */
+internal fun failureText(failure: CoreException, fallback: String): String = shownError(failure) ?: fallback
+
+/** A failed read's line, as desktop words it (core's `ErrorView::line`). */
+internal fun viewErrorText(error: ErrorView): String = errorLine(error)

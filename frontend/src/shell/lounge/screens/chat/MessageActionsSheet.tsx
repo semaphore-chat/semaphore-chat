@@ -1,5 +1,5 @@
 /**
- * A message's actions on the new shell's chat (PR 10c-2a): a kit Sheet opened by a long press, a right-click, the
+ * A message's actions in the chat (PR 10c-2a): a kit Sheet opened by a long press, a right-click, the
  * context-menu key or Enter on the focused row. Six quick reactions on top, then the shared action model
  * (`data/chat/messageActionModel`, the old chat's menu and sheet): Reply, Edit, Pin or Unpin, Copy message content
  * and Delete, which asks first (the kit's destructive confirmation), See reactions when there are any (who
@@ -12,8 +12,9 @@
  * it opened, so closing returns focus there (the overlay stack); Edit and Reply then move it to their field.
  *
  * On a device that is not touch-first (PR 10e) a right-click or the keyboard opens the same actions as a kit Menu
- * (`menu`): at the cursor, or beside the row (or the toolbar's More). One model serves both: the Menu has Add
- * reaction (the emoji picker) where the Sheet has its quick reactions, and dividers between the model's groups.
+ * (`menu`): at the cursor, or beside the row (or the toolbar's More). One model serves both: the Menu has the quick
+ * reactions as a row on top, Add reaction (the emoji picker) where the Sheet has More reactions, and dividers between
+ * the model's groups.
  */
 import { messageCopyText } from '../../../../data/chat/messageActionModel';
 import { useCallback, useEffect, useState, type JSX } from 'react';
@@ -60,7 +61,7 @@ const ICON: Partial<Record<MessageActionId, IconName>> = {
   delete: 'Trash2',
 };
 
-/** The new shell's names for the shared actions (sentence case). */
+/** The names for the shared actions (sentence case). */
 const LABEL: Partial<Record<MessageActionId, string>> = {
   reply: 'Reply',
   'reply-in-thread': 'Reply in thread',
@@ -189,7 +190,7 @@ function ActionsFor({
     canEdit: permissions.canEdit && !optimistic,
     canDelete: permissions.canDelete && !optimistic,
     canPin: permissions.canPin && !optimistic,
-    // The Menu's Add reaction is the emoji picker; the Sheet has its quick reactions and More reactions instead.
+    // The Menu's Add reaction is the emoji picker; the Sheet has More reactions beside its quick reactions instead.
     canReact: canReact && menu !== undefined && onMoreReactions !== undefined,
     canThread: onReplyInThread !== undefined && !optimistic,
     isPinned,
@@ -239,8 +240,27 @@ function ActionsFor({
     close();
   };
 
+  const usedByMe = (emoji: string) => message.reactions.some((r) => r.emoji === emoji && r.userIds.includes(me));
+
   if (menu !== undefined) {
     const items: MenuEntry[] = [];
+    // The quick reactions on top, as the desktop client's menu.
+    if (canReact) {
+      items.push(
+        {
+          id: 'quick-reactions',
+          label: 'Quick reactions',
+          row: QUICK_REACTIONS.map(({ emoji, name }) => ({
+            id: emoji,
+            glyph: emoji,
+            label: usedByMe(emoji) ? `Remove your ${name} reaction` : `React with ${name}`,
+            selected: usedByMe(emoji),
+            onSelect: () => react(emoji),
+          })),
+        },
+        { id: 'divider-quick', divider: true },
+      );
+    }
     views.forEach((view, i) => {
       // A divider between groups, and before a destructive action (as the old right-click menu).
       if (i > 0 && (view.group !== views[i - 1].group || view.destructive)) items.push({ id: `divider-${view.id}`, divider: true });
@@ -270,7 +290,7 @@ function ActionsFor({
           {canReact && (
             <Stack direction="row" gap="xs">
               {QUICK_REACTIONS.map(({ emoji, name }) => {
-                const mine = message.reactions.some((r) => r.emoji === emoji && r.userIds.includes(me));
+                const mine = usedByMe(emoji);
                 return (
                   <Button key={emoji} variant="ghost" size="sm" aria-label={`React with ${name}`} tip={`React with ${name}`} aria-pressed={mine} onClick={() => react(emoji)}>
                     {emoji}

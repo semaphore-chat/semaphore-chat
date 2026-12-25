@@ -24,6 +24,7 @@ import (
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/control"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/metrics"
 	"github.com/semaphore-chat/semaphore-chat/recorder/internal/session"
+	"github.com/semaphore-chat/semaphore-chat/recorder/internal/webm"
 )
 
 // version is set at build time (-ldflags -X main.version=...).
@@ -75,7 +76,7 @@ func loadConfig() (config, error) {
 		TrackWait:  20 * time.Second,
 		FFmpeg:     env("RECORDER_FFMPEG", "/ffmpeg"),
 	}
-	keyEvery, err := strconv.ParseFloat(env("RECORDER_KEYFRAME_SECONDS", "10"), 64)
+	keyEvery, err := strconv.ParseFloat(env("RECORDER_KEYFRAME_SECONDS", "4"), 64)
 	if err != nil || keyEvery < 0 {
 		return c, fmt.Errorf("RECORDER_KEYFRAME_SECONDS: want a number of seconds (0: off)")
 	}
@@ -107,6 +108,7 @@ func main() {
 		os.Exit(2)
 	}
 	cfg.session.Log = log
+	webm.SizeIndexes(cfg.maxSessions)
 	if err := aac.Check(context.Background(), cfg.session.FFmpeg); err != nil {
 		log.Warn("no AAC encoder: H.264 shares will record without audio", "err", err)
 	}

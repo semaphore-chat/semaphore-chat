@@ -37,7 +37,7 @@ const MIC_LIVE: CallBarMic = {
   speaking: false,
 };
 
-/** The mic in each state the classic bar knows, as `useCallBarModel` builds it. */
+/** The mic in each state, as `useCallBarModel` builds it. */
 export const MIC = {
   live: MIC_LIVE,
   muted: { ...MIC_LIVE, on: false, title: 'Unmute' },
@@ -155,7 +155,7 @@ export const LONG_PLACE: CallBarModel['place'] = {
   communityId: 'c-1',
 };
 
-/** A failed join that Retry can help (the classic copy for "server unreachable"). */
+/** A failed join that Retry can help (the copy for "server unreachable"). */
 export function fakeVoiceNotice(overrides: Partial<VoiceNotice> = {}): VoiceNotice {
   return {
     id: 'join-failure:server-unreachable:1',
@@ -177,7 +177,7 @@ export function fakeVoiceNotice(overrides: Partial<VoiceNotice> = {}): VoiceNoti
   };
 }
 
-/** Why a call ended, with no Retry (the classic copy for "another device"). */
+/** Why a call ended, with no Retry (the copy for "another device"). */
 export const ENDED_NOTICE: Partial<VoiceNotice> = {
   id: 'ended:duplicate-identity:2',
   severity: 'info',
@@ -186,7 +186,7 @@ export const ENDED_NOTICE: Partial<VoiceNotice> = {
   retryTarget: null,
 };
 
-/** A join to a room that is gone: no Retry (trying again can't help), as classic. */
+/** A join to a room that is gone: no Retry (trying again can't help). */
 export const NOT_FOUND_NOTICE: Partial<VoiceNotice> = {
   id: 'join-failure:not-found:3',
   severity: 'error',

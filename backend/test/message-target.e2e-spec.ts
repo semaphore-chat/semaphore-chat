@@ -363,25 +363,13 @@ describe('Message target (e2e)', () => {
   });
 
   describe('thread replies', () => {
-    it('take their target from the parent, on both transports', async () => {
+    it('take their target from the parent', async () => {
       const parent = await http()
         .post('/api/messages')
         .set('Authorization', auth('sender'))
         .send({ channelId: open, spans: spans(marker()), attachments: [] })
         .expect(201);
       const parentMessageId = (parent.body as { id: string }).id;
-
-      const viaRest = marker();
-      await http()
-        .post(`/api/threads/${parentMessageId}/replies`)
-        .set('Authorization', auth('sender'))
-        .send({
-          channelId: hidden,
-          directMessageGroupId: otherGroup,
-          spans: spans(viaRest),
-          attachments: [],
-        })
-        .expect(201);
 
       const client = await connect('sender');
       const viaSocket = marker();
@@ -394,7 +382,6 @@ describe('Message target (e2e)', () => {
       });
 
       const expected = [{ channelId: open, directMessageGroupId: null }];
-      expect((await placement(viaRest)).rows).toEqual(expected);
       expect((await placement(viaSocket)).rows).toEqual(expected);
     });
   });

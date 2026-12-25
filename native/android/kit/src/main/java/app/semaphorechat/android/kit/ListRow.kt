@@ -43,8 +43,11 @@ import androidx.compose.foundation.text.BasicText
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 
-/** The web kit's list row sizes; the minimum heights are the density's. */
-enum class ListRowSize { Md, Lg }
+/**
+ * The web kit's list row sizes; the minimum heights are the density's. [Sm] is the compact line: on
+ * touch it is as low as a press target may be, the density's hit area.
+ */
+enum class ListRowSize { Sm, Md, Lg }
 
 /**
  * One row of a list (the web kit's `ListRow`): [primary] text, an optional [secondary] line, a
@@ -101,8 +104,12 @@ fun ListRow(
         pressed == under -> Color.Transparent
         else -> pressed
     }
-    val shape = if (size == ListRowSize.Md) CircleShape else RoundedCornerShape(Tokens.Radius.Card)
-    val minHeight = if (size == ListRowSize.Md) Kit.density.listRowMd else Kit.density.listRowLg
+    val shape = if (size == ListRowSize.Lg) RoundedCornerShape(Tokens.Radius.Card) else CircleShape
+    val minHeight = when (size) {
+        ListRowSize.Sm -> Kit.density.hitArea
+        ListRowSize.Md -> Kit.density.listRowMd
+        ListRowSize.Lg -> Kit.density.listRowLg
+    }
     val ink = if (selected) palette.onAccent else palette.textSecondary
     val rowColour = when {
         selected -> palette.onAccent

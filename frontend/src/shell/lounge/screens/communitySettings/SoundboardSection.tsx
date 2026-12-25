@@ -1,7 +1,7 @@
 /**
  * Community settings > Soundboard (#848 C4, M2): the community's clips with their optional emoji, Play for a local
  * preview and Delete behind a confirm, and Add sound (name, emoji and the clip: MP3, WAV, OGG, WebM or AAC, 1MB at
- * most). The limits are checked before the upload, as the classic tab's dialog does.
+ * most). The limits are checked before the upload.
  */
 import { useRef, useState, type JSX } from 'react';
 import {
@@ -41,13 +41,13 @@ import { SectionHeading } from '../settings/parts';
 const DATE = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** Plays the clip locally (the management preview, not a voice-channel sound). */
-function SoundPreview({ sound }: { sound: Pick<SoundboardSoundDto, 'fileId' | 'name'> }): JSX.Element {
+function SoundPreview({ sound, size }: { sound: Pick<SoundboardSoundDto, 'fileId' | 'name'>; size: 'sm' | 'md' }): JSX.Element {
   const { blobUrl, isLoadingBlob, error } = useAuthenticatedFile(sound.fileId, { fetchBlob: true });
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   if (isLoadingBlob) {
     // The control is there from the start (same place, same size); only its availability waits.
-    return <IconButton icon="Play" label={`Loading ${sound.name}`} size="sm" disabled />;
+    return <IconButton icon="Play" label={`Loading ${sound.name}`} size={size} disabled />;
   }
   const unavailable = blobUrl === null || error !== null;
   const toggle = () => {
@@ -73,7 +73,7 @@ function SoundPreview({ sound }: { sound: Pick<SoundboardSoundDto, 'fileId' | 'n
       <IconButton
         icon={playing ? 'X' : 'Play'}
         label={playing ? `Stop ${sound.name}` : `Play ${sound.name}`}
-        size="sm"
+        size={size}
         disabled={unavailable}
         onClick={toggle}
       />
@@ -240,7 +240,7 @@ export function SoundboardSection({ communityId, rights }: { communityId: string
   );
   const actions = (sound: SoundboardSoundDto) => (
     <>
-      <SoundPreview sound={sound} />
+      <SoundPreview sound={sound} size={phone ? 'md' : 'sm'} />
       {rights.remove && (
         <IconButton
           icon="Trash2"

@@ -26,6 +26,17 @@ pub struct ErrorView {
     pub retry_after_ms: Option<u64>,
 }
 
+impl ErrorView {
+    /// What to show: the words, or core's own where there are none to show.
+    pub fn line(&self) -> &str {
+        if self.message.trim().is_empty() {
+            crate::wording::connection_problem(&self.code).unwrap_or(crate::wording::SERVER_ERROR)
+        } else {
+            &self.message
+        }
+    }
+}
+
 /// A part of the UI to re-read from core after `CoreEvent::ViewChanged`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ViewKey {
@@ -96,6 +107,8 @@ pub enum ViewKey {
     ChannelNotifyLevel {
         channel_id: String,
     },
+    /// `Core::outgoing`: unfinished sends and uploads.
+    Outgoing,
     /// `Core::badge_count`: the tray and dock badge.
     Badge,
     /// `Core::profile`.

@@ -1,5 +1,5 @@
 /**
- * Instance admin > Users (#848 C4): every account, filtered by name, status and instance role, with the classic page's
+ * Instance admin > Users (#848 C4): every account, filtered by name, status and instance role, with the
  * actions on each one: ban and unban, promote and demote, the instance roles dialog, a password reset and deletion.
  * Each action is offered only when the user holds its permission; every destructive one asks first.
  */

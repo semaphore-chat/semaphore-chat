@@ -23,13 +23,13 @@ import { useVoice, VoiceSessionType } from '../../../../contexts/VoiceContext';
 import { useVoiceSettings } from '../../../../hooks/useVoiceSettings';
 import { CLASSIC_VOICE_SETTINGS_PATH } from '../settings/sections';
 
-/** At least the classic panel's 320 px (20rem) in a Popover; in a Sheet it fills the Sheet's width. */
+/** At least 320 px (20rem) in a Popover; in a Sheet it fills the Sheet's width. */
 const PANEL_WIDTH = { minWidth: '20rem', maxWidth: '100%' } as const;
 
 const DISCONNECTED = 'Previously selected device (disconnected)';
 
 /**
- * A picker's options, plus the classic settings' entry for a device that was chosen and is gone (unplugged): the
+ * A picker's options, plus an entry for a device that was chosen and is gone (unplugged): the
  * field then shows it, disabled, instead of an empty name.
  */
 export function deviceOptions(devices: readonly CallDevice[], selected: string | null): SelectOption[] {

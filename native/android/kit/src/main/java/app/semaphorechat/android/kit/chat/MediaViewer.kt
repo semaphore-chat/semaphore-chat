@@ -73,6 +73,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.ButtonSize
+import app.semaphorechat.android.kit.ButtonVariant
+import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.KitSurface
@@ -150,6 +152,8 @@ data class VideoFace(
     val refusal: String? = null,
     val width: Int = 0,
     val height: Int = 0,
+    /** The speed's label ("1.5x"), worded by core; empty: no speed button. */
+    val speedLabel: String = "",
 )
 
 /** How a pager page asks for a video: the app's player (playing only while [active]), or a still. */
@@ -527,6 +531,8 @@ fun BoxScope.VideoView(
     onPlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onMute: () -> Unit,
+    /** The next playback speed; null: no button. */
+    onSpeed: (() -> Unit)? = null,
     surface: @Composable (Modifier) -> Unit,
 ) {
     val tiles = LocalAttachmentImages.current
@@ -583,6 +589,15 @@ fun BoxScope.VideoView(
                 )
             }
             Text(playTime(face.durationMs), variant = TextVariant.Meta, tone = TextTone.Secondary)
+            if (onSpeed != null && face.speedLabel.isNotEmpty()) {
+                Button(
+                    face.speedLabel,
+                    onClick = onSpeed,
+                    variant = ButtonVariant.Text,
+                    size = ButtonSize.Sm,
+                    modifier = Modifier.semantics { contentDescription = AudioText.speed(face.speedLabel) },
+                )
+            }
             IconButton(
                 if (face.muted) Icons.VolumeX else Icons.Volume2,
                 label = if (face.muted) MediaViewerText.UNMUTE else MediaViewerText.MUTE,

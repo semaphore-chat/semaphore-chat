@@ -137,10 +137,10 @@ use rig_shot::driver::Driver;
 use rig_shot::script;
 use semaphore_app::settings::SettingsStore;
 use semaphore_app::{AppConfig, AppRoot, OsEvent};
-use semaphore_core::model::OsNotification;
 use semaphore_core::model::{
     Conversation, LocalShare, MessageRow, SendState, SessionState, VoiceStatus,
 };
+use semaphore_core::model::{FriendRequestAlert, OsNotification};
 use semaphore_core::platform::{
     CaptureKind, CaptureSource, Clock, CoreError, Notifier, PickerKind, ScreenCapture, SecretStore,
     Thumbnail,
@@ -1406,6 +1406,10 @@ impl Notifier for RigNotifier {
         }
         shown.push((notification.tag, true));
         Ok(())
+    }
+
+    fn show_friend_request(&self, request: FriendRequestAlert) -> Result<(), CoreError> {
+        self.notify(request.title, request.body)
     }
 
     fn withdraw(&self, tag: &str) {

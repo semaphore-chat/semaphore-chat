@@ -113,12 +113,7 @@ impl ConversationPane {
     /// Shows what went wrong, in the server's words.
     pub(crate) fn report(&mut self, what: &str, error: &CoreError, cx: &mut Context<Self>) {
         log::warn!("{what} failed: {error}");
-        let message = error.to_string();
-        self.notice = Some(if message.is_empty() {
-            format!("Couldn't finish {what}.")
-        } else {
-            message
-        });
+        self.notice = Some(error.line_or(&format!("Couldn't finish {what}.")));
         cx.notify();
     }
 
@@ -615,7 +610,7 @@ impl ConversationPane {
         {
             self.report("editing the message", error, cx);
         }
-        let result = result.map_err(|error| error.to_string());
+        let result = result.map_err(|error| error.line_or(""));
         let close = composer.update(cx, |composer, cx| composer.edit_settled(result, window, cx));
         if close {
             self.finish_edit_if_focused(window, cx);
@@ -698,7 +693,7 @@ impl ConversationPane {
                         core.send_message(conversation, draft).await
                     },
                     move |_, result, window, cx| {
-                        let result = result.map(|_| ()).map_err(|error| error.to_string());
+                        let result = result.map(|_| ()).map_err(|error| error.line_or(""));
                         composer
                             .update(cx, |composer, cx| composer.send_settled(result, window, cx))
                             .ok();

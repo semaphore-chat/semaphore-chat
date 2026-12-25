@@ -80,6 +80,7 @@ class NotifierRobolectricTest {
                 NotifyChannels.INCOMING_CALLS,
                 NotifyChannels.CALL_WAITING,
                 NotifyChannels.FRIEND_REQUESTS,
+                NotifyChannels.UPLOADS,
             ),
             channels.keys,
         )

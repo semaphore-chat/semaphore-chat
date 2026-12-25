@@ -1,5 +1,5 @@
 /**
- * The wizard's instance step: the classic InstanceSetupStep's name and optional
+ * The wizard's instance step: a name and optional
  * description. The name is the one required field.
  */
 import { useState, type FormEvent, type JSX } from 'react';

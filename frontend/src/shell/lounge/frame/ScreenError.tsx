@@ -1,5 +1,5 @@
 /**
- * Shown in the frame when a screen of the new design cannot be shown (its module did not load, or it
+ * Shown in the frame when a screen cannot be shown (its module did not load, or it
  * crashed). Try again loads and renders it again; Reload loads the page afresh, for what the browser will not load
  * twice (it ends a call, and says so); Back to the app leaves for the home, and a call carries on.
  */

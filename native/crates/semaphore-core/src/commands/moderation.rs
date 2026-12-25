@@ -322,9 +322,28 @@ impl State {
         self.invalidate(&key2(keys::TIMEOUT_STATUS, community_id, user_id));
     }
 
+    /// Roles, members or bans changed, so who set a timeout may rank differently: reads again the
+    /// statuses that are timed out now. Only their `canLift` can move.
+    fn w5b_reread_timed_out(&mut self, community_id: &str, now: u64) {
+        let prefix = shared::scoped(keys::TIMEOUT_STATUS, community_id);
+        // A read on its way may have been answered before the change.
+        self.mark_fetches_dirty(&prefix);
+        for key in self.cache.keys_with_op(keys::TIMEOUT_STATUS) {
+            let timed_out = matches!(
+                self.cache.get(&key).map(|entry| &entry.value),
+                Some(CacheValue::W5b(W5bValue::TimeoutStatus(status)))
+                    if status.is_timed_out
+                        && status.expires_at.is_none_or(|at| at.as_millisecond() > now as i64)
+            );
+            if timed_out && key.starts_with(&prefix) {
+                self.invalidate(&key);
+            }
+        }
+    }
+
     /// W5-B's handling of a socket event, before the shared rules (role and moderation events,
     /// `communityDeleted`).
-    pub(crate) fn w5b_event(&mut self, event: &ServerEvent, _now: u64) {
+    pub(crate) fn w5b_event(&mut self, event: &ServerEvent, now: u64) {
         let me = self.me_id().to_owned();
         match event {
             ServerEvent::UserKicked(event) if event.user_id == me => {
@@ -356,14 +375,20 @@ impl State {
             }
             ServerEvent::UserKicked(event) => {
                 self.w5b_moderated(&event.community_id, &event.user_id);
+                // They may have set someone's timeout.
+                self.w5b_reread_timed_out(&event.community_id, now);
                 self.private_members_reread();
             }
             ServerEvent::MemberLeftCommunity(event) => {
                 self.w5b_moderated(&event.community_id, &event.user_id);
+                // They may have set someone's timeout.
+                self.w5b_reread_timed_out(&event.community_id, now);
                 self.private_members_reread();
             }
             ServerEvent::UserBanned(event) => {
                 self.w5b_moderated(&event.community_id, &event.user_id);
+                // They may have set someone's timeout.
+                self.w5b_reread_timed_out(&event.community_id, now);
                 self.private_members_reread();
             }
             ServerEvent::UserTimedOut(event) => {
@@ -382,10 +407,12 @@ impl State {
                 self.invalidate(&shared::scoped(keys::LOGS, &event.community_id));
             }
             ServerEvent::RoleAssigned(event) => {
+                self.w5b_reread_timed_out(&event.community_id, now);
                 self.invalidate(&key2(keys::USER_ROLES, &event.community_id, &event.user_id));
                 self.invalidate(&shared::scoped(keys::ROLE_USERS, &event.community_id));
             }
             ServerEvent::RoleUnassigned(event) => {
+                self.w5b_reread_timed_out(&event.community_id, now);
                 self.invalidate(&key2(keys::USER_ROLES, &event.community_id, &event.user_id));
                 self.invalidate(&shared::scoped(keys::ROLE_USERS, &event.community_id));
             }
@@ -393,11 +420,13 @@ impl State {
                 self.invalidate(&shared::scoped(keys::ROLES, &event.community_id));
             }
             ServerEvent::RoleUpdated(event) => {
+                self.w5b_reread_timed_out(&event.community_id, now);
                 // A role's actions or position: everyone's rank and actions may have moved.
                 self.invalidate(&shared::scoped(keys::USER_ROLES, &event.community_id));
                 self.invalidate(&shared::scoped(keys::ROLE_USERS, &event.community_id));
             }
             ServerEvent::RoleDeleted(event) => {
+                self.w5b_reread_timed_out(&event.community_id, now);
                 self.invalidate(&shared::scoped(keys::USER_ROLES, &event.community_id));
                 self.invalidate(&shared::scoped(keys::ROLE_USERS, &event.community_id));
             }

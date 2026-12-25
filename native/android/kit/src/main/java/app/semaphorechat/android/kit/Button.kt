@@ -5,9 +5,6 @@ package app.semaphorechat.android.kit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,16 +20,15 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -181,8 +177,8 @@ fun IconButton(
     /** Whether the button is held now, for a press-and-hold button (push to talk). */
     held: Boolean = false,
     /**
-     * Press-and-hold instead of a click: [onHold] gets true on a press and false on the release,
-     * a pointer cancel, or the button leaving the screen. TalkBack's click toggles it.
+     * Press-and-hold instead of a click ([holdGesture]): [onHold] gets true on a press and false
+     * once that finger lifts, wherever it is. TalkBack's click toggles it.
      */
     onHold: ((Boolean) -> Unit)? = null,
 ) {
@@ -231,11 +227,6 @@ fun IconButton(
         ButtonSize.Md -> Tokens.Icon.Md
         ButtonSize.Lg -> Tokens.Icon.Lg
     }
-    val latestHold = rememberUpdatedState(onHold)
-    if (onHold != null) {
-        // The bar leaving the screen is a release too: the mic must not stay open behind it.
-        DisposableEffect(Unit) { onDispose { latestHold.value?.invoke(false) } }
-    }
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -245,8 +236,11 @@ fun IconButton(
                 if (selected != null) this.selected = isSelected
                 if (busy) stateDescription = KitText.BUSY
                 if (onHold != null) {
-                    // TalkBack cannot hold a button down: its click holds, then releases.
-                    onClick {
+                    // TalkBack cannot hold a button down: its click holds, then releases. The
+                    // gesture gives it neither the role nor the disabled state a clickable would.
+                    role = Role.Button
+                    if (!enabled) disabled()
+                    onClick(label = holdClickLabel(held)) {
                         if (!enabled || busy) {
                             false
                         } else {
@@ -266,18 +260,7 @@ fun IconButton(
                         onClick = onClick,
                     )
                 } else {
-                    Modifier.pointerInput(enabled, busy) {
-                        if (!enabled || busy) return@pointerInput
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            latestHold.value?.invoke(true)
-                            try {
-                                waitForUpOrCancellation()
-                            } finally {
-                                latestHold.value?.invoke(false)
-                            }
-                        }
-                    }
+                    Modifier.holdGesture(enabled && !busy, onHold)
                 },
             ),
         contentAlignment = Alignment.Center,

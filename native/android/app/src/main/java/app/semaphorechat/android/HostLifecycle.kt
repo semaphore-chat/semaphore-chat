@@ -34,11 +34,14 @@ class HostLifecycle {
     /** Notification actions (Reply, Mark as read) running now: each needs the socket. */
     private var actionsKept = 0
 
+    /** Something sent is unfinished ([UploadWatch]): going to the background must not suspend core. */
+    private var sendingKept = false
+
     /** The window has started at least once in this process (`onStart`). */
     private var windowStarted = false
 
-    /** Any reason core stays connected in the background ([ConnectionService], a call, an action). */
-    private val kept: Boolean get() = connectedKept || callKept || actionsKept > 0
+    /** Any reason core stays connected in the background ([ConnectionService], a call, an action, a send). */
+    private val kept: Boolean get() = connectedKept || callKept || sendingKept || actionsKept > 0
 
     /**
      * A session was published. One that started while in the background, and not for a running
@@ -57,6 +60,7 @@ class HostLifecycle {
     fun ended() {
         hasSession = false
         suspended = false
+        sendingKept = false
     }
 
     /** The app came to the foreground (`onStart`). */
@@ -92,7 +96,7 @@ class HostLifecycle {
             }
             return Action.None
         }
-        if (backgrounded && hasSession && !suspended && !callKept && actionsKept == 0) {
+        if (backgrounded && hasSession && !suspended && !kept) {
             suspended = true
             return Action.Suspend
         }
@@ -114,7 +118,27 @@ class HostLifecycle {
             }
             return Action.None
         }
-        if (backgrounded && hasSession && !suspended && !connectedKept && actionsKept == 0) {
+        if (backgrounded && hasSession && !suspended && !kept) {
+            suspended = true
+            return Action.Suspend
+        }
+        return Action.None
+    }
+
+    /**
+     * Something sent became unfinished ([on] true) or the last of it settled, like [inCall]: push
+     * mode's "nothing stays running" waits for what you sent.
+     */
+    fun sending(on: Boolean): Action {
+        sendingKept = on
+        if (on) {
+            if (suspended && hasSession) {
+                suspended = false
+                return Action.Resume
+            }
+            return Action.None
+        }
+        if (backgrounded && hasSession && !suspended && !kept) {
             suspended = true
             return Action.Suspend
         }

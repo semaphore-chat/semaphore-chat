@@ -1322,7 +1322,7 @@ describe('MessageListCore', () => {
   // list's viewport changes height, so a shorter viewport leaves the newest
   // rows below it while no row resizes: a window resize or a phone rotating
   // (#921, the Lounge chat across the phone boundary), the composer growing,
-  // the on-screen keyboard opening. Shared by the classic and the Lounge chat.
+  // the on-screen keyboard opening.
   describe("stays pinned when the list's viewport changes height", () => {
     const renderMeasured = (props: Partial<React.ComponentProps<typeof PlainMessageList>> = {}) => {
       installFakeResizeObserver();

@@ -1,8 +1,8 @@
 /**
- * The web app's offer of the native app, shared by both shells. Headless.
+ * The web app's offer of the native app. Headless.
  *
- * Both places that show it are inside the signed-in app (ClassicShell and the new shell's banner row), so it is
- * never offered before sign-in. Never in Electron. "Not now" hides it for 30 days. Stacking with other banners is
+ * It shows in the signed-in shell's banner row only, so it is
+ * never offered before sign-in. "Not now" hides it for 30 days. Stacking with other banners is
  * each shell's own rule.
  *
  * It does not follow momentary state: it shows only once nothing has stood against it for NATIVE_NUDGE_DELAY_MS
@@ -72,7 +72,7 @@ const dismissal = createDismissal(NATIVE_NUDGE_DISMISS_KEY, DISMISS_TTL_MS);
 export const dismissNativeAppNudge = dismissal.dismiss;
 export const resetNativeAppNudgeMemory = dismissal.resetMemory;
 
-/** The download for this device (the settings entry): null in Electron and where there is no native app. */
+/** The download for this device (the settings entry): null where there is no native app. */
 export function useNativeAppDownload(): NativeAppDownload | null {
   const platform = useNativeAppPlatform();
   return platform && nativeAppDownload(platform);

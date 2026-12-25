@@ -56,10 +56,18 @@ fun OverlayFrame(modifier: Modifier = Modifier.fillMaxSize(), content: @Composab
  * of a list or a page fills the window as it does on a phone. Outside a frame it is drawn where it
  * is asked for. [Sheet], [Dialog] and [ConfirmDialog] do this themselves, while open. Its state
  * stays with the caller; so do the composition locals, except that it is never a pane
- * ([LocalInPane]). [fullscreen] also hides the frame behind it from accessibility while it is up.
+ * ([LocalInPane]). [fullscreen] also hides the frame behind it from accessibility while it is up, and is counted
+ * in the [SheetWatch] around it.
  */
 @Composable
 fun Overlay(fullscreen: Boolean = false, content: @Composable () -> Unit) {
+    if (fullscreen) {
+        val watch = LocalSheetWatch.current
+        DisposableEffect(watch) {
+            watch?.let { it.fullscreen++ }
+            onDispose { watch?.let { it.fullscreen-- } }
+        }
+    }
     val host = LocalOverlayHost.current
     if (host == null) {
         content()

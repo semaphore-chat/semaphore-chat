@@ -9,7 +9,6 @@ import {
 } from './utils/tokenService';
 import { whenServerSignOutSettled } from './utils/serverSignOut';
 import { DEVICE_ID_HEADER, getDeviceId } from './utils/deviceId';
-import { clientTypeHeaders } from './utils/clientType';
 
 const PUBLIC_ROUTE_PREFIXES = ['/login', '/register', '/join', '/onboarding'];
 
@@ -81,7 +80,7 @@ function sessionRefreshUnavailableResponse(): Response {
 
 export function configureApiClient() {
   // The generated SDK URLs already include the /api prefix (e.g. /api/auth/login),
-  // so baseUrl should be empty for web (Vite proxy handles /api) or the server origin for Electron.
+  // so baseUrl is empty (Vite proxy handles /api), or the origin VITE_API_URL names.
   const baseUrl = getApiBaseUrl();
   // Strip the /api suffix since it's already in the generated paths
   const clientBaseUrl = baseUrl.endsWith('/api') ? baseUrl.slice(0, -4) : baseUrl;
@@ -102,9 +101,6 @@ export function configureApiClient() {
     // Auth endpoints (sign-in starts a session) learn which install this is
     if (path.startsWith('/api/auth/')) {
       request.headers.set(DEVICE_ID_HEADER, getDeviceId());
-      for (const [name, value] of Object.entries(clientTypeHeaders())) {
-        request.headers.set(name, value);
-      }
     }
     return request;
   });

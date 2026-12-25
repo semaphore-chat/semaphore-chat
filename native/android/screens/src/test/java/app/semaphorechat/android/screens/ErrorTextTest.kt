@@ -12,27 +12,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ErrorTextTest {
-    private val html = "<html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>"
-
-    @Test
-    fun aServerCodeKeepsTheServersMessage() {
-        assertEquals("Wrong username or password.", errorText("INVALID_CREDENTIALS", "Wrong username or password."))
-    }
-
-    @Test
-    fun aBodyThatIsNotAnErrorResponseIsNeverShown() {
-        assertEquals(SERVER_ERROR_FALLBACK, errorText("UNKNOWN", html))
-        assertEquals(SERVER_ERROR_FALLBACK, errorText("CLIENT_INVALID_RESPONSE", html))
-        assertEquals(SERVER_ERROR_FALLBACK, errorText("", "connection reset"))
-        assertEquals(SERVER_ERROR_FALLBACK, errorText("SOME_CODE", " "))
-    }
-
-    @Test
-    fun aTransportFailureSaysWhatHappened() {
-        assertTrue(errorText("CLIENT_UNREACHABLE", "tcp connect error").startsWith("Can't reach"))
-        assertTrue(errorText("CLIENT_TLS", "invalid peer certificate").contains("certificate"))
-    }
-
     @Test
     fun aRestoreFailureSaysWhy() {
         val server = "https://chat.lumen.studio"
@@ -42,7 +21,10 @@ class ErrorTextTest {
         val tls = startUnreachableText(StartState.Unreachable(server, "CLIENT_TLS", "x"))
         assertEquals("The connection isn't secure", tls.first)
         assertTrue(!tls.second.contains("Check your connection"))
-        val failed = startUnreachableText(StartState.Unreachable(server, "UNKNOWN", SERVER_ERROR_FALLBACK))
-        assertEquals("chat.lumen.studio had a problem" to SERVER_ERROR_FALLBACK, failed)
+        val storage = startUnreachableText(StartState.Unreachable(server, StartState.STORE_UNREADABLE, ""))
+        assertTrue(storage.second.contains("doesn't sign you out"))
+        val line = "The server answered with an error. Try again in a moment."
+        val failed = startUnreachableText(StartState.Unreachable(server, "UNKNOWN", line))
+        assertEquals("chat.lumen.studio had a problem" to line, failed)
     }
 }

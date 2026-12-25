@@ -21,7 +21,6 @@ import app.semaphorechat.android.screens.SoundItem
 import app.semaphorechat.android.screens.SoundRules
 import app.semaphorechat.android.screens.SoundText
 import app.semaphorechat.android.screens.SoundboardModel
-import app.semaphorechat.android.screens.errorText
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -79,7 +78,7 @@ interface CommunityAssetsBackend {
 
 private fun <T> loaded(state: LoadState, rows: List<T>): Load<List<T>> = when (state) {
     LoadState.Ready -> Load.Ready(rows)
-    is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows)
+    is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(rows)
     LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(rows)
 }
 
@@ -130,16 +129,16 @@ class CoreCommunityAssets(private val core: SemaphoreCoreInterface) : CommunityA
 }
 
 /**
- * Runs a change; a failure with the "CODE (status): " form carries the server's own words from the
- * view's op ([AdminOp.error], set as the change ends) instead. A server refusal
- * ([CoreException.Refused]) already has them and passes through as it is.
+ * Runs a change; a failed one reads as the view's op has it ([AdminOp.error], set as the change
+ * ends). A server refusal ([CoreException.Refused]) passes through as it is.
  */
 private suspend fun refused(op: () -> AdminOp, kind: AdminActionKind, change: suspend () -> Unit) {
     try {
         change()
-    } catch (failure: CoreException.Failed) {
+    } catch (failure: CoreException) {
+        if (failure !is CoreException.Failed && failure !is CoreException.Server) throw failure
         val shown = op().takeIf { it.action?.kind == kind }?.error ?: throw failure
-        throw CoreException.Failed(errorText(shown.code, shown.message))
+        throw CoreException.Failed(viewErrorText(shown))
     }
 }
 

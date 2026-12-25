@@ -2,8 +2,8 @@
 # alexk in Couch Co-op's #general. Each part checks the app/core/server state, then takes one shot.
 # 1. A message with two pictures (and a document) opens the viewer on "1 of 2"; Right goes to
 #    "2 of 2", Right again stays there, Escape closes it and leaves the row as it was.
-# 2. The right-click quick reactions toggle 👍 from the menu, and with the keyboard Right then
-#    Enter picks the second emoji.
+# 2. The right-click quick reactions toggle 👍 from the menu, and with the keyboard Home (the menu
+#    opens on Reply, under the row), Right, then Enter picks the second emoji.
 # 3. A held upload route leaves the tile uploading; Remove keeps the text message with no
 #    attachment on the server. The same with no text deletes the message, on the server too.
 # 4. A refused edit keeps the editor open with the new text and the server's reason; saving again
@@ -74,6 +74,7 @@ click message-menu-quick-👍
 wait core no-reaction "two pictures and a file" "👍"
 right-click-row message "two pictures and a file"
 wait core element message-menu-quick-reactions
+press home
 press right
 press enter
 wait core reaction "two pictures and a file" "👎" 1
@@ -124,7 +125,7 @@ wait core editing-text "edit me later changed"
 server fail_route "{\"operationId\": \"MessagesController_update\", \"status\": 500, \"code\": \"INTERNAL\"}"
 press enter
 wait core element composer-error-alert
-wait core label "INTERNAL (500): Injected INTERNAL for MessagesController_update"
+wait core label "Failed to save the edit. Please try again."
 wait core editing yes
 wait core editing-text "edit me later changed"
 wait idle

@@ -169,7 +169,7 @@ async fn handshake(ws: &mut Ws, token: &str) {
     ws.send(Message::text(r#"40{"sid":"s1"}"#)).await.unwrap();
     assert_eq!(
         next_text(ws).await.as_deref(),
-        Some(r#"42["subscribeAll"]"#)
+        Some(r#"421["subscribeAll"]"#)
     );
     assert!(next_text(ws).await.unwrap().contains("presenceOnline"));
 }

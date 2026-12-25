@@ -5,6 +5,7 @@ export {
   type SessionTerminatedPayload,
   type TokenExpiringPayload,
   type ReauthenticateResult,
+  type SubscribeAllResult,
   type NewMessagePayload,
   type UpdateMessagePayload,
   type DeleteMessagePayload,

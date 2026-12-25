@@ -10,6 +10,9 @@ import app.semaphorechat.android.kit.stories.STORY_PINK
 import app.semaphorechat.android.kit.stories.STORY_GREEN
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.WithImages
+import app.semaphorechat.android.screens.AttachmentLook
+import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatFormat
@@ -68,6 +71,24 @@ val PINS_STORIES: List<Story> = listOf(
     },
     Story("screen-pins") { Pins(PinsModel(Load.Ready(PINS))) },
     Story("screen-pins-can-unpin") { Pins(PinsModel(Load.Ready(PINS), canUnpin = true)) },
+    Story("screen-pins-previews") {
+        fun picture(id: String, look: AttachmentLook) = AttachmentModel(id, "$id.png", "image/png", 1000, look, thumbnail = true)
+        WithImages {
+            Pins(
+                PinsModel(
+                    Load.Ready(
+                        listOf(
+                            PINS[2].copy(preview = picture("img-wide", AttachmentLook.Image)),
+                            PINS[1].copy(files = 1, preview = picture("img-tall", AttachmentLook.Video)),
+                            PINS[3].copy(preview = picture("broken", AttachmentLook.Image)),
+                            LONG.copy(files = 2, preview = picture("img-long", AttachmentLook.Image)),
+                        ),
+                    ),
+                    canUnpin = true,
+                ),
+            )
+        }
+    },
     Story("screen-pins-loading") { Pins(PinsModel(Load.Loading)) },
     Story("screen-pins-empty") { Pins(PinsModel(Load.Ready(emptyList()))) },
     Story("screen-pins-failed") { Pins(PinsModel(Load.Failed("The server answered with an error. Try again in a moment."))) },

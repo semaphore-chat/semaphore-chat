@@ -43,6 +43,7 @@ import app.semaphorechat.android.screens.PictureRules
 import app.semaphorechat.android.screens.ProfileActions
 import app.semaphorechat.android.screens.ProfileScreen
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.ProfileState
 import app.semaphorechat.android.screens.SessionsActions
 import app.semaphorechat.android.screens.SessionsScreen
 import app.semaphorechat.android.screens.SettingsAccount
@@ -78,6 +79,27 @@ import uniffi.semaphore_mobile.logsExportFileName
 import uniffi.semaphore_mobile.setDebugLogging
 
 /**
+ * A section opened from inside Settings (the list, your profile's Edit profile): it replaces the one
+ * open, unless [guard] holds an unsaved page.
+ */
+internal fun openSectionFromSettings(model: AppModel, guard: SettingsGuard?, next: SettingsSection) {
+    if (guard?.blocked() == true) return
+    // A section replaced by another stops being read; a clean draft goes with it.
+    model.navigator.stack.value.filterIsInstance<Route.Settings>()
+        .mapNotNull { it.section }.filter { it != next }.forEach(model.store.settings::close)
+    model.navigator.openSectionFromList(Route.Settings(next))
+}
+
+/** Your own status text, kept current while the account card shows. */
+@Composable
+private fun rememberOwnStatus(model: AppModel, userId: String): String? {
+    val watched = remember(userId) { model.store.watchProfile(userId) }
+    DisposableEffect(watched) { onDispose { model.store.forgetProfile(userId) } }
+    val profile by watched.collectOnMain()
+    return (profile as? ProfileState.Ready)?.card?.status
+}
+
+/**
  * The settings screen on top: the list, or a section over it. A section is read from core only
  * while it is shown (the store's [SettingsStore.open] and [SettingsStore.close]). [openWeb] opens
  * About's source repository in the browser (the app's own link opener); the version is this
@@ -93,6 +115,8 @@ fun SettingsHost(
     selected: SettingsSection? = null,
     /** Asked before the list leaves the open page: a page with unsaved changes flags them and stays. */
     guard: SettingsGuard? = null,
+    /** The list's account card was pressed. */
+    onOpenProfile: (() -> Unit)? = null,
 ) {
     val settings = model.store.settings
     val section = route.section
@@ -101,16 +125,10 @@ fun SettingsHost(
         val adminState by model.store.instanceAdmin.model.collectOnMain()
         val me = (session as? SessionState.SignedIn)?.me
         SettingsListScreen(
-            account = me?.let { SettingsAccount(it.id, personName(it), it.username, it.avatarFileId) },
+            account = me?.let { SettingsAccount(it.id, personName(it), it.username, it.avatarFileId, rememberOwnStatus(model, it.id)) },
+            onOpenProfile = onOpenProfile,
             onBack = { if (guard?.blocked() != true) model.back() },
-            onOpen = { next ->
-                if (guard?.blocked() != true) {
-                    // A section replaced by another stops being read; a clean draft goes with it.
-                    model.navigator.stack.value.filterIsInstance<Route.Settings>()
-                        .mapNotNull { it.section }.filter { it != next }.forEach(settings::close)
-                    model.navigator.openSectionFromList(Route.Settings(next))
-                }
-            },
+            onOpen = { next -> openSectionFromSettings(model, guard, next) },
             onSignOut = { if (guard?.blocked() != true) model.signOut.ask() },
             version = BuildConfig.VERSION_NAME,
             instanceAdmin = adminState.rights?.showAdmin == true,
@@ -366,6 +384,8 @@ private fun VoiceSettingsHost(model: AppModel) {
             onInputMode = { store.setInputMode(if (it == InputModeChoice.PushToTalk) InputMode.PushToTalk else InputMode.VoiceActivity) },
             onCallSounds = { sounds?.setEnabled(it) },
             onCallSound = { row, on -> sounds?.setRow(row, on) },
+            onCallSoundsVolume = { sounds?.setVolume(it) },
+            onPreviewCallSound = { sounds?.preview?.invoke(it) ?: true },
         )
     }
     VoiceSettingsScreen(voiceSettingsModel(settings, mic).copy(callSounds = callSounds, telecom = telecom), actions, onBack = model::back)

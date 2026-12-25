@@ -1,5 +1,4 @@
 import React, { Suspense, useEffect, useState } from 'react';
-import { Outlet } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { instanceControllerGetPublicSettingsOptions } from '../api-client/@tanstack/react-query.gen';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
@@ -14,9 +13,7 @@ import { LayoutProviders } from '../components/LayoutProviders';
 import { VoiceSessionLayer } from '../components/Voice/VoiceSessionLayer';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { AppLoadingFallback, LoadFailedScreen } from '../components/AppErrorFallback';
-import { RouteErrorBoundary } from '../components/RouteErrorBoundary';
 import { useCallUnderway } from '../hooks/useCallUnderway';
-import { CALL_RELOAD_WARNING } from '../utils/callReloadWarning';
 import type { LoungeChoice } from './chooseShell';
 import { useShellChoice } from './useShellChoice';
 import { useTrackViewedConversation } from './useTrackViewedConversation';
@@ -52,31 +49,17 @@ const LoungeShell: React.FC<{ choice: LoungeChoice }> = ({ choice }) => {
   );
 };
 
-/** A page without the shell (a debug page): its own boundary and Suspense, so neither reaches the call. */
-const BarePage: React.FC = () => {
-  const inCall = useCallUnderway();
-  return (
-    <RouteErrorBoundary warning={inCall ? CALL_RELOAD_WARNING : undefined}>
-      {/* A slow page chunk must not reach the app's Suspense, which would hide the call's layer. */}
-      <Suspense fallback={<AppLoadingFallback />}>
-        <Outlet />
-      </Suspense>
-    </RouteErrorBoundary>
-  );
-};
-
 /** Has to sit inside LayoutProviders: it needs their socket. */
 const DesktopSignInNotice: React.FC = () => {
   useDesktopSignInNotice();
-  // Whether the socket has connected this session: the new shell tells "connecting" from "reconnecting".
+  // Whether the socket has connected this session: the shell tells "connecting" from "reconnecting".
   useRecordConnectionHistory();
   return null;
 };
 
 /**
  * The signed-in app around every page: the app-wide hooks (each runs exactly
- * once), the providers, the call's audio and behaviour, and then the shell, or
- * the bare page for the few routes that have no shell screen (the debug pages).
+ * once), the providers, the call's audio and behaviour, and then the shell.
  *
  * Everything above that stays mounted, so a call never notices a change of width
  * or of route. The shell's error boundary and its Suspense sit below the voice
@@ -97,8 +80,8 @@ const AppShell: React.FC = () => {
 
   // Recover calls that silently died while backgrounded/locked (#350).
   //
-  // Mounted here (always mounted) rather than inside VoiceBottomBarContent
-  // (lazy, only mounted once `state.isConnected`) so its `room.on(Disconnected, ...)`
+  // Mounted here (always mounted) rather than in the call bar
+  // (only mounted during a call) so its `room.on(Disconnected, ...)`
   // listener attaches as soon as `voiceState.room` exists — i.e. right after
   // connectToLiveKitRoom()'s `setRoom(room)` call, which happens BEFORE mic setup
   // and BEFORE `isConnected` flips true (see voiceActions.ts). That gap can be a
@@ -136,7 +119,7 @@ const AppShell: React.FC = () => {
   // Which conversation the route shows: for alerts, unread counts and marking notifications read.
   useTrackViewedConversation();
 
-  // The shell's screen for this route, or null for a page without the shell.
+  // The shell's screen for this route.
   const choice = useShellChoice();
 
   return (
@@ -145,7 +128,7 @@ const AppShell: React.FC = () => {
       {/* The call's audio, subscriptions and behaviour, above the
           shell: what is below swaps with the route, never these. */}
       <VoiceSessionLayer>
-        {choice === null ? <BarePage /> : <LoungeShell choice={choice} />}
+        <LoungeShell choice={choice} />
       </VoiceSessionLayer>
     </LayoutProviders>
   );

@@ -42,7 +42,7 @@ import type { OverlayHost } from './overlay';
  * never pass for open layers.
  */
 
-/** The history state key of the marker. Not classic's `__overlayStack` (hooks/useOverlayHistory.ts). */
+/** The history state key of the marker. Not `__overlayStack` (hooks/useOverlayHistory.ts). */
 export const SYSTEM_BACK_KEY = '__kitLayers';
 
 /** A traversal of the bridge's own that has not produced its popstate by then is taken as lost. */
@@ -314,7 +314,7 @@ export function createSystemBack({ win, overlay, back }: SystemBackOptions): Sys
 }
 
 /**
- * Turns the system Back on for the stack of this host (the Lounge: a touch device, not Electron).
+ * Turns the system Back on for the stack of this host (the Lounge: a touch device).
  * `locationKey` is the router's location key: a route change (a replace rewrites the current entry)
  * is checked against the rule too. Returns `afterEntries` (see `SystemBack`): a navigation from inside a
  * closing layer goes through it.

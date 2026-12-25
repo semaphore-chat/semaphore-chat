@@ -1,5 +1,5 @@
 /**
- * The new shell's dock (shell/lounge/pieces/ShellDock.tsx) in the chat template: above the left island
+ * The dock (shell/lounge/pieces/ShellDock.tsx) in the chat template: above the left island
  * at tablet and desktop width, the bottom bar on a phone. The mock-ups' communities and counts: Couch
  * Co-op current, Lumen Studio 2 mentions, Friday LAN new messages, Wavelength both (the count wins).
  * `connected` renders the connected dock in the Lounge frame against the sandbox's MSW data.

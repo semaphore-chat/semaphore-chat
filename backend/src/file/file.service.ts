@@ -3,7 +3,6 @@ import { DatabaseService } from '@/database/database.service';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { StorageService } from '@/storage/storage.service';
 import { IStorageProvider } from '@/storage/interfaces/storage-provider.interface';
-import { Prisma } from '@prisma/client';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import {
   releaseUnusedUploads,
@@ -39,20 +38,6 @@ export class FileService {
         throw new NotFoundException('File not found');
       }
       throw error;
-    }
-  }
-
-  async markForDeletion(fileId: string, tx?: Prisma.TransactionClient) {
-    try {
-      const client = tx ?? this.databaseService;
-      await client.file.update({
-        where: { id: fileId },
-        data: { deletedAt: new Date() },
-      });
-      this.logger.debug(`Marked file ${fileId} for deletion`);
-    } catch (error) {
-      this.logger.warn(`Failed to mark file ${fileId} for deletion:`, error);
-      // Don't throw - we don't want to fail message updates if file is already deleted
     }
   }
 

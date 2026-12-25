@@ -1,7 +1,7 @@
 # Semaphore native client
 
-The desktop client for Semaphore Chat, written in Rust with no webview. It is being built to
-full parity with the Electron app, which keeps shipping until this one can replace it. Linux and
+The desktop client for Semaphore Chat, written in Rust with no webview. It replaces
+the Electron app, which was last built for 0.16.1. Linux and
 Windows are the targets today; the core is kept free of UI and desktop code so that Android and
 iOS apps can reuse it later. The web client stays TypeScript and React.
 
@@ -103,6 +103,8 @@ Other directories: `contract/` (the pinned API contract; `PIN` says where it cam
 `scripts/verify.sh` runs the build, tests, formatting, lints, licence policy, the core boundary
 check and the Windows checks. CI runs it on Linux, links the app on Windows, and checks core
 for Android and iOS.
+`--part build|lint|main-only` runs one part, as CI's jobs do; pull requests skip `main-only`
+(the player without AAC and the release build with its checks), which runs on main.
 
 ## Rules
 

@@ -441,13 +441,15 @@ describe('LivekitReplayService (passthrough recording)', () => {
   it('serves a preview as MP4', async () => {
     const release = jest.fn();
     passthrough.readSnapshot.mockResolvedValueOnce({
-      snapshot: { path: '/w/preview.mp4' },
+      snapshot: { dir: '/w', previewSize: 5 },
       release,
     });
     await expect(
-      service.getPreviewSnapshotPath('user-1', 'snap-1'),
+      service.getPreviewSnapshot('user-1', 'snap-1'),
     ).resolves.toEqual({
-      path: '/w/preview.mp4',
+      snapshotId: 'snap-1',
+      dir: '/w',
+      size: 5,
       contentType: 'video/mp4',
       release,
     });

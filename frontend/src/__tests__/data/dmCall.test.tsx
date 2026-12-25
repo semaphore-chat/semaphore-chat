@@ -218,7 +218,6 @@ describe('useDmCall', () => {
     const prompt: IncomingCallPrompt = {
       dmGroupId: 'dm-1',
       callerName: 'Pri',
-      callerAvatarFileId: null,
       groupName: 'Hangout',
       accept: vi.fn(),
       decline: vi.fn(),

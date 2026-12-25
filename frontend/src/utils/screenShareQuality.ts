@@ -18,7 +18,7 @@
  * non-SVC codec in livekit-client 2.22.3, so it keeps the same three rid
  * layers VP8 had (VP9/AV1 would publish a screen share as one L1T3 layer).
  * Browsers send Constrained Baseline: the hardware encoder where there is one,
- * else OpenH264 (built into Chromium and Electron; a plugin Firefox downloads).
+ * else OpenH264 (built into Chromium; a plugin Firefox downloads).
  * A browser that can't encode H.264 (Firefox without its OpenH264 plugin)
  * publishes VP8 as before; see canEncodeH264().
  *

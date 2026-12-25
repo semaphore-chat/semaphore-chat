@@ -1,6 +1,6 @@
 /**
  * Capturing a replay: the choices (how much, where to), the channel and DM lists, and the request itself (library,
- * channel, DM or download). Shared by the classic `CaptureReplayModal` and the new design's capture dialog; what the
+ * channel, DM or download). What the
  * clip does afterwards is `replayClipJobs`.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';

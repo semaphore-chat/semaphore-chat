@@ -4,8 +4,8 @@
 use crate::cache::{QueryKey, keys};
 use crate::client::{Core, State};
 use crate::model::{
-    Conversation, DmPeerReadsView, ErrorView, Landing, LoadState, PeerReadView, SearchHit,
-    SearchResultsView, SearchScope, SeenByView, ThreadInfo, UnreadMarker, UserView, ViewKey,
+    Conversation, DmPeerReadsView, Landing, LoadState, PeerReadView, SearchHit, SearchResultsView,
+    SearchScope, SeenByView, ThreadInfo, UnreadMarker, UserView, ViewKey,
 };
 use crate::platform::CoreError;
 use crate::resync::unavailable;
@@ -14,8 +14,6 @@ use crate::text::NamedRef;
 use semaphore_wire::types as wire;
 use std::collections::{HashMap, HashSet};
 
-/// The error code a missing thread or message comes back with.
-pub const NOT_FOUND: &str = "NOT_FOUND";
 /// How many hits one search page asks for: the server's own default.
 pub const SEARCH_PAGE: u32 = 50;
 /// How many readers a "seen by" names before counting the rest: the web's `MAX_TOOLTIP_READERS`.
@@ -63,16 +61,6 @@ struct Snapshot {
 
 fn meta_key(parent_message_id: &str) -> QueryKey {
     keys::scoped(keys::THREAD_META, parent_message_id)
-}
-
-/// A failure as a UI shows it. Core's errors carry the server's code at the front of the
-/// message (`NOT_FOUND (404): ...`), so a missing thread reads as `NOT_FOUND`, not `FAILED`.
-fn with_server_code(mut error: ErrorView) -> ErrorView {
-    if error.message.starts_with(&format!("{NOT_FOUND} (")) {
-        error.code = NOT_FOUND.into();
-        error.retryable = false;
-    }
-    error
 }
 
 impl State {
@@ -258,6 +246,15 @@ impl State {
     /// at the first of them, as a visit does, if enough are unread. `after` is the newest row
     /// from before the gap, which the divider follows when the message last read isn't loaded.
     pub(crate) fn land_after_gap(&mut self, conversation: &Conversation, after: Option<String>) {
+        // Already past unread messages they haven't seen: a divider at this gap's would take
+        // those for read once the reader reached it.
+        if self
+            .windows
+            .get(conversation)
+            .is_some_and(|window| window.passed_unread)
+        {
+            return self.land(conversation, Landing::Kept);
+        }
         let counted = self.counted_snapshot(conversation).flatten();
         let unread = match conversation {
             Conversation::Channel { id } | Conversation::DirectMessage { id } => {
@@ -503,7 +500,7 @@ impl Core {
             let meta = state.cache.thread_meta(&key);
             let load = match (state.failed_queries.get(&key), meta) {
                 (Some(error), _) => LoadState::Failed {
-                    error: with_server_code(error.clone()),
+                    error: error.clone(),
                 },
                 (None, Some(_)) => LoadState::Ready,
                 (None, None) => LoadState::Loading,

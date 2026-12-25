@@ -15,7 +15,7 @@ export interface CallBarLine {
 /**
  * The line under the room's name: what is happening now, most important first. Null when there is nothing to
  * say: while reconnecting the status row above says it, and nothing here may claim the call is connected (as
- * the classic bar hides "Voice Connected" then).
+ * that "Voice Connected" is hidden then).
  */
 export function callBarLine(model: CallBarModel): CallBarLine | null {
   const { mic } = model;
@@ -23,7 +23,7 @@ export function callBarLine(model: CallBarModel): CallBarLine | null {
   if (mic.blocked) return { text: mic.title, tone: 'danger', full: true };
   if (mic.serverMuted) return { text: 'Muted by a moderator', tone: 'danger', full: true };
   const live = mic.on || mic.transmitting;
-  // The classic Mute does not undeafen: unmuting while deafened leaves you talking without hearing anyone.
+  // Mute does not undeafen: unmuting while deafened leaves you talking without hearing anyone.
   if (model.deafened && live) return { text: 'Deafened · your mic is on', tone: 'danger', full: true };
   if (model.deafened) return { text: 'Deafened', tone: 'secondary', full: false };
   if (model.phase === 'reconnecting') return live ? null : { text: 'Muted', tone: 'secondary', full: false };

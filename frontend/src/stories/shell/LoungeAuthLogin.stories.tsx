@@ -1,7 +1,8 @@
 /**
  * The Lounge's sign-in screen (shell/lounge/auth/LoginScreen.tsx) on the real kit: the default
  * form, every sign-out explanation, every failed sign-in's message, registration closed, password
- * reset off, a long instance name, and the light theme.
+ * reset off, a long instance name, the light theme, and the app-wide notices above the card
+ * (offline, update available, install offer: auth/AuthBanners.tsx).
  *
  * The failure stories drive a real failed submit (the mock server refuses it), so the alert is the
  * one the app shows, not a fixture.
@@ -10,7 +11,9 @@ import { useEffect } from 'react';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
 import type { PublicSettingsResponseDto } from '../../api-client/types.gen';
+import { AuthBanners } from '../../shell/lounge/auth/AuthBanners';
 import { LoginScreen } from '../../shell/lounge/auth/LoginScreen';
+import { FireInstallPrompt, SignalUpdateAvailable, StartOffline } from '../fixtures/edge/states';
 import type { LoginLocationState } from '../../data/auth';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import type { LadleStoryComponent } from '../fixtures/screenStory';
@@ -86,13 +89,21 @@ interface StoryOptions {
   login?: HttpHandler;
   /** Fills and submits the form on mount: the failed-sign-in stories. */
   fill?: { username: string; password: string };
+  /** A browser state the banner row above the card tells about. */
+  banner?: 'offline' | 'update' | 'install';
 }
 
-function story({ mode = 'dark', state, settings, login, fill }: StoryOptions = {}): LadleStoryComponent {
+function story({ mode = 'dark', state, settings, login, fill, banner }: StoryOptions = {}): LadleStoryComponent {
   const Screen: LadleStoryComponent = () => (
     <PublicShell path="/login" state={state}>
+      {/* Before the screen: the banner row reads the browser's state when it first renders. */}
+      {banner === 'offline' && <StartOffline />}
+      {banner === 'update' && <SignalUpdateAvailable />}
+      {banner === 'install' && <FireInstallPrompt />}
       <KitFrameStage mode={mode}>
-        <LoginScreen />
+        <AuthBanners>
+          <LoginScreen />
+        </AuthBanners>
       </KitFrameStage>
       {fill && <FillAndSubmitOnMount username={fill.username} password={fill.password} />}
     </PublicShell>
@@ -147,3 +158,12 @@ export const Light = story({ mode: 'light' });
 
 /** Sent here after registering, because the account's automatic sign-in did not happen. */
 export const AccountCreated = story({ state: { notice: 'Account created. Sign in to continue.' } });
+
+/** No network: the banner above the card says so. */
+export const Offline = story({ banner: 'offline' });
+
+/** A new web version is waiting: Reload applies it. */
+export const UpdateAvailable = story({ banner: 'update' });
+
+/** A phone browser that can install the app (the offer shows at any width in this story). */
+export const InstallOffer = story({ banner: 'install' });

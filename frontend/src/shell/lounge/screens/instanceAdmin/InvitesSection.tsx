@@ -1,5 +1,5 @@
 /**
- * Instance admin > Invites (#848 C4): the instance's invite links, with the classic page's filters, stats, create
+ * Instance admin > Invites (#848 C4): the instance's invite links, with filters, stats, a create
  * dialog (with the community auto-join list) and delete confirmation. Creating needs `CREATE_INSTANCE_INVITE` (or the
  * community's own invite right, which the server checks); deleting needs `DELETE_INSTANCE_INVITE`.
  */

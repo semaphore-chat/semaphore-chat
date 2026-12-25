@@ -75,12 +75,13 @@ private fun message(
     minutesAgo: Long,
     pieces: List<ChatPiece>,
     state: MessageState = MessageState.Sent,
-) = ChatMessage(key, "m$key", authorId, author, NOW - minutesAgo * MINUTE, pieces, state = state)
+    continues: Boolean = false,
+) = ChatMessage(key, "m$key", authorId, author, NOW - minutesAgo * MINUTE, pieces, state = state, continues = continues)
 
 /** A day ago and today, grouped and not, with every kind of row the read side draws. */
 private val CONVERSATION: List<ChatMessage> = listOf(
     message(1, "Sam", "u-sam", DAY / MINUTE + 30, text("Kick-off notes are in the doc.")),
-    message(2, "Sam", "u-sam", DAY / MINUTE + 29, text("Shout if anything is missing.")),
+    message(2, "Sam", "u-sam", DAY / MINUTE + 29, text("Shout if anything is missing."), continues = true),
     message(3, "Priya Raman", "u-priya", 42, text("Morning! Has anyone looked at the new brief yet?")).copy(replyCount = 2),
     message(4, "Priya Raman", "u-priya", 41, text("It's in the shared folder.")),
     message(
@@ -167,7 +168,7 @@ private val WITH_FILES: List<ChatMessage> = listOf(
     message(31, "Sam", "u-sam", 20, emptyList()).copy(
         attachments = listOf(AttachmentModel("img-v", "walkthrough.mp4", "video/mp4", 8_800_000, AttachmentLook.Video, 320f, 180f, thumbnail = true)),
     ),
-    message(32, "Sam", "u-sam", 19, text("And the brief")).copy(
+    message(32, "Sam", "u-sam", 19, text("And the brief"), continues = true).copy(
         attachments = listOf(
             AttachmentModel("f-1", "Brief — final v3.pdf", "application/pdf", 1_250_000, AttachmentLook.File),
             AttachmentModel("f-2", "theme.ogg", "audio/ogg", 640_000, AttachmentLook.File),
@@ -189,11 +190,12 @@ private val PICKED = listOf(
     PickedFileModel("a file name long enough that it cannot fit on one phone line at all.tar.gz", 10L * 1024 * 1024),
 )
 
-private fun suggestion(kind: SuggestionKind, id: String, label: String, insert: String) = MentionSuggestion(kind, id, label, insert)
+private fun suggestion(kind: SuggestionKind, id: String, label: String, insert: String, detail: String? = insert.takeIf { kind == SuggestionKind.User }) =
+    MentionSuggestion(kind, id, label, insert, detail = detail)
 
 /** Forty rows, three authors, a few minutes apart. */
 private val LONG: List<ChatMessage> = (1L..40L).map { n ->
-    message(n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 200 - n * 4, text("Message number $n in a long conversation"))
+    message(n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 200 - n * 4, text("Message number $n in a long conversation"), continues = n % 3 == 2L)
 }
 
 private fun ready(messages: List<ChatMessage>, atStart: Boolean = false) =
@@ -247,6 +249,17 @@ val CHAT_STORIES: List<Story> = listOf(
     Story("screen-chat-failed") { Chat(ChatModel(face = ChatFace.Failed("Can't reach the server. Check your connection and try again."))) },
     Story("screen-chat-empty") { Chat(ready(emptyList(), atStart = true)) },
     Story("screen-chat-list") { Chat(ready(CONVERSATION)) },
+    // Quotes of webhook posts: marked as an app, and a long name is cut before the mark.
+    Story("screen-chat-quote-webhook") {
+        Chat(
+            ready(
+                listOf("Build bot", "Continuous integration bot for the release branch").mapIndexed { i, name ->
+                    message(i + 1L, "Ivan", "u-ivan", 2L - i, text("looking"))
+                        .copy(replyTo = QuoteItem(name, "Build 42 failed on main", mark = "(APP)"))
+                },
+            ),
+        )
+    },
     // Priya and Sam have pictures, Noor's is still loading and Ivan's fails: both keep their initials.
     Story("screen-chat-avatars") {
         val pictures = mapOf("u-priya" to "avatar-warm-priya", "u-sam" to "avatar-sam", "u-noor" to "slow-noor", "u-ivan" to "broken-ivan")
@@ -262,7 +275,7 @@ val CHAT_STORIES: List<Story> = listOf(
             ready(
                 CONVERSATION.take(4) + listOf(
                     message(20, "You", "u-me", 1, text("This one is on its way"), MessageState.Pending).copy(clientNonce = "n20"),
-                    message(21, "You", "u-me", 0, text("This one didn't make it"), MessageState.Failed("You are sending messages too quickly.")).copy(clientNonce = "n21"),
+                    message(21, "You", "u-me", 0, text("This one didn't make it"), MessageState.Failed("You are sending messages too quickly."), continues = true).copy(clientNonce = "n21"),
                 ),
             ),
         )
@@ -301,6 +314,19 @@ val CHAT_STORIES: List<Story> = listOf(
     Story("screen-composer-files") {
         Chat(ready(CONVERSATION), draft = TextFieldValue("Here they are", TextRange(13)), composer = ComposerModel(files = PICKED))
     },
+    // Pictures in the tray draw small; a file that isn't one keeps the paperclip.
+    Story("screen-composer-files-pictures") {
+        Chat(
+            ready(CONVERSATION),
+            composer = ComposerModel(
+                files = listOf(
+                    PickedFileModel("holiday.jpg", 4_200_000, picture = "holiday"),
+                    PickedFileModel("notes.txt", 12_000),
+                    PickedFileModel("damaged.png", 3_000, picture = "broken"),
+                ),
+            ),
+        )
+    },
     Story("screen-composer-files-refused") {
         Chat(ready(CONVERSATION), composer = ComposerModel(files = PICKED.take(1), fileProblem = "Maximum 10 files per message"))
     },
@@ -312,6 +338,37 @@ val CHAT_STORIES: List<Story> = listOf(
                 files = PICKED.take(1),
                 fileProblem = "Couldn't read \"holiday.mov\"\nFile \"a file name long enough that it cannot fit on one phone line at all.tar.gz\" exceeds the 100 MB size limit",
             ),
+        )
+    },
+    // @here, @channel and mention groups say what they reach (core's words).
+    Story("screen-composer-mention-groups") {
+        Chat(
+            ready(CONVERSATION),
+            draft = TextFieldValue("@", TextRange(1)),
+            composer = ComposerModel(
+                suggestions = listOf(
+                    suggestion(SuggestionKind.Special, "here", "@here", "@here", "Notify online members in this channel"),
+                    suggestion(SuggestionKind.Special, "channel", "@channel", "@channel", "Notify all members in this channel"),
+                    suggestion(SuggestionKind.Alias, "g1", "@designers", "@designers", "4 members"),
+                    suggestion(SuggestionKind.Alias, "g2", "@the-release-and-incident-response-on-call-group", "@the-release-and-incident-response-on-call-group", "1 member"),
+                ),
+            ),
+        )
+    },
+    // Slow mode: the words stay, Send is off and the wait counts down.
+    Story("screen-composer-slow-mode") {
+        Chat(
+            ready(CONVERSATION),
+            draft = TextFieldValue("And another thing", TextRange(17)),
+            composer = ComposerModel(slowmode = "Slow mode: you can send again in 42 s"),
+        )
+    },
+    // An edit the server refused while something else was being written: offered back.
+    Story("screen-composer-edit-not-saved") {
+        Chat(
+            ready(CONVERSATION),
+            draft = TextFieldValue("Something new I was writing", TextRange(27)),
+            composer = ComposerModel(refusedEdit = "The meeting moved to Thursday, not Wednesday as I wrote before, so bring the notes then"),
         )
     },
     Story("screen-composer-attach-off") { Chat(ready(CONVERSATION), composer = ComposerModel(canAttach = false)) },
@@ -351,7 +408,7 @@ val CHAT_STORIES: List<Story> = listOf(
         Chat(dm(SEEN_GROUP.copy(readers = listOf(SAM, NOOR), count = 2), rows), header = DM_GROUP)
     },
     Story("screen-chat-dm-seen-sending") {
-        val rows = DM_ROWS + message(35, "You", "u-me", 0, text("And the captions too"), MessageState.Pending).copy(mine = true, clientNonce = "n35")
+        val rows = DM_ROWS + message(35, "You", "u-me", 0, text("And the captions too"), MessageState.Pending, continues = true).copy(mine = true, clientNonce = "n35")
         Chat(dm(SEEN_ONE, rows), header = DM_ONE)
     },
     Story("screen-chat-dm-seen-sheet") {
@@ -367,7 +424,7 @@ val CHAT_STORIES: List<Story> = listOf(
         Chat(
             ready(
                 (1L..40L).map { n ->
-                    message(n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 200 - n * 4, text("Message number $n in a long conversation"))
+                    message(n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 200 - n * 4, text("Message number $n in a long conversation"), continues = n % 3 == 2L)
                 },
             ),
             long,

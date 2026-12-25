@@ -124,6 +124,14 @@ class DeviceDmCallTest {
         }
     }
 
+    /**
+     * After an Answer tapped with the app off screen: waits for the activity to start, without
+     * pumping frames. The compose rule runs the app's effects even while its activity is stopped (a
+     * phone's recomposer is paused then), so a frame pumped too early joins the call before the app
+     * counts as on screen, and the call gets no service.
+     */
+    private fun untilOnScreen() = until("the app on screen") { SemaphoreHost.inForeground }
+
     private fun shell(command: String): String =
         instrumentation.uiAutomation.executeShellCommand(command).use { fd ->
             android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes().toString(Charsets.UTF_8)
@@ -247,7 +255,8 @@ class DeviceDmCallTest {
             until("the phone locked") { keyguard.isKeyguardLocked }
             answerWithTheScreenOffAgain(server, token, dm, priya, keyguard)
         } finally {
-            control(server, "delay_route", """{"operationId":"$PRESENCE_READ","ms":0}""")
+            control(server, "hold_route", """{"operationId":"$PRESENCE_READ","on":false}""")
+            session().voice.answerCheckMs = ANSWER_CHECK_MS
             wakeAndUnlock()
             if (lockScreenOff) shell("locksettings set-disabled true")
         }
@@ -267,8 +276,11 @@ class DeviceDmCallTest {
         val answer = hasText(IncomingCallText.ANSWER) and hasClickAction()
         DeviceUi.waitUntilAtLeastOneExists(compose, answer, timeoutMs)
         assertTrue("the ring is over the lock screen", keyguard.isKeyguardLocked)
-        control(server, "delay_route", """{"operationId":"$PRESENCE_READ","ms":$SLOW_MS}""")
+        // The server answers when this test says so; the app must not give up on it first.
+        session().voice.answerCheckMs = HELD_ANSWER_MS
+        control(server, "hold_route", """{"operationId":"$PRESENCE_READ"}""")
         compose.onNode(answer).whenStill(compose).performClick()
+        untilOnScreen()
         untilShown("connecting, with the call service up") {
             CallService.running && session().voice.call.value?.status == CallStatus.Connecting
         }
@@ -277,6 +289,7 @@ class DeviceDmCallTest {
         assertTrue("the server has not answered yet", session().voice.currentRoom() == null)
         assertTrue("the service runs", CallService.running)
         assertFalse("and is all that keeps core connected", ConnectionService.running)
+        control(server, "hold_route", """{"operationId":"$PRESENCE_READ","on":false}""")
         until("joined with the screen off") {
             session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
         }
@@ -353,10 +366,12 @@ class DeviceDmCallTest {
             assertEquals(Notification.CATEGORY_CALL, ringing.category)
             assertNotNull("the full-screen ring", ringing.fullScreenIntent)
             tap(action(ringing, Notification.EXTRA_ANSWER_INTENT, "Answer"))
+            untilOnScreen()
             untilShown("answered into the DM call") {
                 session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
             }
             until("the ring stopped") { posted(IncomingCallNotification.tag(dm)) == null }
+            assertTrue("under its service", CallService.running)
             leaveCall(server, dm, me)
             control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
 
@@ -438,7 +453,7 @@ class DeviceDmCallTest {
         /** `GET /dm-groups/{id}/voice-presence`, which an answer asks before it joins. */
         private const val PRESENCE_READ = "DmVoicePresenceController_getDmPresence"
 
-        /** Long enough to lock the phone meanwhile, short of the answer's own limit ([ANSWER_CHECK_MS]). */
-        private const val SLOW_MS = 5_000
+        /** The fake server's own limit on a hold. */
+        private const val HELD_ANSWER_MS = 60_000L
     }
 }

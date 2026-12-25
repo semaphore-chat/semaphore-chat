@@ -1,5 +1,5 @@
 /**
- * Sample communities for the new shell's dock and "All communities" sheet, from the mock-ups
+ * Sample communities for the shell's dock and "All communities" sheet, from the mock-ups
  * (`Couch Co-op`, `Lumen Studio`, `Friday LAN`; the user is alexk on moss.social), and a fixed load
  * state for the sheet's `useLoad`. Used by the stories and the piece tests.
  */

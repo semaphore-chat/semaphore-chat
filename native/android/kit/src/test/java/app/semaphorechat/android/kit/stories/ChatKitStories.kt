@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.SurfacePadding
+import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.chat.DayDivider
 import app.semaphorechat.android.kit.chat.ListSeparator
@@ -194,10 +195,38 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    Story("kit-attachments-save") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                FileTile("Q3 plan — final.pdf", "2.13 MB", Icons.Paperclip, onOpen = {}, onSave = {})
+                FileTile("a file name long enough that it cannot fit on one phone line at all.tar.gz", "10 MB", Icons.Paperclip, onOpen = {}, onSave = {})
+                AudioTile("theme.ogg", "625 KB", AudioPlayback("a-1", speedLabel = "1x"), onPlayPause = {}, onSeek = {}, onSpeed = {}, onSave = {})
+                AudioTile("voice memo.ogg", "1.2 MB", AudioPlayback("a-3", AudioPhase.Playing, 42_000, 185_000, speedLabel = "1.25x"), onPlayPause = {}, onSeek = {}, onSpeed = {}, onSave = {})
+                AudioTile("a paused recording with a very long name indeed.ogg", "2.8 MB", AudioPlayback("a-4", AudioPhase.Paused, 3_612_000, 7_200_000, speedLabel = "0.5x"), onPlayPause = {}, onSeek = {}, onSpeed = {}, onSave = {})
+            }
+        }
+    },
+    Story("kit-attachments-saving") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                FileTile("Q3 plan — final.pdf", "2.13 MB", Icons.Paperclip, onOpen = {}, onSave = {}, saving = true)
+                FileTile("a file name long enough that it cannot fit on one phone line at all.tar.gz", "10 MB", Icons.Paperclip, onOpen = {}, onSave = {}, saving = true)
+                FileTile("not being saved.txt", "2 KB", Icons.Paperclip, onOpen = {}, onSave = {})
+                AudioTile("theme.ogg", "625 KB", AudioPlayback("a-1", speedLabel = "1x"), onPlayPause = {}, onSeek = {}, onSpeed = {}, onSave = {}, saving = true)
+                AudioTile("voice memo.ogg", "1.2 MB", AudioPlayback("a-3", AudioPhase.Playing, 42_000, 185_000, speedLabel = "1.25x"), onPlayPause = {}, onSeek = {}, onSpeed = {}, onSave = {}, saving = true)
+            }
+        }
+    },
     Story("kit-uploads") {
         ChatPage {
             Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
                 UploadTile("notes.txt", "12 KB", onRemove = {})
+                // Pictures draw small once decoded; one that can't be read keeps the paperclip.
+                WithImages {
+                    UploadTile("sunset.png", "1.1 MB", onRemove = {}, picture = "sunset")
+                    UploadTile("skyline.png", "2.4 MB", progress = 0.35f, onRemove = {}, picture = "skyline")
+                    UploadTile("damaged.png", "3 KB", onRemove = {}, picture = "broken")
+                }
                 UploadTile("holiday.jpg", "4.2 MB", progress = 0f, onRemove = {})
                 UploadTile("holiday-2.jpg", "4.2 MB", progress = 0.6f, onRemove = {})
                 UploadTile("big.zip", "9.9 MB", failed = "The file is too large for this server", onRetry = {}, onRemove = {})
@@ -356,6 +385,26 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
                 )
                 MessageRow("Someone With A Display Name Long Enough To Never Fit On One Phone Row", "u-long", "8:23 PM", words("Long name."), authorColour = roleColour(STORY_ORANGE))
             }
+        }
+    },
+    Story("kit-message-row-marks") {
+        ChatPage {
+            MessageRow("Deploy bot", "w1", "8:19 PM", listOf(ChatPiece("Build 512 passed.")), tag = ChatKitText.APP_TAG)
+            MessageRow(
+                "An integration with a name far too long for one line on a phone", "w2", "8:20 PM",
+                listOf(ChatPiece("The tag and the time stay.")), tag = ChatKitText.APP_TAG, pinned = true,
+            )
+            MessageRow("Ada", "u1", "8:21 PM", listOf(ChatPiece("Pinned, and edited.")), pinned = true, edited = true)
+            MessageRow("Ada", "u1", "8:21 PM", listOf(ChatPiece("Pinned, on a continued row.")), pinned = true, continued = true)
+            MessageRow(
+                "Kofi", "u2", "8:22 PM", listOf(ChatPiece("The one you jumped to.")), highlighted = true,
+                quote = MessageQuoteItem("Ada", "the plan"), onOpenQuote = {},
+            )
+            MessageRow(
+                "Kofi", "u2", "8:23 PM", listOf(ChatPiece("A thread.")), replyCount = 12,
+                lastReply = "Last reply about 2 months ago", onOpenThread = {},
+            )
+            MessageRow("Mei", "u3", "8:24 PM", emptyList(), removed = true, removedBy = "Removed by Ada: posted the same advert for the fourth time today")
         }
     },
     Story("kit-reaction-chip") {

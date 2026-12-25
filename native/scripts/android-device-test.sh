@@ -29,6 +29,9 @@
 #     `scripts/test-stack.sh ls`, so one left by a SIGKILL shows up there and the next run in this
 #     checkout removes it. No network is created or removed; no other container is touched.
 #
+# SEMAPHORE_SKIP_JVM_TESTS=1 leaves android.sh's JVM tests out of step 2 (CI sets it: its APK job
+# runs them). Unset, they run.
+#
 # Two optional variables narrow a run, for a developer's loop (CI sets neither):
 #   ANDROID_TEST_CLASS      the instrumented tests to run (the runner's `class` argument), e.g.
 #                           app.semaphorechat.android.DeviceCallTeardownTest
@@ -186,6 +189,7 @@ if [ "${1:-}" != --inner ]; then
     -e "SEMAPHORE_DEMO_SIGNAL=$signal_dir" \
     -e "ANDROID_TEST_CLASS=${ANDROID_TEST_CLASS:-}" \
     -e "SEMAPHORE_LIVEKIT_PATCH=${SEMAPHORE_LIVEKIT_PATCH:-}" \
+    -e "SEMAPHORE_SKIP_JVM_TESTS=${SEMAPHORE_SKIP_JVM_TESTS:-}" \
     -e "ANDROID_TEST_ARGS=${ANDROID_TEST_ARGS:-}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android-device-test.sh --inner "$@" >/dev/null
@@ -284,7 +288,7 @@ echo no | avdmanager create avd --force -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_5 
   >"$EMULATOR_LOG" 2>&1 &
 emulator_pid=$!
 
-echo "=== x86_64 libraries, bindings, APK and the JVM test (android.sh --inner)"
+echo "=== x86_64 libraries, bindings, APK and the JVM tests unless skipped (android.sh --inner)"
 # Always on the patched SDK: SEMAPHORE_LIVEKIT_PATCH applies to the APK installed below only.
 SEMAPHORE_LIVEKIT_PATCH= SEMAPHORE_MOBILE_TEST_SUPPORT=1 ANDROID_ABIS=x86_64 \
   bash "$NATIVE_DIR/scripts/android.sh" --inner
@@ -471,6 +475,10 @@ echo "=== timings, avatar, Doze, teardown and telecom"
 # From the log saved for each test, not the device's: a full run overwrites that one, and with it what
 # a test that failed minutes ago had to say.
 find "$results" -name 'logcat-*.txt' -exec grep -haE " (SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown|SemaphorePublishLoop|SemaphoreTelecomTest|SemaphoreFakeControl) *: " {} + || true
+# The other side of a retried control: listed here, the first try arrived and its answer was lost;
+# not listed, the request never got here (#1621).
+echo "=== controls the fake server got again"
+grep 'was sent again' "$FAKE_LOG" || true
 
 # A crash ends the instrumentation with no stack trace in the results: print the device's.
 if [ "$gradle_status" != 0 ]; then

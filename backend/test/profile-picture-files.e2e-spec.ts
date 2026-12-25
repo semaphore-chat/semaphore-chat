@@ -1,3 +1,5 @@
+import { FileUploadService } from '@/file-upload/file-upload.service';
+import { HttpException } from '@nestjs/common';
 import * as request from 'supertest';
 import { DatabaseService } from '@/database/database.service';
 import {
@@ -222,8 +224,15 @@ describe('Profile picture files (e2e)', () => {
       (tx) => tx.$queryRaw`
         SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`,
     );
+  /** Deletes an upload of theirs: the status an HTTP caller would get. */
   const remove = (id: string) =>
-    http().delete(`/api/file-upload/${id}`).set('Authorization', auth());
+    app
+      .get(FileUploadService)
+      .remove(id, userId)
+      .then(
+        () => 200,
+        (error: HttpException) => error.getStatus(),
+      );
 
   it.each([['a profile save'], ['another delete']])(
     'settles storage when a file is deleted during %s',
@@ -234,11 +243,12 @@ describe('Profile picture files (e2e)', () => {
 
       const blocker = holdUser();
       await blocker.locked;
-      const one = (
-        other === 'a profile save' ? patch({ avatar: '' }) : remove(first)
-      ).then((res) => res.status);
+      const one =
+        other === 'a profile save'
+          ? patch({ avatar: '' }).then((res) => res.status)
+          : remove(first);
       await waitBlocked(1);
-      const two = remove(first).then((res) => res.status);
+      const two = remove(first);
       await waitBlocked(2);
       await blocker.release();
 
@@ -262,7 +272,7 @@ describe('Profile picture files (e2e)', () => {
   it('replaces a deleted picture while the clean-up job removes its row', async () => {
     const [first, second] = [await upload(), await upload()];
     await patch({ avatar: first }).expect(200);
-    await remove(first).expect(200);
+    expect(await remove(first)).toBe(200);
 
     // Stops the save while it has the user row
     const blocker = hold(

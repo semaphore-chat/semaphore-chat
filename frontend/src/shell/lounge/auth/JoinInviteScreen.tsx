@@ -1,6 +1,6 @@
 /**
  * Joining by invite in the Lounge: one card (kit SingleColumn), the invite
- * looked up exactly as the classic page looks it up. A signed-in member
+ * looked up before joining. A signed-in member
  * accepts it and lands in the first community joined (or home); a signed-out
  * visitor registers with the code from the link, which the server redeems as
  * part of registration, so the code is never shown as a field.
@@ -25,7 +25,7 @@ import {
 } from '../../../data/auth';
 import { RegisterForm } from './RegisterForm';
 
-/** The invite's expiry, written as the classic page writes it. */
+/** The invite's expiry. */
 function formatDate(date: Date | string): string {
   return new Date(date).toLocaleDateString('en-US', {
     year: 'numeric',
@@ -126,8 +126,8 @@ export function JoinInviteScreen(): JSX.Element {
     );
   }
 
-  // Registration redeems the code and joins its communities, then signs in,
-  // exactly as the classic join page's form does.
+  // Registration redeems the code and joins its communities, then signs in:
+  // there is nothing more to join here.
   const handleRegistered = (outcome: RegisterOutcome) => {
     if (outcome === 'signedIn') {
       navigate('/', { replace: true });

@@ -167,7 +167,7 @@ PW_AS_CALLER='for d in "$PW_ROOT"/frontend/node_modules "$PW_ROOT"/backend/node_
 echo -e "${GREEN}== Voice E2E ==${NC}"
 if [ "$PLAYWRIGHT_MODE" = docker ]; then
   # The frontend and its workspace deps only, without install scripts (no
-  # Electron download, no native builds): Playwright and tsc need none.
+  # native builds): Playwright and tsc need none.
   echo -e "${YELLOW}Installing frontend node_modules and building shared/dist in $PW_IMAGE...${NC}"
   # shellcheck disable=SC2016 # expanded by the container's bash
   # CI=1: without a terminal, pnpm otherwise refuses to replace a node_modules.

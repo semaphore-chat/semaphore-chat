@@ -3,11 +3,8 @@ import { renderHook, act } from '@testing-library/react';
 import { DisconnectReason, type Room } from 'livekit-client';
 import { useVoiceForegroundResync, REJOIN_BACKOFF_MS } from '../../hooks/useVoiceForegroundResync';
 import { VoiceActionType, VoiceEndReason, VoiceSessionType, type VoiceState } from '../../contexts/VoiceContext';
-import { VideoLayoutMode } from '../../types/videoLayout';
 import { ROOM_EVENT, CONNECTION_STATE } from '../../features/voice/livekitEvents';
 import { cancelVoiceReconnect } from '../../features/voice/reconnectControl';
-import { createElectronWrapper } from '../test-utils/wrappers';
-import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
 import { setCallMicMuted } from '../../features/voice/callMic';
 
 const mockDispatch = vi.fn();
@@ -59,8 +56,6 @@ function createVoiceState(overrides: Partial<VoiceState> = {}): VoiceState {
     currentDmGroupId: null,
     dmGroupName: null,
     isDeafened: false,
-    showVideoTiles: false,
-    pipCollapsed: false,
     screenShareAudioFailed: false,
     selectedAudioInputId: null,
     selectedAudioOutputId: null,
@@ -70,10 +65,6 @@ function createVoiceState(overrides: Partial<VoiceState> = {}): VoiceState {
     watchingCameras: new Set<string>(),
     watchingScreenShares: new Set<string>(),
     hiddenLocalTiles: new Set<string>(),
-    stageMounted: false,
-    layoutMode: VideoLayoutMode.Grid,
-    pinnedTileId: null,
-    spotlightTileId: null,
     reconnect: null,
     lastEnded: null,
     joinFailure: null,
@@ -697,69 +688,6 @@ describe('useVoiceForegroundResync', () => {
 
       expect(actions.joinVoiceChannel).not.toHaveBeenCalled();
       expect(reconnectDispatches()).toHaveLength(0);
-    });
-  });
-
-  describe('Electron wake from sleep', () => {
-    it('runs the resync check when the system resumes', async () => {
-      let emitResume: ((event: 'resume' | 'unlock-screen') => void) | undefined;
-      const unsubscribe = vi.fn();
-      const onSystemResume = vi.fn((callback: (event: 'resume' | 'unlock-screen') => void) => {
-        emitResume = callback;
-        return unsubscribe;
-      });
-      const room = createMockRoom({ canPlaybackAudio: false });
-      const { unmount } = renderHook(
-        () => useVoiceForegroundResync({ room: room as unknown as Room, state: createVoiceState(), actions: createActions() }),
-        { wrapper: createElectronWrapper(createFakeElectronAPI({ onSystemResume })) },
-      );
-
-      expect(onSystemResume).toHaveBeenCalledTimes(1);
-      await act(async () => {
-        emitResume!('resume');
-        await Promise.resolve();
-      });
-      expect(room.startAudio).toHaveBeenCalled();
-
-      unmount();
-      expect(unsubscribe).toHaveBeenCalled();
-    });
-
-    it('rejoins a call that died while the lid was closed', async () => {
-      let emitResume: ((event: 'resume' | 'unlock-screen') => void) | undefined;
-      const actions = createActions();
-      renderHook(
-        () => useVoiceForegroundResync({ room: deadRoom() as unknown as Room, state: createVoiceState(), actions }),
-        {
-          wrapper: createElectronWrapper(
-            createFakeElectronAPI({
-              onSystemResume: (callback: (event: 'resume' | 'unlock-screen') => void) => {
-                emitResume = callback;
-                return () => {};
-              },
-            }),
-          ),
-        },
-      );
-
-      await act(async () => {
-        emitResume!('unlock-screen');
-        await Promise.resolve();
-      });
-      await advance(REJOIN_BACKOFF_MS[0]);
-
-      expect(actions.joinVoiceChannel).toHaveBeenCalledTimes(1);
-    });
-
-    it('works on older desktop builds without onSystemResume', () => {
-      const api = createFakeElectronAPI();
-      delete (api as Partial<typeof api>).onSystemResume;
-      expect(() =>
-        renderHook(
-          () => useVoiceForegroundResync({ room: null, state: createVoiceState(), actions: createActions() }),
-          { wrapper: createElectronWrapper(api) },
-        )
-      ).not.toThrow();
     });
   });
 });

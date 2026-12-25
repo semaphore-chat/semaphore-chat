@@ -73,7 +73,7 @@ class CommunityAdminStoreTest {
         override suspend fun createInvite(communityId: String, draft: InviteDraft): String {
             createGate?.await()
             val fails = answers?.let { CompletableDeferred<Boolean>().also(it::add).await() } ?: false
-            if (createFails || fails) throw CoreException.Failed("FORBIDDEN (403): Missing permissions")
+            if (createFails || fails) throw CoreException.Server("FORBIDDEN", 403u, "Missing permissions", false, null)
             created += draft
             return "new${created.size}"
         }

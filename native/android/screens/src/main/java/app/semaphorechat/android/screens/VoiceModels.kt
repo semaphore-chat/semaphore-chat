@@ -9,7 +9,6 @@ package app.semaphorechat.android.screens
 
 import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.AudioOutputKind
-import app.semaphorechat.android.kit.voice.PUSH_TO_TALK_BUTTON
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.liveLine
 
@@ -21,9 +20,6 @@ import app.semaphorechat.android.kit.voice.liveLine
 
 /** `VoiceStatus`. */
 enum class CallStatus { Disconnected, Connecting, Connected, Reconnecting }
-
-/** `VoiceJoinMode`: which join controls the channel offers. */
-enum class JoinMode { None, ListenOnly, Full }
 
 /** The call you are in, or joining. [reconnectAttempt] is `VoiceView.reconnect_attempt`. */
 data class VoiceCallModel(
@@ -83,88 +79,8 @@ data class ParticipantSheetState(
 /** The Remove confirm: running, or refused with [error]. */
 data class RemovalState(val busy: Boolean = false, val error: String? = null)
 
-/** `VoiceView.ended`: the call that is over, and whether it was lost while reconnecting. */
-data class CallEndedModel(val roomName: String, val whileReconnecting: Boolean)
-
-/** `VoicePreJoinView` plus what the device says about the microphone. */
-data class PrejoinModel(
-    val roomName: String,
-    /** Who is in the call now; `null` until the presence read has come back. */
-    val people: List<PersonItem>?,
-    val mode: JoinMode,
-    /** The user refused the microphone permission: the join can only listen. */
-    val micDenied: Boolean = false,
-    /** When the community timeout ends, already formatted ("6:12 PM"); `null` without one. */
-    val timedOutUntil: String? = null,
-    /** The room of the call you are in now, when it is another one. */
-    val elsewhere: String? = null,
-    /** The join from this sheet that is running, as its muted flag; `null` when none is. */
-    val joiningMuted: Boolean? = null,
-)
-
 /** The mic is off: a moderator muted you, or you muted yourself. Deafening does not mute it. */
 fun micOff(model: VoiceCallModel): Boolean = model.muted || model.serverMuted
-
-/** The mic button's name while the call has no microphone permission: pressing asks for it. */
-const val MIC_PERMISSION_LABEL = "Allow the microphone to speak"
-
-/** The mic button's accessible name: "Unmute" only where a press turns the mic back on. */
-fun micButtonLabel(model: VoiceCallModel): String = when {
-    model.serverMuted -> "Muted by a moderator"
-    !model.micAllowed -> MIC_PERMISSION_LABEL
-    model.muted -> "Unmute"
-    else -> "Mute"
-}
-
-/** The talk button's accessible name: pressing it is holding it down, in words TalkBack reads. */
-const val PUSH_TO_TALK_LABEL = PUSH_TO_TALK_BUTTON
-const val PUSH_TO_TALK_HELD_LABEL = "Talking"
-
-/**
- * Whether the talk button holds the mic open now. With the mic muted or not allowed the button
- * cannot hold anything: it is a tap that unmutes or asks for the permission instead (as Mute is),
- * and a moderator's mute leaves it disabled.
- */
-fun pushToTalkCanHold(model: VoiceCallModel): Boolean = model.micAllowed && !micOff(model)
-
-/** The talk button's name: "Talking" while held, or the mute button's when a tap unmutes. */
-fun pushToTalkButtonLabel(model: VoiceCallModel): String = when {
-    !pushToTalkCanHold(model) -> micButtonLabel(model)
-    model.pushToTalkHeld -> PUSH_TO_TALK_HELD_LABEL
-    else -> PUSH_TO_TALK_LABEL
-}
-
-/** What shows under the talk button. */
-fun pushToTalkCaption(model: VoiceCallModel): String = when {
-    !pushToTalkCanHold(model) -> "Muted"
-    model.pushToTalkHeld -> "Talking"
-    else -> "Hold"
-}
-
-/** The talk button's state, as TalkBack reads it. */
-fun pushToTalkButtonState(model: VoiceCallModel): String = when {
-    model.serverMuted -> "Muted by a moderator"
-    !pushToTalkCanHold(model) -> "Muted"
-    model.pushToTalkHeld -> "Talking"
-    else -> "Not talking"
-}
-
-/**
- * The talk button works once connected: held when the mic can talk, or tapped to unmute or ask for
- * the permission. A moderator's mute cannot be lifted here, so the button stays disabled.
- */
-fun pushToTalkButtonEnabled(model: VoiceCallModel): Boolean =
-    model.status != CallStatus.Connecting && !model.serverMuted
-
-/** The camera button's name while the device has not given the app the CAMERA permission. */
-const val CAMERA_PERMISSION_LABEL = "Allow the camera to turn on"
-
-/** The camera button's accessible name: "Turn off camera" only while it is published. */
-fun cameraButtonLabel(model: VoiceCallModel): String = when {
-    model.cameraOn -> "Turn off camera"
-    !model.cameraAllowed -> CAMERA_PERMISSION_LABEL
-    else -> "Turn on camera"
-}
 
 /** The call screen's line when Telecom would not resume a held call. */
 const val RESUME_REFUSED_TEXT = "Couldn't resume. End the other call first."
@@ -172,9 +88,6 @@ const val RESUME_REFUSED_TEXT = "Couldn't resume. End the other call first."
 /** The error line the call shows. */
 fun callErrorLine(model: VoiceCallModel): String? =
     model.error
-
-/** The camera button's state, as TalkBack reads it. */
-fun cameraButtonState(model: VoiceCallModel): String = if (model.cameraOn) "On" else "Off"
 
 /**
  * The line under the room's name: a mic that is still live while deafened gets the desktop bar's
@@ -213,63 +126,10 @@ fun speakingNames(people: List<VoiceParticipant>): List<String> =
 /** "3 here" in the call's header; the empty room says so. */
 fun hereLine(count: Int): String = if (count == 0) "Nobody's here yet" else "$count here"
 
-/** The count under the pre-join's name (the desktop's `count_label`); `null` while loading. */
-fun prejoinCountLine(people: List<PersonItem>?): String? = when (people?.size) {
-    null -> null
-    0 -> "Nobody's here yet"
-    1 -> "1 person here"
-    else -> "${people.size} people here"
-}
-
-/** One button on the pre-join sheet. [muted] is how the join starts. */
-data class JoinAction(val label: String, val muted: Boolean, val primary: Boolean)
-
-/**
- * The join buttons: "Join voice" and "Join muted" when you may speak, "Join to listen" when the
- * mic is off for you (a text-only role, a timeout, or the permission refused), none without
- * permission to connect.
- */
-fun joinActions(mode: JoinMode, micDenied: Boolean): List<JoinAction> = when {
-    mode == JoinMode.None -> emptyList()
-    mode == JoinMode.ListenOnly || micDenied -> listOf(JoinAction("Join to listen", muted = true, primary = true))
-    else -> listOf(
-        JoinAction("Join voice", muted = false, primary = true),
-        JoinAction("Join muted", muted = true, primary = false),
-    )
-}
-
-const val NO_JOIN_PERMISSION = "You don't have permission to join this voice channel."
-
-/** What sits under the join buttons: why the join only listens. */
-fun prejoinNote(model: PrejoinModel): String? = when {
-    model.mode == JoinMode.None -> null
-    model.mode == JoinMode.ListenOnly -> model.timedOutUntil
-        ?.let { "You can listen, but you can't speak until $it" }
-        ?: "You can listen but not speak here"
-    else -> null
-}
-
-/** The pre-join shows the way to Settings: the mic is off for good and the room would let us speak. */
-fun showMicSettingsAlert(model: PrejoinModel): Boolean = model.micDenied && model.mode == JoinMode.Full
-
-const val MIC_OFF_ALERT = "Microphone access is off, so you'll join to listen."
 const val MIC_SETTINGS_TITLE = "Microphone access is off"
 const val MIC_SETTINGS_TEXT = "To speak in calls, allow the microphone for Semaphore in Settings."
 const val CAMERA_SETTINGS_TITLE = "Camera access is off"
 const val CAMERA_SETTINGS_TEXT = "To turn your camera on in calls, allow the camera for Semaphore in Settings."
-
-/** "You're in “X”. Joining moves you here." */
-fun elsewhereNote(room: String): String = "You're in “$room”. Joining moves you here."
-
-/** The title and text of the call-ended notice (the desktop's `ended_notice`). */
-fun callEndedTitle(model: CallEndedModel): String =
-    if (model.whileReconnecting) "Lost connection to voice and could not reconnect" else "The call ended"
-
-fun callEndedMessage(model: CallEndedModel): String =
-    if (model.whileReconnecting) "Check your connection, then try again." else "You're no longer in the voice call."
-
-/** Only a call lost while reconnecting offers Retry. */
-fun CallEndedModel.retry(): Boolean = whileReconnecting
 
 /**
  * Your own connection, as the call's header shows it: reconnecting while the call is, else what

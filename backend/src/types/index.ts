@@ -1,1 +1,1 @@
-export * from './express';
+export type * from './express';

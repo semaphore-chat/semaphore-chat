@@ -1,5 +1,5 @@
 /**
- * Instance admin > Roles (#848 C4): the instance-level roles and their permissions, as the classic Roles page edits
+ * Instance admin > Roles (#848 C4): the instance-level roles and their permissions, as the Roles page edits
  * them. The list is `READ_INSTANCE_SETTINGS`; create, update and delete are `UPDATE_INSTANCE_SETTINGS`; a role's users
  * are `READ_USER`; assigning or removing one is `UPDATE_USER` (`roles.controller.ts`).
  *

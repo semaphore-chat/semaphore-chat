@@ -1,4 +1,4 @@
-/** The new shell says when a clip asked for here is saved, or could not be (`useReplayClipJobs`). */
+/** The shell says when a clip asked for here is saved, or could not be (`useReplayClipJobs`). */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import { ServerEvents } from '@semaphore-chat/shared';

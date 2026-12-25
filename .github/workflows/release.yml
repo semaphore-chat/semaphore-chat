@@ -1,28 +1,37 @@
 name: Release
 
-# The GitHub release of a `vX.Y.Z` tag: one release for the server, the web app, the Electron
-# desktop app and the native clients. docker-publish.yml and helm-publish.yml run on the same tag
-# on their own and never touch the GitHub release.
+# The GitHub release of a `vX.Y.Z` tag: one release for the server, the web app and the native
+# clients. docker-publish.yml and helm-publish.yml run on the same tag on their own and never
+# touch the GitHub release.
 #
-#   - Builds Electron (electron-build.yml, called) and native (native-build-release.yml, called:
-#     the Linux packages, the Windows zip and installer, the signed APK, latest.json signed with
-#     NATIVE_UPDATE_SIGNING_KEY), then `assemble` combines them (.github/scripts/combine-release.py)
-#     with one SHA256SUMS and one body (.github/scripts/release-notes.sh), read-only.
+#   - Builds native (native-build-release.yml, called: the Linux packages, the Windows zip and
+#     installer, the signed APK, latest.json signed with NATIVE_UPDATE_SIGNING_KEY), then
+#     `assemble` turns it into the release (.github/scripts/combine-release.py) with one
+#     SHA256SUMS and one body (.github/scripts/release-notes.sh), read-only.
 #   - `publish` is the only job that creates or edits the release (`feed` writes too, only to
 #     the feed release), so nothing races: it creates a DRAFT with every asset, checks them, then
-#     publishes it as the repository's Latest (which the Electron app's updater reads); then the
-#     `feed` job moves the native update feed (native-preview-feed). Neither updater ever sees a
-#     release with half its files, and both jobs are re-runnable on their own.
-#   - A native failure fails the release. The dispatch input include_native=false is the escape
-#     hatch: Electron only, the feed left alone (it isn't for a tag push; see packaging.md).
+#     publishes it as the repository's Latest (which the stable download links follow); then the
+#     `feed` job moves the native update feed (native-preview-feed). Nobody, human or updater,
+#     sees a release with half its files, and both jobs are re-runnable on their own.
+#   - A native failure fails the release.
+#   - A release of one app builds only that one. The other's update-feed entries and fixed-name
+#     downloads are carried over from the newest release that shipped that app, checked by
+#     signature, size and SHA-256. Desktop only is titled `Desktop X.Y.Z`.
+#   - `prepare` reads which parts the release ships from the `Parts:` line of its CHANGELOG.md
+#     section (.github/scripts/release-parts.sh; no line: all of them), and fails on a wrong one.
+#     Without the server this workflow runs as usual (docker-publish.yml and helm-publish.yml
+#     publish nothing). Server only: nothing native is built, the release has notes and no files,
+#     is titled `Server X.Y.Z`, stays off "Latest", and the feed doesn't move.
 #
 # Dry runs: a pull request that touches the release plumbing, and every manual dispatch, build
-# everything, sign with throwaway keys, use no secret, create no tag or release, and upload the
-# whole release (its assets and notes.md) as the workflow artifact `release-<version>`. A pull
-# request builds the next minor version after the newest v* tag. Publishing is by tag push only:
+# what the release would ship, sign with throwaway keys, use no secret, create no tag or release,
+# and upload the whole release (its assets and notes.md) as the workflow artifact
+# `release-<version>`. A pull request builds the next minor version after the newest v* tag; one
+# that changes only the notes, parts or feed scripts builds no app
+# (.github/scripts/release-needs-build.sh). Publishing is by tag push only:
 # a tag pushed by this workflow's token wouldn't start docker-publish.yml and helm-publish.yml.
-# Tags are plain vX.Y.Z: a pre-release tag (v1.0.0-rc.1) still gets images and the chart from
-# docker-publish.yml and helm-publish.yml, but this workflow refuses it, so no GitHub release.
+# Tags are plain vX.Y.Z: this workflow, docker-publish.yml and helm-publish.yml each refuse a
+# pre-release tag (v1.0.0-rc.1).
 # See CLAUDE.md, "Cutting a release", and native/docs/packaging.md, "Releasing".
 
 on:
@@ -35,22 +44,17 @@ on:
         description: 'Version to dry-run, X.Y.Z (nothing is published; push the tag to release)'
         type: string
         required: true
-      include_native:
-        description: 'Build and ship the native clients (off: Electron only, feed untouched)'
-        type: boolean
-        default: true
-      electron_source_ref:
-        description: 'Build Electron from this branch, tag or SHA (empty: ELECTRON_SOURCE_REF)'
-        type: string
-        required: false
   pull_request:
     paths:
       - '.github/workflows/release.yml'
       - '.github/workflows/native-build-release.yml'
-      - '.github/workflows/electron-build.yml'
       - '.github/scripts/combine-release.py'
       - '.github/scripts/release-notes.sh'
       - '.github/scripts/test-combine-release.sh'
+      - '.github/scripts/release-parts.sh'
+      - '.github/scripts/release-version.sh'
+      - '.github/scripts/release-needs-build.sh'
+      - '.github/scripts/test-release-parts.sh'
       - 'native/scripts/assemble-release.py'
       - 'native/scripts/release-notes.sh'
       - 'native/scripts/update-feed.sh'
@@ -59,6 +63,7 @@ on:
       - '.github/workflows/native-package.yml'
       - 'native/scripts/manifest-signature.sh'
       - 'native/scripts/check-manifest.py'
+      - 'native/scripts/previous-manifest.sh'
       - 'native/scripts/android.sh'
       - 'native/scripts/android-version-code.sh'
       - 'native/packaging/**'
@@ -69,11 +74,6 @@ concurrency:
 
 permissions:
   contents: read
-
-env:
-  # The branch, tag or commit SHA the Electron app is built from; everything else, the version
-  # included, comes from the released commit. Empty: Electron is built from that commit too.
-  ELECTRON_SOURCE_REF: electron-classic
 
 jobs:
   prepare:
@@ -86,16 +86,26 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       publish: ${{ steps.meta.outputs.publish }}
-      include_native: ${{ steps.meta.outputs.include_native }}
       previous: ${{ steps.meta.outputs.previous }}
-      electron_source_ref: ${{ steps.meta.outputs.electron_source_ref }}
+      apps: ${{ steps.parts.outputs.apps }}
+      desktop: ${{ steps.parts.outputs.desktop }}
+      android: ${{ steps.parts.outputs.android }}
+      previous_tag: ${{ steps.parts.outputs.previous_tag }}
+      server_tag: ${{ steps.parts.outputs.server_tag }}
+      desktop_tag: ${{ steps.parts.outputs.desktop_tag }}
+      android_tag: ${{ steps.parts.outputs.android_tag }}
+      build: ${{ steps.build.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Not on the tag: a test fault must not stop a release that passed them before.
       - name: Test the release scripts
-        run: .github/scripts/test-combine-release.sh
+        if: github.event_name != 'push'
+        run: |
+          .github/scripts/test-combine-release.sh
+          .github/scripts/test-release-parts.sh
       - name: Resolve the version, the tag and whether this publishes
         id: meta
         env:
@@ -104,11 +114,8 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           INPUT_VERSION: ${{ inputs.version }}
-          INPUT_NATIVE: ${{ inputs.include_native }}
-          INPUT_SOURCE_REF: ${{ inputs.electron_source_ref }}
         run: |
           set -euo pipefail
-          include_native=true
           publish=false
           case "$EVENT" in
             push)
@@ -117,12 +124,11 @@ jobs:
               publish=true
               ;;
             workflow_dispatch)
-              # From a branch only: called workflows see the caller's ref, and a tag ref (say an
-              # electron-v* one) must never look like a tag push to them.
+              # From a branch only: called workflows see the caller's ref, and a tag ref must
+              # never look like a tag push to them.
               [ "$REF_TYPE" = branch ] \
                 || { echo "::error::dispatch a dry run from a branch, not a $REF_TYPE ($REF_NAME)"; exit 1; }
               version="${INPUT_VERSION#v}"
-              [ "$INPUT_NATIVE" = false ] && include_native=false
               ;;
             pull_request)
               newest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)"
@@ -132,19 +138,10 @@ jobs:
               ;;
             *) echo "::error::unexpected event $EVENT"; exit 1 ;;
           esac
-          # Native builds plain X.Y.Z only (the Windows package step and the Android versionCode
-          # take no suffix). Electron alone also takes a pre-release suffix.
-          if [ "$include_native" = true ]; then
-            [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-              || { echo "::error::version '$version' is not X.Y.Z (a release with native needs a plain version; dispatch with include_native off to dry-run anything else)"; exit 1; }
-          else
-            [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] \
-              || { echo "::error::version '$version' is not a semantic version"; exit 1; }
-          fi
+          # Plain X.Y.Z only: the Windows package step and the Android versionCode take no suffix.
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || { echo "::error::version '$version' is not X.Y.Z"; exit 1; }
           tag="v$version"
-          electron_source_ref="${INPUT_SOURCE_REF:-$ELECTRON_SOURCE_REF}"
-          [[ "$electron_source_ref" =~ ^[A-Za-z0-9._/-]*$ ]] \
-            || { echo "::error::the Electron source ref is not a branch, tag or commit SHA"; exit 1; }
           # native-v* is the retired native-only release path; its tags (native-v0.1.0, native-v0.1.1)
           # still exist. One version, one build: such a tag of this version would clash with it.
           if git rev-parse --quiet --verify "refs/tags/native-v$version" >/dev/null; then
@@ -158,36 +155,45 @@ jobs:
             echo "version=$version"
             echo "tag=$tag"
             echo "publish=$publish"
-            echo "include_native=$include_native"
             echo "previous=$previous"
-            echo "electron_source_ref=$electron_source_ref"
           } >> "$GITHUB_OUTPUT"
           {
             echo "### Release $version"
             echo "- tag: \`$tag\` (previous: \`${previous:-none}\`)"
             echo "- publishes: **$publish**"
-            echo "- native: **$include_native**"
-            echo "- Electron source: \`${electron_source_ref:-the released commit}\`"
           } >> "$GITHUB_STEP_SUMMARY"
-
-  electron:
-    name: Electron
-    needs: prepare
-    # electron-build.yml's create-release job (electron-v* tags only, skipped here) asks for
-    # contents: write, and a called workflow may not ask for more than its caller grants, even for
-    # a job that doesn't run. Its build jobs stay read-only under its workflow-level permissions.
-    permissions:
-      contents: write
-    uses: ./.github/workflows/electron-build.yml
-    with:
-      version: ${{ needs.prepare.outputs.version }}
-      platforms: all
-      source_ref: ${{ needs.prepare.outputs.electron_source_ref }}
+      - name: Which parts this release ships
+        id: parts
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_PARTS_CHECK_PUBLISHED: '1'
+        run: |
+          set -euo pipefail
+          parts="$(.github/scripts/release-parts.sh "$VERSION")"
+          echo "$parts" >> "$GITHUB_OUTPUT"
+          {
+            echo '```'
+            echo "$parts"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Whether a dry run needs to build the apps
+        id: build
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          build=true
+          if [ "$EVENT" = pull_request ]; then
+            # HEAD is the PR's merge commit, HEAD^1 its base.
+            changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
+            build="$(.github/scripts/release-needs-build.sh <<<"$changed")"
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
   native:
     name: Native
     needs: prepare
-    if: needs.prepare.outputs.include_native == 'true'
+    if: needs.prepare.outputs.apps == 'true' && needs.prepare.outputs.build == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/native-build-release.yml
@@ -195,6 +201,9 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       tag: ${{ needs.prepare.outputs.tag }}
       sign: ${{ needs.prepare.outputs.publish == 'true' }}
+      desktop: ${{ needs.prepare.outputs.desktop == 'true' }}
+      android: ${{ needs.prepare.outputs.android == 'true' }}
+      previous_tag: ${{ needs.prepare.outputs.previous_tag }}
     # Only a publishing run gets the keys; a dry run gets none.
     secrets:
       NATIVE_UPDATE_SIGNING_KEY: ${{ needs.prepare.outputs.publish == 'true' && secrets.NATIVE_UPDATE_SIGNING_KEY || '' }}
@@ -203,14 +212,16 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
       ANDROID_KEY_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
 
-  # Read-only: combines the two builds into exactly the release's assets and its body.
+  # Read-only: turns the native build into exactly the release's assets and its body. It runs when
+  # the native build succeeded, or was skipped on purpose (no app in this release, or a dry run of
+  # a script-only change). A failed or cancelled native build never gets here.
   assemble:
     name: Assemble the release
-    needs: [prepare, electron, native]
-    if: |
-      always() && needs.prepare.result == 'success' && needs.electron.result == 'success' &&
-      (needs.native.result == 'success' ||
-       (needs.prepare.outputs.include_native == 'false' && needs.native.result == 'skipped'))
+    needs: [prepare, native]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.native.result == 'success' || (needs.native.result == 'skipped' &&
+      (needs.prepare.outputs.apps == 'false' || needs.prepare.outputs.build == 'false')))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -219,52 +230,84 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ needs.prepare.outputs.tag }}
       PREVIOUS: ${{ needs.prepare.outputs.previous }}
-      INCLUDE_NATIVE: ${{ needs.prepare.outputs.include_native }}
       PUBLISH: ${{ needs.prepare.outputs.publish }}
+      APPS: ${{ needs.prepare.outputs.apps }}
+      DESKTOP: ${{ needs.prepare.outputs.desktop }}
+      ANDROID: ${{ needs.prepare.outputs.android }}
+      PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
+      SERVER_TAG: ${{ needs.prepare.outputs.server_tag }}
+      DESKTOP_TAG: ${{ needs.prepare.outputs.desktop_tag }}
+      ANDROID_TAG: ${{ needs.prepare.outputs.android_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Download the Electron Windows files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: windows-*
-          path: built/electron
-          merge-multiple: true
-      - name: Download the Electron Linux files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: linux-*
-          path: built/electron
-          merge-multiple: true
       - name: Download the native release
-        if: env.INCLUDE_NATIVE == 'true'
+        if: needs.native.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: native-release-${{ needs.prepare.outputs.version }}
           path: built/native
-      - name: Combine the assets
+      # A release of one app: the other's fixed-name downloads, from the releases latest.json names.
+      # combine-release.py checks their size and SHA-256.
+      - name: Download the carried-over packages
+        if: needs.native.result == 'success' && needs.prepare.outputs.previous_tag != ''
         run: |
           set -euo pipefail
-          native=()
-          [ "$INCLUDE_NATIVE" = true ] && native=(--native built/native)
-          signature=()
-          [ "$PUBLISH" = true ] && [ "$INCLUDE_NATIVE" = true ] && signature=(--require-signature)
+          left_out=android
+          [ "$DESKTOP" = true ] || left_out=desktop
+          native/scripts/previous-manifest.sh "$PREVIOUS_TAG" "$left_out" "$GITHUB_REPOSITORY" previous
+          manifest="$(find built/native -name latest.json)"
+          releases="https://github.com/$GITHUB_REPOSITORY/releases/download"
+          urls="$(jq -r '.artifacts[].url' "$manifest")"
+          mkdir -p carried
+          while IFS= read -r url; do
+            # This release's own files, and the zip, which has no fixed name.
+            [[ "$url" != "$releases/$TAG/"* && "$url" != *.zip ]] || continue
+            [[ "$url" == "$releases/"* && "${url#"$releases/"}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+/[A-Za-z0-9._-]+$ ]] \
+              || { echo "::error::$url is not a release asset of this repository"; exit 1; }
+            curl -fsSL --proto '=https' --connect-timeout 10 --max-time 600 --retry 3 \
+              -o "carried/${url##*/}" "$url"
+          done <<<"$urls"
+      - name: Combine the assets
+        if: needs.native.result == 'success'
+        run: |
+          set -euo pipefail
+          options=()
+          [ "$PUBLISH" = true ] && options=(--require-signature)
+          if [ -n "$PREVIOUS_TAG" ]; then
+            parts=desktop
+            [ "$DESKTOP" = true ] || parts=android
+            options+=(--parts "$parts" --carried carried)
+          fi
           python3 .github/scripts/combine-release.py --version "$VERSION" \
-            --electron built/electron "${native[@]}" "${signature[@]}" --out release/assets
-      - name: Check native-latest.json names only this release's files
-        if: env.INCLUDE_NATIVE == 'true'
+            --native built/native "${options[@]}" --out release/assets
+      # Each entry is a file of this release or, for an app it leaves out, the previous entry.
+      - name: Check native-latest.json names this release's files and carried entries
+        if: needs.native.result == 'success'
         run: |
           set -euo pipefail
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-          [ "$(jq -r .notes_url release/assets/native-latest.json)" = "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" ] \
-            || { echo "::error::notes_url is not this release's page"; exit 1; }
-          for url in $(jq -r '.artifacts[].url' release/assets/native-latest.json); do
+          manifest=release/assets/native-latest.json
+          files=()
+          urls="$(jq -r '.artifacts[].url' "$manifest")"
+          while IFS= read -r url; do
             name="${url##*/}"
-            [ "$url" = "$base/$name" ] || { echo "::error::$url is not an asset URL of $TAG"; exit 1; }
+            [ "$url" = "$base/$name" ] || continue
             [ -f "release/assets/$name" ] || { echo "::error::$name is not among the assets"; exit 1; }
-          done
+            files+=("release/assets/$name")
+          done <<<"$urls"
+          expected=0
+          [ "$DESKTOP" != true ] || expected=5
+          [ "$ANDROID" != true ] || expected=$((expected + 1))
+          [ "${#files[@]}" -eq "$expected" ] \
+            || { echo "::error::${#files[@]} entries point at $TAG, not $expected"; exit 1; }
+          previous=()
+          [ -z "$PREVIOUS_TAG" ] || previous=(--previous previous/native-latest.json)
+          python3 native/scripts/check-manifest.py "${previous[@]}" --base-url "$base" \
+            --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+            "$manifest" "${files[@]}"
       - name: Release notes
         run: |
           set -euo pipefail
@@ -277,15 +320,15 @@ jobs:
             echo
             git log --first-parent --no-merges --max-count=300 --format='- %s (%h)' "$range"
           } > release/notes/changes.md
-          native=()
-          if [ "$INCLUDE_NATIVE" = true ]; then
-            cp built/native/notes.md release/notes/native.md
-            native=(release/notes/native.md)
-          fi
+          # The apps' section (release-notes.sh below ignores it when no app is in the release).
+          native/scripts/release-notes.sh --section "$VERSION" HEAD "$GITHUB_REPOSITORY" \
+            > release/notes/native.md
           .github/scripts/release-notes.sh "$VERSION" "$GITHUB_REPOSITORY" \
-            release/notes/changes.md "${native[@]}" > release/notes.md
+            release/notes/changes.md release/notes/native.md > release/notes.md
           cat release/notes.md >> "$GITHUB_STEP_SUMMARY"
-          ( cd release/assets && ls -l && sha256sum --quiet -c SHA256SUMS )
+          if [ -d release/assets ]; then
+            ( cd release/assets && ls -l && sha256sum --quiet -c SHA256SUMS )
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-${{ needs.prepare.outputs.version }}
@@ -299,7 +342,7 @@ jobs:
   publish:
     name: Publish the release
     needs: [prepare, assemble]
-    if: needs.prepare.outputs.publish == 'true' && needs.assemble.result == 'success'
+    if: ${{ !cancelled() && needs.prepare.outputs.publish == 'true' && needs.assemble.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -308,7 +351,11 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ needs.prepare.outputs.tag }}
       PREVIOUS: ${{ needs.prepare.outputs.previous }}
-      INCLUDE_NATIVE: ${{ needs.prepare.outputs.include_native }}
+      APPS: ${{ needs.prepare.outputs.apps }}
+      ANDROID: ${{ needs.prepare.outputs.android }}
+      SERVER_TAG: ${{ needs.prepare.outputs.server_tag }}
+      DESKTOP_TAG: ${{ needs.prepare.outputs.desktop_tag }}
+      ANDROID_TAG: ${{ needs.prepare.outputs.android_tag }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -320,10 +367,23 @@ jobs:
           name: release-${{ needs.prepare.outputs.version }}
           path: out
       - name: Verify the native signature again
-        if: env.INCLUDE_NATIVE == 'true'
+        if: env.APPS == 'true'
         run: |
           native/scripts/manifest-signature.sh verify \
             native/packaging/update-signing-key.pub.pem out/assets/native-latest.json
+      # A server-only release has no files, its own title, and leaves "Latest" (which the app
+      # download links follow) where it is.
+      - name: Title, files and Latest
+        run: |
+          # Obtainium is told to look for "Semaphore Chat ...": only a release with a new APK.
+          if [ "$APPS" = true ]; then
+            if [ "$ANDROID" = true ]; then title="Semaphore Chat $VERSION"; else title="Desktop $VERSION"; fi
+            echo "TITLE=$title" >> "$GITHUB_ENV"
+            echo "LATEST=true" >> "$GITHUB_ENV"
+          else
+            echo "TITLE=Server $VERSION" >> "$GITHUB_ENV"
+            echo "LATEST=false" >> "$GITHUB_ENV"
+          fi
       - name: What an earlier attempt left
         id: state
         run: |
@@ -340,34 +400,41 @@ jobs:
           args=(-f "tag_name=$TAG")
           [ -n "$PREVIOUS" ] && args+=(-f "previous_tag_name=$PREVIOUS")
           gh api "repos/$GH_REPO/releases/generate-notes" "${args[@]}" --jq .body > out/notes/changes.md
-          native=()
-          [ "$INCLUDE_NATIVE" = true ] && native=(out/notes/native.md)
-          .github/scripts/release-notes.sh "$VERSION" "$GH_REPO" out/notes/changes.md "${native[@]}" > notes.md
+          .github/scripts/release-notes.sh "$VERSION" "$GH_REPO" out/notes/changes.md \
+            out/notes/native.md > notes.md
       - name: Create the release as a draft, with every asset
         if: steps.state.outputs.state == 'none'
         run: |
-          gh release create "$TAG" --verify-tag --draft --title "Semaphore Chat $VERSION" \
-            --notes-file notes.md out/assets/*
+          set -euo pipefail
+          assets=()
+          [ "$APPS" = true ] && assets=(out/assets/*)
+          gh release create "$TAG" --verify-tag --draft --title "$TITLE" \
+            --notes-file notes.md "${assets[@]}"
       # A draft from an earlier attempt: (re)upload every asset (an interrupted upload may have
       # left one half there) and refresh the notes.
       - name: Complete the draft from an earlier attempt
         if: steps.state.outputs.state == 'draft'
         run: |
           set -euo pipefail
-          gh release upload "$TAG" out/assets/* --clobber
-          gh release edit "$TAG" --title "Semaphore Chat $VERSION" --notes-file notes.md
+          if [ "$APPS" = true ]; then
+            gh release upload "$TAG" out/assets/* --clobber
+          fi
+          gh release edit "$TAG" --title "$TITLE" --notes-file notes.md
       # Also the gate for a published release from an earlier attempt: it must hold exactly
       # these assets, or nothing more is done.
       - name: Check every asset is on the release
         run: |
           set -euo pipefail
           published="$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)"
-          expected="$(find out/assets -maxdepth 1 -type f -printf '%f\n' | sort)"
+          expected=""
+          if [ "$APPS" = true ]; then
+            expected="$(find out/assets -maxdepth 1 -type f -printf '%f\n' | sort)"
+          fi
           [ "$published" = "$expected" ] \
             || { echo "::error::the release's assets differ:"; diff <(echo "$expected") <(echo "$published"); exit 1; }
-      - name: Publish as the Latest release
+      - name: Publish the draft
         if: steps.state.outputs.state != 'published'
-        run: gh release edit "$TAG" --draft=false --prerelease=false --latest
+        run: gh release edit "$TAG" --draft=false --prerelease=false --latest="$LATEST"
 
   # Last, so the feed never names a file that isn't published; its own job, so it can be re-run
   # alone.
@@ -376,7 +443,7 @@ jobs:
   feed:
     name: Move the native update feed
     needs: [prepare, publish]
-    if: needs.prepare.outputs.include_native == 'true' && needs.publish.result == 'success'
+    if: ${{ !cancelled() && needs.prepare.outputs.apps == 'true' && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

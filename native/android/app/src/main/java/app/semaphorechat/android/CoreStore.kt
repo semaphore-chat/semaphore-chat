@@ -22,9 +22,10 @@ import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.ProfileCard
 import app.semaphorechat.android.screens.ProfileState
 import app.semaphorechat.android.screens.TextChannelItem
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.VoiceRoomItem
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -49,7 +50,9 @@ import uniffi.semaphore.CommunityRow
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.DmPresence
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.shownError
 import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MemberSource
@@ -80,9 +83,15 @@ class EventPipe : CoreListener {
     )
     val observed: SharedFlow<CoreEvent> = broadcast.asSharedFlow()
 
+    private val outgoingCount = MutableStateFlow(0L)
+
+    /** Counts `ViewKey.Outgoing`: a state, so the last change is never dropped. */
+    val outgoing: StateFlow<Long> = outgoingCount.asStateFlow()
+
     override fun onEvent(event: CoreEvent) {
         channel.trySend(event)
         broadcast.tryEmit(event)
+        if (event is CoreEvent.ViewChanged && event.view == ViewKey.Outgoing) outgoingCount.update { it + 1 }
     }
 
     fun close() {
@@ -100,6 +109,9 @@ const val KEPT_SEARCHES = 8
 sealed interface CoreNotice {
     data class CommunityRemoved(val communityId: String, val message: String) : CoreNotice
     data class ChannelRemoved(val communityId: String, val channelId: String) : CoreNotice
+
+    /** [userId]'s account was signed in to on another device, from [ipAddress] if the server knows it. */
+    data class DesktopSignedIn(val userId: String, val ipAddress: String?, val atMs: Long) : CoreNotice
 }
 
 /**
@@ -130,6 +142,8 @@ class CoreStore(
     private val channelPermissions: (SemaphoreCoreInterface) -> ChannelPermissionsBackend = ::CoreChannelPermissions,
     /** The app is on screen: a friend request raises no notification there (the badge counts it). */
     private val inForeground: () -> Boolean = { false },
+    /** Told of each send a composer prepares ([UploadWatch] in the app). */
+    private val sends: SendWatch = SendWatch.None,
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
@@ -150,6 +164,9 @@ class CoreStore(
     /** By channel id: at most one members sheet is open at a time. */
     private val channelMemberStates = ConcurrentHashMap<String, ChannelMembersWatch>()
     private val profileStates = ConcurrentHashMap<String, MutableStateFlow<ProfileState>>()
+    private val profileWatchers = ConcurrentHashMap<String, Int>()
+    /** By conversation id: the details sheet that is open. */
+    private val dmPresenceStates = ConcurrentHashMap<String, MutableStateFlow<DmPresence?>>()
     private val noticeFlow = MutableSharedFlow<CoreNotice>(extraBufferCapacity = 16)
     /**
      * The lists, the most recently opened last, at most [KEPT_CONVERSATIONS] beside those in the
@@ -370,8 +387,20 @@ class CoreStore(
         channelMemberStates.computeIfPresent(channelId) { _, watch -> watch.takeIf { it.state !== watched } }
     }
 
+    /** Who in a conversation is around, read now and kept current from here on (`ViewKey.DirectMessages`). */
+    fun watchDmPresence(dmId: String): StateFlow<DmPresence?> {
+        val state = dmPresenceStates.getOrPut(dmId) { MutableStateFlow(null) }
+        onCollector { dmPresenceStates[dmId]?.let { it.value = core.dmPresence(dmId) } }
+        return state
+    }
+
+    fun forgetDmPresence(dmId: String) {
+        dmPresenceStates.remove(dmId)
+    }
+
     /** A person's profile, read now and kept current from here on (`ViewKey.Profile`). */
     fun watchProfile(userId: String): StateFlow<ProfileState> {
+        profileWatchers.merge(userId, 1, Int::plus)
         var created = false
         val state = profileStates.getOrPut(userId) {
             created = true
@@ -382,9 +411,12 @@ class CoreStore(
         return state
     }
 
-    /** The profile sheet closed: [userId]'s profile is no longer read again (open it to watch it anew). */
+    /**
+     * A watcher of [userId]'s profile closed (the sheet, Settings' account card): once the last
+     * has, it is no longer read again (watch it to read it anew).
+     */
     fun forgetProfile(userId: String) {
-        profileStates.remove(userId)
+        if (profileWatchers.computeIfPresent(userId) { _, count -> (count - 1).takeIf { it > 0 } } == null) profileStates.remove(userId)
     }
 
     /**
@@ -773,7 +805,7 @@ class CoreStore(
     fun composer(communityId: String, channelId: String): ComposerStore {
         val conversation = Conversation.Channel(channelId)
         return synchronized(composers) {
-            composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation)) }
+            composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation), sends = sends) }
         }
     }
 
@@ -781,7 +813,7 @@ class CoreStore(
     fun dmComposer(dmId: String): ComposerStore {
         val conversation = Conversation.DirectMessage(dmId)
         return synchronized(composers) {
-            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope, onEditFailed = editFailed(conversation)) }
+            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope, onEditFailed = editFailed(conversation), sends = sends) }
         }
     }
 
@@ -794,7 +826,7 @@ class CoreStore(
         val conversation = Conversation.Thread(parentMessageId)
         return synchronized(composers) {
             composers.getOrPut(conversation) {
-                ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation))
+                ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation), sends = sends)
             }
         }
     }
@@ -855,6 +887,9 @@ class CoreStore(
                 is CoreEvent.ChannelRemoved -> noticeFlow.tryEmit(
                     CoreNotice.ChannelRemoved(event.communityId, event.channelId),
                 )
+                is CoreEvent.DesktopSignedIn -> noticeFlow.tryEmit(
+                    CoreNotice.DesktopSignedIn(event.userId, event.ipAddress, event.atMs),
+                )
                 // In order, on this one coroutine: a reset and the inserts after it stay in order.
                 is CoreEvent.MessagesChanged ->
                     synchronized(conversations) { conversations.entries.firstOrNull { it.key == event.conversation }?.value }
@@ -895,6 +930,7 @@ class CoreStore(
             memberStates.values.forEach { it.value = MembersModel() }
             channelMemberStates.values.forEach { it.state.value = MembersModel() }
             profileStates.values.forEach { it.value = ProfileState.Loading }
+            dmPresenceStates.values.forEach { it.value = null }
             authorColourStates.values.forEach { it.value = emptyMap() }
             settings.reset()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
@@ -913,17 +949,17 @@ class CoreStore(
         // moderation only when it says those views changed.
         val requested = burst.any { it is Input.Refresh || it is Input.Retry }
         val views = events.mapNotNull { (it as? CoreEvent.ViewChanged)?.view }.toSet()
+        val changed = ChangedViews(views)
         // Core holds one attempt: the read is always its newest state.
-        if (requested || ViewKey.BrowserSignIn in views) browserSignInState.value = core.browserSignIn()
+        if (requested || changed.browserSignIn) browserSignInState.value = core.browserSignIn()
         // The edges, the typing line and the connection line, which change without a list change.
         synchronized(conversations) { conversations.values.toList() }.forEach { it.refresh(connection, views, requested) }
         // Who may post (channel permissions, a timeout), and the mention candidates that changed.
         val composers = synchronized(composers) { composers.values.toList() }
         // A DM's blocked partner (#1259) is read again when the block list or the DM list changed.
-        val blocks = requested || ViewKey.Friends in views || ViewKey.DirectMessages in views
+        val blocks = requested || changed.friends || changed.directMessages
         composers.forEach { it.refresh(blocks) }
-        val mentionables = events.mapNotNull { ((it as? CoreEvent.ViewChanged)?.view as? ViewKey.Mentionables)?.communityId }.toSet()
-        composers.filter { it.community in mentionables }.forEach { it.mentionablesChanged() }
+        composers.filter { it.community in changed.mentionables }.forEach { it.mentionablesChanged() }
         appearanceState.value = core.appearance().appearance
         onRefreshed()
         // After the Privacy gate: core's GIF view follows the switch it just set.
@@ -956,52 +992,45 @@ class CoreStore(
         inbox.refresh(
             signedIn = session is SessionState.SignedIn,
             meId = (session as? SessionState.SignedIn)?.me?.id,
-            counts = requested || ViewKey.Rail in views || ViewKey.Session in views,
-            dms = requested || ViewKey.DirectMessages in views,
-            notifications = requested || ViewKey.Notifications in views,
+            counts = requested || changed.rail || changed.session,
+            dms = requested || changed.directMessages,
+            notifications = requested || changed.notifications,
         )
         friends.refresh(
             signedIn = session is SessionState.SignedIn,
-            changed = requested || ViewKey.Friends in views || ViewKey.Session in views,
+            changed = requested || changed.friends || changed.session,
         )
         // Only some communities' channels changed: re-read those; anything else, all of them.
-        val only = events.map { event ->
-            ((event as? CoreEvent.ViewChanged)?.view as? ViewKey.Channels)?.communityId
-        }
-        val everything = requested || only.any { it == null }
-        val ids = if (everything) channelStates.keys.toSet() else only.filterNotNull().toSet()
+        val everything = requested || events.any { (it as? CoreEvent.ViewChanged)?.view !is ViewKey.Channels }
+        val ids = if (everything) channelStates.keys.toSet() else changed.channels
         ids.forEach { id -> channelStates[id]?.let { it.value = readChannels(id) } }
-        only.filterNotNull().toSet().forEach { id -> if (channelStates.containsKey(id)) loadChannelLevels(id) }
+        changed.channels.forEach { id -> if (channelStates.containsKey(id)) loadChannelLevels(id) }
         // The names' colours: only when the role styles changed, as `author_colours` copies them all.
-        val stylesTouched = views.mapNotNull { (it as? ViewKey.RoleStyles)?.communityId }.toSet()
         authorColourStates.forEach { (id, state) ->
-            if (requested || id in stylesTouched || ViewKey.Session in views) state.value = readAuthorColours(id)
+            if (requested || id in changed.roleStyles || changed.session) state.value = readAuthorColours(id)
         }
         // The members: those whose list or channels (the voice rooms) changed, and any still
         // loading (the online map's arrival or failure need not name a community).
-        val membersTouched = views.mapNotNull {
-            when (it) {
-                is ViewKey.Members -> it.communityId
-                is ViewKey.Channels -> it.communityId
-                is ViewKey.RoleStyles -> it.communityId
-                else -> null
-            }
-        }.toSet()
+        val membersTouched = changed.members + changed.channels + changed.roleStyles
         memberStates.forEach { (id, state) ->
             if (requested || id in membersTouched || state.value.members !is Load.Ready) state.value = readMembers(id)
         }
         // The sheet over a channel: its own list (presence and user changes say so too), or the
         // community's, or the channel list that says which; and any still loading or failed.
-        val privateTouched = views.mapNotNull { (it as? ViewKey.PrivateMembers)?.channelId }.toSet()
         channelMemberStates.forEach { (id, watch) ->
-            if (requested || id in privateTouched || watch.communityId in membersTouched || watch.state.value.members !is Load.Ready) {
+            if (requested || id in changed.privateMembers || watch.communityId in membersTouched || watch.state.value.members !is Load.Ready) {
                 watch.state.value = readChannelMembers(watch.communityId, id)
             }
         }
         // The profiles whose view changed, and any not yet ready (a load that ended says so too).
-        val profilesTouched = views.mapNotNull { (it as? ViewKey.Profile)?.userId }.toSet()
         profileStates.forEach { (id, state) ->
-            if (requested || id in profilesTouched || state.value !is ProfileState.Ready) state.value = readProfile(id)
+            if (requested || id in changed.profiles || state.value !is ProfileState.Ready) state.value = readProfile(id)
+        }
+        // Who is around in the open details: on the DM list's view, and while still loading.
+        if (session is SessionState.SignedIn) {
+            dmPresenceStates.forEach { (id, state) ->
+                if (requested || changed.directMessages || state.value?.state !is LoadState.Ready) state.value = core.dmPresence(id)
+            }
         }
     }
 
@@ -1014,7 +1043,7 @@ class CoreStore(
         val state = core.loadState(ViewKey.Communities)
         val rows = core.communities()
         return when (state) {
-            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows.map(::summary))
+            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(rows.map(::summary))
             LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(rows.map(::summary))
             LoadState.Ready -> Load.Ready(rows.map(::summary))
         }
@@ -1027,7 +1056,7 @@ class CoreStore(
         val state = core.loadState(ViewKey.Channels(communityId))
         val rows = core.channels(communityId)
         return when (state) {
-            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(channelsOf(rows, ::isMuted))
+            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(channelsOf(rows, ::isMuted))
             LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(channelsOf(rows, ::isMuted))
             LoadState.Ready -> Load.Ready(channelsOf(rows, ::isMuted))
         }
@@ -1047,8 +1076,8 @@ class CoreStore(
         val state = core.loadState(ViewKey.Members(communityId))
         val presence = core.membersPresence()
         return when {
-            list == null && state is LoadState.Failed -> MembersModel(Load.Failed(errorText(state.error.code, state.error.message)))
-            presence is LoadState.Failed -> MembersModel(Load.Failed(errorText(presence.error.code, presence.error.message)))
+            list == null && state is LoadState.Failed -> MembersModel(Load.Failed(viewErrorText(state.error)))
+            presence is LoadState.Failed -> MembersModel(Load.Failed(viewErrorText(presence.error)))
             list == null || presence != LoadState.Ready -> MembersModel()
             else -> membersOf(list, core.channels(communityId))
         }
@@ -1073,7 +1102,7 @@ class CoreStore(
         val row = rows.firstOrNull { it.id == channelId }
         if (row == null) {
             return when (listState) {
-                is LoadState.Failed -> MembersModel(Load.Failed(errorText(listState.error.code, listState.error.message)))
+                is LoadState.Failed -> MembersModel(Load.Failed(viewErrorText(listState.error)))
                 LoadState.Loading -> MembersModel()
                 LoadState.Ready -> MembersModel(Load.Failed(CHANNEL_GONE))
             }
@@ -1082,14 +1111,14 @@ class CoreStore(
         when (core.memberSource(channelId)) {
             MemberSource.PENDING -> return MembersModel()
             MemberSource.COMMUNITY -> {
-                if (listState is LoadState.Failed) return MembersModel(Load.Failed(errorText(listState.error.code, listState.error.message)))
+                if (listState is LoadState.Failed) return MembersModel(Load.Failed(viewErrorText(listState.error)))
                 return readMembers(communityId)
             }
             MemberSource.CHANNEL -> Unit
         }
         val view = core.channelMembers(channelId)
         return when (val state = view.state) {
-            is LoadState.Failed -> MembersModel(Load.Failed(errorText(state.error.code, state.error.message)))
+            is LoadState.Failed -> MembersModel(Load.Failed(viewErrorText(state.error)))
             LoadState.Loading -> MembersModel()
             LoadState.Ready -> membersOf(MemberList(view.members, view.truncated, onlineTotal = null, onlineTruncated = false), rows)
         }
@@ -1131,7 +1160,7 @@ class CoreStore(
                 is LoadState.Failed -> if (state.error.code == "NOT_FOUND") {
                     ProfileState.NotFound
                 } else {
-                    ProfileState.Failed(errorText(state.error.code, state.error.message))
+                    ProfileState.Failed(viewErrorText(state.error))
                 }
             }
         }
@@ -1195,7 +1224,15 @@ class CoreStore(
                 VoiceRoomItem(
                     id = row.id,
                     name = row.name,
-                    people = row.voiceUsers.map { PersonItem(it.id, it.displayName ?: it.username, avatarFileId = it.avatarFileId) },
+                    people = row.voiceUsers.map {
+                        PersonItem(
+                            it.id,
+                            it.displayName ?: it.username,
+                            avatarFileId = it.avatarFileId,
+                            deafened = it.id in row.voiceDeafened,
+                            serverMuted = it.id in row.voiceServerMuted,
+                        )
+                    },
                 )
             },
         )
@@ -1217,11 +1254,10 @@ class CoreStore(
 const val LEAVE_COMMUNITY_FAILED = "Couldn't leave the community. Try again."
 
 /**
- * A refusal's words, the server's ("The owner can't leave..."), or null: anything else (offline,
- * a 5xx, a technical failure) reads as the caller's own friendly line.
+ * What core lets the user see of [error] ("The owner can't leave..."), or null: anything else
+ * (offline, a 5xx, not core's) reads as the caller's own friendly line.
  */
-fun coreErrorText(error: Throwable): String? =
-    (error as? CoreException.Refused)?.refusalMessage?.takeIf { it.isNotBlank() }
+fun coreErrorText(error: Throwable): String? = (error as? CoreException)?.let { shownError(it) }
 
 /**
  * Runs [action] for what this flow emits, a burst merged into one run that follows it. The flow is

@@ -7,7 +7,6 @@ import {
   parseDesktopLoginParams,
   safeLoginReturnTo,
 } from '../../utils/desktopLogin';
-import { createPkcePair, pkceChallenge } from '../../utils/pkce';
 
 const challenge = 'c'.repeat(43);
 const state = 's'.repeat(43);
@@ -89,21 +88,5 @@ describe('safeLoginReturnTo', () => {
     expect(safeLoginReturnTo('//evil.example/desktop-login')).toBeUndefined();
     expect(safeLoginReturnTo('/desktop-login-evil')).toBeUndefined();
     expect(safeLoginReturnTo(undefined)).toBeUndefined();
-  });
-});
-
-describe('pkce', () => {
-  it('matches the RFC 7636 appendix B example', async () => {
-    await expect(pkceChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk')).resolves.toBe(
-      'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
-    );
-  });
-
-  it('makes a fresh 43-character verifier with its challenge', async () => {
-    const a = await createPkcePair();
-    const b = await createPkcePair();
-    expect(a.verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(a.challenge).toBe(await pkceChallenge(a.verifier));
-    expect(a.verifier).not.toBe(b.verifier);
   });
 });

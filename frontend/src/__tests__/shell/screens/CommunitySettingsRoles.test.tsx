@@ -18,6 +18,7 @@ import { forgetSettingsReturn } from '../../../shell/settingsReturn';
 import { forgetRouteMemory } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 import { PERMISSION_GROUPS } from '../../../constants/rbacActions';
+import { RbacAction } from '../../../api-client';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -268,6 +269,40 @@ describe('Roles', () => {
     );
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create role' })).toBeNull());
     expect(await screen.findByText('Event night')).toBeInTheDocument();
+  });
+
+  it('ticking every group sends only actions the server has', async () => {
+    const { user } = renderAt('/community/c-1/settings/roles');
+    await user.click(await screen.findByRole('button', { name: 'Create role' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Create role' });
+    await user.type(within(sheet).getByRole('textbox', { name: /Role name/ }), 'Everything');
+    for (const box of within(sheet).getAllByRole('checkbox', { name: /^All / })) await user.click(box);
+    await user.click(within(sheet).getByRole('button', { name: 'Create role' }));
+    await waitFor(() => expect(requests.some((r) => r.method === 'POST')).toBe(true));
+    const sent = (requests.find((r) => r.method === 'POST')!.body as { actions: string[] }).actions;
+    expect(sent).toContain('ATTACH_FILES');
+    // One action outside the server's enum and it refuses the whole save
+    const server: string[] = Object.values(RbacAction);
+    expect(sent.filter((action) => !server.includes(action))).toEqual([]);
+  }, 30_000);
+
+  it('saving a role without touching its permissions leaves them alone, hidden ones too', async () => {
+    roles = [ADMIN, MOD, role('r-host', 'Event host', 10, false, ['CREATE_MESSAGE', 'CREATE_COMMUNITY']), MEMBER];
+    const { user } = renderAt('/community/c-1/settings/roles');
+    await user.click(await screen.findByRole('button', { name: 'Edit Event host' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Edit Event host' });
+    // The count is of what the editor lists
+    expect(within(sheet).getByText(`1 of ${Object.values(PERMISSION_GROUPS).flat().length} permissions`)).toBeInTheDocument();
+    const name = within(sheet).getByRole('textbox', { name: /Role name/ });
+    await user.clear(name);
+    await user.type(name, 'Game night');
+    await user.click(within(sheet).getByRole('button', { name: 'Save changes' }));
+    // The list goes as it was opened, against itself, so the server has nothing to change
+    const held = ['CREATE_MESSAGE', 'CREATE_COMMUNITY'];
+    await waitFor(() =>
+      expect(requests).toContainEqual({ method: 'PUT', path: 'roles/r-host', body: { name: 'Game night', actions: held, baseActions: held } }),
+    );
+    expect(roles.find((entry) => entry.id === 'r-host')!.actions).toEqual(['CREATE_MESSAGE', 'CREATE_COMMUNITY']);
   });
 
   it('a taken name says so and the editor stays open', async () => {

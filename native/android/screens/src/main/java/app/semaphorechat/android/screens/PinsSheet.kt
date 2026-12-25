@@ -9,6 +9,9 @@ package app.semaphorechat.android.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import app.semaphorechat.android.kit.chat.AttachmentThumbnail
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,6 +49,8 @@ data class PinItem(
     /** The words on one line ([previewLine]); empty for a message of files only. */
     val text: String,
     val files: Int = 0,
+    /** Its first picture or video, drawn small before the words. */
+    val preview: AttachmentModel? = null,
 )
 
 /**
@@ -150,7 +155,12 @@ private fun PinRow(pin: PinItem, canUnpin: Boolean, format: ChatFormat, actions:
         secondary = PinsText.secondary(pin),
         size = ListRowSize.Lg,
         leading = {
-            Avatar(pin.author, colour = personColour(pin.authorId), decorative = true, picture = pin.authorAvatarFileId)
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(pin.author, colour = personColour(pin.authorId), decorative = true, picture = pin.authorAvatarFileId)
+                pin.preview?.let {
+                    AttachmentThumbnail(it.fileId, it.name, it.look == AttachmentLook.Video, it.thumbnail, it.sizeBytes)
+                }
+            }
         },
         trailing = if (canUnpin) {
             { IconButton(Icons.PinOff, label = PinsText.unpin(pin.author), onClick = { actions.onUnpin(pin) }) }

@@ -32,9 +32,7 @@ export function randomUuid(): string {
 
 /**
  * This install's device id for the current server: generated once, then
- * kept in localStorage (the renderer's, in Electron too). Keyed by server, so
- * the desktop app doesn't hand one id to every server it signs in to (they
- * could link the user's accounts by it); a browser has one server per origin.
+ * kept in localStorage. Keyed by server (a browser has one server per origin).
  */
 export function getDeviceId(): string {
   const key = `${STORAGE_KEY_PREFIX}${getApiBaseUrl()}`;

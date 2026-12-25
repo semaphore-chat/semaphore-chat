@@ -1,5 +1,5 @@
 /**
- * The new shell's text channel chat, read side (PR 10c-1, shell/lounge/screens/chat): the chat fixture's real
+ * The text channel chat, read side (PR 10c-1, shell/lounge/screens/chat): the chat fixture's real
  * descriptor in the real frame, on the mock-ups' community (`fixtures/loungeCommunityHandlers.ts`) with a
  * conversation in #general. Only the hidden fixture reaches it in the app. At phone width a thread covers the chat;
  * at tablet width (compact) it is the right Sheet; at desktop width (wide) it is the right island beside the chat,
@@ -21,7 +21,6 @@
  */
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { http, HttpResponse, delay, type HttpHandler } from 'msw';
-import { useNavigate } from 'react-router-dom';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import { LOUNGE_CHAT_FIXTURE_PATH, LOUNGE_ROUTES, loungeChatFixturePath } from '../../shell/loungeRoutes';
 import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
@@ -35,6 +34,7 @@ import { composerDraftStorageKey } from '../../hooks/useComposerDraft';
 import { RECENT_EMOJI_STORAGE_KEY } from '../../data/chat/useEmojiPicker';
 import { showcaseGifHandlers } from '../fixtures/showcaseGifs';
 import { threadCatchUp } from '../fixtures/threadCatchUp';
+import { useRouterAt } from '../fixtures/useRouterAt';
 import { deletePendingUpload, setPendingUpload, type PendingFile } from '../../utils/pendingUploadStore';
 
 const chat = LOUNGE_ROUTES.find((route) => route.path === LOUNGE_CHAT_FIXTURE_PATH)!;
@@ -255,12 +255,7 @@ function Frame({
   });
   // The chat's own path (where its in-chat links lead), with the story's query: a press that opens a thread then
   // changes only the query, as in the app.
-  const navigate = useNavigate();
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    navigate(`${loungeChatFixturePath(LOUNGE_COMMUNITY_ID, CHANNEL)}${search ?? ''}`, { replace: true });
-    setReady(true);
-  }, [search, navigate]);
+  const ready = useRouterAt(`${loungeChatFixturePath(LOUNGE_COMMUNITY_ID, CHANNEL)}${search ?? ''}`);
   useSteps(steps);
   return ready ? (
     <>
@@ -352,6 +347,19 @@ const privateHandlers: HttpHandler[] = [
   ];
 
 export const PrivateChannel = story({ handlers: privateHandlers });
+
+/** A reply to a webhook's post: the quote has no author and reads the webhook's name (a long one, cut) and "(APP)". */
+const webhook = { id: 'wh-ci', name: 'Continuous integration bot for the release branch', avatarUrl: null };
+const HOOKED = [
+  message('', at(0, 1), [text('Build 42 failed on main')], { id: 'm-hook', authorId: null, webhook }),
+  message('u-aiko', at(0, 2), [text('looking')], {
+    replyToId: 'm-hook',
+    replyTo: { id: 'm-hook', authorId: null, webhook, sentAt: at(0, 1), deletedAt: null, spans: [text('Build 42 failed on main')] },
+  }),
+];
+export const WebhookQuote = story({
+  handlers: [http.get(messagesPath, () => HttpResponse.json({ messages: [...HOOKED].reverse(), continuationToken: undefined }))],
+});
 
 /** No messages yet. */
 export const Empty = story({ handlers: [http.get(messagesPath, () => HttpResponse.json({ messages: [], continuationToken: undefined }))] });
@@ -712,6 +720,11 @@ export const RichRowsLight = story({ mode: 'light', handlers: richHandlers });
 const WEBHOOK_ROW = message('', at(0, 26), [text('Deployed v0.11.1 to staging.')], {
   authorId: null,
   webhook: { id: 'wh-story', name: 'Deploy bot', avatarUrl: 'https://bots.example/deploy.png' },
+});
+
+/** A webhook's post: the "APP" tag after its name. */
+export const WebhookMessage = story({
+  handlers: [http.get(messagesPath, () => HttpResponse.json({ messages: [...RICH, WEBHOOK_ROW].reverse(), continuationToken: undefined }))],
 });
 
 /** The reader turned "Load pictures and previews from other sites" off (the appearance settings say so). */

@@ -41,7 +41,7 @@ class PeopleHostsTest {
     private class HeldDirectory(private val created: CompletableDeferred<String>) : PeopleDirectory {
         override suspend fun search(query: String, limit: UInt): List<uniffi.semaphore.UserView> = emptyList()
 
-        override suspend fun createDm(userIds: List<String>): String = created.await()
+        override suspend fun createDm(userIds: List<String>, name: String?): String = created.await()
 
         override suspend fun addMembers(dmId: String, userIds: List<String>) = Unit
 

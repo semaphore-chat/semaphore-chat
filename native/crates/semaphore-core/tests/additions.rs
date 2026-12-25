@@ -1108,6 +1108,7 @@ async fn a_new_connection_after_a_gap_rereads_members_and_presence() {
     let before = rig.backend.member_page_requests.load(Ordering::SeqCst);
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
     // The list is told to read again, and reading it fetches.
     assert!(view_changed(
@@ -1143,6 +1144,7 @@ async fn rail_counts_add_up_dms_and_follow_notifications() {
     // Sign-in read unread before this test scripted it, so ask again through a resync.
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     let events = rig.settle().await;
     assert!(view_changed(&events, ViewKey::Rail));
     // The rail reads again, as told, and that fetches.
@@ -1554,6 +1556,7 @@ async fn inbox_mentions_count_text_channels_once_and_no_dms() {
     rig.settle().await;
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     rig.core.inbox_mentions();
     rig.settle().await;
@@ -1696,4 +1699,30 @@ async fn a_channels_receipt_leaves_an_unread_thread_reply_up() {
             assert_eq!(mark.at_ms, 1_790_100_005_000);
         }
     }
+}
+
+/// A quote of a webhook's post has no author: it is named after the webhook, cleaned of bidi and
+/// control characters. A person's quote is named as their rows are.
+#[tokio::test]
+async fn a_quote_is_named_after_the_webhook_it_came_through() {
+    let mut hooked = rich_message("hooked");
+    hooked["replyTo"]["authorId"] = Value::Null;
+    hooked["replyTo"]["webhook"] = json!({ "id": "w1", "name": "\u{202E}Build\nbot" });
+    let mut unnamed = rich_message("unnamed");
+    unnamed["replyTo"]["webhook"] = json!({ "id": "w1", "name": "\u{202E}" });
+    let rows = [hooked, unnamed, rich_message("person")]
+        .into_iter()
+        .map(|row| serde_json::from_value(row).unwrap())
+        .collect();
+    let mut rig = Rig::new().signed_in().await.open_channel(rows).await;
+    rig.settle().await;
+
+    let name = |rig: &Rig, id: &str| rig.row(id).reply_to.clone().unwrap().author_name;
+    assert_eq!(name(&rig, "hooked"), "Buildbot");
+    assert_eq!(name(&rig, "unnamed"), "ava");
+    assert_eq!(name(&rig, "person"), "ava");
+
+    let mark = |rig: &Rig, id: &str| rig.row(id).reply_to.clone().unwrap().author_mark;
+    assert_eq!(mark(&rig, "hooked"), "(APP)");
+    assert_eq!(mark(&rig, "person"), "");
 }

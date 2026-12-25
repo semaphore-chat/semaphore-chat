@@ -586,14 +586,260 @@ fn a_paused_seek_lands_within_a_frame_on_the_right_colour() {
         };
         let off = landed.as_millis().abs_diff(u128::from(target));
         assert!(off <= 100, "seek to {target} ms landed at {landed:?}");
-        assert_eq!(
-            surface.count(),
-            before + 1,
-            "one frame shown for the seek to {target}"
+        // The frame at the target, after the keyframe standing in for it at most.
+        assert!(
+            (before + 1..=before + 2).contains(&surface.count()),
+            "frames shown for the seek to {target}: {}",
+            surface.count() - before
         );
         assert_colour(&format!("seek to {target} ms"), surface.last(), colour);
     }
     assert!(rig.heard().is_empty(), "nothing plays while paused");
+}
+
+#[test]
+fn looking_for_a_picture_is_said_from_the_open_and_each_seek_until_it_is_shown() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    let (player, rx) = rig.open("vp9-opus.webm", Some(surface.clone()));
+    let looking = |events: &[PlayerEvent]| -> Vec<bool> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                PlayerEvent::Seeking(on) => Some(*on),
+                _ => None,
+            })
+            .collect()
+    };
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    let opening = until(&rx, "the first frame", landed);
+    assert_eq!(looking(&opening), [true, false]);
+    assert_eq!(surface.count(), 1, "out before it says so");
+    player.seek(Duration::from_millis(1500));
+    assert_eq!(looking(&until(&rx, "the seek", landed)), [true, false]);
+}
+
+#[test]
+fn a_paused_seek_shows_the_keyframe_first_and_lands_only_on_the_target() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    // Keyframes at 0 and 1 s; 10 frames a second.
+    let (player, rx) = rig.open("h264-aac.mp4", Some(surface.clone()));
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    until(&rx, "the first frame", landed);
+    let seek = |to: u64| {
+        let before = surface.count();
+        player.seek(Duration::from_millis(to));
+        let positions: Vec<_> = until(&rx, "the landing", landed)
+            .iter()
+            .filter_map(|e| match e {
+                PlayerEvent::Position(p) => Some(p.as_millis()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            positions,
+            [u128::from(to)],
+            "the keyframe is never a position"
+        );
+        surface.count() - before
+    };
+    assert_eq!(seek(800), 1, "the frame there was nearer than the keyframe");
+    assert_eq!(seek(1800), 2, "the next keyframe, then the target");
+    assert_colour("blue", surface.last(), BLUE);
+    assert_eq!(seek(500), 2, "backwards: the keyframe, then the target");
+    assert_colour("red", surface.last(), RED);
+    assert_eq!(seek(1000), 1, "the target is the keyframe");
+}
+
+#[test]
+fn dropping_a_player_in_the_middle_of_a_seek_lets_go_of_its_decoder() {
+    let rig = Rig::new();
+    for _ in 0..20 {
+        let surface = Arc::new(Surface::default());
+        // Large enough to decode on several threads.
+        let (player, rx) = rig.open("h264-aac-1080p-2fps.mp4", Some(surface.clone()));
+        until(&rx, "looking", |e| *e == PlayerEvent::Seeking(true));
+        player.seek(Duration::from_millis(3900));
+        drop(player);
+        let deadline = Instant::now() + DEADLINE;
+        while !surface.removed.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "the surface was never removed");
+            std::thread::yield_now();
+        }
+    }
+}
+
+#[test]
+fn a_large_video_at_two_frames_a_second_seeks_and_plays_to_its_end_on_several_threads() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    let (player, rx) = rig.open("h264-aac-1080p-2fps.mp4", Some(surface.clone()));
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    until(&rx, "the first frame", landed);
+    assert_colour("the poster", surface.last(), RED);
+    player.seek(Duration::from_millis(3000));
+    until(&rx, "blue", landed);
+    assert_colour("the seek", surface.last(), BLUE);
+    player.seek(Duration::from_millis(500));
+    until(&rx, "red again", landed);
+    assert_colour("back", surface.last(), RED);
+    // Past the last frame: the end of the file drains what the threads hold.
+    player.seek(Duration::from_millis(3900));
+    until(&rx, "the end of the file", landed);
+    player.seek(Duration::ZERO);
+    until(&rx, "the start", landed);
+    let before = surface.count();
+    player.play();
+    until(&rx, "the end", state(PlaybackState::Ended));
+    let shown = surface.count() - before;
+    assert!((6..=8).contains(&shown), "{shown} frames of 8");
+    assert_colour("the last frame", surface.last(), BLUE);
+}
+
+#[test]
+fn a_frame_every_two_seconds_with_sound_plays_every_frame_on_several_threads() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    let (player, rx) = rig.open("h264-aac-1080p-half-fps.mp4", Some(surface.clone()));
+    until(&rx, "the first frame", |e| {
+        *e == PlayerEvent::Seeking(false)
+    });
+    let before = surface.count();
+    player.set_speed(2.0);
+    player.play();
+    until(&rx, "the end", state(PlaybackState::Ended));
+    let shown = surface.count() - before;
+    assert!((6..=8).contains(&shown), "{shown} frames of 7");
+    assert_colour("the last frame", surface.last(), BLUE);
+}
+
+#[test]
+fn a_paused_seek_to_the_very_end_shows_the_last_frame_not_its_keyframe() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    // Red up to 12 s, a blue last frame; the keyframe before it (8 s) is red.
+    let (player, rx) = rig.open("h264-aac-1080p-half-fps.mp4", Some(surface.clone()));
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    until(&rx, "the first frame", landed);
+    player.seek(Duration::from_secs(14));
+    let events = until(&rx, "the end", landed);
+    assert!(events.contains(&PlayerEvent::Position(Duration::from_secs(14))));
+    assert_colour("the last frame", surface.last(), BLUE);
+}
+
+#[test]
+fn a_paused_seek_past_the_end_of_the_picture_lands_on_its_last_frame() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    // 2 s of picture (red, then blue), 60 s of sound.
+    let (player, rx) = rig.open("h264-aac-short-video.mp4", Some(surface.clone()));
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    until(&rx, "the first frame", landed);
+    player.seek(Duration::from_secs(10));
+    let events = until(&rx, "the landing", landed);
+    assert!(events.contains(&PlayerEvent::Position(Duration::from_secs(10))));
+    assert_colour("the last frame", surface.last(), BLUE);
+}
+
+/// A surface whose next upload, once armed, waits to be let go: the decode thread stands still
+/// in the middle of a seek.
+#[derive(Default)]
+struct Held {
+    gate: Mutex<Option<(mpsc::Sender<()>, Receiver<()>)>>,
+}
+
+impl VideoSink for Held {
+    fn upload(&self, _: &Nv12Frame<'_>) {
+        let gate = self.gate.lock().unwrap().take();
+        if let Some((held, release)) = gate {
+            held.send(()).unwrap();
+            release.recv_timeout(DEADLINE).expect("released");
+        }
+    }
+
+    fn remove(&self) {}
+}
+
+#[test]
+fn twenty_quick_seeks_land_only_on_the_last() {
+    let rig = Rig::new();
+    let surface = Arc::new(Held::default());
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let events = Arc::new(move |event: PlayerEvent| {
+        let _ = tx.lock().unwrap().send(event);
+    });
+    let player = rig
+        .players
+        .open_with_sink(source("h264-aac.mp4"), events, Some(surface.clone()));
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    until(&rx, "the first frame", landed);
+    let (held_tx, held) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    *surface.gate.lock().unwrap() = Some((held_tx, release_rx));
+    // Its keyframe (1 s) is shown first, and held there.
+    player.seek(Duration::from_millis(1800));
+    held.recv_timeout(DEADLINE).expect("the keyframe");
+    for step in 0..18 {
+        player.seek(Duration::from_millis(1100 + step * 30));
+    }
+    player.seek(Duration::from_millis(500));
+    release.send(()).unwrap();
+    let events = until(&rx, "the last one", landed);
+    let positions: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            PlayerEvent::Position(p) => Some(p.as_millis()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(positions, [500]);
+    let started = events
+        .iter()
+        .filter(|e| **e == PlayerEvent::Seeking(true))
+        .count();
+    assert_eq!(started, 2, "the first, and the last of the nineteen");
+}
+
+#[test]
+fn a_seek_made_while_the_file_opens_is_where_it_opens() {
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let opener: Opener = Arc::new(move |_, _, buffered| {
+        gate.lock()
+            .unwrap()
+            .recv_timeout(DEADLINE)
+            .expect("released");
+        buffered.full();
+        Ok(semaphore_player::Opened::Bytes(Box::new(Cursor::new(
+            fixture("h264-aac.mp4"),
+        ))))
+    });
+    let players = DesktopPlayers::new(Arc::new(VirtualIo::new()), opener);
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let surface = Arc::new(Surface::default());
+    let player = players.open_with_sink(
+        source("h264-aac.mp4"),
+        Arc::new(move |event| {
+            let _ = tx.lock().unwrap().send(event);
+        }),
+        Some(surface.clone()),
+    );
+    player.seek(Duration::from_millis(500));
+    player.seek(Duration::from_millis(1500));
+    release.send(()).unwrap();
+    let events = until(&rx, "the frame", |e| *e == PlayerEvent::Seeking(false));
+    let positions: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            PlayerEvent::Position(p) => Some(p.as_millis()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(positions, [1500], "never the start");
+    assert_colour("the second half", surface.last(), BLUE);
 }
 
 #[test]

@@ -20,12 +20,10 @@ import org.robolectric.internal.bytecode.InstrumentationConfiguration
  * handle maps: every later JVM test in the same JVM fails with "UniffiHandleMap.get: Invalid
  * handle" (its WallClock, CoreListener or SecretStore), depending on the order the classes run in.
  *
- * Use it for every Robolectric test in this module, even one that never touches native code.
+ * The same holds for every other Robolectric test in this module, whatever its runner:
+ * app/build.gradle.kts sets `org.robolectric.packagesToNotAcquire` for the test JVM, because
  * Robolectric caches one sandbox per SDK (and config) and its cache key ignores
- * `doNotAcquirePackage` (`InstrumentationConfiguration.equals` in 4.18 leaves the package lists
- * out), so the first test class at an SDK decides for all the later ones: a plain
- * `RobolectricTestRunner` class that runs first makes a sandbox that loads its own `uniffi.*`,
- * and the tests here that use this runner reuse that sandbox.
+ * `doNotAcquirePackage`, so a runner's own setting only counts if its class runs first.
  */
 class NativeSharingTestRunner(testClass: Class<*>) : RobolectricTestRunner(testClass) {
     override fun createClassLoaderConfig(method: FrameworkMethod): InstrumentationConfiguration =

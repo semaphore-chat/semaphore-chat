@@ -6,11 +6,23 @@
 use crate::cache::QueryKey;
 use crate::lifecycle::ConnectionState;
 use crate::model::{
-    Conversation, FriendRequestAlert, Landing, ListOp, MediaDiagnostics, NotifySound,
+    Conversation, ErrorView, FriendRequestAlert, Landing, ListOp, MediaDiagnostics, NotifySound,
     OsNotification, RemovalCause, ScreenShareRequest, ShareVideoCodec, ShareVp8Reason, SoundCue,
     VideoDemand, ViewKey, WatchedStream,
 };
 use async_trait::async_trait;
+
+/// The words of a failed call that may be shown: the server's own, or core's in their place
+/// (`FAILED`). Empty for a body that wasn't the API's (`UNKNOWN`: a proxy's page), for the HTTP
+/// client's words (`CLIENT_*`), and for a 500, which says nothing.
+pub(crate) fn server_words<'a>(code: &str, status: u16, message: &'a str) -> &'a str {
+    match code {
+        "FAILED" => message,
+        "UNKNOWN" => "",
+        _ if code.starts_with("CLIENT_") || status == 500 => "",
+        _ => message,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CoreError {
@@ -33,6 +45,93 @@ pub enum CoreError {
         colour: Option<String>,
         hoist: Option<bool>,
     },
+    /// What the server or the HTTP client answered. Only `resync::failed` makes one; `message`
+    /// may not be fit to show, so ask [`CoreError::shown`].
+    #[error("{code} ({status}): {message}")]
+    Server {
+        /// The server's `ErrorCode`, kept verbatim.
+        code: String,
+        /// The HTTP status, or 0 when the request never got a response.
+        status: u16,
+        message: String,
+        retryable: bool,
+        retry_after_ms: Option<u64>,
+    },
+}
+
+impl CoreError {
+    /// The line the user may see, as the web's `serverErrorMessage`: the server's sentence for a
+    /// refusal (a 4xx other than 401 and 429), and core's or the engine's own words as they are.
+    /// `None` (show the caller's own line) for anything else the server or the HTTP client said,
+    /// and for a blank one.
+    pub fn shown(&self) -> Option<&str> {
+        let words = match self {
+            Self::Server {
+                code,
+                status,
+                message,
+                ..
+            } => ((400..500).contains(status) && !matches!(status, 401 | 429))
+                .then(|| server_words(code, *status, message))?,
+            Self::Failed { message }
+            | Self::Refused { message, .. }
+            | Self::RoleChanged { message, .. } => message.as_str(),
+            Self::Unavailable { .. } | Self::Cancelled { .. } => return None,
+        };
+        (!words.trim().is_empty()).then_some(words)
+    }
+
+    /// The line for a place with none of its own: [`CoreError::line_or`], except that a server
+    /// that wasn't reached reads as a connection problem.
+    pub fn line(&self) -> String {
+        let connection = match self {
+            Self::Server { code, .. } => crate::wording::connection_problem(code),
+            _ => None,
+        };
+        self.line_or(connection.unwrap_or(crate::wording::SERVER_ERROR))
+    }
+
+    /// [`CoreError::shown`] for a place that also words what this platform can't do and what was
+    /// called off (their `Display`), with `fallback` when there is nothing to say.
+    pub fn line_or(&self, fallback: &str) -> String {
+        let line = match self {
+            Self::Unavailable { .. } | Self::Cancelled { .. } => Some(self.to_string()),
+            _ => self.shown().map(str::to_owned),
+        };
+        line.unwrap_or_else(|| fallback.to_owned())
+    }
+
+    /// As a failed read or change shows it. Words that may not be shown ([`server_words`]) are
+    /// left out for the caller's own line ([`ErrorView::line`]).
+    pub fn view(&self) -> ErrorView {
+        let (code, message, retryable) = match self {
+            Self::Server {
+                code,
+                status,
+                message,
+                retryable,
+                retry_after_ms,
+            } => {
+                return ErrorView {
+                    code: code.clone(),
+                    message: server_words(code, *status, message).to_owned(),
+                    retryable: *retryable,
+                    retry_after_ms: *retry_after_ms,
+                };
+            }
+            Self::Unavailable { what } => ("UNAVAILABLE", format!("not available: {what}"), false),
+            Self::Failed { message } => ("FAILED", message.clone(), true),
+            Self::RoleChanged { message, .. } => ("CONFLICT", message.clone(), false),
+            Self::Refused { code, message } => (code.as_str(), message.clone(), false),
+            Self::Cancelled { .. } => ("CANCELLED", self.to_string(), true),
+        };
+        ErrorView {
+            code: code.to_owned(),
+            message,
+            retryable,
+            retry_after_ms: None,
+        }
+    }
 }
 
 /// How far a conversation was read: the newest message read, and when its reader read it (not when
@@ -99,6 +198,8 @@ pub enum CoreEvent {
     /// as the web does, "If this wasn't you, change your password". `ip_address` is the new
     /// session's, when the server knew it.
     DesktopSignedIn {
+        /// Whose session was told: a notice is for this account only.
+        user_id: String,
         ip_address: Option<String>,
         at_ms: i64,
     },
@@ -157,20 +258,14 @@ pub trait Notifier: Send + Sync {
     fn notify(&self, title: String, body: String) -> Result<(), CoreError>;
 
     /// Shows a notification core decided on (`CoreEvent::Notify`), replacing any shown with the same
-    /// `tag`. A click should open `link` (and `parent_message_id`'s thread when set). The default
-    /// shows the text alone, with no click route or sound.
-    fn show(&self, notification: OsNotification) -> Result<(), CoreError> {
-        self.notify(notification.title, notification.body)
-    }
+    /// `tag`. A click should open `link` (and `parent_message_id`'s thread when set).
+    fn show(&self, notification: OsNotification) -> Result<(), CoreError>;
 
-    /// Shows a friend request alert, silent, under its tag. The default shows the text alone.
-    fn show_friend_request(&self, request: FriendRequestAlert) -> Result<(), CoreError> {
-        self.notify(request.title, request.body)
-    }
+    /// Shows a friend request alert, silent, under its tag.
+    fn show_friend_request(&self, request: FriendRequestAlert) -> Result<(), CoreError>;
 
-    /// Takes down what is shown under this tag (`CoreEvent::WithdrawNotifications`). Nothing to do
-    /// by default.
-    fn withdraw(&self, _tag: &str) {}
+    /// Takes down what is shown under this tag (`CoreEvent::WithdrawNotifications`).
+    fn withdraw(&self, tag: &str);
 }
 
 /// Desktop only in practice; mobile has no tray and simply never implements it.
@@ -282,39 +377,26 @@ pub trait MediaEngine: Send + Sync {
     fn set_deafened(&self, deafened: bool);
     /// Mutes for the room, not the user: a call retried after it ended muted by a moderator or by
     /// lost permission. Push-to-talk lifts it once the mic is published.
-    fn set_room_muted(&self) {
-        self.set_muted(true);
-    }
+    fn set_room_muted(&self);
     /// What the call about to `connect` (numbered `call`) starts its mic as. Called just before it,
     /// while the engine may still be in the call before: one that can hold this back until that
     /// call has ended does, so nothing opens there. The setters called meanwhile still count.
-    fn start_with(&self, _call: u64, start: MicStart) {
-        // Deafen first: undeafening restores a mute the next line then overrides.
-        self.set_deafened(start.deafened);
-        self.set_muted(start.muted);
-        if start.room_muted && !start.muted {
-            self.set_room_muted();
-        }
-    }
+    fn start_with(&self, call: u64, start: MicStart);
     /// Replaces what's on screen. An implementation whose SDK chooses layers by itself can use this
     /// for pausing alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>);
     /// Replaces the streams the user watches. Only a watched stream is received (its video, and a
     /// screen's audio with it); stopping a watch stops receiving it. See [`crate::reception`].
-    fn set_watched_streams(&self, _watched: Vec<WatchedStream>) {}
+    fn set_watched_streams(&self, watched: Vec<WatchedStream>);
 
     /// The network came or went, or the machine woke from sleep; `available` is the network as core
     /// knows it. An engine that is rejoining a dropped call waits for the network without using up
     /// attempts, and tries at once when it's back. Called whether or not a call is on.
-    fn connectivity_changed(&self, _available: bool) {}
+    fn connectivity_changed(&self, available: bool);
 
     /// Sends the camera, or stops it. Returns once it's published (or stopped). Only during a call:
     /// unlike the setters above, it isn't remembered for the next one. A rejoin republishes it.
-    async fn set_camera(&self, _on: bool) -> Result<(), CoreError> {
-        Err(CoreError::Unavailable {
-            what: "camera".into(),
-        })
-    }
+    async fn set_camera(&self, on: bool) -> Result<(), CoreError>;
 
     /// Starts sharing a screen or window, replacing any share. Returns once it's published, which
     /// with `PickerKind::System` is after the user has chosen; a cancelled picker is an error. A
@@ -322,36 +404,26 @@ pub trait MediaEngine: Send + Sync {
     /// that ends on its own (the window closed, the system's "stop sharing") reports `Off`.
     async fn start_screen_share(
         &self,
-        _request: ScreenShareRequest,
-    ) -> Result<ScreenShareStarted, CoreError> {
-        Err(CoreError::Unavailable {
-            what: "screen share".into(),
-        })
-    }
+        request: ScreenShareRequest,
+    ) -> Result<ScreenShareStarted, CoreError>;
 
     /// Stops the screen share and its audio, if one runs.
-    async fn stop_screen_share(&self) {}
+    async fn stop_screen_share(&self);
 
     /// W4: plays a soundboard sound into the call, on a track of its own named `soundboard` (as the
     /// web does, so the mic's mute and push to talk don't hold it back), and on our own speakers.
     /// `bytes` is the sound's file as uploaded (MP3, WAV, OGG, WebM or AAC, at most 1 MiB); the
     /// engine decodes it and may keep it by `sound_id`. A sound playing already stops. Returns once
     /// it has started. Only during a call.
-    async fn play_soundboard(&self, _sound_id: String, _bytes: Vec<u8>) -> Result<(), CoreError> {
-        Err(CoreError::Unavailable {
-            what: "soundboard".into(),
-        })
-    }
+    async fn play_soundboard(&self, sound_id: String, bytes: Vec<u8>) -> Result<(), CoreError>;
 
     /// W4: stops the soundboard sound playing, if any.
-    fn stop_soundboard(&self) {}
+    fn stop_soundboard(&self);
 
     /// Whether this engine can play soundboard sounds itself, from the server's events (#1309).
-    /// False by default: core then doesn't offer it when it asks for a call's token, and the
+    /// When false, core doesn't offer it when it asks for a call's token, and the
     /// server keeps the old way (`play_soundboard`'s track) for calls this client is in.
-    fn plays_sound_events(&self) -> bool {
-        false
-    }
+    fn plays_sound_events(&self) -> bool;
 
     /// Plays one sound of an event into our own speakers only, never into the call: deafen, the
     /// soundboard volume, `identity`'s voice volume and "Mute soundboard" apply to it, and change
@@ -361,45 +433,37 @@ pub trait MediaEngine: Send + Sync {
     /// within `start_within_ms` of this call. Ending the call stops it.
     async fn play_sound_event(
         &self,
-        _play_id: String,
-        _identity: String,
-        _file_id: String,
-        _bytes: Vec<u8>,
-        _start_within_ms: u64,
-    ) -> Result<Option<u32>, CoreError> {
-        Err(CoreError::Unavailable {
-            what: "soundboard".into(),
-        })
-    }
+        play_id: String,
+        identity: String,
+        file_id: String,
+        bytes: Vec<u8>,
+        start_within_ms: u64,
+    ) -> Result<Option<u32>, CoreError>;
 
     /// Stops the event sound `play_id`, started or starting.
-    fn stop_sound_event(&self, _play_id: String) {}
+    fn stop_sound_event(&self, play_id: String);
 
     /// The soundboard's overall volume, 0 to 100 (100 by default). Remembered across calls. Also
     /// for other people's `soundboard` tracks.
-    fn set_soundboard_volume(&self, _percent: u32) {}
+    fn set_soundboard_volume(&self, percent: u32);
 
     /// "Mute soundboard" for one person, by identity. Remembered across calls.
-    fn set_soundboard_muted(&self, _identity: String, _muted: bool) {}
+    fn set_soundboard_muted(&self, identity: String, muted: bool);
 
     /// Whether `play_soundboard` can send its track in the call right now (the room lets us
     /// publish it): sent with a press as `canSendTrack`.
-    fn can_send_soundboard_track(&self) -> bool {
-        false
-    }
+    fn can_send_soundboard_track(&self) -> bool;
 
     /// W4: how loud this participant plays here, 0 to 200 percent (100 is as sent). Remembered
     /// across calls, like the other setters.
-    fn set_participant_volume(&self, _identity: String, _percent: u32) {}
+    fn set_participant_volume(&self, identity: String, percent: u32);
 
     /// W4: the same for the audio of their screen share, which the web keeps apart from the mic's.
-    fn set_screen_share_volume(&self, _identity: String, _percent: u32) {}
+    fn set_screen_share_volume(&self, identity: String, percent: u32);
 
     /// W4: what the engine measures about the call now, for the debug panel. `None` outside a call
     /// or when it can't tell.
-    async fn diagnostics(&self) -> Option<MediaDiagnostics> {
-        None
-    }
+    async fn diagnostics(&self) -> Option<MediaDiagnostics>;
 }
 
 /// W4: keeps the system from sleeping during a call (not the display), as Electron's
@@ -481,4 +545,157 @@ pub enum LoopbackPage {
     Denied,
     /// 400 "This link doesn't work. Start again from the app."
     BadRequest,
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::CoreError;
+
+    fn server(status: u16, message: &str) -> CoreError {
+        CoreError::Server {
+            code: "SOME_CODE".into(),
+            status,
+            message: message.into(),
+            retryable: status >= 500,
+            retry_after_ms: (status == 429).then_some(1_000),
+        }
+    }
+
+    fn failed(message: &str) -> CoreError {
+        CoreError::Failed {
+            message: message.into(),
+        }
+    }
+
+    #[test]
+    fn a_failure_shows_only_words_meant_for_the_user() {
+        let words = "Missing permission";
+        let cases = [
+            (server(400, words), Some(words)),
+            (server(403, words), Some(words)),
+            (server(404, words), Some(words)),
+            (server(499, words), Some(words)),
+            (server(0, words), None),
+            (server(401, words), None),
+            (server(429, words), None),
+            (server(500, words), None),
+            (server(503, words), None),
+            (server(404, ""), None),
+            (server(404, "  "), None),
+            (failed("the room refused"), Some("the room refused")),
+            (
+                failed("Couldn't open (again)"),
+                Some("Couldn't open (again)"),
+            ),
+            (failed("  "), None),
+            (
+                CoreError::Refused {
+                    code: "X".into(),
+                    message: words.into(),
+                },
+                Some(words),
+            ),
+            (
+                CoreError::RoleChanged {
+                    message: words.into(),
+                    colour: None,
+                    hoist: None,
+                },
+                Some(words),
+            ),
+            (CoreError::Unavailable { what: words.into() }, None),
+            (CoreError::Cancelled { what: words.into() }, None),
+        ];
+        for (error, shown) in cases {
+            assert_eq!(error.shown(), shown, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_server_failure_logs_its_code_and_status() {
+        assert_eq!(
+            server(403, "Missing permission").to_string(),
+            "SOME_CODE (403): Missing permission"
+        );
+    }
+
+    #[test]
+    fn a_line_has_the_callers_own_for_what_may_not_be_shown() {
+        assert_eq!(
+            server(500, "boom").line_or("Couldn't save"),
+            "Couldn't save"
+        );
+        assert_eq!(server(403, "No").line_or("Couldn't save"), "No");
+        assert_eq!(
+            CoreError::Cancelled { what: "it".into() }.line_or("x"),
+            "it was cancelled"
+        );
+    }
+
+    #[test]
+    fn a_view_keeps_the_code_and_leaves_out_a_500s_words() {
+        let shown = |error: &CoreError| {
+            let view = error.view();
+            (view.code, view.message, view.retryable, view.retry_after_ms)
+        };
+        let of = |code: &str, message: &str, retryable, after| {
+            (code.to_owned(), message.to_owned(), retryable, after)
+        };
+        assert_eq!(
+            shown(&server(500, "Internal server error")),
+            of("SOME_CODE", "", true, None)
+        );
+        assert_eq!(
+            shown(&server(503, "GIF search is not configured")),
+            of("SOME_CODE", "GIF search is not configured", true, None)
+        );
+        assert_eq!(
+            shown(&server(429, "slow down")),
+            of("SOME_CODE", "slow down", false, Some(1_000))
+        );
+        assert_eq!(
+            shown(&failed("the room refused")),
+            of("FAILED", "the room refused", true, None)
+        );
+        assert_eq!(server(500, "x").view().line(), crate::wording::SERVER_ERROR);
+        assert_eq!(server(403, "No").view().line(), "No");
+    }
+
+    #[test]
+    fn words_that_are_not_the_servers_never_reach_a_user() {
+        const PAGE: &str = "<html>Request Entity Too Large</html>";
+        let of = |status, code: &str, message: &str| CoreError::Server {
+            code: code.into(),
+            status,
+            message: message.into(),
+            retryable: false,
+            retry_after_ms: None,
+        };
+        let generic = crate::wording::SERVER_ERROR;
+        let offline = "Couldn't reach the server. Check your connection and try again.";
+        let tls = "Couldn't make a secure connection to the server.";
+        for (error, line) in [
+            (of(413, "UNKNOWN", PAGE), generic),
+            (of(403, "UNKNOWN", PAGE), generic),
+            (of(502, "UNKNOWN", PAGE), generic),
+            (of(0, "CLIENT_UNREACHABLE", "tcp connect error"), offline),
+            (of(0, "CLIENT_TLS", "invalid peer certificate"), tls),
+            (of(0, "CLIENT_INVALID_RESPONSE", "expected value"), generic),
+        ] {
+            assert_eq!(error.shown(), None, "{error:?}");
+            let view = error.view();
+            let CoreError::Server { code, .. } = &error else {
+                unreachable!()
+            };
+            assert_eq!((&view.code, view.message.as_str()), (code, ""), "{error:?}");
+            assert_eq!(view.line(), line, "{error:?}");
+            assert_eq!(error.line(), line, "{error:?}");
+            assert_eq!(error.line_or("Couldn't save"), "Couldn't save");
+        }
+        let refused = of(403, "FORBIDDEN", "Missing permission");
+        assert_eq!(refused.line(), "Missing permission");
+        assert_eq!(refused.view().line(), "Missing permission");
+        let unconfigured = of(503, "SERVICE_UNAVAILABLE", "GIF search is not configured");
+        assert_eq!(unconfigured.view().line(), "GIF search is not configured");
+    }
 }

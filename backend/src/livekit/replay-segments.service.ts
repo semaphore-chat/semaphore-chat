@@ -18,8 +18,13 @@ import {
  * cover: chunks a snapshot being built may still be about to link.
  */
 const TRIM_MARGIN_SECONDS = 150;
-/** A finished chunk's file name, as the recorder writes it. */
-const CHUNK_FILE = /^c-(\d+)\.mkv$/;
+/**
+ * A finished chunk, or a chunk's index (`c-<seq>.idx`, whether or not the
+ * chunk is finished), as the recorder writes them; or an index the backend
+ * stopped half-way through storing (`c-<seq>.idx.<uuid>.tmp`).
+ */
+const CHUNK_FILE = /^c-(\d+)\.(mkv|idx|idx\.[0-9a-f-]{36}\.tmp)$/;
+const indexName = (filename: string) => filename.replace(/\.mkv$/, '.idx');
 
 /**
  * Replay segment lifecycle: trimming the chunks of running shares, and the
@@ -123,6 +128,7 @@ export class ReplaySegmentsService {
       if (path.basename(row.filename) === row.filename) {
         try {
           await fs.rm(path.join(dir, row.filename), { force: true });
+          await fs.rm(path.join(dir, indexName(row.filename)), { force: true });
         } catch (error) {
           // The row stays, so the next run tries again
           failed++;
@@ -141,7 +147,9 @@ export class ReplaySegmentsService {
     const oldestKept = Math.min(
       ...rows.slice(0, rows.length - old.length).map((row) => row.seq),
     );
-    const named = new Set(rows.map((row) => row.filename));
+    const named = new Set(
+      rows.flatMap((row) => [row.filename, indexName(row.filename)]),
+    );
     for (const file of await fs.readdir(dir)) {
       const seq = CHUNK_FILE.exec(file)?.[1];
       if (seq === undefined || Number(seq) >= oldestKept || named.has(file)) {

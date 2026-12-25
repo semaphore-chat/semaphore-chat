@@ -12,7 +12,7 @@ use semaphore_core::model::{
     LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
     ReplayClipResult, ReplayMinutes, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim,
     ReplayWait, ScreenShareRequest, ShareTracks, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason,
-    SoundCue, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
+    SoundCue, VoiceEndReason, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
@@ -396,6 +396,62 @@ async fn my_own_join_event_while_my_answer_joins_does_not_end_the_ring_for_good(
     rig.settle().await;
     let ringing = rig.core.incoming_call().expect("rings again");
     assert_eq!(ringing.dm_group_id, DM);
+}
+
+/// Accept on two devices at once: LiveKit drops this one with `DuplicateIdentity` before the join
+/// finishes. It must not ring while the other device talks.
+#[tokio::test]
+async fn an_answer_dropped_for_a_named_reason_while_joining_does_not_ring_again() {
+    let mut rig = ringing(DM, "bob").await;
+    let hold = rig.backend.w4.hold("dm_refresh");
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    assert!(
+        rig.backend.w4.calls().contains(&format!("dm_refresh {DM}")),
+        "held"
+    );
+    rig.core.ingest(dm_joined(DM, ME));
+    rig.core.ingest_media(1, ended_report("DuplicateIdentity"));
+    hold.send(()).unwrap();
+    join.await.unwrap().unwrap_err();
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    assert_eq!(
+        rig.core.voice().ended.map(|ended| ended.reason),
+        Some(VoiceEndReason::DuplicateIdentity)
+    );
+    assert_eq!(rig.core.voice_diagnostics().last_failure, None);
+}
+
+#[tokio::test]
+async fn an_answer_dropped_with_no_named_reason_while_joining_rings_again() {
+    let mut rig = ringing(DM, "bob").await;
+    let hold = rig.backend.w4.hold("dm_refresh");
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    assert!(
+        rig.backend.w4.calls().contains(&format!("dm_refresh {DM}")),
+        "held"
+    );
+    rig.core
+        .ingest_media(1, ended_report("the network went away"));
+    hold.send(()).unwrap();
+    join.await.unwrap().unwrap_err();
+    rig.settle().await;
+    assert_eq!(
+        rig.core.incoming_call().map(|call| call.dm_group_id),
+        Some(DM.to_string())
+    );
+}
+
+fn ended_report(error: &str) -> VoiceView {
+    VoiceView {
+        status: VoiceStatus::Disconnected,
+        error: Some(error.into()),
+        ..VoiceView::default()
+    }
 }
 
 #[tokio::test]
@@ -1043,6 +1099,7 @@ async fn signing_out_forgets_the_stopped_call() {
         .unwrap();
     rig.settle().await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.ingest(started_at(DM, "bob", start));
     rig.settle().await;
     assert!(
@@ -1157,7 +1214,7 @@ async fn a_blocked_dm_fails_the_join_with_the_servers_message() {
         .w4
         .fail_next("dm_token", refusal(403, "FORBIDDEN"));
     let error = rig.core.join_dm_call(DM.into()).await.unwrap_err();
-    assert!(matches!(error, CoreError::Failed { .. }));
+    assert!(matches!(error, CoreError::Server { status: 403, .. }));
     rig.settle().await;
     assert_eq!(rig.core.voice(), VoiceView::default());
     let failure = rig.core.voice_diagnostics().last_failure.unwrap();
@@ -1360,7 +1417,10 @@ async fn a_moderator_mutes_someone_in_the_call() {
         .w4
         .fail_next("mute", refusal(500, "INTERNAL_SERVER_ERROR"));
     let error = rig.core.server_mute("bob".into(), false).await.unwrap_err();
-    assert!(matches!(error, CoreError::Failed { .. }), "{error:?}");
+    assert!(
+        matches!(error, CoreError::Server { status: 500, .. }),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]
@@ -1385,7 +1445,10 @@ async fn a_moderator_removes_someone_from_the_call() {
         .w4
         .fail_next("remove", refusal(500, "INTERNAL_SERVER_ERROR"));
     let error = rig.core.remove_from_call("bob".into()).await.unwrap_err();
-    assert!(matches!(error, CoreError::Failed { .. }), "{error:?}");
+    assert!(
+        matches!(error, CoreError::Server { status: 500, .. }),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]
@@ -3228,6 +3291,28 @@ async fn a_busy_capture_and_snapshot_are_retried_too() {
     assert_eq!(rig.backend.w4.count("snapshot"), 2);
 }
 
+#[tokio::test]
+async fn a_snapshot_already_being_made_is_busy_and_a_rate_limit_is_said_plainly() {
+    let rig = signed_in().await;
+    let mut making = refusal(429, "UNKNOWN");
+    making.message = "A replay preview is already being made. Wait for it to finish.".into();
+    rig.backend.w4.fail_next("snapshot", making.clone());
+    assert_eq!(
+        rig.core.replay_snapshot().await.unwrap(),
+        ReplaySnapshotResult::Busy {
+            message: making.message
+        }
+    );
+    let mut throttled = refusal(429, "UNKNOWN");
+    throttled.message = "ThrottlerException: Too Many Requests".into();
+    rig.backend.w4.fail_next("snapshot", throttled);
+    let error = rig.core.replay_snapshot().await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        semaphore_core::model::REPLAY_THROTTLED_MESSAGE
+    );
+}
+
 /// Closing the dialog while a busy (503) answer waits out its `Retry-After`: no retry is sent.
 #[tokio::test(start_paused = true)]
 async fn a_wait_called_off_before_the_retry_sends_nothing_more() {
@@ -3338,6 +3423,7 @@ async fn a_late_empty_presence_from_the_previous_ring_does_not_end_the_next_one(
     // A new connection reads what is cached again, the DM's presence among it.
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.sync();
     let core = rig.core.clone();
     let running = tokio::spawn(async move { core.run_until_idle().await });
@@ -4287,6 +4373,7 @@ async fn a_failed_deafen_request_is_sent_again() {
 async fn a_deafen_request_that_keeps_failing_is_given_up_and_sent_again_after_a_reconnect() {
     let mut rig = in_dm_call(&["bob"]).await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     rig.backend.w4.fail_always("dm_deafen", server_error());
     let _ = rig.core.set_deafened(true).await;
@@ -4296,6 +4383,7 @@ async fn a_deafen_request_that_keeps_failing_is_given_up_and_sent_again_after_a_
     rig.backend.w4.always_errors.lock().unwrap().clear();
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(deafen_told(&rig).len(), 5);
     assert_eq!(deafen_told(&rig).last(), Some(&true));
@@ -4307,8 +4395,10 @@ async fn a_deafen_request_that_keeps_failing_is_given_up_and_sent_again_after_a_
 async fn a_reconnect_tells_the_server_the_deafen_state_again_when_there_is_one_to_tell() {
     let mut rig = in_dm_call(&["bob"]).await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(deafen_told(&rig), [] as [bool; 0]);
 
@@ -4316,6 +4406,7 @@ async fn a_reconnect_tells_the_server_the_deafen_state_again_when_there_is_one_t
     rig.settle().await;
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     rig.settle().await;
     assert_eq!(deafen_told(&rig), [true, true], "the socket's reconnect");
 
@@ -4456,4 +4547,23 @@ async fn a_reconnect_during_a_deafen_request_sends_it_again() {
     resend.await.unwrap();
     rig.settle().await;
     assert_eq!(deafen_told(&rig), [true, true]);
+}
+
+#[tokio::test]
+async fn rejoining_at_once_is_not_undone_by_the_slow_leave() {
+    let mut rig = in_channel_call(&[]).await;
+    rig.backend.voice_calls.lock().unwrap().clear();
+    let (release, hold) = tokio::sync::oneshot::channel();
+    *rig.media.hold_disconnect.lock().unwrap() = Some(hold);
+    let core = rig.core.clone();
+    let leaving = tokio::spawn(async move { core.leave_voice().await });
+    while !media_calls(&rig).iter().any(|call| call == "disconnect") {
+        tokio::task::yield_now().await;
+    }
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    release.send(()).unwrap();
+    leaving.await.unwrap().unwrap();
+    rig.settle().await;
+    // The last word the server has is that we're in.
+    assert_eq!(voice_calls(&rig), ["leave", "join"]);
 }

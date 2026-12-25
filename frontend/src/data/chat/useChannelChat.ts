@@ -18,14 +18,14 @@ export interface UseChannelChatOptions {
   onPinnedThreadReply?: (parentMessageId: string) => void;
   /**
    * The chat's own path, where clearing `?highlight=` and a pinned jump lead. Default: the app's channel route,
-   * `/community/:communityId/channel/:channelId` (the old shell); for a DM the current path (as the old shell's
-   * DM screen). The new shell's hidden fixture passes its own.
+   * `/community/:communityId/channel/:channelId`; for a DM the current path.
+   * The hidden fixture passes its own.
    */
   chatPath?: string;
 }
 
 /**
- * A conversation's chat data, shared by both shells: the mention lists
+ * A conversation's chat data: the mention lists
  * (members and mentionable channels), the pinned messages, the messages
  * (useJumpToMessage, driven by the `?highlight=` param), clearing that param
  * once the jump settles, and jumping to a pinned message.

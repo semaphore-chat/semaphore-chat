@@ -1,5 +1,5 @@
 /**
- * Settings > Profile in the new shell (#848 C4, U2), in the real SettingsFrame: the preview, the draft with its
+ * Settings > Profile in the shell (#848 C4, U2), in the real SettingsFrame: the preview, the draft with its
  * unsaved-changes footer, the picture pickers, and the save.
  */
 import React from 'react';
@@ -36,6 +36,8 @@ vi.mock('../../../shell/lounge/pieces/signOutConfirm', () => ({
   SignOutConfirmHost: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 vi.mock('../../../data/callSlot', () => ({ useCallSlotShown: () => false }));
+// jsdom can't decode a picture: each pick is taken as a moving one, uploaded as picked (the crop has its own tests).
+vi.mock('../../../kit/fields/openPicture', () => ({ openPicture: vi.fn(async (file: File) => file) }));
 const uploads = vi.hoisted(() => [] as string[]);
 vi.mock('../../../hooks/useFileUpload', () => ({
   useFileUpload: () => ({

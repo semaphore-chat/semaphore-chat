@@ -200,6 +200,10 @@ pub enum PlayerEvent {
     /// overlapping), sent when they change and at most a few times a second. A file read from
     /// memory sends `[0.0..1.0]` once. The state machine ignores it.
     Buffered(Vec<Range<f32>>),
+    /// `true` when the player starts looking for a picture (the poster frame on open, or a seek),
+    /// `false` once that picture is out. Until then the surface shows nothing or an earlier
+    /// position. The state machine ignores it.
+    Seeking(bool),
 }
 
 /// Where a player reports to. Called from the player's own thread.

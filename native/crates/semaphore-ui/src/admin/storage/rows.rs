@@ -64,7 +64,7 @@ impl StoragePage {
                 .child(Alert::new(
                     "admin-storage-rows-alert-1",
                     Severity::Danger,
-                    format!("Failed to load user storage data: {}", error.message),
+                    format!("Failed to load user storage data: {}", error.line()),
                 ))
                 .child(
                     Button::new("admin-storage-retry", "Try again")
@@ -421,6 +421,6 @@ impl StoragePage {
         let quota = quota_action(&row.user_id);
         failure(&self.view.op, &recalc)
             .or_else(|| failure(&self.view.op, &quota))
-            .map(|error| error.message.clone())
+            .map(|error| error.line().to_owned())
     }
 }

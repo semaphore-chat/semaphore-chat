@@ -48,18 +48,36 @@ class UpdateMachine(initial: UpdateState = UpdateState.Idle) {
     var state: UpdateState = initial
         private set
 
-    /** A scheduled or asked-for check starts; a download or an install in progress is left alone. */
+    /** A download or an install, waiting or running: a check leaves it alone. */
+    private val underWay: Boolean
+        get() = state is UpdateState.Downloading || state is UpdateState.Verifying ||
+            state is UpdateState.Installing || state is UpdateState.NeedsPermission
+
+    /**
+     * A scheduled or asked-for check starts. A release already offered stays as it is while it is
+     * checked again, so its row doesn't go and come back.
+     */
     fun checkStarted() {
-        if (state is UpdateState.Downloading) return
-        if (state is UpdateState.Verifying) return
-        if (state is UpdateState.Installing) return
-        if (state is UpdateState.NeedsPermission) return
+        if (underWay || state is UpdateState.Available) return
         state = UpdateState.Checking
     }
 
     /** The feed's answer: a newer release, or none. */
     fun checked(update: UpdateInfo?) {
+        if (underWay) return
         state = if (update != null) UpdateState.Available(update) else UpdateState.UpToDate
+    }
+
+    /** The check didn't answer: a release already offered stays offered. */
+    fun checkFailed(message: String) {
+        if (underWay || state is UpdateState.Available) return
+        state = UpdateState.Failed(null, message)
+    }
+
+    /** The row was closed while the install permission was missing: nothing is waiting now. */
+    fun stopWaiting() {
+        val waiting = state as? UpdateState.NeedsPermission ?: return
+        state = UpdateState.Available(waiting.update)
     }
 
     fun downloadStarted(update: UpdateInfo) {

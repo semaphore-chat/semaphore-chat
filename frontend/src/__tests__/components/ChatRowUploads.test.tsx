@@ -1,4 +1,4 @@
-/** The new design's upload tiles offer Remove only where it does something. */
+/** The shell's upload tiles offer Remove only where it does something. */
 import { describe, it, expect, afterEach } from 'vitest';
 import { screen } from '@testing-library/react';
 import { KitProvider } from '../../kit';

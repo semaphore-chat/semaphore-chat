@@ -3,7 +3,7 @@
  * every remote person's microphone (subscription, track, mute, attached audio elements, volume, inbound stats and
  * quality), and the event log — refreshed once a second while the panel is open and never while it is closed.
  *
- * The snapshot's numbers are what the classic `VoiceDebugPanel` shows; the two actions are its Export and its
+ * The snapshot's numbers are the debug sheet's; the two actions are its Export and its
  * force-resubscribe. The panel itself (`screens/room/RoomDebugSheet`) only arranges this data.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js). The room arrives through the voice
@@ -107,9 +107,9 @@ export interface VoiceDebug {
   /** Freeze the view's event log (the snapshot keeps the events from now); call again to resume. */
   togglePause(): void;
   clearLog(): void;
-  /** Download `captureDiagnostics` JSON, as the classic panel does (and copy it, best-effort). Null on failure. */
+  /** Download `captureDiagnostics` JSON (and copy it, best-effort). Null on failure. */
   exportDiagnostics(): Promise<DiagnosticsSnapshot | null>;
-  /** Force a fresh mic subscription for one remote person, as the classic panel's Force resubscribe. */
+  /** Force a fresh mic subscription for one remote person. */
   resubscribeMic(identity: string): boolean;
 }
 
@@ -263,7 +263,7 @@ export async function readVoiceDebugSnapshot(input: VoiceDebugSnapshotInput): Pr
 }
 
 /**
- * Export the full diagnostics JSON as the classic panel does: copy it to the clipboard (best-effort) and download
+ * Export the full diagnostics JSON: copy it to the clipboard (best-effort) and download
  * it as `voice-diagnostics-<capturedAt>.json`. Returns the snapshot, or null if the download could not be made.
  */
 export async function exportDiagnostics(

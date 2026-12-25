@@ -1,5 +1,5 @@
 /**
- * The new shell chat's write side (PR 10c-2a), on a faked conversation: a message's actions Sheet (who sees what,
+ * The shell chat's write side (PR 10c-2a), on a faked conversation: a message's actions Sheet (who sees what,
  * quick reactions, Delete behind the confirmation, focus back to the row), editing in place, Retry and Delete on a
  * failed send, Escape from the list to the composer, and that typing in the composer re-renders no row.
  */
@@ -28,6 +28,7 @@ import {
 import { clearComposerDrafts } from '../../../hooks/useComposerDraft';
 import { createChannel, createMessage, createTestQueryClient, renderWithProviders, resetFactoryCounter } from '../../test-utils';
 import { SpanType, type Message } from '../../../types/message.type';
+import { chatScreenHandlers } from '../../msw/chatScreenHandlers';
 
 // The API client against MSW (the channel list's pending and failed cases are served per test).
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
@@ -268,6 +269,8 @@ async function openActionsWithEnter(text: string) {
   fireEvent.keyDown(row, { key: 'Enter' });
   return screen.findByRole('dialog');
 }
+
+beforeEach(() => server.use(...chatScreenHandlers));
 
 describe('ChannelChat writes only to a channel known to be a text channel (I1)', () => {
   // Built for a phone (Back).
@@ -743,6 +746,48 @@ describe('ChannelChat desktop input (PR 10e: wide, with a mouse)', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     await waitFor(() => expect(row).toHaveFocus());
+  });
+
+  it('a right-click then Enter replies; it never reacts', async () => {
+    const { user } = setup([theirs()]);
+    const row = rowOf('their words');
+    fireEvent.pointerDown(row, { pointerType: 'mouse', button: 2 });
+    fireEvent.contextMenu(row, { clientX: 40, clientY: 60 });
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Reply' })).toHaveFocus());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(composerField()).toHaveFocus());
+    expect(screen.getByRole('button', { name: /cancel reply/i })).toBeInTheDocument();
+    expect(actions.react).not.toHaveBeenCalled();
+  });
+
+  it('a held Enter from a focused row opens the Menu and sends nothing', async () => {
+    const { user } = setup([theirs()]);
+    const row = rowOf('their words');
+    act(() => row.focus());
+    await user.keyboard('{Enter>4/}');
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
+    expect(actions.react).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /cancel reply/i })).toBeNull();
+  });
+
+  it('the Menu has the quick reactions on top: mine is on, and choosing one reacts and closes', async () => {
+    setup([createMessage({ id: 'm-q', authorId: 'u-aiko', spans: [{ type: SpanType.PLAINTEXT, text: 'quick words' }], reactions: [{ emoji: '👍', userIds: ['me'] }] })]);
+    await openMenuWithEnter('quick words');
+    const row = screen.getByRole('group', { name: 'Quick reactions' });
+    expect(within(row).getAllByRole('menuitemcheckbox')).toHaveLength(6);
+    expect(within(row).getByRole('menuitemcheckbox', { name: 'Remove your thumbs up reaction' })).toBeChecked();
+    expect(within(row).getByRole('menuitemcheckbox', { name: 'React with heart' })).not.toBeChecked();
+    fireEvent.click(within(row).getByRole('menuitemcheckbox', { name: 'React with heart' }));
+    expect(actions.react).toHaveBeenCalledExactlyOnceWith('❤️');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+
+  it('without the right to react the Menu has no quick reactions', async () => {
+    perms.canReact = false;
+    setup([theirs()]);
+    await openMenuWithEnter('their words');
+    expect(screen.queryByRole('group', { name: 'Quick reactions' })).toBeNull();
   });
 
   it('someone else’s message: no Edit or Delete; a moderator may pin and delete it', async () => {

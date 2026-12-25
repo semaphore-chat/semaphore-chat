@@ -2,8 +2,6 @@ import {
   Controller,
   Post,
   Body,
-  Param,
-  Delete,
   UseInterceptors,
   ClassSerializerInterceptor,
   UploadedFile,
@@ -12,14 +10,8 @@ import {
   HttpStatus,
   UseGuards,
   Req,
-  ParseUUIDPipe,
 } from '@nestjs/common';
-import {
-  ApiBody,
-  ApiConsumes,
-  ApiCreatedResponse,
-  ApiOkResponse,
-} from '@nestjs/swagger';
+import { ApiBody, ApiConsumes, ApiCreatedResponse } from '@nestjs/swagger';
 import { FileUploadService } from './file-upload.service';
 import { CreateFileUploadDto } from './dto/create-file-upload.dto';
 import { UploadFileBodyDto } from './dto/upload-file-body.dto';
@@ -62,15 +54,5 @@ export class FileUploadController {
     @Req() req: AuthenticatedRequest,
   ): Promise<FileUploadResponseDto> {
     return this.fileUploadService.uploadFile(file, body, req.user);
-  }
-
-  @Delete(':id')
-  @ApiOkResponse({ type: FileUploadResponseDto })
-  @CheckedElsewhere('uploader only')
-  remove(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Req() req: AuthenticatedRequest,
-  ): Promise<FileUploadResponseDto> {
-    return this.fileUploadService.remove(id, req.user.id);
   }
 }

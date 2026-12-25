@@ -416,7 +416,7 @@ impl CommunityTab {
                 caps.reads_timeouts() || caps.view_moderation_log,
                 "View ban list",
             ),
-            Self::Soundboard => (caps.read_sounds, "View soundboard sounds"),
+            Self::Soundboard => (caps.read_sounds, "Use soundboard"),
         };
         (!open).then(|| needs(label))
     }

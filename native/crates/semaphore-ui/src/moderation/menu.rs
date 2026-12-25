@@ -190,7 +190,7 @@ impl ModerationMenu {
         let failed = entry
             .as_ref()
             .and_then(|entry| failure(&self.target.op, entry))
-            .map(|error| format!("Last try failed: {}", error.message));
+            .map(|error| format!("Last try failed: {}", error.line()));
         let enabled = ready && reason.is_none() && !in_flight;
         let secondary = match (reason, in_flight, failed) {
             (Some(reason), _, _) => Some((reason.to_owned(), SecondaryTone::Muted)),
@@ -326,7 +326,7 @@ impl ModerationMenu {
                             .text_color(sem.role.danger),
                     )
                     .child(
-                        text(Variant::Caption, error.message.clone())
+                        text(Variant::Caption, error.line().to_owned())
                             .text_color(sem.role.text_secondary),
                     ),
             ),

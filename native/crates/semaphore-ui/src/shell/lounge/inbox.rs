@@ -244,7 +244,7 @@ pub fn tab_load(tab: InboxTab, dm: &LoadState, mentions: &LoadState, has_rows: b
 
 pub fn inbox_load(dm: &LoadState, mentions: &LoadState, has_rows: bool) -> InboxLoad {
     let failure = |state: &LoadState| match state {
-        LoadState::Failed { error } => Some(error.message.clone()),
+        LoadState::Failed { error } => Some(error.line().to_owned()),
         _ => None,
     };
     if let Some(message) = failure(dm).or_else(|| failure(mentions)) {
@@ -1248,7 +1248,7 @@ fn group_face(
             });
             (
                 MemberGroups::default(),
-                Face::Error(error.message.clone(), retry),
+                Face::Error(error.line().to_owned(), retry),
             )
         }
         Some(LoadState::Ready) => {

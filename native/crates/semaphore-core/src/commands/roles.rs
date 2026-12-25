@@ -17,124 +17,20 @@ use crate::client::Core;
 use crate::model::{
     AdminActionKind, BuiltPreset, ChannelOverwritesView, ChannelPreset, ColourChange,
     DetectedPreset, LoadState, MemberRolesView, NotAllowed, OverwriteRoleOption, OverwriteRow,
-    OverwriteTarget, OverwritesDraft, PermissionGroup, PresetAccess, RoleBlock, RoleDraft,
-    RoleMembersView, RolePatch, RoleRow, RolesView, UserView, ViewKey,
+    OverwriteTarget, OverwritesDraft, PERMISSION_GROUP_LABELS, PERMISSIONS, PermissionGroup,
+    PresetAccess, RoleBlock, RoleDraft, RoleMembersView, RolePatch, RoleRow, RolesView, UserView,
+    ViewKey,
 };
 use crate::platform::CoreError;
 use semaphore_wire::enums::{self as wire_enums, ChannelType, OverwriteTarget as WireTarget};
 use semaphore_wire::types as wire;
 
-/// The web's role editor groups (`frontend/src/constants/rbacActions.ts`, `PERMISSION_GROUPS`),
-/// with `CAPTURE_REPLAY`, which the web leaves out of every group, under voice.
-const CATALOG: &[(&str, &[&str])] = &[
-    (
-        "messages",
-        &["CREATE_MESSAGE", "DELETE_MESSAGE", "READ_MESSAGE"],
-    ),
-    (
-        "channels",
-        &[
-            "CREATE_CHANNEL",
-            "UPDATE_CHANNEL",
-            "DELETE_CHANNEL",
-            "READ_CHANNEL",
-            "JOIN_CHANNEL",
-            "MANAGE_CHANNEL_PERMISSIONS",
-            "MANAGE_WEBHOOKS",
-        ],
-    ),
-    (
-        "voice",
-        &["SPEAK", "VIDEO", "SCREEN_SHARE", "CAPTURE_REPLAY"],
-    ),
-    (
-        "community",
-        &[
-            "UPDATE_COMMUNITY",
-            "DELETE_COMMUNITY",
-            "READ_COMMUNITY",
-            "READ_ALL_COMMUNITIES",
-        ],
-    ),
-    (
-        "members",
-        &[
-            "CREATE_MEMBER",
-            "UPDATE_MEMBER",
-            "DELETE_MEMBER",
-            "READ_MEMBER",
-        ],
-    ),
-    (
-        "roles",
-        &["CREATE_ROLE", "UPDATE_ROLE", "DELETE_ROLE", "READ_ROLE"],
-    ),
-    ("users", &["UPDATE_USER", "DELETE_USER", "READ_USER"]),
-    (
-        "invites",
-        &[
-            "CREATE_INVITE",
-            "DELETE_INVITE",
-            "CREATE_INSTANCE_INVITE",
-            "DELETE_INSTANCE_INVITE",
-            "READ_INSTANCE_INVITE",
-            "UPDATE_INSTANCE_INVITE",
-        ],
-    ),
-    (
-        "content",
-        &[
-            "CREATE_REACTION",
-            "DELETE_REACTION",
-            "ATTACH_FILES",
-            "CREATE_ATTACHMENT",
-            "DELETE_ATTACHMENT",
-            "MANAGE_EMOJIS",
-        ],
-    ),
-    (
-        "alias_groups",
-        &[
-            "CREATE_ALIAS_GROUP",
-            "UPDATE_ALIAS_GROUP",
-            "DELETE_ALIAS_GROUP",
-            "READ_ALIAS_GROUP",
-            "CREATE_ALIAS_GROUP_MEMBER",
-            "DELETE_ALIAS_GROUP_MEMBER",
-            "READ_ALIAS_GROUP_MEMBER",
-            "UPDATE_ALIAS_GROUP_MEMBER",
-        ],
-    ),
-    (
-        "moderation",
-        &[
-            "BAN_USER",
-            "UNBAN_USER",
-            "KICK_USER",
-            "TIMEOUT_USER",
-            "PIN_MESSAGE",
-            "UNPIN_MESSAGE",
-            "DELETE_ANY_MESSAGE",
-            "VIEW_BAN_LIST",
-            "VIEW_MODERATION_LOGS",
-            "MUTE_PARTICIPANT",
-        ],
-    ),
-    (
-        "soundboard",
-        &[
-            "READ_SOUNDBOARD_SOUND",
-            "CREATE_SOUNDBOARD_SOUND",
-            "DELETE_SOUNDBOARD_SOUND",
-        ],
-    ),
-];
-
-/// The actions this build knows, from the catalog.
+/// The actions the community role editor offers, from the permission list.
 fn known_actions() -> impl Iterator<Item = &'static str> {
-    CATALOG
+    PERMISSIONS
         .iter()
-        .flat_map(|(_, actions)| actions.iter().copied())
+        .filter(|info| info.group.is_some())
+        .map(|info| info.action)
 }
 
 fn wire_action(name: &str) -> wire_enums::RbacAction {
@@ -421,11 +317,15 @@ impl Core {
 
     /// The permission matrix's groups, in the web's order.
     pub fn permission_catalog(&self) -> Vec<PermissionGroup> {
-        CATALOG
+        PERMISSION_GROUP_LABELS
             .iter()
-            .map(|(id, actions)| PermissionGroup {
+            .map(|(id, _)| PermissionGroup {
                 id: (*id).to_owned(),
-                actions: actions.iter().map(|action| (*action).to_owned()).collect(),
+                actions: PERMISSIONS
+                    .iter()
+                    .filter(|info| info.group == Some(*id))
+                    .map(|info| info.action.to_owned())
+                    .collect(),
             })
             .collect()
     }
@@ -659,7 +559,7 @@ impl Core {
             .and_then(|all| all.roles.into_iter().find(|role| role.id == role_id));
         match saved {
             Some(role) => CoreError::RoleChanged {
-                message: error.to_string(),
+                message: error.line_or(crate::wording::SERVER_ERROR),
                 colour: role.colour,
                 hoist: role.hoist,
             },
@@ -1144,7 +1044,7 @@ impl Core {
                     .await
                     .map_err(|mut error| {
                         if error.status == 409 {
-                            error.message = OVERWRITES_CONFLICT.into();
+                            error.say(OVERWRITES_CONFLICT.into());
                         }
                         error
                     })?;

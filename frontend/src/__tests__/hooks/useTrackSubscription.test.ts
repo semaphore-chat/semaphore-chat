@@ -92,8 +92,6 @@ vi.mock('../../contexts/VoiceContext', () => ({
     StopWatchingCamera2: 'STOP_WATCHING_CAMERA',
     WatchScreenShare: 'WATCH_SCREEN_SHARE',
     StopWatchingScreenShare2: 'STOP_WATCHING_SCREEN_SHARE',
-    SetShowVideoTiles: 'SET_SHOW_VIDEO_TILES',
-    SetPipCollapsed: 'SET_PIP_COLLAPSED',
   },
 }));
 
@@ -188,50 +186,6 @@ describe('useTrackSubscription', () => {
       });
 
       expect(screenPub.setSubscribed).not.toHaveBeenCalled();
-    });
-
-    it('opens the video panel when a screen share is published', () => {
-      renderHook(() => useTrackSubscription());
-
-      const screenPub = createMockPublication(TRACK_SOURCE.ScreenShare);
-      const participant = createMockParticipant('user-1', [screenPub]);
-
-      act(() => {
-        emitRoomEvent(ROOM_EVENT.TrackPublished, screenPub, participant);
-      });
-
-      expect(mockDispatch).toHaveBeenCalledWith({
-        type: 'SET_SHOW_VIDEO_TILES',
-        payload: true,
-      });
-      // Both dispatched together — a show-true-only dispatch could surface
-      // only a collapsed pill, leaving a viewer looking at nothing new.
-      expect(mockDispatch).toHaveBeenCalledWith({
-        type: 'SET_PIP_COLLAPSED',
-        payload: false,
-      });
-    });
-
-    it('does not open the video panel for mic, camera, or screen share audio publishes', () => {
-      renderHook(() => useTrackSubscription());
-
-      const micPub = createMockPublication(TRACK_SOURCE.Microphone);
-      const camPub = createMockPublication(TRACK_SOURCE.Camera);
-      const screenAudioPub = createMockPublication(TRACK_SOURCE.ScreenShareAudio);
-      const participant = createMockParticipant('user-1', [micPub, camPub, screenAudioPub]);
-
-      act(() => {
-        emitRoomEvent(ROOM_EVENT.TrackPublished, micPub, participant);
-        emitRoomEvent(ROOM_EVENT.TrackPublished, camPub, participant);
-        emitRoomEvent(ROOM_EVENT.TrackPublished, screenAudioPub, participant);
-      });
-
-      expect(mockDispatch).not.toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'SET_SHOW_VIDEO_TILES' }),
-      );
-      expect(mockDispatch).not.toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'SET_PIP_COLLAPSED' }),
-      );
     });
 
     it('unsubscribes previously-subscribed opt-in tracks on re-publish', () => {

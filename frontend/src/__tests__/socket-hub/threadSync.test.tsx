@@ -9,7 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useThreadConversation } from '../../data/chat/useThreadConversation';
 import { handleNewThreadReply } from '../../socket-hub/handlers/threadHandlers';
 import { handleDeleteMessage, handleReactionAdded } from '../../socket-hub/handlers/messageHandlers';
-import { handleReconnect } from '../../socket-hub/handlers/reconnectHandlers';
+import { handleReconnect, markReconnectGap } from '../../socket-hub/handlers/reconnectHandlers';
 import { retryFailedQueries } from '../../socket-hub/messageSync';
 import type { Message } from '../../types/message.type';
 import { createMessage } from '../test-utils';
@@ -82,7 +82,10 @@ const ids = (hook: Hook) => hook.result.current.replies.map((r) => r.id);
 const tokens = () => calls.map((c) => c.token);
 
 const reconnect = async () => {
-  act(() => handleReconnect(queryClient));
+  act(() => {
+    markReconnectGap(queryClient, true);
+    handleReconnect(queryClient);
+  });
   await advance();
 };
 const emit = async (run: () => unknown) => {

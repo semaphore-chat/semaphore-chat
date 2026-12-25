@@ -45,7 +45,8 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 anyhow.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 hmac = "0.12"
-# The receive-codec filter tests/backup_codec.rs uses to stand in for a viewer without H.264.
+# Test hooks: the receive-codec filter tests/backup_codec.rs uses to stand in for a viewer without
+# H.264, and the negotiation gap tests/negotiation_race.rs widens.
 livekit = { workspace = true, features = ["semaphore-test-hooks"] }
 semaphore-ui = { workspace = true, features = ["stories"] }
 # A paused clock, for the pacing of event sounds.

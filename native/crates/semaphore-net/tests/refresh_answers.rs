@@ -156,3 +156,40 @@ async fn a_401_that_is_not_about_the_access_token_does_not_refresh() {
     assert_eq!(stub.count(COMMUNITIES), 1, "not retried");
     assert_eq!(backend.access_token().as_deref(), Some("a-access-l1"));
 }
+
+/// A proxy or a firewall answering for the server: its page is nothing to show a person.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refusal_that_is_a_web_page_keeps_the_status_and_none_of_the_page() {
+    let auth = auth_responder("a");
+    let stub = Stub::start(move |request| {
+        if request.is(COMMUNITIES) {
+            (
+                403,
+                "<html><body>Blocked by the proxy</body></html>".to_owned(),
+            )
+        } else {
+            auth(request)
+        }
+    })
+    .await;
+    let (backend, _secrets) = signed_in_against(&stub).await;
+
+    let error = backend
+        .community_controller_find_all_mine()
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        (error.status, error.code.as_str().as_ref()),
+        (403, "UNKNOWN")
+    );
+    assert_eq!(error.message, "");
+    let shown = semaphore_core::platform::CoreError::Server {
+        code: error.code.as_str().into_owned(),
+        status: error.status,
+        message: error.message,
+        retryable: error.retryable,
+        retry_after_ms: error.retry_after_ms,
+    };
+    assert_eq!(shown.shown(), None);
+}

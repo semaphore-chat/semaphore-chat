@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import uniffi.semaphore.RowStamp
 import uniffi.semaphore.ChannelModeration
 import uniffi.semaphore.ChannelModerationView
 import uniffi.semaphore.ConnectionState
@@ -39,11 +40,13 @@ class ConversationStoreSeenTest {
     private val gracie = UserView("u-grace", "gracie", null, null)
 
     private object FakeRules : ChatRules {
+        override fun removedLine(by: String?, reason: String?) = listOfNotNull(by, reason).joinToString("|").ifEmpty { null }
         override fun pieces(display: String, segs: List<TextSeg>) = listOf(MessagePiece(display, SegKind.Text, TextStyle(false, false, false, false)))
         override fun plainText(display: String, segs: List<TextSeg>) = display
         override fun typing(names: List<String>) = names.joinToString()
         override fun jump(newCount: Int) = JumpLabel("$newCount", "$newCount", newCount > 0)
         override fun imageBox(width: UInt?, height: UInt?) = 240f to 160f
+        override fun continuations(rows: List<RowStamp>) = List(rows.size) { false }
     }
 
     /** Core as far as a conversation's publish reads it; `seenBy` answers [answer] and is counted. */
@@ -79,7 +82,7 @@ class ConversationStoreSeenTest {
         display = "m$seq", segs = listOf(TextSeg(2u, SegKind.Text, plain)), attachments = emptyList(), reactions = reactions,
         replyCount = 0u, lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null, pinned = false,
         pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = sendState, pendingAttachments = 0u,
-        uploads = emptyList(), revision = 0u,
+        uploads = emptyList(), revision = 0u, authorName = "x", mentionsMe = false,
     )
 
     private fun store(fake: FakeCore, conversation: Conversation = dm) =

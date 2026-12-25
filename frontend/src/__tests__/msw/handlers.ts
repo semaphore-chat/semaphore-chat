@@ -1,5 +1,20 @@
 import { http, HttpResponse } from 'msw';
-import type { PaginatedMessagesResponseDto, ThreadRepliesResponseDto } from '../../api-client/types.gen';
+import { MAX_MESSAGE_LENGTH } from '../../../../shared/src/messageLimits';
+import type {
+  AppearanceSettingsResponseDto,
+  BulkPresenceResponseDto,
+  ChannelDto,
+  ConnectionInfoResponseDto,
+  DmGroupResponseDto,
+  LoginResponseDto,
+  PaginatedMembershipsResponseDto,
+  PaginatedMessagesResponseDto,
+  PublicSettingsResponseDto,
+  SuccessMessageDto,
+  ThreadRepliesResponseDto,
+  UnreadCountDto,
+  UserEntity,
+} from '../../api-client/types.gen';
 
 const BASE_URL = 'http://localhost:3000';
 
@@ -96,7 +111,7 @@ const authHandlers = [
     if (body.username === 'invalid') {
       return HttpResponse.json({ message: 'Invalid credentials' }, { status: 401 });
     }
-    return HttpResponse.json({
+    return HttpResponse.json<LoginResponseDto>({
       accessToken: 'mock-access-token',
       refreshToken: 'mock-refresh-token',
     });
@@ -106,26 +121,36 @@ const authHandlers = [
 /** User handlers */
 const userHandlers = [
   http.post(`${BASE_URL}/api/users`, () => {
-    return HttpResponse.json({
+    return HttpResponse.json<UserEntity>({
       id: 'new-user-1',
       username: 'newuser',
-      email: 'newuser@test.com',
+      displayName: null,
+      role: 'USER',
+      avatarUrl: null,
+      bannerUrl: null,
+      lastSeen: null,
+      bio: null,
+      status: null,
     });
   }),
 
   http.get(`${BASE_URL}/api/users/profile`, () => {
-    return HttpResponse.json({
+    return HttpResponse.json<UserEntity>({
       id: 'current-user-1',
       username: 'testuser',
       displayName: 'Test User',
-      email: 'test@test.com',
+      role: 'USER',
       avatarUrl: null,
+      bannerUrl: null,
+      lastSeen: null,
+      bio: null,
+      status: null,
     });
   }),
 
-  // The appearance settings every screen reads (theme, new design, loading pictures from other sites).
+  // The appearance settings every screen reads (theme, loading pictures from other sites).
   http.get(`${BASE_URL}/api/appearance-settings`, () => {
-    return HttpResponse.json({
+    return HttpResponse.json<AppearanceSettingsResponseDto>({
       id: 'appearance-msw',
       userId: 'current-user-1',
       themeMode: 'dark',
@@ -145,7 +170,7 @@ const membershipHandlers = [
   // Paginated envelope: { members, continuationToken? } — mirrors the
   // messages continuationToken pattern.
   http.get(`${BASE_URL}/api/membership/community/:communityId`, () => {
-    return HttpResponse.json({
+    return HttpResponse.json<PaginatedMembershipsResponseDto>({
       members: [
         {
           id: 'membership-1',
@@ -159,6 +184,10 @@ const membershipHandlers = [
             displayName: 'Test User',
             avatarUrl: null,
             status: null,
+            role: 'USER',
+            bannerUrl: null,
+            lastSeen: null,
+            bio: null,
           },
         },
       ],
@@ -182,7 +211,7 @@ export const channelPermissionsUnavailableHandler = http.get(
 const channelHandlers = [
   channelPermissionsUnavailableHandler,
   http.get(`${BASE_URL}/api/channels/community/:communityId`, () => {
-    return HttpResponse.json([
+    return HttpResponse.json<ChannelDto[]>([
       {
         id: 'ch-1',
         name: 'general',
@@ -191,6 +220,8 @@ const channelHandlers = [
         isPrivate: false,
         createdAt: '2025-01-01T00:00:00Z',
         position: 0,
+        slowmodeSeconds: 0,
+        preset: 'NORMAL',
       },
       {
         id: 'ch-2',
@@ -200,6 +231,8 @@ const channelHandlers = [
         isPrivate: false,
         createdAt: '2025-01-01T00:00:00Z',
         position: 1,
+        slowmodeSeconds: 0,
+        preset: 'NORMAL',
       },
     ]);
   }),
@@ -208,11 +241,11 @@ const channelHandlers = [
 /** DM handlers */
 const dmHandlers = [
   http.get(`${BASE_URL}/api/direct-messages`, () => {
-    return HttpResponse.json([]);
+    return HttpResponse.json<DmGroupResponseDto[]>([]);
   }),
 
   http.post(`${BASE_URL}/api/direct-messages`, () => {
-    return HttpResponse.json({
+    return HttpResponse.json<DmGroupResponseDto>({
       id: 'new-dm-1',
       name: null,
       isGroup: false,
@@ -222,8 +255,8 @@ const dmHandlers = [
   }),
 
   http.get(`${BASE_URL}/api/direct-messages/:id`, ({ params }) => {
-    return HttpResponse.json({
-      id: params.id,
+    return HttpResponse.json<DmGroupResponseDto>({
+      id: params.id as string,
       name: null,
       isGroup: false,
       createdAt: '2025-01-01T00:00:00Z',
@@ -245,20 +278,23 @@ const dmHandlers = [
   }),
 
   http.get(`${BASE_URL}/api/livekit/connection-info`, () => {
-    return HttpResponse.json({ url: 'ws://localhost:7880' });
+    return HttpResponse.json<ConnectionInfoResponseDto>({ url: 'ws://localhost:7880' });
   }),
 ];
 
 /** Instance handlers */
 const instanceHandlers = [
   http.get(`${BASE_URL}/api/instance/settings/public`, () => {
-    return HttpResponse.json({
+    return HttpResponse.json<PublicSettingsResponseDto>({
       name: 'Semaphore Chat',
       registrationMode: 'OPEN',
       maxFileSizeBytes: 524288000,
       passwordResetEnabled: false,
       desktopBrowserLogin: true,
       appBrowserLogin: true,
+      attachmentTypeCaps: { imageBytes: 524288000, videoBytes: 524288000, audioBytes: 524288000, documentBytes: 524288000 },
+      maxMessageLength: MAX_MESSAGE_LENGTH,
+      gifSearchEnabled: false,
     });
   }),
 ];
@@ -266,15 +302,15 @@ const instanceHandlers = [
 /** Moderation handlers */
 const moderationHandlers = [
   http.post(`${BASE_URL}/api/moderation/ban/:communityId/:userId`, () => {
-    return HttpResponse.json({ success: true });
+    return HttpResponse.json<SuccessMessageDto>({ success: true, message: 'ok' });
   }),
 
   http.post(`${BASE_URL}/api/moderation/timeout/:communityId/:userId`, () => {
-    return HttpResponse.json({ success: true });
+    return HttpResponse.json<SuccessMessageDto>({ success: true, message: 'ok' });
   }),
 
   http.post(`${BASE_URL}/api/moderation/kick/:communityId/:userId`, () => {
-    return HttpResponse.json({ success: true });
+    return HttpResponse.json<SuccessMessageDto>({ success: true, message: 'ok' });
   }),
 ];
 
@@ -286,11 +322,11 @@ const moderationHandlers = [
  */
 const backgroundHandlers = [
   http.get(`${BASE_URL}/api/read-receipts/unread-counts`, () => {
-    return HttpResponse.json([]);
+    return HttpResponse.json<UnreadCountDto[]>([]);
   }),
 
   http.get(`${BASE_URL}/api/presence/users/:userIds`, () => {
-    return HttpResponse.json({ presence: {} });
+    return HttpResponse.json<BulkPresenceResponseDto>({ presence: {}, idleUserIds: [] });
   }),
 
   // Community presence only exists on newer backends; the 404 is what a
@@ -315,19 +351,15 @@ export const handlers = [
   // A server older than the list of channel overrides (#1444): no channel is dimmed. Tests of muting override it.
   http.get(`${BASE_URL}/api/notifications/channel-overrides`, () => new HttpResponse(null, { status: 404 })),
   http.get(`${BASE_URL}/api/messages/channel/:channelId`, () => {
-    return HttpResponse.json(channelMessagesResponse);
-  }),
-
-  http.get(`${BASE_URL}/api/direct-messages/:id/messages`, () => {
-    return HttpResponse.json(dmMessagesResponse);
+    return HttpResponse.json<PaginatedMessagesResponseDto>(channelMessagesResponse);
   }),
 
   http.get(`${BASE_URL}/api/messages/group/:groupId`, () => {
-    return HttpResponse.json(dmMessagesResponse);
+    return HttpResponse.json<PaginatedMessagesResponseDto>(dmMessagesResponse);
   }),
 
   http.get(`${BASE_URL}/api/threads/:parentMessageId/replies`, () => {
-    return HttpResponse.json(threadRepliesResponse);
+    return HttpResponse.json<ThreadRepliesResponseDto>(threadRepliesResponse);
   }),
 
   ...authHandlers,

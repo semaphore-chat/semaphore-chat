@@ -4,11 +4,10 @@ import React from 'react';
 import { http, HttpResponse } from 'msw';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { NotificationType, ServerEvents } from '@semaphore-chat/shared';
-import { createTestQueryClient, createFakeElectronAPI } from '../test-utils';
+import { createTestQueryClient } from '../test-utils';
 import { createTestHubWrapper } from '../test-utils/wrappers';
 import { createEventBus } from '../../socket-hub/emitter';
 import { notificationsControllerGetSettingsQueryKey } from '../../api-client/@tanstack/react-query.gen';
-import { setElectronAPIOverride } from '../../utils/electronBridge';
 import { useNotificationSideEffects } from '../../hooks/useNotificationSideEffects';
 import { server } from '../msw/server';
 
@@ -26,7 +25,7 @@ vi.mock('../../hooks/useSound', async (importOriginal) => ({
   playSound: sound,
 }));
 
-let paged: { title: string; options: NotificationOptions; close: ReturnType<typeof vi.fn> }[] = [];
+let paged: FakeNotification[] = [];
 class FakeNotification {
   static permission = 'granted';
   close = vi.fn();
@@ -144,7 +143,6 @@ beforeEach(() => {
 
 afterEach(() => {
   delete (navigator as { serviceWorker?: unknown }).serviceWorker;
-  setElectronAPIOverride(null);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -375,21 +373,6 @@ describe('message alerts without a service worker', () => {
     expect(paged).toHaveLength(0);
     expect(sound).toHaveBeenCalledTimes(1);
   });
-
-  it('alerts once through the desktop app, and clears it once read', async () => {
-    const worker = fakeWorker();
-    const api = createFakeElectronAPI({ showNotification: vi.fn(), clearNotifications: vi.fn() });
-    setElectronAPIOverride(api);
-    const { emit } = setup();
-    const payload = message();
-
-    await emit(ServerEvents.NEW_NOTIFICATION, payload);
-    expect(api.showNotification).toHaveBeenCalledTimes(1);
-    expect(worker.showNotification).not.toHaveBeenCalled();
-
-    await emit(ServerEvents.NOTIFICATION_READ, { notificationId: payload.notificationId });
-    expect(api.clearNotifications).toHaveBeenCalledWith(payload.notificationId);
-  });
 });
 
 describe('message alerts and the notification settings (#1487)', () => {
@@ -495,15 +478,6 @@ describe('message alerts before the settings have loaded (#1479)', () => {
 
 describe('a click on an alert about a thread reply', () => {
   it('opens the channel with the thread', async () => {
-    let click: (id: string) => void = () => {};
-    setElectronAPIOverride(
-      createFakeElectronAPI({
-        onNotificationClick: (callback: (id: string) => void) => {
-          click = callback;
-          return () => {};
-        },
-      }),
-    );
     const { emit, path } = setup();
     const payload = message({
       type: NotificationType.USER_MENTION,
@@ -514,27 +488,8 @@ describe('a click on an alert about a thread reply', () => {
     });
 
     await emit(ServerEvents.NEW_NOTIFICATION, payload);
-    act(() => click(payload.notificationId));
+    act(() => paged[0].onclick?.());
 
     expect(path()).toBe('/community/co-1/channel/c-1?highlight=p-1&thread=p-1');
-  });
-});
-
-describe('a click on an incoming call alert', () => {
-  it('opens the DM of a call from a clicked desktop notification (Electron reports clicks by tag)', () => {
-    let click: (id: string) => void = () => {};
-    setElectronAPIOverride(
-      createFakeElectronAPI({
-        onNotificationClick: (callback: (id: string) => void) => {
-          click = callback;
-          return () => {};
-        },
-      }),
-    );
-    const { path } = setup();
-
-    act(() => click('dm-call-dm-9'));
-
-    expect(path()).toBe('/direct-messages?group=dm-9');
   });
 });

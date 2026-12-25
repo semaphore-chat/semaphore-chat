@@ -2,6 +2,11 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.dmMemberGroups
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.DmRow
+import uniffi.semaphore.DmPresence
+import uniffi.semaphore.DmPersonPresence
 import app.semaphorechat.android.kit.Presence
 import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.MessagePhase
@@ -34,6 +39,7 @@ class PeopleStoreTest {
         val limits = mutableListOf<UInt>()
         val created = mutableListOf<List<String>>()
         val added = mutableListOf<Pair<String, List<String>>>()
+        val names = mutableListOf<String?>()
         val left = mutableListOf<String>()
         var users = listOf(user("u-me", "me"), user("u-ava", "ava", "Ava Stone"), user("u-sam", "sam"), user("u-noor", "noor", "Noor"))
         var searchFails = false
@@ -45,26 +51,27 @@ class PeopleStoreTest {
             searches += query
             limits += limit
             gate?.await()
-            if (searchFails) throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline")
+            if (searchFails) throw CoreException.Server("CLIENT_UNREACHABLE", 0u, "offline", false, null)
             return users.filter { it.username.contains(query, ignoreCase = true) || it.displayName?.contains(query, ignoreCase = true) == true }
         }
 
-        override suspend fun createDm(userIds: List<String>): String {
+        override suspend fun createDm(userIds: List<String>, name: String?): String {
             gate?.await()
-            if (createFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            if (createFails) throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
             created += userIds
+            names += name
             return createdId
         }
 
         override suspend fun addMembers(dmId: String, userIds: List<String>) {
             gate?.await()
-            if (createFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            if (createFails) throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
             added += dmId to userIds
         }
 
         override suspend fun leave(dmId: String) {
             gate?.await()
-            if (createFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            if (createFails) throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
             left += dmId
         }
     }
@@ -383,10 +390,13 @@ class PeopleStoreTest {
         val one = dmDetails(row.copy(isGroup = false, members = listOf(user("u-sam", "sam", "Sam")), online = true), null)
         assertEquals(listOf("Sam"), one.members.map { it.name })
         assertEquals("Sam", one.name)
-        assertEquals(true, one.online)
+        assertNull("unknown until core says", one.online)
         assertFalse("not idle", one.idle)
 
-        val idle = dmDetails(row.copy(isGroup = false, members = listOf(user("u-sam", "sam", "Sam")), online = true, idle = true), null)
+        val idle = withPresence(
+            dmDetails(row.copy(isGroup = false, members = listOf(user("u-sam", "sam", "Sam")), online = true, idle = true), null),
+            DmPresence(LoadState.Ready, listOf(DmPersonPresence("u-sam", online = true, idle = true))),
+        )
         assertEquals(true, idle.online)
         assertTrue(idle.idle)
         assertEquals(Presence.Away, presenceOf(idle.online, idle.idle))
@@ -471,5 +481,70 @@ class PeopleStoreTest {
         directory.gate!!.complete(Unit)
         advanceUntilIdle()
         assertEquals(listOf("dm-ann"), opened)
+    }
+
+    @Test
+    fun aGroupsNameIsSentAndAOneToOneSendsNone() = runTest {
+        val directory = FakeDirectory()
+        val group = picker(directory)
+        group.toggle(PickPerson("u-ava", "Ava", "ava"))
+        group.toggle(PickPerson("u-sam", "Sam", "sam"))
+        group.setGroupName("x".repeat(GROUP_NAME_MAX + 5))
+        assertEquals(GROUP_NAME_MAX, group.model.value.groupName.length)
+        group.setGroupName("Launch crew")
+        group.submit {}
+        advanceUntilIdle()
+        // Back to one person: the name typed before is not sent.
+        val single = picker(directory)
+        single.toggle(PickPerson("u-ava", "Ava", "ava"))
+        single.toggle(PickPerson("u-sam", "Sam", "sam"))
+        single.setGroupName("Launch crew")
+        single.toggle(PickPerson("u-sam", "Sam", "sam"))
+        single.submit {}
+        advanceUntilIdle()
+        assertEquals(listOf("Launch crew", null), directory.names)
+        group.close()
+        single.close()
+    }
+
+    @Test
+    fun aGroupsNameIsNeverCutInsideAnEmoji() = runTest {
+        val directory = FakeDirectory()
+        val group = picker(directory)
+        group.toggle(PickPerson("u-ava", "Ava", "ava"))
+        group.toggle(PickPerson("u-sam", "Sam", "sam"))
+        group.setGroupName("x".repeat(GROUP_NAME_MAX - 1) + "\uD83D\uDE80")
+        assertEquals("x".repeat(GROUP_NAME_MAX - 1), group.model.value.groupName)
+        // Half an emoji from a keyboard is not sent as it is.
+        group.setGroupName("Crew\uD83D")
+        group.submit {}
+        advanceUntilIdle()
+        assertEquals(listOf<String?>("Crew\uFFFD"), directory.names)
+        group.close()
+    }
+
+    @Test
+    fun eachPersonInTheDetailsHasTheirOwnState() {
+        val me = user("u-me", "me")
+        val row = DmRow("dm", null, false, listOf(user("u-ava", "ava")), null, 0u, 0u, online = false, idle = false)
+        val before = dmDetails(row, me)
+        assertEquals("unknown until core says; you are here", listOf(null, true), before.members.map { it.online })
+        assertNull("the conversation's neither", before.online)
+        assertEquals(before, withPresence(before, DmPresence(LoadState.Loading, emptyList())))
+        val presence = DmPresence(
+            LoadState.Ready,
+            listOf(DmPersonPresence("u-ava", online = true, idle = true), DmPersonPresence("u-me", online = true, idle = false)),
+        )
+        assertEquals(listOf("u-ava" to true, "u-me" to false), withPresence(before, presence).members.map { it.id to it.idle })
+        assertEquals(true to true, withPresence(before, presence).let { it.online to it.idle })
+        val group = dmDetails(row.copy(isGroup = true), me)
+        assertEquals("unknown until core says", listOf(null, null), group.members.map { it.online })
+        assertEquals(group, withPresence(group, DmPresence(LoadState.Loading, presence.people)))
+        val offline = DmPresence(LoadState.Ready, listOf(DmPersonPresence("u-ava", false, false), DmPersonPresence("u-me", true, false)))
+        assertEquals(
+            listOf("Online — 1" to listOf("u-me"), "Offline — 1" to listOf("u-ava")),
+            dmMemberGroups(withPresence(group, offline).members).map { (title, people) -> title to people.map { it.id } },
+        )
+        assertEquals(listOf<String?>(null), dmMemberGroups(group.members).map { it.first })
     }
 }

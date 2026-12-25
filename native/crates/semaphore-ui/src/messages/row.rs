@@ -36,8 +36,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::links::check_link;
 use semaphore_core::model::{
-    AttachmentKind, AttachmentView, ErrorView, GifEmbed, LinkPreviewView, MessageRow,
-    ReactionUsers, SendState,
+    APP_MARK, AttachmentKind, AttachmentView, ErrorView, GifEmbed, LinkPreviewView, MessageRow,
+    ReactionUsers, ReplyToView, SendState, continues, mentions_user,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::chat::{IMAGE_MAX, image_box, strip_bidi};
@@ -51,7 +51,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const GROUP_WINDOW_MS: i64 = 5 * 60 * 1000;
 /// Prepared rows held for repainting. About three screens' worth.
 const PREPARED_LIMIT: usize = 512;
 /// Animated avatars kept as still copies (`Shared::still`), before the copies are dropped.
@@ -64,8 +63,32 @@ const STILLS_LIMIT: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyPreview {
     pub author: String,
+    /// Drawn after the name and never cut with it ("(APP)"); blank for a person.
+    pub mark: String,
     pub text: String,
     pub deleted: bool,
+}
+
+impl From<&ReplyToView> for ReplyPreview {
+    fn from(reply: &ReplyToView) -> Self {
+        Self {
+            author: reply.author_name.clone(),
+            mark: reply.author_mark.clone(),
+            text: reply.text.clone(),
+            deleted: reply.deleted,
+        }
+    }
+}
+
+impl ReplyPreview {
+    /// The name as read out and in labels: "Build bot (APP)".
+    fn label(&self) -> String {
+        if self.mark.is_empty() {
+            self.author.clone()
+        } else {
+            format!("{} {}", self.author, self.mark)
+        }
+    }
 }
 
 /// What a row shows of its neighbours.
@@ -211,21 +234,9 @@ impl Shared {
     }
 
     fn should_group(&self, previous: &MessageRow, row: &MessageRow) -> bool {
-        // A webhook's posts have no author: they group by webhook id and name (an integration
-        // may post under any name), and never with a person's.
-        let same_poster = match (&previous.webhook, &row.webhook) {
-            (Some(a), Some(b)) => a.id == b.id && a.name == b.name,
-            (None, None) => !row.author.id.is_empty() && row.author.id == previous.author.id,
-            _ => false,
-        };
-        if !same_poster {
-            return false;
-        }
-        let gap = row.sent_at_ms - previous.sent_at_ms;
-        (0..GROUP_WINDOW_MS).contains(&gap)
-            && self.time.day(row.sent_at_ms) == self.time.day(previous.sent_at_ms)
+        continues(previous, row, &self.time.time_zone())
+            // A row drawn with a quote above it shows its name again.
             && !self.replies.borrow().contains_key(&row.seq)
-            && previous.reply_count == 0
     }
 
     pub(crate) fn decor_at(&self, rows: &RowStore, ix: usize) -> Decor {
@@ -533,44 +544,21 @@ fn wait_text(ms: u64) -> String {
     format!("{count} {unit}{plural}")
 }
 
-/// A webhook's name without bidi or control characters (line breaks included), or `None` when
-/// none is left to show.
+/// The row's webhook's name, when there is one to show.
 fn webhook_name(row: &MessageRow) -> Option<SharedString> {
-    let webhook = row.webhook.as_ref()?;
-    let name: String = strip_bidi(&webhook.name)
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
-    (!name.is_empty()).then(|| name.into())
+    semaphore_core::model::webhook_name(&row.webhook.as_ref()?.name).map(Into::into)
 }
 
-/// Who a row shows as: a webhook's name first (its post has no author), else the display name or
-/// username. The one place that decides it, for rows, replies, search and pins.
+/// Who a row shows as (core's `author_name`), for rows, replies, search and pins.
 pub fn author_name(row: &MessageRow) -> SharedString {
-    if let Some(name) = webhook_name(row) {
-        return name;
-    }
-    if row.author.id.is_empty() && row.author.username.is_empty() {
-        return "[Deleted User]".into();
-    }
-    row.author
-        .display_name
-        .as_deref()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(if row.author.username.is_empty() {
-            row.author.id.as_str()
-        } else {
-            row.author.username.as_str()
-        })
-        .to_owned()
-        .into()
+    semaphore_core::model::author_name(row.webhook.as_ref(), &row.author).into()
 }
 
 /// `author_name` for everywhere outside a message row, where the row's APP tag isn't drawn: a
 /// named webhook says " (APP)" after its name.
 pub fn author_label(row: &MessageRow) -> SharedString {
     if let Some(name) = webhook_name(row) {
-        return format!("{name} (APP)").into();
+        return format!("{name} {APP_MARK}").into();
     }
     author_name(row)
 }
@@ -583,7 +571,7 @@ fn prepare(row: &MessageRow, shared: &Shared) -> Prepared {
         clock: shared.time.clock(row.sent_at_ms).into(),
         full_time: shared.time.full(row.sent_at_ms).into(),
         author,
-        mentions_me: text::mentions_user(row, &shared.me_id),
+        mentions_me: mentions_user(&row.segs, &shared.me_id, &[]),
         gone: Vec::new(),
     }
 }
@@ -679,6 +667,7 @@ fn render_quote(
         strip_bidi(&reply.text).replace('\n', " ").into()
     };
     let quote = MessageQuote::new(("reply", row.seq as u64), reply.author.clone(), line)
+        .mark(reply.mark.clone())
         .deleted(reply.deleted)
         .author_colour(
             row.reply_to
@@ -723,12 +712,7 @@ fn render_removed(row: &MessageRow, cx: &App) -> impl IntoElement {
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| user.username.clone())
     });
-    let label = match (by, row.removed_reason.as_deref().filter(|r| !r.is_empty())) {
-        (None, None) => None,
-        (Some(by), None) => Some(format!("Removed by {by}")),
-        (None, Some(reason)) => Some(format!("Removed: {reason}")),
-        (Some(by), Some(reason)) => Some(format!("Removed by {by}: {reason}")),
-    };
+    let label = semaphore_core::wording::removed_line(by.as_deref(), row.removed_reason.as_deref());
     div()
         .flex()
         .flex_col()
@@ -859,7 +843,7 @@ fn render_uploads(shared: &Rc<Shared>, row: &MessageRow, cx: &App) -> Vec<AnyEle
                 let retry_shared = shared.clone();
                 let retry_nonce = nonce.clone();
                 let upload_id = upload.id;
-                tile = tile.error(error.message.clone()).on_retry(move |_, cx| {
+                tile = tile.error(error.line().to_owned()).on_retry(move |_, cx| {
                     retry_shared.emit(
                         MessageListEvent::RetryUpload {
                             client_nonce: retry_nonce.clone(),
@@ -1964,7 +1948,7 @@ pub(crate) fn accessible_label(
 ) -> String {
     let mut label = format!("{author}, {clock}");
     if let Some(reply) = reply {
-        label.push_str(&format!(", replying to {}", reply.author));
+        label.push_str(&format!(", replying to {}", reply.label()));
     }
     if row.edited {
         label.push_str(", edited");

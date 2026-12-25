@@ -18,8 +18,8 @@ class ChatFormatTest {
     private val now = at(2026, 9, 18, 20, 30)
     private val format = ChatFormat.fixed(now)
 
-    private fun row(key: Long, author: String, ms: Long) =
-        ChatMessage(key, "m$key", author, author, ms, listOf(ChatPiece("hi")))
+    private fun row(key: Long, author: String, ms: Long, continues: Boolean = false) =
+        ChatMessage(key, "m$key", author, author, ms, listOf(ChatPiece("hi")), continues = continues)
 
     @Test
     fun theClockFollowsThe12Or24HourSetting() {
@@ -48,25 +48,10 @@ class ChatFormatTest {
     }
 
     @Test
-    fun rowsGroupByAuthorWithinFiveMinutesOnOneDay() {
-        val base = at(2026, 9, 18, 10, 0)
-        val first = row(1, "a", base)
-        assertTrue(continues(first, row(2, "a", base + GROUP_WINDOW_MS - 1), format))
-        assertFalse("at the window", continues(first, row(2, "a", base + GROUP_WINDOW_MS), format))
-        assertFalse("another author", continues(first, row(2, "b", base + 1000), format))
-        assertFalse("earlier, out of order", continues(first, row(2, "a", base - 1), format))
-        assertFalse("no author", continues(row(1, "", base), row(2, "", base + 1), format))
-        assertFalse("a reply starts a group", continues(first, row(2, "a", base + 1).copy(replyTo = QuoteItem("x", "y")), format))
-        assertFalse("after a thread", continues(first.copy(replyCount = 1), row(2, "a", base + 1), format))
-        val late = at(2026, 9, 17, 23, 59)
-        assertFalse("across midnight", continues(row(1, "a", late), row(2, "a", late + 2 * 60_000), format))
-    }
-
-    @Test
     fun entriesPutADayBeforeEachNewDayAndMarkContinuedRows() {
         val y = at(2026, 9, 17, 9, 0)
         val t = at(2026, 9, 18, 9, 0)
-        val entries = chatEntries(listOf(row(1, "a", y), row(2, "a", y + 1000), row(3, "a", t), row(4, "b", t + 1000)), format)
+        val entries = chatEntries(listOf(row(1, "a", y), row(2, "a", y + 1000, continues = true), row(3, "a", t, continues = true), row(4, "b", t + 1000)), format)
         assertEquals(listOf("day-1", "m-1", "m-2", "day-3", "m-3", "m-4"), entries.map { it.key })
         assertEquals(listOf("Yesterday", "Today"), entries.filterIsInstance<ChatEntry.Day>().map { it.label })
         assertEquals(listOf(false, true, false, false), entries.filterIsInstance<ChatEntry.Message>().map { it.continued })
@@ -109,7 +94,7 @@ class ChatFormatTest {
     @Test
     fun theUnreadDividerGoesBelowItsRowAndStartsANewGroup() {
         val base = now - 60_000
-        val rows = listOf(row(1, "a", base), row(2, "a", base + 1_000), row(3, "a", base + 2_000))
+        val rows = listOf(row(1, "a", base), row(2, "a", base + 1_000, continues = true), row(3, "a", base + 2_000, continues = true))
         val entries = chatEntries(rows, format, unreadAfter = 2)
         val keys = entries.map { it.key }
         assertEquals(listOf("day-1", "m-1", "m-2", UNREAD_KEY, "m-3"), keys)

@@ -41,10 +41,6 @@ function headlessPatterns(components) {
     },
     { group: ['**/kit/*', '**/kit/**'], message: "Import the kit from its public index ('src/kit')." },
     {
-      group: ['**/hooks/useResponsive'],
-      message: "Classic breakpoints: use the kit's useWidthRange.",
-    },
-    {
       group: ['**/hooks/useScreenShare'],
       message: 'The classic useScreenShare hook is gone: stop a share with the call bar model.',
     },
@@ -59,7 +55,7 @@ function headlessPatterns(components) {
     },
     {
       group: ['**/contexts/NotificationContext'],
-      message: 'Its module renders an MUI Snackbar; the new shell reaches toasts through the notification sink.',
+      message: 'It owns the app notice: ask for one with showNotice (contexts/noticeChannel).',
     },
   ]
 }
@@ -88,21 +84,6 @@ function toWarnOnly(rules) {
   )
 }
 
-// The Electron bridge selectors (see the config object that uses them below).
-const electronBridgeSelectors = [
-  {
-    selector: "MemberExpression[property.name='electronAPI']",
-    message:
-      'Use getElectronAPI() (utils/electronBridge), useElectronAPI() (contexts/ElectronContext) or utils/platform instead of reading window.electronAPI; in tests, setElectronAPIOverride() or <ElectronProvider> with createFakeElectronAPI().',
-  },
-  {
-    selector:
-      "VariableDeclarator[init.name=/^(window|globalThis|self)$/] > ObjectPattern > Property[key.name='electronAPI']",
-    message:
-      'Use getElectronAPI() (utils/electronBridge) or useElectronAPI() (contexts/ElectronContext) instead of destructuring electronAPI from window.',
-  },
-]
-
 // usePushToTalk is the push-to-talk engine (key listeners, mode switches) and
 // runs once per call, in components/Voice/VoiceSessionEffects.tsx. A second
 // caller would add a second set of key listeners and share one held flag in
@@ -112,7 +93,17 @@ const pushToTalkEngineSelector = {
   message:
     'usePushToTalk is the push-to-talk engine and is mounted only by VoiceSessionEffects. In UI, use usePushToTalkStatus() (same module).',
 }
-const PUSH_TO_TALK_ENGINE_FILES = ['src/components/Voice/VoiceSessionEffects.tsx', 'src/__tests__/**']
+const PUSH_TO_TALK_ENGINE_FILES = ['src/components/Voice/VoiceSessionEffects.tsx']
+
+// A query key names a server operation as a string. Written by hand, a renamed
+// controller method still compiles and the screen quietly stops refreshing.
+// byOperation() (utils/operationKey) only takes names the generated client has.
+const operationKeySelector = {
+  selector: 'ObjectExpression > Property:matches([key.name="_id"], [key.value="_id"])',
+  message:
+    "Don't write _id by hand: use byOperation() (or byMutation()) from utils/operationKey, which only takes operations the generated client has.",
+}
+const OPERATION_KEY_FILE = 'src/utils/operationKey.ts'
 
 export default tseslint.config(
   { ignores: ['dist', 'build-ladle', 'src/api-client', 'coverage', '.ladle/public', '.ux-shots'] },
@@ -147,29 +138,33 @@ export default tseslint.config(
       '@typescript-eslint/explicit-function-return-type': 'off',
     },
   },
-  // The Electron bridge (`window.electronAPI`) is read in ONE place,
-  // src/utils/electronBridge.ts, so tests and the Ladle sandbox can fake it
-  // through one seam. Everything else uses getElectronAPI() (non-React code),
-  // useElectronAPI() (components/hooks) or the utils/platform checks; tests
-  // use setElectronAPIOverride() / <ElectronProvider> with
-  // createFakeElectronAPI() instead of assigning the global.
-  //
-  // The same rule also keeps the push-to-talk engine to its one call site
-  // (pushToTalkEngineSelector above); the second object restates only the
-  // Electron selectors for the files allowed to import the engine, because a
-  // config object replaces a rule's options instead of merging them.
+  // The push-to-talk engine keeps to its one call site
+  // (pushToTalkEngineSelector above) and `_id` to utils/operationKey
+  // (operationKeySelector). A config object replaces a rule's options instead of
+  // merging them, so each later object restates what still applies to its files.
+  // Tests may write raw keys.
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/utils/electronBridge.ts', 'src/__tests__/utils/electronBridge.test.ts'],
     rules: {
-      'no-restricted-syntax': ['error', ...electronBridgeSelectors, pushToTalkEngineSelector],
+      'no-restricted-syntax': ['error', pushToTalkEngineSelector, operationKeySelector],
     },
   },
   {
     files: PUSH_TO_TALK_ENGINE_FILES,
-    ignores: ['src/__tests__/utils/electronBridge.test.ts'],
     rules: {
-      'no-restricted-syntax': ['error', ...electronBridgeSelectors],
+      'no-restricted-syntax': ['error', operationKeySelector],
+    },
+  },
+  {
+    files: ['src/__tests__/**'],
+    rules: {
+      'no-restricted-syntax': 'off',
+    },
+  },
+  {
+    files: [OPERATION_KEY_FILE],
+    rules: {
+      'no-restricted-syntax': ['error', pushToTalkEngineSelector],
     },
   },
   // MUI is the kit's implementation detail: src/kit builds the Lounge design
@@ -180,8 +175,8 @@ export default tseslint.config(
   // exempt: they build the old themes and renderWithProviders.
   //
   // Use no-restricted-imports, not no-restricted-syntax: a second
-  // no-restricted-syntax config object would replace the Electron selectors
-  // above for every file it matches.
+  // no-restricted-syntax config object would replace the selectors above for
+  // every file it matches.
   {
     files: ['src/**/*.{ts,tsx}'],
     ignores: ['src/kit/**', 'src/__tests__/**', ...muiAllowlist.files],
@@ -262,10 +257,10 @@ export default tseslint.config(
       'no-restricted-imports': ['error', { patterns: [reducerStepPattern] }],
     },
   },
-  // Exempt Electron main/preload and service worker from no-console
+  // Exempt the service worker and the logger from no-console
   // (these run outside the browser app context where the logger utility is unavailable)
   {
-    files: ['electron/**/*.ts', 'src/sw-custom.ts', 'src/utils/logger.ts'],
+    files: ['src/sw-custom.ts', 'src/utils/logger.ts'],
     rules: {
       'no-console': 'off',
     },

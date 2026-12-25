@@ -1,5 +1,5 @@
 /**
- * The new design's capture dialog (on `useReplayCapture`): what it sends, what it refuses, how a busy server and a
+ * The shell's capture dialog (on `useReplayCapture`): what it sends, what it refuses, how a busy server and a
  * failed capture read, what a DM call leaves out, and that a trim waits for its preview.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -143,6 +143,10 @@ describe('CaptureDialog', () => {
       http.get(`${API}/livekit/replay/session-info`, async () => {
         await delay('infinite');
         return HttpResponse.json({});
+      }),
+      http.post(`${API}/livekit/replay/preview/snapshot`, async () => {
+        await delay('infinite');
+        return new HttpResponse(null);
       }),
     );
     const { user } = open();

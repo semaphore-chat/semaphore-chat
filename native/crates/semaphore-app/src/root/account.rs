@@ -233,7 +233,9 @@ impl AppRoot {
                     | ViewKey::InstancePermissions
                     | ViewKey::CommunityPermissions { .. },
             } => self.refresh_home(cx),
-            CoreEvent::DesktopSignedIn { ip_address, at_ms } => {
+            CoreEvent::DesktopSignedIn {
+                ip_address, at_ms, ..
+            } => {
                 self.account.desktop_sign_in = Some(DesktopSignIn {
                     ip_address: ip_address.clone(),
                     at_ms: *at_ms,
@@ -1801,15 +1803,7 @@ impl AppRoot {
         signed_in: &DesktopSignIn,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let message = match &signed_in.ip_address {
-            Some(ip) => format!(
-                "A desktop app signed in to your account from {ip}. If this wasn't you, change your password."
-            ),
-            None => {
-                "A desktop app signed in to your account. If this wasn't you, change your password."
-                    .to_owned()
-            }
-        };
+        let message = semaphore_core::wording::new_sign_in(signed_in.ip_address.as_deref());
         let review = cx.entity().downgrade();
         let dismiss = review.clone();
         div()
@@ -1885,6 +1879,10 @@ fn failure(what: &str, error: &CoreError) -> String {
         CoreError::Refused { message, .. } | CoreError::RoleChanged { message, .. } => {
             message.clone()
         }
+        server @ CoreError::Server { .. } => match server.shown() {
+            Some(line) => format!("{what}: {line}"),
+            None => what.to_owned(),
+        },
     }
 }
 

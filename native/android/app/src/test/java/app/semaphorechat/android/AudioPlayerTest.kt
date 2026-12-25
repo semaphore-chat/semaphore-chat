@@ -49,6 +49,11 @@ class AudioPlayerTest {
         var releases = 0
         val seeks = mutableListOf<Long>()
         var position = 0L
+        var rate = 1f
+
+        override fun setSpeed(speed: Float) {
+            rate = speed
+        }
 
         override fun open(listener: AudioListener) {
             this.listener = listener
@@ -79,11 +84,32 @@ class AudioPlayerTest {
         override fun create(fileId: String): AudioEngine = FakeEngine().also { made += it }
     }
 
+    private val SPEEDS = PlaybackSpeeds(listOf(0.5f, 1f, 2f)) { "${it}x" }
+
+    @Test
+    fun theSpeedButtonGoesRoundTheSpeedsAndTheNextSoundKeepsIt() = runTest(UnconfinedTestDispatcher()) {
+        val engines = FakeEngines()
+        val player = AudioPlayer(engines, FakeAudio(), backgroundScope, SPEEDS)
+        player.toggle("f-1")
+        engines.made.last().listener!!.prepared(10_000)
+        assertEquals("1.0x", player.model.value.speedLabel)
+        player.nextSpeed("another")
+        assertEquals("only the sound that plays", 1f, engines.made.last().rate)
+        player.nextSpeed("f-1")
+        assertEquals(2f, engines.made.last().rate)
+        assertEquals("2.0x", player.model.value.speedLabel)
+        player.nextSpeed("f-1")
+        assertEquals("round to the slowest", 0.5f, engines.made.last().rate)
+        player.toggle("f-2")
+        assertEquals(0.5f, engines.made.last().rate)
+        assertEquals("0.5x", player.model.value.speedLabel)
+    }
+
     @Test
     fun aRowLoadsPlaysPausesAndResumes() = runTest(UnconfinedTestDispatcher()) {
         val engines = FakeEngines()
         val audio = FakeAudio()
-        val player = AudioPlayer(engines, audio, backgroundScope)
+        val player = AudioPlayer(engines, audio, backgroundScope, SPEEDS)
 
         player.toggle("f-1")
         assertEquals(AudioPhase.Loading, player.model.value.phase)
@@ -117,7 +143,7 @@ class AudioPlayerTest {
     fun startingAnotherFileStopsTheFirst() = runTest(UnconfinedTestDispatcher()) {
         val engines = FakeEngines()
         val audio = FakeAudio()
-        val player = AudioPlayer(engines, audio, backgroundScope)
+        val player = AudioPlayer(engines, audio, backgroundScope, SPEEDS)
 
         player.toggle("a")
         val first = engines.made.single()
@@ -145,7 +171,7 @@ class AudioPlayerTest {
     fun lostFocusPausesAndAReplayStartsANewPlayer() = runTest(UnconfinedTestDispatcher()) {
         val engines = FakeEngines()
         val audio = FakeAudio()
-        val player = AudioPlayer(engines, audio, backgroundScope)
+        val player = AudioPlayer(engines, audio, backgroundScope, SPEEDS)
 
         player.toggle("f-1")
         val engine = engines.made.single()
@@ -175,7 +201,7 @@ class AudioPlayerTest {
     fun aSourceThatFailsSaysSoAndLetsItsPlayerGo() = runTest(UnconfinedTestDispatcher()) {
         val engines = FakeEngines()
         val audio = FakeAudio()
-        val player = AudioPlayer(engines, audio, backgroundScope)
+        val player = AudioPlayer(engines, audio, backgroundScope, SPEEDS)
 
         player.toggle("broken")
         val engine = engines.made.single()
@@ -191,7 +217,7 @@ class AudioPlayerTest {
     fun aSeekMovesThePlayingFileOnly() = runTest(UnconfinedTestDispatcher()) {
         val engines = FakeEngines()
         val audio = FakeAudio()
-        val player = AudioPlayer(engines, audio, backgroundScope)
+        val player = AudioPlayer(engines, audio, backgroundScope, SPEEDS)
 
         player.toggle("f-1")
         val engine = engines.made.single()
@@ -212,7 +238,7 @@ class AudioPlayerTest {
     fun noSoundStartsDuringACallAndStopLetsTheRowGo() = runTest(UnconfinedTestDispatcher()) {
         val engines = FakeEngines()
         val audio = FakeAudio()
-        val player = AudioPlayer(engines, audio, backgroundScope)
+        val player = AudioPlayer(engines, audio, backgroundScope, SPEEDS)
 
         audio.calling = true
         player.toggle("f-1")
@@ -235,7 +261,7 @@ class AudioPlayerTest {
         val engines = FakeEngines()
         val audio = FakeAudio()
         audio.granted = false
-        val player = AudioPlayer(engines, audio, backgroundScope)
+        val player = AudioPlayer(engines, audio, backgroundScope, SPEEDS)
 
         player.toggle("f-1")
         assertEquals(AudioPhase.Failed, player.model.value.phase)

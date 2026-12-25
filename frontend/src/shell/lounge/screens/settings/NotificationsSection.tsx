@@ -1,6 +1,6 @@
 /**
- * Settings > Notifications in the new shell, on the form the old page shares (`useNotificationSettingsForm`). Changes
- * are a draft: the unsaved-changes bar (`useSettingsFooter`) holds Reset and Save, as the old page's sticky bar. The
+ * Settings > Notifications, on `useNotificationSettingsForm`. Changes
+ * are a draft: the unsaved-changes bar (`useSettingsFooter`) holds Reset and Save. The
  * browser permission, background push and the tests act at once: they are this device's, not the saved settings.
  */
 import { useCallback, useEffect, useState, type JSX } from 'react';
@@ -10,7 +10,6 @@ import { useNotificationPermission } from '../../../../hooks/useNotificationPerm
 import { usePushNotifications } from '../../../../hooks/usePushNotifications';
 import { playSound, Sounds, type SoundName } from '../../../../hooks/useSound';
 import { showNotification } from '../../../../utils/notifications';
-import { isElectron } from '../../../../utils/platform';
 import { logger } from '../../../../utils/logger';
 import { useSettingsChrome, useSettingsFooter } from '../../screen';
 import { SectionHeading, SectionSkeleton, SettingsGroup } from './parts';
@@ -99,7 +98,7 @@ export function NotificationsSection(): JSX.Element {
       </Stack>
     );
 
-  const showPush = !isElectron() && push.isSupported && push.isServerEnabled;
+  const showPush = push.isSupported && push.isServerEnabled;
   const requestPermission = async () => {
     if ((await permission.requestPermission()) === 'granted') change('desktopEnabled', true);
   };

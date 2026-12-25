@@ -14,13 +14,9 @@ import {
   ParseIntPipe,
   ParseUUIDPipe,
 } from '@nestjs/common';
-import { ApiCreatedResponse, ApiOkResponse, ApiQuery } from '@nestjs/swagger';
+import { ApiOkResponse, ApiQuery } from '@nestjs/swagger';
 import { ThreadsService } from './threads.service';
 import { RemovedMessageVisibilityInterceptor } from '@/roles/removed-message-visibility.interceptor';
-import {
-  CreateThreadReplyBodyDto,
-  CreateThreadReplyDto,
-} from './dto/create-thread-reply.dto';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { RbacGuard } from '@/auth/rbac.guard';
 import { RequiredActions } from '@/auth/rbac-action.decorator';
@@ -36,7 +32,6 @@ import {
   ThreadRepliesResponseDto,
   ThreadMetadataDto,
 } from './dto/thread-response.dto';
-import { MessageDto } from '@/messages/dto/message-response.dto';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
 
 /**
@@ -48,31 +43,6 @@ import { clampLimit } from '@/common/utils/clamp-limit.util';
 @UseInterceptors(RemovedMessageVisibilityInterceptor)
 export class ThreadsController {
   constructor(private readonly threadsService: ThreadsService) {}
-
-  /**
-   * Create a reply in a thread.
-   * Permission check: Uses message resource type to verify access to parent message context.
-   */
-  @Post(':parentMessageId/replies')
-  @HttpCode(201)
-  @RequiredActions(RbacActions.CREATE_MESSAGE)
-  @RbacResource({
-    type: RbacResourceType.MESSAGE,
-    idKey: 'parentMessageId',
-    source: ResourceIdSource.PARAM,
-  })
-  @ApiCreatedResponse({ type: MessageDto })
-  async createReply(
-    @Param('parentMessageId', ParseUUIDPipe) parentMessageId: string,
-    @Body() body: CreateThreadReplyBodyDto,
-    @Req() req: AuthenticatedRequest,
-  ): Promise<MessageDto> {
-    const dto: CreateThreadReplyDto = {
-      ...body,
-      parentMessageId,
-    };
-    return this.threadsService.sendThreadReply(dto, req.user.id);
-  }
 
   /**
    * Get paginated replies for a thread.

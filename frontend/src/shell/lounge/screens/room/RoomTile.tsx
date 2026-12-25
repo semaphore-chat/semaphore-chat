@@ -3,7 +3,7 @@
  *
  * - a watched remote video or one of your own tracks is a `VideoTile` (your own camera mirrored);
  * - a share or camera that is published but not watched is offered, with a "Watch" action that watches it and, for a
- *   share, puts it on stage (nothing is received until someone presses it, as in the classic app);
+ *   share, puts it on stage (nothing is received until someone presses it);
  * - a watched tile in the strip or the grid is pressable ("Show <name> on stage"); the focused remote one has
  *   "Stop watching";
  * - a person with no video is an avatar tile. Deafened and server-muted are marks on every kind;

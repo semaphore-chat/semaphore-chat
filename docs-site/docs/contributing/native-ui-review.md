@@ -19,8 +19,8 @@ For that run the tool:
 1. checks the base out in a detached worktree at `native/.ui-review/base-src`;
 2. builds `rig-shot` for the base and for the working tree — both into the same cargo target
    volume, so only the base's own crates compile twice;
-3. renders every story at **desktop** (1280×720) and **phone** (390×844) on the base, and twice
-   on the working tree;
+3. renders every story at **desktop** (1280×720) and **phone** (390×844) on the base and on the
+   working tree, then renders the working tree a second time for the stories that differ;
 4. compares them and sorts the stories into **changed / new / removed / unstable / unchanged**;
 5. writes a composite per changed story and the report below.
 
@@ -36,7 +36,7 @@ Gitignored, under `native/.ui-review/`:
 | --- | --- |
 | `shots/base/<size>/<story>.png` | the base renders |
 | `shots/head/<size>/<story>.png` | the working tree's renders |
-| `shots/head2/<size>/<story>.png` | the second pass, which decides "unstable" |
+| `shots/head2/<size>/<story>.png` | the second pass over the stories that differ, which decides "unstable" |
 | `out/composites/<story>-<size>.png` | **before \| after \| diff**; new stories have only the after shot, removed ones only the before shot |
 | `out/report.json` | every story and shot: status, differing pixels, per cent, paths, base and head |
 | `out/pr-block.md` | the section for the pull request, between the `native-ui-review` markers |
@@ -69,6 +69,12 @@ anchored differently, something that raced a layout). Rerun just that story with
 look at its composite; if it keeps happening it is a finding about the story, not about this
 change.
 
+A story whose base and head renders match is **unchanged** whatever a second render would show, so
+by default it is not rendered again, and a story that renders non-deterministically but happened to
+match is not listed. `--full-second-render` renders every story twice. The nightly workflow
+(`native-e2e.yml`) does that with `--base HEAD`, where anything it lists renders differently from
+one run to the next.
+
 **The tool only says that pixels moved.** It cannot say whether the result is right: open every
 composite and check the change you meant to make, that nothing overlaps, clips or is truncated,
 and that the phone layout still works. A story reported unchanged for code you meant to change
@@ -95,21 +101,24 @@ own are inside the stories that set them.
 | `--sizes <list>` | `name:width:height` pairs; default `desktop:1280:720,phone:390:844` |
 | `--fuzz <percent>` | differing pixels at or below this share of a shot count as unchanged; default `0`, an exact pixel comparison. The report says which mode ran |
 | `--reuse` | skip the base build and renders when the same base commit, sizes and `--stories` filter were already rendered (`native/.ui-review/meta/base-sha`) |
+| `--full-second-render` | render every story of the working tree twice, not only those that differ from the base, so that every unstable story is listed |
 | `--pr <n>`, `--update-pr` | replace (or append) the marked section in PR `<n>`'s description with `gh`; everything outside the markers, a web UI-review section included, is left alone |
 | `--shards <n>` | renders in parallel, and threads for the comparison; default 8, or `UI_REVIEW_SHARDS` |
 
 Exit code: `0` when everything rendered, changes or not; `1` when the build failed or a story
 didn't render, with the failing story ids listed. Visual changes are never a failure.
 
-**`--stories` for a quick look.** A full run renders 832 stories three times: about six minutes on
+**`--stories` for a quick look.** A full run renders 832 stories twice (the changed ones a third
+time): under six minutes on
 a 32-core machine (8 shards), and roughly four times that on four cores. Four stories take about
 half a minute once the build is warm. Use `--stories` while iterating, then do the full run for
 the section you publish.
 
 ## In CI
 
-`.github/workflows/native-spike.yml` runs the tool in the Linux job for pull requests that touch
-`native/**`, against the PR's base, after the job's `verify.sh` (which already built `rig-shot`).
+`.github/workflows/native.yml` runs the tool in its own job, beside the checks, for pull requests
+that touch something the desktop app draws from (`native/scripts/ui-review-needed.sh`), against the
+PR's base.
 It uploads `native/.ui-review/out` as the `native-ui-review` artifact and writes the section into
 the job summary. It fails the job only when a story doesn't render.
 

@@ -54,6 +54,7 @@ fn message(error: &CoreError) -> String {
         CoreError::Refused { message, .. } | CoreError::RoleChanged { message, .. } => {
             message.clone()
         }
+        server @ CoreError::Server { .. } => server.line(),
     }
 }
 

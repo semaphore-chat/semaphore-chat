@@ -24,7 +24,7 @@ export function noteSettingsEntry(): void {
   else if (!isSettingsPath(previous)) returnPath = previous;
 }
 
-/** Where Back leaves settings to: where they were opened from, else home (a cold start, or from the old shell). */
+/** Where Back leaves settings to: where they were opened from, else home (a cold start, or from a page without the shell). */
 export function settingsReturnPath(): string {
   return returnPath ?? '/';
 }

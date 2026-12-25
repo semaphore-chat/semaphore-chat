@@ -3,7 +3,7 @@
  * their picture, handle and role tags, and a More menu for what the user's actions allow: change roles
  * (`UPDATE_MEMBER`), remove (`DELETE_MEMBER`, asked with the kit's confirm), and kick, time out and ban as the server
  * would allow on that person (`pieces/moderation`, the same actions and dialogs as the member list). Add member (`CREATE_MEMBER`) lists the instance's accounts not in the community
- * yet, as the classic tab does. Everything acts at once.
+ * yet. Everything acts at once.
  */
 import { useMemo, useState, type JSX } from 'react';
 import {
@@ -81,7 +81,7 @@ interface RoleAssignmentDialogProps {
   onClose(): void;
 }
 
-/** One member's roles, all switchable; Save assigns what is on and takes away what is off, as the classic dialog. */
+/** One member's roles, all switchable; Save assigns what is on and takes away what is off. */
 function RoleAssignmentDialog({ communityId, member, open, onClose }: RoleAssignmentDialogProps): JSX.Element {
   const { roles } = useCommunityRoles(communityId);
   const { roleIds } = useMemberRoles(communityId, member.userId, { enabled: open });
@@ -311,15 +311,15 @@ function MemberRow({ communityId, member, rights, allowed, timedOut, onChangeRol
         label={`More for ${name}`}
         placement="bottom-end"
         items={items.map((item) =>
-          'divider' in item
-            ? item
-            : {
+          'onSelect' in item
+            ? {
                 ...item,
                 onSelect: () => {
                   setOpen(false);
                   item.onSelect();
                 },
-              },
+              }
+            : item,
         )}
       />
     </div>

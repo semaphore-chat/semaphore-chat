@@ -575,18 +575,44 @@ fn menu_reaction_row(cx: &App) -> AnyElement {
 
 /// The focused reaction is selected, and another selected reaction is not focused.
 fn menu_reaction_row_selected_focused(window: &mut Window, cx: &mut App) -> AnyElement {
-    // Send a key once the menu has focused its first item, so keyboard focus is the modality.
+    // Home, once the menu has focused Reply: up to the row's first item, with keyboard focus the
+    // modality.
+    reaction_menu_after("home", &[0, 2], window, cx)
+}
+
+/// As the keyboard finds the menu: on Reply, under the row and not in it.
+fn menu_reaction_row_opened_focused(window: &mut Window, cx: &mut App) -> AnyElement {
+    // A key the menu ignores, so the focus ring shows.
+    reaction_menu_after("f13", &[0], window, cx)
+}
+
+/// Nothing but the row: the menu holds the focus itself, and nothing in it is ringed.
+fn menu_reaction_row_only(window: &mut Window, cx: &mut App) -> AnyElement {
+    send_once("f13", window, cx);
+    menu_with_row(vec![reaction_row(&[0], &[])], Some(LAYOUT_LEFT_COLUMN), cx)
+}
+
+fn send_once(key: &'static str, window: &mut Window, cx: &mut App) {
     let sent = window.use_keyed_state("reaction-row-keyboard", cx, |_, _| false);
     if !*sent.read(cx) {
         sent.update(cx, |sent, _| *sent = true);
-        window.defer(cx, |window, cx| {
-            if let Ok(key) = Keystroke::parse("f13") {
+        window.defer(cx, move |window, cx| {
+            if let Ok(key) = Keystroke::parse(key) {
                 window.dispatch_keystroke(key, cx);
             }
         });
     }
+}
+
+fn reaction_menu_after(
+    key: &'static str,
+    mine: &[usize],
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    send_once(key, window, cx);
     menu_with_row(
-        reaction_menu(Some(reaction_row(&[0, 2], &[]))),
+        reaction_menu(Some(reaction_row(mine, &[]))),
         Some(LAYOUT_LEFT_COLUMN),
         cx,
     )
@@ -1086,6 +1112,14 @@ pub fn stories() -> Vec<Story> {
             Mode::Dark,
             menu_reaction_row_empty
         ),
+        window_story!(
+            "kit-menu-reaction-row-opened-focused",
+            Mode::Dark,
+            |window, cx| menu_reaction_row_opened_focused(window, cx)
+        ),
+        window_story!("kit-menu-reaction-row-only", Mode::Dark, |window, cx| {
+            menu_reaction_row_only(window, cx)
+        }),
         window_story!(
             "kit-menu-reaction-row-selected-focused",
             Mode::Dark,

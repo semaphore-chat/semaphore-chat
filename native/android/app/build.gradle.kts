@@ -35,6 +35,8 @@ android {
         // The instrumented test (src/androidTest) runs on the emulator
         // (native/scripts/android-device-test.sh).
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Puts the device tests' shared fake server back after every test.
+        testInstrumentationRunnerArguments["listener"] = "app.semaphorechat.android.FakeServerResetListener"
 
         // The signed feed the Android updater reads (semaphore-update's DEFAULT_FEED_URL). A
         // release build gets the fixed feed; a debug build gets the same URL but only checks when
@@ -152,6 +154,8 @@ tasks.named("preBuild") { dependsOn(openSourceLicences) }
 // against semaphore-fake-server. native/scripts/android.sh passes where both are; without them the
 // test is skipped, and android.sh fails a run that skipped it.
 android.testOptions.unitTests.all { test ->
+    // Core's grouping cases (RowFactsJvmTest).
+    test.systemProperty("semaphore.rowVectors", layout.projectDirectory.file("../../fixtures/rows/grouping.json").asFile.absolutePath)
     for (name in listOf("hostLibDir", "fakeServer", "channelId", "authorId")) {
         providers.gradleProperty("semaphore.$name").orNull?.let {
             test.systemProperty("semaphore.$name", it)
@@ -165,6 +169,12 @@ android.testOptions.unitTests.all { test ->
     // kit's tests say).
     System.getenv("ANDROID_SDK_HOME")?.let { test.systemProperty("user.home", it) }
     test.maxHeapSize = "2g"
+    // One copy of the bindings per JVM. A Robolectric sandbox loads every class again, and a second
+    // `uniffi.*` registers its callback tables with the one native library, which then calls the
+    // sandbox's handle maps: later tests fail with "Invalid handle", by class order (#1623). The
+    // property reaches every Robolectric runner; a custom runner can't, as the sandbox cache ignores
+    // package lists and the first class at an SDK decides.
+    test.systemProperty("org.robolectric.packagesToNotAcquire", "uniffi.,com.sun.jna.")
     test.testLogging {
         events("passed", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -311,7 +321,9 @@ val liveKitPatchOn = providers.gradleProperty("semaphore.livekitPatch").getOrEls
  * - a named class of a patched file (not a lambda, an anonymous or a synthetic class) has no
  *   patched counterpart (`$DefaultImpls`, say, that another SDK class calls);
  * - a named class the name rule takes for a patched file's was compiled from another source file,
- *   or the patch compiles a class of no patched file.
+ *   or the patch compiles a class of no patched file;
+ * - a reference from any class of the output jar to a patched file's class, synthetic members
+ *   and anonymous classes included, does not resolve ([LiveKitReferences]).
  *
  * A patched file's other top-level classes (PeerConnectionTransport.kt's TrackBitrateInfo) are
  * replaced when the patch compiles them, and stay the SDK's when it leaves them out (the trimmed
@@ -473,6 +485,24 @@ abstract class LiveKitPatch : TransformAction<LiveKitPatch.Parameters> {
                     "(an internal name mangled for another module?):\n  " + missing.joinToString("\n  "),
             )
         }
+        // What the member by member check above exempts (a `$default` method, an anonymous object
+        // of an inline function) is still used from other files: every reference must resolve.
+        val output = linkedMapOf<String, ByteArray>()
+        ZipInputStream(bytes.toByteArray().inputStream()).use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                if (entry.name.endsWith(".class")) output[entry.name.removeSuffix(".class")] = input.readBytes()
+            }
+        }
+        val patched = (seen.filter { fromPatchedFile(it) } + replacements.keys)
+            .filter { it.endsWith(".class") }.map { it.removeSuffix(".class") }.toSet()
+        val broken = LiveKitReferences.broken(output, patched)
+        if (broken.isNotEmpty()) {
+            throw GradleException(
+                "the patched livekit-android has references into the patched files that do not resolve, which " +
+                    "would fail in the running app:\n  " + broken.joinToString("\n  "),
+            )
+        }
         return bytes.toByteArray()
     }
 
@@ -571,6 +601,172 @@ abstract class LiveKitPatch : TransformAction<LiveKitPatch.Parameters> {
     }
 }
 
+/**
+ * The linker's check, done at build time: every class, field and method that [classes] (a jar's,
+ * by internal name) use of the classes named in `targets` must be there, synthetic ones too. A
+ * member inherited from a class outside the jar is taken to be there.
+ */
+object LiveKitReferences {
+    private class Shape(val supers: List<String>, val methods: Map<String, Boolean>, val fields: Map<String, Boolean>)
+
+    private val objectMethods =
+        setOf("<init>", "clone", "equals", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait")
+
+    /** One line per reference that does not resolve, naming what uses what. */
+    fun broken(classes: Map<String, ByteArray>, targets: Set<String>): List<String> {
+        val shapes = classes.mapValues { shape(it.value) }
+        val found = sortedSetOf<String>()
+
+        // Whether `owner`, or a supertype, has the member: static as the instruction expects.
+        fun resolves(owner: String, key: String, method: Boolean, static: Boolean): Boolean {
+            val shape = shapes[owner]
+                ?: return owner != "java/lang/Object" || (method && key.substringBefore('(') in objectMethods)
+            val declared = (if (method) shape.methods else shape.fields)[key]
+            if (declared != null) return declared == static
+            if (key.startsWith("<init>")) return false
+            return shape.supers.any { resolves(it, key, method, static) }
+        }
+
+        for ((from, bytes) in classes) {
+            fun type(name: String) {
+                val element = if (name.startsWith("[")) org.objectweb.asm.Type.getType(name).elementType else null
+                if (element != null && element.sort != org.objectweb.asm.Type.OBJECT) return
+                val owner = element?.internalName ?: name
+                if (owner in targets && owner !in shapes) found += "$from uses $owner: no such class"
+            }
+
+            fun member(owner: String, name: String, descriptor: String, method: Boolean, static: Boolean) {
+                type(owner)
+                if (owner !in targets || owner !in shapes) return
+                val key = if (method) "$name$descriptor" else "$name $descriptor"
+                if (!resolves(owner, key, method, static)) {
+                    val kind = (if (static) "static " else "") + (if (method) "method" else "field")
+                    found += "$from uses $owner.$key: no such $kind"
+                }
+            }
+
+            fun constant(value: Any?) {
+                when (value) {
+                    is org.objectweb.asm.Type ->
+                        if (value.sort == org.objectweb.asm.Type.OBJECT || value.sort == org.objectweb.asm.Type.ARRAY) {
+                            type(value.internalName)
+                        }
+                    is org.objectweb.asm.Handle -> member(
+                        value.owner,
+                        value.name,
+                        value.desc,
+                        value.tag > org.objectweb.asm.Opcodes.H_PUTSTATIC,
+                        value.tag == org.objectweb.asm.Opcodes.H_GETSTATIC ||
+                            value.tag == org.objectweb.asm.Opcodes.H_PUTSTATIC ||
+                            value.tag == org.objectweb.asm.Opcodes.H_INVOKESTATIC,
+                    )
+                }
+            }
+
+            val code = object : org.objectweb.asm.MethodVisitor(org.objectweb.asm.Opcodes.ASM9) {
+                override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) =
+                    member(owner, name, descriptor, true, opcode == org.objectweb.asm.Opcodes.INVOKESTATIC)
+
+                override fun visitFieldInsn(opcode: Int, owner: String, name: String, descriptor: String) = member(
+                    owner,
+                    name,
+                    descriptor,
+                    false,
+                    opcode == org.objectweb.asm.Opcodes.GETSTATIC || opcode == org.objectweb.asm.Opcodes.PUTSTATIC,
+                )
+
+                override fun visitTypeInsn(opcode: Int, name: String) = type(name)
+
+                override fun visitMultiANewArrayInsn(descriptor: String, dimensions: Int) = type(descriptor)
+
+                override fun visitLdcInsn(value: Any?) = constant(value)
+
+                override fun visitInvokeDynamicInsn(
+                    name: String,
+                    descriptor: String,
+                    bootstrap: org.objectweb.asm.Handle,
+                    vararg arguments: Any?,
+                ) {
+                    constant(bootstrap)
+                    arguments.forEach { constant(it) }
+                }
+            }
+            shapes.getValue(from).supers.forEach { type(it) }
+            org.objectweb.asm.ClassReader(bytes).accept(
+                object : org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9) {
+                    override fun visitMethod(access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<String>?) =
+                        code
+                },
+                org.objectweb.asm.ClassReader.SKIP_DEBUG or org.objectweb.asm.ClassReader.SKIP_FRAMES,
+            )
+        }
+        return found.toList()
+    }
+
+    private fun shape(bytes: ByteArray): Shape {
+        val reader = org.objectweb.asm.ClassReader(bytes)
+        val methods = mutableMapOf<String, Boolean>()
+        val fields = mutableMapOf<String, Boolean>()
+        reader.accept(
+            object : org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9) {
+                private fun static(access: Int) = access and org.objectweb.asm.Opcodes.ACC_STATIC != 0
+
+                override fun visitField(access: Int, name: String, descriptor: String, signature: String?, value: Any?) =
+                    null.also { fields["$name $descriptor"] = static(access) }
+
+                override fun visitMethod(access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<String>?) =
+                    null.also { methods["$name$descriptor"] = static(access) }
+            },
+            org.objectweb.asm.ClassReader.SKIP_CODE,
+        )
+        return Shape(listOfNotNull(reader.superName) + reader.interfaces, methods, fields)
+    }
+}
+
+/**
+ * [LiveKitReferences]'s test, on two made-up classes: what a caller uses and the patched class
+ * lacks (a `$default` method, a field, an inline function's anonymous object) is reported by name,
+ * and what it has, or inherits from outside the jar, is not.
+ */
+val testLiveKitReferenceCheck by tasks.registering {
+    doLast {
+        fun clazz(name: String, body: org.objectweb.asm.ClassWriter.() -> Unit): ByteArray {
+            val writer = org.objectweb.asm.ClassWriter(0)
+            writer.visit(
+                org.objectweb.asm.Opcodes.V1_8, org.objectweb.asm.Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null,
+            )
+            writer.body()
+            writer.visitEnd()
+            return writer.toByteArray()
+        }
+        val patched = clazz("Patched") { visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, "kept", "()V", null, null).visitEnd() }
+        val caller = clazz("Caller") {
+            val code = visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, "call", "()V", null, null)
+            code.visitCode()
+            for (name in listOf("kept", "hashCode")) {
+                val descriptor = if (name == "kept") "()V" else "()I"
+                code.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKEVIRTUAL, "Patched", name, descriptor, false)
+            }
+            code.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESTATIC, "Patched", "send\$default", "(I)V", false)
+            code.visitFieldInsn(org.objectweb.asm.Opcodes.GETFIELD, "Patched", "gone", "I")
+            code.visitTypeInsn(org.objectweb.asm.Opcodes.NEW, "Patched\$inlined\$1")
+            code.visitEnd()
+        }
+        val found = LiveKitReferences.broken(
+            mapOf("Patched" to patched, "Caller" to caller),
+            setOf("Patched", "Patched\$inlined\$1"),
+        )
+        val expected = listOf(
+            "Caller uses Patched\$inlined\$1: no such class",
+            "Caller uses Patched.gone I: no such field",
+            "Caller uses Patched.send\$default(I)V: no such static method",
+        )
+        if (found.sorted() != expected.sorted()) {
+            throw GradleException("LiveKitReferences reported $found, expected $expected")
+        }
+    }
+}
+
 val liveKitPatchClasses by configurations.creating {
     isCanBeConsumed = false
     isCanBeResolved = true
@@ -618,7 +814,7 @@ val checkLiveKitPatchVersion by tasks.registering {
 
 // The transform's patch classes are built by ../livekit-patch first. Gradle does not schedule the
 // tasks behind a transform parameter on its own, and every variant task here follows preBuild.
-tasks.named("preBuild") { dependsOn(liveKitPatchClasses, checkLiveKitPatchVersion) }
+tasks.named("preBuild") { dependsOn(liveKitPatchClasses, checkLiveKitPatchVersion, testLiveKitReferenceCheck) }
 
 configurations.configureEach {
     // The switch never reaches a release configuration: a release always carries the patch.

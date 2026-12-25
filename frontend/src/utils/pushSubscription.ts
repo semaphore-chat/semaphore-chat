@@ -5,17 +5,10 @@
  * These functions handle the browser Push API directly.
  */
 
-import { isElectron } from './platform';
-
 /**
  * Check if push notifications are supported in this browser
  */
 export function isPushSupported(): boolean {
-  // Push not supported in Electron - use native notifications instead
-  if (isElectron()) {
-    return false;
-  }
-
   return (
     'serviceWorker' in navigator &&
     'PushManager' in window &&

@@ -215,7 +215,7 @@ async fn a_user_without_the_action_is_refused() {
     match view.state {
         LoadState::Failed { error } => {
             assert!(
-                error.message.contains("FORBIDDEN") && error.message.contains("Forbidden resource"),
+                error.code == "FORBIDDEN" && error.message == "Forbidden resource",
                 "{error:?}"
             );
         }

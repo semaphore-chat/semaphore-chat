@@ -13,11 +13,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
-import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.CoreException
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.ErrorView
 import uniffi.semaphore.MessageLink
@@ -260,16 +260,19 @@ class NotificationActionHandlerTest {
 
     @Test
     fun aRequestNoLongerPendingIsRemoved() {
-        listOf("NOT_FOUND (404): Friend request not found", "CONFLICT (409): Friend request is not pending",
-            "FORBIDDEN (403): Not yours").forEach {
-            val core = FakeCore(answerFails = IllegalStateException(it))
+        listOf(
+            CoreException.Server("NOT_FOUND", 404u, "Friend request not found", false, null),
+            CoreException.Server("CONFLICT", 409u, "Friend request is not pending", false, null),
+            CoreException.Server("FORBIDDEN", 403u, "Not yours", false, null),
+        ).forEach {
+            val core = FakeCore(answerFails = it)
             assertEquals(true to listOf(sending, "withdrew $friendTag"), answer(core))
         }
     }
 
     @Test
     fun anotherFailureKeepsItWithTheSharedText() {
-        val core = FakeCore(answerFails = IllegalStateException("INTERNAL (500): boom"))
+        val core = FakeCore(answerFails = CoreException.Server("INTERNAL", 500u, "boom", true, null))
         assertEquals(false to listOf(sending, "friend failed $friendTag $SERVER_ERROR_FALLBACK"), answer(core))
     }
 

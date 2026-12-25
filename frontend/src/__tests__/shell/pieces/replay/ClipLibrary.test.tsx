@@ -1,5 +1,5 @@
 /**
- * The new design's clip library (on `useClips`): your own clips and another person's public ones, their states, and
+ * The shell's clip library (on `useClips`): your own clips and another person's public ones, their states, and
  * visibility and delete. Nothing of a video is asked for before Play.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -9,6 +9,7 @@ import { server } from '../../../msw/server';
 import { ClipLibrary } from '../../../../shell/lounge/pieces/replay/ClipLibrary';
 import type { ClipResponseDto } from '../../../../api-client/types.gen';
 import { API, renderInKit } from './replaySetup';
+import type { CommunityResponseDto } from '../../../../api-client/types.gen';
 
 vi.mock('../../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../../api-client/client');
@@ -17,12 +18,11 @@ vi.mock('../../../../api-client/client.gen', async (importOriginal) => {
     client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
   };
 });
-const videoUrls = vi.hoisted(() => ({ asked: [] as string[], fails: false, refresh: vi.fn() }));
+const videoUrls = vi.hoisted(() => ({ asked: [] as string[] }));
 vi.mock('../../../../hooks/useVideoUrl', () => ({
   useVideoUrl: (fileId: string | null) => {
     if (fileId) videoUrls.asked.push(fileId);
-    const url = fileId && !videoUrls.fails ? `blob:http://localhost/${fileId}` : null;
-    return { url, isLoading: false, refresh: videoUrls.refresh };
+    return fileId ? `blob:http://localhost/${fileId}` : null;
   },
 }));
 
@@ -43,8 +43,8 @@ const serveOwn = (clips: ClipResponseDto[]) => server.use(http.get(`${API}/livek
 
 beforeEach(() => {
   videoUrls.asked = [];
-  videoUrls.fails = false;
-  videoUrls.refresh.mockClear();
+  // The share dialog lists the user's communities.
+  server.use(http.get(`${API}/community/mine`, () => HttpResponse.json<CommunityResponseDto[]>([])));
 });
 
 describe('ClipLibrary (new design)', () => {
@@ -78,19 +78,6 @@ describe('ClipLibrary (new design)', () => {
     expect(container.querySelector('video')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Play video raid-boss.mp4' }));
     expect(container.querySelector('video')?.getAttribute('src')).toBe('blob:http://localhost/file-1');
-  });
-
-  // The desktop app: asking for the signed address failed.
-  it('a video whose address could not be had is pressable again, and a press asks again', async () => {
-    videoUrls.fails = true;
-    serveOwn([clip()]);
-    const { user } = renderInKit(<ClipLibrary userId="me" own />);
-    const play = await screen.findByRole('button', { name: 'Play video raid-boss.mp4' });
-    await user.click(play);
-    expect(play).not.toHaveAttribute('aria-busy');
-    expect(videoUrls.refresh).not.toHaveBeenCalled();
-    await user.click(play);
-    expect(videoUrls.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("another person's clips are play and download only", async () => {

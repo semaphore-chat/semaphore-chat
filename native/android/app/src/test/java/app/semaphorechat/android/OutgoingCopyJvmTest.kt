@@ -14,10 +14,12 @@ import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.TestScope
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,6 +60,9 @@ class OutgoingCopyJvmTest {
     private var refuse = false
 
     @Volatile
+    private var holdJump: CompletableDeferred<Unit>? = null
+
+    @Volatile
     private var holdSend: CountDownLatch? = null
 
     /** A server taking 1 MB at most, and pictures of 100 KB. */
@@ -81,7 +86,10 @@ class OutgoingCopyJvmTest {
     )
     private val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
         override fun serverInfo(): ServerInfo = info
-        override fun atLiveEdge(conversation: Conversation): Boolean = true
+        override fun atLiveEdge(conversation: Conversation): Boolean = holdJump == null
+        override suspend fun jumpToPresent(conversation: Conversation) {
+            holdJump?.await()
+        }
         override fun editDraft(messageId: String): MessageDraft = MessageDraft("old words", emptyList(), null, emptyList())
         override suspend fun sendMessageWithRow(conversation: Conversation, draft: MessageDraft): String {
             holdSend?.await(60, TimeUnit.SECONDS)
@@ -100,6 +108,8 @@ class OutgoingCopyJvmTest {
         dir.parentFile?.deleteRecursively()
     }
 
+    private var sends: SendWatch = SendWatch.None
+
     private fun composer(free: Long = Long.MAX_VALUE) = ComposerStore(
         Conversation.Channel("c1"),
         null,
@@ -107,6 +117,7 @@ class OutgoingCopyJvmTest {
         core,
         scope,
         copierFor = { limit, into -> ShareCopier(into, limit, totalLimit = limit, freeBytes = { free }, pollMs = 10, logFailure = {}) },
+        sends = sends,
     )
 
     private fun until(what: String, condition: () -> Boolean) {
@@ -176,6 +187,30 @@ class OutgoingCopyJvmTest {
         assertTrue(bodies.all { File(it.path).parentFile == dir })
         // Core has them now: an accepted send's copies are not the composer's to delete.
         assertEquals(2, copied().size)
+    }
+
+    /** A send waiting on the newest messages is unfinished to the watch, so Home can't lose it. */
+    @Test
+    fun aSendStillJumpingToTheNewestIsUnfinishedAndItsFailureSaidAway() {
+        val host = FakeUploadHost()
+        val timers = TestScope()
+        val watch = UploadWatch(host, timers, online = true, away = false, size = { "$it B" })
+        sends = watch
+        val jump = CompletableDeferred<Unit>().also { holdJump = it }
+        val composer = composer()
+        composer.prepare(listOf(once("a.txt", 50, 50)), dir)
+        composer.settled()
+
+        composer.sendAndDraw()
+        watch.left()
+        assertTrue("core stays connected", host.sending)
+        assertEquals("the service starts", 1, host.starts)
+        assertEquals("Sending files", watch.progress.value!!.title)
+
+        jump.completeExceptionally(IllegalStateException("no network"))
+        until("the watch told") { !host.sending }
+        assertEquals("Couldn't send a.txt", host.alert!!.title)
+        assertEquals(listOf("a.txt"), composer.names())
     }
 
     @Test

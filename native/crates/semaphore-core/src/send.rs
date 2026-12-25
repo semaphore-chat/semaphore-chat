@@ -41,6 +41,12 @@ pub const OPTIMISTIC_ID_PREFIX: &str = "pending-";
 #[derive(Debug, Clone)]
 pub struct PendingSend {
     pub conversation: Conversation,
+    /// The channel whose slow mode this counts against.
+    pub slowmode_channel: Option<String>,
+    /// When it was first put on the socket.
+    pub first_attempt_at: Option<u64>,
+    /// An attempt went unanswered, so the server may hold the message since the first one.
+    pub unanswered: bool,
     pub client_id: String,
     pub event: &'static str,
     pub payload: Value,
@@ -192,6 +198,7 @@ fn reply_to_preview(parent: &MessageDto) -> ReplyToPreviewDto {
             parent.spans.clone()
         },
         deleted_at: parent.deleted_at,
+        webhook: parent.webhook.clone(),
     }
 }
 
@@ -297,6 +304,12 @@ impl State {
         send.in_flight = false;
         let conversation = send.conversation.clone();
         let client_id = send.client_id.clone();
+        let slowmode_channel = send.slowmode_channel.clone();
+        // A retry of a stored message is answered with the old one: it was sent back then.
+        let sent_at = send
+            .first_attempt_at
+            .filter(|_| send.unanswered)
+            .unwrap_or(now);
         match outcome {
             SendOutcome::NoSocket => {
                 send.parked_since.get_or_insert(now);
@@ -304,15 +317,21 @@ impl State {
                     self.fail_send(nonce, no_connection());
                 }
             }
-            SendOutcome::Failed(error) => self.fail_send(nonce, error),
+            SendOutcome::Failed(error) => {
+                self.slowmode_refused(slowmode_channel.as_deref(), &error, now);
+                self.fail_send(nonce, error);
+            }
             SendOutcome::DeletedWhileSending => {
                 self.sends.remove(nonce);
+                // Its files have nowhere to go.
+                self.uploads.remove(nonce);
                 if let Some(window) = self.windows.get_mut(&conversation) {
                     window.remove_optimistic(&client_id);
                 }
             }
             SendOutcome::Delivered { message_id } => {
                 self.sends.remove(nonce);
+                self.slowmode_delivered(slowmode_channel.as_deref(), sent_at);
                 let Some(window) = self.windows.get_mut(&conversation) else {
                     return;
                 };
@@ -342,7 +361,7 @@ impl State {
     /// A send whose message is among its conversation's rows has been delivered, however it got
     /// there: an ack or echo can be lost, and a page brings the message. Runs on every change of
     /// state, so it does nothing while no send is unsettled.
-    pub(crate) fn settle_loaded_sends(&mut self) {
+    pub(crate) fn settle_loaded_sends(&mut self, now: u64) {
         if self.sends.is_empty() || self.me_id().is_empty() {
             return;
         }
@@ -361,11 +380,18 @@ impl State {
                     send.client_id.clone(),
                     row.dto.id.clone(),
                     row.dto.deleted_at.is_some(),
+                    u64::try_from(row.dto.sent_at.as_millisecond()).unwrap_or(0),
                 ))
             })
             .collect();
-        for (nonce, conversation, client_id, message_id, deleted) in landed {
-            self.sends.remove(&nonce);
+        for (nonce, conversation, client_id, message_id, deleted, row_sent_at) in landed {
+            if let Some(send) = self.sends.remove(&nonce) {
+                // The row's time is the server's clock: held between the first attempt and now,
+                // both this device's.
+                let first = send.first_attempt_at.unwrap_or(0).min(now);
+                let sent_at = row_sent_at.clamp(first, now);
+                self.slowmode_delivered(send.slowmode_channel.as_deref(), sent_at);
+            }
             if let Some(window) = self.windows.get_mut(&conversation) {
                 window.adopt(&client_id, &message_id);
             }
@@ -424,7 +450,7 @@ impl State {
     }
 
     /// The network is gone, so there's nothing to wait for.
-    pub fn fail_parked_sends(&mut self, _now: u64) {
+    pub fn fail_parked_sends(&mut self) {
         let parked: Vec<String> = self
             .sends
             .iter()
@@ -504,6 +530,7 @@ impl Core {
             if file_count > 0 {
                 let job = crate::uploads::UploadJob::new(
                     conversation.clone(),
+                    state.thread_home(&conversation),
                     client_id.clone(),
                     files,
                     crate::uploads::has_text(&dto),
@@ -523,6 +550,9 @@ impl Core {
                 nonce.clone(),
                 PendingSend {
                     conversation: conversation.clone(),
+                    slowmode_channel: state.slowmode_channel(&conversation),
+                    first_attempt_at: None,
+                    unanswered: false,
                     client_id: client_id.clone(),
                     event,
                     payload,
@@ -579,22 +609,33 @@ impl Core {
                 return None;
             }
             send.in_flight = true;
+            send.first_attempt_at.get_or_insert(now);
             Some((send.event, send.payload.clone()))
         });
         let Some((event, payload)) = job else {
             return;
         };
-        let outcome = match services
+        let answer = services
             .realtime
             .emit_with_ack(event.to_owned(), payload, SEND_ACK_TIMEOUT_MS)
-            .await
-        {
+            .await;
+        // It left and nothing came back: the server may have stored it.
+        let unanswered = matches!(
+            answer,
+            Err(RealtimeError::AckTimedOut | RealtimeError::Closed)
+        );
+        let outcome = match answer {
             Ok(args) => read_ack(&args),
             Err(RealtimeError::NotConnected) => SendOutcome::NoSocket,
             Err(RealtimeError::AckTimedOut) => SendOutcome::Failed(timed_out()),
             Err(RealtimeError::Closed) => SendOutcome::Failed(no_connection()),
         };
-        self.write(|state, now| state.settle_send(&nonce, outcome, now));
+        self.write(|state, now| {
+            if unanswered && let Some(send) = state.sends.get_mut(&nonce) {
+                send.unanswered = true;
+            }
+            state.settle_send(&nonce, outcome, now);
+        });
     }
 }
 

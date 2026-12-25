@@ -1,5 +1,5 @@
 /**
- * The Lounge's voice debug sheet (V2f), the classic Voice Debug Panel on the kit: one table for the room, one for
+ * The voice debug sheet (V2f): one table for the room, one for
  * your microphone, one row per remote person (subscription, track, audio elements, volume, inbound stats, quality,
  * and Resubscribe mic), and the event log with Pause and Clear. Export downloads the diagnostics JSON.
  *

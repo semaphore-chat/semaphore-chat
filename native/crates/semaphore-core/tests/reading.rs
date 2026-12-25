@@ -838,7 +838,7 @@ async fn a_link_to_a_message_that_is_gone_fails_not_found() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&error, CoreError::Failed { message } if message.starts_with("NOT_FOUND")),
+        matches!(&error, CoreError::Server { code, status: 404, .. } if code == "NOT_FOUND"),
         "{error:?}"
     );
 }

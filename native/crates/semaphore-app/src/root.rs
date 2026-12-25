@@ -1419,7 +1419,7 @@ impl AppRoot {
                     exec.task(cx, async move {
                         core.leave_community(community_id)
                             .await
-                            .map_err(|error| error.to_string())
+                            .map_err(|error| error.line())
                     })
                 });
             slot

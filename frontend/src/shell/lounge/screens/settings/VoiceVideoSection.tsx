@@ -1,8 +1,8 @@
 /**
- * Settings > Voice & video in the new shell (C4 U1b), on the old page's panel: the call's devices (through the shared
+ * Settings > Voice & video (C4 U1b): the call's devices (through the shared
  * `useCallDevices`), a microphone test, input mode with its sensitivity or push-to-talk key, audio processing,
- * microphone quality, and a camera preview. Every preference is the old page's (`useVoiceSettingsPrefs`, the same
- * store and the same `useVoiceSettings`), so a change here is the value the old shell and the call read.
+ * microphone quality, and a camera preview. Every preference goes through `useVoiceSettingsPrefs` (the same
+ * store and the same `useVoiceSettings` the call reads), so a change here is the value the call uses.
  *
  * Nothing opens a device on mount. The microphone test asks for audio only while it runs; in a call it reads the
  * published microphone's level instead (`useMicLevel`), never a second capture. The camera preview asks for video

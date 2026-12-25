@@ -16,7 +16,6 @@ import app.semaphorechat.android.screens.InviteText
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.OverviewDraft
 import app.semaphorechat.android.screens.OverviewField
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.reusableInvite
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -105,7 +104,7 @@ fun communityRights(view: CommunityPermissionsView): CommunityRights? =
 /** Core's invites list as the screens name it. */
 fun inviteList(view: InvitesView): Load<List<InviteItem>> = when (val load = view.state) {
     LoadState.Ready -> Load.Ready(view.invites.map(::inviteItem))
-    is LoadState.Failed -> Load.Failed(errorText(load.error.code, load.error.message))
+    is LoadState.Failed -> Load.Failed(viewErrorText(load.error))
     else -> Load.Loading
 }
 

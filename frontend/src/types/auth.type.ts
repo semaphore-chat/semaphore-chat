@@ -1,8 +1,3 @@
-export interface Login {
-  username: string;
-  password: string;
-}
-
 export interface User {
   id: string;
   username: string;
@@ -20,9 +15,4 @@ export interface Register {
   password: string;
   email: string;
   code: string;
-}
-
-export interface AuthResponse {
-  accessToken: string;
-  refreshToken?: string; // Optional, only returned for Electron clients
 }

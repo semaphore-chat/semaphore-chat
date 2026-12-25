@@ -3,7 +3,6 @@
 **/dist-worker
 **/node_modules
 **/build
-!frontend/build/
 frontend/build-ladle/
 **/*.tsbuildinfo
 
@@ -115,7 +114,9 @@ docs-site/site/
 /native/.ui-review/
 
 # Recorded by message-wire-contract.e2e-spec.ts; the copy the frontend replays lives in frontend/src/__tests__/fixtures
-backend/test/fixtures/
+backend/test/fixtures/*
+# Replay chunks from the recorder's writer (recorder/scripts/fixtures.sh)
+!backend/test/fixtures/replay-chunks/
 
 # Copy of design/guide made by deploy-docs.yml (the docs site publishes the design guide)
 docs-site/docs/design-guide/

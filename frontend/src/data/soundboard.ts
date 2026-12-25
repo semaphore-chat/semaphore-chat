@@ -1,7 +1,6 @@
 /**
  * The soundboard of the voice channel you are in: the community's sounds, listed while the board is open, and
- * playing one to everyone in the call. The classic voice bar's button uses the same query options and the same
- * playSoundboard action, but its own component.
+ * playing one to everyone in the call.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js), and no livekit-client values: the
  * voice connection hands over `playSoundboard`.
@@ -35,12 +34,12 @@ export interface Soundboard {
   retry(): void;
 }
 
-/** What the stage and the classic bar need to know: a call, as the call bar's model or the voice state. */
+/** What the stage needs to know: a call, as the call bar's model or the voice state. */
 export type SoundboardCall = Pick<CallBarModel, 'place' | 'phase'> | Pick<VoiceState, 'isConnected' | 'communityId'>;
 
 /**
- * Whether the soundboard is offered: a community channel call, as classic shows the button (`isConnected` and a
- * `communityId`). No RBAC check: the server decides what may be played, and the classic button does not ask either.
+ * Whether the soundboard is offered: a community channel call (`isConnected` and a
+ * `communityId`). No RBAC check: the server decides what may be played.
  */
 export function soundboardAvailable(call: SoundboardCall | null | undefined): boolean {
   if (call === null || call === undefined) return false;
@@ -93,7 +92,7 @@ export function useSoundboardMute(userId: string): { muted: boolean; toggle(): v
 }
 
 /**
- * The community's sounds, fetched only while `open` (as the classic popover does), and `play`.
+ * The community's sounds, fetched only while `open`, and `play`.
  *
  * @param communityId the community of the call; null outside a community channel call.
  * @param open the board is on screen: the list is fetched then, and kept while it stays open.

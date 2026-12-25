@@ -1,6 +1,6 @@
 /**
- * The share on the voice stage asks for its top layer even when the view is smaller than the share (as classic's
- * spotlight does): without it adaptiveStream sends the layer that fits the element.
+ * The share on the voice stage asks for its top layer even when the view is smaller than the share
+ * (spotlight): without it adaptiveStream sends the layer that fits the element.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithKit } from '../../../test-utils/renderWithKit';

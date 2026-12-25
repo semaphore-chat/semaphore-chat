@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -61,9 +63,12 @@ import kotlinx.coroutines.flow.StateFlow
 object AttachmentText {
     const val PLAY = "Play"
     const val ATTACH = "Attach files"
+    fun save(name: String) = "Save ${displayName(name)}"
     fun open(name: String) = "Open ${displayName(name)}"
     fun remove(name: String) = "Remove ${displayName(name)}"
     fun uploading(name: String) = "Uploading ${displayName(name)}"
+    /** The size line while the file goes up: "4.2 MB · 60%". */
+    fun sizeAndPercent(size: String, progress: Float) = "$size · ${(progress.coerceIn(0f, 1f) * 100).toInt()}%"
     fun retry(name: String) = "Retry uploading ${displayName(name)}"
 }
 
@@ -169,11 +174,24 @@ fun FileTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    /** A button that saves the file; null: none. */
+    onSave: (() -> Unit)? = null,
+    /** The file is being saved: the button spins and takes no second tap. */
+    saving: Boolean = false,
 ) {
     TileFrame(modifier.clickable(role = Role.Button, onClickLabel = AttachmentText.open(name), onClick = onOpen)) {
         Icon(icon, size = IconSize.Md, colour = Kit.palette.textSecondary)
         NameAndSize(name, size, Modifier.weight(1f))
+        onSave?.let { SaveButton(name, saving, it) }
     }
+}
+
+/** A tile's Save, spinning while its file is being saved. */
+@Composable
+internal fun SaveButton(name: String, saving: Boolean, onSave: () -> Unit) {
+    // A busy button takes no click: the tap must not fall through to the tile, which opens the file.
+    val swallow = if (saving) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
+    IconButton(Icons.Download, label = AttachmentText.save(name), onClick = onSave, modifier = swallow, size = ButtonSize.Sm, loading = saving)
 }
 
 /**
@@ -189,12 +207,28 @@ fun UploadTile(
     failed: String? = null,
     onRetry: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
+    /** The path of a picture on this phone, drawn small in place of the paperclip once decoded. */
+    picture: String? = null,
 ) {
     val palette = Kit.palette
     TileFrame(modifier) {
-        Icon(if (failed != null) Icons.CircleAlert else Icons.Paperclip, size = IconSize.Md, colour = if (failed != null) palette.danger else palette.textSecondary)
+        val image = picture?.takeIf { failed == null }?.let { path ->
+            val pictures = LocalFilePictures.current
+            val load by remember(pictures, path) { pictures.picture(path) }.collectOnMain()
+            (load as? ImageLoad.Ready)?.image
+        }
+        if (image != null) {
+            Image(
+                image,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(Kit.density.controlLg).clip(RoundedCornerShape(Tokens.Radius.Sm)),
+            )
+        } else {
+            Icon(if (failed != null) Icons.CircleAlert else Icons.Paperclip, size = IconSize.Md, colour = if (failed != null) palette.danger else palette.textSecondary)
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
-            NameAndSize(name, size)
+            NameAndSize(name, if (failed == null && progress != null) AttachmentText.sizeAndPercent(size, progress) else size)
             when {
                 failed != null -> Text(failed, variant = TextVariant.Small, tone = TextTone.Danger)
                 progress != null -> ProgressBar(progress, AttachmentText.uploading(name))

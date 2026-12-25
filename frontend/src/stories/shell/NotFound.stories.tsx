@@ -1,6 +1,6 @@
 /**
- * The Lounge's not-found page (the old router's `*`): the real route through the app's shell, at every width.
- * `?design=lounge` turns the new design on for the story. Signed out, `AuthGate` still answers first (the auth
+ * The not-found page: the real route through the app's shell, at every width.
+ * Signed out, `AuthGate` still answers first (the auth
  * screens are outside this choice).
  */
 import { edgeScreen } from '../fixtures/edge/states';

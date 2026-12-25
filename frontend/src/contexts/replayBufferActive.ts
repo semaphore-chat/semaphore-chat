@@ -1,6 +1,6 @@
 /**
  * Whether your screen share is being recorded for replay (`ReplayBufferProvider` says). Its own module: the new
- * shell reads it without the provider's recorder logic and the old shell's snackbar.
+ * shell reads it without the provider's recorder logic.
  */
 import { createContext, useContext } from 'react';
 

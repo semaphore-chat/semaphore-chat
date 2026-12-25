@@ -27,6 +27,21 @@ import kotlinx.coroutines.launch
 val CHAT_AUDIO: AudioAttributes =
     AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
 
+/** The speeds the players offer and their labels, from core. */
+class PlaybackSpeeds(val values: List<Float>, val label: (Float) -> String) {
+    /** The speed after [speed], round again after the fastest. */
+    fun next(speed: Float): Float = values[(values.indexOf(speed) + 1) % values.size]
+
+    companion object {
+        fun core() = PlaybackSpeeds(uniffi.semaphore.playbackSpeeds()) { uniffi.semaphore.speedLabel(it) }
+    }
+}
+
+/** Sets the speed of a player that is playing: on a paused one the platform would start it. */
+internal fun MediaPlayer.setSpeedWhilePlaying(speed: Float) {
+    runCatching { if (isPlaying) playbackParams = playbackParams.setSpeed(speed) }
+}
+
 /** How often a playing row's position is read, in ms (about four times a second). */
 const val AUDIO_TICK_MS = 250L
 
@@ -46,6 +61,8 @@ interface AudioEngine {
     fun play()
     fun pause()
     fun seekTo(ms: Long)
+    /** Takes effect now if playing, else at the next [play]. */
+    fun setSpeed(speed: Float)
     val positionMs: Long
 
     /** Why it failed, when that can be worded. */
@@ -68,6 +85,7 @@ private val audioReleaser = Executors.newSingleThreadExecutor { r -> Thread(r, "
 class MediaPlayerAudio(private val source: MediaDataSource) : AudioEngine {
     private val player = MediaPlayer()
     private var released = false
+    private var speed = 1f
 
     override fun open(listener: AudioListener) {
         player.setAudioAttributes(CHAT_AUDIO)
@@ -86,7 +104,14 @@ class MediaPlayerAudio(private val source: MediaDataSource) : AudioEngine {
     }
 
     override fun play() {
-        if (!released) runCatching { player.start() }
+        if (released) return
+        runCatching { player.start() }
+        player.setSpeedWhilePlaying(speed)
+    }
+
+    override fun setSpeed(speed: Float) {
+        this.speed = speed
+        if (!released) player.setSpeedWhilePlaying(speed)
     }
 
     override fun pause() {
@@ -128,7 +153,10 @@ class AudioPlayer(
     private val engines: AudioEngines,
     private val audio: PlaybackAudio,
     private val scope: CoroutineScope,
+    private val speeds: PlaybackSpeeds,
 ) {
+    /** The speed picked, for this conversation's sounds. */
+    private var speed = 1f
     private val state = MutableStateFlow(AudioPlayback())
     val model: StateFlow<AudioPlayback> = state.asStateFlow()
 
@@ -166,6 +194,15 @@ class AudioPlayer(
         state.value = current.copy(positionMs = target)
     }
 
+    /** The speed button: the next speed, for the file that is playing or paused. */
+    fun nextSpeed(fileId: String) {
+        val current = state.value
+        if (current.fileId != fileId || engine == null) return
+        speed = speeds.next(speed)
+        engine?.setSpeed(speed)
+        state.value = current.copy(speedLabel = speeds.label(speed))
+    }
+
     /** Stops what plays and lets the player go (a call joined, the conversation left). */
     fun stop() {
         release(clear = true)
@@ -178,7 +215,7 @@ class AudioPlayer(
             return
         }
         val mine = ++turn
-        state.value = AudioPlayback(fileId = fileId, phase = AudioPhase.Loading)
+        state.value = AudioPlayback(fileId = fileId, phase = AudioPhase.Loading, speedLabel = speeds.label(speed))
         if (!focus(mine)) {
             state.value = AudioPlayback(fileId = fileId, phase = AudioPhase.Failed, error = AudioText.FAILED)
             return
@@ -195,6 +232,7 @@ class AudioPlayer(
             return
         }
         engine = made
+        made.setSpeed(speed)
         // A source that fails as it opens says so through the listener.
         made.open(listener)
     }

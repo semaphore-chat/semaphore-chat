@@ -22,8 +22,6 @@ import { StorageSection } from './instanceAdmin/StorageSection';
 import { SettingsSection } from './instanceAdmin/SettingsSection';
 import { sectionById, visibleSections, type InstanceAdminSectionId } from './instanceAdmin/sections';
 
-const ADMIN_DEBUG_PATH = '/admin/debug';
-
 /** Leaves the admin pages for the app, unless an unsaved section footer holds the page. */
 function useLeave(): () => void {
   const navigate = useNavigate();
@@ -61,10 +59,6 @@ function InstanceAdminNav({ current }: { current: InstanceAdminSectionId }): JSX
             onClick={() => void navigate(section.path)}
           />
         ))}
-      {/* Has no new screen: the old design shows it. */}
-      {access.ready && visibleSections(access).length > 0 && (
-        <ListRow primary="Debug" chevron={phone} onClick={() => void navigate(ADMIN_DEBUG_PATH)} />
-      )}
     </Stack>
   );
 }
@@ -92,6 +86,9 @@ function InstanceAdminContent({ section }: { section: InstanceAdminSectionId }):
   }
 }
 
+/** The pages made of a wide table: they take the island's whole width. */
+const TABLE_PAGES: ReadonlySet<InstanceAdminSectionId> = new Set<InstanceAdminSectionId>(['users', 'communities', 'invites', 'storage']);
+
 /** A descriptor for one page: its nav, its content and its title (a phone names the page beside Back). */
 function makeInstanceAdminScreen(section: InstanceAdminSectionId, phonePane: 'nav' | 'content'): SettingsScreen {
   function Nav(): JSX.Element {
@@ -108,6 +105,7 @@ function makeInstanceAdminScreen(section: InstanceAdminSectionId, phonePane: 'na
     template: 'settings',
     place: 'none',
     phonePane,
+    contentWidth: TABLE_PAGES.has(section) ? 'full' : undefined,
     Nav,
     navLabel: 'Instance admin sections',
     Content,

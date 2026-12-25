@@ -160,7 +160,7 @@ data class InviteItem(
 enum class InviteStatus(val label: String, val tone: PillTone) {
     Active("Active", PillTone.Positive),
     Expired("Expired", PillTone.Danger),
-    UsedUp("Max uses reached", PillTone.Warning),
+    UsedUp("Used up", PillTone.Warning),
     Disabled("Disabled", PillTone.Neutral),
 }
 

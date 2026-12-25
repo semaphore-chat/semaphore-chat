@@ -89,6 +89,8 @@ pub fn probe_problem_text(outcome: &ProbeOutcome) -> Option<String> {
         }
         ProbeOutcome::TlsRefused { .. } => "The connection isn't secure. This computer doesn't trust the server's certificate, or the server doesn't use HTTPS at that address.".into(),
         ProbeOutcome::NotSemaphore => "That isn't a Semaphore Chat server. Something answered at that address, but not Semaphore Chat. Check the address.".into(),
+        // With nothing of the server's to add, the line says it all.
+        ProbeOutcome::Failed { error } if error.message.trim().is_empty() => error.line().into(),
         ProbeOutcome::Failed { error } => {
             format!("The server answered with an error: {}", error.message)
         }

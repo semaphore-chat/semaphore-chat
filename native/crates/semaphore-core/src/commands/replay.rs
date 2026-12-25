@@ -12,7 +12,7 @@ use crate::cache::keys;
 use crate::client::{Core, State};
 use crate::commands::calls::ReplayOp;
 use crate::model::{
-    CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, QueuedCapture,
+    CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, QueuedCapture,
     REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
     ReplaySnapshotResult, ReplayState, ReplayTrim, ReplayWait, ViewKey, VoiceRoom,
 };
@@ -364,7 +364,7 @@ impl Core {
                     } else {
                         log::warn!("starting the replay buffer failed: {error}");
                         state.voice.replay = ReplayState::Failed {
-                            message: error.to_string(),
+                            message: error.line_or(crate::wording::SERVER_ERROR),
                         };
                     }
                     state.view_changed(ViewKey::Voice);
@@ -650,6 +650,7 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("capturing a replay"))?;
         let body = self.capture_body(&request)?;
+        let session = self.read(|state| state.session_epoch);
         let with_snapshot = body.snapshot_id.is_some();
         let job = match services
             .backend
@@ -659,7 +660,7 @@ impl Core {
             Ok(job) => job,
             Err(error) if with_snapshot && snapshot_gone(&error) => {
                 return Ok(QueuedCapture::SnapshotGone {
-                    message: error.message,
+                    message: error.words().to_owned(),
                 });
             }
             Err(error) if request.snapshot_id.is_none() && queued_capture_unsupported(&error) => {
@@ -674,7 +675,11 @@ impl Core {
             }
             Err(error) => return Err(self.backend_failed(error)),
         };
-        self.write(|state, _| state.w4_clip_queued(&job.job_id));
+        self.write(|state, _| {
+            if state.session_epoch == session {
+                state.w4_clip_queued(&job.job_id);
+            }
+        });
         Ok(QueuedCapture::Queued { job_id: job.job_id })
     }
 
@@ -692,23 +697,45 @@ impl Core {
         let services = self
             .services()
             .ok_or_else(|| unavailable("the replay preview"))?;
-        let snapshot = match self
+        let started = std::time::Instant::now();
+        let answer = self
             .replay_request(wait, || {
                 services
                     .backend
                     .livekit_controller_create_preview_snapshot()
             })
-            .await
-        {
+            .await;
+        match &answer {
+            Ok(snapshot) => log::info!(
+                "replay snapshot: {}s of video, made in {:?}",
+                snapshot.duration_seconds.floor(),
+                started.elapsed()
+            ),
+            Err(ReplayFailure::Request(error)) => log::warn!(
+                "replay snapshot failed after {:?}: status {}",
+                started.elapsed(),
+                error.status
+            ),
+            Err(ReplayFailure::Cancelled) => {}
+        }
+        let snapshot = match answer {
             Ok(snapshot) => snapshot,
             Err(ReplayFailure::Cancelled) => {
                 return Err(CoreError::Cancelled {
                     what: "the replay snapshot".into(),
                 });
             }
+            // The server's own 429 (one preview at a time) is worth asking again; the rate
+            // limiter's is not, and its words are not for showing.
             Err(ReplayFailure::Request(error)) if error.status == 429 => {
-                return Ok(ReplaySnapshotResult::Busy {
-                    message: error.message,
+                if error.message.contains("already being made") {
+                    return Ok(ReplaySnapshotResult::Busy {
+                        message: error.message,
+                    });
+                }
+                log::warn!("replay snapshot refused: rate limited");
+                return Err(CoreError::Failed {
+                    message: crate::model::REPLAY_THROTTLED_MESSAGE.into(),
                 });
             }
             Err(ReplayFailure::Request(error)) if preview_unsupported(&error) => {
@@ -755,6 +782,7 @@ impl Core {
         clip_id: &str,
         call: impl std::future::Future<Output = Result<T, crate::backend::BackendError>>,
     ) -> Result<T, CoreError> {
+        let session = self.read(|state| state.session_epoch);
         self.write(|state, _| {
             state.w4.clips_busy.push(clip_id.to_owned());
             state.w4.clips_error = None;
@@ -762,14 +790,12 @@ impl Core {
         });
         let result = call.await.map_err(|error| self.backend_failed(error));
         self.write(|state, _| {
+            if state.session_epoch != session {
+                return;
+            }
             state.w4.clips_busy.retain(|busy| busy != clip_id);
             if let Err(error) = &result {
-                state.w4.clips_error = Some(ErrorView {
-                    code: "FAILED".into(),
-                    message: error.to_string(),
-                    retryable: true,
-                    retry_after_ms: None,
-                });
+                state.w4.clips_error = Some(error.view());
             }
             state.view_changed(ViewKey::Clips);
         });
@@ -858,7 +884,8 @@ impl Core {
 /// The capture's snapshot can't be used: expired or unknown (404, `getSnapshot`), or of an
 /// earlier share (400; the server says so only in its message, which this reads).
 fn snapshot_gone(error: &crate::backend::BackendError) -> bool {
-    error.status == 404 || (error.status == 400 && error.message.contains("earlier screen share"))
+    (error.status == 404 && error.code.as_str() != "UNKNOWN")
+        || (error.status == 400 && error.message.contains("earlier screen share"))
 }
 
 /// Older servers refuse `replay/capture-async`: the route is missing (404), or the buffer records

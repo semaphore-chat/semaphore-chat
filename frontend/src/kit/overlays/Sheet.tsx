@@ -27,6 +27,8 @@ export interface SheetProps {
   top?: ReactNode;
   /** Kit Buttons in a row pinned to the bottom. */
   actions?: ReactNode;
+  /** A few short actions that keep their row on a phone too, instead of a full row each: more room for the body. */
+  inlineActions?: boolean;
   size?: 'md' | 'lg';
   /**
    * Where focus returns when the sheet closes, whatever has focus as it opens: for a sheet opened from inside another
@@ -94,7 +96,7 @@ const Top = styled('div')({
   padding: `0 ${tokens.space.xl}px ${tokens.space.md}px`,
 });
 
-const Actions = styled('div')(({ theme }) => ({
+const Actions = styled('div', { shouldForwardProp: transientProps })<{ $inline: boolean }>(({ theme, $inline }) => ({
   flex: '0 0 auto',
   display: 'flex',
   flexWrap: 'wrap',
@@ -102,7 +104,7 @@ const Actions = styled('div')(({ theme }) => ({
   gap: `${tokens.space.sm}px`,
   padding: `${tokens.space.md}px ${tokens.space.xl}px`,
   borderTop: `${tokens.border.hairline}px solid ${kitTheme(theme).palette.hairline}`,
-  ...actionsStack,
+  ...(!$inline && actionsStack),
   // The actions row is the last row: it clears the home indicator on a phone.
   [PHONE]: { paddingBottom: `calc(${tokens.space.md}px + ${SAFE_BOTTOM})` },
 }));
@@ -133,7 +135,7 @@ function Head({ titleId, title, onClose, focusClose }: { titleId: string; title:
  * Above the phone breakpoint it is a centred panel; at or below it, a bottom sheet
  * that is full width, rounded on top, and slides up.
  */
-export function Sheet({ open, onClose, title, children, top, actions, size = 'md', opener, fill = false, onExited }: SheetProps): JSX.Element {
+export function Sheet({ open, onClose, title, children, top, actions, inlineActions = false, size = 'md', opener, fill = false, onExited }: SheetProps): JSX.Element {
   const titleId = `${useId()}-title`;
   return (
     <Modal
@@ -180,7 +182,7 @@ export function Sheet({ open, onClose, title, children, top, actions, size = 'md
           <Body $last={actions === undefined} data-kit-sheet-body="">
             {children}
           </Body>
-          {actions !== undefined && <Actions>{actions}</Actions>}
+          {actions !== undefined && <Actions $inline={inlineActions}>{actions}</Actions>}
         </>
       )}
     </Modal>

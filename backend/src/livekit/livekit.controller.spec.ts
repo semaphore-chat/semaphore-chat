@@ -686,6 +686,22 @@ describe('LivekitController', () => {
     });
   });
 
+  describe('getPreviewSnapshot throttle', () => {
+    it.each([
+      ['short', 100, 1000],
+      ['medium', 600, 10000],
+      ['long', 3000, 60000],
+    ])('%s: %i in %i ms, per user', (name, limit, ttl) => {
+      const handler = LivekitController.prototype.getPreviewSnapshot;
+      const meta = (key: string) =>
+        Reflect.getMetadata(`THROTTLER:${key}${name}`, handler) as unknown;
+      expect(meta('LIMIT')).toBe(limit);
+      expect(meta('TTL')).toBe(ttl);
+      const tracker = meta('TRACKER') as (req: unknown) => string;
+      expect(tracker({ user: { id: 'u-1' }, ip: '10.0.0.1' })).toBe('u-1');
+    });
+  });
+
   describe('streamReplay', () => {
     const replayPath = '/tmp/replay-stream-user.mp4';
     it('a busy server answers 503 with Retry-After', async () => {

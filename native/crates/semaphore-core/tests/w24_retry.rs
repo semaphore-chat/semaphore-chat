@@ -210,6 +210,7 @@ async fn a_new_connection_and_retry_failed_forget_the_waits() {
     let rig = rig().await;
     read(&rig).await;
     rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
     read(&rig).await;
     assert_eq!(requests(&rig), 2, "a new connection");
 

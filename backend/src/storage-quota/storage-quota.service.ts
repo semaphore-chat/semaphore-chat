@@ -425,37 +425,6 @@ export class StorageQuotaService {
   }
 
   /**
-   * Update instance storage settings
-   */
-  async updateStorageSettings(
-    defaultStorageQuotaBytes?: number,
-    maxFileSizeBytes?: number,
-  ): Promise<void> {
-    const existing = await this.db.instanceSettings.findFirst();
-    if (!existing) {
-      await this.db.instanceSettings.create({
-        data: {
-          name: 'Semaphore Chat',
-          ...(defaultStorageQuotaBytes !== undefined && {
-            defaultStorageQuotaBytes,
-          }),
-          ...(maxFileSizeBytes !== undefined && { maxFileSizeBytes }),
-        },
-      });
-    } else {
-      await this.db.instanceSettings.update({
-        where: { id: existing.id },
-        data: {
-          ...(defaultStorageQuotaBytes !== undefined && {
-            defaultStorageQuotaBytes,
-          }),
-          ...(maxFileSizeBytes !== undefined && { maxFileSizeBytes }),
-        },
-      });
-    }
-  }
-
-  /**
    * Get users sorted by storage usage (for admin table)
    */
   async getUsersStorageList(options: {

@@ -70,8 +70,39 @@ const PAGE_PACE: Duration = Duration::from_millis(150);
 /// A reset whose reads around the first unread have failed this often reads the newest instead.
 const TRIES_AROUND_UNREAD: u32 = 3;
 
+/// What a new or changed message shows up in, besides the message windows: the web's
+/// `handleFirstConnect`.
+const FIRST_CONNECT_INVALIDATES: &[&str] = &[
+    keys::UNREAD,
+    keys::DM_PEER_READS,
+    keys::NOTIFICATION_COUNT,
+    keys::NOTIFICATIONS,
+    keys::DMS,
+];
+
 impl State {
-    /// A connection came back after a gap. Returns what it marked.
+    /// The first connection is in its rooms. Nothing waited for it to load, so what was asked
+    /// before may miss a message: the windows, and the counts messages move, are read again.
+    /// A load still on its way is left to finish, and read again after.
+    pub(crate) fn catch_up_first_connection(&mut self) {
+        let conversations: Vec<Conversation> = self.windows.keys().cloned().collect();
+        let mut marked: Vec<QueryKey> = conversations.iter().map(window_key).collect();
+        for conversation in conversations {
+            self.catch_up_live_edge(&conversation);
+        }
+        for op in FIRST_CONNECT_INVALIDATES {
+            marked.extend(self.invalidate(&keys::op(op)));
+        }
+        self.note_invalidated(marked);
+    }
+
+    /// The server is not known to have joined this connection's rooms yet.
+    fn awaits_rooms(&self) -> bool {
+        self.rooms.is_some_and(|rooms| !rooms.joined)
+    }
+
+    /// A connection came back after a gap, and is in its rooms. `mark_window_stale` marked the
+    /// windows when it connected. Returns what it marked.
     pub fn start_resync(&mut self) -> Vec<QueryKey> {
         let mut marked = Vec::new();
         // As TanStack Query's `invalidateQueries` does for queries with no active observer: they
@@ -104,7 +135,7 @@ impl State {
         let windows = conversations.len();
         for conversation in conversations {
             marked.push(window_key(&conversation));
-            self.mark_window_stale(&conversation);
+            self.catch_up_live_edge(&conversation);
         }
         // An open that failed for want of a connection left nothing to resync: open it again.
         if let Some(main) = self.main_conversation.clone()
@@ -251,19 +282,52 @@ impl State {
     /// by a refetch, because its cursors no longer include the edge, so it's reset. One not on
     /// screen waits until it's opened.
     pub fn mark_window_stale(&mut self, conversation: &Conversation) {
-        let on_screen = self.is_on_screen(conversation);
         let Some(window) = self.windows.get_mut(conversation) else {
             return;
         };
         if let Some(load) = &mut window.load {
             load.gapped = true;
         }
-        if !window.is_loaded() {
+        // A mark sent as the socket went may never have arrived, and nothing says which: the
+        // newest is marked again once the rows are current. The server only moves a mark forwards.
+        window.marked = None;
+        self.fall_behind(conversation);
+    }
+
+    /// The server joined the rooms, or is about to: what was read before may miss a message. Only
+    /// rows that end at the newest can, so history loaded since the connection came stays as it
+    /// is, and no answer, however late, takes a reader away from a jump or their first unread.
+    /// History from before a gap is stale already, and reloads.
+    pub(crate) fn catch_up_live_edge(&mut self, conversation: &Conversation) {
+        let Some(window) = self.windows.get_mut(conversation) else {
             return;
+        };
+        if let Some(load) = &mut window.load {
+            load.before_rooms = true;
         }
+        if window.is_detached_from_live_edge() && !window.stale {
+            // Tells a page on its way, which may reach the newest (`Core::load_newer`).
+            window.gaps += 1;
+        } else {
+            self.fall_behind(conversation);
+        }
+    }
+
+    /// Marks loaded rows stale, and has them read again now if they're on screen and the server
+    /// has joined the rooms (`RealtimeEvent::Subscribed`).
+    fn fall_behind(&mut self, conversation: &Conversation) {
+        let on_screen = self.is_on_screen(conversation);
+        let waits = self.awaits_rooms();
+        let Some(window) = self
+            .windows
+            .get_mut(conversation)
+            .filter(|window| window.is_loaded())
+        else {
+            return;
+        };
         window.mark_stale();
         window.gaps += 1;
-        if !on_screen {
+        if !on_screen || waits {
             return;
         }
         if window.is_detached_from_live_edge() {
@@ -277,7 +341,7 @@ impl State {
     /// it. It asks what is true now rather than remembering failures, so no path can lose one.
     /// Returns how long until the next is due.
     pub(crate) fn retry_due_windows(&mut self, now: u64) -> Option<u64> {
-        if self.connection != ConnectionState::Connected {
+        if self.connection != ConnectionState::Connected || self.awaits_rooms() {
             return None;
         }
         let mut next: Option<u64> = None;
@@ -400,6 +464,7 @@ impl Core {
         direction: Option<MessagePageDirection>,
     ) -> Result<(Vec<MessageDto>, Option<String>), CoreError> {
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
+        let session = self.read(|state| state.session_epoch);
         let page = match conversation {
             Conversation::Channel { id } => {
                 services
@@ -429,7 +494,7 @@ impl Core {
                 });
             }
         }
-        .map_err(|error| self.backend_failed(error))?;
+        .map_err(|error| self.read_failed(session, error))?;
         // An empty string and no token both mean the start.
         let token = page.continuation_token.filter(|token| !token.is_empty());
         Ok((page.messages, token))
@@ -449,12 +514,13 @@ impl Core {
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
         let mut replies = Vec::new();
         let mut token = None;
+        let session = self.read(|state| state.session_epoch);
         while wanted() {
             let page = services
                 .backend
                 .threads_controller_get_replies(parent.to_owned(), token, Some(THREAD_PAGE_SIZE))
                 .await
-                .map_err(|error| self.backend_failed(error))?;
+                .map_err(|error| self.read_failed(session, error))?;
             replies.extend(page.replies);
             token = page.continuation_token.filter(|token| !token.is_empty());
             if token.is_none() || replies.len() >= MAX_ROWS {
@@ -467,11 +533,15 @@ impl Core {
     /// Runs a reload that fell due (`State::request_reset`). Seqs don't carry over: this is the
     /// reset the model warns about, so nothing does it while a span is held.
     pub(crate) async fn reset_window(&self, conversation: Conversation, target: LoadTarget) {
+        let session = self.read(|state| state.session_epoch);
         if target == LoadTarget::Visit {
             // Where it lands depends on what arrived during the gap.
             self.fresh_counts().await;
         }
         let step = self.write(|state, now| {
+            if state.session_epoch != session {
+                return Step::Done;
+            }
             // The server asked to be left alone: the timer reads it later.
             if state.windows.get(&conversation).is_some_and(|window| {
                 window.is_loaded() && window.stale && now < window.catch_up.server_wait_until_ms
@@ -598,6 +668,7 @@ impl Core {
             };
         };
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
+        let session = self.read(|state| state.session_epoch);
         match conversation {
             Conversation::Channel { id } => {
                 services
@@ -626,7 +697,7 @@ impl Core {
             }
         }
         .map(Fetched::Around)
-        .map_err(|error| self.backend_failed(error))
+        .map_err(|error| self.read_failed(session, error))
     }
 
     /// Reads from the live edge down to where the loaded rows begin, then merges.
@@ -703,7 +774,11 @@ impl Core {
             let (mut added, mut replaced) = (false, false);
             let current;
             let unbridged = {
-                let Some(window) = state.windows.get_mut(&conversation) else {
+                let Some(window) = state
+                    .windows
+                    .get_mut(&conversation)
+                    .filter(|window| window.is_own_read(epoch))
+                else {
                     return;
                 };
                 if window.epoch == epoch && window.catch_up.reading == Some(gaps) {
@@ -901,6 +976,10 @@ impl State {
         let Some(window) = self.windows.get_mut(conversation) else {
             return fetched.map(|_| ());
         };
+        // A window made since: the one this load was for is gone.
+        if window.predates(id) {
+            return Ok(());
+        }
         let Some(load) = window.load.take_if(|load| load.id == id) else {
             // Superseded or cancelled: whoever did that answers for the rows.
             window.end_fetch();
@@ -938,7 +1017,10 @@ impl State {
                 if loaded {
                     if stale && attached {
                         self.push_effect(Effect::ResyncWindow(conversation.clone()));
-                    } else if stale && load.gapped && self.is_on_screen(conversation) {
+                    } else if stale
+                        && (load.gapped || load.before_rooms)
+                        && self.is_on_screen(conversation)
+                    {
                         // The reload this gap asked for gave way to this load.
                         self.request_reset(conversation, LoadTarget::Visit);
                     }
@@ -994,6 +1076,8 @@ impl State {
                 }
                 _ => self.mark_window_stale(conversation),
             }
+        } else if load.before_rooms {
+            self.catch_up_live_edge(conversation);
         }
         Ok(())
     }
@@ -1016,7 +1100,11 @@ pub(crate) fn unavailable(what: &str) -> CoreError {
 }
 
 pub(crate) fn failed(error: crate::backend::BackendError) -> CoreError {
-    CoreError::Failed {
-        message: error.to_string(),
+    CoreError::Server {
+        code: error.code.as_str().into_owned(),
+        status: error.status,
+        message: error.message,
+        retryable: error.retryable,
+        retry_after_ms: error.retry_after_ms,
     }
 }

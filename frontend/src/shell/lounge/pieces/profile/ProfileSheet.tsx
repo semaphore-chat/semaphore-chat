@@ -1,5 +1,5 @@
 /**
- * The new shell's profile (#848 C4, U2), in place of the old profile dialog: a kit Sheet (centred above phone width,
+ * The profile (#848 C4, U2): a kit Sheet (centred above phone width,
  * a bottom sheet on a phone) with the person's `ProfileView` and its actions. Opened through `UserProfileContext`
  * (`LoungeProfileProvider`), so a members row, a message author, a mention, the voice tile menu and the account
  * menu's "Your profile" all open it.

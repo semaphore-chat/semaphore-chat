@@ -157,6 +157,15 @@ pub(crate) struct JoinFailureReport {
     pub(crate) epoch: u64,
 }
 
+/// How far the server is with joining this connection's rooms.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Rooms {
+    /// It follows a gap: an earlier connection was lost.
+    pub after_gap: bool,
+    /// `RealtimeEvent::Subscribed` came. Nothing is caught up before that.
+    pub joined: bool,
+}
+
 pub(crate) struct State {
     pub cache: QueryCache,
     /// True while a fetch for this key runs and the answer is already out of date.
@@ -200,12 +209,19 @@ pub(crate) struct State {
     pub landings: Vec<CoreEvent>,
     pub focused: bool,
     pub sends: HashMap<String, PendingSend>,
+    /// Slow-mode waits, by channel.
+    pub slowmode: crate::commands::slowmode::SlowmodeMarks,
     /// Sends that were still unsettled when a session ended: gone from [`Self::sends`] without
     /// being delivered, so `send_state` reports them failed rather than gone. Bounded.
     pub ended_sends: std::collections::VecDeque<String>,
     /// Files on their way to messages this client sent, by the send's nonce.
     pub uploads: HashMap<String, crate::uploads::UploadJob>,
     pub next_upload_id: u64,
+    /// What `ViewKey::Outgoing` last announced.
+    outgoing: crate::model::OutgoingView,
+    /// Counts the network coming back or changing: an upload that got no answer on an earlier
+    /// one is tried again.
+    pub(crate) network_epoch: u64,
     pub typing: HashMap<Conversation, Vec<(String, u64)>>,
     /// Unread mention notifications, so one being read can take its count back off.
     pub mention_notifications: HashMap<String, Conversation>,
@@ -272,6 +288,8 @@ pub(crate) struct State {
     pub network: NetworkState,
     /// A connection has been up, so the next one follows a gap: the web's `hasConnectedRef`.
     pub had_connection: bool,
+    /// The connection that is up, if any.
+    pub rooms: Option<Rooms>,
     pub token_expires_at_ms: Option<u64>,
     pub effects: VecDeque<Effect>,
     pub driver: Option<Waker>,
@@ -311,9 +329,12 @@ impl State {
             landings: Vec::new(),
             focused: true,
             sends: HashMap::new(),
+            slowmode: Default::default(),
             ended_sends: Default::default(),
             uploads: HashMap::new(),
             next_upload_id: 0,
+            outgoing: Default::default(),
+            network_epoch: 0,
             typing: HashMap::new(),
             mention_notifications: HashMap::new(),
             actions: Default::default(),
@@ -348,6 +369,7 @@ impl State {
             connection: ConnectionState::Disconnected,
             network: NetworkState::Available,
             had_connection: false,
+            rooms: None,
             token_expires_at_ms: None,
             effects: VecDeque::new(),
             driver: None,
@@ -524,6 +546,12 @@ impl State {
                 keys: std::mem::take(&mut self.invalidated),
             });
         }
+        // Compared here, so no path that changes a send or an upload can forget to say so.
+        let outgoing = self.outgoing_view();
+        if outgoing != self.outgoing {
+            self.outgoing = outgoing;
+            self.view_changed(ViewKey::Outgoing);
+        }
         for view in std::mem::take(&mut self.views) {
             self.outbox.push(CoreEvent::ViewChanged { view });
         }
@@ -603,6 +631,8 @@ struct Inner {
     state: Mutex<State>,
     /// Orders the user's mic presses with a join handing the engine what the call starts with.
     mic_order: Mutex<()>,
+    /// Orders what the engine is told about the network ([`Core::tell_media`]).
+    network_order: Mutex<()>,
     clock: Arc<dyn Clock>,
     events: Arc<dyn EventSink>,
     services: Option<Services>,
@@ -660,6 +690,7 @@ impl Core {
             inner: Arc::new(Inner {
                 state: Mutex::new(state),
                 mic_order: Mutex::default(),
+                network_order: Mutex::default(),
                 clock,
                 events,
                 services,
@@ -786,6 +817,12 @@ impl Core {
         })
     }
 
+    /// Messages whose files are still held. For tests.
+    #[doc(hidden)]
+    pub fn held_upload_jobs(&self) -> usize {
+        self.read(|state| state.uploads.len())
+    }
+
     /// Rows still shown as being sent, in any window, with no send behind them: nothing could
     /// ever settle one. For tests.
     #[doc(hidden)]
@@ -842,7 +879,7 @@ impl Core {
             let mut state = self.lock();
             state.w4_platform.now_ms = now;
             let result = change(&mut state, now);
-            state.settle_loaded_sends();
+            state.settle_loaded_sends(now);
             state.mark_if_reading();
             state.collect_events();
             if !state.effects.is_empty()
@@ -1133,14 +1170,14 @@ impl Core {
                 }
                 NetworkState::Unavailable => {
                     state.set_connection(ConnectionState::Offline);
-                    state.fail_parked_sends(now);
+                    state.fail_parked_sends();
                     false
                 }
             };
+            state.retry_unanswered_uploads();
             ResyncPlan {
                 reconnect_socket,
                 refresh_token: token_needs_refresh(state, now),
-                stale_queries: Vec::new(),
             }
         });
         log::debug!(
@@ -1161,12 +1198,15 @@ impl Core {
         let mut nudge = false;
         let plan = self.write(|state, now| {
             state.network = network;
-            match (state.connection, network) {
+            if network == NetworkState::Available {
+                state.network_epoch += 1;
+            }
+            let plan = match (state.connection, network) {
                 (ConnectionState::Suspended, _)
                 | (ConnectionState::Offline, NetworkState::Unavailable) => ResyncPlan::default(),
                 (_, NetworkState::Unavailable) => {
                     state.set_connection(ConnectionState::Offline);
-                    state.fail_parked_sends(now);
+                    state.fail_parked_sends();
                     ResyncPlan::default()
                 }
                 (ConnectionState::Offline, NetworkState::Available) => {
@@ -1174,7 +1214,6 @@ impl Core {
                     ResyncPlan {
                         reconnect_socket: true,
                         refresh_token: token_needs_refresh(state, now),
-                        stale_queries: Vec::new(),
                     }
                 }
                 // Wi-Fi to cellular: the old socket may be dead with nothing to say so until a
@@ -1188,7 +1227,9 @@ impl Core {
                     nudge = true;
                     ResyncPlan::default()
                 }
-            }
+            };
+            state.retry_unanswered_uploads();
+            plan
         });
         log::debug!(
             "network changed available={} reconnect_socket={} restart={restart} nudge={nudge}",
@@ -1211,6 +1252,13 @@ impl Core {
     /// The media engine hears the network as core knows it: a rejoin waits while it's down and
     /// tries at once when it comes back (the web's rejoin listens to `online` and to waking).
     fn tell_media(&self) {
+        // Held from the read to the call: a wake and the platform's callback come on different
+        // threads, and the older word must not arrive last. The engine's call only takes note.
+        let _order = self
+            .inner
+            .network_order
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let available = self.read(|state| state.network == NetworkState::Available);
         if let Some(media) = self.services().and_then(|services| services.media.clone()) {
             media.connectivity_changed(available);

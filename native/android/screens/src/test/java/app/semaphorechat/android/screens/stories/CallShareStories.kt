@@ -1,0 +1,120 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens.stories
+
+import app.semaphorechat.android.kit.layout.PhonePane
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
+import app.semaphorechat.android.kit.stories.FakeVideoSurface
+import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.voiceRoom
+import app.semaphorechat.android.screens.FullscreenShare
+import app.semaphorechat.android.screens.VoiceCallScreen
+
+private val none: () -> Unit = {}
+
+val CALL_SHARE_STORIES: List<Story> = listOf(
+    Story("screen-voice-share-remote") {
+        Call(call(people = sharing(CLEAN(3), 1)))
+    },
+    Story("screen-voice-share-remote-with-cameras") {
+        val people = sharing(CLEAN(4), 2).mapIndexed { i, p ->
+            if (i == 1) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true) else p
+        }
+        Call(call(people = people))
+    },
+    Story("screen-voice-share-remote-crowd") {
+        Call(call(people = sharing(sharing(voiceRoom(9), 3), 6)))
+    },
+    Story("screen-voice-share-focused") {
+        Call(call(people = sharing(CLEAN(3), 1)), focused = "u-1")
+    },
+    Story("screen-voice-share-focused-crowd") {
+        val people = sharing(voiceRoom(8), 4).mapIndexed { i, p ->
+            if (i == 2) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true) else p
+        }
+        Call(call(people = people), focused = "u-4")
+    },
+    Story("screen-voice-share-focused-long-name") {
+        val people = sharing(CLEAN(2), 1).mapIndexed { i, p ->
+            if (i == 1) p.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder") else p
+        }
+        Call(call(people = people), focused = "u-1")
+    },
+    // Several shares: the others lead the strip under the large one. Also at tablet sizes.
+    Story("screen-voice-share-focused-several") {
+        val people = sharing(sharing(sharing(CLEAN(4), 1), 2), 3).map {
+            if (it.id == "u-3") it.copy(screenVideo = null, screenWatched = false) else it
+        }
+        Call(call(people = people), focused = "u-1")
+    },
+    Story("screen-voice-share-several-long-names") {
+        val people = sharing(sharing(CLEAN(3), 1), 2).map {
+            if (it.self) it else it.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder")
+        }
+        Call(call(people = people, name = "A voice room with a name too long to fit on a phone"))
+    },
+    Story("screen-voice-share-wide", ALL_STORY_SIZES) {
+        WideLounge(phonePane = PhonePane.Centre) {
+            VoiceCallScreen(call(people = sharing(sharing(CLEAN(5), 1), 3)), none, none, none, none, none, onResume = none)
+        }
+    },
+    // A share alone on the screen (#994), with its call controls up and hidden. The story sizes are
+    // phones held upright (the harness has no landscape size), so the letterboxing shows sideways.
+    Story("screen-voice-share-fullscreen") {
+        val people = sharing(CLEAN(3), 1)
+        FullscreenShare(
+            call(people = people),
+            people[1],
+            onExit = none,
+            onMute = none,
+            onDeafen = none,
+            onLeave = none,
+            onStopWatching = none,
+            onResume = none,
+        )
+    },
+    // At tablet sizes the share covers the whole window, dock and list included, as on a phone.
+    Story("screen-voice-share-fullscreen-wide", ALL_STORY_SIZES) {
+        val people = sharing(CLEAN(3), 1)
+        WideLounge(phonePane = PhonePane.Centre) {
+            VoiceCallScreen(call(people = people), none, none, none, none, none, onResume = none, focusedShare = people[1].id, fullscreenOpen = true)
+        }
+    },
+    Story("screen-voice-share-fullscreen-no-controls") {
+        val people = sharing(CLEAN(3), 1)
+        FullscreenShare(
+            call(people = people),
+            people[1],
+            onExit = none,
+            onMute = none,
+            onDeafen = none,
+            onLeave = none,
+            controlsVisible = false,
+            onResume = none,
+        )
+    },
+    // Watch / Stop watching (#1125): streams are opt-in, so someone else's camera or share shows
+    // Watch until pressed, and downloads nothing before.
+    Story("screen-voice-watch-unwatched") {
+        Call(call(people = unwatched(CLEAN(4), cameras = setOf(1, 3), share = 2)))
+    },
+    Story("screen-voice-watch-mixed") {
+        val people = unwatched(CLEAN(4), cameras = setOf(1, 2), share = 3).mapIndexed { i, p ->
+            if (i == 1) p.copy(video = FakeVideoSurface, cameraWatched = true) else p
+        }
+        Call(call(people = people))
+    },
+    Story("screen-voice-watch-crowd") {
+        Call(call(people = unwatched(voiceRoom(11), cameras = setOf(1, 2, 4, 7, 9), share = 5)))
+    },
+    Story("screen-voice-watch-long-names") {
+        val people = unwatched(CLEAN(4), cameras = setOf(1, 3), share = 2).map {
+            if (it.self) it else it.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder")
+        }
+        Call(call(people = people))
+    },
+    Story("screen-voice-share-focused-unwatched-cameras") {
+        val people = unwatched(sharing(CLEAN(5), 1), cameras = setOf(2, 3), share = null)
+        Call(call(people = people), focused = "u-1")
+    },
+)

@@ -3,7 +3,8 @@
      INTERNET for the server, and ACCESS_NETWORK_STATE for the connectivity callback that tells the
      core when the network comes and goes: both normal (granted at install, no prompt).
      POST_NOTIFICATIONS (API 33+, asked once after sign-in) for core's notifications, and
-     FOREGROUND_SERVICE with its specialUse type for ConnectionService, which keeps the chat
+     FOREGROUND_SERVICE with its dataSync type for UploadService (files still uploading after
+     the app left the screen) and its specialUse type for ConnectionService, which keeps the chat
      connection open in the background (no Play Services push: F-Droid only). Files are picked through the system's photo picker and document picker, which
      need no storage permission; an opened file is shared read-only through the FileProvider.
      CAMERA (below, for calls) is also what lets the camera app take a photo for a message:
@@ -16,6 +17,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- The call: its microphone type and media playback type, the mic itself, Bluetooth headsets,
          and the wake and Wi-Fi locks the call holds. BLUETOOTH is the pre-12 name of the connect
          permission; 12+ apps ask for BLUETOOTH_CONNECT. -->
@@ -212,6 +214,13 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a persistent connection to the user's self-hosted chat server so that messages and mentions arrive as notifications without Google Play Services push." />
         </service>
+
+        <!-- Keeps the process running while files upload after the app left the screen, and shows
+             their progress; started as the app leaves, ended when nothing is on its way. -->
+        <service
+            android:name=".UploadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Keeps a call alive while the app is not on screen. Its own lifetime and start rule
              (the join UI), separate from ConnectionService; microphone and media playback for a

@@ -17,7 +17,7 @@ import { MetricsController } from './metrics.controller';
  *
  * This module is conditionally imported in AppModule — only when
  * METRICS_ENABLED === 'true' — so the endpoint simply does not exist
- * otherwise (same pattern as DebugModule/ADMIN_DEBUG_PANEL).
+ * otherwise.
  */
 @Module({
   imports: [

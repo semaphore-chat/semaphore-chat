@@ -17,8 +17,7 @@ introduces or touches, not only the happy path:
 - loading, empty and error;
 - long, unbroken or overflowing content, and many items;
 - the narrowest phone width, when the layout is tight;
-- permission and role variants, when controls depend on them;
-- Electron-only UI, rendered with `asElectron`.
+- permission and role variants, when controls depend on them.
 
 A state no story renders can't be screenshotted, so it can't be reviewed. The
 UI review lists changed files that no story reaches and changes that no
@@ -335,44 +334,14 @@ LongNamesNarrow320.meta = { viewports: ['phone'] };
 
 Ladle reads it statically, so it has to be a top-level statement with an
 object literal (no variables, no `as const`). The names are `phone`,
-`phone-short`, `tablet` and `desktop`, plus three opt-in desktop widths,
+`phone-short`, `tablet` and `desktop`, plus two opt-in phone sizes,
+`phone-small` (375×550) and `phone-landscape` (844×390), and three opt-in desktop widths,
 `desktop-1280` (1280×800), `desktop-1920` (1920×1080) and `desktop-2560`
 (2560×1440): only stories that
 list them are captured there, for layouts that change across the desktop range
 (line-length caps, page widths). Use it only for widths the app can't
-show at the others (a 320 px column is a phone layout; Electron windows are
-at least 800 px wide); leave everything else at all three so a regression at
+show at the others (a 320 px column is a phone layout); leave everything else at all three so a regression at
 another width stays visible.
-
-## Electron-only UI
-
-`asElectron(Story, overrides)` (`fixtures/electron.tsx`) renders a story as
-the Electron desktop app sees it: `isElectron()` is true and the bridge is
-`createFakeElectronAPI(overrides)` from
-`src/__tests__/test-utils/fakeElectronAPI.ts`, the same fake the unit tests
-use. By default the fake has every bridge method with neutral results (no
-update events, no desktop sources, secure storage available). Pass overrides
-to show Electron-only UI: `emitOnSubscribe(value)` fires an event as soon as
-the component subscribes. Limit these stories to `tablet` and `desktop`.
-
-```tsx
-// frontend/src/stories/components/AutoUpdater.stories.tsx (excerpt)
-import { AutoUpdater } from '../../components/Electron/AutoUpdater';
-import { emitOnSubscribe } from '../../__tests__/test-utils/fakeElectronAPI';
-import { defineComponent } from '../fixtures/componentStory';
-import { asElectron } from '../fixtures/electron';
-import { bigCommunityScenario } from '../fixtures/scenarios';
-
-const update = { version: '1.4.0', releaseDate: '2026-09-21T12:00:00Z' };
-const updater = () => defineComponent(bigCommunityScenario, () => <AutoUpdater />, { maxWidth: false });
-
-/** Downloaded: "Restart Now" installs it. */
-export const UpdateReady = asElectron(updater(), {
-  onUpdateAvailable: emitOnSubscribe(update),
-  onUpdateDownloaded: emitOnSubscribe(update),
-});
-UpdateReady.meta = { viewports: ['tablet', 'desktop'] };
-```
 
 ## Determinism rules
 
@@ -434,7 +403,6 @@ make sure a story shows each one that could break:
       matters with the keyboard open.
 - [ ] Dark (the default) and light, when colours are involved.
 - [ ] Offline, disconnected or connected to voice, when the UI reacts to them.
-- [ ] Electron-only UI (`asElectron`).
 - [ ] States behind an interaction: open menus, drawers, dialogs, typed
       drafts.
 
