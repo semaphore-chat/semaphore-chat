@@ -774,6 +774,8 @@ pub async fn drive(
     loop {
         let off = *paused.borrow();
         tokio::select! {
+            // In this order, so a timer that is due doesn't win over a stop or a switch.
+            biased;
             // Stopped, or whoever could stop it is gone.
             _ = stop.wait_for(|stop| *stop) => return,
             // The updater holds the sender, so this only ever means "switched".
@@ -2102,6 +2104,41 @@ mod tests {
             .await
             .expect("the loop kept going after stop")
             .unwrap();
+    }
+
+    /// One poll of `future`, without waiting for it.
+    async fn poll_once<F: std::future::Future<Output = ()>>(
+        mut future: std::pin::Pin<&mut F>,
+    ) -> std::task::Poll<()> {
+        std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await
+    }
+
+    /// The timer is due when the switch goes off, or when the app stops: neither checks. Many
+    /// rounds, as an unbiased `select!` would pick the timer only some of the time.
+    #[tokio::test(start_paused = true)]
+    async fn a_due_timer_does_not_beat_off_or_stop() {
+        let fixture = Fixture::new("due").await;
+        for stopping in [false, true] {
+            for _ in 0..32 {
+                let updater = fixture.updater();
+                let (sink_tx, mut sink_rx) = mpsc::unbounded_channel();
+                updater.set_sink(Arc::new(move |state| {
+                    let _ = sink_tx.send(state.clone());
+                }));
+                let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+                let mut driving =
+                    std::pin::pin!(drive(updater.clone(), Schedule::default(), stop_rx));
+                assert!(poll_once(driving.as_mut()).await.is_pending());
+                tokio::time::advance(INTERVAL).await;
+                if stopping {
+                    stop_tx.send(true).unwrap();
+                } else {
+                    updater.set_automatic(false);
+                }
+                assert_eq!(poll_once(driving.as_mut()).await.is_ready(), stopping);
+                assert!(sink_rx.try_recv().is_err(), "it checked (stop={stopping})");
+            }
+        }
     }
 
     #[tokio::test]

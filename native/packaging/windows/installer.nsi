@@ -347,7 +347,7 @@ FunctionEnd
     Delete "${DIR}\${APP_EXE_NAME}.new"
     Delete "${DIR}\${APP_EXE_NAME}.old"
     Delete "${DIR}\THIRD-PARTY-LICENCES.txt"
-    Delete "${DIR}\LICENSE.md"
+    Delete "${DIR}\SEMAPHORE-LICENSE.md"
     Delete "${DIR}\${UNINSTALLER_NAME}"
   ${EndIf}
 !macroend
@@ -490,7 +490,7 @@ Section "Install" INSTALL
   ${EndIf}
   Delete "$INSTDIR\${APP_EXE_NAME}.old"
   File "/oname=THIRD-PARTY-LICENCES.txt" "${LICENCES}"
-  File "/oname=LICENSE.md" "${PROJECT_LICENCE}"
+  File "/oname=SEMAPHORE-LICENSE.md" "${PROJECT_LICENCE}"
   ClearErrors
   WriteUninstaller "$INSTDIR\${UNINSTALLER_NAME}"
   ${If} ${Errors}
@@ -575,7 +575,7 @@ Section "Uninstall"
   Delete "$INSTDIR\${APP_EXE_NAME}.new"
   Delete "$INSTDIR\${APP_EXE_NAME}.old"
   Delete "$INSTDIR\THIRD-PARTY-LICENCES.txt"
-  Delete "$INSTDIR\LICENSE.md"
+  Delete "$INSTDIR\SEMAPHORE-LICENSE.md"
   Delete "$INSTDIR\${UNINSTALLER_NAME}"
   RMDir "$INSTDIR"
 

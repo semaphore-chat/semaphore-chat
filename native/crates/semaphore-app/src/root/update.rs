@@ -41,7 +41,8 @@ pub(super) struct Updates {
     /// The release page a restart failure links, until the updater's next state.
     failure_release_url: Option<String>,
     /// The Windows installer's last silent run failed (its marker was there at start): the first
-    /// ready installer is shown as that failure instead, with the release page.
+    /// ready installer is shown as that failure instead, with the release page. With automatic
+    /// checks off none would come, so the failure is shown at start.
     install_failed: bool,
     /// Why this build doesn't check for updates.
     pub(super) off: Option<WhyNoUpdates>,
@@ -182,6 +183,17 @@ impl AppRoot {
         self.updates.exec = Some(services.exec.clone());
         self.updates.stop = Some(stop);
         self.updates.updater = Some(updater);
+        if self.updates.install_failed && !self.settings.get().auto_update {
+            // Said without asking the network: Retry does that.
+            self.updates.install_failed = false;
+            self.updates.state = UpdateState::Failed {
+                message: "The last update didn't install. Retry to download it and run the installer again."
+                    .into(),
+                retryable: true,
+            };
+            self.show_update_banner(cx);
+            self.refresh_desktop_tab(cx);
+        }
         self.sync_update_actions(cx);
         cx.notify();
     }
@@ -266,7 +278,7 @@ impl AppRoot {
                 }
                 self.show_update_banner(cx);
             }
-            UpdateBannerEvent::Retry => self.check_for_updates(cx),
+            UpdateBannerEvent::Retry | UpdateBannerEvent::Download => self.check_for_updates(cx),
             UpdateBannerEvent::Restart => self.restart_to_update(cx),
             UpdateBannerEvent::ShowPackage => {
                 if let UpdateState::Ready {
@@ -357,7 +369,8 @@ impl AppRoot {
         self.refresh_desktop_tab(cx);
     }
 
-    /// "Check for updates" in the settings, the app menu or the tray, or Retry on a failed card.
+    /// "Check for updates" in the settings, the app menu or the tray, or Retry or Download on a
+    /// card. Asking by hand brings back a card put away earlier.
     pub(crate) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
         if !self.can_check_for_updates() {
             return;
@@ -367,6 +380,8 @@ impl AppRoot {
             return;
         };
         self.updates.dismissed_failure = None;
+        self.updates.dismissed_version = None;
+        self.update_settings(cx, |settings| settings.dismissed_update = None);
         exec.fire(async move {
             updater.check_and_download().await;
         });
@@ -582,30 +597,43 @@ mod tests {
         }
     }
 
-    /// The saved switch reaches the updater before its schedule starts, and switching it on
-    /// checks at once.
-    #[gpui_kit::test]
-    fn the_saved_switch_holds_the_schedule_until_switched_on(cx: &mut gpui_kit::TestAppContext) {
-        use crate::root::inbox::tests::app_rig;
-        use crate::root::server::tests::{TestClock, TestSecrets};
-        use crate::update::{UpdateOptions, UpdateStart};
-        use gpui_kit::AppContext as _;
-        use semaphore_platform_desktop::update::{InstallKind, Schedule, SignatureCheck};
-        use std::time::{Duration, Instant};
+    /// A started app whose updater asks a local feed that never answers.
+    struct Started {
+        app: crate::root::inbox::tests::AppRig,
+        feed: std::net::TcpListener,
+    }
 
-        let feed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        feed.set_nonblocking(true).unwrap();
-        // Whether anything connects to the feed within `limit`.
-        let asked = |limit: Duration| {
-            let deadline = Instant::now() + limit;
-            while Instant::now() < deadline {
-                if feed.accept().is_ok() {
+    impl Started {
+        /// Whether anything connects to the feed within `limit`.
+        fn asked(&self, limit: std::time::Duration) -> bool {
+            let deadline = std::time::Instant::now() + limit;
+            while std::time::Instant::now() < deadline {
+                if self.feed.accept().is_ok() {
                     return true;
                 }
                 std::thread::yield_now();
             }
             false
-        };
+        }
+    }
+
+    /// Starts the app with `install` and no settle time. `prepare` gets the updater's cache
+    /// folder and the saved settings before anything starts.
+    fn started(
+        cx: &mut gpui_kit::TestAppContext,
+        name: &str,
+        install: semaphore_platform_desktop::update::InstallKind,
+        prepare: impl FnOnce(&std::path::Path, &mut crate::settings::Settings),
+    ) -> Started {
+        use crate::root::inbox::tests::app_rig;
+        use crate::root::server::tests::{TestClock, TestSecrets};
+        use crate::update::{UpdateOptions, UpdateStart};
+        use gpui_kit::AppContext as _;
+        use semaphore_platform_desktop::update::{Schedule, SignatureCheck};
+        use std::time::Duration;
+
+        let feed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        feed.set_nonblocking(true).unwrap();
         let app = app_rig(cx, false);
         let activity = std::sync::Arc::new(crate::runtime::Activity::default());
         let (mut services, _) = crate::services::test_services(
@@ -616,11 +644,16 @@ mod tests {
             std::sync::Arc::new(TestClock),
             activity,
         );
-        services.data_dir = std::env::temp_dir().join("semaphore-app-update-switch-test");
+        services.data_dir = std::env::temp_dir().join(format!(
+            "semaphore-app-update-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&services.data_dir);
+        let cache_dir = services.data_dir.join("cache");
         let options = UpdateOptions {
             manifest_url: format!("http://{}/latest.json", feed.local_addr().unwrap()),
-            install: InstallKind::WindowsZip,
-            cache_dir: services.data_dir.join("cache"),
+            install,
+            cache_dir: cache_dir.clone(),
             schedule: Schedule {
                 settle: Duration::ZERO,
                 interval: Duration::from_secs(3600),
@@ -633,24 +666,86 @@ mod tests {
                     UpdateStart::On(Box::new(options));
                 root.update_settings(cx, |settings| {
                     settings.voice.openh264 = false;
-                    settings.auto_update = false;
+                    prepare(&cache_dir, settings);
                 });
                 root.started(services, window, cx)
             });
         })
         .unwrap();
+        Started { app, feed }
+    }
+
+    /// The saved switch reaches the updater before its schedule starts, and switching it on
+    /// checks at once.
+    #[gpui_kit::test]
+    fn the_saved_switch_holds_the_schedule_until_switched_on(cx: &mut gpui_kit::TestAppContext) {
+        use semaphore_platform_desktop::update::InstallKind;
+        use std::time::Duration;
+
+        let rig = started(cx, "switch", InstallKind::WindowsZip, |_, settings| {
+            settings.auto_update = false;
+        });
         assert!(
-            !asked(Duration::from_millis(500)),
+            !rig.asked(Duration::from_millis(500)),
             "switched off, yet it asked"
         );
-        app.root
-            .update(cx, |root, cx| root.set_auto_update(true, cx));
-        assert!(asked(Duration::from_secs(10)), "switching on didn't check");
+        let root = &rig.app.root;
+        root.update(cx, |root, cx| root.set_auto_update(true, cx));
         assert!(
-            app.root
-                .read_with(cx, |root, _| root.settings().auto_update)
+            rig.asked(Duration::from_secs(10)),
+            "switching on didn't check"
         );
-        app.root.update(cx, |root, _| root.stop_updates());
+        assert!(root.read_with(cx, |root, _| root.settings().auto_update));
+        root.update(cx, |root, _| root.stop_updates());
+    }
+
+    /// With the switch off no check brings the ready installer that carries the failed-install
+    /// notice, so it shows at start, asking nothing; Retry asks.
+    #[gpui_kit::test]
+    fn a_failed_install_shows_at_start_with_the_switch_off(cx: &mut gpui_kit::TestAppContext) {
+        use semaphore_platform_desktop::update::{INSTALL_FAILED_MARKER, InstallKind};
+        use std::time::Duration;
+
+        let install = InstallKind::WindowsInstaller {
+            exe: "C:/Programs/Semaphore Chat/semaphore-app.exe".into(),
+        };
+        let rig = started(cx, "failed-install", install, |cache_dir, settings| {
+            let updates = cache_dir.join("updates");
+            std::fs::create_dir_all(&updates).unwrap();
+            std::fs::write(updates.join(INSTALL_FAILED_MARKER), "9.9.9").unwrap();
+            settings.auto_update = false;
+        });
+        let root = &rig.app.root;
+        let card = root.read_with(cx, |root, _| root.update_banner_status());
+        assert!(
+            matches!(
+                &card,
+                Some(UpdateStatus::Failed { message, retryable: true, .. })
+                    if message.contains("didn't install")
+            ),
+            "{card:?}"
+        );
+        assert!(!rig.asked(Duration::from_millis(500)), "it asked by itself");
+        root.update(cx, |root, cx| root.check_for_updates(cx));
+        assert!(rig.asked(Duration::from_secs(10)), "Retry didn't check");
+        root.update(cx, |root, _| root.stop_updates());
+    }
+
+    #[gpui_kit::test]
+    fn a_check_by_hand_brings_a_dismissed_version_back(cx: &mut gpui_kit::TestAppContext) {
+        use semaphore_platform_desktop::update::InstallKind;
+
+        let rig = started(cx, "dismissed", InstallKind::WindowsZip, |_, settings| {
+            settings.auto_update = false;
+            settings.dismissed_update = Some("1.4.0".into());
+        });
+        let root = &rig.app.root;
+        root.update(cx, |root, cx| root.check_for_updates(cx));
+        root.read_with(cx, |root, _| {
+            assert_eq!(root.settings().dismissed_update, None);
+            assert_eq!(root.updates.dismissed_version, None);
+        });
+        root.update(cx, |root, _| root.stop_updates());
     }
 
     #[test]

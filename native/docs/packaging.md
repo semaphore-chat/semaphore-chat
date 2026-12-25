@@ -679,8 +679,9 @@ it again.
 
 There is no license page, matching the commented-out `license` option in
 `frontend/electron-builder.yml`; the third-party licences are installed as
-`THIRD-PARTY-LICENCES.txt` next to the exe, with the project's `LICENSE.md` (the zip and the Linux
-packages carry both).
+`THIRD-PARTY-LICENCES.txt` next to the exe, with the project's licence as `SEMAPHORE-LICENSE.md`
+(a distinct name, so a `LICENSE.md` already in the chosen folder is left alone). The zip carries both
+under the same names; the Linux packages have the licence as `LICENSE.md`.
 
 ### Not done
 
@@ -725,7 +726,7 @@ stock NSIS 3.08, `7z`) with no network:
   `1.2.3-rc.1`;
 - checks the artifact name, the `.sha256` content and `sha256sum -c`;
 - lists the installer with `7z` and requires the exe, `THIRD-PARTY-LICENCES.txt`,
-  `LICENSE.md` and `Uninstall Semaphore.exe` inside, solid LZMA and NSIS-3 Unicode;
+  `SEMAPHORE-LICENSE.md` and `Uninstall Semaphore.exe` inside, solid LZMA and NSIS-3 Unicode;
 - from the script text: every registry key written by the install section is deleted by the
   uninstall section (directly or through a parent key), every shortcut that can be created is
   removed, and only when it starts this copy, each installed file has its own `Delete` and the directory is removed only if empty, `%APPDATA%` is never touched,

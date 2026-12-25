@@ -9,7 +9,7 @@
 //!
 //! | State | The card |
 //! |---|---|
-//! | available | "Version X is available." with Release notes and Dismiss |
+//! | available | "Version X is available." with Release notes, Dismiss and, on an install that downloads, Download (seen when automatic checks went off mid-check) |
 //! | downloading | "Downloading update... N%" and a progress bar |
 //! | ready, AppImage | "Update downloaded! Version X is ready to install." with Restart to update |
 //! | ready, package | "Version X is downloaded." and the install command, with Copy command and Show in folder |
@@ -137,6 +137,8 @@ pub enum UpdateBannerEvent {
     ShowPackage,
     /// Ask again (a failure worth retrying).
     Retry,
+    /// Fetch the available release.
+    Download,
     /// Hide the card for this version.
     Dismiss,
     /// Open the release's notes (or its page).
@@ -448,6 +450,15 @@ impl UpdateBanner {
                         },
                         false,
                         UpdateBannerEvent::ReleaseNotes,
+                        cx,
+                    ));
+                }
+                if !self.manual {
+                    row = row.child(Self::button(
+                        "update-download",
+                        "Download",
+                        true,
+                        UpdateBannerEvent::Download,
                         cx,
                     ));
                 }
