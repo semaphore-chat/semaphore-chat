@@ -201,6 +201,7 @@ class CallPagesRobolectricTest {
         assertEquals("still large", true, large("Sam's screen"))
         // And the share left for another still stops, as before the visit.
         press("Amy's screen")
+        until("Amy's share large") { large("Amy's screen") }
         until("Sam's share stopped") { !screenWatched("u-sam") }
     }
 

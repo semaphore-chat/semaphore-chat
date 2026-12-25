@@ -149,19 +149,18 @@ fun VoiceCallScreen(
     // neither does going back to the grid.
     val openLarge = { id: String, kind: StreamKind ->
         val person = model.participants.firstOrNull { it.id == id }
-        if (kind == StreamKind.Screen) {
-            focus.lastShare?.takeIf { last -> last != id && model.participants.any { it.id == last && it.live } }
-                ?.let { participants.watch(it, StreamKind.Screen, false) }
-            focus.lastShare = id
-            if (person != null && !person.screenWatched) participants.watch(id, StreamKind.Screen, true)
-            focus.awaiting = false
-        } else {
-            val watch = person != null && person.offersCameraWatch()
-            focus.awaiting = watch
-            if (watch) participants.watch(id, StreamKind.Camera, true)
+        val left = focus.lastShare?.takeIf { last ->
+            kind == StreamKind.Screen && last != id && model.participants.any { it.id == last && it.live }
         }
+        val watch = person != null &&
+            if (kind == StreamKind.Screen) !person.screenWatched else person.offersCameraWatch()
+        if (kind == StreamKind.Screen) focus.lastShare = id
+        focus.awaiting = watch && kind == StreamKind.Camera
         focus.large = LargeStream(id, kind)
         fullscreen = false
+        // Last: the store may answer at once, and it must find the new focus, not let go of it.
+        left?.let { participants.watch(it, StreamKind.Screen, false) }
+        if (watch) participants.watch(id, kind, true)
     }
     val openShareLarge = { id: String -> openLarge(id, StreamKind.Screen) }
     val openCameraLarge = { id: String -> openLarge(id, StreamKind.Camera) }
