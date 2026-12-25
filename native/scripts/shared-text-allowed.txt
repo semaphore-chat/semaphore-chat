@@ -69,7 +69,6 @@ Group name is required
 Group name must not exceed 50 characters
 Have a reset link? Paste it here to finish in the app.
 If an account with that email exists, we've sent a reset link.
-Inherit uses each person's roles.
 Inherit uses each person's roles. To hide this channel from everyone, turn on Private.
 Invite created. Link copied.
 It has permissions you don't have
@@ -142,7 +141,6 @@ Role name must not exceed 50 characters
 Roles that can post
 Roles that can see this channel
 Same as the preset
-Saved on this device. Your server doesn't sync this setting.
 Saved. Changes made in the meantime were kept.
 Search by username to find someone to add.
 Set both times, or neither for all day
@@ -179,7 +177,6 @@ This user is an instance owner and automatically has all permissions. Assigning 
 Type part of a username. People you add get a request to accept.
 Undeafen to play sounds.
 Unpin the message from {}
-Update the server to choose which roles can see this channel.
 Users at 75–90% of quota
 Waiting for your browser...
 Waiting for your settings

@@ -129,9 +129,8 @@ impl AppRoot {
         self.refresh_dictionary(cx);
     }
 
-    /// `ViewChanged { Dictionary }`: the words go to the spelling and the tab; on a server
-    /// without the dictionary they are saved on this device too, and once a server that gained it
-    /// has been sent them, the device's copy goes.
+    /// `ViewChanged { Dictionary }`: the words go to the spelling and the tab, and once the server
+    /// has been sent the words an earlier version kept on this device, the device's copy goes.
     pub(super) fn refresh_dictionary(&mut self, cx: &mut Context<Self>) {
         let Some(core) = self.core() else {
             forget_personal_words(cx);

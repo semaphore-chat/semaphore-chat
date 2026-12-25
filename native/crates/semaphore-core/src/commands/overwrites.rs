@@ -1198,8 +1198,7 @@ impl Core {
         })
     }
 
-    /// Saves the draft: the privacy and the permissions together. A server too old for View
-    /// entries takes the privacy with the channel and the permissions as before.
+    /// Saves the draft: the privacy and the permissions together.
     pub async fn save_channel_access(&self, draft: AccessDraft) -> Result<(), CoreError> {
         let channel_id = draft.channel_id.clone();
         let op = OpKey::new(

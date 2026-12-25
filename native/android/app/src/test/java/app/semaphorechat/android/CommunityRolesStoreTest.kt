@@ -345,13 +345,10 @@ class CommunityRolesStoreTest {
     }
 
     @Test
-    fun anOlderServerAndMemberHaveNoColourOrGrouping() = runTest {
-        val old = store(FakeBackend())
-        assertFalse(old.form("crew").showDisplay)
-        assertFalse(old.form(null).showDisplay)
-        val new = store(coloured())
-        assertFalse(new.form("member").showDisplay)
-        assertTrue(new.form(null).showDisplay)
+    fun memberHasNoColourOrGrouping() = runTest {
+        val store = store(coloured())
+        assertFalse(store.form("member").showDisplay)
+        assertTrue(store.form(null).showDisplay)
     }
 
     @Test

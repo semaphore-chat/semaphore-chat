@@ -58,7 +58,6 @@ pub(crate) struct W2State {
     level_applied: HashMap<String, u64>,
     /// Level changes made here whose event hasn't come back yet: change, channel, level.
     level_unheard: Vec<(u64, String, Option<NotifyLevel>)>,
-    /// The community whose channels' levels are loading, and which load it is.
     /// Connection gaps so far: levels asked for before one are asked for again.
     pub(crate) level_gaps: u64,
     /// A next page of notifications is on its way.

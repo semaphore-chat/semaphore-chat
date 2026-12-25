@@ -280,20 +280,6 @@ class ChannelPermissionsStoreTest {
     }
 
     @Test
-    fun aHalfSavedChangeKeepsTheDraftAndMovesItOntoWhatIsStored() = runTest {
-        val core = FakeBackend()
-        val store = store(core)
-        store.pick(PresetCard.ReadOnly)
-        core.fails = CoreException.Failed("Channel only.")
-        core.revision = 2
-        store.save()
-        advanceUntilIdle()
-        assertTrue(store.page.saveError!!, store.page.saveError!!.contains("Channel only."))
-        assertEquals("rev-2", store.model.value.draft?.base?.revision)
-        assertNull(store.page.conflict)
-    }
-
-    @Test
     fun aRoleStillLoadingBlocksEditsAndKeepsTheDraft() = runTest {
         val core = FakeBackend()
         val store = store(core)
