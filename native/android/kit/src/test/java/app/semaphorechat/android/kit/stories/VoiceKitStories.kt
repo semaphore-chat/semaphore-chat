@@ -50,10 +50,10 @@ private val VideoParticipant = VoiceParticipant("u-1", "Priya Raman", speaking =
 
 /** The call's small window, wide and tall, at about the sizes Android gives it. */
 @Composable
-private fun Window(tile: CallTile?, fallback: VoiceParticipant? = null, line: String? = null, micOff: Boolean = false) {
+private fun Window(tile: CallTile?, fallback: VoiceParticipant? = null, line: String? = null, micOff: Boolean = false, name: String? = null) {
     Column(Modifier.padding(Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
-        CallWindowTile(tile, fallback, line, micOff, Modifier.size(240.dp, 135.dp))
-        CallWindowTile(tile, fallback, line, micOff, Modifier.size(108.dp, 240.dp))
+        CallWindowTile(tile, fallback, line, micOff, Modifier.size(240.dp, 135.dp), name)
+        CallWindowTile(tile, fallback, line, micOff, Modifier.size(108.dp, 240.dp), name)
     }
 }
 
@@ -358,8 +358,9 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         val person = VideoParticipant.copy(screenTrack = "screen-1", screenVideo = FakeVideoSurface, screenWatched = true)
         Window(CallTile.Screen(person))
     },
-    Story("kit-call-window-avatar") { Window(null, fallback = VideoParticipant, line = VideoParticipant.name) },
-    Story("kit-call-window-reconnecting") { Window(null, fallback = VideoParticipant, line = "Reconnecting voice\u2026") },
+    Story("kit-call-window-avatar") { Window(null, fallback = VideoParticipant) },
+    Story("kit-call-window-nobody") { Window(null, name = "Lounge") },
+    Story("kit-call-window-reconnecting") { Window(null, fallback = VideoParticipant, line = "Reconnecting\u2026") },
     // The smallest windows Android makes (108 dp on the short side), at the usual and the largest text.
     Story("kit-call-window-reconnecting-smallest") { SmallestWindows("Reconnecting\u2026") },
     Story("kit-call-window-reconnecting-large-text") { LargeText { SmallestWindows("Reconnecting\u2026") } },
@@ -369,7 +370,7 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     },
     Story("kit-call-window-long-name") {
         val person = VideoParticipant.copy(name = "Bartholomew Maximilian Featherstonehaugh")
-        Window(null, fallback = person, line = person.name, micOff = true)
+        Window(null, fallback = person, micOff = true)
     },
     Story("kit-video-tile-on") {
         val person = VideoParticipant.copy(video = FakeVideoSurface)
