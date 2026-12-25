@@ -8,13 +8,25 @@
 package app.semaphorechat.android.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
+import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.TextTone
+import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
 
@@ -29,6 +41,94 @@ internal fun ResumeButton(onResume: () -> Unit) {
     )
 }
 
+/**
+ * The mic button, as core says it is: held to talk, or tapped. One place for the call view and a
+ * fullscreen share. A change from held to tapped takes the hold's gesture away, which releases.
+ * [say] gets what a press has to say ([ControlModel.says]).
+ */
+@Composable
+internal fun MicControlButton(
+    model: VoiceCallModel,
+    onMute: () -> Unit,
+    onPushToTalk: (Boolean) -> Unit,
+    say: (String?) -> Unit,
+) {
+    val mic = model.controls.mic
+    val holds = mic.action == ControlAction.Hold
+    val talking = holds && mic.state == ControlState.On
+    val off = micOff(model)
+    val silent = !holds && (off || mic.state == ControlState.Blocked || mic.state == ControlState.Failed)
+    CallControlButton(
+        icon = if (silent) Icons.MicOff else Icons.Mic,
+        label = mic.label,
+        caption = when {
+            talking -> VoiceCallText.TALKING
+            holds -> VoiceCallText.HOLD
+            model.pushToTalk || silent -> VoiceCallText.MUTED
+            else -> VoiceCallText.MUTE
+        },
+        style = if (talking || (!holds && off)) CallControlStyle.Active else CallControlStyle.Normal,
+        // TalkBack reads the reason as the state, where it says more than the name does.
+        stateDescription = mic.reason?.takeIf { it != mic.label } ?: when {
+            talking -> VoiceCallText.TALKING
+            holds -> VoiceCallText.NOT_TALKING
+            off -> VoiceCallText.MUTED
+            else -> VoiceCallText.LIVE
+        },
+        enabled = mic.enabled,
+        // A moderator's mute is final, not unavailable: it keeps its look.
+        dimWhenDisabled = !model.serverMuted,
+        held = model.pushToTalkHeld,
+        onHold = if (holds) onPushToTalk else null,
+        // TalkBack's click toggles a hold through onHold; a plain tap on it does nothing else.
+        onClick = {
+            if (!holds) {
+                say(mic.says)
+                onMute()
+            }
+        },
+        onUnavailable = { say(mic.says) },
+    )
+}
+
+@Composable
+internal fun DeafenControlButton(model: VoiceCallModel, onDeafen: () -> Unit, say: (String?) -> Unit) {
+    val deafen = model.controls.deafen
+    CallControlButton(
+        icon = if (model.deafened) Icons.HeadphoneOff else Icons.Headphones,
+        label = deafen.label,
+        caption = if (model.deafened) VoiceCallText.DEAFENED else VoiceCallText.DEAFEN,
+        style = if (model.deafened) CallControlStyle.Active else CallControlStyle.Normal,
+        stateDescription = deafen.reason ?: if (model.deafened) VoiceCallText.DEAFENED else VoiceCallText.HEARING,
+        enabled = deafen.enabled,
+        onClick = onDeafen,
+        onUnavailable = { say(deafen.says) },
+    )
+}
+
+/**
+ * The line under the buttons: what a press just said, else why the camera failed, else why the mic
+ * can't be used. Nothing that the line under the room's name says already.
+ */
+fun callControlLine(model: VoiceCallModel, said: String?): String? {
+    val mic = model.controls.mic
+    val refused = mic.state == ControlState.Blocked || mic.state == ControlState.Failed
+    return said
+        ?: model.controls.failure
+        ?: mic.reason?.takeIf { refused && it != voiceStatusLine(model) }
+}
+
+@Composable
+internal fun CallControlLine(model: VoiceCallModel, said: String?) {
+    val line = callControlLine(model, said) ?: return
+    Box(
+        Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(line, variant = TextVariant.Meta, tone = TextTone.Secondary)
+    }
+}
+
 @Composable
 internal fun CallControls(
     model: VoiceCallModel,
@@ -39,82 +139,44 @@ internal fun CallControls(
     onPushToTalk: (Boolean) -> Unit,
     onResume: () -> Unit,
 ) {
-    val ready = model.status != CallStatus.Connecting
-    // Core's ParticipantView reports you muted only for your own mute: deafening leaves the mic on.
-    val off = micOff(model)
-    Row(
-        modifier = Modifier.fillMaxWidth().semantics { },
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.Top,
-    ) {
-        if (model.onHold) {
-            // Held by the phone: Resume takes Mute's place (the deafen button resumes too).
-            ResumeButton(onResume)
-        } else if (model.pushToTalk) {
-            if (pushToTalkCanHold(model)) {
-                // Hold to talk, as Discord's mobile call bar has it: a release or a cancel closes it.
-                CallControlButton(
-                    icon = Icons.Mic,
-                    label = pushToTalkButtonLabel(model),
-                    caption = pushToTalkCaption(model),
-                    style = if (model.pushToTalkHeld) CallControlStyle.Active else CallControlStyle.Normal,
-                    stateDescription = pushToTalkButtonState(model),
-                    enabled = pushToTalkButtonEnabled(model),
-                    held = model.pushToTalkHeld,
-                    onHold = onPushToTalk,
-                    // TalkBack's click toggles the hold through onHold; a plain tap does nothing else.
-                    onClick = {},
-                )
+    val camera = model.controls.camera
+    // What a press said stays until the buttons change.
+    var said by remember(model.controls) { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().semantics { },
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (model.onHold) {
+                // Held by the phone: Resume takes Mute's place (the deafen button resumes too).
+                ResumeButton(onResume)
             } else {
-                // The mic is muted or not allowed: the talk button is a tap that unmutes or asks
-                // for the permission, as Mute is. A moderator's mute leaves it disabled.
-                CallControlButton(
-                    icon = Icons.MicOff,
-                    label = micButtonLabel(model),
-                    caption = VoiceCallText.MUTED,
-                    style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
-                    stateDescription = pushToTalkButtonState(model),
-                    enabled = pushToTalkButtonEnabled(model),
-                    dimWhenDisabled = !model.serverMuted,
-                    onClick = onMute,
-                )
+                MicControlButton(model, onMute, onPushToTalk) { said = it }
             }
-        } else {
+            DeafenControlButton(model, onDeafen) { said = it }
             CallControlButton(
-                icon = if (off) Icons.MicOff else Icons.Mic,
-                label = micButtonLabel(model),
-                caption = if (off) VoiceCallText.MUTED else VoiceCallText.MUTE,
-                style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
-                stateDescription = if (off) VoiceCallText.MUTED else VoiceCallText.LIVE,
-                enabled = ready && !model.serverMuted,
-                dimWhenDisabled = !model.serverMuted,
-                onClick = onMute,
+                icon = if (model.cameraOn) Icons.Video else Icons.VideoOff,
+                label = camera.label,
+                caption = VoiceCallText.CAMERA,
+                style = if (model.cameraOn) CallControlStyle.Active else CallControlStyle.Normal,
+                stateDescription = camera.reason ?: when (camera.state) {
+                    ControlState.On -> VoiceCallText.ON
+                    ControlState.Busy -> null
+                    else -> VoiceCallText.OFF
+                },
+                enabled = camera.enabled,
+                onClick = onCamera,
+                onUnavailable = { said = camera.says },
+            )
+            CallControlButton(
+                icon = Icons.PhoneOff,
+                label = VoiceCallText.LEAVE_CALL,
+                caption = VoiceCallText.LEAVE,
+                style = CallControlStyle.Danger,
+                onClick = onLeave,
             )
         }
-        CallControlButton(
-            icon = if (model.deafened) Icons.HeadphoneOff else Icons.Headphones,
-            label = if (model.deafened) VoiceCallText.UNDEAFEN else VoiceCallText.DEAFEN,
-            caption = if (model.deafened) VoiceCallText.DEAFENED else VoiceCallText.DEAFEN,
-            style = if (model.deafened) CallControlStyle.Active else CallControlStyle.Normal,
-            stateDescription = if (model.deafened) VoiceCallText.DEAFENED else VoiceCallText.HEARING,
-            enabled = ready,
-            onClick = onDeafen,
-        )
-        CallControlButton(
-            icon = if (model.cameraOn) Icons.Video else Icons.VideoOff,
-            label = cameraButtonLabel(model),
-            caption = VoiceCallText.CAMERA,
-            style = if (model.cameraOn) CallControlStyle.Active else CallControlStyle.Normal,
-            stateDescription = cameraButtonState(model),
-            enabled = ready,
-            onClick = onCamera,
-        )
-        CallControlButton(
-            icon = Icons.PhoneOff,
-            label = VoiceCallText.LEAVE_CALL,
-            caption = VoiceCallText.LEAVE,
-            style = CallControlStyle.Danger,
-            onClick = onLeave,
-        )
+        CallControlLine(model, said)
     }
 }

@@ -7,6 +7,10 @@
 
 package app.semaphorechat.android.screens
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -53,16 +57,14 @@ class VoiceCallControlsTest {
     private fun call(
         muted: Boolean = false,
         serverMuted: Boolean = false,
-        micAllowed: Boolean = true,
     ) = VoiceCallModel(
         "Lounge",
         CallStatus.Connected,
         emptyList(),
         muted = muted,
         serverMuted = serverMuted,
-        micAllowed = micAllowed,
         pushToTalk = true,
-    )
+    ).drawn()
 
     @Test
     fun aMutedTalkButtonUnmutesOnATap() {
@@ -77,9 +79,9 @@ class VoiceCallControlsTest {
     @Test
     fun theTalkButtonAsksForTheMicPermission() {
         var asks = 0
-        show(call(micAllowed = false), onMute = { asks++ })
+        show(call().copy(muted = true, controls = CallControlsModel(mic = MicAsk)), onMute = { asks++ })
 
-        rule.onNodeWithContentDescription(MIC_PERMISSION_LABEL).assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription(MicAsk.label).assertIsEnabled().performClick()
         assertEquals("a tap asks for the permission", 1, asks)
         rule.onNodeWithContentDescription("Hold to talk").assertDoesNotExist()
     }
@@ -119,6 +121,113 @@ class VoiceCallControlsTest {
         assertEquals(0, unmutes)
     }
 
+    private var model by mutableStateOf(VoiceCallModel("Lounge", CallStatus.Connected, emptyList()))
+
+    private fun showChanging(first: VoiceCallModel, onPushToTalk: (Boolean) -> Unit, onMute: () -> Unit = {}) {
+        model = first
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    VoiceCallScreen(model, onMute, {}, {}, {}, {}, onPushToTalk = onPushToTalk, onResume = {})
+                }
+            }
+        }
+    }
+
+    private fun talkButton() = rule.onNodeWithContentDescription("Hold to talk")
+
+    /** A finger on the talk button, then [then]: what the gate was told. */
+    private fun holdThen(then: () -> Unit): List<Boolean> {
+        val holds = mutableListOf<Boolean>()
+        showChanging(call(), onPushToTalk = { holds += it })
+        talkButton().performTouchInput { down(center) }
+        rule.waitForIdle()
+        assertEquals(listOf(true), holds)
+        then()
+        rule.waitForIdle()
+        return holds
+    }
+
+    @Test
+    fun aFingerThatSlidesOffKeepsTheHoldUntilItLifts() {
+        val holds = holdThen {
+            talkButton().performTouchInput { moveBy(Offset(0f, -600f)) }
+        }
+        assertEquals("still held", listOf(true), holds)
+        talkButton().performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(listOf(true, false), holds.changes())
+    }
+
+    @Test
+    fun aButtonThatChangesDuringAHoldReleasesIt() {
+        var mutes = 0
+        val holds = mutableListOf<Boolean>()
+        showChanging(call(), onPushToTalk = { holds += it }, onMute = { mutes++ })
+        talkButton().performTouchInput { down(center) }
+        rule.waitForIdle()
+
+        model = call(muted = true)
+        rule.waitForIdle()
+
+        assertEquals(listOf(true, false), holds.changes())
+        rule.onNodeWithContentDescription("Unmute").performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals("the lift that follows is no tap", 0, mutes)
+    }
+
+    @Test
+    fun aButtonThatLeavesDuringAHoldReleasesIt() {
+        val holds = holdThen { model = call().copy(onHold = true) }
+        assertEquals(listOf(true, false), holds.changes())
+    }
+
+    @Test
+    fun theTalkButtonStaysTheSameButtonFromHoldToTalking() {
+        val holds = holdThen { model = call().copy(pushToTalkHeld = true, controls = CallControlsModel(mic = MicTalking)) }
+        assertEquals("a redraw is not a release", listOf(true), holds)
+        rule.onNodeWithContentDescription("Talking").performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(listOf(true, false), holds.changes())
+    }
+
+    @Test
+    fun aDisabledButtonSaysWhyUntilTheButtonsChange() {
+        val why = "You can't use video in this channel"
+        val failed = "Camera failed: it couldn't be started"
+        showChanging(call().copy(controls = CallControlsModel(mic = MicHold, camera = refused(why), failure = failed)), {})
+        rule.onNodeWithText(failed).assertExists()
+
+        rule.onNodeWithContentDescription(why).assertIsNotEnabled().performClick()
+        rule.onNodeWithText(why).assertExists()
+        rule.onNodeWithText(failed).assertDoesNotExist()
+
+        model = call().copy(controls = CallControlsModel(mic = MicHold))
+        rule.waitForIdle()
+        rule.onNodeWithText(why).assertDoesNotExist()
+    }
+
+    @Test
+    fun theLineUnderTheButtonsSaysWhyTheMicCannotBeUsed() {
+        val why = "Timed out: you can listen until 14:30"
+        showChanging(call().copy(muted = true, controls = CallControlsModel(mic = refused(why))), {})
+        rule.onNodeWithText(why).assertExists()
+    }
+
+    @Test
+    fun deafenedOnPushToTalkAPressSaysWhy() {
+        val why = "You're deafened, so your mic is off"
+        val mic = ControlModel(ControlState.Off, ControlAction.TurnOn, "Unmute", why, pressSays = why)
+        var presses = 0
+        showChanging(call(muted = true).copy(deafened = true, controls = CallControlsModel(mic = mic)), {}, { presses++ })
+        rule.onNodeWithText(why).assertDoesNotExist()
+
+        rule.onNodeWithContentDescription("Unmute").performClick()
+
+        assertEquals(1, presses)
+        rule.onNodeWithText(why).assertExists()
+    }
+
     @Test
     fun aCallOnHoldOnPushToTalkResumesToo() {
         show(call(muted = true).copy(onHold = true))
@@ -126,3 +235,6 @@ class VoiceCallControlsTest {
         rule.onNodeWithContentDescription("Unmute").assertDoesNotExist()
     }
 }
+
+/** What the gate saw change: a release told twice (the gesture's end and the button's) is one. */
+internal fun List<Boolean>.changes(): List<Boolean> = filterIndexed { i, held -> i == 0 || this[i - 1] != held }

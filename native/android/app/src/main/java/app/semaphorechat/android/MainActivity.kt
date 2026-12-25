@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.UiEffect
+import app.semaphorechat.android.screens.ControlAction
 import app.semaphorechat.android.screens.ParticipantActions
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -429,7 +430,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     }
     // The mic button of a listen-only call asks for the microphone; otherwise it mutes.
     val onMute: () -> Unit = {
-        when (micButtonAction(call?.micAllowed != false, context.voicePermissionState().permanentlyDenied)) {
+        val micAllowed = call?.controls?.mic?.action != ControlAction.AskPermission
+        when (micButtonAction(micAllowed, context.voicePermissionState().permanentlyDenied)) {
             MicButtonAction.Mute -> voice.toggleMute()
             MicButtonAction.OpenSettings -> micSettingsOpen = true
             MicButtonAction.Ask -> {

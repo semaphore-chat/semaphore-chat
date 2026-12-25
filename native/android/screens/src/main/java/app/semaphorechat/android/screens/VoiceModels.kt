@@ -35,15 +35,10 @@ data class VoiceCallModel(
     val error: String? = null,
     /** Where audio plays now; `null` hides nothing, it only picks the output button's name. */
     val output: AudioOutputKind? = null,
-    /**
-     * The device lets the call use the microphone. False for a call joined listening only
-     * because the permission was refused: the mic button then asks for it.
-     */
-    val micAllowed: Boolean = true,
     /** Our camera is published (`VoiceView.local.camera`). */
     val cameraOn: Boolean = false,
-    /** The device gives the app the CAMERA permission: the camera button can turn it on. */
-    val cameraAllowed: Boolean = true,
+    /** The call's buttons, as core has them. */
+    val controls: CallControlsModel = CallControlsModel(),
     /** Settings > Voice & video's input mode is push to talk: the mic sends only while held. */
     val pushToTalk: Boolean = false,
     /** The push-to-talk button is down now. */

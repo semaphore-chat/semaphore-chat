@@ -1808,11 +1808,26 @@ class LiveKitMediaEngineTest {
         assertFalse(core.reports.last().second.local.mayCamera)
         assertFalse("a phone never shares its screen", core.reports.last().second.local.mayShare)
 
-        assertTrue(runCatching { engine.setCamera(true) }.exceptionOrNull() is MediaException.Unavailable)
+        assertEquals("you can't use video in this channel", cameraRefusal(engine))
         gateway.changeRights { canPublishCamera = true }
         reconnect(gateway)
 
         assertCamera(false, gateway, core)
+    }
+
+    /** What the call shows of a camera that would not turn on: a sentence, never the SDK's words. */
+    private suspend fun cameraRefusal(engine: LiveKitMediaEngine): String? =
+        (runCatching { engine.setCamera(true) }.exceptionOrNull() as? MediaException.Failed)?.reason
+
+    @Test
+    fun aCameraThatWillNotStartSaysSoInASentence() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = inCall(gateway)
+        gateway.cameraUnavailable = "this device has no camera"
+        assertEquals("this device has no camera", cameraRefusal(engine))
+        gateway.cameraUnavailable = null
+        gateway.failCamera = 1
+        assertEquals("it couldn't be started", cameraRefusal(engine))
     }
 
     @Test
@@ -2038,9 +2053,9 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
-    fun cameraWithoutPermissionIsUnavailable() = runTest {
+    fun cameraWithoutPermissionIsRefused() = runTest {
         val gateway = FakeRoomGateway().apply {
-            cameraUnavailable = "camera (CAMERA permission is not granted)"
+            cameraUnavailable = "the camera permission is off"
         }
         val core = FakeCore()
         val engine = newEngine(gateway, core)
@@ -2051,8 +2066,8 @@ class LiveKitMediaEngineTest {
         try {
             engine.setCamera(true)
             fail("the camera must not be published without the permission")
-        } catch (error: MediaException.Unavailable) {
-            assertEquals("camera (CAMERA permission is not granted)", error.what)
+        } catch (error: MediaException.Failed) {
+            assertEquals("the camera permission is off", error.reason)
         }
         assertTrue(gateway.cameras.isEmpty())
         assertEquals(false, core.reports.last().second.local.cameraOn)

@@ -562,10 +562,10 @@ class LiveKitMediaEngine(
     override suspend fun setCamera(on: Boolean) = onEngine {
         if (call == null) throw MediaException.Unavailable(what = "camera (not in a call)")
         if (on) {
-            gateway.cameraUnavailable()?.let { throw MediaException.Unavailable(what = it) }
+            gateway.cameraUnavailable()?.let { throw MediaException.Failed(reason = it) }
             val snapshot = gateway.snapshot()
             if (roomSettled(snapshot) && !snapshot.permissions.canPublishCamera) {
-                throw MediaException.Unavailable(what = "camera (not allowed in this call)")
+                throw MediaException.Failed(reason = CAMERA_NOT_ALLOWED)
             }
         }
         // Set before the call, which can wait out a reconnect: a later choice must win.
@@ -608,7 +608,9 @@ class LiveKitMediaEngine(
             undo()
             // An older turn-on's camera is still live: it is on, as asked, and must show so.
             if (on && cameraOn && call == mine && request == cameraRequests) return@onEngine
-            throw MediaException.Failed(reason = failed.message ?: failed.javaClass.simpleName)
+            // The call shows this under its buttons: the SDK's own words go to the log.
+            log.error("the camera could not be set to $on", failed)
+            throw MediaException.Failed(reason = if (on) "it couldn't be started" else "it couldn't be turned off")
         }
         if (call != mine) return@onEngine
         // Not after a newer off, which this must not bring back.
@@ -1549,5 +1551,8 @@ class LiveKitMediaEngine(
 
         /** How often the connection, and the company, are looked at while the mic waits. */
         const val MIC_POLL_MS = 500L
+
+        /** Core's words for a camera the room refuses (`CAMERA_NOT_ALLOWED`). */
+        const val CAMERA_NOT_ALLOWED = "you can't use video in this channel"
     }
 }

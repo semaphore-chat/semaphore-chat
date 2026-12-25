@@ -59,6 +59,11 @@ object VoiceCallText {
     const val MUTE = "Mute"
     const val MUTED = "Muted"
     const val LIVE = "Live"
+    const val TALKING = "Talking"
+    const val NOT_TALKING = "Not talking"
+    const val HOLD = "Hold"
+    const val ON = "On"
+    const val OFF = "Off"
     const val DEAFEN = "Deafen"
     const val UNDEAFEN = "Undeafen"
     const val DEAFENED = "Deafened"
@@ -225,6 +230,7 @@ fun VoiceCallScreen(
                 modifier = modifier,
                 onVideoTiles = onVideoTiles,
                 onStopWatching = stopWatching,
+                onPushToTalk = onPushToTalk,
             )
         }
         return

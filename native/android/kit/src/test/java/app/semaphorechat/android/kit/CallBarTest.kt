@@ -3,6 +3,7 @@
 package app.semaphorechat.android.kit
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -61,6 +62,45 @@ class CallBarTest {
         show(onHold = true, pushToTalk = true)
         compose.onNodeWithContentDescription(CallBarText.RESUME).assertExists()
         compose.onNodeWithContentDescription("Hold to talk").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRefusedMicIsNamedByWhyAndDoesNothing() {
+        var muted = 0
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                KitRoot {
+                    CallBar(
+                        "Priya Raman", "Connected", muted = false, deafened = false,
+                        onMute = { muted++ }, onDeafen = {}, onLeave = {},
+                        micLabel = "You can't speak in this channel", micEnabled = false, onResume = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(CallBarText.MUTE).assertDoesNotExist()
+        compose.onNodeWithContentDescription("You can't speak in this channel").assertIsNotEnabled().performClick()
+        assertEquals(0, muted)
+    }
+
+    @Test
+    fun aTapThatHasSomethingToSaySaysItWhereTheStatusIs() {
+        var muted = 0
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                KitRoot {
+                    CallBar(
+                        "Priya Raman", "Connected", muted = true, deafened = true,
+                        onMute = { muted++ }, onDeafen = {}, onLeave = {},
+                        micLabel = "Unmute", micSays = "You're deafened, so your mic is off", onResume = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Connected").assertExists()
+        compose.onNodeWithContentDescription("Unmute").performClick()
+        assertEquals("the tap still unmutes", 1, muted)
+        compose.onNodeWithText("You're deafened, so your mic is off").assertExists()
     }
 
     @Test

@@ -17,11 +17,9 @@ import app.semaphorechat.android.screens.RemovalState
 import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.kit.voice.VideoTileRequest
-import app.semaphorechat.android.screens.MIC_PERMISSION_LABEL
+import app.semaphorechat.android.screens.ControlAction
+import app.semaphorechat.android.screens.ControlState
 import app.semaphorechat.android.screens.joinActions
-import app.semaphorechat.android.screens.cameraButtonLabel
-import app.semaphorechat.android.screens.cameraButtonState
-import app.semaphorechat.android.screens.micButtonLabel
 import app.semaphorechat.android.voice.InputMode
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.VoiceEngineControls
@@ -191,7 +189,7 @@ class VoiceStoreTest {
         override suspend fun setMuted(muted: Boolean) {
             if (muteSuspends) kotlinx.coroutines.yield()
             mutes += muted
-            view = view.copy(muted = muted)
+            view = view.copy(muted = muted, micOff = muted)
         }
 
         override suspend fun setDeafened(deafened: Boolean) {
@@ -210,12 +208,23 @@ class VoiceStoreTest {
             this.watched += watched
         }
 
+        /** Set to make the next camera start fail, as core records it. */
+        var cameraFails: String? = null
+
         override suspend fun setCamera(on: Boolean) {
             cameras += on
+            val failed = cameraFails.takeIf { on }
+            cameraFails = null
             view = view.copy(
-                local = view.local.copy(camera = if (on) LocalShare.On else LocalShare.Off),
+                local = view.local.copy(
+                    camera = failed?.let { LocalShare.Failed(it) } ?: if (on) LocalShare.On else LocalShare.Off,
+                ),
             )
         }
+
+        var timedOutUntil: Long? = null
+
+        override fun timedOutUntilMs(): Long? = timedOutUntil
 
         val replayRetries = mutableListOf<Long>()
 
@@ -877,7 +886,7 @@ class VoiceStoreTest {
     fun aMutedMicCannotHoldTheTalkButton() = runTest {
         val settings = kotlinx.coroutines.flow.MutableStateFlow(MediaSettings(inputMode = InputMode.PushToTalk))
         val engine = FakeEngineControls()
-        val voice = voice(FakeVoiceCore(view = samCall().copy(muted = true)), settings = settings, engineControls = engine)
+        val voice = voice(FakeVoiceCore(view = samCall().copy(muted = true, micOff = true)), settings = settings, engineControls = engine)
         runCurrent()
         voice.setPushToTalkHeld(true)
         runCurrent()
@@ -915,6 +924,206 @@ class VoiceStoreTest {
 
         assertEquals("the mic must not stay open behind the app", listOf(true, false), engine.holds)
         assertEquals(false, voice.call.value?.pushToTalkHeld)
+    }
+
+    // ----- the buttons are core's --------------------------------------------------------------
+
+    private class Buttons(val core: FakeVoiceCore, val voice: VoiceStore, val engine: FakeEngineControls, val platform: FakePlatform) {
+        val mic get() = voice.call.value!!.controls.mic
+        val camera get() = voice.call.value!!.controls.camera
+    }
+
+    private fun TestScope.buttons(
+        view: VoiceView = samCall(),
+        pushToTalk: Boolean = false,
+    ): Buttons {
+        val core = FakeVoiceCore(view = view)
+        val engine = FakeEngineControls()
+        val platform = FakePlatform()
+        val settings = kotlinx.coroutines.flow.MutableStateFlow(
+            MediaSettings(inputMode = if (pushToTalk) InputMode.PushToTalk else InputMode.VoiceActivity),
+        )
+        val voice = voice(core, platform, settings = settings, engineControls = engine)
+        runCurrent()
+        return Buttons(core, voice, engine, platform)
+    }
+
+    private fun TestScope.change(b: Buttons, change: (VoiceView) -> VoiceView) {
+        b.core.view = change(b.core.view)
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+    }
+
+    private fun rejoining(view: VoiceView) =
+        view.copy(status = VoiceStatus.RECONNECTING, rightsKnown = false, reconnectAttempt = 1u)
+
+    @Test
+    fun aModeratorsMuteAndARoomThatRefusesDisableTheMicAndSayWhy() = runTest {
+        val b = buttons()
+        assertEquals(ControlAction.TurnOff, b.mic.action)
+
+        change(b) { it.copy(serverMuted = true, muted = true) }
+        assertEquals("Muted by a moderator", b.mic.label)
+        assertEquals(ControlAction.None, b.mic.action)
+        b.voice.toggleMute()
+        runCurrent()
+        assertEquals("nothing is asked of core", emptyList<Boolean>(), b.core.mutes)
+
+        change(b) { samCall().copy(local = it.local.copy(maySpeak = false)) }
+        assertEquals("You can't speak in this channel", b.mic.label)
+        assertEquals(ControlAction.None, b.mic.action)
+    }
+
+    @Test
+    fun aTimeoutSaysWhenItEnds() = runTest {
+        val b = buttons()
+        b.core.timedOutUntil = 1_800_000_000_000
+        change(b) { it.copy(local = it.local.copy(maySpeak = false, mayCamera = false)) }
+        val text = "Timed out: you can listen until ${shortTime(1_800_000_000_000)}"
+        assertEquals(text, b.mic.label)
+        assertEquals(text, b.mic.reason)
+        assertEquals(text, b.camera.reason)
+    }
+
+    @Test
+    fun aMicThatFailsIsSaidAndAHoldOnItEnds() = runTest {
+        val b = buttons(pushToTalk = true)
+        b.voice.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals("Talking", b.mic.label)
+
+        b.engine.micUnpublished.value = true
+        runCurrent()
+
+        assertEquals(ControlState.Failed, b.mic.state)
+        assertEquals("The microphone isn't available, so you're listening only.", b.mic.reason)
+        assertEquals("the gate closes with the mic", listOf(true, false), b.engine.holds)
+        assertEquals(false, b.voice.call.value?.pushToTalkHeld)
+
+        b.engine.micUnpublished.value = false
+        runCurrent()
+        assertEquals("back again", ControlAction.Hold, b.mic.action)
+        b.platform.micDowngraded.value = true
+        runCurrent()
+        assertEquals("the service lost the mic type", ControlState.Failed, b.mic.state)
+    }
+
+    @Test
+    fun theTalkButtonSaysTalkingOnlyWhileItHolds() = runTest {
+        val b = buttons(pushToTalk = true)
+        assertEquals("Hold to talk", b.mic.label)
+        b.voice.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals("Talking", b.mic.label)
+        assertEquals(ControlState.On, b.mic.state)
+        b.voice.setPushToTalkHeld(false)
+        runCurrent()
+        assertEquals("Hold to talk", b.mic.label)
+    }
+
+    @Test
+    fun aPressWhileRejoiningNeitherOpensTheMicNorMutes() = runTest {
+        val b = buttons(pushToTalk = true)
+        change(b, ::rejoining)
+        assertEquals("still a button to hold", ControlAction.Hold, b.mic.action)
+        assertEquals("Reconnecting voice\u2026", b.mic.reason)
+
+        b.voice.setPushToTalkHeld(true)
+        runCurrent()
+        b.voice.toggleMute()
+        runCurrent()
+
+        assertEquals(emptyList<Boolean>(), b.engine.holds)
+        assertEquals(emptyList<Boolean>(), b.core.mutes)
+        assertEquals(false, b.voice.call.value?.pushToTalkHeld)
+    }
+
+    @Test
+    fun aHoldThatRunsIntoARejoinStillClosesOnRelease() = runTest {
+        val b = buttons(pushToTalk = true)
+        b.voice.setPushToTalkHeld(true)
+        runCurrent()
+        change(b, ::rejoining)
+        assertEquals("Hold to talk", b.mic.label)
+
+        b.voice.setPushToTalkHeld(false)
+        runCurrent()
+
+        assertEquals(listOf(true, false), b.engine.holds)
+        assertEquals(false, b.voice.call.value?.pushToTalkHeld)
+    }
+
+    @Test
+    fun aDeafenDuringAHoldClosesTheMicAndAPressSaysWhy() = runTest {
+        val b = buttons(pushToTalk = true)
+        b.voice.setPushToTalkHeld(true)
+        runCurrent()
+
+        change(b) { it.copy(deafened = true, muted = true) }
+
+        assertEquals(listOf(true, false), b.engine.holds)
+        assertEquals("You're deafened, so your mic is off", b.mic.says)
+        b.voice.toggleMute()
+        runCurrent()
+        assertEquals("as desktop: the press unmutes my own mute", listOf(false), b.core.mutes)
+    }
+
+    @Test
+    fun mutedWithPushToTalkATapUnmutes() = runTest {
+        val b = buttons(samCall().copy(muted = true, micOff = true), pushToTalk = true)
+        assertEquals("Unmute", b.mic.label)
+        assertEquals(ControlAction.TurnOn, b.mic.action)
+        assertNull("nothing to say: the press shows", b.mic.says)
+        b.voice.toggleMute()
+        runCurrent()
+        assertEquals(listOf(false), b.core.mutes)
+        assertEquals("Hold to talk", b.mic.label)
+    }
+
+    @Test
+    fun whileRejoiningTheCameraCanOnlyBeTurnedOff() = runTest {
+        val b = buttons()
+        change(b, ::rejoining)
+        assertEquals(ControlAction.None, b.camera.action)
+        assertEquals("Reconnecting voice\u2026", b.camera.reason)
+
+        change(b) { it.copy(local = it.local.copy(camera = LocalShare.Failed("it couldn't be started"))) }
+        assertEquals("a failed one too", ControlAction.None, b.camera.action)
+
+        change(b) { it.copy(local = it.local.copy(camera = LocalShare.On)) }
+        assertEquals("Turn off camera", b.camera.label)
+        assertEquals(ControlAction.TurnOff, b.camera.action)
+    }
+
+    @Test
+    fun aRoomThatRefusesTheCameraDisablesIt() = runTest {
+        val b = buttons(samCall().copy(local = media().copy(mayCamera = false)))
+        assertEquals("You can't use video in this channel", b.camera.label)
+        assertEquals(ControlAction.None, b.camera.action)
+    }
+
+    @Test
+    fun aCameraThatFailsSaysSoAndRetries() = runTest {
+        val b = buttons()
+        b.core.cameraFails = "this device has no camera"
+        b.voice.toggleCamera()
+        runCurrent()
+
+        assertEquals("Retry camera", b.camera.label)
+        assertEquals("Camera failed: this device has no camera", b.voice.call.value!!.controls.failure)
+
+        b.voice.toggleCamera()
+        runCurrent()
+        assertEquals(listOf(true, true), b.core.cameras)
+        assertEquals("Turn off camera", b.camera.label)
+        assertNull(b.voice.call.value!!.controls.failure)
+    }
+
+    @Test
+    fun aHeldCallsMicIsResume() = runTest {
+        val held = heldDm(mutedBefore = false, deafenedBefore = false)
+        assertEquals("Resume", held.voice.call.value!!.controls.mic.label)
+        assertEquals(ControlAction.Resume, held.voice.call.value!!.controls.mic.action)
     }
 
     @Test
@@ -1383,15 +1592,15 @@ class VoiceStoreTest {
 
     @Test
     fun theCameraButtonFollowsCoreAndThePermission() {
-        val on = voiceCallModel(connected().copy(local = media(camera = LocalShare.On)), "Squad Up")
-        assertEquals(true, on!!.cameraOn)
-        assertEquals("Turn off camera", cameraButtonLabel(on))
-        assertEquals("On", cameraButtonState(on))
+        val on = voiceCallModel(connected().copy(local = media(camera = LocalShare.On)), "Squad Up")!!
+        assertEquals(true, on.cameraOn)
+        assertEquals("Turn off camera", on.controls.camera.label)
+        assertEquals(ControlState.On, on.controls.camera.state)
 
-        val off = voiceCallModel(connected(), "Squad Up", cameraAllowed = false)
-        assertEquals(false, off!!.cameraOn)
-        assertEquals("Allow the camera to turn on", cameraButtonLabel(off))
-        assertEquals("Off", cameraButtonState(off))
+        val off = voiceCallModel(connected(), "Squad Up", host = callHost(cameraAllowed = false))!!
+        assertEquals(false, off.cameraOn)
+        assertEquals("Allow the camera to turn on", off.controls.camera.label)
+        assertEquals(ControlAction.AskPermission, off.controls.camera.action)
     }
 
     @Test
@@ -1754,7 +1963,7 @@ class VoiceStoreTest {
         assertNull(voice.prejoin.value)
         assertEquals(listOf(VoiceRoomRef("c-couch", "vc-squad")), joined)
         assertEquals(CallStatus.Connected, voice.call.value?.status)
-        assertFalse("no mic: the call model says so", voice.call.value!!.micAllowed)
+        assertEquals("no mic: the button asks for it", ControlAction.AskPermission, voice.call.value!!.controls.mic.action)
     }
 
     @Test
@@ -1964,12 +2173,12 @@ class VoiceStoreTest {
         val voice = voice(cameraAllowed = { allowed })
         joinSquad(voice)
         runCurrent()
-        assertEquals(false, voice.call.value!!.cameraAllowed)
+        assertEquals(ControlAction.AskPermission, voice.call.value!!.controls.camera.action)
 
         allowed = true
         voice.foregrounded()
         runCurrent()
-        assertEquals(true, voice.call.value!!.cameraAllowed)
+        assertEquals(ControlAction.TurnOn, voice.call.value!!.controls.camera.action)
     }
 
     @Test
@@ -2280,16 +2489,15 @@ class VoiceStoreTest {
         voice.permissionResult(micGranted = false)
         runCurrent()
         val listening = voice.call.value!!
-        assertFalse(listening.micAllowed)
-        assertEquals(MIC_PERMISSION_LABEL, micButtonLabel(listening))
-        assertEquals("Allow the microphone to speak", micButtonLabel(listening))
+        assertEquals(ControlAction.AskPermission, listening.controls.mic.action)
+        assertEquals("Allow the microphone to speak", listening.controls.mic.label)
 
         // The button asks; a refusal changes nothing.
         voice.requestMic()
         runCurrent()
         voice.permissionResult(micGranted = false)
         runCurrent()
-        assertFalse(voice.call.value!!.micAllowed)
+        assertEquals(ControlAction.AskPermission, voice.call.value!!.controls.mic.action)
         assertEquals(1, platform.starts.size)
 
         // Granted: the service restarts with the mic type, and the mic goes on.
@@ -2299,7 +2507,7 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals(Triple("Squad Up", true, false), platform.starts.last())
         assertEquals(false, core.mutes.last())
-        assertTrue(voice.call.value!!.micAllowed)
+        assertEquals(ControlAction.TurnOff, voice.call.value!!.controls.mic.action)
         assertFalse(voice.call.value!!.muted)
     }
 
@@ -2335,7 +2543,8 @@ class VoiceStoreTest {
         runCurrent()
         voice.joinPrejoin(muted = true, micAllowed = false)
         runCurrent()
-        assertTrue(voice.call.value!!.micAllowed)
+        assertEquals("You can't speak in this channel", voice.call.value!!.controls.mic.label)
+        assertEquals(ControlAction.None, voice.call.value!!.controls.mic.action)
     }
 
     // ----- leaving, and a call that ended --------------------------------------------------
@@ -2741,7 +2950,7 @@ class VoiceStoreTest {
         runCurrent()
         voice.permissionResult(micGranted = false)
         runCurrent()
-        assertFalse(voice.call.value!!.micAllowed)
+        assertEquals(ControlAction.AskPermission, voice.call.value!!.controls.mic.action)
 
         val telecom = FakeTelecomPlatform()
         val actions = FakeCoreActions(core)
@@ -2766,7 +2975,7 @@ class VoiceStoreTest {
         voice.permissionResult(micGranted = true)
         runCurrent()
 
-        assertTrue("the mic is allowed now", voice.call.value!!.micAllowed)
+        assertEquals("held: the mic button resumes", ControlAction.Resume, voice.call.value!!.controls.mic.action)
         assertTrue("the call is still held", voice.call.value!!.onHold)
         assertEquals("restarted with the mic and the hold", Triple("Priya", true, true), platform.starts.last())
         assertEquals(true, platform.startHolds.last())
@@ -3375,6 +3584,8 @@ private fun connected(
     channelId = "vc-squad",
     room = VoiceRoom.Channel("vc-squad", "c-couch"),
     muted = muted,
+    micOff = muted,
+    rightsKnown = true,
     deafened = deafened,
     participants = participants,
     reconnectAttempt = reconnectAttempt,
@@ -3393,7 +3604,7 @@ private fun media(camera: LocalShare = LocalShare.Off) = LocalMediaView(
     screenCodec = ShareVideoCodec.H264,
     screenVp8Reason = null,
     screenAudio = LocalShare.Off,
-    mayCamera = false,
+    mayCamera = true,
     mayShare = false,
     maySpeak = true,
     screenTracks = null,

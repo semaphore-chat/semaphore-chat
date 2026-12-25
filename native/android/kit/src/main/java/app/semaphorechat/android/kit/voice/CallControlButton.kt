@@ -67,6 +67,8 @@ fun CallControlButton(
      * once that finger lifts, wherever it is. TalkBack's click toggles it.
      */
     onHold: ((Boolean) -> Unit)? = null,
+    /** A tap while disabled, to say why. TalkBack reads that from [stateDescription]. */
+    onUnavailable: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
@@ -107,7 +109,8 @@ fun CallControlButton(
             }
             .then(
                 if (onHold == null) {
-                    Modifier.clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+                    val press = if (enabled) onClick else onUnavailable
+                    Modifier.clickable(interaction, indication = null, enabled = press != null, role = Role.Button) { press?.invoke() }
                 } else {
                     Modifier.holdGesture(enabled, onHold)
                 },
