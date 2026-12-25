@@ -63,7 +63,12 @@ impl SessionBackend for HttpBackend {
         };
         let (answer, read) = oneshot::channel();
         let key = secret_key(&url);
-        self.inner.store(StoreOp::Load { key, answer });
+        let address = server_address(&url);
+        self.inner.store(StoreOp::Load {
+            address,
+            key,
+            answer,
+        });
         let Ok(Ok(read)) = timeout(self.inner.timeouts.store_wait, read).await else {
             log::warn!("the secret store is locked or slow; the session was not read");
             return SessionStorage::Unavailable;
@@ -114,7 +119,10 @@ impl SessionBackend for HttpBackend {
         body: wire::LoginRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
         let (client, url, generation, sign_in) = self.login_client()?;
-        let device_id = self.inner.device_id().await;
+        let device_id = self
+            .inner
+            .device_id(url.as_deref().unwrap_or_default())
+            .await;
         let response = match client
             .auth_controller_login(
                 self.inner.client_type(),
@@ -136,7 +144,10 @@ impl SessionBackend for HttpBackend {
         body: wire::DesktopLoginTokenRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
         let (client, url, generation, sign_in) = self.login_client()?;
-        let device_id = self.inner.device_id().await;
+        let device_id = self
+            .inner
+            .device_id(url.as_deref().unwrap_or_default())
+            .await;
         let response = match client
             .auth_controller_redeem_desktop_login(
                 self.inner.client_type(),
@@ -284,7 +295,7 @@ impl HttpBackend {
                 let key = secret_key(url);
                 match &refresh {
                     Some(refresh) => {
-                        self.inner.keep_device_id(device_id);
+                        self.inner.keep_device_id(url, device_id);
                         StoreOp::Save {
                             key,
                             value: refresh.0.clone(),
