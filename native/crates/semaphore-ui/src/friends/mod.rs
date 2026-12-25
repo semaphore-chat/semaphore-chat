@@ -21,7 +21,7 @@ pub(crate) mod stories;
 mod tests;
 
 pub use add::{AddOutcome, MatchState, friendly_error, match_state};
-pub use panel::{filter_friends, last_seen, request_date};
+pub use panel::{last_seen, request_date};
 
 use crate::dms::picker::PickerModel;
 use crate::messages::TimeFormat;
@@ -31,33 +31,7 @@ use gpui_kit::*;
 use semaphore_core::model::FriendsView;
 use std::collections::HashSet;
 
-/// The page's tabs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FriendsTab {
-    #[default]
-    Online,
-    All,
-    Pending,
-    Blocked,
-}
-
-impl FriendsTab {
-    pub const ALL: [FriendsTab; 4] = [
-        FriendsTab::Online,
-        FriendsTab::All,
-        FriendsTab::Pending,
-        FriendsTab::Blocked,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            FriendsTab::Online => "Online",
-            FriendsTab::All => "All",
-            FriendsTab::Pending => "Pending",
-            FriendsTab::Blocked => "Blocked",
-        }
-    }
-}
+pub use semaphore_core::friends::FriendsTab;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FriendsEvent {

@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The inbox's pure parts, against the web's `data/inbox.ts` and `inboxModel.ts`. */
+/** The inbox's screen-side parts; the words and the order are core's (`inbox`). */
 class InboxModelsTest {
     private val ava = DmPerson("u-ava", "Ava")
     private val ben = DmPerson("u-ben", "Ben")
@@ -16,34 +16,13 @@ class InboxModelsTest {
     private fun mention(id: String, at: Long, read: Boolean = false) = MentionItem(id, "Ava in #general", "hi", ava, at, read, isMention = true)
 
     @Test
-    fun namesAreTheGroupsOwnThenThePeopleCompacted() {
-        assertEquals("Launch crew", dmName("Launch crew", true, listOf("A", "B")))
-        assertEquals("Ava", dmName(null, false, listOf("Ava")))
-        assertEquals("Ava, Ben", dmName(null, true, listOf("Ava", "Ben")))
-        assertEquals("A, B, C", dmName(" ", true, listOf("A", "B", "C")))
-        assertEquals("A, B + 3", dmName(null, true, listOf("A", "B", "C", "D", "E")))
-        assertEquals("Group Chat", dmName(null, true, emptyList()))
-        assertEquals("Conversation", dmName(null, false, emptyList()))
-    }
-
-    @Test
-    fun aGroupsPreviewNamesItsAuthorAndA1to1sDoesNot() {
-        val people = listOf(ava, ben)
-        assertEquals("You: on my way", dmPreview("on my way", "me", "me", true, people))
-        assertEquals("Ben: sure", dmPreview("sure", "u-ben", "me", true, people))
-        assertEquals("sure", dmPreview("sure", "u-ava", "me", false, listOf(ava)))
-        assertEquals("Message", dmPreview(" ", "u-ava", "me", false, listOf(ava)))
-        // Someone who left: no name to give, just the words.
-        assertEquals("hello", dmPreview("hello", "u-gone", "me", true, people))
-    }
-
-    @Test
-    fun tabsListNewestFirstAndAllMergesBoth() {
+    fun tabsListTheirRowsInCoresOrder() {
         val dms = listOf(dm("a", 30), dm("b", null), dm("c", 10))
         val mentions = listOf(mention("m1", 20), mention("m2", 40))
-        assertEquals(listOf("mention:m2", "dm:a", "mention:m1", "dm:c", "dm:b"), inboxRows(InboxTab.All, dms, mentions).map { it.key })
-        assertEquals(listOf("dm:a", "dm:c", "dm:b"), inboxRows(InboxTab.Messages, dms, mentions).map { it.key })
-        assertEquals(listOf("mention:m2", "mention:m1"), inboxRows(InboxTab.Mentions, dms, mentions).map { it.key })
+        val order = listOf("mention:m2", "dm:a", "mention:m1", "dm:c", "dm:b")
+        assertEquals(order, inboxRows(InboxTab.All, dms, mentions, order).map { it.key })
+        assertEquals(listOf("dm:a", "dm:c", "dm:b"), inboxRows(InboxTab.Messages, dms, mentions, order).map { it.key })
+        assertEquals(listOf("mention:m2", "mention:m1"), inboxRows(InboxTab.Mentions, dms, mentions, order).map { it.key })
     }
 
     @Test
@@ -69,18 +48,7 @@ class InboxModelsTest {
     }
 
     @Test
-    fun rowWordsAreTheWebs() {
-        assertEquals("aiko in #general", mentionTitle("aiko", "general", MentionKind.Mention))
-        assertEquals("aiko replied in #general", mentionTitle("aiko", "general", MentionKind.ThreadReply))
-        assertEquals("aiko mentioned you", mentionTitle("aiko", null, MentionKind.Mention))
-        assertEquals("Mentioned everyone", mentionTypeLine(MentionKind.Everyone))
-        assertEquals("aiko in #general", mentionTitle("aiko", "general", MentionKind.Everyone))
-        assertEquals("aiko mentioned everyone", mentionTitle("aiko", null, MentionKind.Everyone))
-        assertEquals("Mentioned everyone: lunch?", mentionPreview("lunch?", "general", MentionKind.Everyone))
-        assertEquals("Mentioned everyone", mentionPreview(" ", "general", MentionKind.Everyone))
-        assertEquals("the title already says it", "lunch?", mentionPreview("lunch?", null, MentionKind.Everyone))
-        assertEquals("lunch?", mentionPreview("lunch?", "general", MentionKind.Mention))
-        assertEquals("Someone new message", mentionTitle(null, "", MentionKind.ChannelMessage))
+    fun aRowSaysWhatItsEndShows() {
         assertEquals("2 new messages, online", dmTrailingLabel(dm("a", 1, unread = 2).copy(online = true)))
         assertEquals("2 new messages, idle", dmTrailingLabel(dm("a", 1, unread = 2).copy(online = true, idle = true)))
         assertEquals("1 new message", dmTrailingLabel(dm("a", 1, unread = 1)))

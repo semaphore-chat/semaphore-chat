@@ -14,6 +14,7 @@ use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::friends::{friends_list, no_match};
 use semaphore_core::model::{FriendRequestRow, FriendRow, LoadState, UserView};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
@@ -65,29 +66,6 @@ pub fn last_seen(now_ms: i64, seen_ms: Option<i64>) -> String {
     } else {
         "seen just now".to_owned()
     }
-}
-
-/// Whether `user` matches what was typed in the list's search: their name or username, any case.
-fn matches(user: &UserView, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
-    let query = query.to_lowercase();
-    user.username.to_lowercase().contains(&query)
-        || user
-            .display_name
-            .as_deref()
-            .is_some_and(|name| name.to_lowercase().contains(&query))
-}
-
-/// The friends a tab lists, in the server's order: everyone for All, the online ones (idle
-/// included) for Online, and only those matching `query`.
-pub fn filter_friends(rows: &[FriendRow], online_only: bool, query: &str) -> Vec<FriendRow> {
-    rows.iter()
-        .filter(|row| !online_only || row.online)
-        .filter(|row| matches(&row.user, query))
-        .cloned()
-        .collect()
 }
 
 /// A list section's heading: "Incoming 2", or an instance with its dot and count.
@@ -537,54 +515,37 @@ impl FriendsPanel {
     }
 
     fn no_match(&self, cx: &App) -> AnyElement {
-        text(
-            Variant::Body2,
-            format!("No one matches \u{201c}{}\u{201d}.", self.query),
-        )
-        .px(spacing(1.5))
-        .py(spacing(2.))
-        .text_color(cx.sem().role.text_secondary)
-        .into_any_element()
+        text(Variant::Body2, no_match(&self.query))
+            .px(spacing(1.5))
+            .py(spacing(2.))
+            .text_color(cx.sem().role.text_secondary)
+            .into_any_element()
     }
 
     fn friends_body(
         &self,
-        online_only: bool,
+        tab: FriendsTab,
         touch: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if self.view.friends.is_empty() {
-            return vec![
-                empty_state(
-                    "friends-empty",
-                    LoungeIcon::Users,
-                    "No friends yet",
-                    "Add someone by their username and they'll show up here once they accept.",
-                    Some(
-                        self.add_friend_button("friends-empty-add", cx)
-                            .into_any_element(),
-                    ),
-                    cx,
-                )
-                .into_any_element(),
-            ];
-        }
-        let rows = filter_friends(&self.view.friends, online_only, &self.query);
+        let rows = friends_list(&self.view, tab, &self.query).friends;
         if rows.is_empty() {
-            if !self.query.is_empty() {
+            // A search that found nothing, unless the tab has nothing to search.
+            if !self.query.is_empty() && !friends_list(&self.view, tab, "").friends.is_empty() {
                 return vec![self.no_match(cx)];
             }
-            return vec![
-                empty_state(
-                    "friends-online-empty",
-                    LoungeIcon::Smile,
-                    "No friends online",
-                    "Nobody's around right now. Friends show up here when they come online.",
-                    None,
-                    cx,
+            let (title, hint) = tab.empty();
+            let (id, icon, action) = if tab == FriendsTab::Online {
+                ("friends-online-empty", LoungeIcon::Smile, None)
+            } else {
+                let add = self.add_friend_button("friends-empty-add", cx);
+                (
+                    "friends-empty",
+                    LoungeIcon::Users,
+                    Some(add.into_any_element()),
                 )
-                .into_any_element(),
-            ];
+            };
+            return vec![empty_state(id, icon, title, hint, action, cx).into_any_element()];
         }
         let now = self.clock.now_ms();
         let instance = if self.instance.is_empty() {
@@ -612,8 +573,8 @@ impl FriendsPanel {
                 empty_state(
                     "friends-pending-empty",
                     LoungeIcon::History,
-                    "No pending requests",
-                    "Requests you send and receive wait here until someone answers.",
+                    FriendsTab::Pending.empty().0,
+                    FriendsTab::Pending.empty().1,
                     None,
                     cx,
                 )
@@ -621,13 +582,8 @@ impl FriendsPanel {
             ];
         }
         let now = self.clock.now_ms();
-        let keep = |rows: &[FriendRequestRow]| -> Vec<FriendRequestRow> {
-            rows.iter()
-                .filter(|row| matches(&row.user, &self.query))
-                .cloned()
-                .collect()
-        };
-        let (incoming, outgoing) = (keep(&self.view.incoming), keep(&self.view.outgoing));
+        let list = friends_list(&self.view, FriendsTab::Pending, &self.query);
+        let (incoming, outgoing) = (list.incoming, list.outgoing);
         if incoming.is_empty() && outgoing.is_empty() {
             return vec![self.no_match(cx)];
         }
@@ -675,21 +631,15 @@ impl FriendsPanel {
                 empty_state(
                     "friends-blocked-empty",
                     LoungeIcon::Ban,
-                    "You haven't blocked anyone",
-                    "People you block show up here. You can unblock them at any time.",
+                    FriendsTab::Blocked.empty().0,
+                    FriendsTab::Blocked.empty().1,
                     None,
                     cx,
                 )
                 .into_any_element(),
             ];
         }
-        let rows: Vec<_> = self
-            .view
-            .blocked
-            .iter()
-            .filter(|row| matches(&row.user, &self.query))
-            .cloned()
-            .collect();
+        let rows = friends_list(&self.view, FriendsTab::Blocked, &self.query).blocked;
         if rows.is_empty() {
             return vec![self.no_match(cx)];
         }
@@ -913,11 +863,7 @@ impl Render for FriendsPanel {
         let search = self.search_field(window, cx);
         let add = self.adding.then(|| self.add_form(window, cx));
         let header = self.header(touch, cx);
-        let placeholder = match self.tab {
-            FriendsTab::Pending => "Search requests",
-            FriendsTab::Blocked => "Search blocked users",
-            _ => "Search friends",
-        };
+        let placeholder = self.tab.search_placeholder();
         // Nothing to search on an empty tab: its empty state says so.
         let something = match self.tab {
             FriendsTab::Online | FriendsTab::All => !self.view.friends.is_empty(),
@@ -971,8 +917,8 @@ impl Render for FriendsPanel {
                 cx,
             )],
             (LoadState::Ready, None) => match self.tab {
-                FriendsTab::Online => self.friends_body(true, touch, cx),
-                FriendsTab::All => self.friends_body(false, touch, cx),
+                FriendsTab::Online => self.friends_body(FriendsTab::Online, touch, cx),
+                FriendsTab::All => self.friends_body(FriendsTab::All, touch, cx),
                 FriendsTab::Pending => self.requests_body(touch, cx),
                 FriendsTab::Blocked => self.blocked_body(touch, cx),
             },

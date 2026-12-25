@@ -40,7 +40,7 @@ import app.semaphorechat.android.screens.LoungeScreen
 import app.semaphorechat.android.screens.MentionAction
 import app.semaphorechat.android.screens.MentionItem
 import app.semaphorechat.android.screens.MentionOptions
-import app.semaphorechat.android.screens.dmName
+import app.semaphorechat.android.screens.inboxRows
 
 /** Friday 18 September 2026, 20:30 UTC: "now" in every inbox story. */
 private const val NOW = 1_789_763_400_000L
@@ -105,17 +105,24 @@ private fun Inbox(model: InboxModel, friends: FriendsSummary? = null) = InboxScr
 )
 
 private fun ready(tab: InboxTab, dms: List<DmItem> = DMS, mentions: List<MentionItem> = MENTIONS, counts: InboxCounts = COUNTS) =
-    InboxModel(tab = tab, counts = counts, dms = Load.Ready(dms), mentions = Load.Ready(mentions))
+    InboxModel(
+        tab = tab,
+        counts = counts,
+        dms = Load.Ready(dms),
+        mentions = Load.Ready(mentions),
+        // The app's order is core's; a story puts its rows newest first.
+        order = inboxRows(InboxTab.All, dms, mentions, emptyList()).sortedByDescending { it.atMs }.map { it.key },
+    )
 
 private const val LONG_NAME = "Someone With A Name Long Enough To Never Fit On One Phone Row"
 
 /** A long list: names, previews and counts that overflow, and groups of every size. */
 private val LONG_DMS = listOf(
     DmItem("l1", LONG_NAME, false, listOf(DmPerson("u-long", LONG_NAME)), "A preview that goes on and on well past the end of the row, as messages do", NOW - MINUTE, unread = 120, online = true),
-    DmItem("l2", dmName(null, true, listOf("Priya Raman", "Sam")), true, listOf(PRIYA, SAM), "You: two people", NOW - 2 * MINUTE),
+    DmItem("l2", "Priya Raman, Sam", true, listOf(PRIYA, SAM), "You: two people", NOW - 2 * MINUTE),
     DmItem(
         "l3",
-        dmName(null, true, listOf("Priya Raman", "Sam", "Noor", "Diego", "gracie")),
+        "Priya Raman, Sam + 3",
         true,
         listOf(PRIYA, SAM, NOOR, DIEGO, GRACE),
         "Noor: five of us",

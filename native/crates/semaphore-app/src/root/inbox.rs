@@ -25,6 +25,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::commands::social::user_is_idle;
+use semaphore_core::friends::online_count;
 use semaphore_core::model::{
     Conversation, FriendRequestAlert, LoadState, MessageLink, NotificationKind, NotifySound,
     OsNotification, SessionState, ViewKey,
@@ -559,7 +560,7 @@ impl AppRoot {
         };
         let friends = core.friends();
         let friend_requests = friends.incoming.len() as u32;
-        let friends_online = friends.friends.iter().filter(|row| row.online).count() as u32;
+        let friends_online = online_count(&friends);
         let in_call = dm_in_call(&core.voice());
         inbox.update(cx, |inbox, cx| {
             inbox.set_in_call(in_call, cx);

@@ -13,7 +13,7 @@
 use super::lines::{MemberGroups, group_summaries};
 use super::{Act, Face, MemberSummary, MembersIsland, Retry, Rows, column, focused};
 use crate::dms::face::presence_of;
-use crate::dms::names::{dm_name, row_title, user_name};
+use crate::dms::names::{dm_name, user_name};
 use crate::kit::tipped_mark;
 use crate::kit::{
     Avatar, AvatarSize, AvatarStack, Badge, Button, ButtonSize, ChatPane, ControlSize, IconButton,
@@ -27,9 +27,10 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use jiff::ToSpan as _;
+use semaphore_core::inbox::{MENTIONS_FAILED, MESSAGES_FAILED, dm_preview};
 use semaphore_core::model::{
-    Conversation, DmList, DmPresence, DmRow, LoadState, MessageLink, NotificationKind,
-    NotificationList, NotificationRow, ProfileView, UserView, VoiceRoom, VoiceStatus, VoiceView,
+    Conversation, DmList, DmPresence, DmRow, LoadState, MessageLink, NotificationList,
+    NotificationRow, ProfileView, UserView, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_design::lounge::ICON_SM;
 use semaphore_design::{LoungeIcon, person_colour};
@@ -38,44 +39,11 @@ use std::rc::Rc;
 // ---------------------------------------------------------------------------------------------
 // The model
 
-/// The inbox's tabs, in the web's order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum InboxTab {
-    #[default]
-    All,
-    Messages,
-    Mentions,
-}
+pub use semaphore_core::inbox::{
+    InboxRow, InboxTab, MentionItem, inbox_rows, is_mention_notification, mention_item,
+};
 
 pub const INBOX_TABS: [InboxTab; 3] = [InboxTab::All, InboxTab::Messages, InboxTab::Mentions];
-
-impl InboxTab {
-    pub fn label(self) -> &'static str {
-        match self {
-            InboxTab::All => "All",
-            InboxTab::Messages => "Messages",
-            InboxTab::Mentions => "Mentions",
-        }
-    }
-
-    /// The empty face's title and body, in the web's words.
-    pub fn empty(self) -> (&'static str, &'static str) {
-        match self {
-            InboxTab::All => (
-                "Nothing here yet",
-                "Direct messages and mentions of you show up here.",
-            ),
-            InboxTab::Messages => (
-                "No messages yet",
-                "Your direct messages and group chats show up here.",
-            ),
-            InboxTab::Mentions => (
-                "No mentions yet",
-                "When someone @mentions you or replies in your thread, it shows up here.",
-            ),
-        }
-    }
-}
 
 /// Unread messages in DMs and groups, channel mentions, and their sum (the inbox badge;
 /// design F5: a DM is counted once).
@@ -96,130 +64,6 @@ pub fn inbox_counts(dms: &[DmRow], mentions: u32) -> InboxCounts {
         mentions,
         total: unread_total(direct_messages, mentions),
     }
-}
-
-/// A mention's row: "aiko in #general", the message, when, and where it goes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MentionItem {
-    pub id: String,
-    pub title: String,
-    pub preview: String,
-    pub author: Option<UserView>,
-    pub at_ms: i64,
-    pub read: bool,
-    /// A `@user`/`@everyone` mention: the only kinds the Mentions count includes.
-    pub is_mention: bool,
-    pub link: MessageLink,
-    pub parent_message_id: Option<String>,
-}
-
-/// The notification's kind, as the old page names it.
-fn kind_line(kind: NotificationKind) -> &'static str {
-    match kind {
-        NotificationKind::Mention => "Mentioned you",
-        NotificationKind::MentionEveryone => "Mentioned everyone",
-        NotificationKind::DirectMessage => "Sent a message",
-        NotificationKind::ChannelMessage => "New message",
-        NotificationKind::ThreadReply => "Replied in a thread",
-        NotificationKind::IncomingCall => "Called you",
-    }
-}
-
-/// Whether a notification belongs on the Mentions tab: thread replies anywhere, and channel
-/// messages, mentions and calls in channels; never a DM's own message or an incoming call. Pure.
-pub fn is_mention_notification(row: &NotificationRow) -> bool {
-    if row.kind == NotificationKind::ThreadReply {
-        return true;
-    }
-    !matches!(
-        row.kind,
-        NotificationKind::DirectMessage | NotificationKind::IncomingCall
-    ) && !matches!(row.link.conversation, Conversation::DirectMessage { .. })
-}
-
-/// A notification as a mention row, or none when it is a DM's. Pure.
-pub fn mention_item(row: &NotificationRow) -> Option<MentionItem> {
-    if !is_mention_notification(row) {
-        return None;
-    }
-    let who = row
-        .author
-        .display_name
-        .clone()
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| row.author.username.clone());
-    let where_ = row.channel_name.as_deref().map(|name| format!("#{name}"));
-    let thread = row.kind == NotificationKind::ThreadReply;
-    let title = match where_.as_deref() {
-        None => format!("{who} {}", kind_line(row.kind).to_lowercase()),
-        Some(channel) if thread => format!("{who} replied in {channel}"),
-        Some(channel) => format!("{who} in {channel}"),
-    };
-    let preview = row.preview.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(MentionItem {
-        id: row.id.clone(),
-        title,
-        // `@here` and `@channel` say so here: the title has no room for it beside the channel.
-        preview: if preview.is_empty() {
-            kind_line(row.kind).to_owned()
-        } else if row.kind == NotificationKind::MentionEveryone && row.channel_name.is_some() {
-            format!("{}: {preview}", kind_line(row.kind))
-        } else {
-            preview
-        },
-        author: Some(row.author.clone()),
-        at_ms: row.created_at_ms,
-        read: row.read,
-        is_mention: matches!(
-            row.kind,
-            NotificationKind::Mention | NotificationKind::MentionEveryone
-        ),
-        link: row.link.clone(),
-        parent_message_id: row.parent_message_id.clone(),
-    })
-}
-
-/// One row of the list: a conversation or a mention.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InboxRow {
-    Dm { key: String, dm: DmRow },
-    Mention { key: String, mention: MentionItem },
-}
-
-impl InboxRow {
-    pub fn key(&self) -> &str {
-        match self {
-            InboxRow::Dm { key, .. } | InboxRow::Mention { key, .. } => key,
-        }
-    }
-
-    pub fn at_ms(&self) -> i64 {
-        match self {
-            InboxRow::Dm { dm, .. } => dm.last_message.as_ref().map_or(0, |last| last.sent_at_ms),
-            InboxRow::Mention { mention, .. } => mention.at_ms,
-        }
-    }
-}
-
-/// The rows a tab shows, newest first; All merges both. Pure.
-pub fn inbox_rows(tab: InboxTab, dms: &[DmRow], mentions: &[NotificationRow]) -> Vec<InboxRow> {
-    let mut rows: Vec<InboxRow> = Vec::new();
-    if tab != InboxTab::Mentions {
-        rows.extend(dms.iter().map(|dm| InboxRow::Dm {
-            key: format!("dm:{}", dm.id),
-            dm: dm.clone(),
-        }));
-    }
-    if tab != InboxTab::Messages {
-        rows.extend(mentions.iter().filter_map(|row| {
-            mention_item(row).map(|mention| InboxRow::Mention {
-                key: format!("mention:{}", mention.id),
-                mention,
-            })
-        }));
-    }
-    rows.sort_by_key(|row| std::cmp::Reverse(row.at_ms()));
-    rows
 }
 
 /// What the list shows of its loads: an error wins, then loading; with everything settled the rows
@@ -285,30 +129,9 @@ pub fn new_messages(count: u32) -> String {
     }
 }
 
-/// A DM row's preview: the newest message's words, prefixed in a group by who sent it ("You: ").
-/// Pure.
+/// A DM row's second line. Pure.
 pub fn dm_preview_line(row: &DmRow, me: Option<&str>) -> String {
-    let Some(last) = &row.last_message else {
-        return "No messages yet".to_owned();
-    };
-    let words = last.text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let words = if words.is_empty() {
-        "Message".to_owned()
-    } else {
-        words
-    };
-    if !row.is_group {
-        return words;
-    }
-    if me == Some(last.author_id.as_str()) {
-        format!("You: {words}")
-    } else {
-        row.members
-            .iter()
-            .find(|member| member.id == last.author_id)
-            .map(|member| format!("{}: {words}", user_name(member)))
-            .unwrap_or(words)
-    }
+    dm_preview(row, me).unwrap_or_else(|| "No messages yet".to_owned())
 }
 
 /// The DM whose call this device is in (connecting or connected). Pure.
@@ -580,7 +403,7 @@ impl InboxLeft {
     fn dm_row(&self, row: &DmRow, rows: &Rows, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let selected = self.selected.as_deref() == Some(row.id.as_str());
-        let title = row_title(row);
+        let title = dm_name(row).label();
         let in_call = self.in_call.as_deref() == Some(row.id.as_str());
         let preview = dm_preview_line(row, self.me.as_deref());
         let time = row
@@ -819,9 +642,9 @@ impl InboxLeft {
                     .ok();
                 });
                 let title = if self.tab == InboxTab::Mentions {
-                    "Couldn't load mentions"
+                    MENTIONS_FAILED
                 } else {
-                    "Couldn't load your messages"
+                    MESSAGES_FAILED
                 };
                 Face::Error(message.clone(), retry)
                     .view("inbox-load")

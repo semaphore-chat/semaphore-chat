@@ -17,6 +17,8 @@ pub mod composer;
 pub mod deep_links;
 pub mod emoji;
 pub mod events;
+pub mod friends;
+pub mod inbox;
 pub mod invites;
 pub mod lifecycle;
 pub mod links;

@@ -102,6 +102,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.semaphore.dmLabel
 import uniffi.semaphore.Conversation
 
 private val NO_PRIVACY: kotlinx.coroutines.flow.StateFlow<PrivacyModel> = kotlinx.coroutines.flow.MutableStateFlow(PrivacyModel())
@@ -453,7 +454,7 @@ internal fun LoungeDetail(
                 isGroup = ringHere?.isGroup ?: row?.isGroup ?: false,
                 elsewhere = calls.call?.roomName?.takeIf { !here },
             )
-            val name = row?.let { dmItem(it, null).name }.orEmpty()
+            val name = row?.let { dmLabel(it) }.orEmpty()
             val header = row?.let { ChatHeaderModel(name, dm = dmHeader(it), call = callModel, firstLevel = firstLevel) }
                 ?: ChatHeaderModel("", dm = DmHeaderModel(isGroup = false, people = emptyList()), call = callModel, firstLevel = firstLevel)
             val callActions = DmCallActions(

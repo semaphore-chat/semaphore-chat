@@ -70,6 +70,7 @@ mod design;
 mod dms;
 mod emoji;
 mod gifs_w7;
+mod inbox;
 mod media;
 mod notify;
 mod onboarding;
@@ -1687,6 +1688,7 @@ mod tests {
             ("dms.rs", include_str!("dms.rs")),
             ("emoji.rs", include_str!("emoji.rs")),
             ("gifs_w7.rs", include_str!("gifs_w7.rs")),
+            ("inbox.rs", include_str!("inbox.rs")),
             ("media.rs", include_str!("media.rs")),
             ("notify.rs", include_str!("notify.rs")),
             ("onboarding.rs", include_str!("onboarding.rs")),

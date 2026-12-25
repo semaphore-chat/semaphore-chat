@@ -1,7 +1,7 @@
 //! The conversation header, after `DMChatHeader.tsx`. US2 adds a group's overflow menu: "Add people"
 //! and "Leave group" (the latter behind a confirm).
 
-use super::names::dm_title;
+use super::names::{dm_name, dm_title};
 use super::{DmHeader, DmHeaderEvent, DmHeaderState};
 use crate::community_settings::common::Confirm;
 use crate::kit::with_tip;
@@ -148,7 +148,7 @@ impl Render for DmHeader {
                 .truncate()
                 .into_any_element(),
             DmHeaderState::Ready(row) => {
-                let title = text(Variant::H6, dm_title(row))
+                let title = text(Variant::H6, dm_name(row).label())
                     .font_weight(FontWeight(600.))
                     .text_color(sem.role.text)
                     .min_w_0()

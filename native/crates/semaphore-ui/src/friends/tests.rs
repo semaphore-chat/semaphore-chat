@@ -204,32 +204,6 @@ fn a_requests_line_names_the_instance_and_the_day_in_lower_case() {
 }
 
 #[test]
-fn online_keeps_the_online_ones_and_search_matches_name_or_username_in_any_case() {
-    let rows = view().friends;
-    let ids =
-        |rows: Vec<FriendRow>| -> Vec<String> { rows.into_iter().map(|row| row.user.id).collect() };
-    assert_eq!(ids(filter_friends(&rows, true, "")), ["u-ava"]);
-    assert_eq!(
-        ids(filter_friends(&rows, false, "")),
-        ["u-ava", "u-ben", "u-gus"]
-    );
-    assert_eq!(
-        ids(filter_friends(&rows, false, "GREY")),
-        ["u-gus"],
-        "display name"
-    );
-    assert_eq!(
-        ids(filter_friends(&rows, false, "Be")),
-        ["u-ben"],
-        "username"
-    );
-    assert!(
-        filter_friends(&rows, true, "gus").is_empty(),
-        "offline and Online"
-    );
-}
-
-#[test]
 fn each_match_offers_what_fits_where_this_user_stands() {
     let view = view();
     assert_eq!(
@@ -392,15 +366,6 @@ fn show(
     rig.with(cx, |panel, _, cx| {
         panel.update(cx, |panel, cx| panel.set_tab(tab, cx))
     });
-}
-
-#[test]
-fn an_idle_friend_stays_in_the_online_tab() {
-    let mut rows = view().friends;
-    rows[0].idle = true;
-    let online = filter_friends(&rows, true, "");
-    assert_eq!(online.len(), 1);
-    assert!(online[0].idle, "idle is online, still listed under Online");
 }
 
 #[gpui_kit::test]
@@ -591,9 +556,11 @@ fn every_tab_has_its_empty_state(cx: &mut TestAppContext) {
         })
     });
     assert!(
-        rig.has(cx, "friends-empty"),
-        "Online with no friends at all"
+        rig.has(cx, "friends-online-empty"),
+        "Online with no friends at all, as core says"
     );
+    show(&rig, cx, FriendsTab::All);
+    assert!(rig.has(cx, "friends-empty"));
     rig.click(cx, "friends-empty-add");
     assert!(
         rig.has(cx, "add-friend-form"),
