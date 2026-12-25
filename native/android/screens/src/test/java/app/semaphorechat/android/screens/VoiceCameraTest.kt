@@ -363,12 +363,13 @@ class VoiceCameraTest {
                         onlySharing = false,
                         onOnlySharing = { asked += it },
                         onVoiceSettings = { settings++ },
+                        words = TEST_DEVICE_WORDS,
                     )
                 }
             }
         }
-        rule.onNodeWithText(CallDetailsText.ONLY_SHARING).performClick()
-        rule.onNodeWithText(CallDetailsText.VOICE_SETTINGS).performClick()
+        rule.onNodeWithText(TEST_DEVICE_WORDS.onlyShowSharing).performClick()
+        rule.onNodeWithText(TEST_DEVICE_WORDS.voiceAndVideoSettings).performClick()
         assertEquals(listOf(true), asked)
         assertEquals(1, settings)
     }

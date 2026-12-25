@@ -123,9 +123,7 @@ object UpdateText {
     const val CHECK_RELEASE_PAGE = "Check the release page for the new version."
     const val CHECK_NOW = "Check now"
     const val CHECKING = "Checking for updates…"
-    const val NOT_CHECKED = "Not checked yet."
     const val UP_TO_DATE = "You're on the latest version."
-    const val AUTOMATIC = "Check for updates automatically"
     const val AUTOMATIC_DESCRIPTION =
         "Looks for a new version when the app opens and every few hours."
     const val INSTALL_PERMISSION =
@@ -170,6 +168,14 @@ fun updateCheckDue(automatic: Boolean, enabled: Boolean, lastChecked: Long, now:
 
 /** Six hours, the desktop updater's mobile-sized stand-in for its hourly check. */
 const val UPDATE_CHECK_INTERVAL_MS: Long = 6 * 60 * 60 * 1000L
+
+/** Words of the update settings and the call's options that core writes for both apps. */
+data class DeviceWords(
+    val automaticUpdateChecks: String,
+    val updateNotChecked: String,
+    val onlyShowSharing: String,
+    val voiceAndVideoSettings: String,
+)
 
 /** Settings > Updates as drawn: the automatic switch and the current update state. */
 data class UpdateSettingsModel(

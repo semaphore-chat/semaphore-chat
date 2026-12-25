@@ -35,6 +35,7 @@ use semaphore_core::model::{
     CallControl, CallControls, ControlAction, ControlReason, ControlState, LocalShare, ReplayState,
     VoiceStatus,
 };
+use semaphore_core::wording::VOICE_AND_VIDEO_SETTINGS;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     self as t, CONTROL_SM, ICON_MD, LAYOUT_GUTTER, LAYOUT_LEFT_COLUMN, SPACE_MD, SPACE_XS,
@@ -416,7 +417,7 @@ fn more_entries(
     entries.push(
         MenuItem::new(
             "call-bar-more-settings",
-            "Voice and video settings",
+            VOICE_AND_VIDEO_SETTINGS,
             move |_, _| settings.open_settings(),
         )
         .icon(LoungeIcon::Settings)

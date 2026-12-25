@@ -207,7 +207,7 @@ fun SettingsHost(
         SettingsSection.Voice -> VoiceSettingsHost(model)
         SettingsSection.Updates -> {
             if (updates == null) {
-                UpdatesScreen(UpdateSettingsModel(), UpdateSettingsActions(), onBack = model::back)
+                UpdatesScreen(UpdateSettingsModel(), UpdateSettingsActions(), DEVICE_WORDS, onBack = model::back)
             } else {
                 val state by updates.state.collectOnMain()
                 val automatic by updates.automatic.collectOnMain()
@@ -224,7 +224,7 @@ fun SettingsHost(
                         },
                     )
                 }
-                UpdatesScreen(UpdateSettingsModel(automatic, state), actions, onBack = model::back)
+                UpdatesScreen(UpdateSettingsModel(automatic, state), actions, DEVICE_WORDS, onBack = model::back)
             }
         }
     }

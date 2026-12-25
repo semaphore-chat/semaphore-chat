@@ -11,6 +11,7 @@ use crate::update::{ReadyHow, UpdateStatus, copy_label};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::wording::{AUTOMATIC_UPDATE_CHECKS, UPDATE_NOT_CHECKED};
 use semaphore_design::LoungeIcon;
 
 /// What the Server section says before its details: one server at a time, and what
@@ -147,7 +148,7 @@ impl Render for DesktopAppSettings {
         let (severity, mut summary) = state.update.summary();
         // A build that checks, before its first check (for good while automatic checks are off).
         if state.update_enabled && state.update == UpdateStatus::Unknown {
-            summary = "Not checked yet.".into();
+            summary = UPDATE_NOT_CHECKED.into();
         }
         let (icon, tone) = match severity {
             Severity::Danger => (LoungeIcon::CircleAlert, sem.role.danger),
@@ -179,7 +180,7 @@ impl Render for DesktopAppSettings {
             switch_row(
                 Switch::new(
                     "desktop-auto-update",
-                    "Check for updates automatically",
+                    AUTOMATIC_UPDATE_CHECKS,
                     state.auto_update,
                 )
                 .label_hidden()
@@ -188,7 +189,7 @@ impl Render for DesktopAppSettings {
                         .update(cx, |_, cx| cx.emit(DesktopAppEvent::SetAutoUpdate(on)))
                         .ok();
                 }),
-                "Check for updates automatically",
+                AUTOMATIC_UPDATE_CHECKS,
                 Some("Looks for a new version when the app opens and every hour.".into()),
                 cx,
             )
