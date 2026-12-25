@@ -528,10 +528,21 @@ class ComposerStore(
      * with the file; when null it is read now ([shareReceiveLimit]: one not known refuses nothing).
      */
     fun attach(picks: List<PickedFile>, maxFileBytes: Long? = null) {
-        if (picks.isEmpty()) return
         synchronized(lock) {
             // An edit can't add files (its attach button is hidden; a late pick is dropped).
-            if (closed || mode is ComposerMode.Editing) {
+            if (mode is ComposerMode.Editing) {
+                discard(picks)
+                return
+            }
+        }
+        take(picks, maxFileBytes)
+    }
+
+    /** [attach], an open edit or not: its files are put aside with the draft. */
+    private fun take(picks: List<PickedFile>, maxFileBytes: Long?) {
+        if (picks.isEmpty()) return
+        synchronized(lock) {
+            if (closed) {
                 discard(picks)
                 return
             }
@@ -755,17 +766,26 @@ class ComposerStore(
 
     /**
      * What another app shared (#1178): [text] added to the draft (after what is there, on a line of
-     * its own) and [picks] to the tray, unsent, with [problem] under it. An open edit ends first: shared content is a new
-     * message's. A reply stays open, as it would for typing.
+     * its own) and [picks] to the tray, unsent, with [problem] under it. Shared content is a new message's: an
+     * untouched edit ends first; one with changed words stays open, and the share joins the draft put aside for
+     * it. A reply stays open, as it would for typing.
      */
     fun share(text: String?, picks: List<PickedFile>, maxFileBytes: Long? = null, problem: String? = null) {
-        if (synchronized(lock) { mode is ComposerMode.Editing }) cancelMode()
-        if (!text.isNullOrEmpty()) {
-            val current = draft.text
-            val joined = if (current.isBlank()) text else current.trimEnd() + "\n" + text
-            setField(TextFieldValue(joined, TextRange(joined.length)), signal = false, suggest = false)
+        if (synchronized(lock) { mode is ComposerMode.Editing && !unsavedEdit() }) cancelMode()
+        fun joined(current: String, added: String) = if (current.isBlank()) added else current.trimEnd() + "\n" + added
+        val editing = synchronized(lock) {
+            val held = stash.takeIf { mode is ComposerMode.Editing } ?: return@synchronized false
+            if (!text.isNullOrEmpty()) {
+                val words = joined(held.draft.text, text)
+                stash = Stash(TextFieldValue(words, TextRange(words.length)), held.picked, held.files, held.fileProblem, held.reply)
+            }
+            true
         }
-        attach(picks, maxFileBytes)
+        if (!editing && !text.isNullOrEmpty()) {
+            val words = joined(draft.text, text)
+            setField(TextFieldValue(words, TextRange(words.length)), signal = false, suggest = false)
+        }
+        take(picks, maxFileBytes)
         // Why some of the share didn't come along (a file too large, unreadable).
         if (problem != null) {
             synchronized(lock) {
@@ -979,9 +999,11 @@ class ComposerStore(
 
     /**
      * Reply to [messageId]: the bar shows [author] and the first line of [text], and the next send
-     * carries the reply. What is typed stays; an edit that was open ends first (Discord's way).
+     * carries the reply. What is typed stays; an edit that was open ends first (Discord's way), unless
+     * its words were changed: then it stays and no reply starts, so nothing typed is lost.
      */
     fun reply(messageId: String, author: String, text: String) {
+        if (synchronized(lock) { unsavedEdit() }) return
         if (synchronized(lock) { mode is ComposerMode.Editing }) cancelMode()
         synchronized(lock) {
             mode = ComposerMode.Replying(messageId, author, replyLine(text))
@@ -1033,6 +1055,10 @@ class ComposerStore(
         }
         setField(back, signal = false, suggest = false)
     }
+
+    /** An edit is open and its words are no longer the message's. Under [lock]. */
+    private fun unsavedEdit() =
+        mode is ComposerMode.Editing && wellFormed(draft.text).trim() != wellFormed(editOriginal).trim()
 
     /** Leaves edit mode, restoring what was put aside; returns the field to show. Under [lock]. */
     private fun endEdit(): TextFieldValue {
@@ -1179,7 +1205,7 @@ class ComposerStore(
             if (access == ComposerAccess.Open || mode == ComposerMode.Normal) return
             // An edit closed under the reader (a timeout): changed words are kept for later.
             val editing = mode as? ComposerMode.Editing
-            if (editing != null && wellFormed(draft.text).trim() != wellFormed(editOriginal).trim()) {
+            if (editing != null && unsavedEdit()) {
                 keep(Refused(editing.messageId, draft.text, picked.toList(), editOriginal, editing.allowBlank))
             }
             true

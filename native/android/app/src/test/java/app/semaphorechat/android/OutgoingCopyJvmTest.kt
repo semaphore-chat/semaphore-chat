@@ -7,6 +7,9 @@
 
 package app.semaphorechat.android
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import app.semaphorechat.android.screens.ComposerMode
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -380,6 +383,41 @@ class OutgoingCopyJvmTest {
             "File \"VID.mp4\" exceeds the 1 MB size limit\n1 file can't be shared from there",
             composer.state.value.fileProblem,
         )
+    }
+
+    @Test
+    fun aReplyDuringAChangedEditLeavesTheEditOpen() {
+        val composer = composer()
+        composer.userTypes(TextFieldValue("the draft", TextRange(9)))
+        assertTrue(composer.startEdit("m1", hasAttachments = false))
+        composer.reply("m2", "Sam", "theirs")
+        assertEquals("an unchanged edit ends", ComposerMode.Replying("m2", "Sam", "theirs"), composer.state.value.mode)
+        assertEquals("the draft", composer.draft.text)
+
+        assertTrue(composer.startEdit("m1", hasAttachments = false))
+        composer.fieldShows(composer.draft)
+        composer.userTypes(TextFieldValue("old words, better", TextRange(17)))
+        composer.reply("m1", "Me", "old words")
+        assertEquals(ComposerMode.Editing("m1", false), composer.state.value.mode)
+        assertEquals("old words, better", composer.draft.text)
+        composer.close()
+    }
+
+    @Test
+    fun aShareDuringAChangedEditGoesToTheDraft() {
+        val composer = composer()
+        composer.userTypes(TextFieldValue("the draft", TextRange(9)))
+        assertTrue(composer.startEdit("m1", hasAttachments = false))
+        composer.fieldShows(composer.draft)
+        composer.userTypes(TextFieldValue("old words, better", TextRange(17)))
+        composer.share("a link", listOf(PickedFile("a.txt", 1, "text/plain") { ByteArray(1) }))
+        assertEquals(ComposerMode.Editing("m1", false), composer.state.value.mode)
+        assertEquals("old words, better", composer.draft.text)
+        assertTrue(composer.names().isEmpty())
+        composer.cancelMode()
+        assertEquals("the draft\na link", composer.draft.text)
+        assertEquals(listOf("a.txt"), composer.names())
+        composer.close()
     }
 
     @Test

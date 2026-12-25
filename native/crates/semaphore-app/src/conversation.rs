@@ -2344,6 +2344,30 @@ mod tests {
         assert!(sibling <= Duration::from_secs(30) && sibling > Duration::from_secs(29));
     }
 
+    /// An edit has its own box in its row, so a reply takes no typed words from it.
+    #[gpui_kit::test]
+    fn a_reply_leaves_the_edited_words_alone(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let rows = vec![message_row(1, "p"), message_row(2, "q")];
+        open_with_rows(&rig, cx, channel("ch"), rows);
+        let edit = start_pane_edit(&rig, cx, Which::Main, "p", "old", Vec::new());
+        focus_composer(&rig, cx, &edit);
+        type_text(&rig, cx, " and new");
+        let list = rig
+            .pane
+            .read_with(cx, |pane, _| pane.list.clone().expect("a list"));
+        list.update(cx, |_, cx| {
+            cx.emit(MessageListEvent::Reply {
+                message_id: "q".into(),
+            })
+        });
+        rig.draw(cx);
+        let value = cx.update(|cx| edit.read(cx).value(cx));
+        assert_eq!(value.as_ref(), "old and new");
+        rig.pane
+            .read_with(cx, |pane, _| assert!(pane.editing.is_some()));
+    }
+
     #[gpui_kit::test]
     fn opening_a_thread_mid_wait_gives_it_the_remaining_time(cx: &mut TestAppContext) {
         let rig = pane_rig(cx, 900.);

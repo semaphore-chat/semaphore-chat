@@ -125,6 +125,8 @@ pub struct Composer {
     seen_composing: bool,
 
     in_flight: Option<InFlight>,
+    /// A picked GIF is on its way: it holds the box under slow mode as a text send does.
+    gif_sending: bool,
     error: Option<SharedString>,
     slowmode: Option<Duration>,
     slowmode_until: Option<Instant>,
@@ -203,6 +205,7 @@ impl Composer {
             seen: (SharedString::default(), 0),
             seen_composing: false,
             in_flight: None,
+            gif_sending: false,
             error: None,
             slowmode: None,
             slowmode_until: None,
@@ -572,6 +575,26 @@ impl Composer {
         let until = self.slowmode_until?;
         let now = cx.background_executor().now();
         (until > now).then(|| until - now)
+    }
+
+    /// Whether a picked GIF may go now, as a text send may: not during the slow-mode wait, nor
+    /// while a send that will start one is out. After `true`, call `Composer::gif_settled`.
+    pub fn claim_gif_send(&mut self, cx: &App) -> bool {
+        let held = self.slowmode.is_some() && (self.gif_sending || self.in_flight.is_some());
+        if held || self.slowmode_left(cx).is_some() {
+            return false;
+        }
+        self.gif_sending = true;
+        true
+    }
+
+    /// Answers a claimed GIF send: one that went starts the slow-mode wait.
+    pub fn gif_settled(&mut self, sent: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.gif_sending = false;
+        if let (true, Some(gap)) = (sent, self.slowmode) {
+            self.start_slowmode_wait(gap, window, cx);
+        }
+        cx.notify();
     }
 
     /// Links the main and thread boxes, carrying a running wait across to the other.
@@ -1038,6 +1061,7 @@ impl Composer {
     fn may_send(&self, cx: &App) -> bool {
         self.can_compose()
             && self.in_flight.is_none()
+            && !(self.gif_sending && self.slowmode.is_some())
             && self.slowmode_left(cx).is_none()
             && self.has_content(cx)
             && !self.draft_length(cx).over

@@ -12,7 +12,9 @@ use common::{
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::cache::keys;
+use semaphore_core::model::GifView;
 use semaphore_core::realtime::RealtimeEvent;
+use semaphore_ui::gifs::GifPickerEvent;
 use semaphore_wire::events::MARK_AS_READ;
 use serde_json::{Value, json};
 use std::prelude::rust_2024::test;
@@ -1116,4 +1118,64 @@ fn names_follow_their_communitys_role_colours(cx: &mut TestAppContext) {
     reader.show_in(cx, Conversation::DirectMessage { id: "dm".into() }, None);
     assert!(!reader.drawn_colours(cx).is_empty());
     assert!(reader.drawn_colours(cx).iter().all(HashMap::is_empty));
+}
+
+/// The GIF button of the main box, then a pick.
+fn pick_gif(reader: &mut Reader, cx: &mut TestAppContext, composer: &Entity<Composer>) {
+    reader.pane_does(cx, |pane, window, cx| {
+        pane.media_open_gifs(composer, window, cx)
+    });
+    let picker = reader.pane.pane.read_with(cx, |pane, _| {
+        pane.gif.as_ref().expect("the picker").picker.clone()
+    });
+    picker.update(cx, |_, cx| {
+        cx.emit(GifPickerEvent::Pick(GifView {
+            id: "g".into(),
+            title: "GIF".into(),
+            url: "https://media.giphy.com/media/x/giphy.gif".into(),
+            medium_url: None,
+            preview_url: "https://media.giphy.com/media/x/preview.gif".into(),
+            width: 480,
+            height: 270,
+        }))
+    });
+    reader.pump(cx);
+}
+
+fn slow_reader(cx: &mut TestAppContext) -> (Reader, Entity<Composer>) {
+    let mut reader = reader(cx, 5, 4, 0);
+    reader.open(cx, here());
+    let composer = reader
+        .pane
+        .pane
+        .read_with(cx, |pane, _| pane.composer().cloned())
+        .expect("the composer");
+    composer.update(cx, |composer, cx| composer.set_slowmode(Some(30), cx));
+    (reader, composer)
+}
+
+#[gpui_kit::test]
+fn a_gif_picked_during_the_slow_mode_wait_is_not_sent(cx: &mut TestAppContext) {
+    let (mut reader, composer) = slow_reader(cx);
+    reader.pane_does(cx, |_, window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.start_slowmode_wait(std::time::Duration::from_secs(30), window, cx)
+        })
+    });
+    pick_gif(&mut reader, cx, &composer);
+    assert_eq!(reader.core.realtime.sent.lock().unwrap().len(), 0);
+}
+
+#[gpui_kit::test]
+fn a_sent_gif_starts_the_slow_mode_wait(cx: &mut TestAppContext) {
+    let (mut reader, composer) = slow_reader(cx);
+    reader.core.realtime.ack(common::Ack::Now(Ok(vec![
+        json!({ "ok": true, "messageId": "real" }),
+    ])));
+    pick_gif(&mut reader, cx, &composer);
+    assert_eq!(reader.core.realtime.sent.lock().unwrap().len(), 1);
+    assert!(
+        composer.read_with(cx, |composer, cx| composer.slowmode_left(cx).is_some()),
+        "the wait runs after a GIF"
+    );
 }

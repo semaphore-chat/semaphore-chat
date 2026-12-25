@@ -171,12 +171,29 @@ impl ConversationPane {
             }
             GifPickerEvent::Pick(gif) => {
                 let conversation = host.conversation.clone();
+                let composer = host.composer.clone();
                 let core = self.core.clone();
                 let draft = pick_draft(&gif);
                 self.media_close_gifs(true, window, cx);
-                self.command("sending the GIF", window, cx, async move {
-                    core.send_message(conversation, draft).await.map(|_| ())
-                });
+                // Slow mode holds a GIF as it does text: the box shows the wait.
+                let may = composer.update(cx, |composer, cx| composer.claim_gif_send(cx));
+                if matches!(may, Ok(false)) {
+                    return;
+                }
+                self.exec.run(
+                    window,
+                    cx,
+                    async move { core.send_message(conversation, draft).await.map(|_| ()) },
+                    move |this, result, window, cx| {
+                        let sent = result.is_ok();
+                        composer
+                            .update(cx, |composer, cx| composer.gif_settled(sent, window, cx))
+                            .ok();
+                        if let Err(error) = result {
+                            this.report("sending the GIF", &error, cx);
+                        }
+                    },
+                );
             }
             GifPickerEvent::Close => self.media_close_gifs(true, window, cx),
         }
