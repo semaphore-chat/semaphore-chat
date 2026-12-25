@@ -96,6 +96,9 @@ internal fun serverMeantIt(reason: DisconnectReason): Boolean = when (reason) {
     else -> false
 }
 
+/** How long a release waits for the room's connections to close. */
+private const val CLOSE_WAIT_MS = 5_000L
+
 /**
  * [RoomGateway] over the LiveKit Android SDK: one room for the engine's life, its events turned
  * into ours, and the audio settings a call wants.
@@ -173,7 +176,8 @@ class LiveKitRoomGateway(
                 runCatching { appContext.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
             }
         },
-        releaseRoom = { room.release() },
+        // A room that has not closed by then is kept: a leak, not a fault.
+        releaseRoom = { if (LiveKitConnection.awaitClosed(room, CLOSE_WAIT_MS)) room.release() },
     )
 
     /** The room, or a [CancellationException] once released (a call racing the sign-out ends quietly). */
