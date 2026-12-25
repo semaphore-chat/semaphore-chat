@@ -131,7 +131,7 @@
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
       "^.+\\.(t|j)s$": [
-        "ts-jest",
+        "<rootDir>/../jest.transform.js",
         {
           "tsconfig": "tsconfig.test.json"
         }

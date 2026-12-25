@@ -1,6 +1,10 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    // ts-jest: compile file by file, without the type checker, which in each
+    // worker holds a program of the whole backend. `pnpm run type-check`
+    // checks the types, specs included.
+    "isolatedModules": true,
     "paths": {
       "@/*": ["src/*"],
       "@semaphore-chat/shared": ["../shared/src"],
