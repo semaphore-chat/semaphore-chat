@@ -63,6 +63,8 @@ const m = vi.hoisted(() => ({
   demote: vi.fn(),
   remove: vi.fn(),
   setPassword: vi.fn(),
+  removeLink: vi.fn(),
+  publicSettings: vi.fn(),
   resetPassword: vi.fn(),
   assign: vi.fn(),
   removeRole: vi.fn(),
@@ -70,6 +72,7 @@ const m = vi.hoisted(() => ({
   users: vi.fn(),
 }));
 
+vi.mock('../../../../../data/auth', () => ({ usePublicSettings: () => m.publicSettings() }));
 vi.mock('../../../../../data/adminUsers', () => ({
   adminUserName: (entry: AdminUserEntity) => entry.displayName || entry.username,
   instanceRoleLabel: (role: string) => (role === 'OWNER' ? 'Owner' : 'User'),
@@ -83,6 +86,7 @@ vi.mock('../../../../../data/adminUsers', () => ({
     demote: m.demote,
     remove: m.remove,
     setPassword: m.setPassword,
+    removeProviderLink: m.removeLink,
     resetPassword: m.resetPassword,
     saving: false,
   }),
@@ -103,6 +107,7 @@ const render = (rights: AdminUsersRights = RIGHTS, path = '/admin/users') =>
 beforeEach(() => {
   vi.clearAllMocks();
   m.roleUserIds.clear();
+  m.publicSettings.mockReturnValue({ passwordSignIn: true, oidc: null });
 });
 
 describe('UsersSection', () => {
@@ -370,4 +375,73 @@ describe('UsersSection', () => {
     const reopened = await screen.findByRole('dialog', { name: 'Reset password for Ada Lovelace' });
     expect(within(reopened).getByLabelText('New password')).toHaveValue('');
   });
+
+  describe('accounts that sign in with a provider', () => {
+    const show = (...accounts: AdminUserEntity[]) =>
+      m.users.mockReturnValue({ users: accounts, query: { isPending: false, isError: false, refetch: vi.fn() } });
+    const openMenu = async (actor: ReturnType<typeof render>['user'], name = 'Ada Lovelace') => {
+      await actor.click(screen.getByRole('button', { name: `Actions for ${name}` }));
+    };
+    const askToRemove = async (actor: ReturnType<typeof render>['user'], name = 'Ada Lovelace') => {
+      await openMenu(actor, name);
+      await actor.click(await screen.findByRole('menuitem', { name: 'Remove provider link' }));
+      return screen.findByRole('dialog', { name: `Remove ${name}'s provider link?` });
+    };
+
+    it('marks them, and leaves a plain account unmarked', () => {
+      show(user({ linked: true, hasPassword: false }), user({ id: 'u-bo', username: 'bo', displayName: 'Bo' }));
+      render();
+      expect(screen.getByText('@ada · Linked to the provider · No password')).toBeInTheDocument();
+      expect(screen.getByText('@bo')).toBeInTheDocument();
+    });
+
+    it('removes a link after saying it signs them out', async () => {
+      m.removeLink.mockResolvedValue(undefined);
+      show(user({ linked: true }));
+      const { user: actor } = render();
+      const dialog = await askToRemove(actor);
+      expect(within(dialog).getByText('This signs them out everywhere.')).toBeInTheDocument();
+      await actor.click(within(dialog).getByRole('button', { name: 'Remove link' }));
+      expect(m.removeLink).toHaveBeenCalledWith('u-ada');
+    });
+
+    it('says they are locked out while passwords are off', async () => {
+      m.publicSettings.mockReturnValue({ passwordSignIn: false, oidc: {} });
+      show(user({ linked: true }));
+      const { user: actor } = render();
+      const dialog = await askToRemove(actor);
+      expect(within(dialog).getByText(/can't sign in until they're linked again or passwords are turned back on/)).toBeInTheDocument();
+    });
+
+    it('says an account without a password needs one set', async () => {
+      show(user({ linked: true, hasPassword: false }));
+      const { user: actor } = render();
+      const dialog = await askToRemove(actor);
+      expect(within(dialog).getByText(/until you set one with Reset password/)).toBeInTheDocument();
+    });
+
+    it.each<[string, Partial<AdminUserEntity>, Partial<AdminUsersRights>, boolean]>([
+      ['an account with no link', { linked: false }, {}, true],
+      ['an owner’s, to someone who is not an owner', { linked: true, role: 'OWNER' }, { actorIsOwner: false }, true],
+      ['one’s own as an owner while passwords are off', { linked: true, role: 'OWNER', id: 'u-admin' }, {}, false],
+    ])('offers no removal for %s', async (_name, overrides, rights, passwords) => {
+      m.publicSettings.mockReturnValue({ passwordSignIn: passwords, oidc: null });
+      show(user(overrides));
+      const { user: actor } = render({ ...RIGHTS, ...rights });
+      const button = screen.queryByRole('button', { name: 'Actions for Ada Lovelace' });
+      if (button) await actor.click(button);
+      expect(screen.queryByRole('menuitem', { name: 'Remove provider link' })).toBeNull();
+    });
+
+    it('warns, when deleting with a provider on, that auto register can bring them back', async () => {
+      m.publicSettings.mockReturnValue({ passwordSignIn: true, oidc: {} });
+      show(user());
+      const { user: actor } = render();
+      await openMenu(actor);
+      await actor.click(await screen.findByRole('menuitem', { name: 'Delete user' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete Ada Lovelace?' });
+      expect(within(dialog).getByText(/Ban them instead/)).toBeInTheDocument();
+    });
+  });
+
 });

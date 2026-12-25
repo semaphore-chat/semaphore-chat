@@ -191,6 +191,8 @@ export const INSTANCE_ADMIN_STORAGE_PATH = '/admin/storage';
 
 export const INSTANCE_ADMIN_SETTINGS_PATH = '/admin/settings';
 
+export const INSTANCE_ADMIN_SIGN_IN_PATH = '/admin/sign-in';
+
 export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
   {
     path: LOUNGE_MARKER_PATH,
@@ -293,6 +295,10 @@ export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
   {
     path: INSTANCE_ADMIN_SETTINGS_PATH,
     load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminSettingsScreen })),
+  },
+  {
+    path: INSTANCE_ADMIN_SIGN_IN_PATH,
+    load: () => import('./lounge/screens/InstanceAdminScreen').then((m) => ({ default: m.instanceAdminSignInScreen })),
   },
   {
     path: COMMUNITIES_PATH,

@@ -41,6 +41,7 @@ import {
   type AdminUserFilters,
 } from '../../../../data/adminUsers';
 import type { AdminUsersRights } from '../../../../data/instanceAdmin';
+import { usePublicSettings } from '../../../../data/auth';
 import { permissionCount } from '../../../../data/adminRoles';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { copyToClipboard } from '../../../../utils/clipboard';
@@ -62,7 +63,7 @@ const ROLE_OPTIONS = [
 
 const dateLabel = (value: string | null): string => (value === null ? 'Never' : new Date(value).toLocaleDateString());
 
-type UserAction = 'ban' | 'unban' | 'promote' | 'demote' | 'delete';
+type UserAction = 'ban' | 'unban' | 'promote' | 'demote' | 'delete' | 'unlink';
 
 const ACTION_TEXT: Record<UserAction, { title(name: string): string; description: string; label: string; done(name: string): string }> = {
   ban: {
@@ -95,7 +96,40 @@ const ACTION_TEXT: Record<UserAction, { title(name: string): string; description
     label: 'Delete user',
     done: (name) => `Deleted ${name}`,
   },
+  unlink: {
+    title: (name) => `Remove ${name}'s provider link?`,
+    description: 'This signs them out everywhere.',
+    label: 'Remove link',
+    done: (name) => `Removed ${name}'s provider link`,
+  },
 };
+
+/** What an action takes with it, given how this server signs people in. */
+function actionDescription(
+  kind: UserAction,
+  user: AdminUserEntity,
+  signIn: { provider: boolean; passwords: boolean },
+): string {
+  const { description } = ACTION_TEXT[kind];
+  if (kind === 'unlink') {
+    if (!signIn.passwords) {
+      return `${description} Password sign-in is off, so they can't sign in until they're linked again or passwords are turned back on.`;
+    }
+    return user.hasPassword
+      ? description
+      : `${description} They have no password, so they can't sign in until you set one with Reset password.`;
+  }
+  if (kind === 'delete' && signIn.provider) {
+    return `${description} If new accounts are made automatically, they can sign in with the provider again and get a new, empty account. Ban them instead to keep them out.`;
+  }
+  return description;
+}
+
+/** "Linked to the provider", "No password": how the account signs in, when it is not just by password. */
+const signInNotes = (user: AdminUserEntity): string[] => [
+  ...(user.linked ? ['Linked to the provider'] : []),
+  ...(user.hasPassword ? [] : ['No password']),
+];
 
 function UserAvatar({ user }: { user: AdminUserEntity }): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(user.avatarUrl);
@@ -165,13 +199,18 @@ export function UsersSection({ rights, onBack }: { rights: AdminUsersRights; onB
   const [passwordUser, setPasswordUser] = useState<AdminUserEntity | null>(null);
   const { users, query } = useAdminUsers({ search, status, role }, rights.read);
   const actions = useAdminUserActions();
+  const publicSettings = usePublicSettings();
+  const signIn = {
+    provider: Boolean(publicSettings?.oidc),
+    passwords: publicSettings?.passwordSignIn !== false,
+  };
   const toasts = useToasts();
   const phone = useWidthRange() === 'phone';
   const asRows = useWidthRange() !== 'wide';
 
   const confirm = useConfirmDestructive({
     title: action ? ACTION_TEXT[action.kind].title(adminUserName(action.user)) : 'Confirm this action?',
-    description: action ? ACTION_TEXT[action.kind].description : '',
+    description: action ? actionDescription(action.kind, action.user, signIn) : '',
     confirmLabel: action ? ACTION_TEXT[action.kind].label : 'Confirm',
     run: async () => {
       if (action === null) return;
@@ -180,6 +219,7 @@ export function UsersSection({ rights, onBack }: { rights: AdminUsersRights; onB
       else if (kind === 'unban') await actions.unban(user.id);
       else if (kind === 'promote') await actions.promote(user.id);
       else if (kind === 'demote') await actions.demote(user.id);
+      else if (kind === 'unlink') await actions.removeProviderLink(user.id);
       else await actions.remove(user.id);
     },
     errorMessage: (error) => {
@@ -221,6 +261,10 @@ export function UsersSection({ rights, onBack }: { rights: AdminUsersRights; onB
     }
     if (canResetPassword(user, rights)) {
       menuItems.push({ id: 'password', label: 'Reset password', icon: 'Lock', onSelect: () => setPasswordUser(user) });
+    }
+    // The server refuses an owner removing their own link while passwords are off.
+    if (user.linked && canResetPassword(user, rights) && !(self && user.role === 'OWNER' && !signIn.passwords)) {
+      menuItems.push({ id: 'unlink', label: 'Remove provider link', icon: 'LogOut', tone: 'danger', onSelect: () => ask('unlink', user) });
     }
     if (user.role !== 'OWNER' && rights.remove && !self) {
       menuItems.push({ id: 'delete', label: 'Delete user', icon: 'Trash2', tone: 'danger', onSelect: () => ask('delete', user) });
@@ -271,7 +315,13 @@ export function UsersSection({ rights, onBack }: { rights: AdminUsersRights; onB
             <ListRow
               size="lg"
               primary={adminUserName(user)}
-              secondary={`@${user.username} · Joined ${dateLabel(user.createdAt)} · Last seen ${dateLabel(user.lastSeen)}`}
+              secondary={[
+                `@${user.username}`,
+                ...signInNotes(user),
+                `Joined ${dateLabel(user.createdAt)}`,
+                `Last seen ${dateLabel(user.lastSeen)}`,
+              ].join(' · ')}
+              wrap={signInNotes(user).length > 0}
               leading={<UserAvatar user={user} />}
               trailing={rowTrailing(user)}
             />
@@ -289,7 +339,7 @@ export function UsersSection({ rights, onBack }: { rights: AdminUsersRights; onB
             <Stack gap="xs">
               <Text variant="name">{adminUserName(user)}</Text>
               <Text variant="small" tone="secondary">
-                @{user.username}
+                {[`@${user.username}`, ...signInNotes(user)].join(' · ')}
               </Text>
             </Stack>
           </Stack>

@@ -20,6 +20,7 @@ import { InvitesSection } from './instanceAdmin/InvitesSection';
 import { RolesSection } from './instanceAdmin/RolesSection';
 import { StorageSection } from './instanceAdmin/StorageSection';
 import { SettingsSection } from './instanceAdmin/SettingsSection';
+import { SignInSection } from './instanceAdmin/SignInSection';
 import { sectionById, visibleSections, type InstanceAdminSectionId } from './instanceAdmin/sections';
 
 /** Leaves the admin pages for the app, unless an unsaved section footer holds the page. */
@@ -81,6 +82,8 @@ function InstanceAdminContent({ section }: { section: InstanceAdminSectionId }):
       return <StorageSection rights={access.rights.storage} onBack={back} />;
     case 'settings':
       return <SettingsSection rights={access.rights.settings} onBack={back} />;
+    case 'signIn':
+      return <SignInSection rights={access.rights.signIn} onBack={back} />;
     default:
       return <DashboardSection rights={access.rights.dashboard} sections={access.sections} onBack={back} />;
   }
@@ -124,5 +127,6 @@ export const instanceAdminInvitesScreen: SettingsScreen = makeInstanceAdminScree
 export const instanceAdminRolesScreen: SettingsScreen = makeInstanceAdminScreen('roles', 'content');
 export const instanceAdminStorageScreen: SettingsScreen = makeInstanceAdminScreen('storage', 'content');
 export const instanceAdminSettingsScreen: SettingsScreen = makeInstanceAdminScreen('settings', 'content');
+export const instanceAdminSignInScreen: SettingsScreen = makeInstanceAdminScreen('signIn', 'content');
 
 export default instanceAdminScreen;

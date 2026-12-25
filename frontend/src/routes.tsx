@@ -40,6 +40,7 @@ export const AppRoutes: React.FC = () => (
         <Route path="admin/roles" element={null} />
         <Route path="admin/storage" element={null} />
         <Route path="admin/settings" element={null} />
+        <Route path="admin/sign-in" element={null} />
         <Route path="profile" element={null} />
         <Route path="profile/edit" element={null} />
         <Route path="profile/:userId" element={null} />

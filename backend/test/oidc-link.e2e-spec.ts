@@ -682,6 +682,27 @@ describe('OIDC linking and app approval (e2e)', () => {
 
     beforeEach(() => linkTo(aliceId, 'alice-at-provider'));
 
+    it("keeps an owner's own link while password sign-in is off", async () => {
+      await linkTo(ownerId, 'owner-at-provider');
+      await passwordSignIn(false);
+
+      const res = await remove(owner, ownerId);
+
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({
+        errorCode: 'PASSWORD_SIGN_IN_OFF',
+        message:
+          "You can't remove your own provider link while password sign-in is off",
+      });
+      await expect(identities(ownerId)).resolves.toHaveLength(1);
+      // Someone else's link may still be removed
+      await remove(owner, aliceId).expect(200);
+      // And their own once passwords are back
+      await passwordSignIn(true);
+      await remove(owner, ownerId).expect(200);
+      await expect(identities(ownerId)).resolves.toEqual([]);
+    });
+
     it('takes the way in away, and ends the sessions', async () => {
       await expect(linkedInList()).resolves.toEqual({
         [ownerId]: false,

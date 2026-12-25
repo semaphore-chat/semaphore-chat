@@ -53,6 +53,8 @@ import {
   loginFailureGroup,
 } from '@/auth/auth-attempt-limiter.service';
 import { passwordSignInOffException } from '@/auth/account-status.util';
+import { lockOidcSettings } from '@/auth/session-lock.util';
+import { ErrorCode } from '@semaphore-chat/shared';
 import { lockCommunityShared } from '@/channels/channel-lock.util';
 import {
   HashedPassword,
@@ -856,9 +858,34 @@ export class UserService {
       "Only an instance owner can remove another owner's provider link",
     );
 
-    await this.databaseService.$transaction((tx) =>
-      removeProviderLinks(tx, targetUserId),
-    );
+    // An owner removing their own link with passwords off could not get back in
+    const ownerOwnLink =
+      targetUserId === actingUserId && targetUser.role === InstanceRole.OWNER;
+    if (ownerOwnLink) {
+      // So there is a row to lock
+      await this.databaseService.oidcSettings.upsert({
+        where: { id: 1 },
+        create: { id: 1 },
+        update: {},
+      });
+    }
+    await this.databaseService.$transaction(async (tx) => {
+      if (ownerOwnLink) {
+        // Before reading the switch, as `unlink` does
+        await lockOidcSettings(tx);
+        const instance = await tx.instanceSettings.findFirst();
+        if (instance?.passwordSignIn === false) {
+          throw new ForbiddenException(
+            "You can't remove your own provider link while password sign-in is off",
+            {
+              description: 'Forbidden',
+              errorCode: ErrorCode.PASSWORD_SIGN_IN_OFF,
+            },
+          );
+        }
+      }
+      await removeProviderLinks(tx, targetUserId);
+    });
     await this.sessionRevocationService.revokeAllUserSessions(
       targetUserId,
       'SESSION_REVOKED',

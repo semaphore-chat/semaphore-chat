@@ -12,6 +12,7 @@ import {
   INSTANCE_ADMIN_PATH,
   INSTANCE_ADMIN_ROLES_PATH,
   INSTANCE_ADMIN_SETTINGS_PATH,
+  INSTANCE_ADMIN_SIGN_IN_PATH,
   INSTANCE_ADMIN_STORAGE_PATH,
   INSTANCE_ADMIN_USERS_PATH,
   LOUNGE_ROUTES,
@@ -23,12 +24,14 @@ import { KitFrameStage } from '../fixtures/kitStory';
 import { buildScenario } from '../fixtures/builder';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 import { useDriver, wait, type DriverStep } from '../fixtures/edge/chat';
+import { oidcSettings } from '../fixtures/oidcSettings';
 import type {
   AdminUserEntity,
   CommunityStatsDto,
   InstanceSettingsResponseDto,
   InstanceStorageStatsDto,
   InviteResponseDto,
+  OidcSettingsResponseDto,
   RoleDto,
   UserStorageStatsDto,
 } from '../../api-client/types.gen';
@@ -55,6 +58,7 @@ const pathFor = {
   roles: INSTANCE_ADMIN_ROLES_PATH,
   storage: INSTANCE_ADMIN_STORAGE_PATH,
   settings: INSTANCE_ADMIN_SETTINGS_PATH,
+  signIn: INSTANCE_ADMIN_SIGN_IN_PATH,
 } as const;
 
 const adminUser = (overrides: Partial<AdminUserEntity> = {}): AdminUserEntity => ({
@@ -500,6 +504,170 @@ export const SettingsLight = settings({ mode: 'light' });
 export const SettingsLoading = settings({ handlers: [pending('/api/instance/settings')] });
 export const SettingsError = settings({ handlers: [failing('/api/instance/settings')] });
 export const SettingsNoPermission = settings({ noAccess: true });
+
+// ── Sign-in (the instance's own provider) ────────────────────────────────────
+
+const SIGN_IN: OidcSettingsResponseDto = {
+  enabled: true,
+  issuerUrl: 'https://auth.example.com/application/o/semaphore/',
+  issuer: 'https://auth.example.com/application/o/semaphore/',
+  clientId: 'semaphore-chat',
+  scopes: 'openid email profile',
+  buttonText: 'Sign in with Authentik',
+  autoRegister: true,
+  autoLaunch: false,
+  adminClaim: null,
+  publicUrl: 'https://chat.example.com',
+  publicUrlFromEnvironment: false,
+  redirectUri: 'https://chat.example.com/api/auth/oidc/callback',
+  hasClientSecret: true,
+  clientSecretUnreadable: false,
+  passwordSignIn: true,
+  youAreLinked: true,
+  accountsWithoutPassword: 4,
+};
+
+const LONG_HOST = 'https://single-sign-on.infrastructure.a-rather-long-household-domain-name.example.org';
+
+const oidcHandler = (overrides: Partial<OidcSettingsResponseDto> = {}): HttpHandler =>
+  http.get('/api/instance/oidc', () => HttpResponse.json({ ...SIGN_IN, ...overrides }));
+
+const checkHandler = (body: object): HttpHandler => http.post('/api/instance/oidc/check', () => HttpResponse.json(body));
+
+const refusedSave = (message: string): HttpHandler =>
+  http.patch('/api/instance/oidc', () => HttpResponse.json({ statusCode: 400, message }, { status: 400 }));
+
+/** Types into the field with this label: React only hears a value set through the input's own setter. */
+const typeInto = (label: string, value: string): DriverStep => () => {
+  const input = Array.from(document.querySelectorAll<HTMLInputElement>('input')).find((candidate) =>
+    Array.from(candidate.labels ?? []).some((entry) => entry.textContent === label),
+  );
+  if (!input) return false;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+};
+
+const signInStory = (options: StoryOptions & { settings?: Partial<OidcSettingsResponseDto> } = {}) =>
+  adminStory(pathFor.signIn, {
+    ...options,
+    handlers: [...(options.handlers ?? []), oidcHandler(options.settings), oidcSettings()],
+  });
+
+export const SignIn = signInStory();
+export const SignInLight = signInStory({ mode: 'light' });
+export const SignInNeverSetUp = signInStory({
+  settings: {
+    enabled: false,
+    issuerUrl: '',
+    issuer: null,
+    clientId: '',
+    buttonText: 'Sign in with your provider',
+    publicUrl: null,
+    redirectUri: null,
+    hasClientSecret: false,
+    youAreLinked: false,
+    accountsWithoutPassword: 0,
+  },
+});
+export const SignInLong = signInStory({
+  settings: {
+    issuerUrl: `${LONG_HOST}/application/o/semaphore-chat-production/`,
+    clientId: 'semaphore-chat-9f2c41d8a7b64e0f9a1c3d5e7f9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d',
+    buttonText: 'Sign in with the Featherstonehaugh household single sign-on service',
+    scopes: 'openid email profile groups offline_access address phone',
+    adminClaim: 'https://single-sign-on.example.org/claims/semaphore_role',
+    publicUrl: LONG_HOST,
+    redirectUri: `${LONG_HOST}/api/auth/oidc/callback`,
+  },
+});
+/** PUBLIC_APP_URL is set, and the saved secret can't be read any more. */
+export const SignInUnreadableSecret = signInStory({
+  settings: { publicUrlFromEnvironment: true, hasClientSecret: false, clientSecretUnreadable: true },
+});
+export const SignInLoading = adminStory(pathFor.signIn, { handlers: [pending('/api/instance/oidc'), oidcSettings()] });
+export const SignInError = adminStory(pathFor.signIn, { handlers: [failing('/api/instance/oidc'), oidcSettings()] });
+export const SignInPasswordsOff = signInStory({ settings: { passwordSignIn: false } });
+export const SignInNotConnected = signInStory({ settings: { youAreLinked: false } });
+export const SignInUnsaved = signInStory({ clicks: () => [typeInto('Client ID', 'semaphore-chat-2')] });
+export const SignInNewIssuer = signInStory({ clicks: () => [typeInto('Issuer URL', 'https://id.example.net/')] });
+export const SignInCheckOk = signInStory({
+  handlers: [checkHandler({ ok: true, issuer: SIGN_IN.issuer, reportsAuthTime: false })],
+  clicks: () => [click('button', 'Check connection')],
+});
+export const SignInCheckFailed = signInStory({
+  handlers: [checkHandler({ ok: false, error: 'The discovery document could not be read (404)' })],
+  clicks: () => [click('button', 'Check connection')],
+});
+export const SignInChecking = signInStory({
+  handlers: [http.post('/api/instance/oidc/check', async () => (await delay('infinite'), HttpResponse.json({})))],
+  clicks: () => [click('button', 'Check connection')],
+});
+export const SignInSaved = signInStory({
+  handlers: [http.patch('/api/instance/oidc', () => HttpResponse.json({ ...SIGN_IN, buttonText: 'Sign in with Home' }))],
+  clicks: () => [typeInto('Button text', 'Sign in with Home'), click('button', 'Save changes')],
+});
+export const SignInSaving = signInStory({
+  handlers: [http.patch('/api/instance/oidc', async () => (await delay('infinite'), HttpResponse.json({})))],
+  clicks: () => [typeInto('Button text', 'Sign in with Home'), click('button', 'Save changes')],
+});
+export const SignInSaveRefused = signInStory({
+  handlers: [refusedSave('The provider could not be reached: the address answered 502 Bad Gateway')],
+  clicks: () => [typeInto('Client ID', 'other'), click('button', 'Save changes')],
+});
+export const SignInTurnOffDialog = signInStory({ clicks: () => [click('button', 'Turn off password sign-in')] });
+export const SignInTurnOffRefused = signInStory({
+  handlers: [refusedSave('Enter the issuer, client id and client secret first')],
+  clicks: () => [
+    click('button', 'Turn off password sign-in'),
+    wait(250),
+    click('[role="dialog"] button', 'Turn off password sign-in'),
+  ],
+});
+
+/** An instance admin with every permission who is not an owner: no Sign-in page in the list, and no access to it. */
+export const SignInNotAnOwner = defineComponent(
+  plainMemberScenario,
+  () => <Frame mode="dark" path={pathFor.signIn} />,
+  {
+    maxWidth: false,
+    extraHandlers: [
+      http.get('/api/roles/my/instance', () =>
+        HttpResponse.json({ userId: plainMemberScenario.me.id, resourceId: null, resourceType: 'INSTANCE', roles: [ROLES[0]] }),
+      ),
+      ...ALL_HANDLERS(),
+    ],
+  },
+);
+
+// ── Users who sign in with the provider ──────────────────────────────────────
+
+const PROVIDER_USERS: AdminUserEntity[] = [
+  adminUser({ id: 'me', username: 'alexk', displayName: 'Alex Kim', role: 'OWNER', linked: true }),
+  adminUser({ id: 'u-ada', username: 'ada', displayName: 'Ada Lovelace', linked: true, hasPassword: false }),
+  adminUser({ id: 'u-grace', username: 'grace', displayName: 'Grace Hopper', linked: true }),
+  adminUser({ id: 'u-long', username: 'maximilian_the_extraordinarily_long_username', displayName: 'Maximilian', hasPassword: false }),
+  adminUser({ id: 'u-samira', username: 'samira', displayName: 'Samira' }),
+];
+
+const providerUsers = (clicks?: () => DriverStep[], passwordSignIn = true) =>
+  users({ handlers: [usersHandler(PROVIDER_USERS), oidcSettings({ passwordSignIn })], clicks });
+
+const removeLink = (): DriverStep[] => [
+  click('button', 'Actions for Ada Lovelace'),
+  wait(250),
+  click('[role="menuitem"]', 'Remove provider link'),
+];
+
+export const UsersWithProvider = providerUsers();
+export const UsersWithProviderMenu = providerUsers(() => [click('button', 'Actions for Ada Lovelace')]);
+export const UsersRemoveLinkDialog = providerUsers(removeLink);
+export const UsersRemoveLinkDialogPasswordsOff = providerUsers(removeLink, false);
+export const UsersDeleteDialogWithProvider = providerUsers(() => [
+  click('button', 'Actions for Ada Lovelace'),
+  wait(250),
+  click('[role="menuitem"]', 'Delete user'),
+]);
 
 // A phone's list is one pane: the pages, then the one chosen.
 export const ListPhone = adminStory(pathFor.dashboard);
