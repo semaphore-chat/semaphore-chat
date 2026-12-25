@@ -17,6 +17,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import uniffi.semaphore.AccessBase
 import uniffi.semaphore.AccessDraft
@@ -124,6 +126,11 @@ class ChannelPermissionsStoreTest {
             storedPreset = draft.preset
             storedPrivate = draft.isPrivate ?: storedPrivate
         }
+    }
+
+    @Before
+    fun needsCore() {
+        assumeTrue("needs semaphore.hostLibDir (native/scripts/android.sh)", System.getProperty("semaphore.hostLibDir") != null)
     }
 
     private val channel = ChannelAdminItem("c1", "general", managePermissions = true)

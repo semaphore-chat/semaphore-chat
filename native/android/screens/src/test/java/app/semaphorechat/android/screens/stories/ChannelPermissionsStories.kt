@@ -25,9 +25,8 @@ import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.MatrixActionGroup
 import app.semaphorechat.android.screens.MatrixActionRow
 import app.semaphorechat.android.screens.MatrixModel
-import app.semaphorechat.android.screens.OverrideRow
-import app.semaphorechat.android.screens.OverrideTarget
 import app.semaphorechat.android.screens.PresetCard
+import app.semaphorechat.android.screens.PresetCardState
 import app.semaphorechat.android.screens.PresetChoice
 import app.semaphorechat.android.screens.PresetRole
 import app.semaphorechat.android.screens.ViewRoleRow
@@ -44,6 +43,8 @@ private val ROLES = listOf(
     PresetRole("r-member", "Member", belowMe = true),
 )
 
+private const val HIGHER_HAS_DENY = "Only someone above this role can change it."
+
 private const val LONG_NAME = "A role with a name long enough to wrap on any phone screen at all"
 
 private val INFO = ChannelPermissionsInfo(editable = true, roles = ROLES, defaultPosters = listOf("r-mods"))
@@ -53,19 +54,21 @@ private val MANY = INFO.copy(
         (1..48).map { PresetRole("r-$it", if (it == 2) LONG_NAME else "Role $it", belowMe = true) },
 )
 
-private val DENIES = listOf("CREATE_MESSAGE", "ATTACH_FILES", "CREATE_REACTION")
-
-private val READ_ONLY_ROWS = listOf(
-    OverrideRow(OverrideTarget.Everyone, deny = DENIES),
-    OverrideRow(OverrideTarget.Role("r-admin", "Admin"), allow = DENIES),
-    OverrideRow(OverrideTarget.Role("r-mods", "Moderators"), allow = DENIES),
+// The sentences are core's (`channel_presets`), written out here.
+private val READ_ONLY_SUMMARY = listOf(
+    "@everyone: can't send messages, attach files, add reactions",
+    "Admin: can send messages, attach files, add reactions",
+    "Moderators: can send messages, attach files, add reactions",
 )
 
-private val CUSTOM_ROWS = listOf(
-    OverrideRow(OverrideTarget.Everyone, deny = listOf("CREATE_REACTION", "PIN_MESSAGE")),
-    OverrideRow(OverrideTarget.Role("r-crew", "Event crew"), allow = listOf("PIN_MESSAGE", "UNPIN_MESSAGE"), deny = listOf("ATTACH_FILES")),
-    OverrideRow(OverrideTarget.Role("r-gone", "r-gone", missing = true), allow = listOf("CREATE_MESSAGE")),
+private val CUSTOM_SUMMARY = listOf(
+    "@everyone: can't add reactions, pin messages",
+    "Event crew: can pin messages, unpin messages; can't attach files",
+    "Deleted role: can send messages",
 )
+
+private const val SEEN_BY_MODS = "Only people added in Private channels and people with Moderators can see this channel."
+private const val AFTER_PRIVATE = "3 people already on its list keep seeing it. The instance owner always sees it."
 
 private val NORMAL = AccessModel(PresetChoice(PresetCard.Normal), PresetCard.Normal)
 
@@ -73,25 +76,32 @@ private val READ_ONLY = AccessModel(
     PresetChoice(PresetCard.ReadOnly, listOf("r-admin", "r-mods")),
     PresetCard.ReadOnly,
     keptRoleIds = listOf("r-admin"),
-    overrides = READ_ONLY_ROWS,
+    keptNote = "Kept for Admin, which ranks at or above yours.",
+    summary = READ_ONLY_SUMMARY,
 )
 
 private val DRAFT = AccessModel(PresetChoice(PresetCard.ReadOnly, listOf("r-mods")), PresetCard.Normal, dirty = true)
 
 private fun viewRoles(vararg checked: String) = ROLES.map {
-    ViewRoleRow(it.id, it.name, it.id in checked, !it.belowMe, if (it.belowMe) null else ChannelPermissionsText.LOCK_HIGHER_HAS_DENY)
+    ViewRoleRow(it.id, it.name, it.id in checked, !it.belowMe, if (it.belowMe) null else HIGHER_HAS_DENY)
 }
 
 private val PRIVATE = NORMAL.copy(
     storedPrivate = true,
     isPrivate = true,
-    viewAllowed = listOf("Moderators"),
+    audienceNow = SEEN_BY_MODS,
     viewRoles = viewRoles("r-mods"),
 )
 
-private val MADE_PRIVATE = PRIVATE.copy(storedPrivate = false, dirty = true, privacyChanged = true, keptOnList = 3, newlyAllowed = listOf("Moderators"))
+private val MADE_PRIVATE = PRIVATE.copy(
+    storedPrivate = false,
+    dirty = true,
+    privacyChanged = true,
+    audienceWarning = "After you save: $SEEN_BY_MODS $AFTER_PRIVATE People with Moderators can read everything already posted.",
+    audienceNow = null,
+)
 
-private val INFO_STORED = INFO.copy(overrides = READ_ONLY_ROWS)
+private val INFO_STORED = INFO.copy(storedSummary = READ_ONLY_SUMMARY)
 
 private val ALL_ACTIONS = listOf(
     "general" to listOf("READ_CHANNEL"),
@@ -123,11 +133,11 @@ private val MIXED = matrix("r-mods") {
 
 private val LOCKED = matrix("r-admin") {
     when (it.action) {
-        "READ_CHANNEL" -> it.copy(disabled = true, reason = ChannelPermissionsText.LOCK_CANNOT_VIEW)
-        "CREATE_MESSAGE" -> it.copy(blocked = setOf(TriStateValue.Deny), reason = ChannelPermissionsText.LOCK_HIGHER_DENY)
-        "ATTACH_FILES" -> it.copy(disabled = true, reason = ChannelPermissionsText.lockedMissing("ATTACH_FILES"))
-        "CREATE_REACTION" -> it.copy(disabled = true, state = TriStateValue.Deny, reason = ChannelPermissionsText.LOCK_HIGHER_HAS_DENY)
-        "PIN_MESSAGE" -> it.copy(disabled = true, state = TriStateValue.Allow, reason = ChannelPermissionsText.LOCK_ONLY_SOURCE)
+        "READ_CHANNEL" -> it.copy(disabled = true, reason = "Only people who can see this channel can change who sees it.")
+        "CREATE_MESSAGE" -> it.copy(blocked = setOf(TriStateValue.Deny), reason = "You can't deny this to a role at or above yours.")
+        "ATTACH_FILES" -> it.copy(disabled = true, reason = "You need the \"Attach files\" permission to change this.")
+        "CREATE_REACTION" -> it.copy(disabled = true, state = TriStateValue.Deny, reason = HIGHER_HAS_DENY)
+        "PIN_MESSAGE" -> it.copy(disabled = true, state = TriStateValue.Allow, reason = "Only someone above this role can take this away.")
         else -> it
     }
 }
@@ -138,8 +148,21 @@ private fun Page(model: ChannelPermissionsModel) = ChannelPermissionsScreen(mode
 @Composable
 private fun Advanced(model: ChannelPermissionsModel) = AdvancedPermissionsScreen(model, ChannelPermissionsActions(), onBack = {})
 
-private fun page(access: AccessModel = NORMAL, info: ChannelPermissionsInfo = INFO, channel: ChannelAdminItem = GENERAL) =
-    ChannelPermissionsModel(channel, Load.Ready(info), access)
+/** The presets offered, those in [blocked] with why. */
+private fun cards(access: AccessModel, blocked: Map<PresetCard, String>): List<PresetCardState> =
+    PresetCard.entries
+        .filter { it != PresetCard.Custom || access.choice.card == PresetCard.Custom || access.storedCard == PresetCard.Custom }
+        .map { PresetCardState(it, blocked[it] ?: "Coming soon".takeIf { _ -> it == PresetCard.ModsOnly }) }
+
+private fun storedLines(access: AccessModel, info: ChannelPermissionsInfo): List<String> =
+    if (info.storedSummary.isEmpty()) listOf("Normal: everyone can talk") else listOf(access.storedCard.title) + info.storedSummary
+
+private fun page(
+    access: AccessModel = NORMAL,
+    info: ChannelPermissionsInfo = INFO,
+    channel: ChannelAdminItem = GENERAL,
+    blocked: Map<PresetCard, String> = emptyMap(),
+) = ChannelPermissionsModel(channel, Load.Ready(info), access.copy(cards = cards(access, blocked), storedLines = storedLines(access, info)))
 
 private fun advanced(matrix: MatrixModel, access: AccessModel = NORMAL, info: ChannelPermissionsInfo = INFO) =
     page(access, info).copy(matrix = matrix)
@@ -174,7 +197,8 @@ val CHANNEL_PERMISSIONS_STORIES: List<Story> = listOf(
     Story("channel-permissions-private") { Page(page(PRIVATE, channel = NEWS)) },
     Story("channel-permissions-made-private") { Page(page(MADE_PRIVATE)) },
     Story("channel-permissions-hides-me") {
-        Page(page(MADE_PRIVATE.copy(hidesMe = true, viewRoles = viewRoles(), viewAllowed = emptyList(), newlyAllowed = emptyList())))
+        val warning = "After you save: Only people added in Private channels can see this channel. $AFTER_PRIVATE"
+        Page(page(MADE_PRIVATE.copy(hidesMe = true, viewRoles = viewRoles(), audienceWarning = warning)))
     },
     Story("channel-permissions-old-server") {
         Page(page(NORMAL.copy(viewSupported = false, isPrivate = true, storedPrivate = true), channel = NEWS))
@@ -183,15 +207,14 @@ val CHANNEL_PERMISSIONS_STORIES: List<Story> = listOf(
         Page(page(NORMAL.copy(choice = PresetChoice(PresetCard.Normal, membersCanAttach = false), dirty = true)))
     },
     Story("channel-permissions-custom") {
-        Page(page(AccessModel(PresetChoice(PresetCard.Custom), PresetCard.Custom, overrides = CUSTOM_ROWS)))
+        Page(page(AccessModel(PresetChoice(PresetCard.Custom), PresetCard.Custom, summary = CUSTOM_SUMMARY)))
     },
     // A moderator without the actions Read-only takes away, nor Attach files.
     Story("channel-permissions-missing-actions") {
         Page(
             page(
-                info = INFO.copy(
-                    missing = mapOf(PresetCard.Normal to listOf("ATTACH_FILES"), PresetCard.ReadOnly to listOf("CREATE_REACTION")),
-                ),
+                info = INFO.copy(canTurnOffAttach = false),
+                blocked = mapOf(PresetCard.ReadOnly to "You need add reactions to use this"),
             ),
         )
     },
@@ -223,7 +246,10 @@ val CHANNEL_PERMISSIONS_STORIES: List<Story> = listOf(
         Page(page(channel = GENERAL.copy(name = "a-channel-name-that-goes-on-well-past-the-phone-width")))
     },
     Story("channel-permissions-advanced-everyone") { Advanced(advanced(matrix(null), NORMAL.copy(isPrivate = false))) },
-    Story("channel-permissions-advanced-role") { Advanced(advanced(MIXED, PRIVATE.copy(dirty = true, keptRoleIds = listOf("r-admin")))) },
+    Story("channel-permissions-advanced-role") {
+        val kept = "Kept for Admin, which ranks at or above yours."
+        Advanced(advanced(MIXED, PRIVATE.copy(dirty = true, keptRoleIds = listOf("r-admin"), keptNote = kept)))
+    },
     Story("channel-permissions-advanced-voice") { Advanced(advanced(matrix("r-crew", voice = true))) },
     Story("channel-permissions-advanced-locked") {
         Advanced(advanced(LOCKED.copy(hiddenSettings = true, clearable = false)))
@@ -232,7 +258,13 @@ val CHANNEL_PERMISSIONS_STORIES: List<Story> = listOf(
         Advanced(
             advanced(
                 matrix("r-crew") {
-                    if (it.action == "CREATE_MESSAGE") it.copy(state = TriStateValue.Deny, needsAllowFor = listOf("Admin")) else it
+                    if (it.action == "CREATE_MESSAGE") {
+                        val warning = "People ranked at or above you who also have Event crew would lose this, so the save would be refused. " +
+                            "It can be allowed for Admin too."
+                        it.copy(state = TriStateValue.Deny, allowAboveWarning = warning)
+                    } else {
+                        it
+                    }
                 },
                 DRAFT,
             ),

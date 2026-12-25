@@ -11,9 +11,7 @@
 
 use super::common::{Observed, locked_note, phone};
 use super::rules::{
-    Card, Outcome, Pending, PresetChoice, audience_text, card_block, cards, choose_card, failure,
-    kept_roles, list_kept, lock_text, missing_for, name_list, needs, role_action, running,
-    stored_choice, summarize, toggle_poster,
+    Card, Outcome, Pending, cards, failure, kept_roles, needs, role_action, running,
 };
 use crate::kit::{
     Alert, Button, Checkbox, ListRow, Severity, Spinner, Switch, Variant, spacing, text, with_tip,
@@ -24,13 +22,18 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::select::SelectState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::channel_presets::{
+    PresetChoice, audience_now, audience_warning, can_turn_off_attach, choose_preset, lock_text,
+    missing_for, preset_block, preset_has_posters, shown_preset, stored_choice, stored_set_lines,
+    summarize, toggle_poster,
+};
 use semaphore_core::commands::overwrites::{
     ACCESS_CONFLICT_NOTHING_LEFT, Context as Rules, ROLE_LOADING, SAVED_CHANNEL_NOT_PERMISSIONS,
     SAVED_PERMISSIONS_NOT_CHANNEL, draft_from,
 };
 use semaphore_core::model::{
     AccessBase, AccessDraft, AccessPreview, AdminAction, AdminActionKind, ChannelOverwritesView,
-    LoadState,
+    ChannelPreset, LoadState,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{CONTROL_MD, RADIUS_FULL, RADIUS_MD};
@@ -224,7 +227,7 @@ impl ChannelOverrides {
     fn choice(&self) -> Option<PresetChoice> {
         let draft = self.draft.as_ref()?;
         Some(PresetChoice {
-            card: Card::of(draft.preset),
+            preset: shown_preset(draft.preset),
             post_role_ids: draft.post_role_ids.clone(),
             members_can_attach: draft.members_can_attach,
         })
@@ -244,7 +247,7 @@ impl ChannelOverrides {
         }
         self.edit(
             |_, draft| AccessDraft {
-                preset: choice.card.preset(),
+                preset: choice.preset,
                 post_role_ids: choice.post_role_ids,
                 members_can_attach: choice.members_can_attach,
                 rows: None,
@@ -258,12 +261,12 @@ impl ChannelOverrides {
         let Some(choice) = self.choice() else {
             return;
         };
-        let missing = missing_for(&self.view.preset_access, card);
-        if card_block(card, choice.card, &missing).is_some() || !card.builds() {
+        let missing = missing_for(&self.view.preset_access, card.preset());
+        if preset_block(card.preset(), choice.preset, &missing).is_some() || !card.builds() {
             return;
         }
         self.set_choice(
-            choose_card(&choice, card, &self.view.default_post_role_ids),
+            choose_preset(&choice, card.preset(), &self.view.default_post_role_ids),
             cx,
         );
     }
@@ -296,7 +299,7 @@ impl ChannelOverrides {
 
     /// Turning attaching off denies it to @everyone, which needs the permission itself.
     fn can_turn_off_attach(&self) -> bool {
-        missing_for(&self.view.preset_access, Card::Normal).is_empty()
+        can_turn_off_attach(&self.view.preset_access)
     }
 
     pub(crate) fn set_private(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -352,36 +355,25 @@ impl ChannelOverrides {
         let private = self
             .access
             .as_ref()
-            .is_some_and(|(_, base)| base.is_private)
-            .then(|| "Private".to_owned());
-        if self.view.overwrites.is_empty() {
-            return private
-                .into_iter()
-                .chain(["Normal: everyone can talk".to_owned()])
-                .collect();
-        }
-        let card = stored_choice(&self.view.detected).card;
-        let name = (card != Card::Custom).then(|| card.title().to_owned());
-        private
-            .into_iter()
-            .chain(name)
-            .chain(summarize(&self.view.overwrites))
-            .collect()
+            .is_some_and(|(_, base)| base.is_private);
+        let card = Card::of(stored_choice(&self.view.detected).preset);
+        let name = (card != Card::Custom).then(|| card.title());
+        stored_set_lines(summarize(&self.view.overwrites), name, private)
     }
 
     fn card_view(&self, card: Card, choice: &PresetChoice, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
-        let block = card_block(
-            card,
-            choice.card,
-            &missing_for(&self.view.preset_access, card),
+        let block = preset_block(
+            card.preset(),
+            choice.preset,
+            &missing_for(&self.view.preset_access, card.preset()),
         );
         let locked = if !self.view.editable {
             Some(needs("MANAGE_CHANNEL_PERMISSIONS"))
         } else {
             block.clone()
         };
-        let selected = choice.card == card;
+        let selected = Card::of(choice.preset) == card;
         let disabled = locked.is_some() && !selected;
         let icon = match card {
             Card::Normal => LoungeIcon::Hash,
@@ -644,37 +636,12 @@ impl ChannelOverrides {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let sem = cx.sem().clone();
-        let words = audience_text(
-            &preview.view_allowed,
-            &preview.view_denied,
-            preview.is_private,
-        );
-        if preview.privacy_changed || preview.view_changed {
-            let mut line = format!("After you save: {words}");
-            if preview.privacy_changed && preview.is_private {
-                line.push_str(&format!(
-                    " {} The instance owner always sees it.",
-                    list_kept(preview.kept_on_list)
-                ));
-            }
-            if preview.is_private {
-                if !preview.newly_allowed.is_empty() {
-                    line.push_str(&format!(
-                        " People with {} can read everything already posted.",
-                        name_list(&preview.newly_allowed)
-                    ));
-                }
-            } else if preview.privacy_changed {
-                line.push_str(" Anyone who can see it can read everything already posted.");
-            }
+        if let Some(line) = audience_warning(preview) {
             return Some(
                 Alert::new("overrides-audience", Severity::Warning, line).into_any_element(),
             );
         }
-        let restricted = preview.is_private
-            || !preview.view_denied.is_empty()
-            || !preview.view_allowed.is_empty();
-        (preview.view_supported && restricted).then(|| {
+        audience_now(preview).map(|words| {
             div()
                 .id("overrides-audience-now")
                 .test_support()
@@ -865,7 +832,7 @@ impl Render for ChannelOverrides {
         let view_roles =
             (preview.view_supported && preview.is_private).then(|| self.view_roles(&preview, cx));
         let stored = self.stored();
-        let card_views: Vec<AnyElement> = cards(stored.card, choice.card)
+        let card_views: Vec<AnyElement> = cards(Card::of(stored.preset), Card::of(choice.preset))
             .into_iter()
             .map(|card| self.card_view(card, &choice, cx))
             .collect();
@@ -880,7 +847,7 @@ impl Render for ChannelOverrides {
             .children(card_views);
         let entity = cx.weak_entity();
         let locked_on = choice.members_can_attach && !self.can_turn_off_attach();
-        let attach = (choice.card == Card::Normal).then(|| {
+        let attach = (choice.preset == ChannelPreset::Normal).then(|| {
             Switch::new(
                 "overrides-attach",
                 "Members can attach files",
@@ -891,15 +858,14 @@ impl Render for ChannelOverrides {
                 entity.update(cx, |view, cx| view.set_attach(on, cx)).ok();
             })
         });
-        let posters = choice
-            .card
-            .has_posters()
-            .then(|| self.posters(&choice, &preview, cx));
-        let custom = (choice.card == Card::Custom).then(|| self.custom_section(&preview, cx));
+        let posters =
+            preset_has_posters(choice.preset).then(|| self.posters(&choice, &preview, cx));
+        let custom =
+            (choice.preset == ChannelPreset::Custom).then(|| self.custom_section(&preview, cx));
         let denies_view = !preview.view_denied.is_empty();
         let advanced_entity = cx.weak_entity();
         let advanced = ListRow::new("overrides-advanced", "Advanced permissions")
-            .secondary(if choice.card == Card::Custom || denies_view {
+            .secondary(if choice.preset == ChannelPreset::Custom || denies_view {
                 "Custom"
             } else {
                 "Same as the preset"
