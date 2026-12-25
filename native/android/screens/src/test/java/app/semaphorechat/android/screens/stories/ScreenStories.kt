@@ -70,7 +70,7 @@ private val LUMEN_CHANNELS = CommunityChannels(
             "Lounge",
             listOf(
                 PersonItem("u-priya", "Priya", speaking = true),
-                PersonItem("u-sam", "Sam"),
+                PersonItem("u-sam", "Sam", you = true),
                 PersonItem("u-noor", "Noor", speaking = true),
                 PersonItem("u-ivan", "Ivan"),
                 PersonItem("u-mae", "Mae"),
@@ -88,7 +88,7 @@ private val MARKED_ROOM = VoiceRoomItem(
         PersonItem("u-sam", "Sam", muted = true),
         PersonItem("u-noor", "Noor", serverMuted = true, deafened = true),
         PersonItem("u-ivan", "Ivan", deafened = true),
-        PersonItem("u-mae", "Someone With A Name Long Enough To Never Fit On One Phone Row", muted = true),
+        PersonItem("u-mae", "Someone With A Name Long Enough To Never Fit On One Phone Row", muted = true, you = true),
     ),
     live = listOf(PersonItem("u-priya", "Priya")),
 )

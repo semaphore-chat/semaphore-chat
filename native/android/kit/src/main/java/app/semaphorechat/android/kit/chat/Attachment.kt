@@ -81,6 +81,30 @@ fun displayName(name: String): String = buildString(name.length) {
     name.forEach { if (!isBidiControl(it)) append(it) }
 }
 
+/**
+ * [name] in at most [max] characters for a place with little room (a toast is two lines): the middle
+ * becomes an ellipsis, so the start and the extension stay.
+ */
+fun shortName(name: String, max: Int = SHORT_NAME_MAX): String {
+    if (name.length <= max) return name
+    val dot = name.lastIndexOf('.')
+    // A long "extension" is just the rest of a name with a dot in it.
+    val extension = if (dot > 0 && name.length - dot <= EXTENSION_MAX) name.substring(dot) else ""
+    val stem = name.dropLast(extension.length)
+    val kept = max - extension.length - 1
+    var head = (kept + 1) / 2
+    var tail = stem.length - kept / 2
+    // Never half of a character outside the basic plane.
+    if (stem[head - 1].isHighSurrogate()) head--
+    if (stem[tail].isLowSurrogate()) tail++
+    return stem.substring(0, head) + "\u2026" + stem.substring(tail) + extension
+}
+
+const val SHORT_NAME_MAX = 32
+
+/** The longest extension [shortName] keeps, its dot included. */
+private const val EXTENSION_MAX = 8
+
 private fun isBidiControl(c: Char): Boolean =
     c == '\u061C' || c == '\u200E' || c == '\u200F' || c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069'
 

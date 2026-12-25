@@ -230,6 +230,17 @@ class ComposerRulesTest {
     }
 
     @Test
+    fun aThreadBoxGoesByThreadReplyNotPost() {
+        val refused = ComposerAccess.Blocked("You can't send messages in #general", BlockedKind.NoPermission)
+        assertEquals(
+            refused,
+            composerAccess(permissions().copy(threadReply = false), "general", 0, thread = true),
+        )
+        assertEquals(ComposerAccess.Open, composerAccess(permissions(post = false), "general", 0, thread = true))
+        assertEquals("a channel's box", ComposerAccess.Open, composerAccess(permissions().copy(threadReply = false), "general", 0))
+    }
+
+    @Test
     fun theCapsAreTheDesignCratesAndRustCutsWhatKotlinMeant() {
         assumeTrue("needs semaphore.hostLibDir (native/scripts/android.sh)", System.getProperty("semaphore.hostLibDir") != null)
         val caps = uniffi.semaphore.composerCaps()

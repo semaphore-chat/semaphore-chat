@@ -1081,10 +1081,9 @@ impl Composer {
                 .is_some_and(|size| size > limit)
                 .then_some((file, limit))
         }) {
-            return Some(format!(
-                "File \"{}\" exceeds the {} size limit",
-                big.name,
-                crate::format::file_size(limit)
+            return Some(semaphore_core::wording::file_too_large(
+                &big.name,
+                &crate::format::file_size(limit),
             ));
         }
         (self.attachments.len() + files.len() > MAX_FILES)

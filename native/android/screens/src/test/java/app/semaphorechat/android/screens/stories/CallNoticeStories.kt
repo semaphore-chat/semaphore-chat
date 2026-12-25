@@ -68,7 +68,7 @@ val CALL_NOTICE_STORIES: List<Story> = listOf(
             PrejoinModel(
                 "Lounge",
                 listOf(
-                    PrejoinPerson("u-4", "A person with a very long display name that cannot fit on one line", deafened = true, serverMuted = true),
+                    PrejoinPerson("u-4", "A person with a very long display name that cannot fit on one line", deafened = true, serverMuted = true, you = true),
                     PrejoinPerson("u-1", "Priya Raman", deafened = true),
                     PrejoinPerson("u-2", "Sam Okafor", serverMuted = true),
                     PrejoinPerson("u-3", "Noor Haddad"),

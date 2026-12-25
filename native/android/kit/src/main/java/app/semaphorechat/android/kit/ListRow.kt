@@ -16,13 +16,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.layout.Measurable
-import androidx.compose.ui.layout.MeasureResult
-import androidx.compose.ui.layout.MeasureScope
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -33,13 +29,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.unit.Constraints
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 
@@ -48,6 +52,9 @@ import app.semaphorechat.android.design.Tokens
  * touch it is as low as a press target may be, the density's hit area.
  */
 enum class ListRowSize { Sm, Md, Lg }
+
+/** The test tag on a [ListRow]'s suffix that is spoken as part of its name. */
+const val LIST_ROW_SUFFIX_TAG = "ListRowSuffix"
 
 /**
  * One row of a list (the web kit's `ListRow`): [primary] text, an optional [secondary] line, a
@@ -85,6 +92,8 @@ fun ListRow(
     primaryColour: Color? = null,
     /** After the primary text, in the row's usual colour; the primary text cuts first. */
     primarySuffix: String? = null,
+    /** The suffix is part of the name ("(you)"): TalkBack reads the two as one, "Ann (you)". */
+    suffixInName: Boolean = false,
     /** State words TalkBack says and nobody sees ("muted"). */
     spokenState: String? = null,
     /** What a press does, for TalkBack, where the row's words don't say it. */
@@ -182,7 +191,13 @@ fun ListRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                     BasicText(
                         text = primary,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f, fill = false).then(
+                            if (suffixInName && primarySuffix != null) {
+                                Modifier.clearAndSetSemantics { text = AnnotatedString("$primary $primarySuffix") }
+                            } else {
+                                Modifier
+                            },
+                        ),
                         style = kitTextStyle(TextVariant.Body).copy(
                             color = primaryColour?.takeUnless { selected } ?: rowColour,
                             fontWeight = weight,
@@ -193,6 +208,7 @@ fun ListRow(
                     if (primarySuffix != null) {
                         BasicText(
                             text = primarySuffix,
+                            modifier = if (suffixInName) Modifier.clearAndSetSemantics { testTag = LIST_ROW_SUFFIX_TAG } else Modifier,
                             style = kitTextStyle(TextVariant.Body).copy(color = rowColour, fontWeight = weight),
                             maxLines = 1,
                         )

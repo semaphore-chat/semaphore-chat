@@ -10,6 +10,12 @@ pub struct SuggestionText {
     pub detail: String,
 }
 
+/// A file over a size limit, by name, with the limit in words ("256 MB").
+#[uniffi::export]
+pub fn file_too_large(name: String, limit: String) -> String {
+    semaphore_core::wording::file_too_large(&name, &limit)
+}
+
 /// The browser sign-in button's words: the server's own for its provider, else ours.
 #[uniffi::export]
 pub fn browser_sign_in_label(provider_button_text: Option<String>) -> String {

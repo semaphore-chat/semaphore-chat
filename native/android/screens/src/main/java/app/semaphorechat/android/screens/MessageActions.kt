@@ -39,9 +39,9 @@ data class MessageActionsModel(
  * Who may do what to [message]. Nothing on a message still sending or not sent (it has no id the
  * server knows) and nothing on a removed one. Delete: the author's own, or in a channel with
  * the right to remove others'. Pin and Unpin: channels only, each behind its own right; a DM
- * has no pins. Reply, Reply in thread and Edit: a sent message, while the reader may post here
- * ([canPost]); Edit only the reader's own (the web's `canEdit && !optimistic`), and Reply in thread
- * not inside a thread ([inThread]: a thread's replies have no thread of their own). Null when
+ * has no pins. Reply and Edit: a sent message, while the reader may post here ([canPost]); Edit
+ * only the reader's own (the web's `canEdit && !optimistic`). Reply in thread: its own right
+ * ([canReplyInThread]), and not inside a thread ([inThread]: a thread's replies have no thread of their own). Null when
  * there is nothing to offer, so a long press opens nothing.
  */
 fun messageActions(
@@ -49,13 +49,14 @@ fun messageActions(
     rights: MessageRights,
     canPost: Boolean = true,
     inThread: Boolean = false,
+    canReplyInThread: Boolean = canPost,
 ): MessageActionsModel? {
     if (message.removed) return null
     val sent = message.state == MessageState.Sent && message.id != null
     val model = MessageActionsModel(
         canReact = sent && rights.canReact,
         canReply = sent && canPost,
-        canReplyInThread = sent && canPost && !inThread,
+        canReplyInThread = sent && canReplyInThread && !inThread,
         canEdit = sent && canPost && message.mine,
         canCopy = message.state != MessageState.Pending && message.copyText.isNotEmpty(),
         canCopyLink = sent,

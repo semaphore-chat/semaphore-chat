@@ -39,6 +39,13 @@ class PrejoinSheetTest {
             .filter { it == VoiceMarkText.SERVER_MUTED || it == VoiceMarkText.DEAFENED || it == VoiceMarkText.MUTED }
 
     @Test
+    fun yourOwnRowSaysYou() {
+        show(PrejoinPerson("sam", "Sam"), PrejoinPerson("ivan", "Ivan", you = true))
+        rule.onNodeWithText("Ivan (you)").assertExists()
+        rule.onNodeWithText("Sam").assertExists()
+    }
+
+    @Test
     fun eachPersonIsReadWithTheirOwnMarks() {
         show(
             PrejoinPerson("priya", "Priya", deafened = true),

@@ -7,6 +7,9 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.chat.displayName
+import app.semaphorechat.android.kit.chat.shortName
+import app.semaphorechat.android.screens.fileSizeText
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -24,6 +27,7 @@ import kotlinx.coroutines.withContext
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.FileRange
 import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.fileTooLarge
 
 /** The `FileProvider`'s authority: `<applicationId>.files` (AndroidManifest.xml). */
 fun fileAuthority(context: Context) = "${context.packageName}.files"
@@ -181,7 +185,8 @@ class FileOpener(
     private val root get() = File(context.cacheDir, OPEN_DIR)
 
     /**
-     * Says whether something opened it; [why] hears a failure worth wording ([noRangeText]).
+     * Says whether something opened it; [why] hears a failure worth wording ([noRangeText],
+     * [TooLargeFile]).
      * [size] is the message's word for the file's size ([streamFile]).
      */
     suspend fun open(
@@ -198,7 +203,7 @@ class FileOpener(
             throw cancelled
         } catch (failure: Throwable) {
             // A failed fetch, a full cache, a stream that broke: the tap says it couldn't open.
-            noRangeText(failure)?.let(why)
+            failureText(failure, name)?.let(why)
             return false
         }
         val type = mimeType.ifBlank { "application/octet-stream" }
@@ -271,12 +276,16 @@ class FileOpener(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
-            noRangeText(failure)?.let(why)
+            failureText(failure, name)?.let(why)
             return false
         }
         val type = mimeType.ifBlank { "application/octet-stream" }
         return withContext(main) { share(uri, type) }
     }
+
+    /** Why [name] couldn't be read, when that can be worded. Shown in a toast: a long name is cut. */
+    private fun failureText(failure: Throwable, name: String): String? =
+        if (failure is TooLargeFile) fileTooLarge(shortName(displayName(name)), fileSizeText(maxBytes)) else noRangeText(failure)
 
     private fun share(uri: Uri, type: String): Boolean {
         val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)

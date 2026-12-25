@@ -3,6 +3,8 @@
 package app.semaphorechat.android.screens.stories
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import app.semaphorechat.android.screens.ComposerAccess
+import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.GifTab
 import app.semaphorechat.android.kit.stories.storyImage
 import app.semaphorechat.android.kit.chat.RemotePictures
@@ -88,6 +90,7 @@ private fun Chat(
     gifs: GifTab? = null,
     gifTab: Boolean = false,
     sharedIntoDraft: Boolean = false,
+    access: ComposerAccess = ComposerAccess.Open,
 ) {
     WithImages { WithStoryGifs {
         ChatScreen(
@@ -97,7 +100,7 @@ private fun Chat(
             // The app offers "Copy message link" on every sent message (#1177).
             ChatActions(onCopyLink = {}),
             draft = TextFieldValue(draft, TextRange(draft.length)),
-            composer = ComposerModel(mode = mode, sharedIntoDraft = sharedIntoDraft),
+            composer = ComposerModel(access, mode = mode, sharedIntoDraft = sharedIntoDraft, canReplyInThread = true),
             initialActionsFor = actionsFor,
             initialConfirming = confirming,
             emoji = if (moreHook || reactFor != null || panel) storyEmojiData() else null,
@@ -175,6 +178,10 @@ val ACTION_STORIES: List<Story> = listOf(
         Chat(ready(THREAD, MessageRights(inDm = true)), DM_HEADER, actionsFor = 1)
     },
     Story("screen-actions-read-only") { Chat(ready(THREAD, MessageRights(canReact = false)), actionsFor = 3) },
+    // Posting is off here, replying in threads is not.
+    Story("screen-actions-read-only-channel") {
+        Chat(ready(THREAD), actionsFor = 1, access = ComposerAccess.Blocked("Only Moderator can post in #general", BlockedKind.ReadOnly))
+    },
     Story("screen-actions-more-hook") { Chat(ready(THREAD), actionsFor = 1, moreHook = true) },
     Story("screen-actions-delete-confirm") { Chat(ready(THREAD), actionsFor = 2, confirming = true) },
     // A moderator removing someone else's message gives a reason (#1190).

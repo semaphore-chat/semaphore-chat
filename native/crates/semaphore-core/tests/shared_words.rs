@@ -8,6 +8,7 @@ use semaphore_core::model::{ModerationActionKind, NotAllowed};
 use semaphore_core::moderation::{
     BAN_DEFAULT_SECONDS, REASON_MAX, TIMEOUT_DEFAULT_SECONDS, blocked_reason, log_action_label,
 };
+use semaphore_core::wording::YOU_SUFFIX;
 
 #[test]
 fn androids_copy_is_up_to_date() {
@@ -32,8 +33,8 @@ fn androids_copy_is_up_to_date() {
     })
     .concat();
     let expected = format!(
-        "// Generated from semaphore-core's moderation.rs and channel_presets.rs. Don't edit: change\n\
-         // those, then run `SEMAPHORE_WRITE_WORDS=1 cargo test -p semaphore-core --test shared_words`.\n\
+        "// Generated from semaphore-core's moderation.rs, channel_presets.rs and wording.rs. Don't edit:\n\
+         // change those, then run `SEMAPHORE_WRITE_WORDS=1 cargo test -p semaphore-core --test shared_words`.\n\
          package app.semaphorechat.android.screens\n\n\
          internal object SharedWords {{\n\
          \x20   const val BLOCKED_RANK = \"{}\"\n\
@@ -44,6 +45,7 @@ fn androids_copy_is_up_to_date() {
          \x20   const val TIMEOUT_DEFAULT_SECONDS = {TIMEOUT_DEFAULT_SECONDS}\n\
          \x20   const val VIEW_LABEL = \"{VIEW_LABEL}\"\n\
          \x20   const val VIEW_DESCRIPTION = \"{VIEW_DESCRIPTION}\"\n\
+         \x20   const val YOU_SUFFIX = \"{YOU_SUFFIX}\"\n\
          {logs}}}\n",
         blocked_reason(NotAllowed::Rank),
         blocked_reason(NotAllowed::SelfTarget),

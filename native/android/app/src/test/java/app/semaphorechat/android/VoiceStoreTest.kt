@@ -2115,6 +2115,14 @@ class VoiceStoreTest {
     }
 
     @Test
+    fun thePrejoinMarksTheReadersOwnRow() {
+        val read = PrejoinRead(prejoinView())
+        val ids = prejoinModel(read, micDenied = false).people!!.map { it.id }
+        val people = prejoinModel(read, micDenied = false, me = ids.last()).people!!
+        assertEquals(ids.map { it == ids.last() }, people.map { it.you })
+    }
+
+    @Test
     fun voicePeopleCarryTheirAvatars() {
         val view = prejoinView().let { it.copy(users = listOf(it.users[0].copy(avatarFileId = "f-priya"), it.users[1])) }
         assertEquals(listOf("f-priya", null), prejoinModel(PrejoinRead(view), micDenied = false).people!!.map { it.avatarFileId })

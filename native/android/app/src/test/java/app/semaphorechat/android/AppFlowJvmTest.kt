@@ -985,15 +985,18 @@ class AppFlowJvmTest {
             first.model.openFriendRequests(FriendsTap("another-account"))
             assertTrue(first.model.navigator.top is Route.Community)
             // The tab as it was each time the stack showed Friends: never another one first.
-            val tabs = mutableListOf<FriendsTab>()
+            val tabs = java.util.concurrent.CopyOnWriteArrayList<FriendsTab>()
             val watching = CoroutineScope(Dispatchers.Unconfined).launch {
                 first.model.navigator.stack.collect { stack ->
                     if (stack.lastOrNull() == Route.Friends) tabs += first.model.store.friends.model.value.tab
                 }
             }
             first.model.openFriendRequests(FriendsTap(me))
+            // The Lounge shows a moment before the sign-in is marked done; a tap in between is kept
+            // and opened then.
+            until("Friends") { tabs.isNotEmpty() }
             watching.cancel()
-            assertEquals(listOf(FriendsTab.Pending), tabs)
+            assertEquals(listOf(FriendsTab.Pending), tabs.toList())
             assertEquals(Route.Friends, first.model.navigator.top)
             assertEquals(FriendsTab.Pending, first.model.store.friends.model.value.tab)
             me
@@ -1451,7 +1454,9 @@ class AppFlowJvmTest {
                 row("odd", ChannelKind.UNKNOWN),
                 row("room", ChannelKind.VOICE),
             ),
+            me = "v",
         )
+        assertEquals(listOf(false, true), mapped.voice.single().people.map { it.you })
         assertEquals(listOf(ChannelIcon.Megaphone, ChannelIcon.Lock), mapped.text.map { it.icon })
         assertEquals(listOf("Priya", "sam"), mapped.voice.single().people.map { it.name })
         assertEquals(listOf(true, false), mapped.voice.single().people.map { it.deafened })

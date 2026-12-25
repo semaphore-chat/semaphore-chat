@@ -47,6 +47,8 @@ fun prejoinModel(
     read: PrejoinRead,
     micDenied: Boolean,
     time: (Long) -> String = ::shortTime,
+    /** The signed-in user's id, to mark their own row. */
+    me: String? = null,
 ): PrejoinModel {
     val view = read.view
     val loaded = when (view.state) {
@@ -60,6 +62,7 @@ fun prejoinModel(
             avatarFileId = it.avatarFileId,
             deafened = it.id in read.deafened,
             serverMuted = it.id in read.serverMuted,
+            you = it.id == me,
         )
     } else null
     return PrejoinModel(

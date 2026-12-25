@@ -147,6 +147,37 @@ class FileOpenerJvmTest {
         assertCacheHasNoFiles()
     }
 
+    @Test
+    fun openingOrSharingAFileOverTheLimitSaysWhy() = runBlocking {
+        val opener = FileOpener(
+            Recorder(app),
+            FileRanges { _, _, _ -> FileRange(ByteArray(16), (MAX_OPEN_BYTES + 1).toULong()) },
+            main = Dispatchers.Unconfined,
+        )
+        val said = "File \"huge.zip\" exceeds the 256 MB size limit"
+
+        var why: String? = null
+        assertFalse(opener.open("huge", "huge.zip", "application/zip") { why = it })
+        assertEquals(said, why)
+        why = null
+        assertFalse(opener.share("huge", "huge.zip", "application/zip") { why = it })
+        assertEquals(said, why)
+        assertCacheHasNoFiles()
+    }
+
+    @Test
+    fun aLongNameIsShortenedInTheTooLargeSentenceSoTheReasonShows() = runBlocking {
+        val opener = FileOpener(
+            Recorder(app),
+            FileRanges { _, _, _ -> FileRange(ByteArray(16), (MAX_OPEN_BYTES + 1).toULong()) },
+            main = Dispatchers.Unconfined,
+        )
+
+        var why: String? = null
+        assertFalse(opener.open("huge", "quarterly-planning-recording-final-version-2.mp4", "video/mp4") { why = it })
+        assertEquals("File \"quarterly-plan\u2026nal-version-2.mp4\" exceeds the 256 MB size limit", why)
+    }
+
     /** A server that ignores `Range`: every ranged read is refused, the whole file is there. */
     private class NoRanges(private val bytes: ByteArray) : FileRanges {
         var reads = 0

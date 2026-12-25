@@ -413,7 +413,7 @@ fun ChatScreen(
     // A restored screen loads first: only a loaded list can say a saved message is not there.
     val ready = chat.face == ChatFace.Ready
     val canPost = composer.access == ComposerAccess.Open
-    val actionModel = actionMessage?.let { messageActions(it, chat.rights, canPost) }
+    val actionModel = actionMessage?.let { messageActions(it, chat.rights, canPost, canReplyInThread = composer.canReplyInThread) }
     // The message went (deleted, or its window reset) or lost every action: close the sheet.
     val stale = actionId != null && ready && (actionMessage == null || actionModel == null)
     LaunchedEffect(stale) {

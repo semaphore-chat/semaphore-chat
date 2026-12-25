@@ -442,6 +442,8 @@ data class ComposerModel(
     val refusedEdit: String? = null,
     /** Takes what is pasted, dropped or sent by the keyboard into the field; null: text only. */
     val onContent: ((ReceivedContent) -> Unit)? = null,
+    /** A thread may be started or replied in here (`thread_reply`, and no timeout running). */
+    val canReplyInThread: Boolean = access == ComposerAccess.Open,
 )
 
 /**

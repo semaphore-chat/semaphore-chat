@@ -46,6 +46,8 @@ data class PrejoinPerson(
     val avatarFileId: String? = null,
     val deafened: Boolean = false,
     val serverMuted: Boolean = false,
+    /** The reader themselves: their row says so. */
+    val you: Boolean = false,
 )
 
 /** `VoicePreJoinView` plus what the device says about the microphone. */
@@ -125,6 +127,8 @@ fun ColumnScope.PrejoinContent(
             people.forEach { person ->
                 ListRow(
                     person.name,
+                    primarySuffix = SharedWords.YOU_SUFFIX.trim().takeIf { person.you },
+                    suffixInName = true,
                     // One stop for TalkBack: the name, then the marks.
                     modifier = Modifier.semantics(mergeDescendants = true) {},
                     leading = { SpeakingAvatar(person.name, colourId = person.id, size = AvatarSize.Md, picture = person.avatarFileId) },

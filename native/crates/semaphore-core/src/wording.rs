@@ -13,6 +13,14 @@ pub const UPLOAD_RUNNING: &str = "An upload is still running.";
 /// For a failure whose own words may not be shown, where the screen has no line of its own.
 pub const SERVER_ERROR: &str = "The server answered with an error. Try again in a moment.";
 
+/// After a person's name in a list of who is here, where the person is the reader.
+pub const YOU_SUFFIX: &str = " (you)";
+
+/// A file over a size limit, by name, with the limit in words ("256 MB").
+pub fn file_too_large(name: &str, limit: &str) -> String {
+    format!("File \"{name}\" exceeds the {limit} size limit")
+}
+
 /// "42 s", "12 min", "2 h 5 min": the web's `formatTimeLeft`. Rounded up, so it never reads "0".
 pub fn format_time_left(left: Duration) -> String {
     let seconds = left.as_millis().div_ceil(1000).max(1);

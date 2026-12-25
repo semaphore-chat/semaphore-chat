@@ -67,7 +67,7 @@ class MessageActionsSheetTest {
         var cannotReact = 0
     }
 
-    private fun show(chat: ChatModel, calls: Calls, more: Boolean = false) {
+    private fun show(chat: ChatModel, calls: Calls, more: Boolean = false, composer: ComposerModel = ComposerModel()) {
         rule.setContent {
             SemaphoreTheme(STORY_THEMES.first().palette) {
                 KitRoot {
@@ -87,6 +87,7 @@ class MessageActionsSheetTest {
                             onCannotReact = { calls.cannotReact++ },
                         ),
                         emoji = if (more) storyEmojiData() else null,
+                        composer = composer,
                     )
                 }
             }
@@ -128,6 +129,15 @@ class MessageActionsSheetTest {
         rule.onNodeWithText(MessageActionText.REPLY_IN_THREAD).performClick()
         assertEquals(listOf("m1"), calls.threads)
         rule.onNodeWithText(MessageActionText.REPLY_IN_THREAD).assertDoesNotExist()
+    }
+
+    @Test
+    fun aReadOnlyChannelWhoseThreadsAreOpenStillOffersReplyInThread() {
+        val readOnly = ComposerModel(ComposerAccess.Blocked("Only Moderator can post", BlockedKind.ReadOnly), canReplyInThread = true)
+        show(ready(message(1, "hello there", mine = false)), Calls(), composer = readOnly)
+        rule.onNodeWithText("hello there").performTouchInput { longClick() }
+        rule.onNodeWithText(MessageActionText.REPLY_IN_THREAD).assertExists()
+        rule.onNodeWithText(MessageActionText.REPLY).assertDoesNotExist()
     }
 
     @Test

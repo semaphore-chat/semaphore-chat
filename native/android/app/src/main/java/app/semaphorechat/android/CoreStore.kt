@@ -1062,10 +1062,11 @@ class CoreStore(
         // with Ready read after would be an empty list called Ready (#1053).
         val state = core.loadState(ViewKey.Channels(communityId))
         val rows = core.channels(communityId)
+        val me = (core.session() as? SessionState.SignedIn)?.me?.id
         return when (state) {
-            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(channelsOf(rows, ::isMuted))
-            LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(channelsOf(rows, ::isMuted))
-            LoadState.Ready -> Load.Ready(channelsOf(rows, ::isMuted))
+            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(channelsOf(rows, ::isMuted, me))
+            LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(channelsOf(rows, ::isMuted, me))
+            LoadState.Ready -> Load.Ready(channelsOf(rows, ::isMuted, me))
         }
     }
 
@@ -1212,7 +1213,7 @@ class CoreStore(
         )
 
         /** Text channels, then voice rooms, each in core's order (by position). */
-        fun channelsOf(rows: List<ChannelRow>, muted: (String) -> Boolean = { false }): CommunityChannels = CommunityChannels(
+        fun channelsOf(rows: List<ChannelRow>, muted: (String) -> Boolean = { false }, me: String? = null): CommunityChannels = CommunityChannels(
             text = rows.filter { it.kind == ChannelKind.TEXT }.map { row ->
                 TextChannelItem(
                     id = row.id,
@@ -1238,6 +1239,7 @@ class CoreStore(
                             avatarFileId = it.avatarFileId,
                             deafened = it.id in row.voiceDeafened,
                             serverMuted = it.id in row.voiceServerMuted,
+                            you = it.id == me,
                         )
                     },
                 )

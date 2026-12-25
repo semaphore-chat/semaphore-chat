@@ -311,7 +311,7 @@ class ThreadFlowJvmTest {
             val gated = object : SemaphoreCoreInterface by core {
                 override fun channels(communityId: String): List<ChannelRow> = core.channels(communityId).map { row ->
                     if (readOnly && row.id == general.id) {
-                        row.copy(permissions = row.permissions?.copy(post = false, postingRoleNames = listOf("Moderator")))
+                        row.copy(permissions = row.permissions?.copy(threadReply = false, postingRoleNames = listOf("Moderator")))
                     } else {
                         row
                     }
@@ -320,6 +320,10 @@ class ThreadFlowJvmTest {
             val store = CoreStore(gated, scope, pipe.events)
             val composer = store.threadComposer("thread-parent", community.id, general.id)
             until("the thread's composer open") { composer.state.value.access == ComposerAccess.Open }
+            // The channel's own composer says whether its messages offer "Reply in thread".
+            val channelBox = store.composer(community.id, general.id)
+            channelBox.refresh()
+            assertTrue("a thread may be replied in", channelBox.state.value.canReplyInThread)
 
             // A timeout in the channel gates the thread's composer as the channel's own is gated.
             // The scenario's clock starts in September 2026, so a long timeout still runs on the
@@ -331,6 +335,8 @@ class ThreadFlowJvmTest {
             val own = ChatMessage(1, "m1", me, "You", System.currentTimeMillis(), listOf(ChatPiece("hi")), mine = true, copyText = "hi")
             val blocked = messageActions(own, MessageRights(), canPost = composer.state.value.access == ComposerAccess.Open, inThread = true)!!
             assertFalse("no Reply while timed out", blocked.canReply)
+            channelBox.refresh()
+            assertFalse("no Reply in thread while timed out", channelBox.state.value.canReplyInThread)
             assertFalse("no Edit while timed out", blocked.canEdit)
 
             control("time_out", """{"communityId":"${community.id}","userId":"$me","seconds":0}""")
@@ -338,11 +344,14 @@ class ThreadFlowJvmTest {
             composer.refresh()
             assertEquals("the composer is back", ComposerAccess.Open, composer.state.value.access)
 
-            // A channel the reader may read but not post in gates it too.
+            // A channel whose threads the reader may not reply in gates it too.
             readOnly = true
             composer.refresh()
             val readOnlyAccess = composer.state.value.access as? ComposerAccess.Blocked
             assertEquals(BlockedKind.ReadOnly, readOnlyAccess?.kind)
+            channelBox.refresh()
+            assertEquals("posting is still allowed", ComposerAccess.Open, channelBox.state.value.access)
+            assertFalse("but no Reply in thread", channelBox.state.value.canReplyInThread)
             assertTrue(readOnlyAccess!!.text, "read-only" in readOnlyAccess.text && "Moderator" in readOnlyAccess.text)
             readOnly = false
             composer.refresh()
