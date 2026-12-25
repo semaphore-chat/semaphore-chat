@@ -11,16 +11,13 @@ import android.content.Context
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.AudioOutputOption
 import app.semaphorechat.android.kit.voice.StreamKind
-import app.semaphorechat.android.kit.voice.TileSound
 import app.semaphorechat.android.kit.voice.VideoSurface
 import app.semaphorechat.android.kit.voice.VideoTileRequest
-import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.CallEndedModel
 import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.JoinAction
 import app.semaphorechat.android.screens.JoinMode
-import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.ParticipantSheetState
 import app.semaphorechat.android.screens.PrejoinModel
 import app.semaphorechat.android.screens.RESUME_REFUSED_TEXT
@@ -42,8 +39,6 @@ import app.semaphorechat.android.telecom.TelecomAudioRoutes
 import app.semaphorechat.android.telecom.MuteState
 import app.semaphorechat.android.telecom.TelecomCallController
 import app.semaphorechat.android.telecom.TelecomCallHandle
-import java.text.DateFormat
-import java.util.Date
 import app.semaphorechat.android.kit.UiDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -71,35 +66,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.selects.select
-import uniffi.semaphore.CoreException
 import uniffi.semaphore.CoreEvent
-import uniffi.semaphore.LoadState
 import uniffi.semaphore.LocalShare
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.ViewKey
-import uniffi.semaphore.VoiceEnded
-import uniffi.semaphore.VoiceJoinMode
 import uniffi.semaphore.VoiceJoinOptions
 import uniffi.semaphore.VoicePreJoinView
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.VoiceStatus
-import uniffi.semaphore.ConnectionQuality
-import app.semaphorechat.android.kit.voice.CallQuality
 import uniffi.semaphore.VoiceView
 import uniffi.semaphore.WatchKind
 import uniffi.semaphore.WatchedStream
 import uniffi.semaphore.JoinFailure
-import uniffi.semaphore.JoinFailureClass
 import uniffi.semaphore.VoiceDiagnosticsView
-import app.semaphorechat.android.screens.CallDetailsEvent
 import app.semaphorechat.android.screens.CallDetailsModel
-import app.semaphorechat.android.screens.CallMediaDetails
-import app.semaphorechat.android.screens.FailedJoinDetails
-import app.semaphorechat.android.screens.JoinFailureKind
 import app.semaphorechat.android.screens.JoinFailureNotice
-import app.semaphorechat.android.screens.serverHostShown
 import kotlinx.coroutines.CancellationException
 
 private const val TAG = "SemaphoreVoice"
@@ -399,96 +382,6 @@ data class DmCallRef(val dmGroupId: String) : CallRoomRef
 /** The call that ended on its own, with what core needs to join it again. */
 data class EndedCall(val model: CallEndedModel, val room: CallRoomRef, val options: VoiceJoinOptions)
 
-/** The permissions a join asks for: the mic always, Bluetooth where the OS has it (API 31+). */
-const val VOICE_RECORD_AUDIO = "android.permission.RECORD_AUDIO"
-const val VOICE_CAMERA = "android.permission.CAMERA"
-const val VOICE_BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
-
-fun voicePermissions(sdk: Int): List<String> =
-    listOf(VOICE_RECORD_AUDIO) + if (sdk >= 31) listOf(VOICE_BLUETOOTH_CONNECT) else emptyList()
-
-/**
- * What the device says about the permissions a join asks for. [permanentlyDenied] is the
- * microphone's: it was asked before and the system will no longer show its dialog.
- */
-data class VoicePermissionState(
-    val micGranted: Boolean,
-    val bluetoothGranted: Boolean,
-    val permanentlyDenied: Boolean,
-) {
-    /** The sheet offers only "Join to listen": the mic is off and the system won't ask again. */
-    val micDenied: Boolean get() = !micGranted && permanentlyDenied
-}
-
-/**
- * What the app remembers about refused microphone requests, kept in prefs. [asked]: a request was
- * made while the mic was not granted. [permanent]: the system showed its dialog (or would not)
- * and `shouldShowRequestPermissionRationale` was false right after the refusal, so it will not
- * ask again. Dismissing the dialog with Back is not that, so it does not set [permanent].
- */
-data class MicDenial(val asked: Boolean = false, val permanent: Boolean = false)
-
-/** The app is about to request the mic: only a request made while it is not granted counts as asked. */
-fun micDenialOnRequest(state: MicDenial, micGranted: Boolean): MicDenial =
-    if (micGranted) state else state.copy(asked = true)
-
-/** The dialog answered. Granted clears everything; a refusal with no rationale left is permanent. */
-fun micDenialOnAnswer(state: MicDenial, micGranted: Boolean, showRationale: Boolean): MicDenial = when {
-    micGranted -> MicDenial()
-    state.asked && !showRationale -> state.copy(permanent = true)
-    else -> state
-}
-
-/** What the mic button of a call does. */
-enum class MicButtonAction { Mute, Ask, OpenSettings }
-
-/** A call with a mic mutes; one without asks, or points to Settings when the system will not ask. */
-fun micButtonAction(micAllowed: Boolean, permanentlyDenied: Boolean): MicButtonAction = when {
-    micAllowed -> MicButtonAction.Mute
-    permanentlyDenied -> MicButtonAction.OpenSettings
-    else -> MicButtonAction.Ask
-}
-
-/** What the device says about the camera: whether it is granted, and whether the system will ask. */
-data class CameraPermissionState(val granted: Boolean, val permanentlyDenied: Boolean)
-
-/**
- * What the camera button press does: off while published, on once allowed, asked for until the
- * system stops asking, then Settings. The mic button's rule, for the camera ([MicButtonAction]).
- */
-enum class CameraButtonAction { TurnOff, TurnOn, Ask, OpenSettings }
-
-fun cameraButtonAction(cameraOn: Boolean, permissions: CameraPermissionState): CameraButtonAction = when {
-    cameraOn -> CameraButtonAction.TurnOff
-    permissions.granted -> CameraButtonAction.TurnOn
-    permissions.permanentlyDenied -> CameraButtonAction.OpenSettings
-    else -> CameraButtonAction.Ask
-}
-
-/** What the app remembers about refused camera requests; the mic's [MicDenial] transitions. */
-data class CameraDenial(val asked: Boolean = false, val permanent: Boolean = false)
-
-fun cameraDenialOnRequest(state: CameraDenial, granted: Boolean): CameraDenial =
-    if (granted) state else state.copy(asked = true)
-
-fun cameraDenialOnAnswer(state: CameraDenial, granted: Boolean, showRationale: Boolean): CameraDenial = when {
-    granted -> CameraDenial()
-    state.asked && !showRationale -> state.copy(permanent = true)
-    else -> state
-}
-
-/** What a join button press does. */
-sealed interface VoiceJoinDecision {
-    /** Join now; the permissions are as wanted. */
-    data class Join(val muted: Boolean, val micAllowed: Boolean) : VoiceJoinDecision
-
-    /** Ask for the permissions first; the answer comes back through [VoiceStore.permissionResult]. */
-    data object RequestPermissions : VoiceJoinDecision
-
-    /** Join listening only (muted, no microphone): the room only lets us listen, or the mic was refused for good. */
-    data object ListenOnly : VoiceJoinDecision
-}
-
 /** How the join of a call answered by the system ended ([VoiceStore.joinAnsweredDm]). */
 enum class AnsweredJoin {
     /** In the call. */
@@ -501,127 +394,9 @@ enum class AnsweredJoin {
     NotVisible,
 }
 
-/**
- * The one decision a pressed join button makes. A room that only lets you listen, or a microphone
- * the system will not ask about again, joins listening only. Otherwise the permissions are asked
- * for until the microphone and (on API 31+) Bluetooth are granted; a refused Bluetooth changes
- * nothing after the ask, since the system routes the audio as it would for a phone call, and the
- * answer comes back through [VoiceStore.permissionResult] rather than asking again.
- */
-fun voiceJoinDecision(mode: JoinMode, permissions: VoicePermissionState, muted: Boolean): VoiceJoinDecision = when {
-    mode == JoinMode.ListenOnly -> VoiceJoinDecision.ListenOnly
-    permissions.micGranted && permissions.bluetoothGranted -> VoiceJoinDecision.Join(muted, micAllowed = true)
-    permissions.micGranted || !permissions.permanentlyDenied -> VoiceJoinDecision.RequestPermissions
-    else -> VoiceJoinDecision.ListenOnly
-}
-
 /** The call bar shows on every screen but the call's own, while a call is up. */
 fun callBarVisible(route: Route, call: VoiceCallModel?): Boolean =
     call != null && route !is Route.Voice && route !is Route.DmCall
-
-/** Core's connection quality, as the tiles and the header draw it. */
-fun callQuality(quality: ConnectionQuality): CallQuality = when (quality) {
-    ConnectionQuality.EXCELLENT -> CallQuality.Excellent
-    ConnectionQuality.GOOD -> CallQuality.Good
-    ConnectionQuality.POOR -> CallQuality.Poor
-    ConnectionQuality.LOST -> CallQuality.Lost
-    ConnectionQuality.UNKNOWN -> CallQuality.Unknown
-}
-
-fun callStatus(status: VoiceStatus): CallStatus = when (status) {
-    VoiceStatus.DISCONNECTED -> CallStatus.Disconnected
-    VoiceStatus.CONNECTING -> CallStatus.Connecting
-    VoiceStatus.CONNECTED -> CallStatus.Connected
-    VoiceStatus.RECONNECTING -> CallStatus.Reconnecting
-}
-
-private fun joinMode(mode: VoiceJoinMode): JoinMode = when (mode) {
-    VoiceJoinMode.NONE -> JoinMode.None
-    VoiceJoinMode.LISTEN_ONLY -> JoinMode.ListenOnly
-    VoiceJoinMode.FULL -> JoinMode.Full
-}
-
-private fun personName(displayName: String?, username: String): String =
-    displayName?.takeIf { it.isNotBlank() } ?: username
-
-/**
- * Core's call as the in-call screen draws it (the adapter PR 4a's models were waiting for). Null
- * when no call is up: a disconnected view, or one with no room yet. Self comes first, as the
- * grid and the "speaking" line expect.
- */
-fun voiceCallModel(
-    view: VoiceView,
-    roomName: String,
-    output: AudioOutputKind? = null,
-    micAllowed: Boolean = true,
-    cameraAllowed: Boolean = true,
-    videoSurface: (trackSid: String) -> VideoSurface? = { null },
-    /** A DM call's other person (or group), for "Calling …" while nobody else is in it. */
-    waitingFor: String? = null,
-    /** Telecom holds this DM call on hold. */
-    onHold: Boolean = false,
-    /** The streams we watch: someone else's camera or share is drawn (and downloaded) only then. */
-    watched: Set<WatchedStream> = emptySet(),
-    /** Whose soundboard sounds are muted here, by user id. */
-    soundboardMuted: Set<String> = emptySet(),
-): VoiceCallModel? {
-    if (view.status == VoiceStatus.DISCONNECTED || view.room == null) return null
-    val participants = view.participants
-        .map { participant ->
-            val cameraWatched = WatchedStream(participant.identity, WatchKind.CAMERA) in watched
-            val screenWatched = WatchedStream(participant.identity, WatchKind.SCREEN) in watched
-            VoiceParticipant(
-                id = participant.user.id,
-                // Someone only the media engine knows may come with no name: their identity, then.
-                name = personName(participant.user.displayName, participant.user.username).ifBlank { participant.identity },
-                self = participant.isSelf,
-                speaking = participant.speaking,
-                muted = participant.muted,
-                deafened = participant.deafened,
-                serverMuted = participant.serverMuted,
-                mayModerate = participant.canModerate != false,
-                cameraTrack = participant.camera?.trackSid,
-                video = participant.camera
-                    ?.takeIf { participant.isSelf || cameraWatched }
-                    ?.let { videoSurface(it.trackSid) },
-                // The phone does not share: a share under our own name (another device, or state left
-                // over from an update) is not ours to show or control.
-                screenTrack = participant.screenShare?.takeIf { !participant.isSelf }?.trackSid,
-                screenVideo = participant.screenShare
-                    ?.takeIf { !participant.isSelf && screenWatched }
-                    ?.let { videoSurface(it.trackSid) },
-                cameraWatched = cameraWatched,
-                screenWatched = screenWatched,
-                picture = participant.user.avatarFileId,
-                volumePercent = participant.volumePercent.toInt(),
-                streamVolumePercent = participant.screenShareVolumePercent.toInt(),
-                shareAudio = !participant.isSelf && participant.screenShare != null && participant.screenShareAudio,
-                quality = callQuality(participant.quality),
-                // The first, as desktop's tile: a newer play replaces a person's older one.
-                sound = view.soundsPlaying.firstOrNull { it.userId == participant.user.id }
-                    ?.let { TileSound(it.emoji, it.name) },
-                soundboardMuted = participant.user.id in soundboardMuted,
-            )
-        }
-        .sortedBy { if (it.self) 0 else 1 }
-    return VoiceCallModel(
-        roomName = roomName,
-        status = callStatus(view.status),
-        participants = participants,
-        muted = view.muted,
-        deafened = view.deafened,
-        serverMuted = view.serverMuted,
-        reconnectAttempt = view.reconnectAttempt?.toInt(),
-        error = view.error,
-        output = output,
-        micAllowed = micAllowed,
-        cameraOn = view.local.camera == LocalShare.On,
-        cameraAllowed = cameraAllowed,
-        waitingFor = waitingFor.takeIf { view.room is VoiceRoom.Dm },
-        onHold = onHold && view.room is VoiceRoom.Dm,
-        hasSoundboard = view.room is VoiceRoom.Channel,
-    )
-}
 
 /**
  * How long a replay retry waits at least when core said its time had not come (the wall clock
@@ -629,93 +404,11 @@ fun voiceCallModel(
  */
 const val REPLAY_RETRY_RECHECK_MS = 250L
 
-/** The call that ended, as the notice draws it; the room's name is the one the app last knew. */
-fun voiceEndedModel(ended: VoiceEnded, roomName: String): CallEndedModel =
-    CallEndedModel(roomName = roomName, whileReconnecting = ended.whileReconnecting)
-
 /** The room ids core names for a call: a channel's (with its community), or a DM's. */
 fun voiceRoomRef(room: VoiceRoom, communityId: String?): CallRoomRef = when (room) {
     is VoiceRoom.Channel -> VoiceRoomRef(room.communityId ?: communityId, room.channelId)
     is VoiceRoom.Dm -> DmCallRef(room.dmGroupId)
 }
-
-/**
- * Core's pre-join as the sheet draws it. [people] is `null` until the presence read has come
- * back; `users` is what it holds meanwhile (the fake server and the server agree it is empty).
- */
-fun prejoinModel(
-    view: VoicePreJoinView,
-    micDenied: Boolean,
-    time: (Long) -> String = { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) },
-): PrejoinModel {
-    val loaded = when (view.state) {
-        LoadState.Ready, is LoadState.Failed -> true
-        LoadState.Loading -> false
-    }
-    val people = if (loaded) view.users.map { PersonItem(it.id, personName(it.displayName, it.username), avatarFileId = it.avatarFileId) } else null
-    return PrejoinModel(
-        roomName = view.channelName,
-        people = people,
-        mode = joinMode(view.mode),
-        micDenied = micDenied,
-        timedOutUntil = view.timedOutUntilMs?.let(time),
-        elsewhere = view.connectedElsewhere,
-    )
-}
-
-/** Core's failure class as the screens name it. */
-fun JoinFailureClass.toKind(): JoinFailureKind = when (this) {
-    JoinFailureClass.MEDIA_UNREACHABLE -> JoinFailureKind.MediaUnreachable
-    JoinFailureClass.SERVER_UNREACHABLE -> JoinFailureKind.ServerUnreachable
-    JoinFailureClass.PERMISSION -> JoinFailureKind.Permission
-    JoinFailureClass.NOT_FOUND -> JoinFailureKind.NotFound
-    JoinFailureClass.SESSION -> JoinFailureKind.Session
-    JoinFailureClass.SERVER_ERROR -> JoinFailureKind.ServerError
-    JoinFailureClass.UNKNOWN -> JoinFailureKind.Unknown
-}
-
-private const val JOIN_FAILED = "Couldn't join the call."
-
-/** Core's word for a join that was given up: nothing failed, so nothing is said. */
-private fun leftWhileJoining(failure: Throwable): Boolean =
-    failure.message?.contains("the call was left while joining") == true
-
-/**
- * The alert for a join that threw [failure]. Core classifies a failed join and keeps it as
- * `last_failure`; one that changed since [before] (read just before the join) is this join's.
- * A join that failed before core got to it (or was superseded) keeps only its own words.
- */
-fun joinFailureNotice(failure: Throwable, before: JoinFailure?, after: JoinFailure?): JoinFailureNotice =
-    JoinFailureNotice(
-        kind = after?.takeIf { it != before }?.`class`?.toKind(),
-        fallback = (failure as? CoreException)?.let { failureText(it, JOIN_FAILED) } ?: failure.message ?: JOIN_FAILED,
-    )
-
-/**
- * The call details sheet's model, from core's debug view and the call on screen. The last failed
- * join keeps only its class and timing: its message goes into the copied report, redacted.
- */
-fun callDetailsModel(view: VoiceDiagnosticsView, call: VoiceCallModel?): CallDetailsModel = CallDetailsModel(
-    call = call,
-    status = callStatus(view.status),
-    serverHost = serverHostShown(view.serverHost),
-    media = view.media?.let { media ->
-        CallMediaDetails(
-            candidateTypes = media.candidateTypes,
-            rttMs = media.rttMs?.toInt(),
-            packetLossPct = media.packetLossPct,
-            jitterMs = media.jitterMs?.toInt(),
-            sending = media.sending?.let { Triple(it.width.toInt(), it.height.toInt(), it.fps.toInt()) },
-            audioCodec = media.audioCodec,
-            bitrateInKbps = media.bitrateInKbps?.toInt(),
-            bitrateOutKbps = media.bitrateOutKbps?.toInt(),
-        )
-    },
-    lastFailure = view.lastFailure?.let {
-        FailedJoinDetails(it.`class`.toKind(), it.durationMs.toLong(), it.atMs.toLong())
-    },
-    events = view.events.map { CallDetailsEvent(it.atMs.toLong(), it.message) },
-)
 
 /** How often the open call details sheet asks the engine for fresh numbers (desktop's rate). */
 const val DETAILS_REFRESH_MS = 1_000L
