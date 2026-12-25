@@ -40,6 +40,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** A camera shown large, as on Discord, and the screen kept on while video shows. */
 @RunWith(RobolectricTestRunner::class)
@@ -371,7 +372,9 @@ class VoiceCameraTest {
         assertEquals(listOf("bob"), opened)
     }
 
+    // Native graphics: the other mode fakes a text's width, and the chip comes out tiny.
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aLongSoundNameStaysClearOfTheMuteMarksOnALargeCamera() {
         show(me, bobCamera.copy(muted = true, deafened = true, sound = TileSound(null, "x".repeat(50))), camera = "bob")
         val chip = rule.onNodeWithTag(TILE_SOUND_TAG, useUnmergedTree = true).getBoundsInRoot()
