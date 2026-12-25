@@ -58,7 +58,17 @@ class DeviceComposeRuleTest {
                         }
                     }
                     assertTrue("the effect started", waiting.await(30, TimeUnit.SECONDS))
+                    // The worker's write also wakes main, which could apply it first: hold main until
+                    // the worker is done.
+                    val held = CountDownLatch(1)
+                    val done = CountDownLatch(1)
+                    Handler(Looper.getMainLooper()).post {
+                        held.countDown()
+                        done.await(10, TimeUnit.SECONDS)
+                    }
+                    assertTrue("main is held", held.await(30, TimeUnit.SECONDS))
                     Thread({ wake.complete(Unit) }, "a-worker").apply { start() }.join(30_000)
+                    done.countDown()
                 }
             }
         }

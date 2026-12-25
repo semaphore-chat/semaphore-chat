@@ -158,8 +158,7 @@ class DeviceBackgroundUploadTest {
         } finally {
             hold(server, false)
             fakeControl(server, "count_uploads", """{"count":false}""")
-            ConnectionService.stop(context)
-            until("the service stopped") { !ConnectionService.running }
+            stopConnectionForGood(context, compose, DeviceSignIn.timeoutMs)
             runCatching { scenario.close() }
             instrumentation.runOnMainSync {
                 val registry = ActivityLifecycleMonitorRegistry.getInstance()

@@ -157,8 +157,7 @@ class DeviceBrowserSignInTest {
             }
             assertEquals(BrowserSignIn.Idle, browser())
         } finally {
-            ConnectionService.stop(context)
-            until("the service stopped") { !ConnectionService.running }
+            stopConnectionForGood(context, compose)
             runCatching { scenario.close() }
             val stages = listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED)
             instrumentation.runOnMainSync {

@@ -238,8 +238,7 @@ class DevicePushTest {
 
             block(server, token)
         } finally {
-            ConnectionService.stop(context)
-            until("the service stopped") { !ConnectionService.running }
+            stopConnectionForGood(context, compose)
             // A tapped activity is one ActivityScenario no longer tracks: closing it may refuse.
             runCatching { scenario.close() }
             instrumentation.runOnMainSync {
