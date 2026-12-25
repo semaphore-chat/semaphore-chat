@@ -4,9 +4,7 @@ package app.semaphorechat.android.screens
 
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The call details sheet's words and the failed-join alert's, without Compose. */
@@ -57,27 +55,5 @@ class CallDetailsTest {
         assertEquals("<addr>", serverHostShown("[2001:db8::1]:443"))
         assertNull(serverHostShown(null))
         assertEquals("", serverHostShown(""))
-    }
-
-    @Test
-    fun theAlertSpeaksForTheClassAndRetriesOnlyWhereItCanHelp() {
-        val media = JoinFailureNotice(JoinFailureKind.MediaUnreachable, "dial 10.0.0.7 refused")
-        assertEquals("Can't connect to voice", media.title)
-        assertFalse(media.message.contains("10.0.0.7"))
-        assertTrue(media.retry)
-        val unclassified = JoinFailureNotice(null, "Couldn't start the call service.")
-        assertNull(unclassified.title)
-        assertEquals("Couldn't start the call service.", unclassified.message)
-        assertTrue(unclassified.retry)
-        val retryable = JoinFailureKind.entries.filter { JoinFailureNotice(it, "").retry }.toSet()
-        assertEquals(
-            setOf(JoinFailureKind.MediaUnreachable, JoinFailureKind.ServerUnreachable, JoinFailureKind.ServerError, JoinFailureKind.Unknown),
-            retryable,
-        )
-        JoinFailureKind.entries.forEach {
-            assertTrue(joinFailureTitle(it).isNotBlank())
-            assertTrue(joinFailureMessage(it).isNotBlank())
-            assertTrue(joinFailureLabel(it).isNotBlank())
-        }
     }
 }

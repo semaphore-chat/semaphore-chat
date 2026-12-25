@@ -81,6 +81,7 @@ import uniffi.semaphore.WatchKind
 import uniffi.semaphore.WatchedStream
 import uniffi.semaphore.JoinFailure
 import uniffi.semaphore.VoiceDiagnosticsView
+import uniffi.semaphore.VoiceEnded
 import app.semaphorechat.android.screens.CallDetailsModel
 import app.semaphorechat.android.screens.JoinFailureNotice
 import kotlinx.coroutines.CancellationException
@@ -379,6 +380,13 @@ data class VoiceRoomRef(val communityId: String?, val channelId: String) : CallR
 /** A DM or group DM's call: its room is the DM group. */
 data class DmCallRef(val dmGroupId: String) : CallRoomRef
 
+/** The id that names the room: the channel's, or the DM group's. */
+private val CallRoomRef.id: String
+    get() = when (this) {
+        is VoiceRoomRef -> channelId
+        is DmCallRef -> dmGroupId
+    }
+
 /** The call that ended on its own, with what core needs to join it again. */
 data class EndedCall(val model: CallEndedModel, val room: CallRoomRef, val options: VoiceJoinOptions)
 
@@ -550,6 +558,19 @@ class VoiceStore(
     /** The name of the room the call is in (the sheet's own name is the sheet's, not the call's). */
     @Volatile
     private var callRoomName = ""
+
+    /**
+     * The room last asked for, by id, and its name. A join that ends before it is in puts
+     * [callRoomName] back, but core's ending is still that room's.
+     */
+    @Volatile
+    private var askedRoom: Pair<String, String>? = null
+
+    /**
+     * Core's ending and the name it was first shown under: a later read keeps it, whatever room
+     * was asked for since, so a dismissed notice stays equal to itself.
+     */
+    private var endedName: Pair<VoiceEnded, String>? = null
     @Volatile
     private var lastMicAllowed = true
 
@@ -1046,6 +1067,7 @@ class VoiceStore(
         // The room, its name and video are set before the feed sees the room: Telecom gets them
         // at once, while the join itself runs on.
         callRoomName = name
+        askedRoom = room.id to name
         lastMicAllowed = micAllowed
         callVideo = video
         publishRoom(room)
@@ -1151,7 +1173,7 @@ class VoiceStore(
     /** An answer that joined nothing, for [why]: the failed-join alert, whose Retry asks again. */
     private fun refuseAnswer(dm: DmJoin, muted: Boolean, micAllowed: Boolean, why: String) {
         retryTarget = RetryTarget.Join(dm, muted, micAllowed)
-        joinErrorState.value = JoinFailureNotice(kind = null, fallback = why)
+        joinErrorState.value = unclassifiedFailure(why)
     }
 
     /** The answer's call is over, or could not be checked: said already, and nothing was joined. */
@@ -1383,7 +1405,7 @@ class VoiceStore(
         serviceUp = false
         leaveCall()
         retryTarget = lastTarget
-        joinErrorState.value = JoinFailureNotice(kind = null, fallback = SERVICE_REFUSED)
+        joinErrorState.value = unclassifiedFailure(SERVICE_REFUSED)
     }
 
     /** Retry a call that ended on its own, as core said it was left (same mute, same deafen). */
@@ -1399,6 +1421,7 @@ class VoiceStore(
             lastTarget = RetryTarget.Ended(ended)
             val previous = Triple(callRoomName, lastMicAllowed, callVideo)
             callRoomName = ended.model.roomName
+            askedRoom = ended.room.id to ended.model.roomName
             callVideo = ended.room is DmCallRef && callVideo
             // Only while the app is visible; in the background it waits for the next foreground.
             // Deafened shuts the mic too, whatever the user's own mute says.
@@ -1748,8 +1771,14 @@ class VoiceStore(
                 } else {
                     ended.options
                 }
-                EndedCall(voiceEndedModel(ended, callRoomName), voiceRoomRef(ended.room, communityId), options)
+                val endedRoom = voiceRoomRef(ended.room, communityId)
+                val name = endedName?.takeIf { it.first == ended }?.second
+                    ?: askedRoom?.takeIf { it.first == endedRoom.id }?.second
+                    ?: callRoomName
+                endedName = ended to name
+                EndedCall(voiceEndedModel(ended, name), endedRoom, options)
             }
+            if (view.ended == null) endedName = null
             // A notice the user dismissed stays dismissed while core still holds the same ending.
             endedState.value = ended?.takeIf { it != dismissed && answering == null }
             currentRoom = null

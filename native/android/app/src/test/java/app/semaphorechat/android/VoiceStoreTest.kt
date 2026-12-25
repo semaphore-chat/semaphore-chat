@@ -9,6 +9,7 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.voice.TileSound
 import app.semaphorechat.android.screens.ParticipantSheetState
 import app.semaphorechat.android.screens.RESUME_REFUSED_TEXT
@@ -568,7 +569,7 @@ class VoiceStoreTest {
         runCurrent()
         assertTrue(platform.starts.isEmpty())
         assertTrue(core.dmJoins.isEmpty())
-        assertEquals(SERVICE_REFUSED, voice.joinError.value?.message)
+        assertEquals(SERVICE_REFUSED, voice.joinError.value?.notice?.message)
     }
 
     @Test
@@ -627,7 +628,7 @@ class VoiceStoreTest {
         assertEquals(0, platform.starts.size)
         assertEquals(0, core.dmJoins.size)
         assertNull(voice.call.value)
-        assertEquals(SERVICE_REFUSED, voice.joinError.value?.message)
+        assertEquals(SERVICE_REFUSED, voice.joinError.value?.notice?.message)
         visible = true
         voice.foregrounded()
         runCurrent()
@@ -669,7 +670,7 @@ class VoiceStoreTest {
         platform.startsRefused.value++
         runCurrent()
         assertNull(voice.call.value)
-        assertEquals(SERVICE_REFUSED, voice.joinError.value?.message)
+        assertEquals(SERVICE_REFUSED, voice.joinError.value?.notice?.message)
         core.presenceGate = null
         voice.retryJoin()
         runCurrent()
@@ -770,8 +771,8 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals(0, core.dmJoins.size)
         assertEquals("its service goes with it", platform.starts.size, platform.stops)
-        assertEquals(ANSWER_UNCHECKED, voice.joinError.value?.message)
-        assertTrue(voice.joinError.value!!.retry)
+        assertEquals(ANSWER_UNCHECKED, voice.joinError.value?.notice?.message)
+        assertTrue(voice.joinError.value!!.notice.retry)
 
         voice.retryJoin()
         runCurrent()
@@ -820,7 +821,7 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals(1, core.leaves)
         assertNull(voice.call.value)
-        assertEquals(SERVICE_REFUSED, voice.joinError.value?.message)
+        assertEquals(SERVICE_REFUSED, voice.joinError.value?.notice?.message)
         voice.retryJoin()
         runCurrent()
         assertEquals(2, core.dmJoins.size)
@@ -969,6 +970,7 @@ class VoiceStoreTest {
             object : app.semaphorechat.android.voice.MediaEngineCore {
                 override fun ingestMediaReport(call: ULong, report: uniffi.semaphore.MediaReport) = Unit
                 override suspend fun voiceToken(): String = "token"
+                override fun inDmCall(): Boolean = false
             },
             backgroundScope,
             app.semaphorechat.android.voice.VoiceLog { _, _ -> },
@@ -1423,15 +1425,84 @@ class VoiceStoreTest {
     }
 
     @Test
-    fun theEndedCallBecomesTheNotice() {
-        val ended = VoiceEnded(
-            room = VoiceRoom.Channel("vc-squad", "c-couch"),
-            reason = VoiceEndReason.OTHER, whileReconnecting = true,
-            error = "gone",
-            options = VoiceJoinOptions(muted = true, deafened = false),
+    fun everyEndingSaysWhyAndOnlyALostConnectionOffersRetry() {
+        val expected = mapOf(
+            VoiceEndReason.DUPLICATE_IDENTITY to Triple(AlertSeverity.Info, "You joined from another device", false),
+            VoiceEndReason.PARTICIPANT_REMOVED to Triple(AlertSeverity.Warning, "You were removed from the voice channel", false),
+            VoiceEndReason.ROOM_DELETED to Triple(AlertSeverity.Info, "The voice channel was closed", false),
+            VoiceEndReason.RECONNECT_FAILED to Triple(AlertSeverity.Danger, "Lost connection to voice and could not reconnect", true),
+            VoiceEndReason.ACCESS_LOST to Triple(AlertSeverity.Warning, "You no longer have access to this voice channel", false),
+            VoiceEndReason.CHANNEL_NOT_FOUND to Triple(AlertSeverity.Warning, "This voice channel no longer exists", false),
+            VoiceEndReason.SESSION_EXPIRED to Triple(AlertSeverity.Warning, "Your session has ended. Sign in again to rejoin voice", false),
+            VoiceEndReason.CALL_DECLINED to Triple(AlertSeverity.Info, "Call declined", false),
+            VoiceEndReason.OTHER to Triple(AlertSeverity.Info, "The call ended", false),
         )
-        assertEquals("Lost connection to voice and could not reconnect", app.semaphorechat.android.screens.callEndedTitle(voiceEndedModel(ended, "Squad Up")))
-        assertTrue(voiceEndedModel(ended, "Squad Up").whileReconnecting)
+        assertEquals(VoiceEndReason.entries.toSet(), expected.keys)
+        expected.forEach { (reason, words) ->
+            val ended = VoiceEnded(
+                room = VoiceRoom.Channel("vc-squad", "c-couch"),
+                reason = reason, whileReconnecting = reason == VoiceEndReason.RECONNECT_FAILED,
+                error = "gone",
+                options = VoiceJoinOptions(muted = true, deafened = false),
+            )
+            val notice = voiceEndedModel(ended, "Squad Up").notice
+            assertEquals(reason.name, words, Triple(notice.severity, notice.title, notice.retry))
+            assertTrue(reason.name, notice.message.isNotBlank())
+        }
+    }
+
+    /** A join the engine drops for a reason it names: an ending of the room being joined, by name. */
+    @Test
+    fun anEndingWhileJoiningNamesTheRoomThatWasJoined() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        core.view = disconnected(
+            ended = VoiceEnded(
+                VoiceRoom.Channel("vc-squad", "c-couch"), reason = VoiceEndReason.PARTICIPANT_REMOVED,
+                whileReconnecting = false, error = "PARTICIPANT_REMOVED", options = VoiceJoinOptions(muted = false, deafened = false),
+            ),
+        )
+        core.joinFails = "the call was left while joining"
+        voice.joinPrejoin(muted = false, micAllowed = true)
+        runCurrent()
+
+        assertNull("nothing failed", voice.joinError.value)
+        assertEquals("Squad Up", voice.ended.value!!.model.roomName)
+        assertFalse(voice.ended.value!!.model.notice.retry)
+        // And it stays so at a later read of the same view.
+        voiceChanged(core, core.view)
+        assertEquals("Squad Up", voice.ended.value!!.model.roomName)
+    }
+
+    /** The dismissed ending is still core's when another room is asked for and nothing is joined. */
+    @Test
+    fun aDismissedEndingStaysDismissedThroughAnAnswerThatJoinsNothing() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        core.view = disconnected(
+            ended = VoiceEnded(
+                VoiceRoom.Channel("vc-squad", "c-couch"), reason = VoiceEndReason.PARTICIPANT_REMOVED,
+                whileReconnecting = false, error = "PARTICIPANT_REMOVED", options = VoiceJoinOptions(muted = false, deafened = false),
+            ),
+        )
+        core.joinFails = "the call was left while joining"
+        voice.joinPrejoin(muted = false, micAllowed = true)
+        runCurrent()
+        assertEquals("Squad Up", voice.ended.value!!.model.roomName)
+        voice.dismissEnded()
+        runCurrent()
+
+        core.others = false
+        backgroundScope.launch { voice.joinAnsweredDm("dm-1", "Priya", video = false, micAllowed = true) }
+        runCurrent()
+        assertTrue("nothing was joined", core.dmJoins.isEmpty())
+        assertNull(voice.ended.value)
+        voiceChanged(core, core.view)
+        assertNull(voice.ended.value)
     }
 
     @Test
@@ -1665,8 +1736,8 @@ class VoiceStoreTest {
         joinSquad(voice)
 
         assertEquals(listOf("start", "join", "stop"), log)
-        assertEquals("no route", voice.joinError.value?.message)
-        assertNull("core did not classify it", voice.joinError.value?.kind)
+        assertEquals("no route", voice.joinError.value?.notice?.message)
+        assertEquals("core did not classify it", "Couldn't join voice", voice.joinError.value?.notice?.title)
         assertNotNull("the sheet stays for another try", voice.prejoin.value)
         assertTrue(joined.isEmpty())
     }
@@ -2279,7 +2350,7 @@ class VoiceStoreTest {
         runCurrent()
         val options = VoiceJoinOptions(muted = true, deafened = false)
         core.view = disconnected(
-            ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), reason = VoiceEndReason.OTHER, whileReconnecting = true, error = "dropped", options = options),
+            ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), reason = VoiceEndReason.RECONNECT_FAILED, whileReconnecting = true, error = "dropped", options = options),
         )
         events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
         runCurrent()
@@ -2287,7 +2358,7 @@ class VoiceStoreTest {
         val ended = voice.ended.value
         assertNotNull(ended)
         assertEquals("Squad Up", ended!!.model.roomName)
-        assertTrue(ended.model.whileReconnecting)
+        assertTrue(ended.model.notice.retry)
         assertEquals(1, platform.stops)
 
         voice.retry()
@@ -2980,10 +3051,9 @@ class VoiceStoreTest {
         val voice = voice(core)
         joinSquad(voice, muted = true)
         val notice = voice.joinError.value!!
-        assertEquals(app.semaphorechat.android.screens.JoinFailureKind.MediaUnreachable, notice.kind)
-        assertEquals("Can't connect to voice", notice.title)
-        assertFalse("the alert shows the class's words, not the address", notice.message.contains("10.0.0.7"))
-        assertTrue(notice.retry)
+                assertEquals("Can't connect to voice", notice.notice.title)
+        assertFalse("the alert shows the class's words, not the address", notice.notice.message.contains("10.0.0.7"))
+        assertTrue(notice.notice.retry)
 
         core.joinFails = null
         voice.retryJoin()
@@ -3041,7 +3111,7 @@ class VoiceStoreTest {
         }
         val voice = voice(core)
         joinSquad(voice)
-        assertFalse(voice.joinError.value!!.retry)
+        assertFalse(voice.joinError.value!!.notice.retry)
     }
 
     @Test
@@ -3054,7 +3124,7 @@ class VoiceStoreTest {
         voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
         runCurrent()
         assertNull("no pre-join sheet: the app shows the alert on its own", voice.prejoin.value)
-        assertEquals(app.semaphorechat.android.screens.JoinFailureKind.ServerUnreachable, voice.joinError.value?.kind)
+        assertEquals("Can't reach the voice server", voice.joinError.value?.notice?.title)
         core.joinFails = null
         voice.retryJoin()
         runCurrent()
@@ -3181,7 +3251,7 @@ class VoiceStoreTest {
         )
         val model = callDetailsModel(view, null)
         assertEquals(
-            app.semaphorechat.android.screens.FailedJoinDetails(app.semaphorechat.android.screens.JoinFailureKind.MediaUnreachable, 812, 7),
+            app.semaphorechat.android.screens.FailedJoinDetails("Media server unreachable", 812, 7),
             model.lastFailure,
         )
         assertFalse(model.toString().contains("10.0.0.7"))
@@ -3189,12 +3259,11 @@ class VoiceStoreTest {
     }
 
     @Test
-    fun everyCoreClassHasAKind() {
-        uniffi.semaphore.JoinFailureClass.entries.forEach { it.toKind() }
-        assertEquals(
-            app.semaphorechat.android.screens.JoinFailureKind.entries.size,
-            uniffi.semaphore.JoinFailureClass.entries.map { it.toKind() }.toSet().size,
-        )
+    fun everyFailureClassHasItsOwnWords() {
+        val titles = uniffi.semaphore.JoinFailureClass.entries.map {
+            joinFailureNotice(IllegalStateException("raw"), null, failure(it, 1)).notice.title
+        }
+        assertEquals(uniffi.semaphore.JoinFailureClass.entries.size, titles.toSet().size)
     }
 }
 

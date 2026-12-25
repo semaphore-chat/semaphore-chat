@@ -60,7 +60,7 @@ interface RoomGateway {
         /**
          * The room is gone. [rejoinable] is false when it was us who left ([reason]
          * `CLIENT_INITIATED`), when the join never took (`JOIN_FAILURE`), or when the server ended
-         * the call (`DUPLICATE_IDENTITY`, `PARTICIPANT_REMOVED`, `ROOM_DELETED`, `ROOM_CLOSED`).
+         * the call (`DUPLICATE_IDENTITY`, `PARTICIPANT_REMOVED`, `ROOM_DELETED`).
          * [serverEnded] marks the last group: the reasons the engine must not rejoin and must
          * report as the end of the call.
          */

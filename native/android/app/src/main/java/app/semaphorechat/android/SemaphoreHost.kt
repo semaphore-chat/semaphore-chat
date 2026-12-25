@@ -36,6 +36,7 @@ import app.semaphorechat.android.voice.CallAudioOwnership
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.LiveKitRoomGateway
 import app.semaphorechat.android.voice.MediaEngineCore
+import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.MediaReport
 import uniffi.semaphore.NetworkState
 import uniffi.semaphore.SemaphoreCore
@@ -835,6 +836,8 @@ private class PendingMediaCore : MediaEngineCore {
     }
 
     override suspend fun voiceToken(): String = checkNotNull(core) { "core is starting" }.voiceToken()
+
+    override fun inDmCall(): Boolean = core?.voice()?.room is VoiceRoom.Dm
 }
 
 /**

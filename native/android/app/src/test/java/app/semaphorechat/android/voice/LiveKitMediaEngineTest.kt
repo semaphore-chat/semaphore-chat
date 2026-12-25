@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.voice
 
+import io.livekit.android.events.DisconnectReason
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CompletableDeferred
@@ -790,6 +791,46 @@ class LiveKitMediaEngineTest {
         assertEquals("a join that never took is not rejoined", 1, gateway.connects.size)
         assertTrue("and asks core for no token", core.tokens.isEmpty())
         assertEquals("the half-open room is left once", 1, gateway.disconnects)
+    }
+
+    /** A closed room means it emptied (the server lost everyone): desktop and web rejoin, so do we. */
+    @Test
+    fun aClosedRoomIsRejoined() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 1u)
+
+        val closed = DisconnectReason.ROOM_CLOSED
+        gateway.drop(closed.name, rejoinable = rejoinable(closed), serverEnded = serverMeantIt(closed))
+        runCurrent()
+        assertEquals(MediaStatus.Reconnecting(1u), core.reports.last().second.status)
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertEquals("rejoined", 2, gateway.connects.size)
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+    }
+
+    /** Rejoining an empty DM room would ring the other person, so there a closed room is the end. */
+    @Test
+    fun aClosedDmRoomEndsTheCall() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore().apply { dm = true }
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 1u)
+
+        val closed = DisconnectReason.ROOM_CLOSED
+        gateway.drop(closed.name, rejoinable = rejoinable(closed), serverEnded = serverMeantIt(closed))
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertEquals("no rejoin", 1, gateway.connects.size)
+        assertTrue("and asks core for no token", core.tokens.isEmpty())
+        assertEquals(MediaStatus.Disconnected("ROOM_CLOSED"), core.reports.last().second.status)
     }
 
     @Test
