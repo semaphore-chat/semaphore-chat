@@ -90,23 +90,22 @@ fun sourceRect(bounds: IntRect, ratio: PictureSize): IntRect {
     return IntRect(left, top, left + width, top + height)
 }
 
-/** What a press on the call's mic button does now (core's `ControlAction`). [None] is disabled. */
-enum class WindowMic { None, TurnOn, TurnOff, Hold, AskPermission, Resume }
-
 /** A button under the window. [MicBlocked] is shown disabled. */
 enum class WindowButton { Resume, Mute, Unmute, MicBlocked, CameraOff, Leave }
 
 /**
  * The window's buttons in order, three at most. Push to talk can't be held there and the
- * permission can't be asked from there, so neither has a mic button.
+ * permission can't be asked from there, so neither has a mic button. A mic that failed (Android
+ * refused it, or the engine gave it up) is not switched on from there either: the page says why
+ * and retries.
  */
-fun windowButtons(mic: WindowMic, cameraOn: Boolean): List<WindowButton> = listOfNotNull(
-    when (mic) {
-        WindowMic.Resume -> WindowButton.Resume
-        WindowMic.TurnOff -> WindowButton.Mute
-        WindowMic.TurnOn -> WindowButton.Unmute
-        WindowMic.None -> WindowButton.MicBlocked
-        WindowMic.Hold, WindowMic.AskPermission -> null
+fun windowButtons(controls: CallControlsModel, cameraOn: Boolean): List<WindowButton> = listOfNotNull(
+    when (controls.mic.action) {
+        ControlAction.Resume -> WindowButton.Resume
+        ControlAction.TurnOff -> WindowButton.Mute
+        ControlAction.TurnOn -> if (controls.mic.state == ControlState.Failed) WindowButton.MicBlocked else WindowButton.Unmute
+        ControlAction.None -> WindowButton.MicBlocked
+        ControlAction.Hold, ControlAction.AskPermission -> null
     },
     WindowButton.CameraOff.takeIf { cameraOn },
     WindowButton.Leave,

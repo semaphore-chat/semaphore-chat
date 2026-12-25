@@ -24,10 +24,6 @@ import androidx.core.app.Person
  */
 object CallNotification {
     private const val REQUEST_OPEN = 0
-    private const val REQUEST_LEAVE = 1
-    private const val REQUEST_MUTE = 2
-    private const val REQUEST_CAMERA_OFF = 3
-    private const val REQUEST_RESUME = 5
 
     /** The system's call icon: a phone receiver. */
     private val ICON = android.R.drawable.stat_sys_phone_call
@@ -55,12 +51,7 @@ object CallNotification {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val leave = PendingIntent.getService(
-            context,
-            REQUEST_LEAVE,
-            Intent(context, CallService::class.java).setAction(CallService.ACTION_LEAVE),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val leave = CallIntents.leave(context)
         // The lock screen says only that a call is up: not which room it is.
         val public = NotificationCompat.Builder(context, NotifyChannels.CALLS)
             .setSmallIcon(ICON)
@@ -94,23 +85,13 @@ object CallNotification {
         // background is the control that matters. Mute is one tap away in the app.
         when {
             onHold -> {
-                val resume = PendingIntent.getService(
-                    context,
-                    REQUEST_RESUME,
-                    Intent(context, CallService::class.java).setAction(CallService.ACTION_RESUME),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
+                val resume = CallIntents.resume(context)
                 builder.addAction(
                     NotificationCompat.Action.Builder(0, context.getString(R.string.call_resume), resume).build(),
                 )
             }
             cameraOn -> {
-                val cameraOff = PendingIntent.getService(
-                    context,
-                    REQUEST_CAMERA_OFF,
-                    Intent(context, CallService::class.java).setAction(CallService.ACTION_CAMERA_OFF),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
+                val cameraOff = CallIntents.cameraOff(context)
                 builder.addAction(
                     NotificationCompat.Action.Builder(0, context.getString(R.string.call_camera_off), cameraOff).build(),
                 )
@@ -121,12 +102,7 @@ object CallNotification {
     }
 
     private fun addMute(context: Context, builder: NotificationCompat.Builder, muted: Boolean) {
-        val mute = PendingIntent.getService(
-            context,
-            REQUEST_MUTE,
-            Intent(context, CallService::class.java).setAction(CallService.ACTION_TOGGLE_MUTE),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val mute = CallIntents.toggleMute(context)
         val label = context.getString(if (muted) R.string.call_unmute else R.string.call_mute)
         builder.addAction(NotificationCompat.Action.Builder(0, label, mute).build())
     }

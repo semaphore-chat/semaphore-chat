@@ -88,16 +88,31 @@ private const val SAVED_PLACE = "semaphore.place"
  * instead, so its notifications arrive. Both are recorded even before the core has started (SemaphoreHost).
  */
 class MainActivity : ComponentActivity() {
+    /** The call's picture-in-picture window: this activity itself, shrunk. */
+    private val callWindow by lazy { CallWindow(ActivityPipHost(this), this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.d(TAG, "activity created action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
         // TLS is initialised by SemaphoreApp.onCreate, before any component of this process starts.
-        setContent { AppRoot() }
+        // Recreated inside the window (dark mode, font size, language): still the window.
+        if (isInPictureInPictureMode) callWindow.modeChanged(true)
+        addOnUserLeaveHintListener { callWindow.leaving() }
+        addOnPictureInPictureModeChangedListener { info ->
+            callWindow.modeChanged(info.isInPictureInPictureMode)
+            SemaphoreHost.smallWindow(info.isInPictureInPictureMode)
+        }
+        setContent { AppRoot(callWindow) }
         // A recreated activity has the tap's intent again: it was opened already.
         if (savedInstanceState == null) openTapped(intent)
         // After a process death: back to where the app was.
         SemaphoreHost.restorePlace(savedInstanceState?.getString(SAVED_PLACE))
         joinAnswersWhileResumed()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        callWindow.resumed()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -139,7 +154,8 @@ class MainActivity : ComponentActivity() {
         runCatching { UpdateHost.get(this).onPermissionResult(this) }
         // Several distributors installed and none chosen: the OS picker (or the current default)
         // chooses one. One distributor is saved by PushRegistrar itself, and none means the socket.
-        if (runCatching { UnifiedPush.getDistributors(this) }.getOrDefault(emptyList()).size > 1) {
+        // Not in the small window, which may not open the OS picker.
+        if (!isInPictureInPictureMode && runCatching { UnifiedPush.getDistributors(this) }.getOrDefault(emptyList()).size > 1) {
             UnifiedPush.tryUseCurrentOrDefaultDistributor(this) { ok ->
                 if (ok) PushController.refresh(this)
             }
@@ -147,6 +163,8 @@ class MainActivity : ComponentActivity() {
         // Visible: the one time a foreground service may be started. A cold start isn't signed in
         // yet here; Screens runs the push decision once the session is.
         PushController.refresh(this)
+        // Started again as the small window (after a screen lock): still not readable.
+        SemaphoreHost.smallWindow(isInPictureInPictureMode)
     }
 
     override fun onStop() {
@@ -237,7 +255,7 @@ private fun openInTab(context: Context, url: String) {
 }
 
 @Composable
-private fun AppRoot() {
+private fun AppRoot(window: CallWindow) {
     val context = LocalContext.current
     var session by remember { mutableStateOf(SemaphoreHost.current()) }
     var startError by remember { mutableStateOf<String?>(null) }
@@ -285,19 +303,33 @@ private fun AppRoot() {
     }
     val appearance by model.store.appearance.collectOnMain()
     CoreTheme(appearance) {
-        // Avatars and community icons everywhere in the app, from the session's own loader.
-        KitRoot {
+        InWindow(window, model, loaded.avatars) { inWindow, demands ->
             // Every sheet, wherever it is drawn, covers the chat (#1415).
             val sheets = remember { SheetWatch() }
-            CompositionLocalProvider(LocalAvatarImages provides loaded.avatars, LocalSheetWatch provides sheets) {
-                Screens(model, LinkOpener(launch = { openInTab(context, it) }, inApp = model::openAppLink)) { openWeb(context, it) }
+            CompositionLocalProvider(LocalSheetWatch provides sheets) {
+                Screens(
+                    model,
+                    LinkOpener(launch = { openInTab(context, it) }, inApp = model::openAppLink),
+                    window = window,
+                    inWindow = inWindow,
+                    demands = demands,
+                ) { openWeb(context, it) }
             }
         }
     }
 }
 
 @Composable
-internal fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Unit) {
+internal fun Screens(
+    model: AppModel,
+    links: LinkOpener,
+    /** The call's picture-in-picture window; null where there is no activity to shrink (a test). */
+    window: CallWindow? = null,
+    /** The app is that window now: nothing that opens a dialog may run. */
+    inWindow: Boolean = false,
+    demands: TileDemands? = null,
+    openWeb: (String) -> Unit,
+) {
     val stack by model.navigator.stack.collectOnMain()
     val frame = frameOf(stack)
     val voice = requireNotNull(model.voice) { "the app starts voice with the core" }
@@ -369,6 +401,8 @@ internal fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Un
         voice.permissionResult(mic)
     }
     val askPermissions = {
+        // Android 8 to 11 count the dialog as leaving the app: no window for it.
+        window?.holdOff()
         VoicePermissionPrefs.update(context) { micDenialOnRequest(it, context.voiceMicGranted()) }
         permissions.launch(voicePermissions(Build.VERSION.SDK_INT).toTypedArray())
     }
@@ -392,6 +426,7 @@ internal fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Un
         voice.cameraPermissionResult(granted)
     }
     val askCamera = {
+        window?.holdOff()
         CameraPermissionPrefs.update(context) { cameraDenialOnRequest(it, context.cameraGranted()) }
         cameraPermission.launch(VOICE_CAMERA)
     }
@@ -421,7 +456,9 @@ internal fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Un
         val rings = ring?.takeIf { it.dmGroupId == id }
         if (rings != null) model.answerRingingCall(rings, name, video) else joinDm(id, name, video, false, false)
     }
-    LaunchedEffect(answer) {
+    LaunchedEffect(answer, inWindow) {
+        // Joined only at full size: the window can't open the permission dialog.
+        if (inWindow) return@LaunchedEffect
         val request = answer ?: return@LaunchedEffect
         AppLog.i("SemaphoreRing", "answering")
         model.answerHandled()
@@ -514,6 +551,8 @@ internal fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Un
             model.openCurrentCall()
         },
         onShareOpened = { openShare = null },
+        onPage = { window?.page(it) },
+        onVideoTiles = demands?.let { it::page } ?: voice::setVideoDemands,
     )
 
     val callInSlot = range != WidthRange.Phone && (frame is Frame.Lounge || frame is Frame.SettingsPages)

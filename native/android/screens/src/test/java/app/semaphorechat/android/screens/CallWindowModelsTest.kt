@@ -137,19 +137,34 @@ class CallWindowModelsTest {
         assertEquals(IntRect(60, 20, 360, 620), sourceRect(bounds, PictureSize(1, 2)))
     }
 
+    private fun controls(action: ControlAction, state: ControlState = ControlState.On) =
+        CallControlsModel(mic = ControlModel(state, action, "Mic"))
+
     @Test
     fun everyMicActionHasItsButton() {
-        val buttons = WindowMic.entries.associateWith { windowButtons(it, cameraOn = false) }
+        val buttons = ControlAction.entries.associateWith { windowButtons(controls(it), cameraOn = false) }
         assertEquals(
             mapOf(
-                WindowMic.None to listOf(WindowButton.MicBlocked, WindowButton.Leave),
-                WindowMic.TurnOn to listOf(WindowButton.Unmute, WindowButton.Leave),
-                WindowMic.TurnOff to listOf(WindowButton.Mute, WindowButton.Leave),
-                WindowMic.Hold to listOf(WindowButton.Leave),
-                WindowMic.AskPermission to listOf(WindowButton.Leave),
-                WindowMic.Resume to listOf(WindowButton.Resume, WindowButton.Leave),
+                ControlAction.None to listOf(WindowButton.MicBlocked, WindowButton.Leave),
+                ControlAction.TurnOn to listOf(WindowButton.Unmute, WindowButton.Leave),
+                ControlAction.TurnOff to listOf(WindowButton.Mute, WindowButton.Leave),
+                ControlAction.Hold to listOf(WindowButton.Leave),
+                ControlAction.AskPermission to listOf(WindowButton.Leave),
+                ControlAction.Resume to listOf(WindowButton.Resume, WindowButton.Leave),
             ),
             buttons,
+        )
+    }
+
+    @Test
+    fun aFailedMicIsNotSwitchedOnFromTheWindowButCanStillBeMuted() {
+        assertEquals(
+            listOf(WindowButton.MicBlocked, WindowButton.Leave),
+            windowButtons(controls(ControlAction.TurnOn, ControlState.Failed), cameraOn = false),
+        )
+        assertEquals(
+            listOf(WindowButton.Mute, WindowButton.Leave),
+            windowButtons(controls(ControlAction.TurnOff, ControlState.Failed), cameraOn = false),
         )
     }
 
@@ -157,8 +172,8 @@ class CallWindowModelsTest {
     fun turnOffCameraOnlyWhileItIsOnAndNeverMoreThanThree() {
         assertEquals(
             listOf(WindowButton.Mute, WindowButton.CameraOff, WindowButton.Leave),
-            windowButtons(WindowMic.TurnOff, cameraOn = true),
+            windowButtons(controls(ControlAction.TurnOff), cameraOn = true),
         )
-        WindowMic.entries.forEach { assertTrue(windowButtons(it, cameraOn = true).size <= 3) }
+        ControlAction.entries.forEach { assertTrue(windowButtons(controls(it), cameraOn = true).size <= 3) }
     }
 }

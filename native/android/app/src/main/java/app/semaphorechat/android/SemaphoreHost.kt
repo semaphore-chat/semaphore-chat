@@ -325,8 +325,8 @@ object SemaphoreHost {
         }
         // A call service start put off while in the background is made now, while visible.
         session?.voice?.foregrounded()
-        // A ring moves from the notification into the app.
-        session?.incoming?.setForeground(true)
+        // A ring moves from the notification into the app, unless it is only the small window.
+        session?.incoming?.setForeground(readable)
         session?.uploads?.returned()
         // An unreachable restore tries again now that the app is on screen.
         session?.model?.appForegrounded()
@@ -430,6 +430,27 @@ object SemaphoreHost {
     /** Whether the app is in the foreground now (recorded by [foregrounded] and [backgroundedNow]). */
     val inForeground: Boolean get() = synchronized(lifecycle) { state.foreground }
 
+    /** The app is only the call's picture-in-picture window (see [smallWindow]). */
+    @Volatile
+    private var small = false
+
+    /** The app is on screen at full size: it can show a ring or a friend request itself. */
+    val readable: Boolean get() = inForeground && !small
+
+    /**
+     * The app is only a floating window ([on]), or full size again. Nothing in the window can be
+     * read or tapped, so a ring goes to the notification. Core stays connected: the app is visible.
+     */
+    fun smallWindow(on: Boolean) {
+        small = on
+        session?.incoming?.setForeground(readable)
+        if (on) {
+            // Releases a held talk button and closes the call details sheet.
+            session?.voice?.backgrounded()
+            session?.host?.core()?.setFocused(false)
+        }
+    }
+
     /** The User-Agent a push subscription's server sees, as the core sends for its own requests. */
     fun userAgent(context: Context): String =
         "Semaphore-Android/${versionName(context)} (Android ${Build.VERSION.RELEASE})"
@@ -449,6 +470,7 @@ object SemaphoreHost {
                     it.close()
                 }
                 session = null
+                small = false
                 state.ended()
             }
         }
@@ -591,7 +613,7 @@ object SemaphoreHost {
             scope = modelScope,
             outputs = AndroidRingOutputs(app),
             expire = { core.expireIncomingCall() },
-            foreground = inForeground,
+            foreground = readable,
             telecom = telecomFeed,
             rooms = voice.room.takeIf { telecom != null },
             answered = { ring -> telecom?.answering?.answered(ring) == true },
@@ -604,7 +626,8 @@ object SemaphoreHost {
         val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
             onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
             phoneNotifications = { !PrefsPushStore(app).phoneOff },
-            inForeground = { SemaphoreHost.inForeground },
+            // In the small window a friend request can only be a notification.
+            inForeground = { SemaphoreHost.readable },
             assets = AssetPlatform(previewer = { AndroidSoundPreviewer(app) }, decode = ::decodeEmojiPicture, durationMs = ::audioDurationMs),
             sends = { count ->
                 val over = uploads.composing(count)
@@ -720,7 +743,7 @@ object SemaphoreHost {
         appLink?.let(model::openAppLink)
         if (browserSignInExpired) model.auth.browserSignInExpired()
         // The foreground as it is now: the activity may have come and gone during the start.
-        incoming.setForeground(inForeground)
+        incoming.setForeground(readable)
         return startedSession
     }
 
