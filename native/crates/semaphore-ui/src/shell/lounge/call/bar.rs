@@ -26,7 +26,7 @@ use crate::kit::{
 use crate::theme::SemTheme;
 use crate::voice::{
     CallStats, ConnectionBars, QualityLevel, SoundboardBar, VoiceController, VoiceStageModel,
-    mic_tip, recording_dot, recording_words, soundboard_anchor,
+    mic_tip, reason_tip, recording_dot, recording_words, soundboard_anchor,
 };
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -344,6 +344,7 @@ fn share_button(
         .fill_width()
         .selected(control.state == ControlState::On)
         .disabled(!control.enabled())
+        .tip(reason_tip(control))
         .when(control.state == ControlState::Failed, |button| {
             button.color(danger)
         });
@@ -508,7 +509,17 @@ impl RenderOnce for CallBar {
             })
             .on_click({
                 let muted = control.action == ControlAction::TurnOff;
-                move |_, _, _| mute.set_muted(muted)
+                let said = (matches!(model.mode, MicMode::PushToTalk { .. })
+                    && control.reason == Some(ControlReason::Deafened))
+                .then(|| control.reason_text.clone())
+                .flatten();
+                move |_, window, cx| {
+                    // Deafened with push to talk, the press changes nothing to see: say why.
+                    if let Some(said) = &said {
+                        announce(said.clone(), Politeness::Polite, window, cx);
+                    }
+                    mute.set_muted(muted);
+                }
             });
 
             let deafen = IconButton::new(
@@ -549,11 +560,9 @@ impl RenderOnce for CallBar {
                             sem.role.danger,
                             move || share.toggle_screen_share(),
                         )
-                        .tip(
-                            model
-                                .replay_recording
-                                .then(|| recording_words(&screen.label)),
-                        ),
+                        .when(model.replay_recording, |button| {
+                            button.tip(Some(recording_words(&screen.label)))
+                        }),
                     )
                     .when(model.replay_recording, |cell| {
                         cell.child(recording_dot(sem.role.positive))

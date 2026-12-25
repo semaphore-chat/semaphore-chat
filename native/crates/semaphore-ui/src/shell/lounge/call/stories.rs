@@ -427,6 +427,14 @@ pub fn stories() -> Vec<Story> {
             stage.voice.local = LocalMediaView::default();
             stage.reconnect_attempt = Some(2);
         })),
+        // Rejoining with push to talk: still the hold button, and nothing to hold yet.
+        story!("shell-call-bar-ptt-reconnecting", || staged(|stage| {
+            stage.voice.status = VoiceStatus::Reconnecting;
+            stage.voice.rights_known = false;
+            stage.voice.local = LocalMediaView::default();
+            stage.reconnect_attempt = Some(2);
+            push_to_talk(stage, false);
+        })),
         story!("shell-call-bar-long-name", || scene(|bar| {
             bar.room = "The extremely long voice room name for the Friday night raid".into();
             bar.talking = Some("a-person-with-a-very-long-display-name".into());

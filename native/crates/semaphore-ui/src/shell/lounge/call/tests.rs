@@ -367,8 +367,42 @@ fn joining_and_rejoining_never_say_video_is_refused(cx: &mut TestAppContext) {
         });
         assert_eq!(said.as_deref(), Some(label));
     }
+    // A rejoin has no room to publish into.
     rig.click(cx, "call-bar-camera");
-    assert_eq!(calls.calls(), ["camera true"]);
+    assert_eq!(calls.calls(), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn deafened_with_push_to_talk_a_press_is_told_why(cx: &mut TestAppContext) {
+    let model = staged(|stage| {
+        stage.voice.deafened = true;
+        stage.voice.mic_off = true;
+        talk_key(stage, "V", false);
+    });
+    let (rig, _) = bar_rig(cx, model);
+    rig.click(cx, "call-bar-mic");
+    let said = rig.with(cx, |_, window, _| {
+        window
+            .find(("kit-announce-polite", 1usize))
+            .label()
+            .map(str::to_owned)
+    });
+    assert_eq!(said.as_deref(), Some("You're deafened, so your mic is off"));
+}
+
+#[gpui_kit::test]
+fn a_camera_greyed_out_says_why_on_hover(cx: &mut TestAppContext) {
+    let model = staged(|stage| {
+        stage.voice.status = VoiceStatus::Reconnecting;
+        stage.voice.rights_known = false;
+    });
+    for id in ["call-bar-camera", "call-bar-share"] {
+        assert_eq!(
+            said_on_hover(cx, model.clone(), |bar| bar, id).as_deref(),
+            Some("Reconnecting voice\u{2026}"),
+            "{id}"
+        );
+    }
 }
 
 #[gpui_kit::test]

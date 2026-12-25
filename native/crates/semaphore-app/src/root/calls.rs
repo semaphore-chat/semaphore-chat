@@ -1816,9 +1816,6 @@ impl AppRoot {
 
     // ---- The bars' numbers. ----
 
-    /// In a call (joining, connected or rejoining): one task measures every `STATS_REFRESH`, and
-    /// asks the engine only while connected. It goes when the call does (leave, end, sign-out),
-    /// so an idle app has no timer; a rejoin keeps it.
     /// Core keeps no timer: nothing says when my timeout's time passes, so the call is drawn
     /// again then.
     pub(super) fn keep_call_timeout(&mut self, cx: &mut Context<Self>) {
@@ -1849,6 +1846,9 @@ impl AppRoot {
         self.calls.timeout = Some((until, task));
     }
 
+    /// In a call (joining, connected or rejoining): one task measures every `STATS_REFRESH`, and
+    /// asks the engine only while connected. It goes when the call does (leave, end, sign-out),
+    /// so an idle app has no timer; a rejoin keeps it.
     pub(super) fn keep_stats_polled(&mut self, in_call: bool, cx: &mut Context<Self>) {
         if !in_call {
             // Dropping the task cancels it.

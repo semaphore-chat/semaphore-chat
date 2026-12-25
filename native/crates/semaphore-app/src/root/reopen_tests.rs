@@ -415,6 +415,69 @@ fn the_call_is_drawn_again_when_my_timeout_passes(cx: &mut TestAppContext) {
     assert_eq!(shown(&app, cx), None, "drawn again, with nothing from core");
 }
 
+/// A connected call with push to talk on, in the app.
+fn talking_call(cx: &mut TestAppContext) -> App {
+    let mut app = sound_app(cx, |settings| {
+        settings.voice.input_mode = crate::settings::InputMode::PushToTalk;
+    });
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    app.pump(cx);
+    app.app.root.update(cx, |root, cx| root.refresh_stage(cx));
+    app
+}
+
+/// What the call view's mic button does now.
+fn mic_of(app: &App, cx: &mut TestAppContext) -> semaphore_core::model::CallControl {
+    app.app.root.read_with(cx, |root, cx| {
+        let stage = root.stage.as_ref().expect("the call view");
+        stage.read(cx).model().controls().expect("a call").mic
+    })
+}
+
+/// A rejoin keeps push to talk's button: a press must not mute.
+#[gpui_kit::test]
+fn rejoining_with_push_to_talk_the_mic_stays_a_hold_button(cx: &mut TestAppContext) {
+    let app = talking_call(cx);
+    let call = *app.core.media.last_call.lock().unwrap();
+    app.core.core.ingest_media(
+        call,
+        semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Reconnecting,
+            ..Default::default()
+        },
+    );
+    app.app.root.update(cx, |root, cx| root.refresh_stage(cx));
+    let mic = mic_of(&app, cx);
+    assert_eq!(mic.action, semaphore_core::model::ControlAction::Hold);
+    assert_eq!(
+        mic.reason_text.as_deref(),
+        Some("Reconnecting voice\u{2026}")
+    );
+}
+
+/// The engine is left holding nothing when the button stops being a hold under a hold.
+#[gpui_kit::test]
+fn a_device_lost_during_a_hold_releases_it(cx: &mut TestAppContext) {
+    let app = talking_call(cx);
+    let engine = app
+        .app
+        .root
+        .read_with(cx, |root, _| root.voice.as_ref().unwrap().engine.clone());
+    // The call view's mouse hold goes straight to the engine.
+    engine.set_ptt_pressed(true);
+    for error in [Some("microphone: gone".to_owned()), None] {
+        app.app.root.update(cx, |root, cx| {
+            root.test_audio_error = error.clone();
+            root.refresh_stage(cx);
+        });
+        assert!(!engine.ptt_pressed(), "{error:?}");
+    }
+}
+
 /// #1270: the menu's "Remove from call" asks first, then takes them out; the confirm goes when
 /// they leave the call unanswered (#1274: and when they turn out to be out of reach).
 #[gpui_kit::test]

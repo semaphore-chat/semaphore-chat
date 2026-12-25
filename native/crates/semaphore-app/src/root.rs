@@ -17,8 +17,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AttachmentKind, AttachmentView};
 use semaphore_core::model::{
-    ChannelKind, CommunityRow, ErrorView, LoadState, LocalShare, SessionState, ViewKey, VoiceRoom,
-    VoiceStatus,
+    ChannelKind, CommunityRow, ControlAction, ErrorView, LoadState, LocalShare, SessionState,
+    ViewKey, VoiceRoom, VoiceStatus,
 };
 use semaphore_core::platform::{CaptureKind, PickerKind};
 use semaphore_core::{ConnectionState, Core, CoreEvent};
@@ -218,6 +218,11 @@ pub struct AppRoot {
     /// The push-to-talk key is down, and the key that opened the microphone.
     ptt_held: bool,
     ptt_key_held: Option<String>,
+    /// The mic was a hold button at the last draw: when it stops being one, the hold is released.
+    mic_holds: bool,
+    /// What a test says the engine's audio devices failed with.
+    #[cfg(test)]
+    test_audio_error: Option<String>,
     /// The window's fallback focus: with no widget focused, window keys still reach the root.
     root_focus: FocusHandle,
     /// What the server said about itself when it was last probed.
@@ -404,6 +409,9 @@ impl AppRoot {
             openh264: openh264::Openh264::default(),
             ptt_held: false,
             ptt_key_held: None,
+            mic_holds: false,
+            #[cfg(test)]
+            test_audio_error: None,
             root_focus,
             server_info: None,
             window: window.window_handle(),
@@ -642,7 +650,9 @@ impl AppRoot {
             ),
             _ => (self.voice_channel_name.clone(), false),
         };
-        let ptt = self.ptt_mode().then(|| PttState {
+        // For the whole call: a rejoin keeps push to talk's button, though the key waits.
+        let in_call = voice.status != VoiceStatus::Disconnected;
+        let ptt = (self.ptt_setting() && in_call).then(|| PttState {
             held: self.ptt_held,
             key_label: self
                 .configured_ptt_key()
@@ -651,10 +661,13 @@ impl AppRoot {
         });
         let connected = voice.status == VoiceStatus::Connected;
         let timed_out_until = self.timed_out_until_label(&core);
-        let mic_failed = self
+        let audio_error = self
             .voice
             .as_ref()
-            .is_some_and(|voice| mic_failed(voice.engine.snapshot().audio_error.as_deref()));
+            .and_then(|voice| voice.engine.snapshot().audio_error);
+        #[cfg(test)]
+        let audio_error = self.test_audio_error.clone().or(audio_error);
+        let mic_failed = mic_failed(audio_error.as_deref());
         VoiceStageModel {
             mic_failed,
             timed_out_until,
@@ -827,7 +840,23 @@ impl AppRoot {
         if self.ptt_held && (self.ptt_key_held != self.configured_ptt_key() || !self.ptt_mode()) {
             self.ptt_release_state();
         }
-        let model = self.stage_model();
+        let mut model = self.stage_model();
+        // A hold ends with the button: the device gone, a rejoin, a deafen. The call view's mouse
+        // hold is not known here, so the engine is told whoever held.
+        let holds = model.voice.status == VoiceStatus::Connected
+            && model
+                .controls()
+                .is_some_and(|controls| controls.mic.action == ControlAction::Hold);
+        if std::mem::replace(&mut self.mic_holds, holds) && !holds {
+            if let Some(voice) = &self.voice {
+                voice.ptt_pressed(false);
+            }
+            self.ptt_held = false;
+            self.ptt_key_held = None;
+            if let Some(ptt) = &mut model.ptt {
+                ptt.held = false;
+            }
+        }
         // The picker is for this call's share: a call that ended takes it away.
         if model.voice.room.is_none() {
             self.share = None;

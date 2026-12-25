@@ -668,6 +668,20 @@ fn reconnecting_camera_off(_: &StoryEnv, window: &mut Window, cx: &mut App) -> A
     stage_entity(call, window, cx).into()
 }
 
+/// Rejoining with push to talk: the mic stays the key's button.
+fn ptt_reconnecting(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(people());
+    call.voice.status = VoiceStatus::Reconnecting;
+    call.voice.rights_known = false;
+    call.voice.local = Default::default();
+    call.reconnect_attempt = Some(2);
+    call.ptt = Some(crate::voice::PttState {
+        held: false,
+        key_label: "V".into(),
+    });
+    stage_entity(call, window, cx).into()
+}
+
 /// The camera taken away with the right to video, the rest still allowed.
 fn camera_withdrawn(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = model(people());
@@ -1152,6 +1166,7 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-timed-out", timed_out),
         Story::new("voice-mic-failed", mic_failed),
         Story::new("voice-reconnecting-camera-off", reconnecting_camera_off),
+        Story::new("voice-ptt-reconnecting", ptt_reconnecting),
         Story::new("voice-camera-withdrawn", camera_withdrawn),
         Story::new("voice-share-withdrawn", share_withdrawn),
         Story::new("voice-camera-timed-out", camera_timed_out),

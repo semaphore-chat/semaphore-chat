@@ -60,6 +60,14 @@ fn capture_button(controller: Arc<dyn VoiceController>, sem: &Sem) -> impl IntoE
         .on_click(move |_, _, _| controller.open_capture())
 }
 
+/// Core's reason as the hover text, when it says more than the button's name.
+pub(crate) fn reason_tip(control: &CallControl) -> Option<String> {
+    control
+        .reason_text
+        .clone()
+        .filter(|text| *text != control.label)
+}
+
 /// A camera or screen button, as core says it is.
 fn share_button(
     id: &'static str,
@@ -72,6 +80,8 @@ fn share_button(
         // On is the kit's toggle; off is quiet.
         .selected(control.state == ControlState::On)
         .disabled(!control.enabled())
+        // Why it is off or failed, where the name doesn't say.
+        .tip(reason_tip(control))
         .color(if control.state == ControlState::Failed {
             sem.role.danger
         } else {
@@ -318,7 +328,16 @@ pub(super) fn voice_bar(
     mic = mic.transmitting(live && (ptt_held || speaking));
     // With push-to-talk the key decides, as on the web. A tap must not silently unmute.
     if let Some(muted) = press {
-        mic = mic.on_click(move |_, _, _| mic_controller.set_muted(muted));
+        let said = (model.ptt.is_some() && control.reason == Some(ControlReason::Deafened))
+            .then(|| control.reason_text.clone())
+            .flatten();
+        mic = mic.on_click(move |_, window, cx| {
+            // Deafened with push to talk, the press changes nothing to see: say why.
+            if let Some(said) = &said {
+                announce(said.clone(), Politeness::Polite, window, cx);
+            }
+            mic_controller.set_muted(muted);
+        });
     }
 
     let deafened = voice.deafened;
@@ -358,7 +377,7 @@ pub(super) fn voice_bar(
         &sem,
         move || screen_controller.toggle_screen_share(),
     )
-    .tip(screen_tip);
+    .when_some(screen_tip, |button, tip| button.tip(Some(tip)));
 
     let sharing = controls.screen.state == ControlState::On;
 
@@ -374,14 +393,28 @@ pub(super) fn voice_bar(
         .items_center()
         .flex_shrink_0()
         .gap(px(if narrow { SPACE_2XS } else { SPACE_XS }))
-        .child(if holds {
+        .child(if model.ptt.is_some() {
             // Hold-to-talk with no keyboard to hold: the web gives touch screens this, and here
             // it's free. The events bubble from the kit button.
             let press = controller.clone();
             let release = controller.clone();
+            let release_out = controller.clone();
+            // Nothing opens while rejoining; a release is always heard, whatever the button
+            // turned into during the hold.
+            let can_press = holds && voice.status == VoiceStatus::Connected;
             div()
-                .on_mouse_down(MouseButton::Left, move |_, _, _| press.ptt_pressed(true))
+                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    if can_press {
+                        press.ptt_pressed(true);
+                    }
+                })
                 .on_mouse_up(MouseButton::Left, move |_, _, _| release.ptt_pressed(false))
+                // Let go off the button. Not while the key holds: that hold is the key's to end.
+                .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
+                    if !ptt_held {
+                        release_out.ptt_pressed(false);
+                    }
+                })
                 .child(mic)
                 .into_any_element()
         } else {
@@ -579,6 +612,9 @@ mod mic_tests {
             self.0.lock().unwrap().push("stop".into());
         }
         fn leave(&self) {}
+        fn ptt_pressed(&self, pressed: bool) {
+            self.0.lock().unwrap().push(format!("ptt {pressed}"));
+        }
         fn set_video_demands(&self, _: Vec<TileDemand>) {}
     }
 
@@ -898,7 +934,7 @@ mod mic_tests {
         });
         let (rig, calls) = bar_rig(cx, ptt);
         rig.click(cx, "voice-mic");
-        assert!(calls.calls().is_empty());
+        assert_eq!(calls.calls(), ["ptt false"]);
         assert_eq!(said(&rig, cx), [CANNOT_SPEAK]);
 
         // A moderator's mute still says its own reason.
@@ -939,7 +975,92 @@ mod mic_tests {
         let (rig, calls) = bar_rig(cx, model);
         assert_eq!(label(&rig, cx, "voice-mic"), "Unmute");
         rig.click(cx, "voice-mic");
-        assert_eq!(calls.calls(), ["muted false"]);
+        // The release also closes a hold that wasn't open.
+        assert_eq!(calls.calls(), ["muted false", "ptt false"]);
+    }
+
+    fn talking(status: VoiceStatus, held: bool) -> VoiceStageModel {
+        let mut model = stage(status, true);
+        model.ptt = Some(PttState {
+            held,
+            key_label: "V".into(),
+        });
+        model
+    }
+
+    /// Presses the mic with the mouse and lets go `off` the button, or on it.
+    fn hold_mic(rig: &Rig<Host, ()>, cx: &mut TestAppContext, off: bool) {
+        let at = rig.with(cx, |_, window, _| {
+            window.find("voice-mic").bounds().center()
+        });
+        let up = if off { point(px(880.), px(780.)) } else { at };
+        let mut vcx = VisualTestContext::from_window(rig.window, cx);
+        vcx.simulate_mouse_move(at, None, Modifiers::default());
+        vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_move(up, Some(MouseButton::Left), Modifiers::default());
+        vcx.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+        vcx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn a_hold_let_go_off_the_button_is_released(cx: &mut TestAppContext) {
+        let (rig, calls) = bar_rig(cx, talking(VoiceStatus::Connected, false));
+        hold_mic(&rig, cx, true);
+        assert_eq!(calls.calls(), ["ptt true", "ptt false"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_press_elsewhere_leaves_the_keys_hold_alone(cx: &mut TestAppContext) {
+        let (rig, calls) = bar_rig(cx, talking(VoiceStatus::Connected, true));
+        let off = point(px(880.), px(780.));
+        let mut vcx = VisualTestContext::from_window(rig.window, cx);
+        vcx.simulate_mouse_down(off, MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_up(off, MouseButton::Left, Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(calls.calls(), Vec::<String>::new());
+    }
+
+    #[gpui_kit::test]
+    fn a_hold_is_released_after_the_device_failed_during_it(cx: &mut TestAppContext) {
+        let mut model = talking(VoiceStatus::Connected, false);
+        model.mic_failed = true;
+        let (rig, calls) = bar_rig(cx, model);
+        hold_mic(&rig, cx, false);
+        // No new hold, and the old one's release is heard. The press is the failed mic's own.
+        let calls = calls.calls();
+        assert!(calls.contains(&"ptt false".to_owned()), "{calls:?}");
+        assert!(!calls.contains(&"ptt true".to_owned()), "{calls:?}");
+    }
+
+    #[gpui_kit::test]
+    fn rejoining_the_mouse_hold_opens_nothing(cx: &mut TestAppContext) {
+        let (rig, calls) = bar_rig(cx, talking(VoiceStatus::Reconnecting, false));
+        assert_eq!(label(&rig, cx, "voice-mic"), "Hold V to talk");
+        hold_mic(&rig, cx, false);
+        assert_eq!(calls.calls(), ["ptt false"]);
+    }
+
+    #[gpui_kit::test]
+    fn deafened_with_push_to_talk_the_call_view_tells_a_press_why(cx: &mut TestAppContext) {
+        let mut model = talking(VoiceStatus::Connected, false);
+        model.voice.deafened = true;
+        model.voice.mic_off = true;
+        let (rig, _) = bar_rig(cx, model);
+        rig.click(cx, "voice-mic");
+        assert_eq!(said(&rig, cx), ["You're deafened, so your mic is off"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_camera_greyed_out_says_why_on_hover(cx: &mut TestAppContext) {
+        let why = "Reconnecting voice\u{2026}";
+        for id in ["voice-camera", "voice-share"] {
+            let model = stage(VoiceStatus::Reconnecting, true);
+            assert_eq!(
+                hovered_tip(cx, model, false, id).as_deref(),
+                Some(why),
+                "{id}"
+            );
+        }
     }
 
     #[gpui_kit::test]

@@ -161,14 +161,14 @@ mod tests {
         notice: CallNotice,
         severity: CallNoticeSeverity,
         title: &str,
-        message_starts: &str,
+        message: &str,
         retry: bool,
     ) {
         assert_eq!(
             (notice.severity, notice.title.as_str(), notice.retry),
             (severity, title, retry)
         );
-        assert!(notice.message.starts_with(message_starts), "{notice:?}");
+        assert_eq!(notice.message, message);
     }
 
     #[test]
@@ -179,14 +179,14 @@ mod tests {
                 R::DuplicateIdentity,
                 Info,
                 "You joined from another device",
-                "Voice moved",
+                "Voice moved to the device you joined from last.",
                 false,
             ),
             (
                 R::ParticipantRemoved,
                 Warning,
                 "You were removed from the voice channel",
-                "A moderator removed you",
+                "A moderator removed you, or your access to the channel changed.",
                 false,
             ),
             (
@@ -200,14 +200,14 @@ mod tests {
                 R::ReconnectFailed,
                 Error,
                 "Lost connection to voice and could not reconnect",
-                "Check your connection",
+                "Check your connection, then try again.",
                 true,
             ),
             (
                 R::AccessLost,
                 Warning,
                 "You no longer have access to this voice channel",
-                "Your permissions changed",
+                "Your permissions changed while you were reconnecting.",
                 false,
             ),
             (
@@ -221,14 +221,14 @@ mod tests {
                 R::SessionExpired,
                 Warning,
                 "Your session has ended. Sign in again to rejoin voice",
-                "You were signed out",
+                "You were signed out on this device.",
                 false,
             ),
             (
                 R::CallDeclined,
                 Info,
                 "Call declined",
-                "They declined",
+                "They declined this call.",
                 false,
             ),
             (
@@ -250,21 +250,21 @@ mod tests {
             (
                 C::MediaUnreachable,
                 "Can't connect to voice",
-                "Can't reach the voice server's media ports.",
+                "Can't reach the voice server's media ports. Your network may be blocking UDP: try another network, or ask your admin to check the TURN fallback.",
                 true,
                 "Media server unreachable",
             ),
             (
                 C::ServerUnreachable,
                 "Can't reach the voice server",
-                "Check your internet",
+                "Check your internet connection. If it's working, the voice server may be down or blocked: ask your admin.",
                 true,
                 "Server unreachable",
             ),
             (
                 C::Permission,
                 "You can't join this voice channel",
-                "You don't have permission",
+                "You don't have permission to connect here. Ask a moderator if you think you should.",
                 false,
                 "Not allowed",
             ),
@@ -278,14 +278,14 @@ mod tests {
             (
                 C::Session,
                 "Your session has ended",
-                "Sign in again",
+                "Sign in again to join voice.",
                 false,
                 "Session expired",
             ),
             (
                 C::ServerError,
                 "Voice server error",
-                "Something went wrong on the server.",
+                "Something went wrong on the server. Try again in a moment.",
                 true,
                 "Server error",
             ),
