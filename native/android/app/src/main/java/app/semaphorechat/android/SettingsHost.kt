@@ -375,8 +375,7 @@ private fun VoiceSettingsHost(model: AppModel) {
     val toggleMic = rememberTestToggle(MIC_PERMISSION, { test.state.value.micOn }, test::startMic, test::stopMic, test::micDenied)
     val toggleCamera =
         rememberTestToggle(CAMERA_PERMISSION, { test.state.value.cameraOn }, test::startCamera, test::stopCamera, test::cameraDenied)
-    val session by model.store.session.collectOnMain()
-    val myName = (session as? SessionState.SignedIn)?.me?.let(::personName)
+
     // The phone's call system (#1008): the row shows only when the phone registered it.
     var telecom by remember {
         mutableStateOf(
@@ -413,7 +412,7 @@ private fun VoiceSettingsHost(model: AppModel) {
         voiceSettingsModel(settings, mic).copy(
             callSounds = callSounds,
             telecom = telecom,
-            test = testing.copy(inCall = inCall, name = myName ?: testing.name),
+            test = testing.copy(inCall = inCall),
         ),
         actions,
         onBack = model::back,

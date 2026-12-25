@@ -529,8 +529,6 @@ data class DeviceTestModel(
     val cameraProblem: TestProblem? = null,
     /** A call rings or runs: it has the mic and camera, so neither is tested. */
     val inCall: Boolean = false,
-    /** Who the preview's tile is. */
-    val name: String = "You",
 )
 
 /**

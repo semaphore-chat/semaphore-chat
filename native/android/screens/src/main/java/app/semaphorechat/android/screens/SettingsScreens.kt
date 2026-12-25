@@ -750,7 +750,7 @@ fun MicTest(model: VoiceSettingsModel, actions: VoiceSettingsActions) {
 fun CameraTest(test: DeviceTestModel, actions: VoiceSettingsActions) {
     if (test.cameraOn) {
         VideoTile(
-            VoiceParticipant(id = "me", name = test.name, self = true),
+            VoiceParticipant(id = "me", name = "You", self = true),
             GridBucket.Solo,
             test.video,
             modifier = Modifier.fillMaxWidth().height(GridBucket.Solo.maxTile),
