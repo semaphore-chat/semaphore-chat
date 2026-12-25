@@ -3023,6 +3023,302 @@
         ]
       }
     },
+    "/api/auth/oidc/start": {
+      "post": {
+        "operationId": "OidcController_start",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcStartRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcStartResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Oidc"
+        ]
+      }
+    },
+    "/api/auth/oidc/callback": {
+      "get": {
+        "operationId": "OidcController_callback",
+        "parameters": [],
+        "responses": {
+          "302": {
+            "description": "The provider's redirect: always to the web app's /#/oidc, with `flow` or `error`."
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Oidc"
+        ]
+      }
+    },
+    "/api/auth/oidc/resolve": {
+      "post": {
+        "operationId": "OidcController_resolve",
+        "parameters": [
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "description": "What kind of client this is. Absent or unknown means web. Asks for the refresh token in the response body instead of a cookie; it is not proof, and a request that looks like a web page gets cookies whatever it says. Native clients must also send X-Device-Id and a User-Agent, and get no cookies.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "web",
+                "electron",
+                "desktop-native",
+                "mobile-native"
+              ]
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "description": "The client install's random id, generated once and kept. A new sign-in replaces the sessions of the same install.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Device-Name",
+            "in": "header",
+            "description": "Native clients: a name for the device in its owner's sessions list, as percent-encoded UTF-8. Sanitized and capped by the server.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcFlowRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcResolveResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Oidc"
+        ]
+      }
+    },
+    "/api/auth/oidc/create": {
+      "post": {
+        "operationId": "OidcController_create",
+        "parameters": [
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "description": "What kind of client this is. Absent or unknown means web. Asks for the refresh token in the response body instead of a cookie; it is not proof, and a request that looks like a web page gets cookies whatever it says. Native clients must also send X-Device-Id and a User-Agent, and get no cookies.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "web",
+                "electron",
+                "desktop-native",
+                "mobile-native"
+              ]
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "description": "The client install's random id, generated once and kept. A new sign-in replaces the sessions of the same install.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Device-Name",
+            "in": "header",
+            "description": "Native clients: a name for the device in its owner's sessions list, as percent-encoded UTF-8. Sanitized and capped by the server.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcCreateAccountRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Oidc"
+        ]
+      }
+    },
+    "/api/auth/oidc/link-existing": {
+      "post": {
+        "operationId": "OidcController_linkExisting",
+        "parameters": [
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "description": "What kind of client this is. Absent or unknown means web. Asks for the refresh token in the response body instead of a cookie; it is not proof, and a request that looks like a web page gets cookies whatever it says. Native clients must also send X-Device-Id and a User-Agent, and get no cookies.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "web",
+                "electron",
+                "desktop-native",
+                "mobile-native"
+              ]
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "description": "The client install's random id, generated once and kept. A new sign-in replaces the sessions of the same install.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Device-Name",
+            "in": "header",
+            "description": "Native clients: a name for the device in its owner's sessions list, as percent-encoded UTF-8. Sanitized and capped by the server.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcLinkExistingRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Oidc"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "HealthController_check",
@@ -12641,6 +12937,126 @@
         },
         "required": [
           "ok"
+        ]
+      },
+      "OidcStartRequestDto": {
+        "type": "object",
+        "properties": {
+          "codeChallenge": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "PKCE S256 challenge of a desktop or Android app waiting to be approved. The person then signs in at the provider again."
+          }
+        }
+      },
+      "OidcStartResponseDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The provider's page to send the browser to."
+          },
+          "flow": {
+            "type": "string",
+            "description": "The attempt; it is bound to this browser by a cookie."
+          }
+        },
+        "required": [
+          "url",
+          "flow"
+        ]
+      },
+      "OidcFlowRequestDto": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow"
+        ]
+      },
+      "OidcResolveResponseDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "enum": [
+              "signedIn",
+              "newAccount"
+            ],
+            "type": "string"
+          },
+          "accessToken": {
+            "type": "string",
+            "description": "`signedIn`: as in the answer of POST /auth/login."
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "canCreate": {
+            "type": "boolean",
+            "description": "`newAccount`: false when only an existing account can be linked."
+          },
+          "suggestedUsername": {
+            "type": "string",
+            "description": "`newAccount`: may be empty."
+          },
+          "label": {
+            "type": "string",
+            "description": "`newAccount`: the email or name at the provider."
+          },
+          "emailInUse": {
+            "type": "boolean",
+            "description": "`newAccount`: an account here has the provider's email."
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "OidcCreateAccountRequestDto": {
+        "type": "object",
+        "properties": {
+          "inviteCode": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "An instance invite: the account joins its communities."
+          },
+          "username": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 32,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "flow": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "flow"
+        ]
+      },
+      "OidcLinkExistingRequestDto": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "flow",
+          "username",
+          "password"
         ]
       },
       "CreateCommunityDto": {
