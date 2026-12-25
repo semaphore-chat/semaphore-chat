@@ -618,7 +618,8 @@ describe('WebSocket gateways (e2e)', () => {
           role: owner.role,
           jti: randomUUID(),
         },
-        { expiresIn: 2 },
+        // `exp` is in whole seconds, so this is 2 to 3 s: the warning needs 1 s
+        { expiresIn: 3 },
       );
       let expiring: unknown[] = [];
       let end!: Promise<{ terminated?: string; disconnect: string }>;
