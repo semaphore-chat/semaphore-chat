@@ -455,14 +455,14 @@ freeze, each lane owns these files:
 |---|---|
 | W4-core | `semaphore-core/src/{commands/{calls,voice,soundboard,replay,diagnostics}.rs, events.rs, client.rs (effects), backend/*}`, `semaphore-net/src/backend/{voice,replay,soundboard,moderation}.rs`, `semaphore-core/tests/{w4.rs, w4_wire.rs, common/w4.rs, media.rs}`, the bodies in `semaphore-ffi/src/voice_w4.rs`. Model changes only additive, with the coordinator |
 | W4-fake | `semaphore-fake-server/src/http/{voice.rs, replay.rs (new), soundboard.rs (new)}`, new `src/calls.rs` (DM presence, replay state), control arms in `http/mod.rs`, fixture sounds, clips and segments |
-| W4-media | `semaphore-media-livekit/src/{engine.rs, input_test.rs, soundboard.rs (new), audio/*}`, `semaphore-platform-desktop/src/keep_awake.rs` |
+| W4-media | `semaphore-media-livekit/src/{engine/, input_test.rs, soundboard.rs (new), audio/*}`, `semaphore-platform-desktop/src/keep_awake.rs` |
 | W4-ui-voice | `semaphore-ui/src/voice/*` (new `incoming.rs`, `menu.rs`, `soundboard.rs`, `debug.rs`, `dock.rs`) |
 | W4-ui-replay | `semaphore-ui/src/replay/*` |
 | W4-app | `semaphore-app/src/{voice,root,sounds,services}.rs`, sound assets, `rigs/slice/scripts/voice-w4.steps` |
 
 **The share's track ids.** The replay buffer starts from `LocalMediaView::screen_tracks` in the
 engine's reports; the LiveKit engine fills them from the published share's video sid (and its audio
-sid once that track is out too) (`semaphore-media-livekit/src/engine.rs`, `local_media`). Core waits
+sid once that track is out too) (`semaphore-media-livekit/src/engine/local_video.rs`, `local_media`). Core waits
 `REPLAY_AUDIO_WAIT_MS` (2 s) for a share's audio track, as the web does; the
 host calls `Core::expire_replay_audio_wait` at `VoiceView::replay_audio_wait_until_ms`, and an
 engine report of `screen_audio: Failed` starts the video alone at once.

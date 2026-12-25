@@ -14,7 +14,7 @@ check() { # <desktop> <android> <paths...>
   [ "$got" = "$want " ] || { echo "FAIL $*: want $want, got $got" >&2; fail=1; }
 }
 check true false native/crates/semaphore-ui/src/lib.rs
-check true false native/crates/semaphore-media-livekit/src/engine.rs
+check true false native/crates/semaphore-media-livekit/src/engine/mod.rs
 check true false native/rigs/slice/src/main.rs native/scripts/package-windows.sh
 check false true native/crates/semaphore-ffi/src/lib.rs
 check false true native/android/app/build.gradle.kts native/scripts/android.sh

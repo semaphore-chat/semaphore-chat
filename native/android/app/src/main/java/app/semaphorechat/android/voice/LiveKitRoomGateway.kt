@@ -85,7 +85,7 @@ internal fun rejoinable(reason: DisconnectReason): Boolean = when (reason) {
  * Whether the room decided this, not us and not the network. A kick has to stick, a deleted room
  * is gone, and with the same user on two devices, rejoining would make them throw each other out
  * forever. The desktop engine's `server_meant_it`
- * (`native/crates/semaphore-media-livekit/src/engine.rs`), minus
+ * (`native/crates/semaphore-media-livekit/src/engine/`), minus
  * [DisconnectReason.CLIENT_INITIATED]: on Android that is our own disconnect, which the engine
  * tracks itself.
  */
