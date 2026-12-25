@@ -3,8 +3,6 @@
 package app.semaphorechat.android.screens
 
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -137,10 +135,10 @@ class SearchScreenTest {
     fun aNewQueryOrScopeStartsAtTheTop() {
         val many = (1..40).map { hit.copy(messageId = "m$it") }
         var model by mutableStateOf(SearchModel(query = "friday", face = SearchFace.Results(many)))
-        lateinit var list: LazyListState
+        val place = SearchPlace()
+        val list = place.list
         rule.setContent {
-            list = rememberLazyListState()
-            SemaphoreTheme(STORY_THEMES.first().palette) { KitRoot { SearchScreen(model, format, SearchActions(), listState = list, focusOnOpen = false) } }
+            SemaphoreTheme(STORY_THEMES.first().palette) { KitRoot { SearchScreen(model, format, SearchActions(), place = place, focusOnOpen = false) } }
         }
         rule.runOnIdle { runBlocking { list.scrollToItem(30) } }
         rule.waitForIdle()
@@ -157,5 +155,33 @@ class SearchScreenTest {
         model = model.copy(face = SearchFace.Results(many + hit.copy(messageId = "m41")))
         rule.waitForIdle()
         assertEquals(30, list.firstVisibleItemIndex)
+    }
+
+    @Test
+    fun comingBackFindsTheListWhereItWasUnlessTheSearchChanged() {
+        val many = (1..40).map { hit.copy(messageId = "m$it") }
+        var model by mutableStateOf(SearchModel(query = "friday", face = SearchFace.Results(many)))
+        var onScreen by mutableStateOf(true)
+        val place = SearchPlace()
+        val list = place.list
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot { if (onScreen) SearchScreen(model, format, SearchActions(), place = place, focusOnOpen = false) }
+            }
+        }
+        rule.runOnIdle { runBlocking { list.scrollToItem(30) } }
+        rule.waitForIdle()
+        onScreen = false
+        rule.waitForIdle()
+        onScreen = true
+        rule.waitForIdle()
+        assertEquals("where it was", 30, list.firstVisibleItemIndex)
+        // Other words while it was away: the newest result.
+        onScreen = false
+        rule.waitForIdle()
+        model = model.copy(query = "plans")
+        onScreen = true
+        rule.waitForIdle()
+        assertEquals(0, list.firstVisibleItemIndex)
     }
 }

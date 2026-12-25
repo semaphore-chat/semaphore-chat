@@ -10,7 +10,6 @@ package app.semaphorechat.android.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +27,7 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.voice.CallControlButton
+import app.semaphorechat.android.kit.voice.CallControlRow
 import app.semaphorechat.android.kit.voice.CallControlStyle
 
 /** Resume, where Mute is, while the phone holds the call; before push to talk, listen-only and a moderator's mute. */
@@ -155,11 +155,7 @@ internal fun CallControls(
     // What a press said stays until the buttons change.
     var said by remember(model.controls) { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().semantics { },
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.Top,
-        ) {
+        CallControlRow(Modifier.fillMaxWidth().semantics { }) {
             if (model.onHold) {
                 // Held by the phone: Resume takes Mute's place (the deafen button resumes too).
                 ResumeButton(onResume)
