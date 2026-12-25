@@ -1271,6 +1271,16 @@ class VoiceStore(
         }
     }
 
+    /** "Mute stream": their share's sound at 0%, or back to 100%, kept at once. */
+    fun setStreamMuted(id: String, muted: Boolean) {
+        val percent = if (muted) 0 else 100
+        work.launch {
+            core.setScreenShareVolume(id, percent)
+            val account = account() ?: return@launch
+            runCatching { volumes.saveStream(account, id, percent) }
+        }
+    }
+
     /** "Mute soundboard": heard at once (a playing sound too), and kept on this device. */
     fun setSoundboardMuted(id: String, muted: Boolean) {
         work.launch {

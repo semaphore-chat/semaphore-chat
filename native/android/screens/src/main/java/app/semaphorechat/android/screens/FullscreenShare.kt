@@ -48,6 +48,7 @@ import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
 import app.semaphorechat.android.kit.voice.CallTile
 import app.semaphorechat.android.kit.voice.ScreenShareTile
+import app.semaphorechat.android.kit.voice.StreamMuteButton
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.WatchText
@@ -82,6 +83,8 @@ fun FullscreenShare(
     controlsVisible: Boolean = true,
     /** Stop watching, beside the exit button; none without it. */
     onStopWatching: (() -> Unit)? = null,
+    /** Mutes (true) or unmutes the share's sound; no button without it, or a share with none. */
+    onMuteStream: ((Boolean) -> Unit)? = null,
 ) {
     var controls by rememberSaveable { mutableStateOf(controlsVisible) }
     var touched by remember { mutableIntStateOf(0) }
@@ -145,6 +148,12 @@ fun FullscreenShare(
                             }
                             callErrorLine(model)?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Danger) }
                         }
+                    }
+                    onMuteStream?.takeIf { sharer.shareAudio }?.let { mute ->
+                        StreamMuteButton(sharer, {
+                            touched++
+                            mute(it)
+                        })
                     }
                     onStopWatching?.let { stop ->
                         IconButton(

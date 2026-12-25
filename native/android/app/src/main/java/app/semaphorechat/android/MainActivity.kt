@@ -468,6 +468,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             saveVolume = voice::saveVolume,
             setStreamVolume = voice::setStreamVolume,
             saveStreamVolume = voice::saveStreamVolume,
+            muteStream = voice::setStreamMuted,
             setMutedForMe = voice::setMutedForMe,
             setSoundboardMuted = voice::setSoundboardMuted,
             viewProfile = { id ->

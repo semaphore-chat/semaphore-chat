@@ -23,6 +23,8 @@ import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import app.semaphorechat.android.kit.voice.FocusedShareText
+import app.semaphorechat.android.kit.voice.MUTE_STREAM
+import app.semaphorechat.android.kit.voice.UNMUTE_STREAM
 import app.semaphorechat.android.kit.voice.StreamKind
 import app.semaphorechat.android.kit.voice.TILE_SOUND_TAG
 import app.semaphorechat.android.kit.voice.TileSound
@@ -67,16 +69,18 @@ class VoiceCameraTest {
     private val me = VoiceParticipant("me", "Me", self = true)
     private val bob = VoiceParticipant("bob", "Bob")
     private val bobCamera = bob.copy(cameraTrack = "cam-bob", cameraWatched = true, video = bobVideo)
+    private val amyVideo = Recording()
     private val amySharing = VoiceParticipant(
         "amy",
         "Amy",
         screenTrack = "screen-amy",
-        screenVideo = Recording(),
+        screenVideo = amyVideo,
         screenWatched = true,
     )
 
     private val watches = mutableListOf<Triple<String, StreamKind, Boolean>>()
     private val opened = mutableListOf<String>()
+    private val muted = mutableListOf<Pair<String, Boolean>>()
     private val sent = mutableListOf<List<VideoTileRequest>>()
     private var people by mutableStateOf(listOf<VoiceParticipant>())
     private var status by mutableStateOf(CallStatus.Connected)
@@ -100,6 +104,7 @@ class VoiceCameraTest {
                             onVideoTiles = { sent += it },
                             participants = ParticipantActions(
                                 open = { opened += it },
+                                muteStream = { id, on -> muted += id to on },
                                 watch = { id, kind, on ->
                                     watches += Triple(id, kind, on)
                                     if (answers) answer(id, kind, on)
@@ -253,6 +258,66 @@ class VoiceCameraTest {
         // A landscape camera in a tall space: letterboxed, not filled and cropped.
         change { renderer.onFrameResolutionChanged(1280, 720, 0) }
         assertEquals(16f / 9f, renderer.width.toFloat() / renderer.height, 0.02f)
+    }
+
+    /** A landscape share in a tall space: the whole picture, letterboxed, never cropped. */
+    private fun assertWholeShare() {
+        val renderer = amyVideo.renderers.single()
+        change { renderer.onFrameResolutionChanged(1280, 720, 0) }
+        assertEquals(16f / 9f, renderer.width.toFloat() / renderer.height, 0.02f)
+    }
+
+    @Test
+    fun aShareInTheGridShowsTheWholePicture() {
+        show(me, amySharing)
+        assertWholeShare()
+    }
+
+    @Test
+    fun aShareShownLargeShowsTheWholePicture() {
+        show(me, amySharing)
+        rule.onNodeWithContentDescription("Amy's screen").performClick()
+        rule.waitForIdle()
+        assertWholeShare()
+    }
+
+    @Test
+    fun aFullscreenShareShowsTheWholePicture() {
+        show(me, amySharing)
+        rule.onNodeWithContentDescription("Amy's screen").performClick()
+        rule.onNodeWithContentDescription(FocusedShareText.FULLSCREEN).performClick()
+        rule.waitForIdle()
+        assertWholeShare()
+    }
+
+    @Test
+    fun theLargeAndFullscreenShareMuteTheirSound() {
+        show(me, amySharing.copy(shareAudio = true))
+        rule.onNodeWithContentDescription("Amy's screen").performClick()
+        rule.onNodeWithContentDescription(MUTE_STREAM).performClick()
+        assertEquals(listOf("amy" to true), muted)
+        // Muted shows as such, and the press lifts it.
+        change { people = listOf(me, amySharing.copy(shareAudio = true, streamVolumePercent = 0)) }
+        rule.onNodeWithContentDescription(MUTE_STREAM).assertDoesNotExist()
+        rule.onNodeWithContentDescription(UNMUTE_STREAM).performClick()
+        assertEquals("amy" to false, muted.last())
+
+        rule.onNodeWithContentDescription(FocusedShareText.FULLSCREEN).performClick()
+        rule.onNodeWithContentDescription(UNMUTE_STREAM).performClick()
+        assertEquals(3, muted.size)
+        change { people = listOf(me, amySharing.copy(shareAudio = true)) }
+        rule.onNodeWithContentDescription(MUTE_STREAM).performClick()
+        assertEquals("amy" to true, muted.last())
+    }
+
+    @Test
+    fun aShareWithoutSoundHasNoSpeakerButton() {
+        show(me, amySharing)
+        rule.onNodeWithContentDescription("Amy's screen").performClick()
+        rule.onNodeWithContentDescription(MUTE_STREAM).assertDoesNotExist()
+        rule.onNodeWithContentDescription(FocusedShareText.FULLSCREEN).performClick()
+        rule.onNodeWithContentDescription(MUTE_STREAM).assertDoesNotExist()
+        rule.onNodeWithContentDescription(UNMUTE_STREAM).assertDoesNotExist()
     }
 
     @Test

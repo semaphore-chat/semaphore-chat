@@ -210,6 +210,7 @@ fun VoiceCallScreen(
         toGrid()
         fullscreen = false
     }
+    val muteStream: (Boolean) -> Unit = { muted -> sharer?.let { participants.muteStream(it.id, muted) } }
     if (fullscreen && sharer != null) {
         // Over the whole Lounge frame when there is one (Compact and Wide), not inside the centre island.
         Overlay(fullscreen = true) {
@@ -225,6 +226,7 @@ fun VoiceCallScreen(
                 modifier = modifier,
                 onVideoTiles = onVideoTiles,
                 onStopWatching = stopWatching,
+                onMuteStream = muteStream,
             )
         }
         return
@@ -259,6 +261,7 @@ fun VoiceCallScreen(
                         onStopWatching = stopWatching,
                         onOpenShare = openShareLarge,
                         onOpenCamera = openCameraLarge,
+                        onMuteStream = muteStream,
                     )
                 } else {
                     ParticipantGrid(

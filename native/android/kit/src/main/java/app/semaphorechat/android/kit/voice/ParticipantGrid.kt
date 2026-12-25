@@ -100,6 +100,7 @@ fun ParticipantTile(
             muted = person.muted,
             deafened = person.deafened,
             serverMuted = person.serverMuted,
+            mutedForYou = person.mutedForYou,
             ring = false,
             picture = person.picture,
             // The badges hang past the avatar's corner; keep them inside the tile.

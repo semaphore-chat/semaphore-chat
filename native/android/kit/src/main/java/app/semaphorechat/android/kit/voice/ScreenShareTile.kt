@@ -157,7 +157,9 @@ fun ScreenShareTile(
                 }
                 AndroidView(
                     factory = { renderer },
-                    modifier = Modifier.fillMaxSize(),
+                    // The renderer crops to whatever exact size it is given, whatever its scaling
+                    // type, so it is left to size itself to the picture's shape within the tile.
+                    modifier = Modifier.align(Alignment.Center),
                     // A screen is letterboxed, never cropped.
                     update = { it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT) },
                 )

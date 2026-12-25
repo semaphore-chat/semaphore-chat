@@ -57,6 +57,8 @@ fun FocusedStream(
     onOpenShare: ((String) -> Unit)? = null,
     /** A camera in the strip was pressed, or its Watch: show it large. */
     onOpenCamera: ((String) -> Unit)? = null,
+    /** Mutes (true) or unmutes the large share's sound; no button without it, or on a camera. */
+    onMuteStream: ((Boolean) -> Unit)? = null,
 ) {
     val person = stream.person
     val share = stream is CallTile.Screen
@@ -117,6 +119,9 @@ fun FocusedStream(
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                onMuteStream?.takeIf { share && person.shareAudio }?.let { mute ->
+                    StreamMuteButton(person, mute, IconButtonVariant.Soft)
+                }
                 onStopWatching?.takeIf { share }?.let { stop ->
                     IconButton(
                         icon = Icons.EyeOff,
@@ -193,6 +198,22 @@ private fun LargeCamera(person: VoiceParticipant, onBack: () -> Unit, onOpenPers
             )
         }
     }
+}
+
+/** The speaker button of a share with sound: crossed out while it plays at 0% here. */
+@Composable
+fun StreamMuteButton(
+    sharer: VoiceParticipant,
+    onMute: (Boolean) -> Unit,
+    variant: IconButtonVariant = IconButtonVariant.Ghost,
+) {
+    val muted = sharer.streamVolumePercent == 0
+    IconButton(
+        icon = if (muted) Icons.VolumeX else Icons.Volume2,
+        label = if (muted) UNMUTE_STREAM else MUTE_STREAM,
+        onClick = { onMute(!muted) },
+        variant = variant,
+    )
 }
 
 /** The focused share's own words. */

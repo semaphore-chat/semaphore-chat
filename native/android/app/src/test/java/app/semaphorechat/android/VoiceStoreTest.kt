@@ -1083,6 +1083,21 @@ class VoiceStoreTest {
     }
 
     @Test
+    fun mutingAStreamSilencesItAndUnmutingGoesBackToFullAndBothAreKept() = runTest {
+        val core = FakeVoiceCore(view = samCall())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.setStreamMuted("u-sam", true)
+        runCurrent()
+        assertEquals(mapOf("u-sam" to 0), platform.volumes.load(ACCOUNT).stream)
+        assertTrue("their voice is left alone", platform.volumes.load(ACCOUNT).user.isEmpty())
+        voice.setStreamMuted("u-sam", false)
+        runCurrent()
+        assertEquals(listOf("stream u-sam 0", "stream u-sam 100"), core.volumes)
+        assertTrue(platform.volumes.load(ACCOUNT).stream.isEmpty())
+    }
+
+    @Test
     fun moderationIsReadForAChannelCallAndAgainWhenItsRightsChange() = runTest {
         val core = FakeVoiceCore(view = samCall())
         core.caps = CallModeration(canServerMute = true, canRemove = true)

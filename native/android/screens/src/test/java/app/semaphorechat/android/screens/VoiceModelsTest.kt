@@ -121,6 +121,17 @@ class VoiceModelsTest {
     }
 
     @Test
+    fun mutingSomeoneForYourselfIsItsOwnMarkAndComesLast() {
+        val person = VoiceParticipant("x", "X", serverMuted = true, deafened = true, volumePercent = 0)
+        assertEquals(listOf(VoiceBadge.ServerMuted, VoiceBadge.Deafened, VoiceBadge.MutedForYou), person.badges())
+        assertEquals("X, muted by a moderator, deafened, muted for you", person.description())
+        assertEquals(listOf(VoiceBadge.Muted, VoiceBadge.MutedForYou), VoiceParticipant("x", "X", muted = true, volumePercent = 0).badges())
+        // Quiet is not muted, and nobody mutes themselves for themselves.
+        assertEquals(emptyList<VoiceBadge>(), VoiceParticipant("x", "X", volumePercent = 1).badges())
+        assertEquals(emptyList<VoiceBadge>(), VoiceParticipant("x", "X", self = true, volumePercent = 0).badges())
+    }
+
+    @Test
     fun badgesMostImportantFirst() {
         fun badges(server: Boolean = false, deaf: Boolean = false, muted: Boolean = false) =
             VoiceParticipant("x", "X", muted = muted, deafened = deaf, serverMuted = server).badges()
