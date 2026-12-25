@@ -36,7 +36,6 @@ pub use reset::{
 };
 pub use restore::{restore_hint, restore_server_too_old, restore_unreachable};
 
-use semaphore_core::compat::{SERVER_TOO_OLD_TITLE, server_too_old_text};
 use crate::kit::{
     Alert, Button, ButtonSize, LiveElement, SelectField, Severity, Spinner, TextField, Variant,
     link, select_state, spacing, submit_on_enter, text, text_state,
@@ -50,6 +49,7 @@ use gpui_kit::component::select::SelectState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::auth_forms::{sign_in_problem, sign_in_problem_text};
+use semaphore_core::compat::{SERVER_TOO_OLD_TITLE, server_too_old_text};
 use semaphore_core::links::{
     ServerInput, ServerScheme, canonical_server_url, server_input_from_saved, split_server_input,
 };

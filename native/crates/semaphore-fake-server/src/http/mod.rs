@@ -692,10 +692,8 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
             return json_response(StatusCode::OK, json!({ "uploads": digests }));
         }
         "old_server" => {
-            lock(&inner.accounts).old_server = request
-                .get("old")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
+            lock(&inner.accounts).old_server =
+                request.get("old").and_then(Value::as_bool).unwrap_or(true);
         }
         "public_settings" => {
             let Some(fields) = request.as_object() else {

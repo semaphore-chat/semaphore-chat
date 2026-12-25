@@ -76,5 +76,11 @@ fn the_server_is_named_by_name_or_address() {
 fn the_error_is_told_from_others() {
     let error = server_too_old_error("Home".into());
     assert_eq!(too_old_name(&error), Some("Home"));
-    assert_eq!(too_old_name(&BackendError { status: 500, ..error }), None);
+    assert_eq!(
+        too_old_name(&BackendError {
+            status: 500,
+            ..error
+        }),
+        None
+    );
 }

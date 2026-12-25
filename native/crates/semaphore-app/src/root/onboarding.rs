@@ -18,9 +18,9 @@ use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{ProbeOutcome, SessionState, ViewKey};
 use semaphore_core::platform::CoreError;
-use semaphore_ui::auth::{probe_problem_text, 
+use semaphore_ui::auth::{
     AuthStep, BrowserLogin, ForgotEvent, ForgotPasswordScreen, InviteEvent, InviteScreen,
-    RegisterEvent, RegisterScreen, ResetEvent, ResetPasswordScreen,
+    RegisterEvent, RegisterScreen, ResetEvent, ResetPasswordScreen, probe_problem_text,
 };
 use semaphore_ui::nav::Route;
 
@@ -158,7 +158,11 @@ impl AppRoot {
         let ProbeOutcome::TooOld { url, .. } = outcome else {
             return;
         };
-        if self.server.as_ref().is_some_and(|(current, _)| current != url) {
+        if self
+            .server
+            .as_ref()
+            .is_some_and(|(current, _)| current != url)
+        {
             return;
         }
         let Some(auth) = self.auth.clone() else {

@@ -188,13 +188,17 @@ fn change_server_opens_the_address_and_keeps_the_session(cx: &mut TestAppContext
 fn a_remembered_server_too_old_is_said_on_the_connect_step(cx: &mut TestAppContext) {
     let run = start(cx, false);
     run.draw(cx);
-    run.until(cx, "the message", |root, cx| connect_error(root, cx).is_some());
-    let error = run.rig.root.read_with(cx, |root, cx| connect_error(root, cx));
+    run.until(cx, "the message", |root, cx| {
+        connect_error(root, cx).is_some()
+    });
+    let error = run.rig.root.read_with(cx, connect_error);
     let error = error.expect("said");
     assert!(error.starts_with("This server needs an update."), "{error}");
     // The address is there to change, and connecting to it says the same.
     let address = run.rig.root.read_with(cx, |root, cx| {
-        root.auth.as_ref().map(|auth| auth.read(cx).server_fields(cx).0)
+        root.auth
+            .as_ref()
+            .map(|auth| auth.read(cx).server_fields(cx).0)
     });
     assert!(address.is_some_and(|address| !address.is_empty()));
     run.click(cx, "auth-connect");
