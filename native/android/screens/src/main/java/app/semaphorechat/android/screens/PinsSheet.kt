@@ -150,7 +150,7 @@ fun PinsSheet(
                     state = listState,
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
                 ) {
-                    items(pins.value, key = { it.messageId }) { pin -> PinRow(pin, model.canUnpin, format, actions) }
+                    items(pins.value, key = { it.messageId }) { pin -> PinRow(pin, model.canUnpin, format, actions, inPanel) }
                 }
             }
         }
@@ -158,12 +158,14 @@ fun PinsSheet(
 }
 
 @Composable
-private fun PinRow(pin: PinItem, canUnpin: Boolean, format: ChatFormat, actions: PinsActions) {
+private fun PinRow(pin: PinItem, canUnpin: Boolean, format: ChatFormat, actions: PinsActions, inPanel: Boolean) {
+    val time = format.listTime(pin.sentAtMs)
     ListRow(
         pin.author,
-        primarySuffix = "· ${format.listTime(pin.sentAtMs)}",
+        // The panel is too narrow for both on one line: a long date would leave two letters of the name.
+        primarySuffix = if (inPanel) null else "· $time",
         primaryColour = authorColour(pin.authorId),
-        secondary = PinsText.secondary(pin),
+        secondary = if (inPanel) "$time · ${PinsText.secondary(pin)}" else PinsText.secondary(pin),
         size = ListRowSize.Lg,
         leading = {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs), verticalAlignment = Alignment.CenterVertically) {
