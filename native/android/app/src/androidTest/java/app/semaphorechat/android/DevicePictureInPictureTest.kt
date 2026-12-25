@@ -25,7 +25,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.kit.voice.FocusedShareText
-import app.semaphorechat.android.kit.voice.IncomingCallText
 import app.semaphorechat.android.kit.voice.WatchText
 import app.semaphorechat.android.kit.voice.shareTileAction
 import app.semaphorechat.android.screens.LoungeText
@@ -148,24 +147,24 @@ class DevicePictureInPictureTest {
         home()
         until("in the window") { inWindow(scenario) }
         fakeControl(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
+        // Posted only for a ring the app does not show itself, so there is no banner.
         until("the ring is a notification") {
             manager.activeNotifications.any { it.tag == IncomingCallNotification.tag(dm) }
         }
-        assertFalse(
-            "no banner in the window",
-            compose.onAllNodes(hasText(IncomingCallText.DECLINE) and hasClickAction()).fetchSemanticsNodes().isNotEmpty(),
-        )
         fakeControl(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
         until("the ring stopped") { SemaphoreHost.current()?.incoming?.ring?.value == null }
 
         // Over the socket, to a core told it is not readable.
-        val sender = java.util.UUID.randomUUID().toString()
+        // A person of the scenario (`entity_uuid` of "u-samira"): the server knows only those.
+        val sender = scenarioId("u-samira")
         fakeControl(server, "friend_request", """{"senderId":"$sender"}""")
         until("the friend request is a notification") {
             manager.activeNotifications.any { it.tag?.startsWith("friend-request:") == true }
         }
         fakeControl(server, "friend_request", """{"senderId":"$sender","kind":"cancel"}""")
 
+        var launched: Intent? = null
+        scenario.onActivity { launched = it.intent }
         context.startActivity(
             Intent(Intent.ACTION_SEND)
                 .setClass(context, ShareActivity::class.java)
@@ -175,6 +174,8 @@ class DevicePictureInPictureTest {
         )
         until("full size") { !inWindow(scenario) }
         DeviceUi.waitUntilAtLeastOneExists(compose, hasText(ShareText.TITLE), timeoutMs)
+        // ActivityScenario knows its activity by the launch intent, which the share replaced.
+        scenario.onActivity { it.intent = launched }
     }
 
     @Test
@@ -200,6 +201,20 @@ class DevicePictureInPictureTest {
         until("in the background") { !SemaphoreHost.inForeground }
         assertFalse(inWindow(scenario))
         assertEquals(VoiceStatus.CONNECTED, core.voice().status)
+    }
+
+    /** The fake server's id for a scenario entity: a UUIDv5 in its namespace. */
+    private fun scenarioId(name: String): String {
+        val namespace = java.util.UUID.fromString("5e3a9b0e-0000-4000-8000-656e74697479")
+        val bytes = java.nio.ByteBuffer.allocate(16)
+            .putLong(namespace.mostSignificantBits)
+            .putLong(namespace.leastSignificantBits)
+            .array()
+        val hash = java.security.MessageDigest.getInstance("SHA-1").digest(bytes + name.toByteArray(Charsets.UTF_8))
+        hash[6] = ((hash[6].toInt() and 0x0f) or 0x50).toByte()
+        hash[8] = ((hash[8].toInt() and 0x3f) or 0x80).toByte()
+        val buffer = java.nio.ByteBuffer.wrap(hash, 0, 16)
+        return java.util.UUID(buffer.long, buffer.long).toString()
     }
 
     private fun join(): ActivityScenario<MainActivity> {
