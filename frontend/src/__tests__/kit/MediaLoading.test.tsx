@@ -83,7 +83,7 @@ describe('a video attachment waiting for its picture', () => {
     expect(loading()).toBeInTheDocument();
   });
 
-  it('stays while bytes are still arriving, or the network is still trying', () => {
+  it('stays while bytes are still arriving, and a stall notice does not hold it up', () => {
     vi.useFakeTimers();
     const { fire, set } = open();
     set(true, 1);
@@ -93,9 +93,10 @@ describe('a video attachment waiting for its picture', () => {
       fire('progress');
     }
     expect(loading()).toBeInTheDocument();
+    // iOS can report a stall over a video it is holding back.
     fire('stalled');
-    pass(20_000);
-    expect(loading()).toBeInTheDocument();
+    pass(5_500);
+    expect(loading()).not.toBeInTheDocument();
   });
 
   it('stays over a video that is playing toward its first frame', () => {

@@ -49,8 +49,6 @@ export function useVideoWait() {
       onLoadedMetadata: mayBeHeld,
       onSuspend: mayBeHeld,
       onProgress: mayBeHeld,
-      // The network is still trying.
-      onStalled: () => clearTimeout(held.current),
       onWaiting: stalling,
       onSeeking: stalling,
       onLoadedData: done,
