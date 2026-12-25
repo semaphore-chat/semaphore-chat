@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.voice.shareTileAction
+import app.semaphorechat.android.voice.LiveKitConnection
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.AudioOptions
@@ -1209,10 +1210,11 @@ internal class LiveKitAdmin(val url: String, private val key: String, private va
 }
 
 /** Another participant sharing their screen: a room of its own, publishing grey frames. */
-internal class ScreenSharer(private val room: Room, private val capturer: GreyFrames) {
+internal class ScreenSharer(internal val room: Room, private val capturer: GreyFrames) {
     fun stop() = runBlocking {
         capturer.stopCapture()
         room.disconnect()
+        check(LiveKitConnection.awaitClosed(room, 5_000)) { "the sharer's room did not close" }
         room.release()
     }
 
