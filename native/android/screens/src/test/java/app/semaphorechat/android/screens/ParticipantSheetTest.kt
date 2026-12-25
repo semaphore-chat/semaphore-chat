@@ -19,6 +19,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipeLeft
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
+import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.WatchText
@@ -77,11 +78,11 @@ class ParticipantSheetTest {
         watch = { id, kind, on -> log += "watch $id $kind $on" },
     )
 
-    private fun show(focused: String? = null) {
+    private fun show(focused: String? = null, participants: ParticipantActions = actions) {
         rule.setContent {
             SemaphoreTheme(STORY_THEMES.first().palette) {
                 KitRoot {
-                    VoiceCallScreen(model, none, none, none, none, none, onResume = none, focusedShare = focused, participants = actions)
+                    VoiceCallScreen(model, none, none, none, none, none, onResume = none, focusedShare = focused, participants = participants)
                 }
             }
         }
@@ -273,5 +274,20 @@ class ParticipantSheetTest {
         )
         assertEquals("Server unmute", serverMuteLabel(true))
         assertEquals("Couldn't unmute Bob", serverMuteError("Bob", false))
+    }
+
+    @Test
+    fun theExtraRowsAreForSomeoneElse() {
+        val withExtras = ParticipantActions(
+            open = actions.open,
+            close = actions.close,
+            extras = { person -> Text("Extra for ${person.id}") },
+        )
+        show(participants = withExtras)
+        model = model.copy(sheet = ParticipantSheetState("bob"))
+        rule.onNodeWithText("Extra for bob").assertExists()
+        model = model.copy(sheet = ParticipantSheetState("me"))
+        rule.onNodeWithText(VIEW_PROFILE).assertExists()
+        rule.onNodeWithText("Extra for me").assertDoesNotExist()
     }
 }

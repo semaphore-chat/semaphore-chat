@@ -219,7 +219,7 @@ class OutgoingCopyJvmTest {
         composer.prepare(listOf(once("a.txt", 50, 50)), dir)
         composer.settled()
         refuse = true
-        composer.onDraftChange(androidx.compose.ui.text.input.TextFieldValue("words"))
+        composer.userTypes(androidx.compose.ui.text.input.TextFieldValue("words"))
         composer.sendAndDraw()
         until("the draft back") { composer.names() == listOf("a.txt") && composer.draft.text == "words" }
         assertEquals(50L, copied().single().length())
@@ -232,7 +232,7 @@ class OutgoingCopyJvmTest {
     @Test
     fun cancellingDeletesThePartialAndFinishedCopiesAndSendWaits() {
         val composer = composer()
-        composer.onDraftChange(androidx.compose.ui.text.input.TextFieldValue("words"))
+        composer.userTypes(androidx.compose.ui.text.input.TextFieldValue("words"))
         composer.prepare(listOf(once("done.txt", 10, 10), held("slow.txt")), dir)
         until("the second file") { composer.state.value.preparing?.name == "slow.txt" && copied().size == 2 }
         composer.sendAndDraw()

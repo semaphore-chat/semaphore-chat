@@ -57,6 +57,8 @@ data class VoiceCallModel(
     val micAllowed: Boolean = true,
     /** Someone's options sheet, while it is open ([ParticipantSheet]). */
     val sheet: ParticipantSheetState? = null,
+    /** The community of a channel call, from the same read as [participants]; null in a DM call. */
+    val communityId: String? = null,
 )
 
 /**

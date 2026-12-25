@@ -606,10 +606,9 @@ fn a_failing_secret_store_costs_persistence_not_the_session() {
         Arc::new(FailingSecrets),
         Arc::new(Recorder::default()),
     );
-    // The device id's read failed at start already.
+    sign_in(&first, &server);
     let failure = first.host.secret_store_failure().expect("reported");
     assert!(failure.contains("the keystore is broken"), "{failure}");
-    sign_in(&first, &server);
     until("the communities", || !first.core.communities().is_empty());
     until("the server to be remembered", || {
         semaphore_mobile::read_last_server(&dir).is_some()

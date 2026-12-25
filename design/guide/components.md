@@ -1919,6 +1919,15 @@ It draws only the hover tint and the focus ring. Stories:
 `kit-action-area--default`, `kit-action-area--light`. Web kit only; the
 desktop kit's rows take a right-click on their own wrapper.
 
+## Divider
+
+A hairline across a sheet, between two groups of its rows (Android kit only so far).
+
+**Use it when** a sheet's next group of rows is about something else.
+
+**Do not use it when** a section heading alone says it, or in a message list (use
+ListSeparator).
+
 ## ListSeparator
 
 A break in a list of messages.

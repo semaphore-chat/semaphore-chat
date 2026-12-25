@@ -192,13 +192,13 @@ class MobileCoreJvmTest {
         val dir = Files.createTempDirectory("semaphore-jvm-broken").toFile()
 
         val first = launch(dir, BrokenSecrets(), Recorder())
-        // The device id's read threw at start: reported, and the core started anyway.
-        val failure = first.secretStoreFailure()
-        assertNotNull(failure)
-        assertTrue(failure!!, failure.contains("broken load"))
         val core = first.core()
         runBlocking { core.signIn(url, "me", "pw") }
         signedInAndConnected(core)
+        // The sign-in's read of the device id threw: reported, and it went on anyway.
+        val failure = first.secretStoreFailure()
+        assertNotNull(failure)
+        assertTrue(failure!!, failure.contains("broken load"))
         until("the server to be remembered") { java.io.File(dir, "last-server").exists() }
         first.shutdown()
 

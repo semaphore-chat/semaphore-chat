@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.IntentCompat
@@ -107,6 +108,15 @@ fun pickSources(
     } else {
         { ShareSource("file", null, "application/octet-stream") { null } }
     }
+}
+
+/** The composer's pasted and keyboard pictures, read and refused as the system picker's files are. */
+fun contentIntake(context: Context): ContentIntake = ContentIntake(outgoingDir(context)) { uris, hint ->
+    val owner = { authority: String ->
+        runCatching { context.packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
+    }
+    val resolve = contentSource(context.contentResolver)
+    uris.map { uri -> { if (shareableUri(uri, context.packageName, owner)) resolve(uri, hint) else REFUSED_SOURCE } }
 }
 
 /** The draft's text: [text], or [subject] when there is no text; trimmed, capped, null when empty. */

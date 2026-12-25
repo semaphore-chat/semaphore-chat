@@ -611,6 +611,7 @@ object SemaphoreHost {
                 // Ends off the main thread; the watch is told on it, as for everything else.
                 return@CoreStore { failed -> mainScope.launch { over(failed) } }
             },
+            intake = contentIntake(app),
         ) {
             mainScope.launch { uploads.sessionEnded() }
             remoteContent.sessionEnded()
