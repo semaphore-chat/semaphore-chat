@@ -493,7 +493,7 @@ fn words(kind: DialogKind, name: &str, permanent: bool) -> Words {
         DialogKind::Timeout => Words {
             title: format!("Timeout {name}"),
             sentence: "This user will be unable to send messages in this community for the \
-                       selected duration.",
+                       selected duration, and can only listen in its voice rooms.",
             confirm: "Timeout User",
             busy: "Timing out\u{2026}",
         },

@@ -2,6 +2,13 @@
 
 package app.semaphorechat.android
 
+import uniffi.semaphore.ViewKey
+import uniffi.semaphore.ErrorView
+import uniffi.semaphore.CommunityPermissionsView
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
@@ -73,9 +80,14 @@ class CallModerationRobolectricTest {
 
     private var rights = rights(kick = true, timeout = true, ban = true)
     private var refusal: String? = null
+    private var mayAssign = false
+    private var retried = 0
+    private val kicked = mutableListOf<String>()
     private val asked = mutableListOf<String>()
 
-    private val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+    private val real = SemaphoreCore(Clock, Quiet)
+
+    private val core = object : SemaphoreCoreInterface by real {
         override fun session(): SessionState = SessionState.SignedIn(UserView("u-me", "me", null, null))
 
         override fun moderationTarget(communityId: String, userId: String): ModerationTargetView {
@@ -84,7 +96,17 @@ class CallModerationRobolectricTest {
         }
 
         override suspend fun kickMember(communityId: String, userId: String, reason: String?) {
-            refusal?.let { throw CoreException.Failed(it) }
+            kicked += "$communityId $userId"
+            refusal?.let { throw CoreException.Refused("FORBIDDEN", it) }
+        }
+
+        override fun communityPermissions(communityId: String): CommunityPermissionsView {
+            val view = real.communityPermissions(communityId)
+            return view.copy(state = LoadState.Ready, caps = view.caps.copy(assignRoles = mayAssign && communityId == "c-call"))
+        }
+
+        override fun retryFailed() {
+            retried++
         }
     }
 
@@ -101,7 +123,7 @@ class CallModerationRobolectricTest {
         null,
     )
 
-    private var room by mutableStateOf<CallRoomRef>(VoiceRoomRef("c-call", "voice"))
+    private var callCommunity by mutableStateOf<String?>("c-call")
     private var sheetOn by mutableStateOf("u-bob")
     private var closed = 0
 
@@ -138,7 +160,7 @@ class CallModerationRobolectricTest {
         rule.setContent {
             SemaphoreTheme(palette) {
                 KitRoot {
-                    val extras = callModerationExtras(model, room, rememberChatFormat(rule.activity), { closed++ })
+                    val extras = callModerationExtras(model, callCommunity, rememberChatFormat(rule.activity), { closed++ })
                     ParticipantSheet(
                         VoiceCallModel("Lounge", CallStatus.Connected, people, sheet = ParticipantSheetState(sheetOn)),
                         ParticipantActions(extras = extras),
@@ -191,7 +213,7 @@ class CallModerationRobolectricTest {
 
     @Test
     fun aDmCallHasNone() {
-        room = DmCallRef("g1")
+        callCommunity = null
         show()
         assertEquals(emptyList<ModAction>(), rows())
         assertEquals(emptyList<String>(), asked)
@@ -214,11 +236,54 @@ class CallModerationRobolectricTest {
         refusal = "You can only kick someone you outrank"
         show()
         press(ModAction.Kick)
-        rule.runOnIdle { store.moderation.confirm() }
+        rule.onNode(hasText("Kick") and hasClickAction() and hasAnyAncestor(hasTestTag(ModerationText.DIALOG_TAG))).performClick()
         rule.waitUntil(5_000L) {
             rule.onAllNodesWithText("You can only kick someone you outrank", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(ModerationDialogKind.Kick, store.moderation.dialog.value!!.model.kind)
+        assertEquals(listOf("c-call u-bob"), kicked)
+    }
+
+    private fun reread() {
+        rule.runOnIdle {
+            store.moderation.refresh(setOf(ViewKey.CommunityPermissions("c-call")), requested = false, signedIn = true)
+        }
+        rule.waitForIdle()
+    }
+
+    private fun shown(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun rightsLostWhileTheSheetIsOpenTakeTheRows() {
+        show()
+        assertEquals(listOf(ModAction.Kick, ModAction.Timeout, ModAction.Ban), rows())
+        rights = rights()
+        reread()
+        assertEquals(emptyList<ModAction>(), rows())
+    }
+
+    @Test
+    fun nothingWhileTheCheckRunsAndAFailedOneOffersTryAgain() {
+        rights = rights().copy(state = LoadState.Loading)
+        show()
+        assertEquals(emptyList<ModAction>(), rows())
+        assertEquals(false, shown(ModerationText.SECTION))
+        rights = rights().copy(state = LoadState.Failed(ErrorView("UNAVAILABLE", "No server", true, null)))
+        reread()
+        assertEquals(true, shown(ModerationText.CHECK_FAILED))
+        rule.onNodeWithText(ModerationText.TRY_AGAIN).performScrollTo().performClick()
+        rule.waitUntil(5_000L) { retried > 0 }
+    }
+
+    @Test
+    fun manageRolesClosesTheSheetAndOpensTheCallCommunitysRolesPage() {
+        mayAssign = true
+        rights = rights(kick = true).copy(canChangeRoles = true)
+        show()
+        rule.onNodeWithTag(ModerationText.MANAGE_ROLES_TAG).performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(1, closed)
+        assertEquals(Route.MemberRoles("c-call", "u-bob"), model.navigator.top)
     }
 
     @Test

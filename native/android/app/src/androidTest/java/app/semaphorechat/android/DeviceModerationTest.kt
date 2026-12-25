@@ -72,7 +72,7 @@ import org.junit.runner.RunWith
  * - Samira, the community's admin, outranks a Moderator: her actions show, off, with why;
  * - zara's profile: Kick with a reason, and the profile closes once she is gone.
  *
- * And from a real call (`lk-stack.sh`'s LiveKit, zara as a second client of it): her sheet's rows
+ * And from a real call (`lk-stack.sh`'s LiveKit, diego (whom no other test moderates) as a second client of it): her sheet's rows
  * are a Moderator's in the call's community, Timeout and Remove timeout go through dialogs over
  * the sheet, View profile has the same group, and the sheet closes when she leaves.
  *
@@ -271,7 +271,7 @@ class DeviceModerationTest {
         runBlocking { SemaphoreHost.shutdownForTest() }
         listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         val scenario = ActivityScenario.launch(MainActivity::class.java)
-        var zara: Room? = null
+        var diego: Room? = null
         try {
             DeviceSignIn.signIn(compose, server, user = "pri")
             waitFor(hasText(LoungeText.VOICE))
@@ -282,9 +282,9 @@ class DeviceModerationTest {
             waitFor(hasText("Join voice"))
             compose.onAllNodes(hasText("Join voice") and hasClickAction())[0].whenStill(compose).performClick()
             waitFor(hasText("Connected"))
-            zara = joinAs(liveKit, room, entity("u-zara"), "zara")
+            diego = joinAs(liveKit, room, entity("u-diego"), "diego")
 
-            val tile = hasContentDescription("zara", substring = true, ignoreCase = true) and hasClickAction()
+            val tile = hasContentDescription("diego", substring = true, ignoreCase = true) and hasClickAction()
             waitFor(tile)
             compose.onAllNodes(tile)[0].whenStill(compose).performTouchInput { longClick() }
             waitFor(row(ModAction.Timeout))
@@ -314,12 +314,12 @@ class DeviceModerationTest {
             // Her options again; she leaves, and the sheet goes with her.
             compose.onAllNodes(tile)[0].whenStill(compose).performTouchInput { longClick() }
             waitFor(hasText(MUTE_FOR_ME))
-            zara.disconnect()
+            diego.disconnect()
             gone(hasText(MUTE_FOR_ME))
             tap(hasContentDescription("Leave call"))
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { !CallService.running }
         } finally {
-            zara?.let {
+            diego?.let {
                 it.disconnect()
                 it.release()
             }

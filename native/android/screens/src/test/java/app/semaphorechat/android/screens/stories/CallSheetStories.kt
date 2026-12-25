@@ -14,7 +14,7 @@ import app.semaphorechat.android.screens.ModAction
 import app.semaphorechat.android.screens.ModerationRow
 import app.semaphorechat.android.screens.ModerationText
 import app.semaphorechat.android.screens.ParticipantActions
-import app.semaphorechat.android.screens.ProfileModeration
+import app.semaphorechat.android.screens.CallModerationGroup
 import app.semaphorechat.android.screens.VoiceCallScreen
 import app.semaphorechat.android.screens.ParticipantSheetState
 import app.semaphorechat.android.screens.RemovalState
@@ -38,7 +38,7 @@ private fun CommunitySheet(rows: MemberModerationModel, people: List<VoicePartic
     sheetOn(people, "u-1", moderator = true),
     {}, {}, {}, {}, {},
     onResume = {},
-    participants = ParticipantActions(extras = { ProfileModeration(rows) {} }),
+    participants = ParticipantActions(extras = { CallModerationGroup(rows) {} }),
 )
 
 private val ALL_ROWS = listOf(ModerationRow(ModAction.Kick), ModerationRow(ModAction.Timeout), ModerationRow(ModAction.Ban))
@@ -46,6 +46,16 @@ private val ALL_ROWS = listOf(ModerationRow(ModAction.Kick), ModerationRow(ModAc
 val CALL_SHEET_STORIES: List<Story> = listOf(
     Story("screen-voice-sheet-community") {
         CommunitySheet(MemberModerationModel(ALL_ROWS, manageRoles = ManageRolesEntry()))
+    },
+    Story("screen-voice-sheet-community-every-row") {
+        val long = "An extraordinarily long display name that will not fit on one line"
+        val people = unwatched(CLEAN(3), cameras = setOf(1), share = 1).map {
+            if (it.id == "u-1") it.copy(name = long, shareAudio = true, muted = true, deafened = true) else it
+        }
+        CommunitySheet(MemberModerationModel(ALL_ROWS, manageRoles = ManageRolesEntry()), people)
+    },
+    Story("screen-voice-sheet-community-check-failed") {
+        CommunitySheet(MemberModerationModel(rows = null, failed = "The server couldn't be reached."))
     },
     Story("screen-voice-sheet-community-timed-out") {
         CommunitySheet(

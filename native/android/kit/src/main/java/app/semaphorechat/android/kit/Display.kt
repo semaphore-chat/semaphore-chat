@@ -303,3 +303,10 @@ private fun Modifier.ring(colour: Color): Modifier = drawBehind {
     val ring = Tokens.Border.Selected.toPx()
     drawCircle(colour, radius = size.minDimension / 2 + ring)
 }
+
+/** A hairline across a sheet, between two groups of its rows. */
+@Composable
+fun Divider(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(Tokens.Border.Hairline).clearAndSetSemantics { }.background(Kit.palette.hairline))
+}
+

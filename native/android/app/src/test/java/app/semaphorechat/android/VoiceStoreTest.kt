@@ -926,6 +926,19 @@ class VoiceStoreTest {
     )
 
     @Test
+    fun theCallCarriesItsOwnCommunityForTheSheet() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core, FakePlatform())
+        joinSquad(voice)
+        core.view = samCall()
+        voice.openParticipant("u-sam")
+        runCurrent()
+        voice.refresh()
+        runCurrent()
+        assertEquals("c-couch", voice.call.value!!.communityId)
+    }
+
+    @Test
     fun keptVolumesArePushedIntoCoreBeforeEveryJoin() = runTest {
         val core = FakeVoiceCore(view = disconnected())
         val platform = FakePlatform()
