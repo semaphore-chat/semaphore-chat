@@ -384,7 +384,7 @@ impl SecretStore for Secrets {
             });
         }
         Self::fails(&self.failing_saves)?;
-        if key != "device-id" {
+        if !key.starts_with("device-id") {
             self.waiting.fetch_add(1, Ordering::SeqCst);
             let mut blocked = self.blocked.lock().unwrap();
             while *blocked {

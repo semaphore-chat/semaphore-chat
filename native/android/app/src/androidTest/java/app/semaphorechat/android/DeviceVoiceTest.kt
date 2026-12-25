@@ -284,7 +284,7 @@ class DeviceVoiceTest {
 
             // Stop watching, from the demo's options: the camera is unsubscribed again. The sheet
             // is closed after, or it would cover the Leave button the teardown presses.
-            compose.onAllNodes(demoTile(demoName))[0].whenStill(compose).performClick()
+            compose.onAllNodes(demoTile(demoName))[0].whenStill(compose).performTouchInput { longClick() }
             DeviceUi.waitUntilAtLeastOneExists(compose, hasText(WatchText.STOP_WATCHING_CAMERA), DeviceSignIn.timeoutMs)
             compose.onNode(hasText(WatchText.STOP_WATCHING_CAMERA)).whenStill(compose).performClick()
             DeviceUi.waitUntilAtLeastOneExists(compose, hasText(WatchText.WATCH_CAMERA), DeviceSignIn.timeoutMs)
@@ -985,9 +985,12 @@ class DeviceVoiceTest {
         node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { it.label.endsWith("'s camera") && it.label.startsWith("Watch ") }
     }
 
-    /** The demo's person tile (its options), by the name its tile says first. */
+    /**
+     * The demo's person tile, by the name its tile says first. A long press opens its options; a tap
+     * does too only until its camera has a picture, which a tap makes large.
+     */
     private fun demoTile(name: String): SemanticsMatcher = SemanticsMatcher("the demo's tile") { node ->
-        node.config.getOrNull(SemanticsActions.OnClick)?.label == TILE_OPTIONS_ACTION &&
+        node.config.getOrNull(SemanticsActions.OnLongClick)?.label == TILE_OPTIONS_ACTION &&
             node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it == name || it.startsWith("$name, ") }
     }
 

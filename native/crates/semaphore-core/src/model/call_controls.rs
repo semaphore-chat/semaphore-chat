@@ -78,7 +78,6 @@ pub enum ControlReason {
     Joining,
     Reconnecting,
     OnHold,
-    Deafened,
     PushToTalk,
 }
 
@@ -208,7 +207,8 @@ fn mic(voice: &VoiceView, host: &CallHost) -> CallControl {
             .because(Why::Permission, "Microphone access is off");
     }
     if host.mic_failed {
-        let (action, label) = if voice.mic_off {
+        // Muted by me, or by the engine that gave the mic up: one press tries again.
+        let (action, label) = if voice.mic_off || voice.muted {
             (Do::TurnOn, "Unmute")
         } else {
             (Do::TurnOff, "Mute")
@@ -218,11 +218,8 @@ fn mic(voice: &VoiceView, host: &CallHost) -> CallControl {
             "The microphone isn't available, so you're listening only.",
         );
     }
-    if voice.deafened {
-        return CallControl::new(Off, Do::TurnOn, "Unmute")
-            .because(Why::Deafened, "You're deafened, so your mic is off");
-    }
-    if voice.mic_off {
+    // Deafened shuts the mic too, and an unmute lifts both.
+    if voice.deafened || voice.mic_off {
         return CallControl::new(Off, Do::TurnOn, "Unmute");
     }
     if let Some(talk) = &host.push_to_talk {
@@ -332,6 +329,11 @@ fn video(voice: &VoiceView, host: &CallHost, what: &Video) -> CallControl {
             None => CallControl::refused(Why::NotAllowed, what.not_allowed),
         };
     }
+    // A rejoin has no room to publish into, so a start could only fail.
+    if voice.status == VoiceStatus::Reconnecting && *share != LocalShare::Starting {
+        return CallControl::new(Blocked, Do::None, what.turn_on)
+            .because(Why::Reconnecting, RECONNECTING);
+    }
     if what.camera && !host.camera_allowed {
         return CallControl::new(Blocked, Do::AskPermission, "Allow the camera to turn on")
             .because(Why::Permission, "Camera access is off");
@@ -340,9 +342,7 @@ fn video(voice: &VoiceView, host: &CallHost, what: &Video) -> CallControl {
         LocalShare::Starting => CallControl::new(Busy, Do::None, what.starting),
         LocalShare::Failed { message } => CallControl::new(Failed, Do::TurnOn, what.retry)
             .because(Why::DeviceFailed, what.failed(message)),
-        LocalShare::Off | LocalShare::On => {
-            while_pending(voice, CallControl::new(Off, Do::TurnOn, what.turn_on))
-        }
+        LocalShare::Off | LocalShare::On => CallControl::new(Off, Do::TurnOn, what.turn_on),
     }
 }
 
@@ -533,15 +533,21 @@ mod tests {
                     Some((Why::DeviceFailed, MIC_FAILED)),
                 ),
             ),
+            // The engine gave the mic up and muted it, with no mute of my own.
+            (
+                view(|v| v.muted = true),
+                host(|h| h.mic_failed = true),
+                (
+                    Failed,
+                    "Unmute",
+                    Do::TurnOn,
+                    Some((Why::DeviceFailed, MIC_FAILED)),
+                ),
+            ),
             (
                 view(|v| v.deafened = true),
                 CallHost::default(),
-                (
-                    Off,
-                    "Unmute",
-                    Do::TurnOn,
-                    Some((Why::Deafened, "You're deafened, so your mic is off")),
-                ),
+                (Off, "Unmute", Do::TurnOn, None),
             ),
             (
                 off.clone(),
@@ -851,23 +857,55 @@ mod tests {
                 (Off, "Turn on camera", Do::TurnOn, None),
                 (Off, "Share screen", Do::TurnOn, None),
             ),
-            // Rejoining: the rights are unknown, not refused.
+            // Rejoining: the rights are unknown, not refused, and a start could only fail.
             (
                 VoiceView {
                     status: VoiceStatus::Reconnecting,
                     ..VoiceView::default()
                 },
-                host(|h| h.timed_out_until = Some("18:00".into())),
+                host(|h| {
+                    h.timed_out_until = Some("18:00".into());
+                    h.camera_allowed = false;
+                }),
                 (
-                    Off,
+                    Blocked,
                     "Turn on camera",
-                    Do::TurnOn,
+                    Do::None,
                     Some((Why::Reconnecting, RECONNECTING)),
                 ),
                 (
-                    Off,
+                    Blocked,
                     "Share screen",
-                    Do::TurnOn,
+                    Do::None,
+                    Some((Why::Reconnecting, RECONNECTING)),
+                ),
+            ),
+            // One that failed isn't retried until the call is back.
+            (
+                VoiceView {
+                    status: VoiceStatus::Reconnecting,
+                    local: LocalMediaView {
+                        camera: LocalShare::Failed {
+                            message: "no device".into(),
+                        },
+                        screen: LocalShare::Failed {
+                            message: "no device".into(),
+                        },
+                        ..LocalMediaView::default()
+                    },
+                    ..VoiceView::default()
+                },
+                CallHost::default(),
+                (
+                    Blocked,
+                    "Turn on camera",
+                    Do::None,
+                    Some((Why::Reconnecting, RECONNECTING)),
+                ),
+                (
+                    Blocked,
+                    "Share screen",
+                    Do::None,
                     Some((Why::Reconnecting, RECONNECTING)),
                 ),
             ),

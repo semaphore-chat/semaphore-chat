@@ -25,6 +25,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.livekit.android.AudioOptions
+import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.NoAudioHandler
+import io.livekit.android.room.Room
 import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.CommunitySettingsTags
@@ -37,6 +42,8 @@ import app.semaphorechat.android.screens.MembersText
 import app.semaphorechat.android.screens.ModAction
 import app.semaphorechat.android.screens.ModerationDialogKind
 import app.semaphorechat.android.screens.ModerationText
+import app.semaphorechat.android.screens.MUTE_FOR_ME
+import app.semaphorechat.android.screens.VIEW_PROFILE
 import app.semaphorechat.android.screens.ProfileText
 import java.io.File
 import java.nio.ByteBuffer
@@ -44,7 +51,9 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -62,6 +71,10 @@ import org.junit.runner.RunWith
  *   Timeout, then (re-read from the server) Remove timeout;
  * - Samira, the community's admin, outranks a Moderator: her actions show, off, with why;
  * - zara's profile: Kick with a reason, and the profile closes once she is gone.
+ *
+ * And from a real call (`lk-stack.sh`'s LiveKit, diego (whom no other test moderates) as a second client of it): her sheet's rows
+ * are a Moderator's in the call's community, Timeout and Remove timeout go through dialogs over
+ * the sheet, View profile has the same group, and the sheet closes when she leaves.
  *
  * And Settings > Moderation (#1190, part 2), as pri made a Community Admin (VIEW_BAN_LIST,
  * UNBAN_USER and VIEW_MODERATION_LOGS, no BAN_USER): a ban the owner made (the fake's
@@ -244,6 +257,86 @@ class DeviceModerationTest {
             actAs(server, community, pri, "role-member-c-couch")
             closeAndAwaitDetach(scenario)
         }
+    }
+
+    @Test
+    fun aModeratorTimesOutAndLiftsItFromTheCall() {
+        val server = argument("server")
+        val community = argument("community")
+        val pri = argument("author")
+        val room = argument("voiceChannel")
+        val liveKit = LiveKitAdmin(argument("livekitUrl"), argument("livekitKey"), argument("livekitSecret"))
+        actAs(server, community, pri, "role-moderator-c-couch")
+        control(server, "sign_in_as", """{"username":"pri","userId":"$pri"}""")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        var diego: Room? = null
+        try {
+            DeviceSignIn.signIn(compose, server, user = "pri")
+            waitFor(hasText(LoungeText.VOICE))
+            waitFor(hasText("Squad Up"))
+            // The first voice room's Join is Squad Up's.
+            waitFor(hasText("Join") and hasClickAction())
+            compose.onAllNodes(hasText("Join") and hasClickAction())[0].whenStill(compose).performClick()
+            waitFor(hasText("Join voice"))
+            compose.onAllNodes(hasText("Join voice") and hasClickAction())[0].whenStill(compose).performClick()
+            waitFor(hasText("Connected"))
+            diego = joinAs(liveKit, room, entity("u-diego"), "diego")
+
+            val tile = hasContentDescription("diego", substring = true, ignoreCase = true) and hasClickAction()
+            waitFor(tile)
+            compose.onAllNodes(tile)[0].whenStill(compose).performTouchInput { longClick() }
+            waitFor(row(ModAction.Timeout))
+            waitFor(row(ModAction.Kick))
+            noRow(ModAction.Ban)
+            compose.onNode(row(ModAction.Timeout)).performScrollTo()
+            tap(row(ModAction.Timeout))
+            waitFor(dialog)
+            tap(confirm(ModerationDialogKind.Timeout))
+            gone(dialog)
+
+            // The same sheet, read again from the server.
+            waitFor(row(ModAction.RemoveTimeout))
+            compose.onNode(row(ModAction.RemoveTimeout)).performScrollTo()
+            tap(row(ModAction.RemoveTimeout))
+            tap(confirm(ModerationDialogKind.RemoveTimeout))
+            gone(dialog)
+            waitFor(row(ModAction.Timeout))
+
+            // View profile: the call's community, so the same group.
+            compose.onNode(hasText(VIEW_PROFILE) and hasClickAction()).performScrollTo()
+            compose.onNode(hasText(VIEW_PROFILE) and hasClickAction()).whenStill(compose).performClick()
+            waitFor(hasTestTag(ProfileText.SHEET_TAG))
+            waitFor(row(ModAction.Kick))
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            gone(hasTestTag(ProfileText.SHEET_TAG))
+
+            // Her options again; she leaves, and the sheet goes with her.
+            compose.onAllNodes(tile)[0].whenStill(compose).performTouchInput { longClick() }
+            waitFor(hasText(MUTE_FOR_ME))
+            diego.disconnect()
+            gone(hasText(MUTE_FOR_ME))
+            tap(hasContentDescription("Leave call"))
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { !CallService.running }
+        } finally {
+            diego?.let {
+                it.disconnect()
+                it.release()
+            }
+            actAs(server, community, pri, "role-member-c-couch")
+            closeAndAwaitDetach(scenario)
+        }
+    }
+
+    /** Another client in the call's LiveKit room as [identity], publishing nothing. */
+    private fun joinAs(server: LiveKitAdmin, room: String, identity: String, name: String): Room = runBlocking {
+        val joined = LiveKit.create(
+            context.applicationContext,
+            overrides = LiveKitOverrides(audioOptions = AudioOptions(audioHandler = NoAudioHandler(), disableCommunicationModeWorkaround = true)),
+        )
+        withContext(Dispatchers.Main) { joined.connect(server.url, server.joinToken(room, identity, name)) }
+        joined
     }
 
     @Test

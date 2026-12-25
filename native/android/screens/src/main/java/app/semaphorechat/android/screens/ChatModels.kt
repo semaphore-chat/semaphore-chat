@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.chat.ReceivedContent
 import app.semaphorechat.android.kit.chat.ChatPiece
 
 /**
@@ -299,6 +300,11 @@ data class ChatHeaderModel(
      * the list beside it, the header's Back is left out, as the list is what it would go to.
      */
     val firstLevel: Boolean = false,
+    /**
+     * Whether the members (or a DM's details) show beside the chat: Members (or Details) is then a
+     * toggle, pressed while they do. Null where it opens a sheet.
+     */
+    val listShown: Boolean? = null,
 )
 
 /**
@@ -432,6 +438,8 @@ data class ComposerModel(
     val slowmode: String? = null,
     /** The first line of an edit the server refused, offered back; null when there is none. */
     val refusedEdit: String? = null,
+    /** Takes what is pasted, dropped or sent by the keyboard into the field; null: text only. */
+    val onContent: ((ReceivedContent) -> Unit)? = null,
 )
 
 /**

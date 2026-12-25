@@ -78,6 +78,9 @@ data class PushStale(val server: String, val endpoint: String)
 /** Who the accepted subscription belongs to: the server origin and the signed-in user. */
 data class PushOwner(val server: String, val userId: String)
 
+/** Whether two addresses name one server. */
+private fun sameServer(one: String, other: String): Boolean = one.trimEnd('/') == other.trimEnd('/')
+
 /**
  * What survives a process death for push: the subscription the server accepted (endpoint, its
  * Web Push keys, and the origin and user it belongs to), an endpoint whose subscription has not
@@ -109,19 +112,28 @@ interface PushStore {
     /** A distributor endpoint not subscribed yet (a cold process's, or one whose request failed). */
     var pending: PushEndpointKeys?
 
+    /** The server the distributor's registration was made for when [pending] arrived. */
+    var pendingServer: String?
+
+    /** The server the distributor's registration was last made for, with its VAPID key. */
+    var registeredFor: String?
+
+    /** [registeredFor]; from before it was stored, the server of the accepted endpoint. */
+    fun registrationServer(): String? = registeredFor ?: endpointServer
+
     /** Core's `notification_settings().play_sound`, cached for a push that finds no session. */
     var playSound: Boolean
 
     /**
      * Endpoints retired (a switch of distributor, "Register again") whose server subscription has
-     * not been removed yet: a register, a subscribe and a sign-out each try again. [clear] keeps
+     * not been removed yet: a register and a subscribe on its server each try again. [clear] keeps
      * them, so a failed unsubscribe is never forgotten.
      */
     var stale: List<PushStale>
 
     /** Whether the server at [server] accepted the stored endpoint's subscription. */
     fun acceptedFor(server: String): Boolean =
-        endpoint != null && endpointServer?.trimEnd('/') == server.trimEnd('/')
+        endpoint != null && endpointServer?.let { sameServer(it, server) } == true
 
     /** Forgets the subscription, any pending endpoint and its owner; the sound setting stays. */
     fun clear()
@@ -154,6 +166,18 @@ class PrefsPushStore(context: Context) : PushStore {
         get() = synchronized(lock) { prefs.getString(ENDPOINT_AUTH, null) }
         set(value) = synchronized(lock) {
             prefs.edit().putString(ENDPOINT_AUTH, value).apply()
+        }
+
+    override var pendingServer: String?
+        get() = synchronized(lock) { prefs.getString(PENDING_SERVER, null) }
+        set(value) = synchronized(lock) {
+            prefs.edit().putString(PENDING_SERVER, value).apply()
+        }
+
+    override var registeredFor: String?
+        get() = synchronized(lock) { prefs.getString(REGISTERED_FOR, null) }
+        set(value) = synchronized(lock) {
+            prefs.edit().putString(REGISTERED_FOR, value).apply()
         }
 
     override var owner: PushOwner?
@@ -232,6 +256,8 @@ class PrefsPushStore(context: Context) : PushStore {
             .remove(PENDING_URL)
             .remove(PENDING_PUB_KEY)
             .remove(PENDING_AUTH)
+            .remove(PENDING_SERVER)
+            .remove(REGISTERED_FOR)
             .apply()
     }
 
@@ -246,6 +272,8 @@ class PrefsPushStore(context: Context) : PushStore {
         private const val PENDING_URL = "pending_endpoint"
         private const val PENDING_PUB_KEY = "pending_pub_key"
         private const val PENDING_AUTH = "pending_auth"
+        private const val PENDING_SERVER = "pending_server"
+        private const val REGISTERED_FOR = "registered_for"
         private const val PLAY_SOUND = "play_sound"
         const val PHONE_OFF = "phone_notifications_off"
         private const val STALE = "stale_endpoints"
@@ -342,6 +370,7 @@ class PushRegistrar(
         } ?: return@withLock
         // Switched off while the key was fetched: [mute] follows.
         if (store.phoneOff) return@withLock
+        renewFor(server)
         flushStale(core, server, keep = store.endpoint)
         if (distributors.saved() == null) {
             val installed = distributors.installed()
@@ -354,6 +383,8 @@ class PushRegistrar(
             log("using distributor $distributor")
             runCatching { AppLog.d(TAG, "push distributor selected package=$distributor") }
         }
+        // Before the call: the endpoint it brings belongs to this server.
+        store.registeredFor = server
         try {
             distributors.register(vapid, MESSAGE_FOR_DISTRIBUTOR)
         } catch (failed: RuntimeException) {
@@ -367,13 +398,19 @@ class PushRegistrar(
 
     /**
      * A distributor's new endpoint. With a signed-in [core] it is subscribed now; without one
-     * (a cold process) it stays pending until the next start.
+     * (a cold process) it stays pending until the next start. [madeFor] is the server the
+     * registration was made for when the endpoint arrived, read before waiting for the lock.
      */
-    suspend fun onEndpoint(endpoint: PushEndpointKeys, core: PushCore?, server: String?) =
-        lock.withLock {
-            store.pending = endpoint
-            if (core != null && server != null) subscribePending(core, server)
-        }
+    suspend fun onEndpoint(
+        endpoint: PushEndpointKeys,
+        core: PushCore?,
+        server: String?,
+        madeFor: String? = store.registrationServer(),
+    ) = lock.withLock {
+        store.pending = endpoint
+        store.pendingServer = madeFor
+        if (core != null && server != null) subscribePending(core, server)
+    }
 
     /**
      * This phone's notifications are off: the server at [server] is told to forget this phone's
@@ -388,50 +425,60 @@ class PushRegistrar(
         if (endpoint != null) {
             val pubKey = store.endpointPubKey
             val auth = store.endpointAuth
-            if (store.pending == null && pubKey != null && auth != null) {
+            // Only this server's endpoint waits to be subscribed here again.
+            if (store.pending == null && store.acceptedFor(server) && pubKey != null && auth != null) {
                 store.pending = PushEndpointKeys(endpoint, pubKey, auth)
+                store.pendingServer = server
             }
-            retireAccepted(server)
+            retireAccepted()
             runCatching { AppLog.d(TAG, "push endpoint unregistered reason=notifications_off") }
         }
         flushStale(core, server, keep = null)
     }
 
-    /** Moves the accepted endpoint to [PushStore.stale], to be unsubscribed. */
-    private fun retireAccepted(server: String?) {
-        val endpoint = store.endpoint
-        val endpointServer = store.endpointServer ?: server
-        if (endpoint != null && endpointServer != null) {
-            store.stale = (store.stale + PushStale(endpointServer, endpoint)).distinct().takeLast(MAX_STALE)
-        }
+    /**
+     * Moves the accepted endpoint to [PushStore.stale], to be unsubscribed at the server it was
+     * registered with. One with no server recorded is only forgotten here.
+     */
+    private fun retireAccepted() {
+        // The registration is still that server's once the endpoint is gone.
+        if (store.registeredFor == null) store.registeredFor = store.endpointServer
+        retire(store.endpoint, store.endpointServer)
         clearAccepted()
     }
 
-    /**
-     * Before the session ends: tells the server to forget the endpoint, then unregisters from the
-     * distributor. Called while the core still has the session.
-     */
-    suspend fun signOut(core: PushCore) = lock.withLock {
-        store.endpoint?.let { endpoint ->
-            try {
-                core.unsubscribe(endpoint)
-                log("unsubscribed at ${endpointHost(endpoint)}")
-            } catch (failed: Exception) {
-                log("unsubscribe failed at ${endpointHost(endpoint)}: ${failed.javaClass.simpleName}")
-            }
+    private fun retire(endpoint: String?, server: String?) {
+        if (endpoint != null && server != null) {
+            store.stale = (store.stale + PushStale(server, endpoint)).distinct().takeLast(MAX_STALE)
         }
-        // Retired endpoints too, whichever server they were on: the session still exists here.
-        // One that fails stays recorded for the next signed-in session to try.
-        store.stale = store.stale.filterNot { tryUnsubscribe(core, it.endpoint) }
+    }
+
+    /**
+     * Unless the distributor's registration and the accepted endpoint are [server]'s: what they
+     * brought is retired, and the registration is dropped, so that the endpoint [server] gets is a
+     * new one.
+     */
+    private fun renewFor(server: String) {
+        val madeFor = store.registrationServer()
+        if (madeFor != null && sameServer(madeFor, server) &&
+            (store.endpoint == null || store.acceptedFor(server))
+        ) {
+            return
+        }
+        retireAccepted()
+        retire(store.pending?.url, store.pendingServer)
+        store.pending = null
+        store.pendingServer = null
+        store.registeredFor = null
+        val distributor = distributors.saved() ?: return
         try {
             distributors.unregister()
         } catch (failed: RuntimeException) {
             log("unregister failed: ${failed.javaClass.simpleName}")
         }
-        store.clear()
-        // The switch was this account's.
-        store.phoneOff = false
-        runCatching { AppLog.d(TAG, "push endpoint unregistered reason=sign_out") }
+        // Unregistering may forget the choice.
+        if (distributors.saved() == null) distributors.save(distributor)
+        log("renewing the registration")
     }
 
     /**
@@ -453,12 +500,12 @@ class PushRegistrar(
 
     /**
      * "Register again" or a switch of distributor: the accepted endpoint is retired. It moves to
-     * [PushStore.stale] and the server is told to forget it now (with [core]); a failure leaves it
-     * there for the next register, subscribe or sign-out. The next registration then subscribes
+     * [PushStore.stale] and its server is told to forget it now (with [core], if that is the server
+     * signed in to); otherwise it stays there for a later register or subscribe on its server. The next registration then subscribes
      * an endpoint as if it were new; the same URL coming back is simply accepted again.
      */
     suspend fun retire(core: PushCore?, server: String?) = lock.withLock {
-        retireAccepted(server = null)
+        retireAccepted()
         log("retired the accepted endpoint")
         runCatching { AppLog.d(TAG, "push endpoint changed reason=retired") }
         if (core != null && server != null) flushStale(core, server, keep = null)
@@ -467,15 +514,15 @@ class PushRegistrar(
     /**
      * Tells the server at [server] to forget each retired endpoint on it; [keep], the endpoint the
      * server just accepted again, is no longer stale. One on another server waits for a session
-     * there (or a sign-out).
+     * there.
      */
     private suspend fun flushStale(core: PushCore, server: String, keep: String?) {
         val before = store.stale
         if (before.isEmpty()) return
         store.stale = before.filter { stale ->
             when {
+                !sameServer(stale.server, server) -> true
                 stale.endpoint == keep -> false
-                stale.server.trimEnd('/') != server.trimEnd('/') -> true
                 else -> !tryUnsubscribe(core, stale.endpoint)
             }
         }
@@ -544,6 +591,16 @@ class PushRegistrar(
     private suspend fun subscribePending(core: PushCore, server: String) {
         val pending = store.pending ?: return
         if (store.phoneOff) return
+        // Only an endpoint of a registration made for this server, and never one retired from
+        // another.
+        val madeFor = store.pendingServer
+        val registration = store.registrationServer()
+        if (madeFor == null || !sameServer(madeFor, server) ||
+            registration == null || !sameServer(registration, server) ||
+            store.stale.any { it.endpoint == pending.url && !sameServer(it.server, server) }
+        ) {
+            return
+        }
         try {
             core.subscribe(pending, userAgent)
         } catch (failed: Exception) {
@@ -553,6 +610,7 @@ class PushRegistrar(
         val previous = store.endpoint
         val previousServer = store.endpointServer
         store.pending = null
+        store.pendingServer = null
         store.endpoint = pending.url
         store.endpointServer = server
         store.endpointPubKey = pending.pubKey
@@ -639,7 +697,11 @@ object PushController {
 
     /** The distributor's endpoint: kept for the next start when there is no session yet. */
     fun onEndpoint(context: Context, endpoint: PushEndpointKeys) {
-        PrefsPushStore(context).pending = endpoint
+        val store = PrefsPushStore(context)
+        // Read now: a registration for another server may be made before the work below runs.
+        val madeFor = store.registrationServer()
+        store.pending = endpoint
+        store.pendingServer = madeFor
         val distributor = runCatching { UnifiedPushDistributor(context).saved() }.getOrNull()
         AppLog.d(TAG, "push endpoint changed distributor=${distributor ?: "none"}")
         val session = SemaphoreHost.current() ?: return
@@ -649,7 +711,8 @@ object PushController {
         PrefsPushStore(context).owner = PushOwner(server, state.me.id)
         session.scope.launch {
             lock.withLock {
-                registrar(context).onEndpoint(endpoint, SemaphorePushCore(session.host.core()), server)
+                registrar(context)
+                    .onEndpoint(endpoint, SemaphorePushCore(session.host.core()), server, madeFor)
             }
         }
     }
@@ -724,11 +787,6 @@ object PushController {
             refresh(context)
         }
         if (session != null) session.scope.launch { work() } else runBlocking { work() }
-    }
-
-    /** Signs out: the server forgets the endpoint before the session does. */
-    suspend fun signOut(context: Context, core: SemaphoreCore) {
-        lock.withLock { registrar(context).signOut(SemaphorePushCore(core)) }
     }
 
     private suspend fun evaluate(context: Context, session: SemaphoreHost.Session, server: String) {

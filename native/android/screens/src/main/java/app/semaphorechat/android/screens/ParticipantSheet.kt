@@ -9,6 +9,7 @@ package app.semaphorechat.android.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
@@ -53,6 +54,8 @@ class ParticipantActions(
     val saveVolume: (String) -> Unit = {},
     val setStreamVolume: (String, Int) -> Unit = { _, _ -> },
     val saveStreamVolume: (String) -> Unit = {},
+    /** The share's speaker button: its sound at 0% (true) or back to 100%, kept at once. */
+    val muteStream: (String, Boolean) -> Unit = { _, _ -> },
     /** "Mute for me": silence (0%) or back to 100%, kept at once. */
     val setMutedForMe: (String, Boolean) -> Unit = { _, _ -> },
     /** "Mute soundboard": their sounds are silent on this device, kept at once. */
@@ -65,6 +68,8 @@ class ParticipantActions(
     val confirmRemove: () -> Unit = {},
     /** Watch (true) or Stop watching (false) someone's camera or screen share, by their id. */
     val watch: (String, StreamKind, Boolean) -> Unit = { _, _, _ -> },
+    /** More rows at the end of someone else's sheet: the app's are the call's community's (#1190). */
+    val extras: (@Composable ColumnScope.(VoiceParticipant) -> Unit)? = null,
 )
 
 const val MUTE_FOR_ME = "Mute for me"
@@ -124,7 +129,7 @@ fun sheetPerson(model: VoiceCallModel): VoiceParticipant? =
  * Someone's options in a call, as a bottom sheet (Discord's mobile call opens the same from a
  * participant): their picture and state, "Mute for me", "Mute soundboard" (in a channel), "User volume" (0 to 200%), "Stream volume"
  * while their share carries audio, Watch or Stop watching their camera and their screen, "View profile", and for a moderator "Server mute" and "Remove
- * from call" (which asks first). On yourself, only "View profile". Draw it last in the call
+ * from call" (which asks first), then [ParticipantActions.extras]. On yourself, only "View profile". Draw it last in the call
  * screen's box.
  */
 @Composable
@@ -215,6 +220,7 @@ fun ParticipantSheet(model: VoiceCallModel, actions: ParticipantActions) {
                     fullWidth = true,
                 )
             }
+            if (!who.self) actions.extras?.invoke(this, who)
         }
     }
     val removal = state?.removal

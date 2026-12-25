@@ -336,6 +336,148 @@ fn the_menus_mute_soundboard_is_saved_and_reaches_core(cx: &mut TestAppContext) 
     }
 }
 
+/// A join the engine drops for a reason it names is an ending with its own words, not a failed
+/// join.
+#[gpui_kit::test]
+fn a_join_dropped_for_a_named_reason_shows_that_endings_notice(cx: &mut TestAppContext) {
+    let mut app = sound_app(cx, |_| {});
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    *app.core.media.report_during_connect.lock().unwrap() =
+        Some(semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Disconnected,
+            error: Some("DuplicateIdentity".into()),
+            ..Default::default()
+        });
+    cx.update_window(app.app.window, |_, window, cx| {
+        app.app.root.update(cx, |root, cx| {
+            root.join_from_card(CHANNEL.into(), window, cx)
+        })
+    })
+    .expect("window");
+    app.pump(cx);
+    // This rig's root doesn't hear core: tell it, as `on_core` would.
+    app.app.root.update(cx, |root, cx| {
+        root.calls_on_core(
+            &semaphore_core::CoreEvent::ViewChanged {
+                view: semaphore_core::model::ViewKey::Voice,
+            },
+            cx,
+        )
+    });
+    assert_eq!(
+        app.app
+            .root
+            .read_with(cx, |root, _| root.voice_notice())
+            .as_deref(),
+        Some("You joined from another device")
+    );
+}
+
+/// Core keeps no timer: the app draws the call again when my timeout's time passes.
+#[gpui_kit::test]
+fn the_call_is_drawn_again_when_my_timeout_passes(cx: &mut TestAppContext) {
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    // The rig's clock starts at 1 000 s.
+    *rig.backend.capabilities.lock().unwrap() = Some(serde_json::json!({
+        "communityId": "comm",
+        "channels": [{
+            "channelId": CHANNEL, "view": true, "post": true, "attach": true, "react": true,
+            "threadReply": true, "connect": true, "speak": false, "video": true, "share": true,
+            "managePermissions": false, "postingRoleNames": [],
+            "pin": true, "deleteAny": true, "seeRemoved": true,
+            "timedOutUntil": "1970-01-01T00:20:00.000Z",
+        }],
+    }));
+    let mut app = app_over(cx, 900., rig, |_| {});
+    let clock = app.core.clock.clone();
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    app.pump(cx);
+    app.app.root.update(cx, |root, cx| root.refresh_stage(cx));
+    // The call view's copy of the call: only a refresh changes it.
+    let shown = |app: &App, cx: &mut TestAppContext| {
+        app.app.root.read_with(cx, |root, cx| {
+            let stage = root.stage.as_ref().expect("the call view");
+            stage.read(cx).model().timed_out_until.clone()
+        })
+    };
+    assert!(shown(&app, cx).is_some(), "the timeout runs");
+
+    clock.advance(200_000);
+    // The app's test clock reads 0, so its timer is set for the whole 1 200 s.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1_200));
+    cx.run_until_parked();
+    assert_eq!(shown(&app, cx), None, "drawn again, with nothing from core");
+}
+
+/// A connected call with push to talk on, in the app.
+fn talking_call(cx: &mut TestAppContext) -> App {
+    let mut app = sound_app(cx, |settings| {
+        settings.voice.input_mode = crate::settings::InputMode::PushToTalk;
+    });
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    app.pump(cx);
+    app.app.root.update(cx, |root, cx| root.refresh_stage(cx));
+    app
+}
+
+/// What the call view's mic button does now.
+fn mic_of(app: &App, cx: &mut TestAppContext) -> semaphore_core::model::CallControl {
+    app.app.root.read_with(cx, |root, cx| {
+        let stage = root.stage.as_ref().expect("the call view");
+        stage.read(cx).model().controls().expect("a call").mic
+    })
+}
+
+/// A rejoin keeps push to talk's button: a press must not mute.
+#[gpui_kit::test]
+fn rejoining_with_push_to_talk_the_mic_stays_a_hold_button(cx: &mut TestAppContext) {
+    let app = talking_call(cx);
+    let call = *app.core.media.last_call.lock().unwrap();
+    app.core.core.ingest_media(
+        call,
+        semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Reconnecting,
+            ..Default::default()
+        },
+    );
+    app.app.root.update(cx, |root, cx| root.refresh_stage(cx));
+    let mic = mic_of(&app, cx);
+    assert_eq!(mic.action, semaphore_core::model::ControlAction::Hold);
+    assert_eq!(
+        mic.reason_text.as_deref(),
+        Some("Reconnecting voice\u{2026}")
+    );
+}
+
+/// The engine is left holding nothing when the button stops being a hold under a hold.
+#[gpui_kit::test]
+fn a_device_lost_during_a_hold_releases_it(cx: &mut TestAppContext) {
+    let app = talking_call(cx);
+    let engine = app
+        .app
+        .root
+        .read_with(cx, |root, _| root.voice.as_ref().unwrap().engine.clone());
+    // The call view's mouse hold goes straight to the engine.
+    engine.set_ptt_pressed(true);
+    for error in [Some("microphone: gone".to_owned()), None] {
+        app.app.root.update(cx, |root, cx| {
+            root.test_audio_error = error.clone();
+            root.refresh_stage(cx);
+        });
+        assert!(!engine.ptt_pressed(), "{error:?}");
+    }
+}
+
 /// #1270: the menu's "Remove from call" asks first, then takes them out; the confirm goes when
 /// they leave the call unanswered (#1274: and when they turn out to be out of reach).
 #[gpui_kit::test]

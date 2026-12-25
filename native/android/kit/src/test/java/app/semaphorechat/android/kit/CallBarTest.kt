@@ -3,6 +3,10 @@
 package app.semaphorechat.android.kit
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -61,6 +65,52 @@ class CallBarTest {
         show(onHold = true, pushToTalk = true)
         compose.onNodeWithContentDescription(CallBarText.RESUME).assertExists()
         compose.onNodeWithContentDescription("Hold to talk").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRefusedMicIsNamedByWhyAndDoesNothing() {
+        var muted = 0
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                KitRoot {
+                    CallBar(
+                        "Priya Raman", "Connected", muted = false, deafened = false,
+                        onMute = { muted++ }, onDeafen = {}, onLeave = {},
+                        micLabel = "You can't speak in this channel", micEnabled = false, onResume = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(CallBarText.MUTE).assertDoesNotExist()
+        compose.onNodeWithContentDescription("You can't speak in this channel").assertIsNotEnabled().performClick()
+        assertEquals(0, muted)
+    }
+
+    @Test
+    fun aTapOnARefusedMicSaysWhyUntilTheStatusChanges() {
+        var status by mutableStateOf("Connected")
+        var muted = 0
+        val why = "You can't speak in this channel"
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                KitRoot {
+                    CallBar(
+                        "Priya Raman", status, muted = false, deafened = false,
+                        onMute = { muted++ }, onDeafen = {}, onLeave = {},
+                        micLabel = why, micEnabled = false, micSays = why, onResume = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(why).assertDoesNotExist()
+        compose.onNodeWithContentDescription(why).performClick()
+        compose.onNodeWithText(why).assertExists()
+        assertEquals(0, muted)
+
+        status = "Reconnecting voice (1)…"
+        compose.waitForIdle()
+        compose.onNodeWithText(why).assertDoesNotExist()
+        compose.onNodeWithText("Reconnecting voice (1)…").assertExists()
     }
 
     @Test

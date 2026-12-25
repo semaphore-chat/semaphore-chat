@@ -69,6 +69,9 @@ fun LoungeLayout(
     onRetry: () -> Unit,
     phonePane: PhonePane = PhonePane.Left,
     callSlot: (@Composable () -> Unit)? = null,
+    /** The side panel at Wide ([SidePanel]), named [rightLabel]. */
+    right: (@Composable () -> Unit)? = null,
+    rightLabel: String = "",
 ) {
     val phone = LocalWidthRange.current == WidthRange.Phone
     // A phone's detail is its own whole screen: no dock bar, and the call bar stays at the top.
@@ -99,6 +102,8 @@ fun LoungeLayout(
             phonePane = phonePane,
             phoneCentreBare = true,
             phonePaneTitles = false,
+            right = right,
+            rightLabel = rightLabel,
         )
         if (!bare) {
             AllCommunitiesSheet(

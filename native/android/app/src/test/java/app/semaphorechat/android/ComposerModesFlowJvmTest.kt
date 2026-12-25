@@ -204,7 +204,7 @@ class ComposerModesFlowJvmTest {
             // My own message with a mention, picked from the suggestions.
             until("a member to mention") { core.mentionCandidates(communityId, "").any { it.kind == MentionKind.USER } }
             val member = suggestionOf(core.mentionCandidates(communityId, "").first { it.kind == MentionKind.USER })
-            composer.onDraftChange(TextFieldValue("ping @", TextRange(6)))
+            composer.userTypes(TextFieldValue("ping @", TextRange(6)))
             composer.pick(member)
             val sentText = "ping ${member.insertText}"
             composer.sendAndDraw()
@@ -215,7 +215,7 @@ class ComposerModesFlowJvmTest {
 
             // Edit, while a draft, a file and a reply wait: all are put aside, and come back.
             val file = PickedFile("notes.txt", 3, "text/plain") { "abc".toByteArray() }
-            composer.onDraftChange(TextFieldValue("kept draft", TextRange(10)))
+            composer.userTypes(TextFieldValue("kept draft", TextRange(10)))
             composer.attach(listOf(file))
             composer.reply(target.id!!, target.author, target.copyText)
             assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
@@ -226,6 +226,8 @@ class ComposerModesFlowJvmTest {
             assertTrue("an edit can't add files", composer.state.value.files.isEmpty())
 
             // Unchanged words: Save ends the edit and sends nothing.
+            // The screen has drawn the edit by the time Save can be tapped.
+            composer.fieldShows(composer.draft)
             composer.send()
             assertEquals(0, editCalls.get())
             assertTrue("the reply came back", mode() is ComposerMode.Replying)
@@ -239,14 +241,14 @@ class ComposerModesFlowJvmTest {
 
             // A blank edit can't be saved.
             assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
-            composer.onDraftChange(TextFieldValue(""))
+            composer.userTypes(TextFieldValue(""))
             composer.sendAndDraw()
             assertTrue("still editing", mode() is ComposerMode.Editing)
             assertEquals(0, editCalls.get())
 
             // A changed edit keeps the mention's id; a second tap on Save sends nothing more.
             val edited = "pong ${member.insertText}"
-            composer.onDraftChange(TextFieldValue(edited, TextRange(edited.length)))
+            composer.userTypes(TextFieldValue(edited, TextRange(edited.length)))
             composer.sendAndDraw()
             composer.sendAndDraw()
             assertEquals("the second tap didn't send the draft", "kept draft", composer.draft.text)
@@ -279,12 +281,12 @@ class ComposerModesFlowJvmTest {
             // Starting an edit from a reply-less, empty composer; refused: the row goes back, the
             // chat says so, and the words come back in the edit.
             composer.cancelMode()
-            composer.onDraftChange(TextFieldValue(""))
+            composer.userTypes(TextFieldValue(""))
             composer.removeFile(0)
             assertEquals(ComposerMode.Normal, mode())
             refuseEdits = true
             assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
-            composer.onDraftChange(TextFieldValue("refused words", TextRange(13)))
+            composer.userTypes(TextFieldValue("refused words", TextRange(13)))
             composer.sendAndDraw()
             // In the server's words, not the generic line.
             until("the refusal said") { chat.state.value.actionProblem == TOO_LONG }
@@ -300,10 +302,10 @@ class ComposerModesFlowJvmTest {
             val release = CompletableDeferred<Unit>()
             holdEdits = release
             assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
-            composer.onDraftChange(TextFieldValue("words to keep", TextRange(13)))
+            composer.userTypes(TextFieldValue("words to keep", TextRange(13)))
             now += SAVE_QUIET_MS
             composer.sendAndDraw()
-            composer.onDraftChange(TextFieldValue("a new draft", TextRange(11)))
+            composer.userTypes(TextFieldValue("a new draft", TextRange(11)))
             assertNull("nothing offered before the answer", offered())
             release.complete(Unit)
             until("the words offered back") { offered() == "words to keep" }
@@ -339,7 +341,7 @@ class ComposerModesFlowJvmTest {
             refuseEdits = true
             composer.fieldShows(composer.draft)
             assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
-            composer.onDraftChange(TextFieldValue("to be discarded", TextRange(15)))
+            composer.userTypes(TextFieldValue("to be discarded", TextRange(15)))
             now += SAVE_QUIET_MS
             composer.sendAndDraw()
             until("offered") { offered() == "to be discarded" }
@@ -348,21 +350,21 @@ class ComposerModesFlowJvmTest {
             assertEquals("a new draft", composer.draft.text)
             refuseEdits = false
             composer.fieldShows(composer.draft)
-            composer.onDraftChange(TextFieldValue(""))
+            composer.userTypes(TextFieldValue(""))
 
             // An offered edit goes with its message: not found on saving, or deleted since.
             fun refuseOne(words: String) {
                 composer.fieldShows(composer.draft)
-                composer.onDraftChange(TextFieldValue(""))
+                composer.userTypes(TextFieldValue(""))
                 assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
-                composer.onDraftChange(TextFieldValue(words, TextRange(words.length)))
+                composer.userTypes(TextFieldValue(words, TextRange(words.length)))
                 now += SAVE_QUIET_MS
                 // Refused only once the composer is busy again, so the words are offered.
                 val answer = CompletableDeferred<Unit>()
                 holdEdits = answer
                 val calls = editCalls.get()
                 composer.sendAndDraw()
-                composer.onDraftChange(TextFieldValue("busy", TextRange(4)))
+                composer.userTypes(TextFieldValue("busy", TextRange(4)))
                 until("the save asked") { editCalls.get() == calls + 1 }
                 answer.complete(Unit)
             }
@@ -399,7 +401,7 @@ class ComposerModesFlowJvmTest {
                 }
             }
             val other = ComposerStore(Conversation.Channel(channelId), communityId, channelId, failing, scope) { now }
-            other.onDraftChange(TextFieldValue("sent only once", TextRange(14)))
+            other.userTypes(TextFieldValue("sent only once", TextRange(14)))
             other.send()
             until("sent") { chat.state.value.messages.any { words(it) == "sent only once" && it.state == MessageState.Sent } }
             Thread.sleep(200)
@@ -417,22 +419,22 @@ class ComposerModesFlowJvmTest {
             other.close()
 
             // Near the server's limit (4000) the counter shows what is left; over it, Send is off.
-            composer.onDraftChange(TextFieldValue("a".repeat(3599)))
+            composer.userTypes(TextFieldValue("a".repeat(3599)))
             assertEquals(null, composer.state.value.counter)
-            composer.onDraftChange(TextFieldValue("a".repeat(3700)))
+            composer.userTypes(TextFieldValue("a".repeat(3700)))
             assertEquals(300, composer.state.value.counter)
             assertEquals(false, composer.state.value.overLimit)
-            composer.onDraftChange(TextFieldValue("a".repeat(4001)))
+            composer.userTypes(TextFieldValue("a".repeat(4001)))
             assertEquals(-1, composer.state.value.counter)
             assertEquals(true, composer.state.value.overLimit)
-            composer.onDraftChange(TextFieldValue(""))
+            composer.userTypes(TextFieldValue(""))
             assertEquals(null, composer.state.value.counter)
 
             // A typed (not picked) #channel counts as the channel mention send makes of it (16,
             // `#unknown-channel`), not as its letters: the counter agrees with core's refusal.
             val named = core.channels(communityId).first { it.kind == ChannelKind.TEXT }.name
             val typed = "a".repeat(3990) + " #$named"
-            composer.onDraftChange(TextFieldValue(typed))
+            composer.userTypes(TextFieldValue(typed))
             assertEquals(4000 - (3991 + 16), composer.state.value.counter)
             assertTrue("over as a mention", composer.state.value.overLimit)
             // Sent anyway (a keyboard's Enter), past the last save's quiet window: core refuses
@@ -441,18 +443,18 @@ class ComposerModesFlowJvmTest {
             composer.sendAndDraw()
             until("the reason") { composer.state.value.fileProblem?.startsWith("Messages can be at most 4000 characters") == true }
             until("the words back") { composer.draft.text == typed }
-            composer.onDraftChange(TextFieldValue(""))
+            composer.userTypes(TextFieldValue(""))
 
             // A send that can't go (its file unreadable) puts the words back, and that ends the wait for
             // the field: what is typed next counts, before any frame.
             composer.attach(listOf(PickedFile("gone.txt", 3, "text/plain") { throw UnreadableFile("gone.txt") }))
-            composer.onDraftChange(TextFieldValue("lost words", TextRange(10)))
+            composer.userTypes(TextFieldValue("lost words", TextRange(10)))
             composer.send()
             until("the words back") { composer.draft.text == "lost words" }
-            composer.onDraftChange(TextFieldValue("lost words!", TextRange(11)))
+            composer.userTypes(TextFieldValue("lost words!", TextRange(11)))
             assertEquals("lost words!", composer.draft.text)
             composer.removeFile(0)
-            composer.onDraftChange(TextFieldValue())
+            composer.userTypes(TextFieldValue())
 
             // An edit can't start on a message core doesn't have.
             assertFalse(composer.startEdit("not-a-message", hasAttachments = false))

@@ -67,6 +67,7 @@ pub(super) fn model(people: Vec<ParticipantView>) -> VoiceStageModel {
     VoiceStageModel {
         voice: VoiceView {
             status: VoiceStatus::Connected,
+            rights_known: true,
             channel_id: Some("general-voice".into()),
             muted: false,
             deafened: false,
@@ -88,6 +89,7 @@ pub(super) fn model(people: Vec<ParticipantView>) -> VoiceStageModel {
         always_show_overlays: true,
         watched: WatchSet::new(),
         timed_out_until: None,
+        mic_failed: false,
         stats: Some(super::CallStats {
             rtt_ms: Some(38),
             loss_tenths: Some(2),
@@ -327,6 +329,7 @@ fn muted_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
 fn muted_stage(window: &mut Window, cx: &mut App) -> AnyView {
     let mut m = model(cameras(4));
     m.voice.muted = true;
+    m.voice.mic_off = true;
     m.voice.participants[0].muted = true;
     stage(m, window, cx)
 }
@@ -717,6 +720,7 @@ fn self_preview_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyVie
 fn deafened(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut m = model(cameras(4));
     m.voice.muted = true;
+    m.voice.mic_off = true;
     m.voice.deafened = true;
     m.voice.participants[0].muted = true;
     m.voice.participants[0].deafened = true;

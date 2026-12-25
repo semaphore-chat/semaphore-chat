@@ -1,0 +1,263 @@
+// Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android
+
+import android.app.Application
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.semaphorechat.android.kit.KitPalette
+import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.SemaphoreTheme
+import app.semaphorechat.android.kit.layout.WidthRange
+import app.semaphorechat.android.screens.PeopleText
+import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.SidePanel
+import app.semaphorechat.android.screens.anchorOf
+import app.semaphorechat.android.screens.sidePanelOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.CoreListener
+import uniffi.semaphore.DmList
+import uniffi.semaphore.DmRow
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.SessionState
+import uniffi.semaphore.UserView
+import uniffi.semaphore.WallClock
+
+/**
+ * What MainActivity and SheetsHost do with the side panel ([SidePanelWiring] and the channel menu's
+ * actions), over the real open-sheet state, which resets when the page under the sheets changes.
+ */
+@RunWith(NativeSharingTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w1280dp-h800dp-xhdpi")
+class SidePanelWiringRobolectricTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private object Clock : WallClock {
+        override fun nowMs(): ULong = 1_000u
+    }
+
+    private object Quiet : CoreListener {
+        override fun onEvent(event: CoreEvent) = Unit
+    }
+
+    private val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+        override fun session(): SessionState = SessionState.SignedIn(UserView("u-me", "me", null, null))
+
+        override fun dmList() = DmList(
+            LoadState.Ready,
+            listOf(
+                DmRow(
+                    id = "g1", name = "trip", isGroup = true,
+                    members = listOf(UserView("u-sam", "sam", null, null)),
+                    lastMessage = null, unread = 0u, mentions = 0u, online = false, idle = false,
+                ),
+            ),
+        )
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val store = CoreStore(core, scope, EventPipe().events)
+    private val model = AppModel(
+        core,
+        store,
+        scope,
+        object : LastCommunity {
+            override fun get(server: String): String? = null
+            override fun set(server: String, communityId: String) = Unit
+        },
+        null,
+    )
+
+    private var range by mutableStateOf(WidthRange.Wide)
+    private lateinit var shown: OpenSheets
+    private lateinit var side: SidePanelWiring
+    private var menuOver: String? = null
+    private var showDm by mutableStateOf(false)
+
+    @Before
+    fun clearPrefs() {
+        rule.activity.getSharedPreferences(SidePanelPrefs.FILE, 0).edit().clear().commit()
+    }
+
+    @After
+    fun stop() {
+        scope.cancel()
+    }
+
+    private fun show(vararg stack: Route) {
+        model.navigator.replace(*stack)
+        val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+        val prefs = SidePanelPrefs(rule.activity)
+        rule.setContent {
+            SemaphoreTheme(palette) {
+                KitRoot {
+                    val routes by model.navigator.stack.collectAsState()
+                    shown = rememberOpenSheets(anchorOf(routes))
+                    side = SidePanelWiring(model, shown, prefs, range, routes)
+                    menuOver = memberMenuOver(model, shown, side.panel, "c1")
+                    if (showDm) {
+                        DmSheetsHost(
+                            model,
+                            "g1",
+                            shown.dmSheet,
+                            onSheet = { shown.dmSheet = it },
+                            inPanel = side.panel is SidePanel.Details,
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun act(change: () -> Unit) {
+        rule.runOnIdle(change)
+        rule.waitForIdle()
+    }
+
+    private val home = Route.Community("c1")
+    private val general = Route.Channel("c1", "general")
+
+    @Test
+    fun theMembersButtonShowsAndHidesThePanelAndOpensASheetBelowWide() {
+        show(home, general)
+        assertTrue(side.listBeside)
+        assertEquals(SidePanel.Members("c1", "general"), side.panel)
+        act { side.openMembers() }
+        assertNull(side.panel)
+        assertFalse(SidePanelPrefs(rule.activity).listOpen)
+        act { side.openMembers() }
+        assertEquals(SidePanel.Members("c1", "general"), side.panel)
+        act { side.closeList() }
+
+        act { range = WidthRange.Compact }
+        assertFalse(side.listBeside)
+        act { side.openMembers() }
+        assertTrue(shown.members)
+    }
+
+    @Test
+    fun theDetailsButtonShowsAndHidesADmsPanel() {
+        show(Route.Inbox, Route.Dm("g1"))
+        assertEquals(SidePanel.Details("g1"), side.panel)
+        act { side.openDmDetails() }
+        assertNull(side.panel)
+        act { side.openDmDetails() }
+        assertEquals(SidePanel.Details("g1"), side.panel)
+    }
+
+    @Test
+    fun pinsFromAnotherChannelsSearchPageStillOpen() {
+        range = WidthRange.Compact
+        val other = Route.Search("c1", "design")
+        show(home, general, other)
+        act { openPinsFromMenu(model, shown, "design") }
+        assertEquals("design", shown.pinsFor)
+        assertEquals(listOf(home, general, other), model.navigator.stack.value)
+    }
+
+    @Test
+    fun pinsFromTheChannelsOwnSearchCloseTheSearchFirst() {
+        show(home, general, Route.Search("c1", "general"))
+        act { openPinsFromMenu(model, shown, "general") }
+        assertEquals(listOf(home, general), model.navigator.stack.value)
+        assertEquals(SidePanel.Pins("c1", "general"), side.panel)
+    }
+
+    @Test
+    fun searchFromTheMenuReplacesThePinsAndAnySearch() {
+        show(home, general)
+        act { openPinsFromMenu(model, shown, "general") }
+        act { openSearchFromMenu(model, shown, "c1", "general") }
+        assertNull(shown.pinsFor)
+        assertEquals(listOf(home, general, Route.Search("c1", "general")), model.navigator.stack.value)
+        act { openSearchFromMenu(model, shown, "c1", "design") }
+        assertEquals(listOf(home, general, Route.Search("c1", "design")), model.navigator.stack.value)
+    }
+
+    @Test
+    fun theRingBannerKnowsTheDmIsShowingBesideItsSearch() {
+        show(Route.Inbox, Route.Dm("g1"), Route.Search(dmId = "g1"))
+        assertFalse("the DM's own prompt is on screen", incomingBannerVisible(side.ringRoute, "g1"))
+        act { range = WidthRange.Compact }
+        assertTrue("the search covers the DM", incomingBannerVisible(side.ringRoute, "g1"))
+    }
+
+    @Test
+    fun aMembersActionsOpenedInThePanelSurviveTheWindowNarrowing() {
+        show(home, general)
+        act { store.moderation.openMenu(TargetKey("c1", "u-sam"), "sam") }
+        assertEquals("c1", menuOver)
+        act { range = WidthRange.Compact }
+        assertEquals("c1", menuOver)
+        assertTrue("its list is under it", shown.members)
+        // The list going takes them.
+        act { side.closeList() }
+        assertNull(store.moderation.menu.value)
+    }
+
+    @Test
+    fun closingAddPeopleGoesBackToWhereItWasOpened() {
+        store.watchInbox()
+        showDm = true
+        show(Route.Inbox, Route.Dm("g1"))
+        rule.waitUntil(5_000L) { rule.onAllNodesWithText(PeopleText.ADD_PEOPLE).fetchSemanticsNodes().isNotEmpty() }
+        // From the panel, open by the device's memory: no sheet is asked for afterwards.
+        rule.onNodeWithText(PeopleText.ADD_PEOPLE).performClick()
+        rule.waitForIdle()
+        assertEquals(DmSheet.AddPeople, shown.dmSheet)
+        back()
+        assertEquals(DmSheet.None, shown.dmSheet)
+
+        // From the sheet: the sheet again.
+        act {
+            range = WidthRange.Compact
+            shown.dmSheet = DmSheet.Details
+        }
+        rule.onNodeWithText(PeopleText.ADD_PEOPLE).performClick()
+        rule.waitForIdle()
+        back()
+        assertEquals(DmSheet.Details, shown.dmSheet)
+    }
+
+    private fun back() {
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+    }
+
+    /** A killed process comes back without the search; the panel is what the device remembers. */
+    @Test
+    fun theOpenPanelAfterAProcessDeath() {
+        val saved = SavedPlace("https://s.example", "u-me", listOf(home, general, Route.Search("c1", "general"))).encode()
+        val routes = SavedPlace.decode(saved)!!.routes
+        assertEquals(listOf(home, general), routes)
+        fun restored() = sidePanelOf(WidthRange.Wide, routes, SidePanelPrefs(rule.activity).listOpen, asked = false, pinsFor = null)
+        assertEquals(SidePanel.Members("c1", "general"), restored())
+        SidePanelPrefs(rule.activity).listOpen = false
+        assertNull(restored())
+    }
+}

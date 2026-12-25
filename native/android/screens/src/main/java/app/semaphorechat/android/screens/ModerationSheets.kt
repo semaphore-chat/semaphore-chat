@@ -26,6 +26,7 @@ import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Dialog
+import app.semaphorechat.android.kit.Divider
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Kit
@@ -108,6 +109,39 @@ fun ColumnScope.ProfileModeration(model: MemberModerationModel, onManageRoles: (
     }
 }
 
+/** "Couldn't check what you can do", with Try again. */
+@Composable
+private fun CheckFailed(message: String, onRetry: () -> Unit) {
+    Alert(
+        AlertSeverity.Danger,
+        title = ModerationText.CHECK_FAILED,
+        message = message,
+        action = AlertAction(ModerationText.TRY_AGAIN, onRetry),
+    )
+}
+
+/**
+ * The community's group at the end of someone's sheet in a call: under a divider, the
+ * "Moderation" heading with Manage roles and the rows; or why the check failed. Nothing while
+ * it runs, or for someone who may do none of it.
+ */
+@Composable
+fun ColumnScope.CallModerationGroup(
+    model: MemberModerationModel,
+    onRetry: () -> Unit = {},
+    onManageRoles: () -> Unit = {},
+    onAction: (ModAction) -> Unit,
+) {
+    if (model.failed == null && model.manageRoles == null && model.rows.isNullOrEmpty()) return
+    Column(Modifier.fillMaxWidth().testTag(ModerationText.GROUP_TAG), verticalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
+        Divider()
+        Text(ModerationText.SECTION, variant = TextVariant.Section, tone = TextTone.Secondary, heading = true)
+        model.failed?.let { CheckFailed(it, onRetry) }
+        model.manageRoles?.let { ManageRolesRow(it, onManageRoles) }
+        ModerationRows(model, onAction)
+    }
+}
+
 /**
  * A member's actions from a long press on their row in the members sheet (the desktop's
  * moderation menu, as a phone sheet): View profile, then the moderation rows. While core checks
@@ -130,12 +164,7 @@ fun MemberActionsSheet(
             ListRow(ModerationText.VIEW_PROFILE, leading = { Icon(Icons.User, size = IconSize.Md) }, onClick = onProfile)
             model.manageRoles?.let { ManageRolesRow(it, onManageRoles) }
             if (model.failed != null) {
-                Alert(
-                    AlertSeverity.Danger,
-                    title = ModerationText.CHECK_FAILED,
-                    message = model.failed,
-                    action = AlertAction(ModerationText.TRY_AGAIN, onRetry),
-                )
+                CheckFailed(model.failed, onRetry)
             } else if (model.rows == null) {
                 Skeleton(SkeletonShape.TextLines(2), Modifier.fillMaxWidth())
             } else {

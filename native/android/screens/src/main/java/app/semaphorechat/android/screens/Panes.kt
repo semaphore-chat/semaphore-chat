@@ -147,6 +147,54 @@ fun membersCommunityOf(frame: Frame, top: Route, range: WidthRange): String? {
     }
 }
 
+/** What the Wide window's third island shows: one thing at a time. */
+sealed interface SidePanel {
+    data class Search(val route: Route.Search) : SidePanel
+    data class Pins(val communityId: String, val channelId: String) : SidePanel
+    /** A community's members, or with [channelId] that channel's. */
+    data class Members(val communityId: String, val channelId: String?) : SidePanel
+    /** A direct message's details: a group's members. */
+    data class Details(val dmId: String) : SidePanel
+}
+
+/**
+ * The page [stack]'s sheets and side panel belong to: the top, or the conversation a search is
+ * over, so that opening, closing or moving the search does not close what was opened there.
+ */
+fun anchorOf(stack: List<Route>): Route {
+    val top = stack.last()
+    val under = stack.getOrNull(stack.lastIndex - 1)
+    if (top !is Route.Search) return top
+    return when {
+        under is Route.Channel && under.channelId == top.channelId -> under
+        under is Route.Dm && under.id == top.dmId -> under
+        else -> top
+    }
+}
+
+/**
+ * The side panel at [range] over [stack], or null: only at Wide, and only beside a community's
+ * channel or home, or a direct message (a thread, a call and Friends have none). A search of the
+ * conversation under it comes first, then its pins ([pinsFor]), then the members or details,
+ * which show while the device keeps the list open ([listOpen]) or it was asked for here ([asked]).
+ */
+fun sidePanelOf(range: WidthRange, stack: List<Route>, listOpen: Boolean, asked: Boolean, pinsFor: String?): SidePanel? {
+    if (range != WidthRange.Wide) return null
+    val top = stack.last()
+    val anchor = anchorOf(stack)
+    if (top is Route.Search && anchor != top) return SidePanel.Search(top)
+    val list = listOpen || asked
+    return when (anchor) {
+        is Route.Channel -> pinsFor?.let { SidePanel.Pins(anchor.communityId, it) }
+            ?: SidePanel.Members(anchor.communityId, anchor.channelId).takeIf { list }
+        is Route.Community -> anchor.id?.let { id ->
+            pinsFor?.let { SidePanel.Pins(id, it) } ?: SidePanel.Members(id, null).takeIf { list }
+        }
+        is Route.Dm -> SidePanel.Details(anchor.id).takeIf { list }
+        else -> null
+    }
+}
+
 /**
  * Whether the page on top of a Lounge frame is the first page over its list, so its header has no
  * Back arrow beside the list. A page over Friends counts as first-level only when it is a DM; a

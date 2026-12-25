@@ -1606,6 +1606,8 @@ pub(super) mod tests {
             openh264: super::super::openh264::Openh264::default(),
             ptt_held: false,
             ptt_key_held: None,
+            mic_holds: false,
+            test_audio_error: None,
             root_focus: cx.focus_handle(),
             server_info: None,
             window: window.window_handle(),

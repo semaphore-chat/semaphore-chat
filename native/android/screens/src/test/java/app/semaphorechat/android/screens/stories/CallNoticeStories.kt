@@ -9,25 +9,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.CallEndedModel
 import app.semaphorechat.android.screens.CallEndedNotice
+import app.semaphorechat.android.screens.CallNoticeModel
 import app.semaphorechat.android.screens.JoinMode
-import app.semaphorechat.android.screens.PersonItem
+import app.semaphorechat.android.screens.PrejoinPerson
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.PrejoinModel
 import app.semaphorechat.android.screens.JoinFailureAlert
-import app.semaphorechat.android.screens.JoinFailureKind
 import app.semaphorechat.android.screens.JoinFailureNotice
 
 private val none: () -> Unit = {}
 
 private val PEOPLE = listOf(
-    PersonItem("u-1", "Priya Raman", speaking = true),
-    PersonItem("u-2", "Sam Okafor"),
-    PersonItem("u-3", "Noor Haddad"),
+    PrejoinPerson("u-1", "Priya Raman"),
+    PrejoinPerson("u-2", "Sam Okafor"),
+    PrejoinPerson("u-3", "Noor Haddad"),
 )
 
 @Composable
@@ -38,9 +39,43 @@ private fun Prejoin(model: PrejoinModel) {
     }
 }
 
+@Composable
+private fun Ended(severity: AlertSeverity, title: String, message: String, retry: Boolean = false) {
+    Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+        CallEndedNotice(CallEndedModel("Lounge", CallNoticeModel(severity, title, message, retry)), none, none)
+    }
+}
+
+private fun failed(title: String, message: String, retry: Boolean = true) =
+    JoinFailureNotice(CallNoticeModel(AlertSeverity.Danger, title, message, retry))
+
+private val MEDIA_UNREACHABLE = failed(
+    "Can't connect to voice",
+    "Can't reach the voice server's media ports. Your network may be blocking UDP: try another network, or ask your admin to check the TURN fallback.",
+)
+
+private val SERVER_UNREACHABLE = failed(
+    "Can't reach the voice server",
+    "Check your internet connection. If it's working, the voice server may be down or blocked: ask your admin.",
+)
+
 val CALL_NOTICE_STORIES: List<Story> = listOf(
     Story("screen-voice-prejoin") {
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full))
+    },
+    Story("screen-voice-prejoin-marks") {
+        Prejoin(
+            PrejoinModel(
+                "Lounge",
+                listOf(
+                    PrejoinPerson("u-4", "A person with a very long display name that cannot fit on one line", deafened = true, serverMuted = true),
+                    PrejoinPerson("u-1", "Priya Raman", deafened = true),
+                    PrejoinPerson("u-2", "Sam Okafor", serverMuted = true),
+                    PrejoinPerson("u-3", "Noor Haddad"),
+                ),
+                JoinMode.Full,
+            ),
+        )
     },
     Story("screen-voice-prejoin-empty") {
         Prejoin(PrejoinModel("Standup", emptyList(), JoinMode.Full))
@@ -61,34 +96,37 @@ val CALL_NOTICE_STORIES: List<Story> = listOf(
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full, joiningMuted = false))
     },
     Story("screen-voice-prejoin-many") {
-        Prejoin(PrejoinModel("A voice room with a name too long to fit on a phone", (1..14).map { PersonItem("u-$it", if (it % 3 == 0) "A person with a very long display name indeed" else "Person $it") }, JoinMode.Full))
+        Prejoin(PrejoinModel("A voice room with a name too long to fit on a phone", (1..14).map { PrejoinPerson("u-$it", if (it % 3 == 0) "A person with a very long display name indeed" else "Person $it") }, JoinMode.Full))
     },
     Story("screen-voice-ended-retry") {
-        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { CallEndedNotice(CallEndedModel("Lounge", whileReconnecting = true), none, none) }
+        Ended(AlertSeverity.Danger, "Lost connection to voice and could not reconnect", "Check your connection, then try again.", retry = true)
     },
     Story("screen-voice-ended") {
-        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { CallEndedNotice(CallEndedModel("Lounge", whileReconnecting = false), none, none) }
+        Ended(AlertSeverity.Info, "You joined from another device", "Voice moved to the device you joined from last.")
+    },
+    Story("screen-voice-ended-removed") {
+        Ended(AlertSeverity.Warning, "You were removed from the voice channel", "A moderator removed you, or your access to the channel changed.")
     },
     Story("screen-voice-join-failed") {
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
-            JoinFailureAlert(JoinFailureNotice(JoinFailureKind.MediaUnreachable, "raw"), none, none, none)
+            JoinFailureAlert(MEDIA_UNREACHABLE, none, none, none)
         }
     },
     Story("screen-voice-join-failed-not-allowed") {
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
-            JoinFailureAlert(JoinFailureNotice(JoinFailureKind.Permission, "raw"), none, none, none)
+            JoinFailureAlert(failed("You can't join this voice channel", "You don't have permission to connect here. Ask a moderator if you think you should.", retry = false), none, none, none)
         }
     },
     Story("screen-voice-join-failed-unclassified") {
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
-            JoinFailureAlert(JoinFailureNotice(null, "Couldn't start the call service."), none, none, none)
+            JoinFailureAlert(failed("Couldn't join voice", "Couldn't start the call service."), none, none, none)
         }
     },
     Story("screen-voice-prejoin-join-failed") {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.padding(Tokens.Space.Lg)) { Text("The community under the sheet") }
             Sheet(open = true, onClose = none, title = "Lounge") {
-                JoinFailureAlert(JoinFailureNotice(JoinFailureKind.ServerUnreachable, "raw"), none, none, none)
+                JoinFailureAlert(SERVER_UNREACHABLE, none, none, none)
                 PrejoinContent(PrejoinModel("Lounge", PEOPLE, JoinMode.Full), onJoin = {})
             }
         }

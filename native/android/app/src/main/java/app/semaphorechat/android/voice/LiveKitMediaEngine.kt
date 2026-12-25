@@ -4,6 +4,7 @@ package app.semaphorechat.android.voice
 
 import app.semaphorechat.android.AppLog
 import app.semaphorechat.android.screens.CallSoundboardText
+import io.livekit.android.events.DisconnectReason
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -38,14 +39,19 @@ import uniffi.semaphore.MediaStatus
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.Reception
 import uniffi.semaphore.VideoDemand
+import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.MicStart
 import uniffi.semaphore.VideoTrackView
 import uniffi.semaphore.WatchedStream
 
-/** What the engine needs from core: the reports it reads, and the token a rejoin takes. */
+/**
+ * What the engine needs from core: the reports it reads, the token a rejoin takes, and whether
+ * the call is a DM's.
+ */
 interface MediaEngineCore {
     fun ingestMediaReport(call: ULong, report: MediaReport)
     suspend fun voiceToken(): String
+    fun roomCloseEndsCall(): Boolean
 }
 
 /**
@@ -62,6 +68,8 @@ class SemaphoreMediaCore(private val core: SemaphoreCore) : MediaEngineCore {
         core.ingestMediaReport(call, report)
 
     override suspend fun voiceToken(): String = core.voiceToken()
+
+    override fun roomCloseEndsCall(): Boolean = core.roomCloseEndsCall()
 }
 
 /**
@@ -554,10 +562,10 @@ class LiveKitMediaEngine(
     override suspend fun setCamera(on: Boolean) = onEngine {
         if (call == null) throw MediaException.Unavailable(what = "camera (not in a call)")
         if (on) {
-            gateway.cameraUnavailable()?.let { throw MediaException.Unavailable(what = it) }
+            gateway.cameraUnavailable()?.let { throw MediaException.Failed(reason = it) }
             val snapshot = gateway.snapshot()
             if (roomSettled(snapshot) && !snapshot.permissions.canPublishCamera) {
-                throw MediaException.Unavailable(what = "camera (not allowed in this call)")
+                throw MediaException.Failed(reason = CAMERA_NOT_ALLOWED)
             }
         }
         // Set before the call, which can wait out a reconnect: a later choice must win.
@@ -600,7 +608,9 @@ class LiveKitMediaEngine(
             undo()
             // An older turn-on's camera is still live: it is on, as asked, and must show so.
             if (on && cameraOn && call == mine && request == cameraRequests) return@onEngine
-            throw MediaException.Failed(reason = failed.message ?: failed.javaClass.simpleName)
+            // The call shows this under its buttons: the SDK's own words go to the log.
+            log.error("the camera could not be set to $on", failed)
+            throw MediaException.Failed(reason = if (on) "it couldn't be started" else "it couldn't be turned off")
         }
         if (call != mine) return@onEngine
         // Not after a newer off, which this must not bring back.
@@ -904,14 +914,17 @@ class LiveKitMediaEngine(
                 startSettle()
             }
             is RoomGateway.Event.Disconnected -> {
+                // A closed DM room is the call's end: rejoining an empty one would ring the other
+                // person.
+                val closedDm = event.reason == DisconnectReason.ROOM_CLOSED.name && core.roomCloseEndsCall()
                 if (leaving) {
                     link = Link.Disconnected(event.reason)
-                } else if (event.rejoinable && canRejoin(event)) {
+                } else if (event.rejoinable && !closedDm && canRejoin(event)) {
                     endSound()
                     endSettle()
                     startRejoin()
                     return
-                } else if (event.serverEnded &&
+                } else if ((event.serverEnded || closedDm) &&
                     (link is Link.Connected || link is Link.Reconnecting)
                 ) {
                     // The server ended the call: stop a rejoin in progress and stand it down. The
@@ -1538,5 +1551,8 @@ class LiveKitMediaEngine(
 
         /** How often the connection, and the company, are looked at while the mic waits. */
         const val MIC_POLL_MS = 500L
+
+        /** Core's words for a camera the room refuses (`CAMERA_NOT_ALLOWED`). */
+        const val CAMERA_NOT_ALLOWED = "you can't use video in this channel"
     }
 }

@@ -760,6 +760,7 @@ fn to_model(snapshot: &MediaSnapshot, channel: &str) -> VoiceStageModel {
         always_show_overlays: true,
         stats: None,
         timed_out_until: None,
+        mic_failed: false,
         // The rig shows every live track: everyone's streams watched.
         watched: snapshot
             .voice

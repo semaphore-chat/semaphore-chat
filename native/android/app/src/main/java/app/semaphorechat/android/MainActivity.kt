@@ -69,6 +69,7 @@ import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.screens.Frame
 import app.semaphorechat.android.screens.frameOf
+import app.semaphorechat.android.screens.anchorOf
 import java.time.ZoneId
 import org.unifiedpush.android.connector.UnifiedPush
 import uniffi.semaphore.Appearance
@@ -296,7 +297,7 @@ private fun AppRoot() {
 }
 
 @Composable
-private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Unit) {
+internal fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Unit) {
     val stack by model.navigator.stack.collectOnMain()
     val frame = frameOf(stack)
     val voice = requireNotNull(model.voice) { "the app starts voice with the core" }
@@ -371,7 +372,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         VoicePermissionPrefs.update(context) { micDenialOnRequest(it, context.voiceMicGranted()) }
         permissions.launch(voicePermissions(Build.VERSION.SDK_INT).toTypedArray())
     }
-    val sheetRoute = stack.last()
+    // A search over its conversation leaves that conversation's sheets and panel as they are.
+    val sheetRoute = anchorOf(stack)
     val shown = rememberOpenSheets(sheetRoute)
     var micSettingsOpen by shown::micSettings
     var cameraSettingsOpen by shown::cameraSettings
@@ -379,8 +381,6 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     var callMenuOpen by shown::callMenu
     var soundboardOpen by shown::soundboard
     var composing by shown::composing
-    var dmSheet by shown::dmSheet
-    var membersOpen by shown::members
     var channelMenuFor by shown::channelMenuFor
     var profileUser by shown::profileUser
     var addingFriend by shown::addingFriend
@@ -429,7 +429,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     }
     // The mic button of a listen-only call asks for the microphone; otherwise it mutes.
     val onMute: () -> Unit = {
-        when (micButtonAction(call?.micAllowed != false, context.voicePermissionState().permanentlyDenied)) {
+        // Not the button's action: while connecting core offers none, and the permission is
+        // still missing.
+        val micAllowed = call?.micAllowed != false
+        when (micButtonAction(micAllowed, context.voicePermissionState().permanentlyDenied)) {
             MicButtonAction.Mute -> voice.toggleMute()
             MicButtonAction.OpenSettings -> micSettingsOpen = true
             MicButtonAction.Ask -> {
@@ -468,18 +471,26 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             saveVolume = voice::saveVolume,
             setStreamVolume = voice::setStreamVolume,
             saveStreamVolume = voice::saveStreamVolume,
+            muteStream = voice::setStreamMuted,
             setMutedForMe = voice::setMutedForMe,
             setSoundboardMuted = voice::setSoundboardMuted,
             viewProfile = { id ->
                 voice.closeParticipant()
-                profileUser = id
+                shown.openCallProfile(id, call?.communityId)
             },
             serverMute = voice::serverMute,
             askRemove = voice::askRemove,
             cancelRemove = voice::cancelRemove,
             confirmRemove = voice::confirmRemove,
             watch = voice::setWatching,
+            extras = callModerationExtras(model, call?.communityId, rememberChatFormat(context), voice::closeParticipant),
         )
+
+    // At Wide, the members, pins and search sit beside the chat instead of over it.
+    val panelPrefs = remember(context) { SidePanelPrefs(context) }
+    val side = SidePanelWiring(model, shown, panelPrefs, range, stack)
+    val panel = side.panel
+    val contents = rememberPanelContents(model, shown, side::closeList, openProfile)
 
     var openShare by remember { mutableStateOf<String?>(null) }
 
@@ -511,6 +522,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         model = model,
         voice = voice,
         route = route,
+        ringRoute = side.ringRoute,
         callInSlot = callInSlot,
         call = call,
         callRoom = callRoom,
@@ -540,6 +552,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 soundboardState = soundboardState,
                 soundboardShown = soundboardShown,
                 openProfile = openProfile,
+                panel = panel,
+                contents = contents,
             )
         },
     ) {
@@ -562,11 +576,14 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         calls = loungeCalls,
                         callSlot = call?.takeIf { callInSlot && callBarVisible(route, it) }?.let { current -> { CallBarRow(current, model, voice, onMute) } },
                         onNewMessage = { composing = true },
-                        onOpenDmDetails = { dmSheet = DmSheet.Details },
-                        onOpenMembers = { membersOpen = true },
+                        onOpenDmDetails = side::openDmDetails,
+                        onOpenMembers = side::openMembers,
                         onOpenChannelMenu = { channelMenuFor = it },
                         onOpenProfile = openProfile,
                         onAddFriend = { addingFriend = true },
+                        panel = panel,
+                        listBeside = side.listBeside,
+                        contents = contents,
                     )
                 }
             }

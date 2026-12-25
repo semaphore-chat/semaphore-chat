@@ -1,5 +1,5 @@
 //! A deterministic in-process backend that speaks the real protocols over real loopback
-//! sockets. Owned by unit U4; see `native/docs/slice-units/U4-fake-server.md`.
+//! sockets.
 //!
 //! It is a dev tool: the app never links it. [`FakeServer`] serves the scenarios in
 //! `native/fixtures/scenarios/` over HTTP and Socket.IO framing, from an in-memory state

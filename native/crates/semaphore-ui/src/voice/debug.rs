@@ -12,8 +12,8 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    ConnectionQuality, JoinFailureClass, ParticipantView, VoiceDiagnosticsView, VoiceStatus,
-    VoiceView,
+    ConnectionQuality, ParticipantView, VoiceDiagnosticsView, VoiceStatus, VoiceView,
+    join_failure_label,
 };
 use semaphore_design::LoungeIcon;
 use std::rc::Rc;
@@ -36,18 +36,6 @@ pub fn status_label(status: VoiceStatus) -> &'static str {
         VoiceStatus::Connecting => "Connecting",
         VoiceStatus::Connected => "Connected",
         VoiceStatus::Reconnecting => "Reconnecting",
-    }
-}
-
-pub fn failure_label(class: JoinFailureClass) -> &'static str {
-    match class {
-        JoinFailureClass::MediaUnreachable => "Media server unreachable",
-        JoinFailureClass::ServerUnreachable => "Server unreachable",
-        JoinFailureClass::Permission => "Not allowed",
-        JoinFailureClass::NotFound => "Not found",
-        JoinFailureClass::Session => "Session expired",
-        JoinFailureClass::ServerError => "Server error",
-        JoinFailureClass::Unknown => "Unknown",
     }
 }
 
@@ -383,7 +371,7 @@ pub fn voice_debug_panel(
 
     let failure = diagnostics.last_failure.as_ref().map(|failure| {
         section("Last failed join", cx)
-            .child(chips().child(chip(failure_label(failure.class), Tone::Bad, cx)))
+            .child(chips().child(chip(join_failure_label(failure.class), Tone::Bad, cx)))
             .child(text(Variant::Body2, failure.message.clone()).text_color(sem.role.text))
             .child(row(
                 "After",
@@ -479,6 +467,7 @@ pub fn voice_debug_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use semaphore_core::model::JoinFailureClass;
     use std::prelude::rust_2024::test;
 
     #[test]
@@ -499,7 +488,7 @@ mod tests {
             JoinFailureClass::ServerError,
             JoinFailureClass::Unknown,
         ] {
-            assert!(!failure_label(class).is_empty());
+            assert!(!join_failure_label(class).is_empty());
         }
     }
 }

@@ -8,6 +8,7 @@ import app.semaphorechat.android.kit.voice.GridBucket
 import app.semaphorechat.android.kit.voice.VoiceBadge
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.badges
+import app.semaphorechat.android.kit.voice.callTiles
 import app.semaphorechat.android.kit.voice.description
 import app.semaphorechat.android.kit.voice.gridBucket
 import app.semaphorechat.android.kit.voice.label
@@ -121,6 +122,33 @@ class VoiceModelsTest {
     }
 
     @Test
+    fun mutingSomeoneForYourselfIsItsOwnMarkAndComesLast() {
+        val person = VoiceParticipant("x", "X", serverMuted = true, deafened = true, volumePercent = 0)
+        assertEquals(listOf(VoiceBadge.ServerMuted, VoiceBadge.Deafened, VoiceBadge.MutedForYou), person.badges())
+        assertEquals("X, muted by a moderator, deafened, muted for you", person.description())
+        assertEquals(listOf(VoiceBadge.Muted, VoiceBadge.MutedForYou), VoiceParticipant("x", "X", muted = true, volumePercent = 0).badges())
+        // Quiet is not muted, and nobody mutes themselves for themselves.
+        assertEquals(emptyList<VoiceBadge>(), VoiceParticipant("x", "X", volumePercent = 1).badges())
+        assertEquals(emptyList<VoiceBadge>(), VoiceParticipant("x", "X", self = true, volumePercent = 0).badges())
+    }
+
+    @Test
+    fun onlySharingLeavesOutTheAvatarsUnlessThatLeavesNothing() {
+        fun keys(vararg people: VoiceParticipant) = callTiles(people.toList(), onlySharing = true).map { it.key }
+        val me = VoiceParticipant("me", "Me", self = true)
+        val avatar = VoiceParticipant("a", "A")
+        val camera = VoiceParticipant("c", "C", cameraTrack = "cam")
+        val watched = camera.copy(id = "w", cameraWatched = true)
+        val sharer = VoiceParticipant("s", "S", screenTrack = "screen")
+        // A camera or share not watched yet counts, as desktop's placeholder tiles do.
+        assertEquals(listOf("screen:s", "person:c", "person:w"), keys(me, avatar, camera, watched, sharer))
+        assertEquals(listOf("person:me"), keys(me.copy(cameraTrack = "cam-me"), avatar))
+        // Nobody sends video: everyone shows.
+        assertEquals(listOf("person:me", "person:a"), keys(me, avatar))
+        assertEquals(5, callTiles(listOf(me, avatar, camera, sharer)).size)
+    }
+
+    @Test
     fun badgesMostImportantFirst() {
         fun badges(server: Boolean = false, deaf: Boolean = false, muted: Boolean = false) =
             VoiceParticipant("x", "X", muted = muted, deafened = deaf, serverMuted = server).badges()
@@ -146,74 +174,11 @@ class VoiceModelsTest {
         assertEquals(true, micOff(call(serverMuted = true)))
         assertEquals(true, micOff(call(deafened = true, muted = true)))
 
-        assertEquals("Mute", micButtonLabel(call()))
-        assertEquals("Mute", micButtonLabel(call(deafened = true)))
-        assertEquals("Unmute", micButtonLabel(call(muted = true)))
-        assertEquals("Unmute", micButtonLabel(call(deafened = true, muted = true)))
-        assertEquals("Muted by a moderator", micButtonLabel(call(serverMuted = true)))
-
         assertEquals("Deafened · your mic is on", voiceStatusLine(call(deafened = true)))
         assertEquals("Connected", voiceStatusLine(call(deafened = true, muted = true)))
         assertEquals("Connected", voiceStatusLine(call(deafened = true, serverMuted = true)))
         assertEquals("Connected", voiceStatusLine(call()))
         assertEquals("Connecting…", voiceStatusLine(call(deafened = true).copy(status = CallStatus.Connecting)))
-    }
-
-    @Test
-    fun aCallWithoutTheMicPermissionOffersToAllowIt() {
-        val listening = VoiceCallModel("Lounge", CallStatus.Connected, emptyList(), muted = true, micAllowed = false)
-        assertEquals("Allow the microphone to speak", micButtonLabel(listening))
-        assertEquals("a moderator's mute still wins", "Muted by a moderator", micButtonLabel(listening.copy(serverMuted = true)))
-        assertEquals("Unmute", micButtonLabel(listening.copy(micAllowed = true)))
-    }
-
-    @Test
-    fun theTalkButtonSaysWhatTheMicIsDoing() {
-        fun call(
-            held: Boolean = false,
-            muted: Boolean = false,
-            serverMuted: Boolean = false,
-            micAllowed: Boolean = true,
-            status: CallStatus = CallStatus.Connected,
-        ) = VoiceCallModel(
-            "Lounge",
-            status,
-            emptyList(),
-            muted = muted,
-            serverMuted = serverMuted,
-            micAllowed = micAllowed,
-            pushToTalk = true,
-            pushToTalkHeld = held,
-        )
-
-        assertEquals("Hold to talk", pushToTalkButtonLabel(call()))
-        assertEquals("Hold", pushToTalkCaption(call()))
-        assertEquals("Not talking", pushToTalkButtonState(call()))
-        assertEquals(true, pushToTalkButtonEnabled(call()))
-        assertEquals(true, pushToTalkCanHold(call()))
-
-        assertEquals("Talking", pushToTalkButtonLabel(call(held = true)))
-        assertEquals("Talking", pushToTalkCaption(call(held = true)))
-        assertEquals("Talking", pushToTalkButtonState(call(held = true)))
-
-        // Muted stays muted, but a tap can unmute: the talk button becomes the mute button.
-        assertEquals("Unmute", pushToTalkButtonLabel(call(held = true, muted = true)))
-        assertEquals("Muted", pushToTalkCaption(call(held = true, muted = true)))
-        assertEquals("Muted", pushToTalkButtonState(call(held = true, muted = true)))
-        assertEquals(false, pushToTalkCanHold(call(muted = true)))
-        assertEquals("a muted button can still be tapped", true, pushToTalkButtonEnabled(call(muted = true)))
-
-        // Without the mic permission a tap asks for it.
-        assertEquals(MIC_PERMISSION_LABEL, pushToTalkButtonLabel(call(micAllowed = false)))
-        assertEquals(false, pushToTalkCanHold(call(micAllowed = false)))
-        assertEquals(true, pushToTalkButtonEnabled(call(micAllowed = false)))
-
-        // A moderator's mute cannot be lifted from here: the button stays disabled.
-        assertEquals("Muted by a moderator", pushToTalkButtonLabel(call(serverMuted = true)))
-        assertEquals("Muted by a moderator", pushToTalkButtonState(call(serverMuted = true)))
-        assertEquals(false, pushToTalkButtonEnabled(call(serverMuted = true)))
-
-        assertEquals(false, pushToTalkButtonEnabled(call(status = CallStatus.Connecting)))
     }
 
     @Test
@@ -249,8 +214,8 @@ class VoiceModelsTest {
         assertEquals("12 here", hereLine(12))
         assertNull(prejoinCountLine(null))
         assertEquals("Nobody's here yet", prejoinCountLine(emptyList()))
-        assertEquals("1 person here", prejoinCountLine(listOf(PersonItem("a", "A"))))
-        assertEquals("2 people here", prejoinCountLine(listOf(PersonItem("a", "A"), PersonItem("b", "B"))))
+        assertEquals("1 person here", prejoinCountLine(listOf(PrejoinPerson("a", "A"))))
+        assertEquals("2 people here", prejoinCountLine(listOf(PrejoinPerson("a", "A"), PrejoinPerson("b", "B"))))
     }
 
     @Test
@@ -281,18 +246,6 @@ class VoiceModelsTest {
         assertEquals("a room that only listens has nothing to allow", false, showMicSettingsAlert(base.copy(mode = JoinMode.ListenOnly, micDenied = true)))
         assertEquals(false, showMicSettingsAlert(base.copy(mode = JoinMode.None, micDenied = true)))
         assertEquals("You're in “Gaming”. Joining moves you here.", elsewhereNote("Gaming"))
-    }
-
-    @Test
-    fun callEnded() {
-        val lost = CallEndedModel("Lounge", whileReconnecting = true)
-        val over = CallEndedModel("Lounge", whileReconnecting = false)
-        assertEquals("Lost connection to voice and could not reconnect", callEndedTitle(lost))
-        assertEquals("Check your connection, then try again.", callEndedMessage(lost))
-        assertEquals(true, lost.retry())
-        assertEquals("The call ended", callEndedTitle(over))
-        assertEquals("You're no longer in the voice call.", callEndedMessage(over))
-        assertEquals(false, over.retry())
     }
 
     @Test

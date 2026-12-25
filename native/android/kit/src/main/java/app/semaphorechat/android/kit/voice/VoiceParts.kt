@@ -101,14 +101,9 @@ const val TILE_OPTIONS_ACTION = "Show options"
 /** The push-to-talk button's name: it opens the mic only while it is held down. */
 const val PUSH_TO_TALK_BUTTON = "Hold to talk"
 
-/** The push-to-talk button's name while the user muted themselves: a tap turns the mic back on. */
-const val UNMUTE_BUTTON = "Unmute"
-
-/** The push-to-talk button's name while the device has not given the app the mic permission. */
-const val MIC_PERMISSION_BUTTON = "Allow the microphone to speak"
-
-/** The push-to-talk button's name under a moderator's mute, which the user cannot lift. */
-const val MUTED_BY_MODERATOR = "Muted by a moderator"
+/** The large and fullscreen share's speaker button, while the share has sound. */
+const val MUTE_STREAM = "Mute stream"
+const val UNMUTE_STREAM = "Unmute stream"
 
 /** The flip button's name, shown while your camera is on. */
 const val SWITCH_CAMERA = "Switch camera"
@@ -126,18 +121,27 @@ data class VideoTileRequest(
 )
 
 /** A mark on a person's avatar. */
-enum class VoiceBadge { ServerMuted, Deafened, Muted }
+enum class VoiceBadge { ServerMuted, Deafened, Muted, MutedForYou }
 
 /**
  * The marks a person wears, most important first: a moderator's mute always shows; deafened
- * replaces muted (the headphones say more).
+ * replaces muted (the headphones say more). Your own "Mute for me" of them comes last.
  */
-fun voiceBadges(serverMuted: Boolean, deafened: Boolean, muted: Boolean): List<VoiceBadge> = buildList {
+fun voiceBadges(
+    serverMuted: Boolean,
+    deafened: Boolean,
+    muted: Boolean,
+    mutedForYou: Boolean = false,
+): List<VoiceBadge> = buildList {
     if (serverMuted) add(VoiceBadge.ServerMuted)
     if (deafened) add(VoiceBadge.Deafened) else if (muted && !serverMuted) add(VoiceBadge.Muted)
+    if (mutedForYou) add(VoiceBadge.MutedForYou)
 }
 
-fun VoiceParticipant.badges(): List<VoiceBadge> = voiceBadges(serverMuted, deafened, muted)
+/** You play them at 0% ("Mute for me"). */
+val VoiceParticipant.mutedForYou: Boolean get() = !self && volumePercent == 0
+
+fun VoiceParticipant.badges(): List<VoiceBadge> = voiceBadges(serverMuted, deafened, muted, mutedForYou)
 
 /** Sharing their screen: the Live mark. Never yourself, as the phone does not share. */
 val VoiceParticipant.live: Boolean get() = screenTrack != null && !self
@@ -174,6 +178,7 @@ fun voiceDescription(name: String, speaking: Boolean, badges: List<VoiceBadge>):
                     VoiceBadge.ServerMuted -> "muted by a moderator"
                     VoiceBadge.Deafened -> "deafened"
                     VoiceBadge.Muted -> "muted"
+                    VoiceBadge.MutedForYou -> "muted for you"
                 }
             }
         ).joinToString(", ")

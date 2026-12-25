@@ -7,10 +7,14 @@
 
 package app.semaphorechat.android
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
 import android.provider.MediaStore
 import android.util.Log
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -21,10 +25,12 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.kit.chat.AttachmentText
+import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.screens.ChatText
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.ShareText
@@ -44,6 +50,7 @@ import org.junit.runner.RunWith
  * provider, another package's, which is what the Files app shares) and a line of text are sent
  * with `SEND` to the share target, as the system's share sheet does; the "Share to" picker shows,
  * #general is picked, and the channel opens with the text and the file in its composer, unsent.
+ * A picture pasted from the clipboard joins them.
  * Then the attach sheet's camera rows: shown when a camera app answers, and Take a photo hands
  * over to it (the camera app itself is not driven: the emulator image may have none).
  */
@@ -100,6 +107,18 @@ class DeviceShareTest {
         return uri
     }
 
+    /** A small picture among the phone's images, as a gallery's copy would name it. */
+    private fun downloadedPicture(name: String): android.net.Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        }
+        val resolver = context.contentResolver
+        val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)) { "MediaStore refused the picture" }
+        resolver.openOutputStream(uri)!!.use { Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return uri
+    }
+
     @Test
     fun aSharedFileAndTextLandInThePickedChannelUnsent() {
         val server = argument("server")
@@ -145,6 +164,21 @@ class DeviceShareTest {
         // Unsent: the words are only in the field.
         assertTrue(compose.onAllNodes(hasText("Look at this file")).fetchSemanticsNodes().size == 1)
         context.contentResolver.delete(uri, null, null)
+
+        // A picture on the clipboard, pasted into the field (the system's paste, which the menu
+        // and Ctrl+V run): it joins the tray as a picked file does, and the words stay.
+        val pictureName = "paste-${System.currentTimeMillis()}.png"
+        val picture = downloadedPicture(pictureName)
+        instrumentation.runOnMainSync {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(context.contentResolver, "picture", picture))
+        }
+        compose.onNode(hasTestTag(ComposerText.FIELD_TAG)).performSemanticsAction(SemanticsActions.PasteText)
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { composer.state.value.files.size == 2 }
+        assertEquals(listOf(name, pictureName), composer.state.value.files.map { it.name })
+        DeviceUi.waitUntilAtLeastOneExists(compose, hasText(pictureName), DeviceSignIn.timeoutMs)
+        assertEquals("Look at this file", composer.draft.text)
+        composer.removeFile(1)
+        context.contentResolver.delete(picture, null, null)
 
         // The attach sheet's camera rows follow whether a camera app answers.
         val camera = Intent(MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(context.packageManager)

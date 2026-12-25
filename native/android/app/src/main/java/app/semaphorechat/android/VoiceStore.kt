@@ -13,7 +13,10 @@ import app.semaphorechat.android.kit.voice.AudioOutputOption
 import app.semaphorechat.android.kit.voice.StreamKind
 import app.semaphorechat.android.kit.voice.VideoSurface
 import app.semaphorechat.android.kit.voice.VideoTileRequest
+import app.semaphorechat.android.screens.ControlAction
+import app.semaphorechat.android.screens.ControlState
 import app.semaphorechat.android.screens.CallEndedModel
+import app.semaphorechat.android.screens.CallFocus
 import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.JoinAction
@@ -54,6 +57,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,6 +70,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.selects.select
+import uniffi.semaphore.CallHost
+import uniffi.semaphore.PushToTalk
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.LocalShare
 import uniffi.semaphore.SessionState
@@ -73,7 +79,6 @@ import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.VoiceJoinOptions
-import uniffi.semaphore.VoicePreJoinView
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.VoiceStatus
 import uniffi.semaphore.VoiceView
@@ -81,6 +86,7 @@ import uniffi.semaphore.WatchKind
 import uniffi.semaphore.WatchedStream
 import uniffi.semaphore.JoinFailure
 import uniffi.semaphore.VoiceDiagnosticsView
+import uniffi.semaphore.VoiceEnded
 import app.semaphorechat.android.screens.CallDetailsModel
 import app.semaphorechat.android.screens.JoinFailureNotice
 import kotlinx.coroutines.CancellationException
@@ -94,7 +100,7 @@ private const val TAG = "SemaphoreVoice"
 interface VoiceCore {
     fun view(): VoiceView
 
-    fun prejoin(communityId: String, channelId: String): VoicePreJoinView
+    fun prejoin(communityId: String, channelId: String): PrejoinRead
 
     suspend fun join(channelId: String, options: VoiceJoinOptions)
 
@@ -108,7 +114,13 @@ interface VoiceCore {
 
     suspend fun setMuted(muted: Boolean)
 
+    /** When my timeout in the call's channel ends, while one runs. */
+    fun timedOutUntilMs(): Long? = null
+
     suspend fun setDeafened(deafened: Boolean)
+
+    /** A person's own press on Mute or Unmute: unlike [setMuted], an unmute undeafens too. */
+    suspend fun pressMute(muted: Boolean)
 
     /** Subscribes the tiles on screen and pauses the rest. */
     fun setVideoDemands(demands: List<VideoDemand>)
@@ -164,8 +176,8 @@ interface VoiceCore {
 class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override fun view(): VoiceView = core.voice()
 
-    override fun prejoin(communityId: String, channelId: String): VoicePreJoinView =
-        core.voicePrejoin(communityId, channelId)
+    override fun prejoin(communityId: String, channelId: String): PrejoinRead =
+        prejoinRead(core.voicePrejoin(communityId, channelId), core.channels(communityId))
 
     override suspend fun join(channelId: String, options: VoiceJoinOptions) =
         core.joinVoiceWith(channelId, options)
@@ -177,7 +189,11 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
 
     override suspend fun leave() = core.leaveVoice()
 
+    override fun timedOutUntilMs(): Long? = core.voiceTimedOutUntilMs()
+
     override suspend fun setMuted(muted: Boolean) = core.setMuted(muted)
+
+    override suspend fun pressMute(muted: Boolean) = core.pressMute(muted)
 
     override suspend fun setDeafened(deafened: Boolean) = core.setDeafened(deafened)
 
@@ -242,11 +258,20 @@ interface CallPlatform {
     /** [CallService.micDowngraded]: the mic foreground type was refused after the start. */
     val micDowngraded: StateFlow<Boolean>
 
+    /**
+     * Restarts the call's service with the microphone type and waits for its answer: true when
+     * Android gave it the microphone. Only while the app is visible.
+     */
+    suspend fun startWithMic(room: String, muted: Boolean, cameraOn: Boolean, onHold: Boolean): Boolean
+
     /** [CallService.startsRefused]: a start that was taken, and then refused the foreground. */
     val startsRefused: StateFlow<Int> get() = MutableStateFlow(0)
 
     /** Where this device keeps the volumes set per person; null keeps them in memory only. */
     val volumes: ParticipantVolumeStorage? get() = null
+
+    /** Where this device keeps how the call view is shown; null keeps it in memory only. */
+    val callView: CallViewStorage? get() = null
 
     companion object {
         /** A platform with no call service: the tests that do not start one. */
@@ -255,18 +280,32 @@ interface CallPlatform {
             override suspend fun stop() = Unit
             override suspend fun updateMuted(muted: Boolean) = Unit
             override suspend fun updateCamera(cameraOn: Boolean) = Unit
+            override suspend fun startWithMic(room: String, muted: Boolean, cameraOn: Boolean, onHold: Boolean) = false
             override val micDowngraded: StateFlow<Boolean> = MutableStateFlow(false)
         }
     }
 }
 
+/** How long a restart of the call service may take to answer. */
+private const val START_ANSWER_MS = 5_000L
+
 /** [CallPlatform] over [CallService] and this process (the app's one). */
 class AndroidCallPlatform(private val context: Context) : CallPlatform {
     override val volumes: ParticipantVolumeStorage = PrefsParticipantVolumes(context)
+    override val callView: CallViewStorage = PrefsCallView(context)
 
     /** On the main thread, while the activity is visible (the store calls it from the join press). */
     override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean, onHold: Boolean): Boolean =
         withContext(UiDispatcher) { CallService.start(context, room, micAllowed, muted, cameraOn, onHold) }
+
+    /** The same start with the mic type, and then the service's answer to it. */
+    override suspend fun startWithMic(room: String, muted: Boolean, cameraOn: Boolean, onHold: Boolean): Boolean =
+        withContext(UiDispatcher) {
+            val before = CallService.startsAnswered.value
+            if (!CallService.start(context, room, true, muted, cameraOn, onHold)) return@withContext false
+            val answered = withTimeoutOrNull(START_ANSWER_MS) { CallService.startsAnswered.first { it != before } }
+            answered != null && !CallService.micDowngraded.value
+        }
 
     // All three go through the main thread one at a time (the store awaits each), so a start, a
     // stop and a mute update cannot reorder.
@@ -379,6 +418,13 @@ data class VoiceRoomRef(val communityId: String?, val channelId: String) : CallR
 /** A DM or group DM's call: its room is the DM group. */
 data class DmCallRef(val dmGroupId: String) : CallRoomRef
 
+/** The id that names the room: the channel's, or the DM group's. */
+private val CallRoomRef.id: String
+    get() = when (this) {
+        is VoiceRoomRef -> channelId
+        is DmCallRef -> dmGroupId
+    }
+
 /** The call that ended on its own, with what core needs to join it again. */
 data class EndedCall(val model: CallEndedModel, val room: CallRoomRef, val options: VoiceJoinOptions)
 
@@ -483,6 +529,16 @@ class VoiceStore(
     /** The engine gave up publishing the mic (#1481). */
     val micUnpublished: StateFlow<Boolean> get() = engineControls.micUnpublished
 
+    /** The stream of this call shown large, if any: cleared when the call or that stream ends. */
+    val focus = CallFocus()
+
+    /** The room [focus] and the volumes from before a mute belong to. */
+    private var focusRoom: String? = null
+
+    /** What a mute silenced, per person: their voice's and their share's volume (desktop's `muted_from`). */
+    private val userMutedFrom = mutableMapOf<String, Int>()
+    private val streamMutedFrom = mutableMapOf<String, Int>()
+
     /** Where a joined (or retried) call opens: the app pushes `Route.Voice` or `Route.DmCall`. */
     @Volatile
     var onJoined: (CallRoomRef) -> Unit = {}
@@ -550,6 +606,19 @@ class VoiceStore(
     /** The name of the room the call is in (the sheet's own name is the sheet's, not the call's). */
     @Volatile
     private var callRoomName = ""
+
+    /**
+     * The room last asked for, by id, and its name. A join that ends before it is in puts
+     * [callRoomName] back, but core's ending is still that room's.
+     */
+    @Volatile
+    private var askedRoom: Pair<String, String>? = null
+
+    /**
+     * Core's ending and the name it was first shown under: a later read keeps it, whatever room
+     * was asked for since, so a dismissed notice stays equal to itself.
+     */
+    private var endedName: Pair<VoiceEnded, String>? = null
     @Volatile
     private var lastMicAllowed = true
 
@@ -631,6 +700,9 @@ class VoiceStore(
     private var pushToTalkMode = mediaSettings?.value?.inputMode == InputMode.PushToTalk
     private var pushToTalkHeld = false
 
+    /** What the buttons were last drawn from, to redraw them when only the talk button moved. */
+    private var drawn: Pair<VoiceView, CallHost>? = null
+
     /** The replay retry waiting, and the time core asked for it at. */
     private var replayRetry: Pair<ULong, Job>? = null
 
@@ -645,6 +717,7 @@ class VoiceStore(
 
     /** The volumes kept per person on this device, pushed into core before every join. */
     private val volumes: ParticipantVolumeStorage = platform.volumes ?: MemoryParticipantVolumes()
+    private val callView: CallViewStorage = platform.callView ?: MemoryCallView()
 
     /**
      * The server signed in to (AppModel sets it, as it does the community-add store's): with our
@@ -676,9 +749,19 @@ class VoiceStore(
                 .collectMerged { refresh() }
         }
         work.launch { refresh() }
+        // People arrive, leave and are muted while the sheet is open (and may not be known yet
+        // when it opens).
+        work.launch {
+            events.filterIsInstance<CoreEvent.ViewChanged>()
+                .filter { it.view == ViewKey.Voice }
+                .collectMerged { rereadPrejoin() }
+        }
         // Without its service the call dies, silently, once the app is off screen: say so instead.
         val refusedBefore = platform.startsRefused.value
         work.launch { platform.startsRefused.filter { it != refusedBefore }.collect { serviceRefused() } }
+        // A mic that failed, or works again, changes the mic button.
+        work.launch { platform.micDowngraded.drop(1).collect { refresh() } }
+        work.launch { engineControls.micUnpublished.drop(1).collect { refresh() } }
         // Route changes (a headset, Telecom's endpoint) update the bar's output and an open sheet.
         work.launch { outputs.changes.collect { if (callState.value != null) refresh() } }
         // The input mode is live: changing it in Settings updates the bar, and leaving push to
@@ -690,7 +773,7 @@ class VoiceStore(
                     if (mode == pushToTalkMode) return@collect
                     pushToTalkMode = mode
                     if (!mode) releasePushToTalk()
-                    callState.value = callState.value?.copy(pushToTalk = mode, pushToTalkHeld = pushToTalkHeld)
+                    redraw()
                 }
             }
         }
@@ -698,19 +781,37 @@ class VoiceStore(
 
     /**
      * The talk button went down, or came up (a pointer cancel or the bar leaving the screen comes
-     * as a release). Only a call in push to talk with a usable mic holds the gate open.
+     * as a release). Only a press core would show as "Talking" opens the gate: none while the call
+     * is joining or rejoining, or the mic can't be used.
      */
     fun setPushToTalkHeld(held: Boolean) {
         work.launch {
-            val call = callState.value
-            val wanted = held && pushToTalkMode && call != null &&
-                call.status != CallStatus.Connecting && call.micAllowed && !micOff(call)
+            val wanted = held && pushToTalkMode && callState.value != null && !platform.micDowngraded.value && wouldTalk()
             if (wanted == pushToTalkHeld) return@launch
             pushToTalkHeld = wanted
             runCatching { AppLog.d(TAG, "push to talk ${if (wanted) "pressed" else "released"}") }
             engineControls.setPushToTalkHeld(wanted)
-            callState.value = callState.value?.copy(pushToTalkHeld = wanted)
+            redraw()
         }
+    }
+
+    private fun wouldTalk(): Boolean {
+        val (view, host) = drawn ?: return false
+        val mic = callControlsModel(view, host.copy(pushToTalk = PushToTalk(key = null, held = true)))?.mic
+        return mic?.action == ControlAction.Hold && mic.state == ControlState.On
+    }
+
+    /** The talk button or the input mode changed: the buttons again, without a read of core. */
+    private fun redraw() {
+        val (view, last) = drawn ?: return
+        val host = last.copy(pushToTalk = PushToTalk(key = null, held = pushToTalkHeld).takeIf { pushToTalkMode })
+        val controls = callControlsModel(view, host) ?: return
+        drawn = view to host
+        callState.value = callState.value?.copy(
+            pushToTalk = pushToTalkMode,
+            pushToTalkHeld = pushToTalkHeld,
+            controls = controls,
+        )
     }
 
     /** Switches the camera the call captures from (a flip); the engine keeps it for the call. */
@@ -723,7 +824,7 @@ class VoiceStore(
         pushToTalkHeld = false
         runCatching { AppLog.d(TAG, "push to talk released") }
         engineControls.setPushToTalkHeld(false)
-        callState.value = callState.value?.copy(pushToTalkHeld = false)
+        redraw()
     }
 
     /** The room the app is in, for the call bar to open and for a retry. */
@@ -759,9 +860,20 @@ class VoiceStore(
             joinErrorState.value = null
             dmJoin = null
             prejoinRoom = VoiceRoomRef(communityId, channelId)
-            val view = runCatching { core.prejoin(communityId, channelId) }.getOrNull() ?: return@launch
-            prejoinState.value = prejoinModel(view, micDenied)
+            val read = runCatching { core.prejoin(communityId, channelId) }.getOrNull() ?: return@launch
+            prejoinState.value = prejoinModel(read, micDenied)
         }
+    }
+
+    /** Reads the open sheet again, keeping what the sheet itself knows: the mic and a running join. */
+    private fun rereadPrejoin() {
+        val room = prejoinRoom ?: return
+        val community = room.communityId ?: return
+        val read = runCatching { core.prejoin(community, room.channelId) }.getOrNull() ?: return
+        // Closed, or another room's, by the time core answered.
+        if (prejoinRoom != room) return
+        val shown = prejoinState.value ?: return
+        prejoinState.value = prejoinModel(read, shown.micDenied).copy(joiningMuted = shown.joiningMuted)
     }
 
     /** The sheet closed. A join already on its way still finishes and opens the call. */
@@ -1046,6 +1158,7 @@ class VoiceStore(
         // The room, its name and video are set before the feed sees the room: Telecom gets them
         // at once, while the join itself runs on.
         callRoomName = name
+        askedRoom = room.id to name
         lastMicAllowed = micAllowed
         callVideo = video
         publishRoom(room)
@@ -1151,7 +1264,7 @@ class VoiceStore(
     /** An answer that joined nothing, for [why]: the failed-join alert, whose Retry asks again. */
     private fun refuseAnswer(dm: DmJoin, muted: Boolean, micAllowed: Boolean, why: String) {
         retryTarget = RetryTarget.Join(dm, muted, micAllowed)
-        joinErrorState.value = JoinFailureNotice(kind = null, fallback = why)
+        joinErrorState.value = unclassifiedFailure(why)
     }
 
     /** The answer's call is over, or could not be checked: said already, and nothing was joined. */
@@ -1206,6 +1319,8 @@ class VoiceStore(
         work.launch {
             val now = participant(id)?.volumePercent?.toInt() ?: return@launch
             val account = account() ?: return@launch
+            // Dragged to 0: unmuting goes back to where the drag started, still the kept one.
+            if (now == 0) rememberMuted(userMutedFrom, id, runCatching { volumes.load(account).user[id] }.getOrNull() ?: 100)
             runCatching { volumes.saveUser(account, id, now) }
         }
     }
@@ -1218,17 +1333,50 @@ class VoiceStore(
         work.launch {
             val now = participant(id)?.screenShareVolumePercent?.toInt() ?: return@launch
             val account = account() ?: return@launch
+            if (now == 0) rememberMuted(streamMutedFrom, id, runCatching { volumes.load(account).stream[id] }.getOrNull() ?: 100)
             runCatching { volumes.saveStream(account, id, now) }
         }
     }
 
-    /** "Mute for me": silence, or back to 100% (desktop's and the web's toggle), kept at once. */
+    private fun rememberMuted(from: MutableMap<String, Int>, id: String, percent: Int) {
+        if (percent > 0) from[id] = percent
+    }
+
+    /** "Mute for me": silence, or back to the volume from before it (else 100%), kept at once. */
     fun setMutedForMe(id: String, muted: Boolean) {
-        val percent = if (muted) 0 else 100
         work.launch {
+            val percent = if (muted) {
+                participant(id)?.volumePercent?.toInt()?.let { rememberMuted(userMutedFrom, id, it) }
+                0
+            } else {
+                userMutedFrom.remove(id) ?: 100
+            }
             core.setParticipantVolume(id, percent)
             val account = account() ?: return@launch
             runCatching { volumes.saveUser(account, id, percent) }
+        }
+    }
+
+    /** "Only show people sharing" (Call options): the call view's tiles follow at once. */
+    fun setOnlySharing(on: Boolean) {
+        work.launch {
+            runCatching { callView.onlySharing = on }
+            refresh()
+        }
+    }
+
+    /** "Mute stream": their share's sound at 0%, or back to the volume from before (else 100%), kept at once. */
+    fun setStreamMuted(id: String, muted: Boolean) {
+        work.launch {
+            val percent = if (muted) {
+                participant(id)?.screenShareVolumePercent?.toInt()?.let { rememberMuted(streamMutedFrom, id, it) }
+                0
+            } else {
+                streamMutedFrom.remove(id) ?: 100
+            }
+            core.setScreenShareVolume(id, percent)
+            val account = account() ?: return@launch
+            runCatching { volumes.saveStream(account, id, percent) }
         }
     }
 
@@ -1314,11 +1462,36 @@ class VoiceStore(
     fun toggleMute() {
         work.launch {
             if (resumeIfHeld()) return@launch
+            val (_, host) = drawn ?: return@launch
             val view = core.view()
-            if (!view.muted && view.serverMuted) return@launch
-            runCatching { core.setMuted(!view.muted) }
+            val muted = when {
+                // Joining or answering: the call bar's Mute still counts for the call about to start
+                // (core may know of no call yet).
+                host.onlyLeave -> !view.muted
+                else -> when (callControlsModel(view, host)?.mic?.action) {
+                    ControlAction.TurnOn -> false
+                    ControlAction.TurnOff -> true
+                    else -> return@launch
+                }
+            }
+            // Opens only once Android gave the service the mic it had refused.
+            if (muted || micGiven()) runCatching { core.pressMute(muted) }
             refresh()
         }
+    }
+
+    /**
+     * False while Android refuses the call's service the mic ([CallPlatform.micDowngraded]). Asks
+     * again, which only works with the app on screen.
+     */
+    private suspend fun micGiven(): Boolean =
+        !platform.micDowngraded.value || (inForeground() && startWithMic(muted = true))
+
+    private suspend fun startWithMic(muted: Boolean): Boolean {
+        deferredStart = null
+        val given = platform.startWithMic(callRoomName, muted, cameraOn = notifiedCamera == true, onHold = callOnHold())
+        if (given) serviceUp = true
+        return given
     }
 
     /** Deafen or undeafen: core mutes the mic with it, and the server hears of it too. While on hold, this resumes. */
@@ -1383,7 +1556,7 @@ class VoiceStore(
         serviceUp = false
         leaveCall()
         retryTarget = lastTarget
-        joinErrorState.value = JoinFailureNotice(kind = null, fallback = SERVICE_REFUSED)
+        joinErrorState.value = unclassifiedFailure(SERVICE_REFUSED)
     }
 
     /** Retry a call that ended on its own, as core said it was left (same mute, same deafen). */
@@ -1399,6 +1572,7 @@ class VoiceStore(
             lastTarget = RetryTarget.Ended(ended)
             val previous = Triple(callRoomName, lastMicAllowed, callVideo)
             callRoomName = ended.model.roomName
+            askedRoom = ended.room.id to ended.model.roomName
             callVideo = ended.room is DmCallRef && callVideo
             // Only while the app is visible; in the background it waits for the next foreground.
             // Deafened shuts the mic too, whatever the user's own mute says.
@@ -1642,8 +1816,14 @@ class VoiceStore(
         if (call.onHold || callOnHold()) {
             startService(callRoomName, micAllowed = true, muted = call.muted)
         } else {
-            startService(callRoomName, micAllowed = true, muted = false)
-            runCatching { core.setMuted(false) }
+            val given = if (inForeground()) {
+                startWithMic(muted = false)
+            } else {
+                // Waits for the app to come back; a refusal then closes the mic again.
+                startService(callRoomName, micAllowed = true, muted = false)
+                true
+            }
+            if (given) runCatching { core.pressMute(false) }
         }
         refresh()
     }
@@ -1667,7 +1847,13 @@ class VoiceStore(
 
     /** [refresh]'s body, only under [refreshing]: nothing in it may call [refresh] and wait. */
     private suspend fun readAndReport() {
-        val view = core.view()
+        var view = core.view()
+        // Android took the call without its microphone: the mic is closed through core, whatever
+        // just opened it, so the server and every button say what is so.
+        if (platform.micDowngraded.value && view.status != VoiceStatus.DISCONNECTED && !view.micOff) {
+            runCatching { core.setMuted(true) }
+            view = core.view()
+        }
         // A call moving into CONNECTING is joining (again): the engine starts with no watches and
         // no demands, so the CONNECTED view hands both over again.
         if (view.status == VoiceStatus.CONNECTING && lastStatus != VoiceStatus.CONNECTING) demandsStale = true
@@ -1675,8 +1861,6 @@ class VoiceStore(
         val communityId = (currentRoom as? VoiceRoomRef)?.communityId
         val room = view.room?.let { voiceRoomRef(it, communityId) }
         val output = outputs.selectedKind()?.toKit()
-        // A room that lets us only listen has no mic to ask the permission for.
-        val micAllowed = lastMicAllowed || !view.local.maySpeak
         val channelId = (view.room as? VoiceRoom.Channel)?.channelId
         callChannelId = channelId
         val moderation = channelId?.let { runCatching { core.moderation(it) }.getOrNull() } ?: CallModeration()
@@ -1701,34 +1885,51 @@ class VoiceStore(
         val shown = answering?.takeIf { view.status == VoiceStatus.DISCONNECTED }?.let { mine ->
             (mine.room as? DmCallRef)?.let { view.answering(it.dmGroupId) }
         } ?: view
+        val host = callHost(
+            micAllowed = lastMicAllowed,
+            cameraAllowed = cameraAllowed(),
+            micFailed = platform.micDowngraded.value || engineControls.micUnpublished.value,
+            talkHeld = pushToTalkHeld.takeIf { pushToTalkMode },
+            timedOutUntil = runCatching { core.timedOutUntilMs() }.getOrNull()?.let(::shortTime),
+            onHold = onHold,
+            onlyLeave = shown.status == VoiceStatus.CONNECTING,
+        )
+        drawn = (shown to host).takeIf { shown.status != VoiceStatus.DISCONNECTED }
         val model = voiceCallModel(
             shown,
             callRoomName,
             output,
-            micAllowed,
-            cameraAllowed = cameraAllowed(),
+            host,
             videoSurface = videoSurface,
             waitingFor = callRoomName,
-            onHold = onHold,
             watched = watches.streams,
             soundboardMuted = runCatching { core.soundboardMuted() }.getOrDefault(emptySet()),
-        )
+        )?.copy(communityId = (room as? VoiceRoomRef)?.communityId)
         // Someone who left takes their open sheet with them.
         if (model == null || model.participants.none { it.id == sheet?.id }) sheet = null
         dropStaleRemove(model, moderation)
-        // A mic that cannot talk now cannot hold the gate: no call, a mute (ours or a moderator's),
-        // no permission, or a join still connecting.
-        if (model == null || model.status == CallStatus.Connecting || !model.micAllowed || micOff(model)) {
+        // A mic button that is no longer the talk button cannot hold the gate: no call, a mute, a
+        // failed mic and so on. A hold already down stays through a rejoin, as desktop's key does.
+        if (model == null || model.controls.mic.action != ControlAction.Hold) {
             releasePushToTalk()
         }
         // A refused Resume only matters while the call is held.
         if (!onHold) resumeRefused = false
+        // The large stream and the volumes from before a mute are one call's.
+        if (room?.id != focusRoom) {
+            focusRoom = room?.id
+            focus.toGrid()
+            userMutedFrom.clear()
+            streamMutedFrom.clear()
+        }
+        focus.forgetIfGone(model)
         callState.value = model?.copy(
             error = model.error ?: RESUME_REFUSED_TEXT.takeIf { resumeRefused },
             moderation = moderation,
             sheet = sheet,
             pushToTalk = pushToTalkMode,
             pushToTalkHeld = pushToTalkHeld,
+            onlySharing = runCatching { callView.onlySharing }.getOrDefault(false),
         )
         if (detailsLoop != null) publishDetails()
         scheduleReplayRetry(view.replayRetryAtMs)
@@ -1748,8 +1949,14 @@ class VoiceStore(
                 } else {
                     ended.options
                 }
-                EndedCall(voiceEndedModel(ended, callRoomName), voiceRoomRef(ended.room, communityId), options)
+                val endedRoom = voiceRoomRef(ended.room, communityId)
+                val name = endedName?.takeIf { it.first == ended }?.second
+                    ?: askedRoom?.takeIf { it.first == endedRoom.id }?.second
+                    ?: callRoomName
+                endedName = ended to name
+                EndedCall(voiceEndedModel(ended, name), endedRoom, options)
             }
+            if (view.ended == null) endedName = null
             // A notice the user dismissed stays dismissed while core still holds the same ending.
             endedState.value = ended?.takeIf { it != dismissed && answering == null }
             currentRoom = null

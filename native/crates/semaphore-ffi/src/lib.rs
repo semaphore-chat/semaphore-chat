@@ -1607,6 +1607,10 @@ impl SemaphoreCore {
         })
     }
 
+    pub fn room_close_ends_call(&self) -> bool {
+        self.sync(move |core| core.room_close_ends_call())
+    }
+
     pub async fn voice_token(&self) -> Result<String, CoreError> {
         self.run(move |core| async move { core.voice_token().await })
             .await
@@ -1621,6 +1625,12 @@ impl SemaphoreCore {
 
     pub async fn set_muted(&self, muted: bool) -> Result<(), CoreError> {
         self.run(move |core| async move { core.set_muted(muted).await })
+            .await
+    }
+
+    /// A person's own press: as `set_muted`, and an unmute while deafened undeafens too.
+    pub async fn press_mute(&self, muted: bool) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.press_mute(muted).await })
             .await
     }
 

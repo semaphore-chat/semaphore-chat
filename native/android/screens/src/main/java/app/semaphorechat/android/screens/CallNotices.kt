@@ -24,23 +24,16 @@ import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 
-/** `VoiceView.ended`: the call that is over, and whether it was lost while reconnecting. */
-data class CallEndedModel(val roomName: String, val whileReconnecting: Boolean)
-
-/** The title and text of the call-ended notice (the desktop's `ended_notice`). */
-fun callEndedTitle(model: CallEndedModel): String =
-    if (model.whileReconnecting) "Lost connection to voice and could not reconnect" else "The call ended"
-
-fun callEndedMessage(model: CallEndedModel): String =
-    if (model.whileReconnecting) "Check your connection, then try again." else "You're no longer in the voice call."
-
-/** Only a call lost while reconnecting offers Retry. */
-fun CallEndedModel.retry(): Boolean = whileReconnecting
-
 /**
- * The "call ended" notice (the desktop's `ended_notice`): what happened, with Retry when the call
- * was lost while reconnecting, and Dismiss.
+ * A call notice's words, as core has them (`call_ended_notice`, `join_failed_notice`), so both
+ * native apps say the same. [retry] is offered only where trying again can help.
  */
+data class CallNoticeModel(val severity: AlertSeverity, val title: String, val message: String, val retry: Boolean)
+
+/** `VoiceView.ended`: the call that is over, and why. */
+data class CallEndedModel(val roomName: String, val notice: CallNoticeModel)
+
+/** The "call ended" notice: what happened, with Retry where it can help, and Dismiss. */
 @Composable
 fun CallEndedNotice(
     model: CallEndedModel,
@@ -49,10 +42,10 @@ fun CallEndedNotice(
     modifier: Modifier = Modifier,
 ) {
     Alert(
-        severity = if (model.whileReconnecting) AlertSeverity.Danger else AlertSeverity.Info,
-        title = callEndedTitle(model),
-        message = callEndedMessage(model),
-        action = if (model.retry()) AlertAction("Retry", onRetry) else null,
+        severity = model.notice.severity,
+        title = model.notice.title,
+        message = model.notice.message,
+        action = if (model.notice.retry) AlertAction("Retry", onRetry) else null,
         onClose = onDismiss,
         modifier = modifier,
     )
@@ -94,59 +87,11 @@ fun CameraSettingsSheet(open: Boolean, onOpenSettings: () -> Unit, onClose: () -
     )
 }
 
-/** Why a join failed, in the backend's classes (core's `JoinFailureClass`). */
-enum class JoinFailureKind { MediaUnreachable, ServerUnreachable, Permission, NotFound, Session, ServerError, Unknown }
+/** A failed join, as the alert shows it. */
+data class JoinFailureNotice(val notice: CallNoticeModel)
 
 /**
- * A failed join, as the alert shows it: its class when core classified it (`last_failure`), else
- * only the error's own words ([fallback]). [retry] is offered where trying again can help.
- */
-data class JoinFailureNotice(val kind: JoinFailureKind?, val fallback: String) {
-    val title: String? get() = kind?.let(::joinFailureTitle)
-    val message: String get() = kind?.let(::joinFailureMessage) ?: fallback
-    val retry: Boolean
-        get() = kind == null || kind == JoinFailureKind.MediaUnreachable || kind == JoinFailureKind.ServerUnreachable ||
-            kind == JoinFailureKind.ServerError || kind == JoinFailureKind.Unknown
-}
-
-/** The web's `joinFailure.ts` titles. */
-fun joinFailureTitle(kind: JoinFailureKind): String = when (kind) {
-    JoinFailureKind.MediaUnreachable -> "Can't connect to voice"
-    JoinFailureKind.ServerUnreachable -> "Can't reach the voice server"
-    JoinFailureKind.Permission -> "You can't join this voice channel"
-    JoinFailureKind.NotFound -> "Voice channel not found"
-    JoinFailureKind.Session -> "Your session has ended"
-    JoinFailureKind.ServerError -> "Voice server error"
-    JoinFailureKind.Unknown -> "Couldn't join voice"
-}
-
-/** The web's `joinFailure.ts` messages. */
-fun joinFailureMessage(kind: JoinFailureKind): String = when (kind) {
-    JoinFailureKind.MediaUnreachable ->
-        "Can't reach the voice server's media ports. Your network may be blocking UDP: try another network, " +
-            "or ask your admin to check the TURN fallback."
-    JoinFailureKind.ServerUnreachable ->
-        "Check your internet connection. If it's working, the voice server may be down or blocked: ask your admin."
-    JoinFailureKind.Permission -> "You don't have permission to connect here. Ask a moderator if you think you should."
-    JoinFailureKind.NotFound -> "It may have been deleted."
-    JoinFailureKind.Session -> "Sign in again to join voice."
-    JoinFailureKind.ServerError -> "Something went wrong on the server. Try again in a moment."
-    JoinFailureKind.Unknown -> "Something went wrong while connecting."
-}
-
-/** Desktop's `failure_label`: the class in a few words, for the details sheet. */
-fun joinFailureLabel(kind: JoinFailureKind): String = when (kind) {
-    JoinFailureKind.MediaUnreachable -> "Media server unreachable"
-    JoinFailureKind.ServerUnreachable -> "Server unreachable"
-    JoinFailureKind.Permission -> "Not allowed"
-    JoinFailureKind.NotFound -> "Not found"
-    JoinFailureKind.Session -> "Session expired"
-    JoinFailureKind.ServerError -> "Server error"
-    JoinFailureKind.Unknown -> "Unknown"
-}
-
-/**
- * The failed-join alert: the class's title and words, Retry where it can help, Details (the call
+ * The failed-join alert: the failure's title and words, Retry where it can help, Details (the call
  * details sheet, with Copy report), and Dismiss.
  */
 @Composable
@@ -159,11 +104,11 @@ fun JoinFailureAlert(
 ) {
     val details = AlertAction(CallDetailsText.DETAILS, onDetails)
     Alert(
-        severity = AlertSeverity.Danger,
-        title = notice.title,
-        message = notice.message,
-        action = if (notice.retry) AlertAction("Retry", onRetry) else details,
-        secondaryAction = if (notice.retry) details else null,
+        severity = notice.notice.severity,
+        title = notice.notice.title,
+        message = notice.notice.message,
+        action = if (notice.notice.retry) AlertAction("Retry", onRetry) else details,
+        secondaryAction = if (notice.notice.retry) details else null,
         onClose = onDismiss,
         modifier = modifier.testTag(CallDetailsText.FAILURE_TAG),
     )

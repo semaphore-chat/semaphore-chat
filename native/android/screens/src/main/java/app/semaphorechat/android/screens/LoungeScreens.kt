@@ -185,6 +185,9 @@ fun LoungeScreen(
     phonePane: PhonePane = PhonePane.Left,
     /** The call bar under the list at Compact and Wide. */
     callSlot: (@Composable () -> Unit)? = null,
+    /** The side panel at Wide, named [rightLabel]. */
+    right: (@Composable () -> Unit)? = null,
+    rightLabel: String = "",
 ) {
     var menuOpen by rememberSaveable(home?.community?.id) { mutableStateOf(menuOpenAtStart) }
     LoungeLayout(
@@ -229,6 +232,8 @@ fun LoungeScreen(
         onRetry = onRetry,
         phonePane = phonePane,
         callSlot = callSlot,
+        right = right,
+        rightLabel = rightLabel,
     )
 }
 
@@ -583,7 +588,7 @@ private fun VoicePersonRow(person: PersonItem, isLive: Boolean, onWatchLive: ((S
 
 /** A person's marks at the end of their row: Live, muted (by whom) and deafened. */
 @Composable
-private fun VoiceMarks(person: PersonItem, isLive: Boolean) {
+internal fun VoiceMarks(person: PersonItem, isLive: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         if (isLive) Pill(LIVE_MARK, tone = PillTone.Danger)
         if (person.serverMuted) {

@@ -32,6 +32,10 @@ struct CoreTokens {
 }
 
 impl TokenSource for CoreTokens {
+    fn room_close_ends_call(&self) -> bool {
+        self.core.room_close_ends_call()
+    }
+
     fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
         let core = self.core.clone();
         let task = self.net.spawn(async move { core.voice_token().await });
@@ -257,7 +261,8 @@ impl VoiceController for AppVoice {
     fn set_muted(&self, muted: bool) {
         let core = self.core.clone();
         self.exec.fire(async move {
-            let _ = core.set_muted(muted).await;
+            // The buttons are a person's press: Unmute while deafened undeafens too.
+            let _ = core.press_mute(muted).await;
         });
     }
 

@@ -13,8 +13,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.screens.CallModerationGroup
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.MemberActionsSheet
+import app.semaphorechat.android.screens.MemberModerationModel
 import app.semaphorechat.android.screens.ModerationDialog
 import app.semaphorechat.android.screens.ModerationDialogActions
 import app.semaphorechat.android.screens.ModerationDialogKind
@@ -50,11 +53,7 @@ fun profileModerationSlot(
     if (communityId == null) return null
     val store = model.store.moderation
     val key = remember(communityId, userId) { TargetKey(communityId, userId) }
-    WatchTarget(store, key)
-    val targets by store.targets.collectOnMain()
-    val admin = rememberCommunityAdmin(model, communityId)
-    val rights by admin.model.collectOnMain()
-    val group = memberModeration(targets[key], format, assignRoles = rights.rights?.assignRoles == true)
+    val group = rememberModeration(model, key, format)
     if (name == null) return null
     return {
         ProfileModeration(
@@ -66,6 +65,44 @@ fun profileModerationSlot(
             },
         )
     }
+}
+
+/**
+ * The community moderation group at the end of someone's sheet in a call: [communityId] is the
+ * call's own, never the one whose list is open; null (a DM call) has none. Manage roles closes
+ * the sheet ([onClose]).
+ */
+fun callModerationExtras(
+    model: AppModel,
+    communityId: String?,
+    format: ChatFormat,
+    onClose: () -> Unit,
+): (@Composable ColumnScope.(VoiceParticipant) -> Unit)? {
+    if (communityId == null) return null
+    return { person ->
+        val key = remember(communityId, person.id) { TargetKey(communityId, person.id) }
+        val group = rememberModeration(model, key, format)
+        CallModerationGroup(
+            group,
+            onRetry = model.store::retry,
+            onManageRoles = {
+                onClose()
+                model.navigator.openMemberRoles(communityId, person.id)
+            },
+            onAction = { action -> model.store.moderation.open(dialogFor(action), key, person.name) },
+        )
+    }
+}
+
+/** What the user may do to [key], read while composed, with Manage roles if they may assign them. */
+@Composable
+private fun rememberModeration(model: AppModel, key: TargetKey, format: ChatFormat): MemberModerationModel {
+    val store = model.store.moderation
+    WatchTarget(store, key)
+    val targets by store.targets.collectOnMain()
+    val admin = rememberCommunityAdmin(model, key.communityId)
+    val rights by admin.model.collectOnMain()
+    return memberModeration(targets[key], format, assignRoles = rights.rights?.assignRoles == true)
 }
 
 /**

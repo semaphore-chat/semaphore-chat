@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import app.semaphorechat.android.AnsweredJoin
+import app.semaphorechat.android.CallPlatform
 import app.semaphorechat.android.NativeSharingTestRunner
 import app.semaphorechat.android.Ring
 import app.semaphorechat.android.VoiceCore
@@ -51,7 +52,7 @@ import uniffi.semaphore.LocalShare
 import uniffi.semaphore.ReplayState
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.ShareVideoCodec
-import uniffi.semaphore.VoicePreJoinView
+import app.semaphorechat.android.PrejoinRead
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.VoiceDiagnosticsView
 import uniffi.semaphore.VoiceStatus
@@ -78,7 +79,7 @@ class TelecomCoreActionsTest {
 
         override suspend fun dmCallHasOthers(dmGroupId: String): Boolean = true
 
-        override fun prejoin(communityId: String, channelId: String): VoicePreJoinView = error("unused")
+        override fun prejoin(communityId: String, channelId: String): PrejoinRead = error("unused")
 
         override suspend fun join(channelId: String, options: uniffi.semaphore.VoiceJoinOptions) = Unit
 
@@ -89,6 +90,8 @@ class TelecomCoreActionsTest {
         override suspend fun setMuted(muted: Boolean) {
             view = view.copy(muted = muted)
         }
+
+        override suspend fun pressMute(muted: Boolean) = setMuted(muted)
 
         override suspend fun setDeafened(deafened: Boolean) {
             deafens += deafened
@@ -144,8 +147,9 @@ class TelecomCoreActionsTest {
         override fun ended(ring: Ring, cause: EndCause?) = Unit
     }
 
-    private fun TestScope.actions(core: FakeVoiceCore): TelecomCoreActions {
+    private fun TestScope.actions(core: FakeVoiceCore, platform: CallPlatform = CallPlatform.None): TelecomCoreActions {
         val voice = VoiceStore(
+            platform = platform,
             core = core,
             events = emptyFlow(),
             scope = backgroundScope,
@@ -153,6 +157,20 @@ class TelecomCoreActionsTest {
         )
         val answering = Answering(NoAnswerActions(), backgroundScope, StandardTestDispatcher(testScheduler))
         return TelecomCoreActions(RuntimeEnvironment.getApplication(), core, voice, answering, backgroundScope)
+    }
+
+    @Test
+    fun whileAndroidRefusesTheMicNoSystemUnmuteOpensIt() = runTest {
+        val core = FakeVoiceCore(view(muted = true, deafened = false))
+        val refused = object : CallPlatform by CallPlatform.None {
+            override val micDowngraded = MutableStateFlow(true)
+        }
+        val actions = actions(core, refused)
+
+        actions.setMuted(false)
+        assertTrue(core.view.muted)
+        actions.resume(MuteState(muted = false, deafened = false))
+        assertTrue(core.view.muted)
     }
 
     @Test

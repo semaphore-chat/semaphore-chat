@@ -2,6 +2,10 @@
 
 Updated at each phase. No go/no-go verdict exists yet.
 
+The raw data, result JSON, screenshots and one-off scripts behind these results are no longer in the
+tree. The last commit that has them is `45451709f`; the file names below that are not under `native/`
+today are names in that commit.
+
 ## Decision rule
 
 Accepted from the design, with the T5 and T9/T10 decisions above folded in:
@@ -27,7 +31,7 @@ Phase 1 was launched from this branch after Phase 0. Results land here as those 
 | T3 selection | **Pass with a prototype, fail with the kit's selection** in a message list |
 | T7 reconnect | **Pass**: 10/10 network kill, 10/10 LiveKit restart |
 | T8 Socket.IO | **Pass**, see the limits below |
-| T10 agent loop | Harness passes on a one-screen crate (`results/t10.json`, provisional: load peaked at 107). Rerun on the slice's real UI crate is U14 |
+| T10 agent loop | Harness passes on a one-screen crate (provisional: load peaked at 107). Rerun on the slice's real UI crate is U14 |
 | `gpui-pre` audit | **Reviewed:** no behavioural change found. See "Supply chain" |
 | T11 system audio | **Linux headless: pass**, L1-L10 5/5 each through LiveKit, one run at a time, also under the glitch-aware absent rule (re-judged). The first run, five at once on a loaded host, failed on decoder glitches; re-judged, its soak passes and 3 runs are "too noisy to judge", none a leak. **Windows: 2 runs on a VM**, run 2 passes, run 1 failed on one glitch window and needs re-recording to be judged by the new rule. **Flatpak and the real desktop: untested** |
 | T4-T6, T9 | Not started, or reported separately |
@@ -57,8 +61,7 @@ listed keep the brief's bar unchanged.
 
 ## T7 and T8
 
-Raw data, transcripts and result JSON are in `results/t7`, `results/t8`, `results/t7.json` and
-`results/t8.json`. T8's final runs tested commit `ae1fd727`: a rebuild of it gave the same binary
+T8's final runs tested commit `ae1fd727`: a rebuild of it gave the same binary
 hash as the one that ran (`0d9e2968564da037`).
 
 ### T7: pass
@@ -74,7 +77,7 @@ publisher on decoded PCM. No real audio device was involved, so playout is not t
 | 90 s outage, no rejoin (not the bar) | Never recovers | SDK gives up at its 60 s deadline |
 
 **What a real session must add:** the SDK ends with `Disconnected` after 60 s, so the rejoin loop
-in `rigs/reconnect` belongs in `semaphore-media-livekit`.
+in the T7 reconnect rig belongs in `semaphore-media-livekit`.
 
 **Adaptive stream, read from the source, not tested (audio only):** `RoomOptions.adaptive_stream`
 only sets a signalling flag. Nothing tracks what's visible: the app must call `set_enabled` and
@@ -101,8 +104,7 @@ and gap losses within 20% plus 10 messages of the reference. The backend ran wit
 **Presence:** totals can't be compared between clients. The server broadcasts only on an
 offline-to-online change, to whoever is connected at that moment, so totals record who won a race
 (618+8 against 810 before the fix, 485+22 against 450+8 after). The valid test is whether a client
-connected at the moment of a broadcast missed it: 0 missed in every run
-(`results/t8/presence.json`).
+connected at the moment of a broadcast missed it: 0 missed in every run.
 
 **A real latency bug, found and fixed:** the Rust client had Nagle on, so `presenceOnline` waited on
 a delayed ack after `subscribeAll`. Time from connect to own `userOnline`, for the first client to
@@ -160,9 +162,8 @@ looked into.
 
 ## T11: system audio in a screen share
 
-Raw data and result JSON are in `results/t11/`: `livekit.json` is the verdict (through a real
-LiveKit server to a second participant), `local.json` judges the capture before any codec, and
-`parallel5/` is the first full run, with five runs at once on a loaded host. Code:
+The verdict is through a real LiveKit server to a second participant; `--mode local` judges the
+capture before any codec; `parallel5` is the first full run, five at once on a loaded host. Code:
 `crates/semaphore-sysaudio`, the publisher in `semaphore-media-livekit` (`start_system_audio`), and
 the rig in `rigs/sysaudio`.
 
@@ -261,7 +262,7 @@ windows, as in every L9 run. In every set the negative control is a leak in 100%
 **Before any codec (`--mode local`), 45/45 pass**, and the call tone is at the numerical floor:
 -112 dBFS at worst, -143 in most runs. Mid-share streams are captured 121-126 ms after they start.
 
-**Failed, and kept: the first full run, five at a time on a loaded host** (`results/t11/parallel5`).
+**Failed, and kept: the first full run, five at a time on a loaded host** (`parallel5`).
 L1, L4-L8 passed 5/5; L2 4/5, L3 3/5, L9 4/5 and L10 0/5 failed the old bars (re-judged above). The
 windows that failed are not leaks:
 - B never rose above the tones nobody was playing, in the same window: at most 8 dB above the
@@ -273,7 +274,7 @@ windows that failed are not leaks:
   9.9 dB below the unplayed tones): the graph skipped a quantum. The runs since give PipeWire
   realtime priority (`--cap-add SYS_NICE`, as rtkit does on a desktop): the local suite and the
   L10 soak above. Serial LiveKit runs L1-L9 ran without it and passed anyway. The run without it is
-  in `results/t11/local-no-rt`.
+  `local-no-rt`.
 
 That is what the glitch-aware rule above now encodes.
 
@@ -410,8 +411,7 @@ nothing about ports. A rig that sees missing participants should check the range
 ### Audit verdict: `gpui-pre` 0.3.11 against Zed
 
 **Accept.** None of the 14 unexpected differences changes runtime behaviour beyond what its comment
-says, and none adds network, process or file access to anything we ship. Raw data:
-`results/gpui-pre-audit.md`, `results/gpui-pre-reqwest-audit.md`.
+says, and none adds network, process or file access to anything we ship.
 
 | Diff | Files | What it is | Verdict |
 |---|---|---|---|
@@ -485,7 +485,7 @@ only if T1 needs a patch or the snapshots stall. Keep a vendored mirror for rele
 
 ## T2 and T3: message list and selection
 
-Rig: `rigs/list`. Raw results: `results/t2.json`, `results/t3.json`. Bars unchanged.
+Rig: `rigs/list`. Bars unchanged.
 
 ### T2: 100k mixed-height messages
 

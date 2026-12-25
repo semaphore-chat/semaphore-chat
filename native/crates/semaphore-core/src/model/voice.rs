@@ -253,7 +253,9 @@ pub enum VoiceEndReason {
 
 impl VoiceEndReason {
     /// The reason an engine's end report names. The engine writes the `Debug` text of LiveKit's
-    /// `DisconnectReason` for the endings the server meant, so only those three are known here.
+    /// `DisconnectReason` for the endings the server meant, so only those are known here: those
+    /// three, and the `RoomClosed` that ends a DM call, which has nothing to say beyond "The call
+    /// ended" (also when it was reconnecting: no Retry, which would ring the other person).
     /// Compared without case or underscores: Android's engine writes `DUPLICATE_IDENTITY`.
     pub fn from_engine_error(error: &str) -> Option<Self> {
         let name: String = error
@@ -265,6 +267,7 @@ impl VoiceEndReason {
             "duplicateidentity" => Some(Self::DuplicateIdentity),
             "participantremoved" => Some(Self::ParticipantRemoved),
             "roomdeleted" => Some(Self::RoomDeleted),
+            "roomclosed" => Some(Self::Other),
             _ => None,
         }
     }

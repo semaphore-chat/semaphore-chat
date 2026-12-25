@@ -690,4 +690,45 @@ describe('useVoiceForegroundResync', () => {
       expect(reconnectDispatches()).toHaveLength(0);
     });
   });
+
+  describe('a closed room', () => {
+    it('ends a DM call instead of ringing the other person again', async () => {
+      const actions = createActions();
+      const room = createMockRoom();
+      renderHook(() =>
+        useVoiceForegroundResync({
+          room: room as unknown as Room,
+          state: createVoiceState({
+            contextType: VoiceSessionType.Dm,
+            currentChannelId: null,
+            channelName: null,
+            communityId: null,
+            currentDmGroupId: 'dm-1',
+            dmGroupName: 'Alice & Bob',
+          }),
+          actions,
+        })
+      );
+
+      await fireDisconnect(room, DisconnectReason.ROOM_CLOSED);
+      await advance(10 * 60_000);
+
+      expect(actions.endVoiceSession).toHaveBeenCalledWith(VoiceEndReason.CallEnded);
+      expect(actions.joinDmVoice).not.toHaveBeenCalled();
+    });
+
+    it('rejoins a voice channel', async () => {
+      const actions = createActions();
+      const room = createMockRoom();
+      renderHook(() =>
+        useVoiceForegroundResync({ room: room as unknown as Room, state: createVoiceState(), actions })
+      );
+
+      await fireDisconnect(room, DisconnectReason.ROOM_CLOSED);
+      await advance(REJOIN_BACKOFF_MS[0]);
+
+      expect(actions.joinVoiceChannel).toHaveBeenCalledTimes(1);
+      expect(actions.endVoiceSession).not.toHaveBeenCalled();
+    });
+  });
 });

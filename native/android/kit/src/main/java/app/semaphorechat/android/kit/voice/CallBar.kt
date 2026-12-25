@@ -87,22 +87,23 @@ fun CallBar(
     /** Your connection: the strip shows the bars only when it is in trouble. */
     quality: CallQuality = CallQuality.Unknown,
     /**
-     * Push to talk: the mic button becomes the talk button, which opens the mic only while held.
-     * Null on voice activity, where the mic button is a mute toggle.
+     * The mic button is the talk button, which opens the mic only while held. Null where a tap is
+     * what it does: on voice activity, and under push to talk while the mic can't be held.
      */
     onPushToTalk: ((Boolean) -> Unit)? = null,
     pushToTalkHeld: Boolean = false,
-    pushToTalkEnabled: Boolean = true,
-    /** The device lets the call use the microphone: false makes the talk button ask for it. */
-    micAllowed: Boolean = true,
-    /** A moderator muted you: the talk button cannot unmute that. */
-    serverMuted: Boolean = false,
+    /** The mic button's name, as the caller has it; by [muted] or "Hold to talk" without one. */
+    micLabel: String? = null,
+    micEnabled: Boolean = true,
+    /** Why a disabled mic can't be used: a tap shows it where the status is, until either changes. */
+    micSays: String? = null,
     /** Your camera is published: the strip offers the flip. */
     cameraOn: Boolean = false,
     onFlipCamera: (() -> Unit)? = null,
     onHold: Boolean = false,
     onResume: () -> Unit,
 ) {
+    var said by remember(micSays, status) { mutableStateOf<String?>(null) }
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
     val fill = palette.standOutFill(Kit.surface)
@@ -147,7 +148,7 @@ fun CallBar(
             Column(Modifier.weight(1f)) {
                 Text(roomName, variant = TextVariant.BodyStrong, truncate = true)
                 Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                    val line = if (onHold) CallBarText.ON_HOLD else status
+                    val line = if (onHold) CallBarText.ON_HOLD else said ?: status
                     if (LocalWidthRange.current == WidthRange.Phone) {
                         // A long name is cut short; how the call is doing still wraps in full.
                         Text(line, variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = line.startsWith(LIVE_PREFIX))
@@ -163,37 +164,22 @@ fun CallBar(
             if (onHold) {
                 IconButton(icon = Icons.Play, label = CallBarText.RESUME, onClick = onResume)
             } else if (onPushToTalk != null) {
-                if (!muted && micAllowed && !serverMuted) {
-                    IconButton(
-                        icon = Icons.Mic,
-                        label = PUSH_TO_TALK_BUTTON,
-                        onClick = {},
-                        onHold = onPushToTalk,
-                        held = pushToTalkHeld,
-                        selected = pushToTalkHeld,
-                        enabled = pushToTalkEnabled,
-                    )
-                } else {
-                    // The mic is muted or not allowed: a tap unmutes or asks for the permission.
-                    // A moderator's mute leaves the button disabled.
-                    IconButton(
-                        icon = Icons.MicOff,
-                        label = when {
-                            serverMuted -> MUTED_BY_MODERATOR
-                            !micAllowed -> MIC_PERMISSION_BUTTON
-                            else -> UNMUTE_BUTTON
-                        },
-                        onClick = onMute,
-                        selected = muted,
-                        enabled = pushToTalkEnabled && !serverMuted,
-                    )
-                }
+                IconButton(
+                    icon = Icons.Mic,
+                    label = micLabel ?: PUSH_TO_TALK_BUTTON,
+                    onClick = {},
+                    onHold = onPushToTalk,
+                    held = pushToTalkHeld,
+                    selected = pushToTalkHeld,
+                )
             } else {
                 IconButton(
-                    icon = if (muted) Icons.MicOff else Icons.Mic,
-                    label = if (muted) CallBarText.UNMUTE else CallBarText.MUTE,
+                    icon = if (muted || !micEnabled) Icons.MicOff else Icons.Mic,
+                    label = micLabel ?: if (muted) CallBarText.UNMUTE else CallBarText.MUTE,
                     onClick = onMute,
                     selected = muted,
+                    enabled = micEnabled,
+                    onUnavailable = { said = micSays },
                 )
             }
             if (cameraOn && onFlipCamera != null) {

@@ -1,7 +1,10 @@
 //! What the voice UI draws and what it can ask for. `VoiceView` is core's; the rest is here because
 //! it's the app's (quality and rejoin from the engine, push-to-talk).
 
-use semaphore_core::model::{LocalShare, ParticipantView, VideoTrackView, VoiceStatus, VoiceView};
+use semaphore_core::model::{
+    CallControls, CallHost, ControlReason, LocalShare, ParticipantView, PushToTalk, VideoTrackView,
+    VoiceView, call_controls,
+};
 use std::collections::{BTreeSet, HashMap};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -58,6 +61,24 @@ pub struct VoiceStageModel {
     /// When my community timeout ends, worded in the app's time format ("3:40 PM"), while one
     /// runs: the reason the mic, camera and share give when they can't be used.
     pub timed_out_until: Option<String>,
+    /// The engine couldn't open the microphone: the call is listen-only until it can.
+    pub mic_failed: bool,
+}
+
+impl VoiceStageModel {
+    /// The call's buttons, worded by core. `None` with no call.
+    pub fn controls(&self) -> Option<CallControls> {
+        let host = CallHost {
+            push_to_talk: self.ptt.as_ref().map(|ptt| PushToTalk {
+                key: Some(ptt.key_label.clone()),
+                held: ptt.held,
+            }),
+            mic_failed: self.mic_failed,
+            timed_out_until: self.timed_out_until.clone(),
+            ..CallHost::default()
+        };
+        call_controls(&self.voice, &host)
+    }
 }
 
 /// Which of someone's streams.
@@ -350,134 +371,11 @@ pub trait VoiceController: Send + Sync {
     fn remember_call_view(&self, _prefs: CallViewPrefs) {}
 }
 
-/// What the mic says when the call won't let us speak (the web's `speakBlockedReason`).
-pub const CANNOT_SPEAK_REASON: &str = "You can't speak in this channel";
-/// What the camera says when the channel doesn't allow video (`videoBlockedReason`).
-pub const CANNOT_VIDEO_REASON: &str = "You can't use video in this channel";
-/// What the screen share says when the channel doesn't allow it (`shareBlockedReason`).
-pub const CANNOT_SHARE_REASON: &str = "You can't share your screen in this channel";
-
-/// The reason all three give during a community timeout, which removes them but keeps listening.
-pub fn timed_out_reason(until: &str) -> String {
-    format!("Timed out: you can listen until {until}")
-}
-
-/// `generic`, or the timeout's reason while one runs: a timeout explains all three.
-fn blocked_reason(generic: &str, timed_out_until: Option<&str>) -> String {
-    timed_out_until.map_or_else(|| generic.to_owned(), timed_out_reason)
-}
-
-/// Why the mic can't be used because the channel won't let us speak.
-pub fn speak_blocked_reason(timed_out_until: Option<&str>) -> String {
-    blocked_reason(CANNOT_SPEAK_REASON, timed_out_until)
-}
-
-/// The call won't let us speak: connected, the room refuses the mic (no SPEAK permission, or a
-/// timeout), and no moderator's server mute, which has its own reason and comes first. False
-/// while connecting or rejoining, when the engine hasn't reported `may_speak` yet.
-pub fn cannot_speak(voice: &VoiceView) -> bool {
-    voice.status == VoiceStatus::Connected && !voice.local.may_speak && !voice.server_muted
-}
-
-/// W4: why the mic can't be turned on, when it can't: a moderator's server mute first, else the
-/// call not letting us speak (no SPEAK permission, or a timeout). Not while connecting or
-/// rejoining, when the engine hasn't reported `may_speak` yet.
-pub fn mic_blocked_reason(voice: &VoiceView, timed_out_until: Option<&str>) -> Option<String> {
-    if voice.server_muted {
-        return Some("A moderator muted you".into());
-    }
-    cannot_speak(voice).then(|| speak_blocked_reason(timed_out_until))
-}
-
-/// How a camera or screen button looks, from core's `LocalShare` and the call's permission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShareLook {
-    Off,
-    /// Asked for, not yet sent: dimmed and not clickable.
-    Starting,
-    On,
-    /// Clicking retries; the bar says why.
-    Failed,
-    /// The call doesn't allow it: visible, greyed, not clickable.
-    NotAllowed,
-}
-
-impl ShareLook {
-    pub fn of(share: &LocalShare, allowed: bool) -> Self {
-        match share {
-            // A share already running stays stoppable even if the permission went away.
-            LocalShare::On => Self::On,
-            _ if !allowed => Self::NotAllowed,
-            LocalShare::Off => Self::Off,
-            LocalShare::Starting => Self::Starting,
-            LocalShare::Failed { .. } => Self::Failed,
-        }
-    }
-
-    pub fn clickable(self) -> bool {
-        matches!(self, Self::Off | Self::On | Self::Failed)
-    }
-}
-
-/// The camera button's accessible name.
-pub fn camera_label(look: ShareLook) -> &'static str {
-    match look {
-        ShareLook::Off => "Turn on camera",
-        ShareLook::Starting => "Camera starting",
-        ShareLook::On => "Turn off camera",
-        ShareLook::Failed => "Retry camera",
-        ShareLook::NotAllowed => CANNOT_VIDEO_REASON,
-    }
-}
-
-/// The screen-share button's accessible name.
-pub fn screen_label(look: ShareLook) -> &'static str {
-    match look {
-        ShareLook::Off => "Share screen",
-        ShareLook::Starting => "Screen share starting",
-        ShareLook::On => "Stop sharing screen",
-        ShareLook::Failed => "Retry screen share",
-        ShareLook::NotAllowed => CANNOT_SHARE_REASON,
-    }
-}
-
-/// The camera button's name, with the timeout's reason when that is why it isn't allowed.
-pub fn camera_label_for(look: ShareLook, timed_out_until: Option<&str>) -> String {
-    match look {
-        ShareLook::NotAllowed => blocked_reason(CANNOT_VIDEO_REASON, timed_out_until),
-        look => camera_label(look).to_owned(),
-    }
-}
-
-/// The screen-share button's name, with the timeout's reason when that is why it isn't allowed.
-pub fn screen_label_for(look: ShareLook, timed_out_until: Option<&str>) -> String {
-    match look {
-        ShareLook::NotAllowed => blocked_reason(CANNOT_SHARE_REASON, timed_out_until),
-        look => screen_label(look).to_owned(),
-    }
-}
-
-/// Why the camera or the screen share is off, when it failed: the bar's line at every width.
-pub fn bar_failure(model: &VoiceStageModel) -> Option<String> {
-    let local = &model.voice.local;
-    // While we may not send it, a mute or timeout says more than how it went.
-    let silenced = model.voice.server_muted || cannot_speak(&model.voice);
-    [
-        ("Camera", &local.camera, local.may_camera),
-        ("Screen share", &local.screen, local.may_share),
-    ]
-    .into_iter()
-    .find_map(|(what, share, may)| match share {
-        LocalShare::Failed { message } if may || !silenced => {
-            Some(format!("{what} failed: {message}"))
-        }
-        _ => None,
-    })
-}
-
-/// The line under the channel's name: a failure first, then what we're sending.
+/// The line under the channel's name: a failure first, then what we're sending, then why nobody
+/// hears us.
 pub fn bar_subtitle(model: &VoiceStageModel) -> String {
-    if let Some(failure) = bar_failure(model) {
+    let controls = model.controls();
+    if let Some(failure) = controls.as_ref().and_then(|c| c.failure.clone()) {
         return failure;
     }
     let local = &model.voice.local;
@@ -489,12 +387,19 @@ pub fn bar_subtitle(model: &VoiceStageModel) -> String {
         (LocalShare::Starting, _) => return "Choosing what to share\u{2026}".into(),
         _ => {}
     }
-    if model.voice.server_muted {
-        return "Muted by a moderator".into();
-    }
-    // Nobody hears me: the bar says so rather than "Voice Connected".
-    if cannot_speak(&model.voice) {
-        return speak_blocked_reason(model.timed_out_until.as_deref());
+    if let Some(mic) = controls.map(|c| c.mic)
+        && matches!(
+            mic.reason,
+            Some(
+                ControlReason::ModeratorMuted
+                    | ControlReason::TimedOut
+                    | ControlReason::NotAllowed
+                    | ControlReason::DeviceFailed
+            )
+        )
+        && let Some(reason) = mic.reason_text
+    {
+        return reason;
     }
     if model.is_dm {
         "DM Voice Call".into()
@@ -750,6 +655,7 @@ pub fn display_name(participant: &ParticipantView) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use semaphore_core::model::VoiceStatus;
     use semaphore_core::model::{LocalMediaView, UserView};
 
     fn person(id: &str, is_self: bool) -> ParticipantView {
@@ -1363,86 +1269,13 @@ mod tests {
     const TILE_HUE_ALICE: f32 = 0.0;
     const TILE_HUE_BEN: f32 = 72.0;
 
-    /// The web's `useVoicePublishPermissions` strings: one generic reason each, and the timeout's
-    /// reason for all three while one runs.
-    #[test]
-    fn blocked_controls_give_the_webs_reasons() {
-        let table = [
-            (None, "You can't speak in this channel"),
-            (Some("3:40 PM"), "Timed out: you can listen until 3:40 PM"),
-        ];
-        for (timeout, speak) in table {
-            assert_eq!(speak_blocked_reason(timeout), speak);
-            assert_eq!(
-                camera_label_for(ShareLook::NotAllowed, timeout),
-                if timeout.is_some() {
-                    speak
-                } else {
-                    "You can't use video in this channel"
-                }
-            );
-            assert_eq!(
-                screen_label_for(ShareLook::NotAllowed, timeout),
-                if timeout.is_some() {
-                    speak
-                } else {
-                    "You can't share your screen in this channel"
-                }
-            );
-        }
-        // Only a button that can't be used says why; the others keep their names, whatever the
-        // timeout says (a share already running can still be stopped).
-        assert_eq!(
-            camera_label_for(ShareLook::On, Some("3:40 PM")),
-            "Turn off camera"
-        );
-        assert_eq!(
-            screen_label_for(ShareLook::Off, Some("3:40 PM")),
-            "Share screen"
-        );
-    }
-
-    /// The mic's reason: a moderator's mute first, then the channel's (or the timeout's), and
-    /// nothing while the engine hasn't reported permissions yet.
-    #[test]
-    fn the_mic_reason_follows_who_blocked_it() {
-        let call = |status, may_speak, server_muted| VoiceView {
-            status,
-            server_muted,
-            local: LocalMediaView {
-                may_speak,
-                ..LocalMediaView::default()
-            },
-            ..VoiceView::default()
-        };
-        let connected = VoiceStatus::Connected;
-        assert_eq!(
-            mic_blocked_reason(&call(connected, true, false), None),
-            None
-        );
-        assert_eq!(
-            mic_blocked_reason(&call(connected, false, false), None).as_deref(),
-            Some("You can't speak in this channel")
-        );
-        assert_eq!(
-            mic_blocked_reason(&call(connected, false, false), Some("3:40 PM")).as_deref(),
-            Some("Timed out: you can listen until 3:40 PM")
-        );
-        assert_eq!(
-            mic_blocked_reason(&call(connected, false, true), Some("3:40 PM")).as_deref(),
-            Some("A moderator muted you")
-        );
-        for status in [VoiceStatus::Connecting, VoiceStatus::Reconnecting] {
-            assert_eq!(mic_blocked_reason(&call(status, false, false), None), None);
-        }
-    }
-
     /// The bar's second line says nobody hears you, rather than "Voice Connected".
     #[test]
     fn the_bar_says_when_nobody_can_hear_you() {
         let mut model = VoiceStageModel {
             voice: VoiceView {
                 status: VoiceStatus::Connected,
+                rights_known: true,
                 local: LocalMediaView::default(),
                 ..VoiceView::default()
             },
@@ -1459,33 +1292,12 @@ mod tests {
     }
 
     #[test]
-    fn buttons_follow_the_share_and_the_permission() {
-        let failed = LocalShare::Failed {
-            message: "no".into(),
-        };
-        assert_eq!(ShareLook::of(&LocalShare::Off, true), ShareLook::Off);
-        assert_eq!(
-            ShareLook::of(&LocalShare::Starting, true),
-            ShareLook::Starting
-        );
-        assert_eq!(ShareLook::of(&LocalShare::On, true), ShareLook::On);
-        assert_eq!(ShareLook::of(&failed, true), ShareLook::Failed);
-        assert_eq!(
-            ShareLook::of(&LocalShare::Off, false),
-            ShareLook::NotAllowed
-        );
-        assert_eq!(ShareLook::of(&failed, false), ShareLook::NotAllowed);
-        assert_eq!(ShareLook::of(&LocalShare::On, false), ShareLook::On);
-        assert!(!ShareLook::Starting.clickable());
-        assert!(!ShareLook::NotAllowed.clickable());
-        assert!(ShareLook::Failed.clickable());
-        assert_eq!(camera_label(ShareLook::On), "Turn off camera");
-        assert_eq!(screen_label(ShareLook::Off), "Share screen");
-    }
-
-    #[test]
     fn the_subtitle_says_what_failed_then_what_is_sent() {
         let mut model = VoiceStageModel::default();
+        model.voice.status = VoiceStatus::Connected;
+        model.voice.rights_known = true;
+        model.voice.local.may_speak = true;
+        model.voice.local.may_camera = true;
         assert_eq!(bar_subtitle(&model), "Voice Connected");
         model.voice.local.screen = LocalShare::Starting;
         assert_eq!(bar_subtitle(&model), "Choosing what to share\u{2026}");
@@ -1510,6 +1322,7 @@ mod tests {
         let mut model = VoiceStageModel {
             voice: VoiceView {
                 status: VoiceStatus::Connected,
+                rights_known: true,
                 local: LocalMediaView {
                     camera: LocalShare::Failed {
                         message: "you can't use video in this channel".into(),

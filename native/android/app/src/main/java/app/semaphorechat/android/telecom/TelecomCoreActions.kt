@@ -138,7 +138,7 @@ class TelecomCoreActions(
 
     override suspend fun resume(before: MuteState) {
         setDeafened(before.deafened)
-        runCatching { core.setMuted(before.muted) }
+        setMuted(before.muted)
     }
 
     /**
@@ -153,8 +153,12 @@ class TelecomCoreActions(
 
     override fun resumeNotice(dm: String, shown: Boolean) = voice.resumeNotice(dm, shown)
 
+    /**
+     * A restore or the system's mute state, never a press: it doesn't undeafen, and it can't open
+     * a mic Android refuses the call's service.
+     */
     override suspend fun setMuted(muted: Boolean) {
-        runCatching { core.setMuted(muted) }
+        runCatching { core.setMuted(muted || voice.micDowngraded.value) }
     }
 
     override suspend fun systemAnswered(ring: Ring, video: Boolean) = answering.answer(ring, video)

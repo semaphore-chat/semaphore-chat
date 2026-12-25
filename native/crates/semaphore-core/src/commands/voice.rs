@@ -839,6 +839,20 @@ impl Core {
         Ok(())
     }
 
+    /// A person's own press on Mute or Unmute. As [`Core::set_muted`], and an unmute while
+    /// deafened undeafens too: one that is refused changes nothing. A restore or the system's own
+    /// mute state goes through `set_muted`, which never undeafens.
+    pub async fn press_mute(&self, muted: bool) -> Result<(), CoreError> {
+        let undeafen =
+            !muted && self.read(|state| state.voice.deafened && in_call(state.voice.status));
+        // Deafened, it has no cue of its own: the undeafen's is the one that plays.
+        self.set_muted(muted).await?;
+        if undeafen {
+            self.set_deafened(false).await?;
+        }
+        Ok(())
+    }
+
     /// Deafens or undeafens. Here and in the engine at once; the server hears from the one
     /// sender ([`Core::send_deafen`]), which retries, so this never fails for the request's sake.
     pub async fn set_deafened(&self, deafened: bool) -> Result<(), CoreError> {
@@ -1146,6 +1160,13 @@ impl Core {
         if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
             media.set_watched_streams(watched);
         }
+    }
+
+    /// Whether the call in progress ends when LiveKit closes its room (`RoomClosed`: it emptied).
+    /// A DM's does: joining an empty DM room starts a new call, and the other person is rung again.
+    /// A voice channel's is rejoined. For the engine to ask.
+    pub fn room_close_ends_call(&self) -> bool {
+        self.read(|state| matches!(state.voice.room, Some(VoiceRoom::Dm { .. })))
     }
 
     /// A new token for the call in progress, for the engine to rejoin with. The one it connected with

@@ -36,6 +36,7 @@ import app.semaphorechat.android.voice.CallAudioOwnership
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.LiveKitRoomGateway
 import app.semaphorechat.android.voice.MediaEngineCore
+import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.MediaReport
 import uniffi.semaphore.NetworkState
 import uniffi.semaphore.SemaphoreCore
@@ -610,6 +611,7 @@ object SemaphoreHost {
                 // Ends off the main thread; the watch is told on it, as for everything else.
                 return@CoreStore { failed -> mainScope.launch { over(failed) } }
             },
+            intake = contentIntake(app),
         ) {
             mainScope.launch { uploads.sessionEnded() }
             remoteContent.sessionEnded()
@@ -835,6 +837,8 @@ private class PendingMediaCore : MediaEngineCore {
     }
 
     override suspend fun voiceToken(): String = checkNotNull(core) { "core is starting" }.voiceToken()
+
+    override fun roomCloseEndsCall(): Boolean = core?.roomCloseEndsCall() == true
 }
 
 /**

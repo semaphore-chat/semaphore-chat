@@ -28,9 +28,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::deep_links::channel_link_url;
 use semaphore_core::model::{
-    ChannelRow, IncomingCallView, JoinFailure, JoinFailureClass, ParticipantView, SessionState,
-    TimeoutRequest, UserView, ViewKey, VoiceJoinOptions, VoiceModerationCaps, VoiceRoom,
-    VoiceStatus, VoiceView,
+    CallNotice, ChannelRow, IncomingCallView, JoinFailure, JoinFailureClass, ParticipantView,
+    SessionState, TimeoutRequest, UserView, ViewKey, VoiceJoinOptions, VoiceModerationCaps,
+    VoiceRoom, VoiceStatus, VoiceView, call_ended_notice, join_failed_notice,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
@@ -38,9 +38,8 @@ use semaphore_ui::kit::{CallSlot, CallStack, SplitHandle, ToastRequest};
 use semaphore_ui::moderation::format::duration_label;
 use semaphore_ui::nav::Route;
 use semaphore_ui::shell::lounge::call::{
-    CallBar, CallBarModel, CallPhase, CallSurface, SurfaceActions, VoiceNoticeBar,
-    VoiceNoticeModel, WatchAct, ended_notice, join_failed_notice, shows_surface,
-    shows_surface_beside_card, surface_tiles,
+    CallBar, CallBarModel, CallPhase, CallSurface, SurfaceActions, VoiceNoticeBar, WatchAct,
+    shows_surface, shows_surface_beside_card, surface_tiles,
 };
 use semaphore_ui::voice::{
     DebugActions, DemandKeeper, IncomingActions, IncomingProps, ParticipantMenu,
@@ -196,12 +195,14 @@ pub(super) struct Calls {
     dm_ratio: Rc<Cell<Option<f32>>>,
     /// The server mute about me last handed to the engine.
     server_muted: bool,
+    /// Redraws the call when my timeout's time passes, by that time.
+    pub(super) timeout: Option<(i64, Task<()>)>,
 }
 
 /// The voice notice in the call slot, and what Retry joins.
 #[derive(Clone)]
 pub(super) struct SlotNotice {
-    pub(super) model: VoiceNoticeModel,
+    pub(super) model: CallNotice,
     pub(super) room: Option<VoiceRoom>,
     /// The mute and deafen Retry joins with: the failed join's own, or the call's when it ended.
     pub(super) options: VoiceJoinOptions,
@@ -233,7 +234,7 @@ impl SlotNotice {
     /// A call that ended on its own: Retry rejoins it muted and deafened as it was.
     fn ended(ended: &semaphore_core::model::VoiceEnded) -> Self {
         Self {
-            model: ended_notice(ended),
+            model: call_ended_notice(ended.reason),
             room: Some(ended.room.clone()),
             options: ended.options,
         }
@@ -1814,6 +1815,36 @@ impl AppRoot {
     }
 
     // ---- The bars' numbers. ----
+
+    /// Core keeps no timer: nothing says when my timeout's time passes, so the call is drawn
+    /// again then.
+    pub(super) fn keep_call_timeout(&mut self, cx: &mut Context<Self>) {
+        let Some(until) = self.core().and_then(|core| core.voice_timed_out_until_ms()) else {
+            self.calls.timeout = None;
+            return;
+        };
+        if self
+            .calls
+            .timeout
+            .as_ref()
+            .is_some_and(|(at, _)| *at == until)
+        {
+            return;
+        }
+        let left = u64::try_from(until)
+            .unwrap_or(0)
+            .saturating_sub(self.config.clock.now_ms());
+        let delay = Duration::from_millis(left).max(RETRY_EARLY);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |this, cx| {
+                this.calls.timeout = None;
+                this.refresh_stage(cx);
+            })
+            .ok();
+        });
+        self.calls.timeout = Some((until, task));
+    }
 
     /// In a call (joining, connected or rejoining): one task measures every `STATS_REFRESH`, and
     /// asks the engine only while connected. It goes when the call does (leave, end, sign-out),

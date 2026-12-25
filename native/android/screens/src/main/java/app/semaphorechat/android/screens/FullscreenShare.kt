@@ -48,6 +48,7 @@ import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
 import app.semaphorechat.android.kit.voice.CallTile
 import app.semaphorechat.android.kit.voice.ScreenShareTile
+import app.semaphorechat.android.kit.voice.StreamMuteButton
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.WatchText
@@ -82,7 +83,13 @@ fun FullscreenShare(
     controlsVisible: Boolean = true,
     /** Stop watching, beside the exit button; none without it. */
     onStopWatching: (() -> Unit)? = null,
+    /** Mutes (true) or unmutes the share's sound; no button without it, or a share with none. */
+    onMuteStream: ((Boolean) -> Unit)? = null,
+    onPushToTalk: (Boolean) -> Unit = {},
 ) {
+    // The talk button is down: the controls stay up, or hiding them would end the hold.
+    var talking by remember { mutableStateOf(false) }
+    var said by remember(model.controls) { mutableStateOf<String?>(null) }
     var controls by rememberSaveable { mutableStateOf(controlsVisible) }
     var touched by remember { mutableIntStateOf(0) }
     val currentWindow by rememberUpdatedState(window)
@@ -91,8 +98,8 @@ fun FullscreenShare(
         // Back, the exit button, the share ending and the call ending all leave this composition.
         onDispose { currentWindow.exit() }
     }
-    LaunchedEffect(controls, touched) {
-        if (controls) {
+    LaunchedEffect(controls, touched, talking) {
+        if (controls && !talking) {
             delay(FULLSCREEN_CONTROLS_MS)
             controls = false
         }
@@ -119,8 +126,6 @@ fun FullscreenShare(
             },
         )
         if (controls) {
-            val ready = model.status != CallStatus.Connecting
-            val off = micOff(model)
             Island(
                 modifier = Modifier.align(Alignment.TopCenter).padding(Tokens.Space.Md),
                 padding = SurfacePadding.Md,
@@ -146,6 +151,12 @@ fun FullscreenShare(
                             callErrorLine(model)?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Danger) }
                         }
                     }
+                    onMuteStream?.takeIf { sharer.shareAudio }?.let { mute ->
+                        StreamMuteButton(sharer, {
+                            touched++
+                            mute(it)
+                        })
+                    }
                     onStopWatching?.let { stop ->
                         IconButton(
                             icon = Icons.EyeOff,
@@ -162,53 +173,50 @@ fun FullscreenShare(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(Tokens.Space.Md),
                 padding = SurfacePadding.Md,
             ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    if (model.onHold) {
-                        ResumeButton {
-                            touched++
-                            onResume()
+                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        if (model.onHold) {
+                            ResumeButton {
+                                touched++
+                                onResume()
+                            }
+                        } else {
+                            MicControlButton(
+                                model,
+                                onMute = {
+                                    touched++
+                                    onMute()
+                                },
+                                onPushToTalk = { held ->
+                                    touched++
+                                    talking = held
+                                    onPushToTalk(held)
+                                },
+                            ) { said = it }
                         }
-                    } else {
+                        DeafenControlButton(
+                            model,
+                            onDeafen = {
+                                touched++
+                                onDeafen()
+                            },
+                        ) { said = it }
                         CallControlButton(
-                            icon = if (off) Icons.MicOff else Icons.Mic,
-                            label = micButtonLabel(model),
-                            caption = if (off) VoiceCallText.MUTED else VoiceCallText.MUTE,
-                            style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
-                            stateDescription = if (off) VoiceCallText.MUTED else VoiceCallText.LIVE,
-                            enabled = ready && !model.serverMuted,
-                            dimWhenDisabled = !model.serverMuted,
+                            icon = Icons.PhoneOff,
+                            label = VoiceCallText.LEAVE_CALL,
+                            caption = VoiceCallText.LEAVE,
+                            style = CallControlStyle.Danger,
                             onClick = {
                                 touched++
-                                onMute()
+                                onLeave()
                             },
                         )
                     }
-                    CallControlButton(
-                        icon = if (model.deafened) Icons.HeadphoneOff else Icons.Headphones,
-                        label = if (model.deafened) VoiceCallText.UNDEAFEN else VoiceCallText.DEAFEN,
-                        caption = if (model.deafened) VoiceCallText.DEAFENED else VoiceCallText.DEAFEN,
-                        style = if (model.deafened) CallControlStyle.Active else CallControlStyle.Normal,
-                        stateDescription = if (model.deafened) VoiceCallText.DEAFENED else VoiceCallText.HEARING,
-                        enabled = ready,
-                        onClick = {
-                            touched++
-                            onDeafen()
-                        },
-                    )
-                    CallControlButton(
-                        icon = Icons.PhoneOff,
-                        label = VoiceCallText.LEAVE_CALL,
-                        caption = VoiceCallText.LEAVE,
-                        style = CallControlStyle.Danger,
-                        onClick = {
-                            touched++
-                            onLeave()
-                        },
-                    )
+                    CallControlLine(model, said)
                 }
             }
         }

@@ -100,6 +100,7 @@ fun ParticipantTile(
             muted = person.muted,
             deafened = person.deafened,
             serverMuted = person.serverMuted,
+            mutedForYou = person.mutedForYou,
             ring = false,
             picture = person.picture,
             // The badges hang past the avatar's corner; keep them inside the tile.
@@ -136,8 +137,13 @@ sealed interface CallTile {
  * The grid's tiles: the screen shares first, as Discord puts streams on top, so a new one is seen
  * without scrolling; then everyone. Never your own share: the phone does not share.
  */
-fun callTiles(people: List<VoiceParticipant>): List<CallTile> =
-    people.filter { it.live }.map { CallTile.Screen(it) } + people.map { CallTile.Person(it) }
+fun callTiles(people: List<VoiceParticipant>, onlySharing: Boolean = false): List<CallTile> {
+    val tiles = people.filter { it.live }.map { CallTile.Screen(it) } + people.map { CallTile.Person(it) }
+    if (!onlySharing) return tiles
+    // "Only show people sharing", desktop's rule (`filter_tiles`): a tile with nothing but an
+    // avatar goes, a camera or share not watched yet stays, and when nothing is left everyone shows.
+    return tiles.filter { it !is CallTile.Person || it.person.cameraTrack != null }.ifEmpty { tiles }
+}
 
 /**
  * The room's people as tiles ([gridBucket]): 1 to 12 and more at phone width. The tiles split the
@@ -151,8 +157,9 @@ fun callTiles(people: List<VoiceParticipant>): List<CallTile> =
  * stream). The watched tiles on screen are reported through [onVideoTiles] (physical pixels), so
  * core receives those and pauses the other watched ones. A
  * press of someone's share calls [onOpenShare] with their id (the screen watches it first if it
- * isn't). A press of a person's tile, or a long press of any tile, calls [onOpenPerson] with their
- * id (their options sheet, as Discord's mobile call has it).
+ * isn't). As on Discord, a press of a tile showing a camera calls [onOpenCamera] (it is shown
+ * large); a press of a tile with only an avatar, or a long press of any tile, calls [onOpenPerson]
+ * with their id (their options sheet).
  */
 @Composable
 fun ParticipantGrid(
@@ -162,8 +169,11 @@ fun ParticipantGrid(
     onOpenShare: ((String) -> Unit)? = null,
     onOpenPerson: ((String) -> Unit)? = null,
     onWatch: ((String, StreamKind) -> Unit)? = null,
+    onOpenCamera: ((String) -> Unit)? = null,
+    /** Leaves out the tiles of people with no camera or share ([callTiles]). */
+    onlySharing: Boolean = false,
 ) {
-    val tiles = callTiles(people)
+    val tiles = callTiles(people, onlySharing)
     val bucket = gridBucket(tiles.size)
     val gap = Tokens.Space.Sm
     val cols = bucket.columns
@@ -204,7 +214,7 @@ fun ParticipantGrid(
                 ) {
                     row.forEach { tile ->
                         key(tile.key) {
-                            CallTileView(tile, bucket, Modifier.width(tileWidth).height(tileHeight), onOpenShare, onOpenPerson, onWatch)
+                            CallTileView(tile, bucket, Modifier.width(tileWidth).height(tileHeight), onOpenShare, onOpenPerson, onWatch, onOpenCamera)
                         }
                     }
                 }
@@ -235,13 +245,16 @@ internal fun CallTileView(
     onOpenShare: ((String) -> Unit)?,
     onOpenPerson: ((String) -> Unit)?,
     onWatch: ((String, StreamKind) -> Unit)? = null,
+    onOpenCamera: ((String) -> Unit)? = null,
 ) {
     val person = tile.person
     when (tile) {
         is CallTile.Person -> {
             val watch = onWatch?.takeIf { person.offersCameraWatch() }?.let { watch -> { watch(person.id, StreamKind.Camera) } }
             val openShare = onOpenShare?.takeIf { person.live }?.let { open -> { open(person.id) } }
-            PersonPress(person, modifier, onOpenPerson, watch, openShare) { inner ->
+            // Only a picture can be made large; an avatar's press stays its options.
+            val view = onOpenCamera?.takeIf { person.video != null }?.let { open -> { open(person.id) } }
+            PersonPress(person, modifier, onOpenPerson, watch, openShare, view) { inner ->
                 Box(inner) {
                     // The store hands in frames only for a camera we watch (or our own): before
                     // Watch, the avatar.
@@ -326,7 +339,14 @@ const val TILE_SOUND_TAG = "tile-sound"
  * description says both.
  */
 @Composable
-private fun TileMarks(person: VoiceParticipant, bucket: GridBucket, modifier: Modifier = Modifier, onOpenShare: (() -> Unit)? = null) {
+internal fun TileMarks(
+    person: VoiceParticipant,
+    bucket: GridBucket,
+    modifier: Modifier = Modifier,
+    onOpenShare: (() -> Unit)? = null,
+    /** As [VideoTile]'s `badgesEndInset`: the room a button takes beyond the mute marks. */
+    badgesEndInset: Dp = 0.dp,
+) {
     val marks = if (person.video == null) 0 else person.badges().size
     val clear = if (marks == 0) {
         0.dp
@@ -334,7 +354,7 @@ private fun TileMarks(person: VoiceParticipant, bucket: GridBucket, modifier: Mo
         videoBadgeSize(bucket) * marks + Tokens.Space.Xs * (marks + 2)
     }
     Row(
-        modifier = modifier.padding(Tokens.Space.Sm).padding(end = clear),
+        modifier = modifier.padding(Tokens.Space.Sm).padding(end = clear + badgesEndInset),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
         // The Live mark's touch area is taller than the marks beside it: keep them level with it.
         verticalAlignment = if (person.live && onOpenShare != null) Alignment.Top else Alignment.CenterVertically,
@@ -362,37 +382,42 @@ private fun TileMarks(person: VoiceParticipant, bucket: GridBucket, modifier: Mo
 }
 
 /**
- * A person's tile that opens their options on a tap or a long press ([onOpen] with their id), one
- * button for TalkBack that still says the whole tile. Without [onOpen] it is the tile alone.
+ * A person's tile that takes a finger: a press calls [onView] (their camera, large, or back from
+ * it) and a long press opens their options ([onOpen] with their id); without [onView] both open the
+ * options. One button for TalkBack that still says the whole tile. With neither it is the tile alone.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PersonPress(
+internal fun PersonPress(
     person: VoiceParticipant,
     modifier: Modifier,
     onOpen: ((String) -> Unit)?,
     onWatch: (() -> Unit)? = null,
     onOpenShare: (() -> Unit)? = null,
+    onView: (() -> Unit)? = null,
+    viewLabel: String = shareTileAction(focused = false),
     tile: @Composable (Modifier) -> Unit,
 ) {
-    if (onOpen == null) {
+    if (onOpen == null && onView == null) {
         tile(modifier)
         return
     }
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(Tokens.Radius.Card)
-    val open = { onOpen(person.id) }
+    val open = onOpen?.let { open -> { open(person.id) } }
+    val press = onView ?: open ?: return
+    val label = if (onView != null) viewLabel else TILE_OPTIONS_ACTION
     Box(
         // No clip of its own: the tile inside rounds itself, and a second clip would change its
         // corners' edge pixels.
         modifier
             .focusRing(interaction, shape)
-            .combinedClickable(interaction, indication = null, role = Role.Button, onLongClick = open, onClick = open)
+            .combinedClickable(interaction, indication = null, role = Role.Button, onLongClick = open, onClick = press)
             .clearAndSetSemantics {
                 contentDescription = person.description()
                 role = Role.Button
-                onClick(label = TILE_OPTIONS_ACTION) { open(); true }
-                onLongClick(label = TILE_OPTIONS_ACTION) { open(); true }
+                onClick(label = label) { press(); true }
+                if (open != null) onLongClick(label = TILE_OPTIONS_ACTION) { open(); true }
                 // The tile is one node for TalkBack, so its Watch button and Live mark are actions on it.
                 val actions = listOfNotNull(
                     onWatch?.let { watch -> CustomAccessibilityAction(WatchText.watchCamera(person.name)) { watch(); true } },

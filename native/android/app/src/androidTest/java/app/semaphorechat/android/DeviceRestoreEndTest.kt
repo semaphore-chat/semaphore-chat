@@ -71,7 +71,7 @@ class DeviceRestoreEndTest {
         LastPushedRing.put(Ring("dm-held", "Priya", "u-priya", "Priya", false, now, now + RING_MS, "tok"))
         RingTokens.put("dm-held", "tok")
         val sealed = secrets.listFiles().orEmpty().filter { it.name.endsWith(".sealed") }
-        assertEquals("the device id and the refresh token", 2, sealed.size)
+        assertEquals("the server's device id, the shared one and its server, and the refresh token", 4, sealed.size)
         sealed.forEach(damage)
         val session = runBlocking { SemaphoreHost.get(context) }
         val deadline = System.nanoTime() + DeviceSignIn.timeoutMs * 1_000_000

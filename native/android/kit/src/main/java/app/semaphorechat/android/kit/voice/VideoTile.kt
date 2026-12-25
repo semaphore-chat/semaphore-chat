@@ -38,6 +38,7 @@ import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.standOutFill
 import io.livekit.android.renderer.TextureViewRenderer
+import livekit.org.webrtc.RendererCommon
 
 /** Test tag of the pill of mute marks on a video tile. */
 const val VIDEO_BADGES_TAG = "video-badges"
@@ -62,7 +63,9 @@ internal fun videoBadgeSize(bucket: GridBucket): Dp = if (bucket == GridBucket.C
  * One person's tile with their video (the web's video `MediaTile`): the camera filling the tile,
  * their name on a strip along the bottom, the mute marks on a pill in the top corner, and the
  * speaking ring over the video. [mirror] flips your own camera,
- * as a mirror does. With no [video], or while [paused], it is the avatar tile instead.
+ * as a mirror does. With no [video], or while [paused], it is the avatar tile instead. [fit] shows
+ * the whole picture, letterboxed (the large view), where a grid tile fills itself and crops.
+ * [badgesEndInset] keeps the mute marks clear of a button laid over the top corner.
  */
 @Composable
 fun VideoTile(
@@ -72,6 +75,8 @@ fun VideoTile(
     modifier: Modifier = Modifier,
     mirror: Boolean = false,
     paused: Boolean = false,
+    fit: Boolean = false,
+    badgesEndInset: Dp = 0.dp,
 ) {
     if (video == null || paused) {
         ParticipantTile(person, bucket, modifier)
@@ -106,8 +111,13 @@ fun VideoTile(
             }
             AndroidView(
                 factory = { renderer },
-                modifier = Modifier.fillMaxSize(),
-                update = { it.setMirror(mirror) },
+                // The renderer crops to whatever exact size it is given, so a fitted one is left
+                // to size itself to the picture's shape within the tile.
+                modifier = if (fit) Modifier.align(Alignment.Center) else Modifier.fillMaxSize(),
+                update = {
+                    it.setMirror(mirror)
+                    if (fit) it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                },
             )
         }
         val badges = person.badges()
@@ -118,6 +128,7 @@ fun VideoTile(
                     .testTag(VIDEO_BADGES_TAG)
                     .align(Alignment.TopEnd)
                     .padding(Tokens.Space.Xs)
+                    .padding(end = badgesEndInset)
                     .clip(CircleShape)
                     .background(palette.standOutFill(Kit.surface))
                     .padding(Tokens.Space.Xs),

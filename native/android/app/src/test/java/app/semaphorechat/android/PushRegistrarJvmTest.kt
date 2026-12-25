@@ -66,6 +66,8 @@ class PushRegistrarJvmTest {
         override var endpointAuth: String? = null
         override var owner: PushOwner? = null
         override var pending: PushEndpointKeys? = null
+        override var pendingServer: String? = null
+        override var registeredFor: String? = null
         override var playSound: Boolean = true
         override var phoneOff: Boolean = false
         override var stale: List<PushStale> = emptyList()
@@ -77,6 +79,8 @@ class PushRegistrarJvmTest {
             endpointAuth = null
             owner = null
             pending = null
+            pendingServer = null
+            registeredFor = null
         }
     }
 
@@ -85,6 +89,12 @@ class PushRegistrarJvmTest {
         val registrations = mutableListOf<Pair<String, String>>()
         var unregistered = 0
         var removed = 0
+        private var generation = 0
+
+        /** What this registration hands over: the same until it is unregistered, a new one after. */
+        fun endpoint() = PushEndpointKeys(
+            "https://push.example.test/topic-$generation", "key-$generation", "auth-$generation",
+        )
 
         override fun installed(): List<String> = installedPackages
         override fun saved(): String? = saved
@@ -96,6 +106,7 @@ class PushRegistrarJvmTest {
         }
         override fun unregister() {
             unregistered++
+            generation++
         }
         override fun removeSaved() {
             removed++
@@ -239,13 +250,6 @@ class PushRegistrarJvmTest {
             assertTrue("the host is logged", logs.any { it.contains("push.example.test") })
             assertFalse("the topic is never logged", logs.any { it.contains("/topic-") })
 
-            // Signing out unsubscribes while the session still exists, then unregisters.
-            runBlocking { registrar.signOut(push) }
-            assertEquals(1, distributor.unregistered)
-            assertNull(store.endpoint)
-            assertNull(store.pending)
-            assertFalse("the last subscription is gone", subscribed(third.url))
-            assertTrue("the session is untouched by signOut", core.session() is SessionState.SignedIn)
         } finally {
             pipe.close()
             host.shutdown()
@@ -291,8 +295,8 @@ class PushRegistrarJvmTest {
     }
 
     @Test
-    fun switchingDistributorUnsubscribesTheOldEndpointAndSignOutLeavesNothing() = withCore { push ->
-        val store = MemoryPushStore()
+    fun switchingDistributorUnsubscribesTheOldEndpoint() = withCore { push ->
+        val store = MemoryPushStore().apply { registeredFor = server }
         val registrar = PushRegistrar(store, FakeDistributor(listOf("org.example.a", "org.example.b")), "test")
         val first = keys()
         runBlocking { registrar.onEndpoint(first, push, server!!) }
@@ -304,12 +308,10 @@ class PushRegistrarJvmTest {
         assertFalse("the old distributor's endpoint left the server", subscribed(first.url))
         assertTrue(store.stale.isEmpty())
 
-        // The new distributor's endpoint, then sign-out: nothing is left on the server.
+        // The new distributor's endpoint.
         val second = keys()
         runBlocking { registrar.onEndpoint(second, push, server!!) }
         assertTrue(subscribed(second.url))
-        runBlocking { registrar.signOut(push) }
-        assertFalse(subscribed(second.url))
         assertFalse(subscribed(first.url))
         assertTrue(store.stale.isEmpty())
     }
@@ -317,7 +319,7 @@ class PushRegistrarJvmTest {
     @Test
     fun aRetiredEndpointWhoseUnsubscribeFailedIsTriedAgain() = withCore { real ->
         val push = FlakyUnsubscribe(real)
-        val store = MemoryPushStore()
+        val store = MemoryPushStore().apply { registeredFor = server }
         val registrar = PushRegistrar(store, FakeDistributor(listOf("org.example.a")), "test")
         val first = keys()
         runBlocking { registrar.onEndpoint(first, push, server!!) }
@@ -335,19 +337,19 @@ class PushRegistrarJvmTest {
         assertFalse("the retired endpoint left the server", subscribed(first.url))
         assertTrue(store.stale.isEmpty())
 
-        // Failing again, then a sign-out: the sign-out retries the retired one too.
+        // Failing again, then a register: it retries the retired one too.
         push.failing = true
         runBlocking { registrar.retire(push, server!!) }
         assertEquals(listOf(PushStale(server!!, second.url)), store.stale)
         push.failing = false
-        runBlocking { registrar.signOut(push) }
+        runBlocking { registrar.register(push, server!!) }
         assertFalse(subscribed(second.url))
         assertTrue(store.stale.isEmpty())
     }
 
     @Test
     fun registerAgainWithTheSameEndpointKeepsItSubscribed() = withCore { push ->
-        val store = MemoryPushStore()
+        val store = MemoryPushStore().apply { registeredFor = server }
         val registrar = PushRegistrar(store, FakeDistributor(listOf("org.example.a")), "test")
         val endpoint = keys()
         runBlocking { registrar.onEndpoint(endpoint, push, server!!) }
@@ -406,7 +408,7 @@ class PushRegistrarJvmTest {
 
     @Test
     fun unregisteringDuringASubscribeLeavesNothingAccepted() {
-        val store = MemoryPushStore()
+        val store = MemoryPushStore().apply { registeredFor = "https://chat.example.test" }
         val endpoint = PushEndpointKeys("https://push.example.test/topic-race", "pub", "auth")
         store.pending = endpoint
         val entered = java.util.concurrent.CountDownLatch(1)
@@ -435,12 +437,19 @@ class PushRegistrarJvmTest {
     /** A server that only remembers its subscriptions; [offline] fails every unsubscribe. */
     private class MemoryPushCore : PushCore {
         val subscriptions = mutableSetOf<String>()
+        /** Every endpoint this server was sent, to subscribe or to forget. */
+        val received = mutableListOf<String>()
+        /** Every subscription posted here, with its keys. */
+        val posted = mutableListOf<PushEndpointKeys>()
         var offline = false
         override suspend fun vapidKey(): String = "vapid"
         override suspend fun subscribe(endpoint: PushEndpointKeys, userAgent: String) {
+            received += endpoint.url
+            posted += endpoint
             subscriptions += endpoint.url
         }
         override suspend fun unsubscribe(endpoint: String) {
+            received += endpoint
             if (offline) throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline")
             subscriptions -= endpoint
         }
@@ -452,7 +461,7 @@ class PushRegistrarJvmTest {
     @Test
     fun switchedOffThePhoneLeavesTheServerAndSwitchedOnReturnsWithoutChoosingAgain() {
         val server = MemoryPushCore()
-        val store = MemoryPushStore()
+        val store = MemoryPushStore().apply { registeredFor = "https://chat.example.test" }
         val distributor = FakeDistributor(listOf("org.example.a")).apply { saved = "org.example.a" }
         val registrar = PushRegistrar(store, distributor, "test")
         runBlocking { registrar.onEndpoint(phone, server, chat) }
@@ -479,7 +488,7 @@ class PushRegistrarJvmTest {
     @Test
     fun aFailedUnsubscribeKeepsTheSwitchAndIsTriedAgain() {
         val server = MemoryPushCore()
-        val store = MemoryPushStore()
+        val store = MemoryPushStore().apply { registeredFor = "https://chat.example.test" }
         val registrar = PushRegistrar(store, FakeDistributor(listOf("org.example.a")), "test")
         runBlocking { registrar.onEndpoint(phone, server, chat) }
 
@@ -499,7 +508,7 @@ class PushRegistrarJvmTest {
     @Test
     fun aMuteOvertakenByTheSwitchComingBackDoesNothing() {
         val server = MemoryPushCore()
-        val store = MemoryPushStore()
+        val store = MemoryPushStore().apply { registeredFor = "https://chat.example.test" }
         val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
         runBlocking { registrar.onEndpoint(phone, server, chat) }
         runBlocking { registrar.mute(server, chat) }
@@ -513,9 +522,6 @@ class PushRegistrarJvmTest {
         val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
         store.phoneOff = true
         runBlocking { registrar.sessionEnded() }
-        assertFalse(store.phoneOff)
-        store.phoneOff = true
-        runBlocking { registrar.signOut(MemoryPushCore()) }
         assertFalse(store.phoneOff)
     }
 
@@ -538,6 +544,155 @@ class PushRegistrarJvmTest {
             applyDelivery({ facts }, { true }, { calls += "start" }, { calls += "stop" }, { calls += "register" }, { calls += "mute" })
         }
         assertEquals(listOf("stop", "mute"), calls)
+    }
+
+    private val other = "https://other.example.test"
+    private val retired = "https://push.example.test/topic-retired"
+    private val otherRetired = "https://push.example.test/topic-other-retired"
+
+    /** A store holding [phone] as accepted by [at], and one retired endpoint on each server. */
+    private fun storeAcceptedBy(at: String?) = MemoryPushStore().apply {
+        endpoint = phone.url
+        endpointServer = at
+        endpointPubKey = phone.pubKey
+        endpointAuth = phone.auth
+        stale = listOf(PushStale(chat, retired), PushStale(other, otherRetired))
+    }
+
+    @Test
+    fun anotherServersEndpointAndKeysAreNotPostedHere() {
+        val there = MemoryPushCore()
+        val store = storeAcceptedBy(chat)
+        val distributor = FakeDistributor(listOf("org.example.a")).apply { saved = "org.example.a" }
+        val registrar = PushRegistrar(store, distributor, "test")
+        runBlocking { registrar.register(there, other) }
+        assertEquals(listOf(otherRetired), there.received)
+        assertNull(store.endpoint)
+        assertNull(store.pending)
+        assertEquals("a new endpoint is asked for", 1, distributor.unregistered)
+        assertEquals(1, distributor.registrations.size)
+        // Its own server is told when a session is there again.
+        val home = MemoryPushCore()
+        runBlocking { registrar.register(home, chat) }
+        assertEquals(setOf(retired, phone.url), home.received.toSet())
+        assertTrue(store.stale.isEmpty())
+    }
+
+    @Test
+    fun switchedOffAnotherServersEndpointIsNeitherSentNorKeptForHere() {
+        val there = MemoryPushCore()
+        val store = storeAcceptedBy(chat).apply { phoneOff = true }
+        val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
+        runBlocking { registrar.mute(there, other) }
+        assertEquals(listOf(otherRetired), there.received)
+        assertNull(store.pending)
+        assertNull(store.endpoint)
+    }
+
+    @Test
+    fun anEndpointWithNoServerRecordedIsForgottenHere() {
+        val there = MemoryPushCore()
+        val store = storeAcceptedBy(null).apply { phoneOff = true; stale = emptyList() }
+        val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
+        runBlocking { registrar.mute(there, other) }
+        store.phoneOff = false
+        runBlocking { registrar.register(there, other) }
+        assertEquals(emptyList<String>(), there.received)
+        assertTrue(store.stale.isEmpty())
+        assertNull(store.endpoint)
+    }
+
+    /** A signed-in phone at [chat], then [there] in use at [other]; neither saw the other's. */
+    private inner class Moved {
+        val home = MemoryPushCore()
+        val there = MemoryPushCore()
+        val store = MemoryPushStore()
+        val distributor = FakeDistributor(listOf("org.example.a"))
+        val registrar = PushRegistrar(store, distributor, "test")
+        val atHome = distributor.endpoint()
+
+        fun register(core: MemoryPushCore, server: String) = runBlocking { registrar.register(core, server) }
+
+        /** The distributor hands the registration's endpoint over. */
+        fun handOver(core: MemoryPushCore?, server: String?) =
+            runBlocking { registrar.onEndpoint(distributor.endpoint(), core, server) }
+
+        fun assertNothingOfHomeReachedThere() {
+            assertFalse(atHome.url in there.received)
+            assertTrue(there.posted.none { it.pubKey == atHome.pubKey || it.auth == atHome.auth })
+        }
+
+        /** The other server ends up with an endpoint of its own. */
+        fun assertThereHasItsOwn() {
+            assertNothingOfHomeReachedThere()
+            assertEquals(setOf(distributor.endpoint().url), there.subscriptions)
+        }
+    }
+
+    @Test
+    fun switchedOffAtOneServerAndOnAtAnotherPostsItNothingOfTheFirst() = with(Moved()) {
+        register(home, chat)
+        handOver(home, chat)
+        store.phoneOff = true
+        runBlocking { registrar.mute(home, chat) }
+        store.phoneOff = false
+        register(there, other)
+        handOver(there, other)
+        assertThereHasItsOwn()
+    }
+
+    @Test
+    fun switchedOffAndOnAtAnotherServerPostsItNothingOfTheFirst() = with(Moved()) {
+        register(home, chat)
+        handOver(home, chat)
+        store.phoneOff = true
+        runBlocking { registrar.mute(there, other) }
+        store.phoneOff = false
+        register(there, other)
+        handOver(there, other)
+        assertThereHasItsOwn()
+    }
+
+    @Test
+    fun anEndpointStillWaitingForOneServerIsNotPostedToAnother() = with(Moved()) {
+        register(home, chat)
+        handOver(null, null)
+        assertEquals(atHome, store.pending)
+        register(there, other)
+        handOver(there, other)
+        assertThereHasItsOwn()
+    }
+
+    @Test
+    fun anEndpointThatArrivedBeforeTheRenewalIsNotPostedAfterIt() = with(Moved()) {
+        register(home, chat)
+        val madeFor = store.registrationServer()
+        register(there, other)
+        runBlocking { registrar.onEndpoint(atHome, there, other, madeFor) }
+        assertNothingOfHomeReachedThere()
+    }
+
+    @Test
+    fun aRetiredEndpointDeliveredAgainIsNotPostedToAnotherServer() = with(Moved()) {
+        register(home, chat)
+        handOver(home, chat)
+        register(there, other)
+        runBlocking { registrar.onEndpoint(atHome, there, other) }
+        assertNothingOfHomeReachedThere()
+    }
+
+    @Test
+    fun aSignedInPhoneKeepsItsRegistrationThroughTheUpdate() {
+        val core = MemoryPushCore()
+        // As stored before the registration's server was.
+        val store = storeAcceptedBy(chat).apply { stale = emptyList() }
+        val distributor = FakeDistributor(listOf("org.example.a")).apply { saved = "org.example.a" }
+        val registrar = PushRegistrar(store, distributor, "test")
+        runBlocking { registrar.register(core, chat) }
+        runBlocking { registrar.onEndpoint(phone, core, chat) }
+        assertEquals(0, distributor.unregistered)
+        assertEquals(phone.url, store.endpoint)
+        assertEquals(setOf(phone.url), core.subscriptions)
     }
 
     @Test

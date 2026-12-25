@@ -22,3 +22,13 @@ export const CallEnded = () => <Notice {...ENDED_NOTICE} />;
 export const CallEndedLight = () => <Notice mode="light" {...ENDED_NOTICE} />;
 /** A join to a room that was deleted: no Retry. */
 export const NotFound = () => <Notice {...NOT_FOUND_NOTICE} />;
+/** A DM call whose room emptied and was closed: no Retry, which would ring the other person. */
+export const DmCallEnded = () => (
+  <Notice
+    id="ended:call_ended:4"
+    severity="info"
+    title="The call ended"
+    message="You're no longer in the voice call."
+    retryTarget={null}
+  />
+);

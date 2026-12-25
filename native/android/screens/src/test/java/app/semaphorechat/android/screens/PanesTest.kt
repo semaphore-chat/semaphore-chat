@@ -409,4 +409,51 @@ class PanesTest {
             ),
         )
     }
+
+    private val channel = listOf(Route.Community("c1"), Route.Channel("c1", "general"))
+
+    private fun panel(stack: List<Route>, list: Boolean = true, asked: Boolean = false, pins: String? = null) =
+        sidePanelOf(WidthRange.Wide, stack, list, asked, pins)
+
+    @Test
+    fun theSidePanelIsOnlyAtWide() {
+        for (range in listOf(WidthRange.Phone, WidthRange.Compact)) {
+            assertNull(sidePanelOf(range, channel, listOpen = true, asked = true, pinsFor = "general"))
+        }
+    }
+
+    @Test
+    fun theSidePanelShowsOneThing() {
+        val members = SidePanel.Members("c1", "general")
+        assertEquals(members, panel(channel))
+        assertNull("closed on this device", panel(channel, list = false))
+        assertEquals("asked for here", members, panel(channel, list = false, asked = true))
+        assertEquals(SidePanel.Pins("c1", "general"), panel(channel, pins = "general"))
+        assertEquals("pins without the members", SidePanel.Pins("c1", "general"), panel(channel, list = false, pins = "general"))
+        val search = Route.Search("c1", "general")
+        assertEquals("a search comes first", SidePanel.Search(search), panel(channel + search, pins = "general"))
+        assertEquals(SidePanel.Members("c1", null), panel(listOf(Route.Community("c1"))))
+        assertEquals(SidePanel.Details("dm1"), panel(listOf(Route.Inbox, Route.Dm("dm1"))))
+        assertNull(panel(listOf(Route.Inbox, Route.Dm("dm1")), list = false))
+    }
+
+    @Test
+    fun aThreadACallAndFriendsHaveNoSidePanel() {
+        for (top in listOf(Route.Thread("p1", "c1", "general"), Route.Voice("c1", "lounge"), Route.Friends, Route.Inbox, Route.Settings())) {
+            assertNull("$top", panel(listOf<Route>(Route.Community("c1"), top), pins = "general"))
+        }
+    }
+
+    @Test
+    fun aSearchOverItsConversationKeepsThatConversationsPlace() {
+        val search = Route.Search("c1", "general")
+        assertEquals(Route.Channel("c1", "general"), anchorOf(channel + search))
+        val dm = listOf(Route.Inbox, Route.Dm("dm1"))
+        assertEquals(Route.Dm("dm1"), anchorOf(dm + Route.Search(dmId = "dm1")))
+        // Another channel's search is a page of its own, at Wide too.
+        val other = Route.Search("c1", "design")
+        assertEquals(other, anchorOf(channel + other))
+        assertNull(panel(channel + other))
+        assertEquals(search, anchorOf(listOf(Route.Community("c1"), search)))
+    }
 }

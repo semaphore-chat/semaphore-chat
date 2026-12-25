@@ -48,6 +48,19 @@ class PinsSheetTest {
     }
 
     @Test
+    fun inTheSidePanelTheTimeMovesToTheSecondLine() {
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot { PinsSheet(open = true, model = PinsModel(Load.Ready(listOf(pin))), format = format, actions = PinsActions(), onClose = {}, inPanel = true) }
+            }
+        }
+        // The panel is too narrow for the name and a date on one line.
+        rule.onNodeWithText("Ana").assertExists()
+        rule.onNodeWithText("· ${format.listTime(pin.sentAtMs)}").assertDoesNotExist()
+        rule.onNodeWithText("${format.listTime(pin.sentAtMs)} · Read the doc · 2 files").assertExists()
+    }
+
+    @Test
     fun unpinIsThereForThoseWhoMay() {
         val unpinned = mutableListOf<PinItem>()
         sheet(PinsModel(Load.Ready(listOf(pin)), canUnpin = true), PinsActions(onUnpin = { unpinned += it }))

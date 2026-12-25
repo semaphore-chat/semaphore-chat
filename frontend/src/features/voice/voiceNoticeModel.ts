@@ -29,6 +29,7 @@ const END_SEVERITY: Record<VoiceEndReason, VoiceNoticeModel["severity"]> = {
   [VoiceEndReason.ChannelNotFound]: "warning",
   [VoiceEndReason.SessionExpired]: "warning",
   [VoiceEndReason.CallDeclined]: "info",
+  [VoiceEndReason.CallEnded]: "info",
 };
 
 export function describeVoiceNotice(

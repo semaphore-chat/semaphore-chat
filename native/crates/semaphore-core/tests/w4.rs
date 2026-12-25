@@ -4028,6 +4028,75 @@ async fn an_unmute_during_a_rejoin_is_not_refused() {
     assert!(!rig.core.voice().muted);
 }
 
+/// How often a channel call told the server about deafening.
+fn deafen_requests(rig: &Rig) -> usize {
+    voice_calls(rig)
+        .iter()
+        .filter(|call| *call == "deafen")
+        .count()
+}
+
+#[tokio::test]
+async fn pressing_unmute_while_deafened_undeafens_with_one_cue_and_tells_the_server() {
+    for self_muted in [false, true] {
+        let mut rig = in_channel_call(&[ME]).await;
+        rig.core.set_muted(self_muted).await.unwrap();
+        rig.core.set_deafened(true).await.unwrap();
+        rig.settle().await;
+        rig.core.press_mute(false).await.unwrap();
+        assert_eq!(cues(&rig.settle().await), vec![SoundCue::Undeafened]);
+        let voice = rig.core.voice();
+        assert!(
+            !voice.deafened && !voice.muted && !voice.mic_off,
+            "{voice:?}"
+        );
+        // The deafen and then the undeafen.
+        assert_eq!(deafen_requests(&rig), 2);
+    }
+}
+
+#[tokio::test]
+async fn only_a_press_undeafens() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.core.set_muted(true).await.unwrap();
+    rig.core.set_deafened(true).await.unwrap();
+    rig.settle().await;
+    // A restore or the system's mute state: the mute goes, deafening stays.
+    rig.core.set_muted(false).await.unwrap();
+    assert!(rig.core.voice().deafened);
+    // Muting never touches deafening.
+    rig.core.press_mute(true).await.unwrap();
+    assert!(rig.core.voice().deafened);
+    assert_eq!(deafen_requests(&rig), 1);
+}
+
+#[tokio::test]
+async fn a_refused_unmute_press_leaves_me_deafened() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.core.set_deafened(true).await.unwrap();
+    // A timeout: the room took the right to speak.
+    rig.core.ingest_media(
+        1,
+        VoiceView {
+            deafened: true,
+            ..mic_report(VoiceStatus::Connected, false, true)
+        },
+    );
+    rig.settle().await;
+    assert!(rig.core.press_mute(false).await.is_err());
+    assert!(rig.core.voice().deafened);
+    let mut me = presence(ME);
+    me["isServerMuted"] = json!(true);
+    rig.core.ingest(event(
+        "voiceChannelUserUpdated",
+        json!({ "channelId": VOICE, "userId": ME, "user": me }),
+    ));
+    rig.settle().await;
+    assert!(rig.core.press_mute(false).await.is_err());
+    assert!(rig.core.voice().deafened);
+    assert_eq!(deafen_requests(&rig), 1);
+}
+
 #[tokio::test]
 async fn a_moderators_mute_is_not_my_toggle_so_it_has_the_error_cue() {
     let mut rig = in_channel_call(&[ME]).await;
@@ -4566,4 +4635,46 @@ async fn rejoining_at_once_is_not_undone_by_the_slow_leave() {
     rig.settle().await;
     // The last word the server has is that we're in.
     assert_eq!(voice_calls(&rig), ["leave", "join"]);
+}
+
+#[tokio::test]
+async fn only_a_dm_call_ends_when_its_room_is_closed() {
+    let rig = in_dm_call(&["me"]).await;
+    assert!(rig.core.room_close_ends_call());
+    rig.core.leave_voice().await.unwrap();
+    assert!(!rig.core.room_close_ends_call());
+
+    let rig = in_channel_call(&["me"]).await;
+    assert!(!rig.core.room_close_ends_call());
+}
+
+/// Also when it was reconnecting: no "could not reconnect" with a Retry, which would ring the other
+/// person.
+#[tokio::test]
+async fn a_dm_call_whose_room_closed_just_ended() {
+    for reconnecting in [false, true] {
+        let rig = in_dm_call(&["me"]).await;
+        if reconnecting {
+            rig.core.ingest_media(
+                *rig.media.last_call.lock().unwrap(),
+                VoiceView {
+                    status: VoiceStatus::Reconnecting,
+                    ..VoiceView::default()
+                },
+            );
+        }
+        // Android's engine writes LiveKit's name in capitals.
+        for error in ["RoomClosed", "ROOM_CLOSED"] {
+            assert_eq!(
+                VoiceEndReason::from_engine_error(error),
+                Some(VoiceEndReason::Other)
+            );
+        }
+        rig.core.ingest_media(
+            *rig.media.last_call.lock().unwrap(),
+            ended_report("RoomClosed"),
+        );
+        let ended = rig.core.voice().ended.expect("ended");
+        assert_eq!(ended.reason, VoiceEndReason::Other, "{reconnecting}");
+    }
 }

@@ -4,6 +4,10 @@ package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
+import app.semaphorechat.android.kit.layout.LocalWidthRange
+import app.semaphorechat.android.kit.layout.PhonePane
+import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFace
@@ -170,3 +174,18 @@ val PEOPLE_STORIES: List<Story> = listOf(
     Story("screen-dm-leave-working") { Details(GROUP, LeavePhase.Working) },
     Story("screen-dm-leave-failed") { Details(GROUP, LeavePhase.Failed(PeopleText.LEAVE_FAILED)) },
 )
+
+/** A group's members beside its chat at Wide, and the details sheet below. */
+internal val PANEL_DM_STORIES: List<Story> = listOf(
+    Story("screen-panel-dm-group", ALL_STORY_SIZES) {
+        val wide = LocalWidthRange.current == WidthRange.Wide
+        WideInbox(selectedDmId = WIDE_DM, phonePane = PhonePane.Centre, right = if (wide) ({ PanelDetails(true) }) else null, rightLabel = PeopleText.DETAILS) {
+            UnderGroupChat()
+        }
+        if (!wide) PanelDetails(false)
+    },
+)
+
+@Composable
+private fun PanelDetails(inPanel: Boolean) =
+    DmDetailsSheet(open = true, model = GROUP, actions = DmDetailsActions(onSearch = {}), inPanel = inPanel)
