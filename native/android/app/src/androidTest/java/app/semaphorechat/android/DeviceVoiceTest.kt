@@ -1220,7 +1220,7 @@ internal class ScreenSharer(private val room: Room, private val capturer: GreyFr
         const val IDENTITY = "sharer"
         const val NAME = "Sharer"
 
-        fun start(context: Context, server: LiveKitAdmin, roomName: String): ScreenSharer = runBlocking {
+        fun start(context: Context, server: LiveKitAdmin, roomName: String, width: Int = 640, height: Int = 360): ScreenSharer = runBlocking {
             // No audio handling: the app under test owns the call's audio.
             val room = LiveKit.create(
                 context.applicationContext,
@@ -1232,7 +1232,7 @@ internal class ScreenSharer(private val room: Room, private val capturer: GreyFr
                 val track = room.localParticipant.createVideoTrack(
                     "screen",
                     capturer,
-                    LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameter(640, 360, 10)),
+                    LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameter(width, height, 10)),
                 )
                 track.startCapture()
                 check(

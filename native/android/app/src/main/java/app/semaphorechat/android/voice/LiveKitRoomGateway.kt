@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import app.semaphorechat.android.AppLog
+import app.semaphorechat.android.kit.voice.PictureSize
 import app.semaphorechat.android.kit.voice.VideoSurface
 import io.livekit.android.AudioOptions
 import io.livekit.android.ConnectOptions
@@ -440,19 +441,7 @@ class LiveKitRoomGateway(
             override val muted: Boolean get() = publication.muted
 
             override fun surface(): VideoSurface? =
-                (publication.track as? VideoTrack)?.let { surfaces.getOrPut(it) { guarded(LiveKitVideoSurface(room, it)) } }
-        }
-    }
-
-    /** A tile's surface that does nothing once the room is released. */
-    private fun guarded(inner: VideoSurface) = object : VideoSurface {
-        override fun attach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
-            lifetime.whileLive { inner.attach(renderer) } ?: renderer.release()
-        }
-
-        override fun detach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
-            // Detaching only touches the track and the renderer, never the room.
-            inner.detach(renderer)
+                (publication.track as? VideoTrack)?.let { surfaces.getOrPut(it) { guardedSurface(LiveKitVideoSurface(room, it), lifetime) } }
         }
     }
 
@@ -769,4 +758,20 @@ internal fun ownPermissions(event: RoomEvent.ParticipantPermissionsChanged): Roo
         event.newPermissions?.canPublish == true,
         event.newPermissions?.canPublishSources?.map { it.name },
     )
+}
+
+/** A tile's surface that does nothing once the room is released; the frames' size passes through. */
+internal fun guardedSurface(inner: VideoSurface, lifetime: GatewayLifetime): VideoSurface = object : VideoSurface {
+    override val size: PictureSize? get() = inner.size
+
+    override fun sized(size: PictureSize) = inner.sized(size)
+
+    override fun attach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
+        lifetime.whileLive { inner.attach(renderer) } ?: renderer.release()
+    }
+
+    override fun detach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
+        // Detaching only touches the track and the renderer, never the room.
+        inner.detach(renderer)
+    }
 }

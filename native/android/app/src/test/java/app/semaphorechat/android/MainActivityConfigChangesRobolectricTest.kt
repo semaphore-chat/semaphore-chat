@@ -11,10 +11,12 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
@@ -53,6 +55,19 @@ class MainActivityConfigChangesRobolectricTest {
         // ActivityInfo.FLAG_SUPPORTS_PICTURE_IN_PICTURE, which is hidden.
         val pictureInPicture = checkNotNull(activities).filter { it.flags and 0x400000 != 0 }.map { it.name }
         assertEquals(listOf(MainActivity::class.java.name), pictureInPicture)
+    }
+
+    @Test
+    fun startedAsTheSmallWindowTheAppStaysUnreadable() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        try {
+            controller.get().enterPictureInPictureMode()
+            controller.start()
+            assertFalse(SemaphoreHost.readable)
+        } finally {
+            SemaphoreHost.smallWindow(false)
+            controller.stop().destroy()
+        }
     }
 
     @Test

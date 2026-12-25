@@ -24,6 +24,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.fakecontrol.fakeControl
+import app.semaphorechat.android.kit.voice.FocusedShareText
 import app.semaphorechat.android.kit.voice.IncomingCallText
 import app.semaphorechat.android.kit.voice.WatchText
 import app.semaphorechat.android.kit.voice.shareTileAction
@@ -114,7 +115,7 @@ class DevicePictureInPictureTest {
         until("full size") { !inWindow(scenario) }
         DeviceUi.waitUntilAtLeastOneExists(compose, shownLarge(), timeoutMs)
 
-        compose.onNode(shownLarge()).whenStill(compose).performClick()
+        compose.onNode(hasContentDescription(FocusedShareText.FULLSCREEN)).whenStill(compose).performClick()
         DeviceUi.waitUntilAtLeastOneExists(compose, hasTestTag(VoiceCallText.FULLSCREEN_TAG), timeoutMs)
         until("landscape") { rotation() != Surface.ROTATION_0 }
         home()
@@ -156,6 +157,14 @@ class DevicePictureInPictureTest {
         )
         fakeControl(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
         until("the ring stopped") { SemaphoreHost.current()?.incoming?.ring?.value == null }
+
+        // Over the socket, to a core told it is not readable.
+        val sender = java.util.UUID.randomUUID().toString()
+        fakeControl(server, "friend_request", """{"senderId":"$sender"}""")
+        until("the friend request is a notification") {
+            manager.activeNotifications.any { it.tag?.startsWith("friend-request:") == true }
+        }
+        fakeControl(server, "friend_request", """{"senderId":"$sender","kind":"cancel"}""")
 
         context.startActivity(
             Intent(Intent.ACTION_SEND)
@@ -205,9 +214,22 @@ class DevicePictureInPictureTest {
         return scenario
     }
 
-    private fun joinAndWatchTheShare(): ActivityScenario<MainActivity> {
+    @Test
+    fun theWindowTakesThePicturesShape() {
+        val scenario = joinAndWatchTheShare(width = 360, height = 640)
+        home()
+        until("in the window") { inWindow(scenario) }
+        // Taller than wide: only the frames' own shape does that (without it the window is 16:9).
+        until("a portrait window") {
+            var tall = false
+            scenario.onActivity { tall = it.window.decorView.height > it.window.decorView.width }
+            tall
+        }
+    }
+
+    private fun joinAndWatchTheShare(width: Int = 640, height: Int = 360): ActivityScenario<MainActivity> {
         val scenario = join()
-        sharer = ScreenSharer.start(context, liveKit, room)
+        sharer = ScreenSharer.start(context, liveKit, room, width, height)
         val live = SemanticsMatcher("the sharer's Live mark") { node ->
             node.config.getOrNull(SemanticsActions.CustomActions).orEmpty()
                 .any { it.label == WatchText.watchScreen(ScreenSharer.NAME) }
@@ -217,6 +239,12 @@ class DevicePictureInPictureTest {
             .first { it.label == WatchText.watchScreen(ScreenSharer.NAME) }
         compose.runOnUiThread { action.action() }
         DeviceUi.waitUntilAtLeastOneExists(compose, shownLarge(), timeoutMs)
+        // Shown large before its frames are subscribed: until then there is no picture, so no window.
+        until("the share is playing") {
+            SemaphoreHost.current()?.voice?.call?.value?.participants
+                ?.any { it.id == ScreenSharer.IDENTITY && it.screenVideo != null } == true
+        }
+        compose.waitForIdle()
         return scenario
     }
 

@@ -303,7 +303,9 @@ private fun AppRoot(window: CallWindow) {
     }
     val appearance by model.store.appearance.collectOnMain()
     CoreTheme(appearance) {
-        InWindow(window, model, loaded.avatars) { inWindow, demands ->
+        val voice = requireNotNull(model.voice) { "the app starts voice with the core" }
+        val demands = remember(voice) { TileDemands(voice::setVideoDemands) }
+        InWindow(window, voice.call, model.answerRequest, demands, loaded.avatars) { inWindow, _ ->
             // Every sheet, wherever it is drawn, covers the chat (#1415).
             val sheets = remember { SheetWatch() }
             CompositionLocalProvider(LocalSheetWatch provides sheets) {

@@ -32,30 +32,11 @@ import org.robolectric.annotation.Config
 class CallWindowRobolectricTest {
     private val app = RuntimeEnvironment.getApplication()
 
-    private class FakePip(override val supported: Boolean = true) : PipHost {
-        val params = mutableListOf<PictureInPictureParams>()
-        var entered = 0
-        var closed = 0
-        var answer = true
-        var fails = false
-
-        override fun setParams(params: PictureInPictureParams) {
-            if (fails) error("no")
-            this.params += params
-        }
-
-        override fun enter(params: PictureInPictureParams): Boolean {
-            entered++
-            if (fails) error("no")
-            return answer
-        }
-
-        override fun close() {
-            closed++
-        }
-    }
-
     private object Video : VideoSurface {
+        override val size: PictureSize? get() = null
+
+        override fun sized(size: PictureSize) = Unit
+
         override fun attach(renderer: TextureViewRenderer) = Unit
         override fun detach(renderer: TextureViewRenderer) = Unit
     }
@@ -220,6 +201,19 @@ class CallWindowRobolectricTest {
     }
 
     @Test
+    fun closingAfterItWasExpandedDoesNotFinishTheApp() {
+        val host = FakePip()
+        val window = window(host)
+        window.modeChanged(true)
+        window.modeChanged(false)
+        window.close()
+        assertEquals(0, host.closed)
+        window.modeChanged(true)
+        window.close()
+        assertEquals(1, host.closed)
+    }
+
+    @Test
     fun aRefusedMicIsADisabledButtonThatSaysWhy() {
         val host = FakePip()
         val window = window(host)
@@ -228,5 +222,29 @@ class CallWindowRobolectricTest {
         val mic = host.params.last().actions.first()
         assertFalse(mic.isEnabled)
         assertEquals("No microphone", mic.contentDescription.toString())
+    }
+}
+
+/** An activity that records what [CallWindow] asks of it. */
+internal class FakePip(override val supported: Boolean = true) : PipHost {
+    val params = mutableListOf<PictureInPictureParams>()
+    var entered = 0
+    var closed = 0
+    var answer = true
+    var fails = false
+
+    override fun setParams(params: PictureInPictureParams) {
+        if (fails) error("no")
+        this.params += params
+    }
+
+    override fun enter(params: PictureInPictureParams): Boolean {
+        entered++
+        if (fails) error("no")
+        return answer
+    }
+
+    override fun close() {
+        closed++
     }
 }

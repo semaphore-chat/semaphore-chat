@@ -141,6 +141,8 @@ class CallWindow(private val host: PipHost, private val context: Context) {
     }
 
     fun close() {
+        // Expanded meanwhile: finishing now would close the app in the user's hand.
+        if (!activeState.value) return
         AppLog.i(TAG, "closed: the call is over")
         host.close()
     }
@@ -160,6 +162,7 @@ class CallWindow(private val host: PipHost, private val context: Context) {
         if (sent == null && !spec.allowed) return
         if (spec == sent) return
         sent = spec
+        AppLog.d(TAG, "window allowed=${spec.allowed} buttons=${spec.buttons.size}")
         runCatching { host.setParams(build(spec)) }
             .onFailure { AppLog.w(TAG, "window parameters refused: ${it.javaClass.simpleName}") }
     }

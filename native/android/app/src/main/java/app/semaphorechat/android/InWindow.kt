@@ -18,8 +18,10 @@ import app.semaphorechat.android.kit.LocalAvatarImages
 import app.semaphorechat.android.kit.UiEffect
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.voice.LocalPicturesOff
+import app.semaphorechat.android.screens.VoiceCallModel
 import app.semaphorechat.android.telecom.Answers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * How long the old renderers stay after the window opens or closes: LiveKit looks at a view's size
@@ -38,16 +40,17 @@ private const val CALL_GONE_MS = 1_000L
 @Composable
 internal fun InWindow(
     window: CallWindow,
-    model: AppModel,
+    calls: StateFlow<VoiceCallModel?>,
+    /** The model's answer that waits to be joined, else null. */
+    answers: StateFlow<Any?>,
+    demands: TileDemands,
     avatars: AvatarImages,
     app: @Composable (inWindow: Boolean, demands: TileDemands) -> Unit,
 ) {
     val active by window.active.collectOnMain()
-    val voice = requireNotNull(model.voice) { "the app starts voice with the core" }
-    val call by voice.call.collectOnMain()
-    val answer by model.answerRequest.collectOnMain()
+    val call by calls.collectOnMain()
+    val answer by answers.collectOnMain()
     val telecomAnswer by Answers.answer.collectOnMain()
-    val demands = remember(voice) { TileDemands(voice::setVideoDemands) }
     val lastSpeaker = callWindowFeed(window, call)
 
     var pagePicturesOff by remember { mutableStateOf(false) }

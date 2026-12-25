@@ -62,10 +62,10 @@ val LocalPicturesOff = compositionLocalOf { false }
  */
 interface VideoSurface {
     /** The frames' size once a renderer has reported one; Compose state in the app's version. */
-    val size: PictureSize? get() = null
+    val size: PictureSize?
 
-    /** A renderer saw frames of [size]. Called on the main thread. */
-    fun sized(size: PictureSize) {}
+    /** A renderer saw frames of [size]. Called on the main thread. No default: a wrapper must pass both on. */
+    fun sized(size: PictureSize)
 
     /** Initialises [renderer] and attaches it to the track's frames. Called once per tile. */
     fun attach(renderer: TextureViewRenderer)

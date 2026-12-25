@@ -438,6 +438,10 @@ object SemaphoreHost {
     @Volatile
     internal var ringOnScreen: (Boolean) -> Unit = { session?.incoming?.setForeground(it) }
 
+    /** The call's store, for [smallWindow]; replaced only by a test. */
+    @Volatile
+    internal var windowVoice: () -> VoiceStore? = { session?.voice }
+
     /** The app is on screen at full size: it can show a ring or a friend request itself. */
     val readable: Boolean get() = inForeground && !small
 
@@ -450,7 +454,7 @@ object SemaphoreHost {
         ringOnScreen(readable)
         if (on) {
             // Releases a held talk button and closes the call details sheet.
-            session?.voice?.backgrounded()
+            windowVoice()?.backgrounded()
             session?.host?.core()?.setFocused(false)
         }
     }

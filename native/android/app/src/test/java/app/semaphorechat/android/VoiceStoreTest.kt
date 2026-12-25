@@ -889,6 +889,27 @@ class VoiceStoreTest {
     }
 
     @Test
+    fun shrinkingIntoTheCallWindowReleasesAHeldTalkButton() = runTest {
+        val settings = kotlinx.coroutines.flow.MutableStateFlow(MediaSettings(inputMode = InputMode.PushToTalk))
+        val engine = FakeEngineControls()
+        val voice = voice(FakeVoiceCore(view = samCall()), settings = settings, engineControls = engine)
+        runCurrent()
+        voice.setPushToTalkHeld(true)
+        runCurrent()
+
+        val before = SemaphoreHost.windowVoice
+        SemaphoreHost.windowVoice = { voice }
+        try {
+            SemaphoreHost.smallWindow(true)
+            runCurrent()
+            assertEquals(listOf(true, false), engine.holds)
+        } finally {
+            SemaphoreHost.windowVoice = before
+            SemaphoreHost.smallWindow(false)
+        }
+    }
+
+    @Test
     fun leavingPushToTalkReleasesTheTalkButton() = runTest {
         val settings = kotlinx.coroutines.flow.MutableStateFlow(MediaSettings(inputMode = InputMode.PushToTalk))
         val engine = FakeEngineControls()

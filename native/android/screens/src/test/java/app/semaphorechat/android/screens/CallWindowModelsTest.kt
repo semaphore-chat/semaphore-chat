@@ -17,6 +17,10 @@ import org.junit.Test
 
 class CallWindowModelsTest {
     private object Frames : VideoSurface {
+        override val size: PictureSize? get() = null
+
+        override fun sized(size: PictureSize) = Unit
+
         override fun attach(renderer: TextureViewRenderer) = Unit
         override fun detach(renderer: TextureViewRenderer) = Unit
     }

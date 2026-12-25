@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.voice.PictureSize
 import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
@@ -370,6 +371,10 @@ class AndroidCameraSource(context: Context) : CameraSource {
     private class Preview(private val room: Room, private val track: LocalVideoTrack) : VideoSurface {
         private val renderers = mutableSetOf<TextureViewRenderer>()
         private var closed = false
+
+        override val size: PictureSize? get() = null
+
+        override fun sized(size: PictureSize) = Unit
 
         @Synchronized
         override fun attach(renderer: TextureViewRenderer) {

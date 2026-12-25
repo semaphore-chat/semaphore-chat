@@ -62,6 +62,10 @@ class CallWindowPictureTest {
         var attached = 0
         var detached = 0
         val surface = object : VideoSurface {
+            override val size: PictureSize? get() = null
+
+            override fun sized(size: PictureSize) = Unit
+
             override fun attach(renderer: TextureViewRenderer) { attached++ }
             override fun detach(renderer: TextureViewRenderer) { detached++ }
         }
