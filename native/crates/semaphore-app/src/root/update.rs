@@ -672,7 +672,12 @@ mod tests {
                     settings.voice.openh264 = false;
                     prepare(&cache_dir, settings);
                 });
-                root.started(services, window, cx)
+                root.started(services, window, cx);
+                // None of these tests reads the updater's states. Its last reference can go on the
+                // network's thread, and a channel closing there wakes this test's executor, which
+                // fails the test.
+                let updater = root.updates.updater.as_ref().expect("updates are on");
+                updater.set_sink(std::sync::Arc::new(|_| {}));
             });
         })
         .unwrap();
