@@ -363,8 +363,16 @@ describe('ReplayTrim loading and errors', () => {
     fire(type);
     if (type === 'error') await screen.findByText('This replay preview has expired.');
     else expect(spinner()).toBeInTheDocument();
+    // Every state of the box from the answer on: words or the spinner, never empty
+    const empty: string[] = [];
+    const seen = new MutationObserver(() => {
+      if (!spinner() && !screen.queryByText('This replay preview has expired.')) empty.push(video().src);
+    });
+    seen.observe(document.body, { childList: true, subtree: true, attributes: true });
     answer();
     await waitFor(() => expect(video().getAttribute('src')).toContain('snap-2'));
+    seen.disconnect();
+    expect(empty).toEqual([]);
     expect(spinner()).toBeInTheDocument();
     fire('seeked');
     expect(spinner()).not.toBeInTheDocument();
