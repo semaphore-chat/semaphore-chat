@@ -46,6 +46,8 @@ import org.junit.runner.RunWith
  * list, Appearance switches the theme live, Back returns, and Sign out asks first and then lands
  * on sign-in.
  */
+// SettingsFlowJvmTest, SettingsScreensTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceSettingsTest {

@@ -38,6 +38,8 @@ import org.junit.runner.RunWith
  * its picture; Settings > Privacy turns them off, and then the GIF is its link again, the card keeps
  * its words without its picture, and the fake server sees no more picture requests.
  */
+// RemoteContentFlowJvmTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceRemoteContentTest {

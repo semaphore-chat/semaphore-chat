@@ -42,6 +42,8 @@ import org.junit.runner.RunWith
  * parent and replies, a reply goes out from the thread's composer, Follow/Unfollow toggles, and
  * Back returns to the channel.
  */
+// ThreadFlowJvmTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceThreadTest {

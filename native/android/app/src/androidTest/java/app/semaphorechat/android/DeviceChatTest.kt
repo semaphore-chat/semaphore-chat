@@ -148,6 +148,7 @@ class DeviceChatTest {
     }
 
     @Test
+    @MainOnly // ChatFlowJvmTest
     fun aChannelShowsItsNewestHearsLiveMessagesAndTypingAndScrollsBackToItsStart() {
         val server = argument("server")
         val channel = argument("channel")
@@ -185,6 +186,7 @@ class DeviceChatTest {
     }
 
     @Test
+    @MainOnly // MessageActionsFlowJvmTest, MessageActionsSheetTest
     fun aLongPressReactsAndTappingTheChipTakesTheReactionBack() {
         val server = argument("server")
         val channel = argument("channel")
@@ -218,6 +220,7 @@ class DeviceChatTest {
     }
 
     @Test
+    @MainOnly // EmojiPickerFlowJvmTest, EmojiPickerScreenTest
     fun moreReactionsOpensThePickerAndAPickReacts() {
         val server = argument("server")
         val channel = argument("channel")
@@ -269,6 +272,7 @@ class DeviceChatTest {
     }
 
     @Test
+    @MainOnly // GifFlowJvmTest, GifTabScreenTest
     fun theComposersGifTabSendsAPickedGif() {
         val server = argument("server")
         runBlocking { SemaphoreHost.shutdownForTest() }
@@ -300,6 +304,7 @@ class DeviceChatTest {
     }
 
     @Test
+    @MainOnly // ComposerModesFlowJvmTest, ComposerModesScreenTest
     fun replyAndEditFromTheActionsSheetAndBackEndsAReply() {
         val server = argument("server")
         val channel = argument("channel")
@@ -537,6 +542,7 @@ class DeviceChatTest {
      * role uses, so finding it on the screen is finding the picture and not the initials.
      */
     @Test
+    @MainOnly // AvatarLoaderTest, AvatarPictureTest
     fun anAvatarIsFetchedFromTheServerAndDrawnOnTheAuthorsRow() {
         val server = argument("server")
         runBlocking { SemaphoreHost.shutdownForTest() }

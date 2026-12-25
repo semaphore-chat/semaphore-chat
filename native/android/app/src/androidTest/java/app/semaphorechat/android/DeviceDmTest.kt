@@ -206,6 +206,7 @@ class DeviceDmTest {
     }
 
     @Test
+    @MainOnly // PeopleFlowJvmTest, PeopleSheetsTest
     fun newMessageFindsSomeoneStartsTheConversationAndItsDetailsOpen() {
         val server = argument("server")
         runApp(server) { scenario, model ->

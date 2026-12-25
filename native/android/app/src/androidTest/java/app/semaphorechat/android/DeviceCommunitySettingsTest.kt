@@ -229,6 +229,7 @@ class DeviceCommunitySettingsTest {
     }
 
     @Test
+    @MainOnly // CommunityChannelsStoreTest, ChannelSettingsScreensTest
     fun anOwnerCreatesEditsMovesAndDeletesAChannel() {
         val server = argument("server")
         val owner = signedInAs(server, "me")
@@ -282,6 +283,7 @@ class DeviceCommunitySettingsTest {
     private fun preset(card: PresetCard) = hasText(card.title) and hasClickAction()
 
     @Test
+    @MainOnly // ChannelPermissionsStoreTest, ChannelPermissionsScreensTest
     fun anOwnerMakesGeneralReadOnlyAndBackToNormal() {
         val server = argument("server")
         val owner = signedInAs(server, "me")
@@ -363,6 +365,7 @@ class DeviceCommunitySettingsTest {
     }
 
     @Test
+    @MainOnly // RoleAssignStoreTest, RoleAssignScreensTest
     fun anOwnerGivesARoleFromItsMembersAndFromAMembersManageRoles() {
         val server = argument("server")
         val pri = argument("author")
@@ -455,6 +458,7 @@ class DeviceCommunitySettingsTest {
     }
 
     @Test
+    @MainOnly // CommunityRolesStoreTest, RoleSettingsScreensTest
     fun anOwnerCreatesMovesRenamesAndDeletesARole() {
         val server = argument("server")
         val owner = signedInAs(server, "me")
@@ -573,6 +577,7 @@ class DeviceCommunitySettingsTest {
     }
 
     @Test
+    @MainOnly // CommunityAdminStoreTest, CommunityOverviewStoreTest, CommunityLeaveJvmTest
     fun anOwnerInvitesCopiesDeletesAndRenamesAMemberOnlyLeavesAndAModInvites() {
         val server = argument("server")
 
@@ -718,6 +723,7 @@ class DeviceCommunitySettingsTest {
      * actions and added back with Add members; a mention group made with her, renamed, deleted.
      */
     @Test
+    @MainOnly // MembersAdminStoresTest, MembersSettingsScreensTest
     fun anOwnerAddsAMemberAndManagesAMentionGroup() {
         val server = argument("server")
         val owner = signedInAs(server, "me")

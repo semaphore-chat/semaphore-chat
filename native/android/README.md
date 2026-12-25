@@ -303,6 +303,15 @@ x86_64 system image — and runs one container on it, as the host user, with `--
 5. the results, one line per test, and a count that fails the script on any failure, any skip or
    no tests at all.
 
+**What a pull request runs.** Every test except the `@StressTest` loops and, with
+`SEMAPHORE_PR_DEVICE_TESTS=1` (CI sets it on pull requests), the `@MainOnly` ones: tests whose
+behaviour a JVM test covers too, named beside each mark. A new test is unmarked, so it runs on pull
+requests; mark it only if a JVM test covers the whole of what it checks. Pushes to main and manual
+runs of the workflow run them all. So does a pull request that changes `androidTest`,
+`android-device-test.sh` or `native-android.yml`, or one with the `e2e-full` label (read when a run
+starts: push again after adding it). A failed run on main opens or comments on the issue "Native
+Android checks fail on main".
+
 `DeviceLargeUploadTest` shares and then attaches a 300 MB video from MediaStore, sends both and
 checks that the fake server got every byte while the Java and native heaps each grew under
 100 MB. It does not prove a slow or broken network, or a send with the app in the background.
@@ -792,6 +801,7 @@ the manual steps (two test-signed versions and a test-signed feed).
 workflow runs `native/scripts/android-device-test.sh`: GitHub's `ubuntu-latest` runners expose
 `/dev/kvm`, once the runner's udev rule makes it usable by the build user (see
 `ReactiveCircus/android-emulator-runner`'s README, "Running hardware accelerated emulators on
-Linux runners", which is also where the rule comes from). As in the other `native-*.yml`
+Linux runners", which is also where the rule comes from). On a pull request it leaves out the
+`@MainOnly` tests (see [the instrumented test](#the-instrumented-test-on-the-emulator)). As in the other `native-*.yml`
 workflows, the build's caches are the Docker volumes inside the run; there is no separate
 `actions/cache` step.

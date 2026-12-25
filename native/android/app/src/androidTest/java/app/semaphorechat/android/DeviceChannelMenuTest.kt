@@ -39,6 +39,8 @@ import org.junit.runner.RunWith
  * press on an unread channel row and Mark as read clears its mark; the header's Channel options
  * sets the channel's level to Nothing, which a restarted app reads back from the server.
  */
+// ChannelMenuStoreTest, ChannelMenuSheetTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceChannelMenuTest {

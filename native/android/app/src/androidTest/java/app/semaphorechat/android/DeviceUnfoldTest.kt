@@ -51,6 +51,8 @@ import org.junit.runner.RunWith
  * activity stays the same instance, and a channel's composer and a settings page's field keep what
  * was typed and their focus. The size is always put back, also on failure.
  */
+// SettingsUnfoldTest, TabletLayoutRobolectricTest, MainActivityConfigChangesRobolectricTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceUnfoldTest {

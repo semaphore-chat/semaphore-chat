@@ -80,6 +80,8 @@ import org.junit.runner.RunWith
  * UNBAN_USER and VIEW_MODERATION_LOGS, no BAN_USER): a ban the owner made (the fake's
  * `moderate_as`) is listed, Unban with a reason lifts it, and the log records it.
  */
+// ModerationStoreTest, ModerationSettingsStoreTest, CallModerationRobolectricTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceModerationTest {
