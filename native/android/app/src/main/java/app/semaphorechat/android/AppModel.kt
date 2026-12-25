@@ -1215,11 +1215,18 @@ class AppModel(
      * channel: the channel shows the parent (opened at it when the list doesn't have it), and Back
      * returns there. [messageId] is the tapped reply, for a mention's jump; null opens at the parent.
      */
-    fun openThread(communityId: String, channelId: String, parentMessageId: String, messageId: String? = null) {
+    fun openThread(
+        communityId: String,
+        channelId: String,
+        parentMessageId: String,
+        messageId: String? = null,
+        /** Chosen in a search: the thread opens over it, and Back returns to its results. */
+        overSearch: Boolean = false,
+    ) {
         chat(channelId, communityId).focus(parentMessageId)
         if (messageId != null && messageId != parentMessageId) threadChat(parentMessageId, communityId, channelId).focus(messageId)
         val thread = Route.Thread(parentMessageId, communityId, channelId)
-        if (chatOnScreen() != Route.Channel(communityId, channelId)) {
+        if (!overSearch && chatOnScreen() != Route.Channel(communityId, channelId)) {
             server?.let { lastCommunity.set(it, communityId) }
             navigator.replace(Route.Community(communityId), Route.Channel(communityId, channelId), thread)
         } else {
@@ -1244,10 +1251,10 @@ class AppModel(
     }
 
     /** A message's thread in a DM: its conversation over the inbox, and Back returns there. */
-    fun openThreadInDm(dmId: String, parentMessageId: String, messageId: String? = null) {
+    fun openThreadInDm(dmId: String, parentMessageId: String, messageId: String? = null, overSearch: Boolean = false) {
         store.watchInbox()
         dmChat(dmId).focus(parentMessageId)
-        openDm(dmId)
+        if (!overSearch) openDm(dmId)
         if (messageId != null && messageId != parentMessageId) threadChat(parentMessageId).focus(messageId)
         navigator.push(Route.Thread(parentMessageId, dmId = dmId))
     }
@@ -1475,7 +1482,13 @@ class AppModel(
      * opens its community, where its room is one tap from Join (a link never joins a call).
      * Before the lists have loaded, it opens as asked: the chat reports what can't load.
      */
-    private fun openChannelLink(communityId: String, channelId: String, messageId: String?, threadParentId: String?) {
+    private fun openChannelLink(
+        communityId: String,
+        channelId: String,
+        messageId: String?,
+        threadParentId: String?,
+        overSearch: Boolean = false,
+    ) {
         if (knownCommunity(communityId) == false) {
             linkNoticeState.value = LINK_NO_ACCESS
             return
@@ -1487,7 +1500,7 @@ class AppModel(
             return
         }
         if (threadParentId != null) {
-            openThread(communityId, channelId, threadParentId, messageId)
+            openThread(communityId, channelId, threadParentId, messageId, overSearch)
             return
         }
         messageId?.let { chat(channelId, communityId).focus(it) }
@@ -1521,12 +1534,14 @@ class AppModel(
             }
             return
         }
-        // From search: off the stack first, so a result in the conversation under it only scrolls it.
-        if (navigator.top is Route.Search) navigator.pop()
+        // From search: a thread opens over it, so Back returns to the results. Anything else takes
+        // the search off the stack first, so a result in the conversation under it only scrolls it.
+        val overSearch = parentMessageId != null && navigator.top is Route.Search
+        if (!overSearch && navigator.top is Route.Search) navigator.pop()
         when (conversation) {
-            is Conversation.Channel -> communityId?.let { openChannelLink(it, conversation.id, messageId, parentMessageId) }
+            is Conversation.Channel -> communityId?.let { openChannelLink(it, conversation.id, messageId, parentMessageId, overSearch) }
             is Conversation.DirectMessage -> if (parentMessageId != null) {
-                openThreadInDm(conversation.id, parentMessageId, messageId)
+                openThreadInDm(conversation.id, parentMessageId, messageId, overSearch)
             } else {
                 dmChat(conversation.id).focus(messageId)
                 if ((navigator.top as? Route.Dm)?.id != conversation.id) openDm(conversation.id)

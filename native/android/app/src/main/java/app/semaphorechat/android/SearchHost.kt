@@ -21,7 +21,8 @@ import app.semaphorechat.android.screens.SearchScreen
 
 /**
  * Message search over a channel or a DM ([route]): its store, kept for the session by [CoreStore].
- * A result jumps to its message ([AppModel.openMessage], which takes the search off the stack).
+ * A result jumps to its message ([AppModel.openMessage], which takes the search off the stack,
+ * except for a thread: that opens over it).
  */
 @Composable
 fun SearchHost(model: AppModel, route: Route.Search, format: ChatFormat, inPanel: Boolean = false) {

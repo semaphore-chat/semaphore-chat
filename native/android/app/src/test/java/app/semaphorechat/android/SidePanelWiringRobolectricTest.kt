@@ -4,10 +4,13 @@ package app.semaphorechat.android
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -35,6 +38,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreListener
 import uniffi.semaphore.DmList
@@ -108,11 +112,11 @@ class SidePanelWiringRobolectricTest {
         scope.cancel()
     }
 
-    private fun show(vararg stack: Route) {
+    private fun show(vararg stack: Route, content: (@Composable () -> Unit) -> Unit = { rule.setContent(it) }) {
         model.navigator.replace(*stack)
         val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
         val prefs = SidePanelPrefs(rule.activity)
-        rule.setContent {
+        content {
             SemaphoreTheme(palette) {
                 KitRoot {
                     val routes by model.navigator.stack.collectAsState()
@@ -242,6 +246,59 @@ class SidePanelWiringRobolectricTest {
         rule.waitForIdle()
         back()
         assertEquals(DmSheet.Details, shown.dmSheet)
+    }
+
+    /**
+     * A killed process: the new one starts on the start screen, and opens the saved place once the
+     * session is back. The sheets' saved state is restored over the start screen.
+     */
+    @Test
+    fun pinsComeBackAfterAProcessDeath() {
+        val tester = StateRestorationTester(rule)
+        show(home, general) { screen ->
+            tester.setContent {
+                screen()
+                DisposableEffect(Unit) { onDispose { model.navigator.replace(Route.Start) } }
+            }
+        }
+        act { openPinsFromMenu(model, shown, "general") }
+        tester.emulateSavedInstanceStateRestore()
+        act { model.navigator.replace(Route.Community(null)) }
+        act { model.navigator.replace(home, general) }
+        assertEquals(SidePanel.Pins("c1", "general"), side.panel)
+    }
+
+    @Test
+    fun pinsCloseOnAnotherChannelAndStayClosed() {
+        show(home, general)
+        act { openPinsFromMenu(model, shown, "general") }
+        act { model.navigator.replace(home, Route.Channel("c1", "design")) }
+        assertNull(shown.pinsFor)
+        act { model.navigator.replace(home, general) }
+        assertNull(shown.pinsFor)
+    }
+
+    @Test
+    fun backFromAThreadOpenedFromASearchResultReturnsToTheSearch() {
+        val search = Route.Search("c1", "general")
+        show(home, general, search)
+        // Beside the chat (Wide), then as a phone's page; the second result is in another channel.
+        for ((beside, channel) in listOf(true to "general", false to "design")) {
+            act { model.openMessage("c1", Conversation.Channel(channel), "m2", "p1", besideChat = beside) }
+            assertEquals(listOf(home, general, search, Route.Thread("p1", "c1", channel)), model.navigator.stack.value)
+            act { model.back(range) }
+            assertEquals(listOf(home, general, search), model.navigator.stack.value)
+        }
+    }
+
+    @Test
+    fun backFromADmThreadOpenedFromASearchResultReturnsToTheSearch() {
+        val stack = listOf(Route.Inbox, Route.Dm("g1"), Route.Search(dmId = "g1"))
+        show(*stack.toTypedArray())
+        act { model.openMessage(null, Conversation.DirectMessage("g1"), "m2", "p1") }
+        assertEquals(stack + Route.Thread("p1", dmId = "g1"), model.navigator.stack.value)
+        act { model.back(range) }
+        assertEquals(stack, model.navigator.stack.value)
     }
 
     private fun back() {

@@ -58,7 +58,10 @@ class SavedPlaceTest {
     fun aCallIsNotAPlaceToComeBackToAndASearchEndsTheStack() {
         val dm = arrayOf<Route>(Route.Inbox, Route.Dm("d1"))
         assertEquals(dm.toList(), back(*dm, Route.DmCall("d1")))
-        assertEquals(dm.toList(), back(*dm, Route.Search(dmId = "d1"), Route.Thread("m", dmId = "d1")))
+        assertEquals(dm.toList(), back(*dm, Route.Search(dmId = "d1")))
+        // A thread opened from a search result stays: it comes back without the search under it.
+        val thread = Route.Thread("m", dmId = "d1")
+        assertEquals(dm.toList() + thread, back(*dm, Route.Search(dmId = "d1"), thread))
         val channel = listOf<Route>(Route.Community("c1"))
         assertEquals(channel, back(Route.Community("c1"), Route.Voice("c1", "v1")))
     }
