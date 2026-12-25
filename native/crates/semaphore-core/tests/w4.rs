@@ -4028,6 +4028,75 @@ async fn an_unmute_during_a_rejoin_is_not_refused() {
     assert!(!rig.core.voice().muted);
 }
 
+/// How often a channel call told the server about deafening.
+fn deafen_requests(rig: &Rig) -> usize {
+    voice_calls(rig)
+        .iter()
+        .filter(|call| *call == "deafen")
+        .count()
+}
+
+#[tokio::test]
+async fn pressing_unmute_while_deafened_undeafens_with_one_cue_and_tells_the_server() {
+    for self_muted in [false, true] {
+        let mut rig = in_channel_call(&[ME]).await;
+        rig.core.set_muted(self_muted).await.unwrap();
+        rig.core.set_deafened(true).await.unwrap();
+        rig.settle().await;
+        rig.core.press_mute(false).await.unwrap();
+        assert_eq!(cues(&rig.settle().await), vec![SoundCue::Undeafened]);
+        let voice = rig.core.voice();
+        assert!(
+            !voice.deafened && !voice.muted && !voice.mic_off,
+            "{voice:?}"
+        );
+        // The deafen and then the undeafen.
+        assert_eq!(deafen_requests(&rig), 2);
+    }
+}
+
+#[tokio::test]
+async fn only_a_press_undeafens() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.core.set_muted(true).await.unwrap();
+    rig.core.set_deafened(true).await.unwrap();
+    rig.settle().await;
+    // A restore or the system's mute state: the mute goes, deafening stays.
+    rig.core.set_muted(false).await.unwrap();
+    assert!(rig.core.voice().deafened);
+    // Muting never touches deafening.
+    rig.core.press_mute(true).await.unwrap();
+    assert!(rig.core.voice().deafened);
+    assert_eq!(deafen_requests(&rig), 1);
+}
+
+#[tokio::test]
+async fn a_refused_unmute_press_leaves_me_deafened() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.core.set_deafened(true).await.unwrap();
+    // A timeout: the room took the right to speak.
+    rig.core.ingest_media(
+        1,
+        VoiceView {
+            deafened: true,
+            ..mic_report(VoiceStatus::Connected, false, true)
+        },
+    );
+    rig.settle().await;
+    assert!(rig.core.press_mute(false).await.is_err());
+    assert!(rig.core.voice().deafened);
+    let mut me = presence(ME);
+    me["isServerMuted"] = json!(true);
+    rig.core.ingest(event(
+        "voiceChannelUserUpdated",
+        json!({ "channelId": VOICE, "userId": ME, "user": me }),
+    ));
+    rig.settle().await;
+    assert!(rig.core.press_mute(false).await.is_err());
+    assert!(rig.core.voice().deafened);
+    assert_eq!(deafen_requests(&rig), 1);
+}
+
 #[tokio::test]
 async fn a_moderators_mute_is_not_my_toggle_so_it_has_the_error_cue() {
     let mut rig = in_channel_call(&[ME]).await;

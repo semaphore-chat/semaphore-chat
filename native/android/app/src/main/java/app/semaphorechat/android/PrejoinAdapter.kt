@@ -46,7 +46,7 @@ fun prejoinRead(view: VoicePreJoinView, rows: List<ChannelRow>): PrejoinRead {
 fun prejoinModel(
     read: PrejoinRead,
     micDenied: Boolean,
-    time: (Long) -> String = { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) },
+    time: (Long) -> String = ::shortTime,
 ): PrejoinModel {
     val view = read.view
     val loaded = when (view.state) {
@@ -71,3 +71,6 @@ fun prejoinModel(
         elsewhere = view.connectedElsewhere,
     )
 }
+
+/** A time of day as the call shows it (a timeout's end). */
+internal fun shortTime(millis: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(millis))

@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -201,11 +202,70 @@ class VoiceFullscreenTest {
             }
         }
 
+    /** Push to talk on the share alone; [holds] is what the gate was told. */
+    private fun showTalking(holds: MutableList<Boolean>, exits: () -> Unit = {}, model: () -> VoiceCallModel = {
+        call(listOf(me, bobSharing)).copy(pushToTalk = true).drawn()
+    }) = rule.setContent {
+        SemaphoreTheme(STORY_THEMES.first().palette) {
+            KitRoot {
+                FullscreenShare(
+                    model(), bobSharing, onExit = exits, onMute = none, onDeafen = none, onLeave = none, onResume = none,
+                    onPushToTalk = { holds += it },
+                )
+            }
+        }
+    }
+
+    @Test
+    fun aHeldTalkButtonKeepsTheControlsUpAndTheLiftClosesTheMic() {
+        val holds = mutableListOf<Boolean>()
+        showTalking(holds)
+        rule.onNodeWithContentDescription("Hold to talk").performTouchInput { down(center) }
+        rule.waitForIdle()
+
+        rule.mainClock.advanceTimeBy(FULLSCREEN_CONTROLS_MS * 3)
+        rule.waitForIdle()
+
+        assertEquals("still held", listOf(true), holds)
+        rule.onNodeWithContentDescription("Hold to talk").performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(listOf(true, false), holds.changes())
+        rule.mainClock.advanceTimeBy(FULLSCREEN_CONTROLS_MS * 2)
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Hold to talk").assertDoesNotExist()
+    }
+
+    @Test
+    fun leavingFullscreenDuringAHoldClosesTheMic() {
+        val holds = mutableListOf<Boolean>()
+        var open by mutableStateOf(true)
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    if (open) {
+                        FullscreenShare(
+                            call(listOf(me, bobSharing)).copy(pushToTalk = true).drawn(), bobSharing,
+                            onExit = none, onMute = none, onDeafen = none, onLeave = none, onResume = none,
+                            onPushToTalk = { holds += it },
+                        )
+                    }
+                }
+            }
+        }
+        rule.onNodeWithContentDescription("Hold to talk").performTouchInput { down(center) }
+        rule.waitForIdle()
+
+        open = false
+        rule.waitForIdle()
+
+        assertEquals(listOf(true, false), holds.changes())
+    }
+
     @Test
     fun aCallOnHoldSaysSoAndResumesWhereMuteIs() {
         var resumed = 0
         var mutes = 0
-        showAlone(call(listOf(me, bobSharing)).copy(onHold = true, muted = true), onMute = { mutes++ }, onResume = { resumed++ })
+        showAlone(call(listOf(me, bobSharing)).copy(onHold = true, muted = true).drawn(), onMute = { mutes++ }, onResume = { resumed++ })
 
         rule.onNodeWithText("On hold").assertExists()
         rule.onNodeWithContentDescription("Unmute").assertDoesNotExist()
@@ -217,7 +277,7 @@ class VoiceFullscreenTest {
 
     @Test
     fun resumeWinsOverPushToTalkListenOnlyAndAModeratorsMute() {
-        showAlone(call(listOf(me, bobSharing)).copy(onHold = true, pushToTalk = true, micAllowed = false, serverMuted = true))
+        showAlone(call(listOf(me, bobSharing)).copy(onHold = true, pushToTalk = true, serverMuted = true))
         rule.onNodeWithContentDescription(VoiceCallText.RESUME).assertExists()
         rule.onNodeWithContentDescription("Muted by a moderator").assertDoesNotExist()
     }

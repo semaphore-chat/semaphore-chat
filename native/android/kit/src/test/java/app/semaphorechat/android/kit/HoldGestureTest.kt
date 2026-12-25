@@ -54,6 +54,9 @@ class HoldGestureTest {
     private var buzzes = 0
     private var shown by mutableStateOf(true)
     private var enabled by mutableStateOf(true)
+    /** Whether a press is taken, and what the button then shows. */
+    private var accepts = true
+    private var held by mutableStateOf(false)
     private val scroll = androidx.compose.foundation.ScrollState(0)
 
     private val haptics = object : HapticFeedback {
@@ -80,10 +83,10 @@ class HoldGestureTest {
 
     @Composable
     private fun Button(kind: Kind) {
-        val onHold = { held: Boolean -> holds += held; Unit }
+        val onHold = { down: Boolean -> holds += down; held = down && accepts }
         when (kind) {
-            Kind.Page -> CallControlButton(Icons.Mic, "Talk", onClick = {}, enabled = enabled, onHold = onHold)
-            Kind.Bar -> IconButton(Icons.Mic, "Talk", onClick = {}, enabled = enabled, onHold = onHold)
+            Kind.Page -> CallControlButton(Icons.Mic, "Talk", onClick = {}, enabled = enabled, onHold = onHold, held = held)
+            Kind.Bar -> IconButton(Icons.Mic, "Talk", onClick = {}, enabled = enabled, onHold = onHold, held = held)
         }
     }
 
@@ -168,7 +171,7 @@ class HoldGestureTest {
         button().performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle {
             assertEquals(listOf(true), holds)
-            assertEquals("the click path never vibrates", 0, buzzes)
+            assertEquals("the click path vibrates as any hold that opens", 1, buzzes)
         }
         // Double tap and hold passes a real press through: still no vibration while it explores by touch.
         val accessibility = RuntimeEnvironment.getApplication().getSystemService(AccessibilityManager::class.java)
@@ -177,11 +180,24 @@ class HoldGestureTest {
         button().performTouchInput { up() }
         compose.runOnIdle {
             assertEquals(listOf(true, true, false), holds)
-            assertEquals(0, buzzes)
+            assertEquals(1, buzzes)
         }
         compose.runOnIdle { enabled = false }
         button().assertIsNotEnabled()
     }
+
+    private fun aHoldThatIsNotTakenIsSilent(kind: Kind) {
+        accepts = false
+        show(kind)
+        button().performTouchInput { down(center) }
+        compose.runOnIdle { assertEquals(listOf(true), holds) }
+        button().performTouchInput { up() }
+        compose.runOnIdle { assertEquals("nothing opened, nothing closed", 0, buzzes) }
+    }
+
+    @Test fun pageButtonHoldThatIsNotTakenIsSilent() = aHoldThatIsNotTakenIsSilent(Kind.Page)
+
+    @Test fun barButtonHoldThatIsNotTakenIsSilent() = aHoldThatIsNotTakenIsSilent(Kind.Bar)
 
     @Test fun pageButtonScreenReaderTogglesWithoutVibration() = screenReaderTogglesWithoutVibration(Kind.Page)
 

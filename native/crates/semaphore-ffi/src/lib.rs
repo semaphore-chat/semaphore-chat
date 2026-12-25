@@ -1628,6 +1628,12 @@ impl SemaphoreCore {
             .await
     }
 
+    /// A person's own press: as `set_muted`, and an unmute while deafened undeafens too.
+    pub async fn press_mute(&self, muted: bool) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.press_mute(muted).await })
+            .await
+    }
+
     pub async fn set_deafened(&self, deafened: bool) -> Result<(), CoreError> {
         self.run(move |core| async move { core.set_deafened(deafened).await })
             .await

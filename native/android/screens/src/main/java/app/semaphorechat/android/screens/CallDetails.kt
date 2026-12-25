@@ -289,7 +289,7 @@ private fun CallDetailsBody(model: CallDetailsModel, zone: ZoneId) {
         Section("Microphone") {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                 when {
-                    !call.micAllowed -> Pill("no permission", tone = PillTone.Warning, small = true)
+                    call.controls.mic.action == ControlAction.AskPermission -> Pill("no permission", tone = PillTone.Warning, small = true)
                     call.muted -> Pill("muted", tone = PillTone.Warning, small = true)
                     else -> Pill("live", tone = PillTone.Positive, small = true)
                 }

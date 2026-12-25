@@ -68,7 +68,7 @@ class CallEndReasonCoreJvmTest {
             core?.ingestMediaReport(call, report)
         }
         override suspend fun voiceToken(): String = core!!.voiceToken()
-        override fun inDmCall(): Boolean = SemaphoreMediaCore(core!!).inDmCall()
+        override fun roomCloseEndsCall(): Boolean = SemaphoreMediaCore(core!!).roomCloseEndsCall()
     }
 
     private fun until(what: String, condition: () -> Boolean) {

@@ -224,16 +224,26 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                 CallBar(
                     "Lounge", "Connected · 5 here", muted = true, deafened = false,
                     onMute = none, onDeafen = none, onLeave = none, onOpen = none,
-                    onPushToTalk = hold, pushToTalkHeld = false,
                     onResume = none,
                 )
             }
             Labelled("No mic permission: a tap asks for it") {
                 CallBar(
-                    "Lounge", "Connected · 5 here", muted = false, deafened = false,
+                    "Lounge", "Connected · 5 here", muted = true, deafened = false,
                     onMute = none, onDeafen = none, onLeave = none, onOpen = none,
-                    onPushToTalk = hold, pushToTalkHeld = false, micAllowed = false,
+                    micLabel = "Allow the microphone to speak",
                     onResume = none,
+                )
+            }
+        }
+    },
+    Story("kit-call-bar-mic-refused") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            listOf("You can't speak in this channel", "Timed out: you can listen until 14:30").forEach { why ->
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = true, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    micLabel = why, micEnabled = false, onResume = none,
                 )
             }
         }

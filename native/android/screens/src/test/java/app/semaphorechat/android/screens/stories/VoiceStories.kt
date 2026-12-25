@@ -18,6 +18,13 @@ import app.semaphorechat.android.kit.stories.voiceRoom
 import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.screens.refused
+import app.semaphorechat.android.screens.drawn
+import app.semaphorechat.android.screens.MicAsk
+import app.semaphorechat.android.screens.ControlState
+import app.semaphorechat.android.screens.ControlModel
+import app.semaphorechat.android.screens.ControlAction
+import app.semaphorechat.android.screens.CallControlsModel
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.FullscreenShare
 import app.semaphorechat.android.screens.MicSettingsSheet
@@ -52,7 +59,7 @@ private val none: () -> Unit = {}
 
 @Composable
 internal fun Call(model: VoiceCallModel, focused: String? = null, soundboard: (() -> Unit)? = null, camera: String? = null) =
-    VoiceCallScreen(model, none, none, none, none, none, onResume = none, focusedShare = focused, onSoundboard = soundboard, focusedCamera = camera)
+    VoiceCallScreen(model.drawn(), none, none, none, none, none, onResume = none, focusedShare = focused, onSoundboard = soundboard, focusedCamera = camera)
 
 private val SOUNDS = listOf(
     CallSound("s1", "Airhorn", "\uD83D\uDCEF"),
@@ -166,26 +173,26 @@ val VOICE_STORIES: List<Story> = listOf(
                 p
             }
         }
-        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+        Call(call(people = people).copy(cameraOn = true))
     },
     Story("screen-voice-cameras-1") {
         val people = CLEAN(1).map { it.copy(cameraTrack = "cam-0", video = FakeVideoSurface, cameraWatched = true) }
-        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+        Call(call(people = people).copy(cameraOn = true))
     },
     Story("screen-voice-cameras-12") {
         val people = CLEAN(12).mapIndexed { i, p -> p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true) }
-        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+        Call(call(people = people).copy(cameraOn = true))
     },
     Story("screen-voice-cameras-4-states") {
         // Muted, deafened, server-muted and speaking over video; one camera is off (the avatar).
         val people = voiceRoom(4).mapIndexed { i, p ->
             if (i == 1) p else p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true)
         }.mapIndexed { i, p -> if (i == 3) p.copy(serverMuted = true) else p }
-        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+        Call(call(people = people).copy(cameraOn = true))
     },
     Story("screen-voice-camera-flip") {
         val people = CLEAN(4).map { it.copy(cameraTrack = "cam-${it.id}", video = FakeVideoSurface) }
-        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+        Call(call(people = people).copy(cameraOn = true))
     },
     Story("screen-voice-push-to-talk") {
         Call(call(people = CLEAN(4)).copy(pushToTalk = true))
@@ -199,7 +206,7 @@ val VOICE_STORIES: List<Story> = listOf(
     },
     Story("screen-voice-push-to-talk-no-permission") {
         // No mic permission: the talk button is a tap that asks for it.
-        Call(call(people = CLEAN(4)).copy(micAllowed = false, pushToTalk = true))
+        Call(call(people = CLEAN(4)).copy(muted = true, pushToTalk = true, controls = CallControlsModel(mic = MicAsk)))
     },
     Story("screen-voice-push-to-talk-server-muted") {
         // A moderator's mute cannot be lifted here: the talk button stays disabled.
@@ -282,8 +289,38 @@ val VOICE_STORIES: List<Story> = listOf(
             MicSettingsSheet(open = true, onOpenSettings = none, onClose = none)
         }
     },
+    Story("screen-voice-controls-cant-speak") {
+        // A channel that only lets us listen.
+        val text = "You can't speak in this channel"
+        Call(call(people = CLEAN(4)).copy(muted = true, controls = CallControlsModel(mic = refused(text))))
+    },
+    Story("screen-voice-controls-timed-out") {
+        val text = "Timed out: you can listen until 14:30"
+        Call(call(people = CLEAN(4)).copy(muted = true, controls = CallControlsModel(mic = refused(text), camera = refused(text))))
+    },
+    Story("screen-voice-controls-moderator-camera-failed") {
+        // A moderator's mute, and the camera that failed: the line says the camera's.
+        val failed = ControlModel(ControlState.Failed, ControlAction.TurnOn, "Retry camera", "Camera failed: it couldn't be started")
+        Call(
+            call(people = CLEAN(4)).copy(
+                muted = true,
+                serverMuted = true,
+                controls = CallControlsModel(mic = refused("Muted by a moderator"), camera = failed, failure = failed.reason),
+            ),
+        )
+    },
+    Story("screen-voice-controls-no-video") {
+        val text = "You can't use video in this channel"
+        Call(call(people = CLEAN(4)).copy(controls = CallControlsModel(camera = refused(text))))
+    },
+    Story("screen-voice-controls-long-reason") {
+        // The longest line a button has, at the narrowest phone.
+        val text = "The microphone isn't available, so you're listening only."
+        val mic = ControlModel(ControlState.Failed, ControlAction.TurnOff, "Mute", text)
+        Box(Modifier.requiredWidth(320.dp)) { Call(call(people = CLEAN(4)).copy(controls = CallControlsModel(mic = mic))) }
+    },
     Story("screen-voice-call-listen-only-allow-mic") {
-        Call(call(people = CLEAN(4)).copy(muted = true, micAllowed = false))
+        Call(call(people = CLEAN(4)).copy(muted = true, controls = CallControlsModel(mic = MicAsk)))
     },
     // Call details (#1185): the overflow, the sheet in its states, and the failed-join alert.
     Story("screen-voice-overflow") {

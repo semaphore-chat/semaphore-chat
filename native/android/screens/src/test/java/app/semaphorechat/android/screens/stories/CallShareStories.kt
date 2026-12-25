@@ -11,6 +11,7 @@ import app.semaphorechat.android.kit.voice.TileSound
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.FullscreenShare
 import app.semaphorechat.android.screens.VoiceCallScreen
+import app.semaphorechat.android.screens.drawn
 
 private val none: () -> Unit = {}
 
@@ -154,6 +155,19 @@ val CALL_SHARE_STORIES: List<Story> = listOf(
         val people = sharing(CLEAN(3), 1)
         FullscreenShare(
             call(people = people),
+            people[1],
+            onExit = none,
+            onMute = none,
+            onDeafen = none,
+            onLeave = none,
+            onStopWatching = none,
+            onResume = none,
+        )
+    },
+    Story("screen-voice-share-fullscreen-push-to-talk") {
+        val people = sharing(CLEAN(3), 1)
+        FullscreenShare(
+            call(people = people).copy(pushToTalk = true).drawn(),
             people[1],
             onExit = none,
             onMute = none,

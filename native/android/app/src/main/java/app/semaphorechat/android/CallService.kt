@@ -71,7 +71,8 @@ class CoreCallControls(
     override suspend fun toggleMute(): Boolean? {
         val core = core() ?: return null
         val muted = runCatching { core.voice().muted }.getOrNull() ?: return null
-        runCatching { core.setMuted(!muted) }
+        // The notification's button is a person's press.
+        runCatching { core.pressMute(!muted) }
         return runCatching { core.voice().muted }.getOrNull()
     }
 
@@ -223,9 +224,13 @@ open class CallService : Service() {
         onHold = intent?.getBooleanExtra(EXTRA_ON_HOLD, false) ?: false
         tracked = TelecomRuntime.tracksCall()
         phoneCall = tracked
-        downgraded.value = false
+        val askedForMic = micAllowed
         AndroidNotifier.createChannels(this)
-        if (!enterForeground()) {
+        val entered = enterForeground()
+        // Set once, with the answer: no moment reads "given" before Android has said so.
+        downgraded.value = askedForMic && !micAllowed
+        answers.value += 1
+        if (!entered) {
             AppLog.d(TAG, "call service stop reason=foreground_refused")
             startAnswered()
             end()
@@ -277,8 +282,7 @@ open class CallService : Service() {
             return false
         }
         micAllowed = false
-        downgraded.value = true
-            AppLog.w(TAG, "mic foreground type refused (${failed.javaClass.simpleName}); listen-only")
+        AppLog.w(TAG, "mic foreground type refused (${failed.javaClass.simpleName}); listen-only")
         return try {
             startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(false, false))
             true
@@ -368,6 +372,7 @@ open class CallService : Service() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         AppLog.d(TAG, "notification cancelled channel=${NotifyChannels.CALLS} id=$NOTIFICATION_ID")
         running = false
+        downgraded.value = false
         end()
     }
 
@@ -384,6 +389,7 @@ open class CallService : Service() {
 
     override fun onDestroy() {
         running = false
+        downgraded.value = false
         scope.cancel()
         SemaphoreHost.inCall(false)
         AppLog.i(TAG, "stopped")
@@ -420,6 +426,10 @@ open class CallService : Service() {
          */
         private val downgraded = MutableStateFlow(false)
         val micDowngraded: StateFlow<Boolean> = downgraded.asStateFlow()
+
+        /** Counts the starts answered: [micDowngraded] then says what that start got. */
+        private val answers = MutableStateFlow(0)
+        val startsAnswered: StateFlow<Int> = answers.asStateFlow()
 
         /** Counts the starts the system refused outright: the service did not take the call. */
         private val refusals = MutableStateFlow(0)

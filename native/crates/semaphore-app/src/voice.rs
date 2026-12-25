@@ -261,7 +261,8 @@ impl VoiceController for AppVoice {
     fn set_muted(&self, muted: bool) {
         let core = self.core.clone();
         self.exec.fire(async move {
-            let _ = core.set_muted(muted).await;
+            // The buttons are a person's press: Unmute while deafened undeafens too.
+            let _ = core.press_mute(muted).await;
         });
     }
 
