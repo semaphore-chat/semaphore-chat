@@ -19,7 +19,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -217,17 +216,11 @@ internal fun SheetsHost(
             menuChannel,
             onOpenPins = {
                 channelMenuFor = null
-                // The pins, the search and the members replace each other.
-                membersOpen = false
-                if (topRoute is Route.Search) model.back()
-                pinsFor = menuChannel
+                openPinsFromMenu(model, shown, menuChannel)
             },
             onOpenSearch = {
                 channelMenuFor = null
-                membersOpen = false
-                pinsFor = null
-                if (topRoute is Route.Search) model.back()
-                model.openSearch(communityId = membersCommunity, channelId = menuChannel)
+                openSearchFromMenu(model, shown, membersCommunity, menuChannel)
             },
         ) { channelMenuFor = null }
     }
@@ -237,11 +230,7 @@ internal fun SheetsHost(
         contents.pins(membersCommunity, pinsChannel, false)
     }
     // A member's long-press actions (#1190) stand in for the members sheet, which shows again after.
-    val memberMenu by model.store.moderation.menu.collectOnMain()
-    val membersListed = membersOpen || panel is SidePanel.Members
-    val menuOver = memberMenu?.key?.communityId?.takeIf { membersListed && it == membersCommunity && profileShown == null }
-    // The members sheet closed (or another screen's started closed): its member's sheet goes too.
-    LaunchedEffect(membersListed) { if (!membersListed) model.store.moderation.closeMenu() }
+    val menuOver = memberMenuOver(model, shown, panel, membersCommunity)
     if (membersOpen && membersCommunity != null && profileShown == null && menuOver == null && panel == null) {
         contents.members(membersCommunity, (sheetRoute as? Route.Channel)?.channelId, false)
     }

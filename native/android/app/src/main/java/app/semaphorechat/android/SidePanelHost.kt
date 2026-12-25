@@ -8,6 +8,11 @@
 package app.semaphorechat.android
 
 import android.content.Context
+import app.semaphorechat.android.screens.sidePanelOf
+import app.semaphorechat.android.screens.anchorOf
+import app.semaphorechat.android.kit.layout.WidthRange
+import app.semaphorechat.android.kit.collectOnMain
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -121,4 +126,96 @@ internal fun sidePanelLabel(panel: SidePanel): String = when (panel) {
     is SidePanel.Pins -> PinsText.TITLE
     is SidePanel.Members -> MembersText.TITLE
     is SidePanel.Details -> PeopleText.DETAILS
+}
+
+/**
+ * The side panel as Screens wires it: what it shows, and what the header buttons that share its
+ * place do. [membersOpen][OpenSheets.members] and the DM's Details are the same question asked for
+ * here; below Wide they are sheets.
+ */
+internal class SidePanelWiring(
+    private val model: AppModel,
+    private val shown: OpenSheets,
+    private val prefs: SidePanelPrefs,
+    range: WidthRange,
+    private val stack: List<Route>,
+) {
+    private val anchor = anchorOf(stack)
+
+    val panel: SidePanel? = sidePanelOf(
+        range,
+        stack,
+        listOpen = prefs.listOpen,
+        asked = if (anchor is Route.Dm) shown.dmSheet != DmSheet.None else shown.members,
+        pinsFor = shown.pinsFor,
+    )
+
+    /** The Members (or Details) button shows and hides the list beside the chat. */
+    val listBeside: Boolean =
+        range == WidthRange.Wide && (anchor is Route.Channel || anchor is Route.Community || anchor is Route.Dm)
+
+    /** The page the in-app ring is judged by: beside a search, the conversation that has the prompt. */
+    val ringRoute: Route = if (panel is SidePanel.Search) anchor else stack.last()
+
+    fun closeList() {
+        prefs.listOpen = false
+        shown.members = false
+        shown.dmSheet = DmSheet.None
+    }
+
+    private fun toggleList() {
+        if (panel is SidePanel.Members || panel is SidePanel.Details) {
+            closeList()
+        } else {
+            prefs.listOpen = true
+            if (anchor is Route.Dm) shown.dmSheet = DmSheet.Details else shown.members = true
+            shown.pinsFor = null
+            if (stack.last() is Route.Search) model.back()
+        }
+    }
+
+    fun openMembers() {
+        if (listBeside && anchor !is Route.Dm) toggleList() else shown.members = true
+    }
+
+    fun openDmDetails() {
+        if (listBeside && anchor is Route.Dm) toggleList() else shown.dmSheet = DmSheet.Details
+    }
+}
+
+/**
+ * The channel menu's "Pinned messages". The pins, the search and the members replace each other.
+ * A search of the conversation under it leaves first. Another channel's search is a page of its
+ * own: it stays, with the pins over it (popping it would drop the sheets' state with it).
+ */
+internal fun openPinsFromMenu(model: AppModel, shown: OpenSheets, channelId: String) {
+    shown.members = false
+    val stack = model.navigator.stack.value
+    if (stack.last() is Route.Search && anchorOf(stack) !is Route.Search) model.back()
+    shown.pinsFor = channelId
+}
+
+/** The channel menu's "Search messages". */
+internal fun openSearchFromMenu(model: AppModel, shown: OpenSheets, communityId: String, channelId: String) {
+    shown.members = false
+    shown.pinsFor = null
+    if (model.navigator.top is Route.Search) model.back()
+    model.openSearch(communityId = communityId, channelId = channelId)
+}
+
+/**
+ * The community whose long-pressed member's actions show over its listed members, or null. The
+ * list going closes them. Opened in the side panel, the list counts as asked for, so a narrower
+ * window keeps them.
+ */
+@Composable
+internal fun memberMenuOver(model: AppModel, shown: OpenSheets, panel: SidePanel?, community: String?): String? {
+    val menu by model.store.moderation.menu.collectOnMain()
+    val listed = shown.members || panel is SidePanel.Members
+    val over = menu?.key?.communityId?.takeIf { listed && it == community && shown.profileUser == null }
+    val inPanel = over != null && panel is SidePanel.Members
+    LaunchedEffect(inPanel) { if (inPanel) shown.members = true }
+    // The members closed (or another screen's started closed): its member's actions go too.
+    LaunchedEffect(listed) { if (!listed) model.store.moderation.closeMenu() }
+    return over
 }

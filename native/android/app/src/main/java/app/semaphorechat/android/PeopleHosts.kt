@@ -9,6 +9,9 @@ package app.semaphorechat.android
 
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -97,12 +100,18 @@ fun DmSheetsHost(
     val leave = remember(dmId) { model.leaveStore() }
     val phase by leave.phase.collectOnMain()
     val ui = rememberCoroutineScope()
+    // What Add people was opened from, shown again when it closes: in the panel by the device's
+    // memory there was no Details sheet, and a narrower window must not find one.
+    var beforePicker by rememberSaveable(dmId) { mutableStateOf(DmSheet.Details) }
     if (details != null && (inPanel || sheet == DmSheet.Details)) {
         DmDetailsSheet(
             open = true,
             model = details,
             actions = DmDetailsActions(
-                onAddPeople = { onSheet(DmSheet.AddPeople) },
+                onAddPeople = {
+                    beforePicker = sheet
+                    onSheet(DmSheet.AddPeople)
+                },
                 onLeave = leave::ask,
                 onClose = if (inPanel) onClosePanel else ({ onSheet(DmSheet.None) }),
                 onOpenPerson = onOpenPerson,
@@ -117,7 +126,7 @@ fun DmSheetsHost(
     }
     if (sheet == DmSheet.AddPeople) {
         val store = remember(dmId) { model.addPeoplePicker(dmId) }
-        PeoplePickerHost(store, onClose = { onSheet(DmSheet.Details) }, onDone = { onSheet(DmSheet.Details) })
+        PeoplePickerHost(store, onClose = { onSheet(beforePicker) }, onDone = { onSheet(beforePicker) })
     }
     if (details != null) {
         LeaveGroupDialog(

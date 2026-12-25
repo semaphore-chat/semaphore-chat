@@ -69,9 +69,7 @@ import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.screens.Frame
 import app.semaphorechat.android.screens.frameOf
-import app.semaphorechat.android.screens.SidePanel
 import app.semaphorechat.android.screens.anchorOf
-import app.semaphorechat.android.screens.sidePanelOf
 import java.time.ZoneId
 import org.unifiedpush.android.connector.UnifiedPush
 import uniffi.semaphore.Appearance
@@ -383,8 +381,6 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     var callMenuOpen by shown::callMenu
     var soundboardOpen by shown::soundboard
     var composing by shown::composing
-    var dmSheet by shown::dmSheet
-    var membersOpen by shown::members
     var channelMenuFor by shown::channelMenuFor
     var profileUser by shown::profileUser
     var addingFriend by shown::addingFriend
@@ -487,32 +483,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
 
     // At Wide, the members, pins and search sit beside the chat instead of over it.
     val panelPrefs = remember(context) { SidePanelPrefs(context) }
-    val panel = sidePanelOf(
-        range,
-        stack,
-        listOpen = panelPrefs.listOpen,
-        asked = if (sheetRoute is Route.Dm) dmSheet != DmSheet.None else membersOpen,
-        pinsFor = shown.pinsFor,
-    )
-    val closeList = {
-        panelPrefs.listOpen = false
-        membersOpen = false
-        dmSheet = DmSheet.None
-    }
-    // The Members (or Details) button where the panel is: it shows the list there or hides it.
-    val toggleList = {
-        if (panel is SidePanel.Members || panel is SidePanel.Details) {
-            closeList()
-        } else {
-            panelPrefs.listOpen = true
-            if (sheetRoute is Route.Dm) dmSheet = DmSheet.Details else membersOpen = true
-            shown.pinsFor = null
-            if (stack.last() is Route.Search) model.back()
-        }
-    }
-    val listBeside = range == WidthRange.Wide &&
-        (sheetRoute is Route.Channel || sheetRoute is Route.Community || sheetRoute is Route.Dm)
-    val contents = rememberPanelContents(model, shown, closeList, openProfile)
+    val side = SidePanelWiring(model, shown, panelPrefs, range, stack)
+    val panel = side.panel
+    val contents = rememberPanelContents(model, shown, side::closeList, openProfile)
 
     var openShare by remember { mutableStateOf<String?>(null) }
 
@@ -544,6 +517,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         model = model,
         voice = voice,
         route = route,
+        ringRoute = side.ringRoute,
         callInSlot = callInSlot,
         call = call,
         callRoom = callRoom,
@@ -597,13 +571,13 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         calls = loungeCalls,
                         callSlot = call?.takeIf { callInSlot && callBarVisible(route, it) }?.let { current -> { CallBarRow(current, model, voice, onMute) } },
                         onNewMessage = { composing = true },
-                        onOpenDmDetails = { if (listBeside && sheetRoute is Route.Dm) toggleList() else dmSheet = DmSheet.Details },
-                        onOpenMembers = { if (listBeside && sheetRoute !is Route.Dm) toggleList() else membersOpen = true },
+                        onOpenDmDetails = side::openDmDetails,
+                        onOpenMembers = side::openMembers,
                         onOpenChannelMenu = { channelMenuFor = it },
                         onOpenProfile = openProfile,
                         onAddFriend = { addingFriend = true },
                         panel = panel,
-                        listBeside = listBeside,
+                        listBeside = side.listBeside,
                         contents = contents,
                     )
                 }
