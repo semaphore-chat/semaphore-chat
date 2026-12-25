@@ -12,6 +12,7 @@ pub mod channel_presets;
 pub mod client;
 pub mod commands;
 pub mod community_forms;
+pub mod composer;
 pub mod deep_links;
 pub mod emoji;
 pub mod events;

@@ -81,37 +81,23 @@ class ComposerRulesTest {
         }
     }
 
-    @Test
-    fun utf8OffsetsAreWhatAStrictEncoderProducesAtEveryCodePointBoundary() {
-        for (raw in awkward) {
-            val text = wellFormed(raw)
-            assertEquals("whole of \"$text\"", strictBytes(text), utf8Offset(text, text.length))
-            assertEquals("a lone surrogate counts as the U+FFFD it becomes", utf8Offset(text, text.length), utf8Offset(raw, raw.length))
-            var i = 0
-            while (i <= text.length) {
-                val pairSplit = i in 1 until text.length && text[i - 1].isHighSurrogate() && text[i].isLowSurrogate()
-                if (!pairSplit) {
-                    assertEquals("\"$text\" up to $i", strictBytes(text.substring(0, i)), utf8Offset(text, i))
-                }
-                i++
-            }
-        }
+    private data class FoundMention(val start: Int, val end: Int, val suggestion: MentionSuggestion)
+
+    /** [draftMentions] in this test's terms: UTF-16 positions, and the suggestion each came from. */
+    private fun findMentions(
+        text: String,
+        picked: List<MentionSuggestion>,
+        lookup: (String) -> MentionSuggestion? = { null },
+    ): List<FoundMention> = draftMentions(text, picked, lookup).map { found ->
+        val start = checkNotNull(utf16Index(text, found.start.toInt()))
+        val end = checkNotNull(utf16Index(text, found.end.toInt()))
+        val words = text.substring(start, end)
+        val from = (picked + listOfNotNull(lookup(words)))
+            .last { it.insertText == words && it.id == found.id && it.kind == suggestionKind(found.kind) }
+        FoundMention(start, end, from)
     }
 
-    @Test
-    fun anOffsetInsideAPairCountsUpToThePairAndOutOfRangeClamps() {
-        val text = "a😀b"
-        assertEquals(1, utf8Offset(text, 1))
-        assertEquals("between the halves: up to the pair", 1, utf8Offset(text, 2))
-        assertEquals(5, utf8Offset(text, 3))
-        assertEquals(6, utf8Offset(text, 4))
-        assertEquals(0, utf8Offset(text, -3))
-        assertEquals(6, utf8Offset(text, 99))
-        assertEquals("a lone surrogate counts as U+FFFD, 3 bytes", 3, utf8Offset("\uD83D", 1))
-        assertEquals(4, utf8Offset("😀", 2))
-        assertEquals(3, utf8Offset("日", 1))
-        assertEquals(2, utf8Offset("é", 1))
-    }
+    private fun bytesTo(text: String, index: Int) = text.substring(0, index).toByteArray(Charsets.UTF_8).size
 
     @Test
     fun theMentionTypedAtTheCaret() {
@@ -197,19 +183,20 @@ class ComposerRulesTest {
 
     @Test
     fun timeLeftAndRoleLists() {
-        assertEquals("1 s", timeLeftText(0))
-        assertEquals("1 s", timeLeftText(1))
-        assertEquals("42 s", timeLeftText(41_001))
-        assertEquals("59 s", timeLeftText(59_000))
-        assertEquals("1 min", timeLeftText(60_000))
-        assertEquals("2 min", timeLeftText(60_001))
-        assertEquals("12 min", timeLeftText(12 * 60_000L))
-        assertEquals("1 h", timeLeftText(60 * 60_000L))
-        assertEquals("2 h 5 min", timeLeftText((2 * 60 + 5) * 60_000L))
-        assertEquals("", roleList(emptyList()))
-        assertEquals("Mods", roleList(listOf("Mods")))
-        assertEquals("Moderator and Admin", roleList(listOf("Moderator", "Admin")))
-        assertEquals("A, B and C", roleList(listOf("A", "B", "C")))
+        fun left(ms: Long) = (composerAccess(permissions(until = ms), "general", 0) as ComposerAccess.Blocked).text
+        assertEquals("Timed out, 1 s left", left(1))
+        assertEquals("Timed out, 42 s left", left(41_001))
+        assertEquals("Timed out, 59 s left", left(59_000))
+        assertEquals("Timed out, 1 min left", left(60_000))
+        assertEquals("Timed out, 2 min left", left(60_001))
+        assertEquals("Timed out, 12 min left", left(12 * 60_000L))
+        assertEquals("Timed out, 1 h left", left(60 * 60_000L))
+        assertEquals("Timed out, 2 h 5 min left", left((2 * 60 + 5) * 60_000L))
+        fun readOnly(vararg roles: String) =
+            (composerAccess(permissions(post = false, roles = roles.toList()), "news", 0) as ComposerAccess.Blocked).text
+        assertEquals("#news is read-only. Only Mods can post.", readOnly("Mods"))
+        assertEquals("#news is read-only. Only Moderator and Admin can post.", readOnly("Moderator", "Admin"))
+        assertEquals("#news is read-only. Only A, B and C can post.", readOnly("A", "B", "C"))
     }
 
     private fun permissions(post: Boolean = true, roles: List<String> = emptyList(), until: Long? = null) = ChannelPermissions(
@@ -275,7 +262,7 @@ class ComposerRulesTest {
         for (text in awkward.map(::wellFormed)) {
             var i = 0
             while (i <= text.length) {
-                assertEquals("$text at $i", i, utf16Index(text, utf8Offset(text, i)))
+                assertEquals("$text at $i", i, utf16Index(text, bytesTo(text, i)))
                 if (i < text.length && text[i].isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) i += 2 else i++
             }
         }
@@ -296,7 +283,7 @@ class ComposerRulesTest {
         val text = "hi @priya 😀 :party: #design"
         fun range(of: String, kind: MentionKind, id: String): uniffi.semaphore.DraftMention {
             val at = text.indexOf(of)
-            return uniffi.semaphore.DraftMention(utf8Offset(text, at).toUInt(), utf8Offset(text, at + of.length).toUInt(), kind, id)
+            return uniffi.semaphore.DraftMention(bytesTo(text, at).toUInt(), bytesTo(text, at + of.length).toUInt(), kind, id)
         }
         val picks = editPicks(
             text,

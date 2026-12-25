@@ -20,7 +20,6 @@ import app.semaphorechat.android.kit.layout.LocalInPane
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -169,12 +168,20 @@ object SearchText {
     }
 }
 
+/**
+ * Where a search's results are scrolled to, and the words and scope they are scrolled for. Whoever
+ * outlives the screen keeps it, so coming back finds the list where it was.
+ */
+class SearchPlace(val list: LazyListState = LazyListState()) {
+    var searched: Pair<String, SearchWhere>? = null
+}
+
 @Composable
 fun SearchScreen(
     model: SearchModel,
     format: ChatFormat,
     actions: SearchActions,
-    listState: LazyListState = rememberLazyListState(),
+    place: SearchPlace = remember { SearchPlace() },
     focusRequester: FocusRequester = remember { FocusRequester() },
     /** Put focus in the field on the first draw (just opened). */
     focusOnOpen: Boolean = true,
@@ -184,8 +191,11 @@ fun SearchScreen(
     LaunchedEffect(Unit) { if (focusOnOpen) runCatching { focusRequester.requestFocus() } }
     // A new search starts at its newest result, not where the last one was scrolled to.
     val searched = model.query.trim() to model.where
+    val listState = place.list
     LaunchedEffect(searched) {
+        if (place.searched == searched) return@LaunchedEffect
         if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) listState.scrollToItem(0)
+        place.searched = searched
     }
     // In a pane (Compact and Wide) the template has drawn the safe area; a phone's search is bare.
     val framed = if (LocalInPane.current) Modifier else Modifier.safeDrawingPadding().imePadding()

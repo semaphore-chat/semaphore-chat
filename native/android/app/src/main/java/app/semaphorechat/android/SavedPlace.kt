@@ -21,9 +21,11 @@ internal data class SavedPlace(val server: String, val userId: String, val route
     /** The kept part of [routes] as a string, or "" when none of them is kept. */
     fun encode(): String {
         val kept = mutableListOf<String>()
-        for (route in routes) {
+        for ((index, route) in routes.withIndex()) {
             // A call ends with its process: what was under its screen is the place.
             if (route is Route.Voice || route is Route.DmCall) continue
+            // A search with a thread opened from it above: the thread stays, without the search.
+            if (route is Route.Search && routes.getOrNull(index + 1) is Route.Thread) continue
             // Anything else not kept (a search, a signed-out screen) ends the place there.
             kept += fieldsOf(route)?.joinToString(FIELD) { it.orEmpty() } ?: break
         }

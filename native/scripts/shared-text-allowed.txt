@@ -208,4 +208,3 @@ less than a minute
 muted by a moderator
 the call was left while joining
 {} also has settings this app can't show.
-{} is read-only. Only {} can post.

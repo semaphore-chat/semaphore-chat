@@ -64,6 +64,8 @@ mod admin_w5b;
 mod admin_w6;
 mod call_words;
 mod chat;
+mod composer;
+pub use composer::*;
 mod design;
 mod dms;
 mod emoji;
@@ -1676,6 +1678,7 @@ mod tests {
             ("account.rs", include_str!("account.rs")),
             ("actions.rs", include_str!("actions.rs")),
             ("chat.rs", include_str!("chat.rs")),
+            ("composer.rs", include_str!("composer.rs")),
             ("admin_w5a.rs", include_str!("admin_w5a.rs")),
             ("admin_w5b.rs", include_str!("admin_w5b.rs")),
             ("admin_w6.rs", include_str!("admin_w6.rs")),

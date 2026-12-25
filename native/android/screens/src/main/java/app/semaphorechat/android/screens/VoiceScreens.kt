@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntRect
@@ -47,6 +48,7 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.voice.AudioOutputKind
+import app.semaphorechat.android.kit.voice.CallHeaderLayout
 import app.semaphorechat.android.kit.voice.CallTile
 import app.semaphorechat.android.kit.voice.FocusedStream
 import app.semaphorechat.android.kit.voice.ParticipantGrid
@@ -301,68 +303,62 @@ private fun CallHeader(
     onSoundboard: (() -> Unit)? = null,
     onFlipCamera: () -> Unit = {},
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { CallTitle(model) }
-        // Your connection, always shown in a call (desktop's bar has it too).
-        if (model.status == CallStatus.Connected || model.status == CallStatus.Reconnecting) {
-            QualityBars(model.selfQuality(), Modifier.padding(horizontal = Tokens.Space.Sm))
-        }
-        // With your camera on, the call bar can point the other camera at the room.
-        if (model.cameraOn) {
-            IconButton(
-                icon = Icons.SwitchCamera,
-                label = SWITCH_CAMERA,
-                onClick = onFlipCamera,
-                enabled = model.status != CallStatus.Connecting,
-            )
-        }
-        // Beside the output, as Discord has it: the controls' row is full on a narrow phone.
-        onSoundboard?.let {
-            IconButton(
-                icon = Icons.Music,
-                label = CallSoundboardText.OPEN,
-                onClick = it,
-                enabled = model.status != CallStatus.Connecting,
-            )
-        }
-        IconButton(
-            icon = (model.output ?: AudioOutputKind.Speaker).icon(),
-            label = VoiceCallText.AUDIO_OUTPUT,
-            onClick = onOutput,
-            enabled = model.status != CallStatus.Connecting,
-        )
-        // The call's options (Call details), open while it connects too: a slow join is when the
-        // details help.
-        onMore?.let { IconButton(icon = Icons.EllipsisVertical, label = CallDetailsText.MORE, onClick = it) }
-    }
+    CallHeaderLayout(
+        name = { Text(model.roomName, variant = TextVariant.Title, heading = true, truncate = true) },
+        status = { CallStatusRow(model) },
+        actions = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Your connection, always shown in a call (desktop's bar has it too).
+                if (model.status == CallStatus.Connected || model.status == CallStatus.Reconnecting) {
+                    QualityBars(model.selfQuality(), Modifier.padding(horizontal = Tokens.Space.Sm))
+                }
+                // With your camera on, the call bar can point the other camera at the room.
+                if (model.cameraOn) {
+                    IconButton(
+                        icon = Icons.SwitchCamera,
+                        label = SWITCH_CAMERA,
+                        onClick = onFlipCamera,
+                        enabled = model.status != CallStatus.Connecting,
+                    )
+                }
+                // Beside the output, as Discord has it: the controls' row is full on a narrow phone.
+                onSoundboard?.let {
+                    IconButton(
+                        icon = Icons.Music,
+                        label = CallSoundboardText.OPEN,
+                        onClick = it,
+                        enabled = model.status != CallStatus.Connecting,
+                    )
+                }
+                IconButton(
+                    icon = (model.output ?: AudioOutputKind.Speaker).icon(),
+                    label = VoiceCallText.AUDIO_OUTPUT,
+                    onClick = onOutput,
+                    enabled = model.status != CallStatus.Connecting,
+                )
+                // The call's options (Call details), open while it connects too: a slow join is when the
+                // details help.
+                onMore?.let { IconButton(icon = Icons.EllipsisVertical, label = CallDetailsText.MORE, onClick = it) }
+            }
+        },
+    )
 }
 
 @Composable
-private fun CallTitle(model: VoiceCallModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
-        Text(model.roomName, variant = TextVariant.Title, heading = true, truncate = true)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
-        ) {
-            if (model.status.busy()) Spinner(size = SpinnerSize.Sm)
-            // Only the status text is announced: "· N here" changes on every join and leave.
-            Box(Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite }) {
-                Text(
-                    voiceStatusLine(model),
-                    variant = TextVariant.Meta,
-                    tone = TextTone.Secondary,
-                    truncate = true,
-                )
-            }
-            if (model.status == CallStatus.Connected) {
-                Text(
-                    "· " + hereLine(model.participants.size),
-                    variant = TextVariant.Meta,
-                    tone = TextTone.Secondary,
-                    truncate = true,
-                )
-            }
+private fun CallStatusRow(model: VoiceCallModel) {
+    // Large text wraps (the line has the whole width then); at the usual size it is cut.
+    val cut = LocalDensity.current.fontScale <= 1f
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+    ) {
+        if (model.status.busy()) Spinner(size = SpinnerSize.Sm)
+        // Only the status text is announced: "· N here" changes on every join and leave.
+        Box(Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite }) {
+            Text(voiceStatusLine(model), variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = cut)
+        }
+        if (model.status == CallStatus.Connected) {
+            Text("· " + hereLine(model.participants.size), variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = cut)
         }
     }
 }

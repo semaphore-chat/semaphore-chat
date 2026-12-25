@@ -326,6 +326,20 @@ val VOICE_STORIES: List<Story> = listOf(
         val mic = ControlModel(ControlState.Failed, ControlAction.TurnOff, "Mute", text)
         LargeText { Box(Modifier.requiredWidth(320.dp)) { Call(call(people = CLEAN(4)).copy(controls = CallControlsModel(mic = mic))) } }
     },
+    // 200% text on a narrow phone: the captions and the header's status.
+    Story("screen-voice-large-text") { LargeText { Call(call(people = CLEAN(4))) } },
+    Story("screen-voice-large-text-deafened") {
+        LargeText { Call(call(people = CLEAN(4)).copy(muted = true, deafened = true, cameraOn = true)) }
+    },
+    Story("screen-voice-large-text-connecting") {
+        LargeText { Call(call(people = CLEAN(3), status = CallStatus.Connecting)) }
+    },
+    Story("screen-voice-large-text-reconnecting") {
+        LargeText { Call(call(people = voiceRoom(5), name = "Friday night board games and chat", status = CallStatus.Reconnecting, attempt = 3)) }
+    },
+    Story("screen-voice-large-text-on-hold") {
+        LargeText { Call(call(people = CLEAN(2), name = "Priya Raman").copy(muted = true, deafened = true, onHold = true)) }
+    },
     Story("screen-voice-call-listen-only-allow-mic") {
         Call(call(people = CLEAN(4)).copy(muted = true, controls = CallControlsModel(mic = MicAsk)))
     },

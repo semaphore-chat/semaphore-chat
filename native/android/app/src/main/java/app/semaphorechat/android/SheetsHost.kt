@@ -112,7 +112,7 @@ internal fun rememberOpenSheets(sheetRoute: Route): OpenSheets {
     val dmSheet = rememberSaveable(sheetRoute) { mutableStateOf(DmSheet.None) }
     val members = rememberSaveable(sheetRoute) { mutableStateOf(false) }
     val channelMenuFor = rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
-    val pinsFor = rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
+    val pinsFor = rememberPlacedState(sheetRoute)
     // A person's profile (their user id), over the screen or over the members or details sheet it
     // was opened from, which shows again when it closes.
     val profileUser = rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
