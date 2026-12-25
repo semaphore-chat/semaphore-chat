@@ -15,7 +15,10 @@ import {
   lockUserShared,
 } from '@/channels/channel-lock.util';
 import { assertFilesAttachable } from '@/common/utils/attachable-files.utils';
-import { assertFilesStillLive } from '@/common/utils/file-release.utils';
+import {
+  assertFilesStillLive,
+  POST_TRANSACTION,
+} from '@/common/utils/file-release.utils';
 import { toWireMessage } from '@/common/utils/message-wire.utils';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import { RoomName } from '@/common/utils/room-name.util';
@@ -29,7 +32,7 @@ import { PermissionsService } from '@/roles/permissions.service';
 import { WebsocketService } from '@/websocket/websocket.service';
 import type { MessageDto } from '../dto/message-response.dto';
 import { MessageDispatchService } from '../message-dispatch.service';
-import { findSentMessage } from '../message-nonce';
+import { findSentMessage, isNonceCollision } from '../message-nonce';
 import { toMessageDto } from '../message.mapper';
 import { prepareContent } from './message-content';
 import { addToThread, insertMessage } from './message-insert';
@@ -107,6 +110,15 @@ export class MessagePostService {
         throw lookup instanceof HttpException ? lookup : error;
       });
       if (!raced) throw error;
+      // Not a twin's doing as far as we can tell: the stored message may be
+      // this send's own, which nobody has announced
+      if (!(error instanceof HttpException) && !isNonceCollision(error)) {
+        const { name, code } = error as { name?: string; code?: string };
+        // No error message: a database error can quote the message's text
+        this.logger.error(
+          `Send of message ${raced.id} failed (${[name, code].filter(Boolean).join(' ')}) but it is stored; not announced`,
+        );
+      }
       return raced;
     }
 
@@ -327,8 +339,9 @@ export class MessagePostService {
     for (let attempt = 1; ; attempt++) {
       const content = await prepare();
       try {
-        return await this.databaseService.$transaction((tx) =>
-          this.insert(tx, post, place, content),
+        return await this.databaseService.$transaction(
+          (tx) => this.insert(tx, post, place, content),
+          POST_TRANSACTION,
         );
       } catch (error) {
         if (!isPrismaError(error, 'P2003')) throw error;
@@ -363,11 +376,23 @@ export class MessagePostService {
     }
 
     // In id order, as a role change locks the owners' rows
-    const userIds = new Set([authorId, parent?.authorId ?? null]);
+    // Those the spans mention too: the insert would lock them after the parent
+    const userIds = new Set([
+      authorId,
+      parent?.authorId ?? null,
+      ...prepared.spans.map((span) => span.userId),
+    ]);
     let parentAuthorId: string | null = null;
     for (const userId of [...userIds].filter((id) => id !== null).sort()) {
-      const exists = await lockUserShared(tx, userId);
-      if (exists && userId !== authorId) parentAuthorId = userId;
+      if (!(await lockUserShared(tx, userId))) {
+        // The answer a sender gets whose account went a step earlier. A
+        // mentioned user who is gone fails the insert, and is retried as text.
+        if (userId === authorId) {
+          throw new ForbiddenException('Forbidden resource');
+        }
+      } else if (userId === parent?.authorId && userId !== authorId) {
+        parentAuthorId = userId;
+      }
     }
 
     if (parent && !(await lockParentMessage(tx, parent.id))) {

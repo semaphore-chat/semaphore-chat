@@ -3,6 +3,7 @@ import type { Mocked } from '@suites/doubles.jest';
 import {
   BadRequestException,
   ForbiddenException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, RbacActions } from '@prisma/client';
@@ -184,6 +185,7 @@ describe('MessagePostService', () => {
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     jest.clearAllMocks();
   });
 
@@ -577,23 +579,54 @@ describe('MessagePostService', () => {
       expect(readReceipts.markAsRead).not.toHaveBeenCalled();
     });
 
-    it.each([
-      ['the nonce', prismaError('P2002', ['authorId', 'clientNonce'])],
-      ['slow mode', new ForbiddenException('Slowmode is enabled')],
-    ])(
-      'a concurrent send winning by %s returns the winner, unannounced',
-      async (_name, error) => {
-        db.message.findUnique
-          .mockResolvedValueOnce(null)
-          .mockResolvedValue(earlier);
-        db.message.create.mockRejectedValue(error);
+    /** The winner appears between the first lookup and the second. */
+    const lateWinner = () =>
+      db.message.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue(earlier);
+    const logged = () =>
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
 
-        await expect(service.post(retry)).resolves.toMatchObject({
-          id: 'msg-old',
-        });
-        expect(dispatch.dispatch).not.toHaveBeenCalled();
-      },
-    );
+    it('a concurrent send winning by the nonce returns the winner, unannounced', async () => {
+      const log = logged();
+      lateWinner();
+      db.message.create.mockRejectedValue(
+        prismaError('P2002', ['authorId', 'clientNonce']),
+      );
+
+      await expect(service.post(retry)).resolves.toMatchObject({
+        id: 'msg-old',
+      });
+      expect(dispatch.dispatch).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    it('a concurrent send winning by slow mode returns the winner, unannounced', async () => {
+      const log = logged();
+      lateWinner();
+      db.channel.findUnique.mockResolvedValue({ slowmodeSeconds: 60 } as never);
+      db.message.findFirst.mockResolvedValue({ sentAt: new Date() } as never);
+
+      await expect(service.post(retry)).resolves.toMatchObject({
+        id: 'msg-old',
+      });
+      expect(db.message.create).not.toHaveBeenCalled();
+      expect(dispatch.dispatch).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    it('logs any other failure it answers with a stored message, without its text', async () => {
+      const log = logged();
+      lateWinner();
+      db.message.create.mockRejectedValue(new Error('lost after hello'));
+
+      await expect(service.post(retry)).resolves.toMatchObject({
+        id: 'msg-old',
+      });
+      expect(log.mock.calls).toEqual([
+        ['Send of message msg-old failed (Error) but it is stored; not announced'],
+      ]);
+    });
 
     it('other failures still fail, and announce nothing', async () => {
       db.message.findUnique.mockResolvedValue(null);

@@ -11,10 +11,13 @@ import { Prisma } from '@prisma/client';
  * them keeps to that order, so these paths can't deadlock each other. Two
  * users' memberships are taken in user id order.
  *
- * Posting a message takes key shares only: the channel or DM group, then the
- * users (the author, and for a reply the parent's author, by id), then the
- * parent message (FOR NO KEY UPDATE, before the reply is inserted), and the
- * attached files last.
+ * Posting a message locks, in this order: the channel or DM group (key share);
+ * the users (the author, for a reply the parent's author, and those its spans
+ * mention, by id; key share); for a reply the parent message (FOR NO KEY
+ * UPDATE, before the reply is inserted); then, through the insert's foreign
+ * keys, the other rows the message and its spans refer to (key share: the
+ * quoted message, webhook, mentioned community, channel and alias group,
+ * emoji); and the attached files last (FOR SHARE).
  *
  * UserRoles rows: rights rechecks share-lock one user's rows of one community
  * (lockUserRoles, in id order) after that user's membership. Leaving and

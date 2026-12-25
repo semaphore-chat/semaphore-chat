@@ -142,7 +142,7 @@ describe('Posting while rows are deleted (e2e)', () => {
         first === 'the send' ? [await one, await two] : [await two, await one];
       expect(deleted.status).toBeLessThan(300);
       // A send that lost has no author left to write for
-      expect(sent.status === 201).toBe(first === 'the send');
+      expect(sent.status).toBe(first === 'the send' ? 201 : 403);
       expect(await db.message.count({ where: { authorId: member.id } })).toBe(
         0,
       );
@@ -173,6 +173,88 @@ describe('Posting while rows are deleted (e2e)', () => {
     expect((await replying).ok).toBe(true);
     expect(await db.message.count({ where: { channelId } })).toBe(0);
   });
+
+  it("a send outlasts Prisma's default transaction limit behind a held channel", async () => {
+    const member = await newMember();
+    const channelId = await newChannel();
+    const blocker = locks.hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "Channel" WHERE id = ${channelId} FOR UPDATE`,
+    );
+    await blocker.locked;
+    const sending = start(send(member.auth, channelId));
+    await locks.waitBlocked(1);
+    // The time itself is what is tested: the default limit is 5 s
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    await blocker.release();
+
+    expect((await sending).status).toBe(201);
+  });
+
+  it.each(['the reply', 'the delete'])(
+    'a reply mentioning who pinned its parent against deleting that account, %s first',
+    async (first) => {
+      const member = await newMember();
+      const pinner = await newMember();
+      const channelId = await newChannel();
+      // Not sent: a send's read receipt, not awaited, could queue on the lock
+      const parent = await db.message.create({
+        data: {
+          channelId,
+          authorId: member.id,
+          pinned: true,
+          pinnedAt: new Date(),
+          pinnedBy: pinner.id,
+        },
+      });
+      // Deleting the account clears pinnedBy, so both need the parent
+      const blocker = locks.hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Message" WHERE id = ${parent.id} FOR UPDATE`,
+      );
+      await blocker.locked;
+      const replying = () =>
+        start(
+          threadReply(app, member.auth, parent.id, {
+            spans: [
+              { type: 'USER_MENTION', userId: pinner.id, text: '@pinner' },
+            ],
+          }),
+        );
+      const deleting = () =>
+        start(
+          http()
+            .delete(`/api/users/admin/${pinner.id}`)
+            .set('Authorization', owner),
+        );
+      const one = first === 'the reply' ? replying() : deleting();
+      await locks.waitBlocked(1);
+      const two = first === 'the reply' ? deleting() : replying();
+      await locks.waitBlocked(2);
+      await blocker.release();
+
+      await Promise.all([one, two]);
+      const [reply, deleted] = (
+        first === 'the reply'
+          ? [await one, await two]
+          : [await two, await one]
+      ) as [Awaited<ReturnType<typeof replying>>, request.Response];
+      expect(deleted.status).toBeLessThan(300);
+      const spansStored = await db.messageSpan.findMany({
+        where: { message: { parentMessageId: parent.id } },
+      });
+      expect(reply.ok).toBe(true);
+      // Written first, it keeps a mention that lost its user; written after,
+      // the mention is plain text
+      expect(spansStored).toMatchObject([
+        {
+          type: first === 'the reply' ? 'USER_MENTION' : 'PLAINTEXT',
+          userId: null,
+          text: '@pinner',
+        },
+      ]);
+    },
+  );
 
   it('a retry refused by slow mode gets the message its twin wrote', async () => {
     const member = await newMember();
