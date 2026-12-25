@@ -305,7 +305,8 @@ class DeviceModerationTest {
             waitFor(row(ModAction.Timeout))
 
             // View profile: the call's community, so the same group.
-            compose.onNode(hasText(VIEW_PROFILE) and hasClickAction()).performScrollTo().performClick()
+            compose.onNode(hasText(VIEW_PROFILE) and hasClickAction()).performScrollTo()
+            compose.onNode(hasText(VIEW_PROFILE) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasTestTag(ProfileText.SHEET_TAG))
             waitFor(row(ModAction.Kick))
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
