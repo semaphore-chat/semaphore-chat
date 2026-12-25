@@ -1171,7 +1171,8 @@ class AppFlowJvmTest {
             val dir = Files.createTempDirectory("semaphore-flow-unreadable").toFile()
             val last = MemoryLastCommunity()
             val before = unreadableStart(dir, last)
-            val device = before.secrets.values["device-id"]
+            val device = before.secrets.values["device-id:$server"]
+            assertNotNull(device)
             val notifier = CountingNotifier()
             val ended = AtomicInteger()
             val recents = RecentConversations.InMemory().apply { opened("dm:kept") }
@@ -1200,7 +1201,7 @@ class AppFlowJvmTest {
                 if (byHand) run.model.retryRestore()
                 until("the saved screens") { run.model.navigator.stack.value == before.place.routes }
                 assertTrue(run.host.core().session() is SessionState.SignedIn)
-                assertEquals(device, before.secrets.values["device-id"])
+                assertEquals(device, before.secrets.values["device-id:$server"])
             } finally {
                 run.close()
             }

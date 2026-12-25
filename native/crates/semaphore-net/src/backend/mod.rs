@@ -4,7 +4,7 @@
 //! persistence in a [`SecretStore`].
 //!
 //! - **Client identity.** The host supplies a [`ClientInfo`]: sign-in and refresh carry its
-//!   `X-Client-Type` (`desktop-native` or `mobile-native`), the install's `X-Device-Id` and its
+//!   `X-Client-Type` (`desktop-native` or `mobile-native`), an `X-Device-Id` and the install's
 //!   `X-Device-Name`, as the contract's header parameters on those operations (the only ones the
 //!   backend reads them on). The backend (`backend/src/auth/client-type.util.ts`,
 //!   `isNativeClientType`) answers them with the refresh token in the body, and refuses a native
@@ -41,6 +41,7 @@ use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use semaphore_api::error::from_progenitor_without_page;
 use semaphore_api::{ByteStream, Client, Error, ResponseValue};
 use semaphore_core::backend::{BackendError, BackendResult, SessionStorage};
+use semaphore_core::links::{ServerScheme, canonical_server_url, split_server_input};
 use semaphore_core::platform::{CoreError, SecretStore};
 use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::types as wire;
@@ -52,7 +53,23 @@ use crate::{Timeouts, http_client_with_timeouts};
 mod client_info;
 pub use client_info::{ClientInfo, ClientInfoError, ClientKind};
 
-const DEVICE_ID_KEY: &str = "device-id";
+/// Each server has its own device id, under this and its address (see [`server_address`]).
+const DEVICE_ID_PREFIX: &str = "device-id:";
+/// The one device id an install had before each server got its own. It belongs to the server
+/// [`DEVICE_ID_OWNER_KEY`] names, and is never written or deleted here.
+const SHARED_DEVICE_ID_KEY: &str = "device-id";
+/// The address of the server that keeps [`SHARED_DEVICE_ID_KEY`]'s id: the one signed in to last
+/// when this was first settled. Written once.
+const DEVICE_ID_OWNER_KEY: &str = "device-id-server";
+
+/// A server's address in core's normal form, which its device id is kept under.
+fn server_address(url: &str) -> String {
+    canonical_server_url(&split_server_input(url, ServerScheme::Https))
+        .unwrap_or_else(|_| url.trim_end_matches('/').to_owned())
+}
+
+/// Device ids by [`server_address`].
+type DeviceIds = Arc<Mutex<HashMap<String, DeviceId>>>;
 
 /// What the desktop app puts in `User-Agent`: this crate's version, which the app's release
 /// version follows.
@@ -134,10 +151,14 @@ enum StoreOp {
     Delete {
         key: String,
     },
-    /// Reads the device id again, unless it is known by now.
-    DeviceId,
-    /// Reads the session's token again; the answer is `Err` when the store can't be read.
+    /// Reads this server's device id, unless it is known by now.
+    DeviceId {
+        address: String,
+    },
+    /// Reads the session's token again, and its server's device id; the answer is `Err` when the
+    /// token can't be read.
     Load {
+        address: String,
         key: String,
         answer: oneshot::Sender<Result<Option<Token>, ()>>,
     },
@@ -209,18 +230,31 @@ struct Unsaved {
     due: Option<Instant>,
 }
 
-/// This install's id.
+/// The id this install sends one server.
 struct DeviceId {
     id: uuid::Uuid,
     /// False while the stored one can't be read: `id` is a random one then, and not saved.
     known: bool,
 }
 
+impl DeviceId {
+    fn temporary() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4(),
+            known: false,
+        }
+    }
+}
+
 /// The one thread that touches the store, and what it remembers between jobs.
 struct StoreThread {
     secrets: Arc<dyn SecretStore>,
     storage: Arc<StorageState>,
-    device_id: Arc<Mutex<DeviceId>>,
+    device_ids: DeviceIds,
+    /// The server signed in to at the last run, as the app gave it.
+    last_server: Option<String>,
+    /// [`DEVICE_ID_OWNER_KEY`], once the store has answered.
+    device_id_owner: Option<Option<String>>,
     /// The saves that failed, by key.
     unsaved: HashMap<String, Unsaved>,
     /// [`Timeouts::store_retry`].
@@ -228,7 +262,7 @@ struct StoreThread {
 }
 
 impl StoreThread {
-    /// Reads the device id first, and the refresh token stored for `server`, for
+    /// Reads the device id and the refresh token stored for `server`, for
     /// [`HttpBackend::new`]; then does the jobs until the backend is gone.
     fn run(
         mut self,
@@ -236,7 +270,10 @@ impl StoreThread {
         startup: mpsc::Sender<Startup>,
         jobs: mpsc::Receiver<StoreJob>,
     ) {
-        self.load_device_id();
+        self.last_server = server.as_deref().map(server_address);
+        if let Some(address) = self.last_server.clone() {
+            self.load_device_id(address);
+        }
         let stored = server.and_then(|url| self.load(&secret_key(&url)).ok().flatten());
         let _ = startup.send(Startup { stored });
         loop {
@@ -275,13 +312,17 @@ impl StoreThread {
                 self.save_again(|unsaved| unsaved.due.is_some());
                 let _ = flushed.send(self.unsaved.is_empty());
             }
-            StoreOp::DeviceId => self.load_device_id(),
-            StoreOp::Load { key, answer } => {
-                self.load_device_id();
+            StoreOp::DeviceId { address } => self.load_device_id(address),
+            StoreOp::Load {
+                address,
+                key,
+                answer,
+            } => {
+                self.load_device_id(address);
                 let _ = answer.send(self.load(&key));
             }
             // A sign-in's: stored with the token queued behind it, so a locked store is asked once.
-            StoreOp::Save { key, value } if key == DEVICE_ID_KEY => {
+            StoreOp::Save { key, value } if key.starts_with(DEVICE_ID_PREFIX) => {
                 let unsaved = Unsaved {
                     value,
                     tries: 0,
@@ -323,7 +364,7 @@ impl StoreThread {
     /// Saves, or keeps the value for another try. `tries` have failed already.
     fn save(&mut self, key: String, value: String, tries: u32) {
         let saved = self.secrets.save(key.clone(), value.clone());
-        if key != DEVICE_ID_KEY {
+        if !key.starts_with(SHARED_DEVICE_ID_KEY) {
             self.storage.saw(&saved);
         }
         match saved {
@@ -363,13 +404,17 @@ impl StoreThread {
         }
     }
 
-    /// This install's id, from the store, unless it is known already.
-    fn load_device_id(&mut self) {
-        if lock(&self.device_id).known {
+    /// The id for the server at `address`, from the store, unless it is known already. A server
+    /// with none stored gets a new one, apart from the one [`DEVICE_ID_OWNER_KEY`] names.
+    fn load_device_id(&mut self, address: String) {
+        if lock(&self.device_ids)
+            .get(&address)
+            .is_some_and(|device_id| device_id.known)
+        {
             return;
         }
-        let id = match self.secrets.load(DEVICE_ID_KEY.into()) {
-            Ok(id) => id,
+        let (stored, save) = match self.stored_device_id(&address) {
+            Ok(read) => read,
             Err(error) => {
                 log::warn!(
                     "cannot read the device id ({}), using a temporary one",
@@ -378,21 +423,55 @@ impl StoreThread {
                 return;
             }
         };
-        let mut device_id = lock(&self.device_id);
+        let mut device_ids = lock(&self.device_ids);
+        let device_id = device_ids
+            .entry(address.clone())
+            .or_insert_with(DeviceId::temporary);
         // A sign-in settled it meanwhile.
         if device_id.known {
             return;
         }
         device_id.known = true;
-        match id.map(|id| id.parse()) {
-            Some(Ok(id)) => device_id.id = id,
-            // None stored, or one the contract's `format: uuid` would refuse.
-            _ => {
-                let id = device_id.id.to_string();
-                drop(device_id);
-                self.save(DEVICE_ID_KEY.into(), id, 0);
-            }
+        device_id.id = stored.unwrap_or(device_id.id);
+        let id = device_id.id.to_string();
+        drop(device_ids);
+        if save {
+            self.save(format!("{DEVICE_ID_PREFIX}{address}"), id, 0);
         }
+    }
+
+    /// What the store holds for `address`, and whether it has yet to be saved under it. A value
+    /// the contract's `format: uuid` would refuse counts as none.
+    fn stored_device_id(&mut self, address: &str) -> Result<(Option<uuid::Uuid>, bool), CoreError> {
+        let parse = |id: Option<String>| id.and_then(|id| id.parse().ok());
+        let own = parse(self.secrets.load(format!("{DEVICE_ID_PREFIX}{address}"))?);
+        // Settled at the first chance, whether or not this address needs it.
+        let owner = self.device_id_owner();
+        if own.is_some() {
+            return Ok((own, false));
+        }
+        if owner?.as_deref() != Some(address) {
+            return Ok((None, true));
+        }
+        Ok((parse(self.secrets.load(SHARED_DEVICE_ID_KEY.into())?), true))
+    }
+
+    /// The server that keeps the shared id. Settled once: the one signed in to at the last run,
+    /// if there is a shared id and nothing names its server yet.
+    fn device_id_owner(&mut self) -> Result<Option<String>, CoreError> {
+        if let Some(owner) = &self.device_id_owner {
+            return Ok(owner.clone());
+        }
+        let mut owner = self.secrets.load(DEVICE_ID_OWNER_KEY.into())?;
+        if owner.is_none()
+            && let Some(last) = self.last_server.clone()
+            && self.secrets.load(SHARED_DEVICE_ID_KEY.into())?.is_some()
+        {
+            self.save(DEVICE_ID_OWNER_KEY.into(), last.clone(), 0);
+            owner = Some(last);
+        }
+        self.device_id_owner = Some(owner.clone());
+        Ok(owner)
     }
 }
 
@@ -404,7 +483,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 struct Inner {
     store: mpsc::Sender<StoreJob>,
-    device_id: Arc<Mutex<DeviceId>>,
+    device_ids: DeviceIds,
     /// The host's answer to "who is this", sent on every request and every sign-in.
     client: ClientInfo,
     timeouts: Timeouts,
@@ -499,29 +578,47 @@ impl Inner {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// This install's id. While it isn't known the store is asked once more, for as long as is
-    /// reasonable to keep a caller waiting.
-    async fn device_id(&self) -> uuid::Uuid {
-        let known = lock(&self.device_id).known;
-        if !known && let Some(read) = self.store(StoreOp::DeviceId) {
+    /// The id to send the server at `url`. While it isn't known the store is asked once more, for
+    /// as long as is reasonable to keep a caller waiting.
+    async fn device_id(&self, url: &str) -> uuid::Uuid {
+        let address = server_address(url);
+        let known = lock(&self.device_ids)
+            .get(&address)
+            .is_some_and(|device_id| device_id.known);
+        if !known
+            && let Some(read) = self.store(StoreOp::DeviceId {
+                address: address.clone(),
+            })
+        {
             let _ = timeout(self.timeouts.store_wait, read).await;
         }
-        lock(&self.device_id).id
+        lock(&self.device_ids)
+            .entry(address)
+            .or_insert_with(DeviceId::temporary)
+            .id
     }
 
-    /// A sign-in went out with the id `used`: it is this install's from here on. Called before the
-    /// sign-in's token is queued.
-    fn keep_device_id(&self, used: uuid::Uuid) {
-        let mut device_id = lock(&self.device_id);
-        if device_id.known && device_id.id == used {
+    /// A sign-in at `url` went out with the id `used`: it is that server's from here on. Called
+    /// before the sign-in's token is queued.
+    fn keep_device_id(&self, url: &str, used: uuid::Uuid) {
+        let address = server_address(url);
+        let key = format!("{DEVICE_ID_PREFIX}{address}");
+        let mut device_ids = lock(&self.device_ids);
+        if device_ids
+            .get(&address)
+            .is_some_and(|device_id| device_id.known && device_id.id == used)
+        {
             return;
         }
-        *device_id = DeviceId {
-            id: used,
-            known: true,
-        };
+        device_ids.insert(
+            address,
+            DeviceId {
+                id: used,
+                known: true,
+            },
+        );
         self.store(StoreOp::Save {
-            key: DEVICE_ID_KEY.into(),
+            key,
             value: used.to_string(),
         });
     }
@@ -677,7 +774,7 @@ impl Inner {
                 state.server_url.clone(),
             )
         };
-        let device_id = self.device_id().await;
+        let device_id = self.device_id(url.as_deref().unwrap_or_default()).await;
         let exchange = async {
             match (anon, explicit.map(Token).or(held)) {
                 (Some(anon), Some(Token(refresh))) => {
@@ -882,14 +979,13 @@ fn spawn_detached(work: impl Future<Output = ()> + Send + 'static) {
 }
 
 impl HttpBackend {
-    /// `secrets` keeps the refresh token between runs, keyed per server URL, and this install's
-    /// device id. `client` is who this install says it is: the desktop app passes
+    /// `secrets` keeps the refresh token and the device id between runs, both per server URL. `client` is who this install says it is: the desktop app passes
     /// [`ClientInfo::desktop`], unchanged from what it always sent; a mobile app passes
     /// [`ClientInfo::mobile`]. A store that fails costs the session its persistence, not its
     /// function.
     ///
-    /// **Blocks until the store has read the device id**, which on a locked keyring means until
-    /// its unlock prompt is answered. Don't call this on the UI thread: build the backend during
+    /// **Blocks until the store thread has started**, and with a server to restore until it has
+    /// been read, which on a locked keyring means until its unlock prompt is answered. Don't call this on the UI thread: build the backend during
     /// startup, before the window opens, or on a thread of its own. After this returns, nothing
     /// here waits on the store except for a bounded time ([`Timeouts::store_wait`]).
     pub fn new(secrets: Arc<dyn SecretStore>, client: ClientInfo) -> Self {
@@ -928,14 +1024,13 @@ impl HttpBackend {
         let (startup_sender, startup) = mpsc::channel();
         let asked = server.clone();
         let storage = Arc::new(StorageState::default());
-        let device_id = Arc::new(Mutex::new(DeviceId {
-            id: uuid::Uuid::new_v4(),
-            known: false,
-        }));
+        let device_ids = DeviceIds::default();
         let thread = StoreThread {
             secrets,
             storage: storage.clone(),
-            device_id: device_id.clone(),
+            device_ids: device_ids.clone(),
+            last_server: None,
+            device_id_owner: None,
             unsaved: HashMap::new(),
             retry: timeouts.store_retry,
         };
@@ -949,7 +1044,7 @@ impl HttpBackend {
         Self {
             inner: Arc::new(Inner {
                 store,
-                device_id,
+                device_ids,
                 client,
                 timeouts,
                 storage,

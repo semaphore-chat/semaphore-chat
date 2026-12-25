@@ -240,7 +240,7 @@ class PushRegistrarJvmTest {
             assertFalse("the topic is never logged", logs.any { it.contains("/topic-") })
 
             // Signing out unsubscribes while the session still exists, then unregisters.
-            runBlocking { registrar.signOut(push) }
+            runBlocking { registrar.signOut(push, server!!) }
             assertEquals(1, distributor.unregistered)
             assertNull(store.endpoint)
             assertNull(store.pending)
@@ -308,7 +308,7 @@ class PushRegistrarJvmTest {
         val second = keys()
         runBlocking { registrar.onEndpoint(second, push, server!!) }
         assertTrue(subscribed(second.url))
-        runBlocking { registrar.signOut(push) }
+        runBlocking { registrar.signOut(push, server!!) }
         assertFalse(subscribed(second.url))
         assertFalse(subscribed(first.url))
         assertTrue(store.stale.isEmpty())
@@ -340,7 +340,7 @@ class PushRegistrarJvmTest {
         runBlocking { registrar.retire(push, server!!) }
         assertEquals(listOf(PushStale(server!!, second.url)), store.stale)
         push.failing = false
-        runBlocking { registrar.signOut(push) }
+        runBlocking { registrar.signOut(push, server!!) }
         assertFalse(subscribed(second.url))
         assertTrue(store.stale.isEmpty())
     }
@@ -435,12 +435,16 @@ class PushRegistrarJvmTest {
     /** A server that only remembers its subscriptions; [offline] fails every unsubscribe. */
     private class MemoryPushCore : PushCore {
         val subscriptions = mutableSetOf<String>()
+        /** Every endpoint this server was sent, to subscribe or to forget. */
+        val received = mutableListOf<String>()
         var offline = false
         override suspend fun vapidKey(): String = "vapid"
         override suspend fun subscribe(endpoint: PushEndpointKeys, userAgent: String) {
+            received += endpoint.url
             subscriptions += endpoint.url
         }
         override suspend fun unsubscribe(endpoint: String) {
+            received += endpoint
             if (offline) throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline")
             subscriptions -= endpoint
         }
@@ -515,7 +519,7 @@ class PushRegistrarJvmTest {
         runBlocking { registrar.sessionEnded() }
         assertFalse(store.phoneOff)
         store.phoneOff = true
-        runBlocking { registrar.signOut(MemoryPushCore()) }
+        runBlocking { registrar.signOut(MemoryPushCore(), chat) }
         assertFalse(store.phoneOff)
     }
 
@@ -538,6 +542,84 @@ class PushRegistrarJvmTest {
             applyDelivery({ facts }, { true }, { calls += "start" }, { calls += "stop" }, { calls += "register" }, { calls += "mute" })
         }
         assertEquals(listOf("stop", "mute"), calls)
+    }
+
+    private val other = "https://other.example.test"
+    private val retired = "https://push.example.test/topic-retired"
+    private val otherRetired = "https://push.example.test/topic-other-retired"
+
+    /** A store holding [phone] as accepted by [at], and one retired endpoint on each server. */
+    private fun storeAcceptedBy(at: String?) = MemoryPushStore().apply {
+        endpoint = phone.url
+        endpointServer = at
+        endpointPubKey = phone.pubKey
+        endpointAuth = phone.auth
+        stale = listOf(PushStale(chat, retired), PushStale(other, otherRetired))
+    }
+
+    @Test
+    fun aSignOutSendsAServerOnlyItsOwnEndpoints() {
+        val there = MemoryPushCore()
+        val store = storeAcceptedBy(chat)
+        val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
+        runBlocking { registrar.signOut(there, other) }
+        assertEquals(listOf(otherRetired), there.received)
+        assertEquals(setOf(PushStale(chat, retired), PushStale(chat, phone.url)), store.stale.toSet())
+        assertNull(store.endpoint)
+    }
+
+    @Test
+    fun aSignOutFromAnUnknownServerSendsNoEndpoint() {
+        val there = MemoryPushCore()
+        val store = storeAcceptedBy(chat)
+        val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
+        runBlocking { registrar.signOut(there, null) }
+        assertEquals(emptyList<String>(), there.received)
+        assertEquals(3, store.stale.size)
+    }
+
+    @Test
+    fun anotherServersEndpointAndKeysAreNotPostedHere() {
+        val there = MemoryPushCore()
+        val store = storeAcceptedBy(chat)
+        val distributor = FakeDistributor(listOf("org.example.a")).apply { saved = "org.example.a" }
+        val registrar = PushRegistrar(store, distributor, "test")
+        runBlocking { registrar.register(there, other) }
+        assertEquals(listOf(otherRetired), there.received)
+        assertNull(store.endpoint)
+        assertNull(store.pending)
+        assertEquals("a new endpoint is asked for", 1, distributor.unregistered)
+        assertEquals(1, distributor.registrations.size)
+        // Its own server is told when a session is there again.
+        val home = MemoryPushCore()
+        runBlocking { registrar.register(home, chat) }
+        assertEquals(setOf(retired, phone.url), home.received.toSet())
+        assertTrue(store.stale.isEmpty())
+    }
+
+    @Test
+    fun switchedOffAnotherServersEndpointIsNeitherSentNorKeptForHere() {
+        val there = MemoryPushCore()
+        val store = storeAcceptedBy(chat).apply { phoneOff = true }
+        val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
+        runBlocking { registrar.mute(there, other) }
+        assertEquals(listOf(otherRetired), there.received)
+        assertNull(store.pending)
+        assertNull(store.endpoint)
+    }
+
+    @Test
+    fun anEndpointWithNoServerRecordedIsForgottenHere() {
+        val there = MemoryPushCore()
+        val store = storeAcceptedBy(null).apply { phoneOff = true; stale = emptyList() }
+        val registrar = PushRegistrar(store, FakeDistributor(emptyList()), "test")
+        runBlocking { registrar.mute(there, other) }
+        store.phoneOff = false
+        runBlocking { registrar.register(there, other) }
+        runBlocking { registrar.signOut(there, other) }
+        assertEquals(emptyList<String>(), there.received)
+        assertTrue(store.stale.isEmpty())
+        assertNull(store.endpoint)
     }
 
     @Test
