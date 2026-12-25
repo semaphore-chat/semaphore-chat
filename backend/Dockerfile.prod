@@ -118,6 +118,11 @@ RUN echo "Build timestamp: ${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" > /tmp
 # there (docker-compose.prod.yml) inherits writable ownership
 RUN mkdir -p /app/uploads && chown nestjs:nodejs /app/uploads
 
+# `semaphore-admin <command>`: server commands, to get back in when sign-in
+# is broken (src/scripts/semaphore-admin.ts)
+RUN printf '#!/bin/sh\nexec node /app/backend/dist/src/scripts/semaphore-admin.js "$@"\n' > /usr/local/bin/semaphore-admin && \
+    chmod 755 /usr/local/bin/semaphore-admin
+
 # Switch to non-root user
 USER nestjs
 

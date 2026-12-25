@@ -53,15 +53,18 @@ import {
   loginFailureGroup,
 } from '@/auth/auth-attempt-limiter.service';
 import { passwordSignInOffException } from '@/auth/account-status.util';
-import { lockUserForSessionRevocation } from '@/auth/session-lock.util';
 import { lockCommunityShared } from '@/channels/channel-lock.util';
+import {
+  HashedPassword,
+  hashPassword,
+  replacePassword,
+} from '@/common/utils/password.utils';
 
 /** Results of one user search, by default and at most. */
 const SEARCH_DEFAULT_LIMIT = 25;
 const SEARCH_MAX_LIMIT = 50;
 
-/** A password hashed for storing (UserService.hashPassword). */
-export type HashedPassword = string & { readonly __hashedPassword: true };
+export type { HashedPassword };
 
 /** What UserService.createAccount stores; the caller has checked it all. */
 export interface NewAccount {
@@ -732,7 +735,7 @@ export class UserService {
    * transaction takes locks (resetPasswordAndRevokeSessions).
    */
   async hashPassword(password: string): Promise<HashedPassword> {
-    return (await bcrypt.hash(password, 10)) as HashedPassword;
+    return hashPassword(password);
   }
 
   /**
@@ -754,23 +757,7 @@ export class UserService {
     hashedPassword: HashedPassword,
     tx: Prisma.TransactionClient,
   ): Promise<User> {
-    // Serialized with refreshes (see session-lock.util): the delete below
-    // also removes the token a racing refresh rotated in
-    await lockUserForSessionRevocation(tx, userId);
-    const user = await tx.user.update({
-      where: { id: userId },
-      data: { hashedPassword },
-    });
-    await tx.refreshToken.deleteMany({
-      where: { userId },
-    });
-    // A subscription outlives sessions, so whoever had the account could
-    // otherwise keep receiving message previews on a device of their own.
-    await tx.pushSubscription.deleteMany({
-      where: { userId },
-    });
-
-    return user;
+    return replacePassword(tx, userId, hashedPassword);
   }
 
   /**
