@@ -32,6 +32,10 @@ struct CoreTokens {
 }
 
 impl TokenSource for CoreTokens {
+    fn room_close_ends_call(&self) -> bool {
+        self.core.room_close_ends_call()
+    }
+
     fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
         let core = self.core.clone();
         let task = self.net.spawn(async move { core.voice_token().await });
