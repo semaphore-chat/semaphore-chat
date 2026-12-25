@@ -553,7 +553,7 @@ internal fun LoungeDetail(
                     model,
                     links,
                     remember(route.parentMessageId, communityId, channelId) { model.threadChat(route.parentMessageId, communityId, channelId) },
-                    remember(route.parentMessageId, communityId, channelId) { model.threadComposer(route.parentMessageId, communityId, channelId) },
+                    remember(route.parentMessageId, communityId, channelId) { model.threadComposer(route.parentMessageId, communityId, channelId, route.dmId) },
                     ChatHeaderModel(channelName),
                     thread = ThreadScreenConfig(parent, channelName, backLabel),
                     onOpenProfile = onOpenProfile,

@@ -824,13 +824,14 @@ class CoreStore(
     /**
      * A thread's composer, with the draft left in it. Its community gives mention suggestions;
      * [channelId] is its channel, whose posting rights and timeout gate it as that channel's own
-     * composer is gated (null in a DM thread, where anyone in it may post).
+     * composer is gated (null in a DM thread, where anyone in it may post). [dmId] is that DM: a
+     * failed send's notice leads back through it.
      */
-    fun threadComposer(parentMessageId: String, communityId: String?, channelId: String?): ComposerStore {
+    fun threadComposer(parentMessageId: String, communityId: String?, channelId: String?, dmId: String? = null): ComposerStore {
         val conversation = Conversation.Thread(parentMessageId)
         return synchronized(composers) {
             composers.getOrPut(conversation) {
-                ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation), sends = sends, intake = intake)
+                ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation), sends = sends, intake = intake, dmId = dmId)
             }
         }
     }

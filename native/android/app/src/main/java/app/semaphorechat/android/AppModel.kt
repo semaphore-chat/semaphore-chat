@@ -1211,8 +1211,8 @@ class AppModel(
         store.conversation(Conversation.Thread(parentMessageId), communityId, channelId)
 
     /** A thread's composer, with its unsent draft; [communityId] gives its mention suggestions, [channelId] its posting gate. */
-    fun threadComposer(parentMessageId: String, communityId: String?, channelId: String?): ComposerStore =
-        store.threadComposer(parentMessageId, communityId, channelId)
+    fun threadComposer(parentMessageId: String, communityId: String?, channelId: String?, dmId: String? = null): ComposerStore =
+        store.threadComposer(parentMessageId, communityId, channelId, dmId)
 
     /**
      * A jump to a message's thread (a link, a notification, a search result, a pin), over its

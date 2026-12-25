@@ -300,6 +300,8 @@ class ComposerStore(
     private val sends: SendWatch = SendWatch.None,
     /** Reads pasted and keyboard pictures; null where there is no phone to read them from. */
     private val intake: ContentIntake? = null,
+    /** A thread's direct message, where it is in one; null in a channel's. */
+    private val dmId: String? = null,
     /** Last, so a test's trailing lambda is the clock. */
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -902,8 +904,12 @@ class ComposerStore(
     private fun unsentNotice(sending: List<PickedFile>): UploadNotice? {
         if (synchronized(lock) { closed }) return null
         val thread = (conversation as? Conversation.Thread)?.parentMessageId
-        // A thread is opened from its channel; a DM thread's isn't known here.
-        val home = if (thread == null) conversation else channelId?.let(Conversation::Channel)
+        // A thread is opened from its channel or direct message.
+        val home = if (thread == null) {
+            conversation
+        } else {
+            channelId?.let(Conversation::Channel) ?: dmId?.let(Conversation::DirectMessage)
+        }
         val tap = home?.let { NotificationTap(MessageLink(communityId, it, null), thread) }
         return UploadText.unsent(sending.map { it.name }, tap)
     }
@@ -929,18 +935,24 @@ class ComposerStore(
                 mode = ComposerMode.Normal
             }.also { publish() }
         }
+        // As for text: leaving the app now must keep core connected.
+        val over = sends.composing(0)
         scope.launch {
+            var failure: UploadNotice? = null
             try {
                 if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
                 core.sendMessageWithRow(conversation, MessageDraft(url, emptyList(), reply?.messageId, emptyList()))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                failure = unsentNotice(emptyList())
                 synchronized(lock) {
                     if (reply != null && mode == ComposerMode.Normal) mode = reply
                     note(GIF_NOT_SENT)
                     publish()
                 }
+            } finally {
+                over(failure)
             }
         }
     }
