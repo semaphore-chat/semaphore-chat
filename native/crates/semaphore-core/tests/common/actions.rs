@@ -303,7 +303,7 @@ impl ModerationBackend for FakeBackend {
             json!([])
         } else {
             json!([{
-                "id": "role-mod", "name": "Moderator", "position": 1, "isDefault": false,
+                "id": "role-mod", "name": "Moderator", "position": 1, "isDefault": false, "hoist": false,
                 "createdAt": "2026-09-22T18:00:00Z", "actions": actions,
             }])
         };

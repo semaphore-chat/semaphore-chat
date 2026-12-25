@@ -284,8 +284,8 @@ data class RolesAdminState(
                 readOnly = readOnly,
                 nameError = if (edit.tried && role?.isDefault != true) roleNameError(draft.name, others) else null,
                 actionsError = if (edit.tried && draft.actions.isEmpty()) RoleText.NO_ACTIONS else null,
-                // Member has neither, and an older server would drop both without saying so.
-                showDisplay = if (role == null) info.roles.any { it.hoist != null } else !role.fixed && role.hoist != null,
+                // Member has neither.
+                showDisplay = role == null || !role.fixed,
                 colourInvalid = edit.colourInvalid,
                 resets = edit.resets,
                 stale = (edit.base?.takeIf { edit.draft != null && edit.stale })?.let { StoredDisplay(it.colour, it.hoist) },
@@ -396,14 +396,14 @@ class CommunityRolesStore(
     private fun RoleChanges.shownBy(role: RoleItem) = (name == null || role.name == name) &&
         (actions.let { it == null || role.actions.toSet() == it.toSet() }) &&
         (!colourChanged || role.colour.equals(colour, ignoreCase = true)) &&
-        (hoist == null || (role.hoist == true) == hoist)
+        (hoist == null || role.hoist == hoist)
 
     /** Whether a field this save sent moved from [before] to something that wasn't sent. */
     private fun RoleChanges.overtakenBy(role: RoleItem, before: RoleItem) =
         (name != null && role.name != before.name && role.name != name) ||
             actions.let { sent -> sent != null && role.actions.toSet().let { it != before.actions.toSet() && it != sent.toSet() } } ||
             (colourChanged && role.colour != before.colour && !role.colour.equals(colour, ignoreCase = true)) ||
-            (hoist != null && role.hoist != before.hoist && (role.hoist == true) != hoist)
+            (hoist != null && role.hoist != before.hoist && role.hoist != hoist)
 
     /** The draft and its base with every field the user left alone as [role] now has it. */
     private fun RoleEditState.following(role: RoleItem): RoleEditState {

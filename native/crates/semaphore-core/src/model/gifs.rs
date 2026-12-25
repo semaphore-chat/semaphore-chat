@@ -15,7 +15,7 @@ pub struct GifView {
     /// The full animated GIF. A pick sends the medium rendition when the server names one.
     pub url: String,
     /// The rendition a message should carry, when the server names it: Giphy's `downsized_medium`,
-    /// else `downsized`, else the original. `None` on an older server, which has only `url`.
+    /// else `downsized`, else the original. `None` when the server names none.
     pub medium_url: Option<String>,
     /// A small animated preview for the picker grid.
     pub preview_url: String,

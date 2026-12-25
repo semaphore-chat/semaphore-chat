@@ -217,9 +217,7 @@ internal val DEFAULT_APPEARANCE = Appearance(
     intensity = uniffi.semaphore.ThemeIntensity.MINIMAL,
     base = uniffi.semaphore.Rgb(0x8Eu, 0x75u, 0xFFu),
     matchSystem = false,
-    baseColourSettings = true,
     loadRemoteContent = true,
-    remoteContentSetting = true,
 )
 
 /** [text] to the clipboard; [copied] says so where Android doesn't (13 and later show their own). */

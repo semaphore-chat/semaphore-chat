@@ -35,7 +35,7 @@ fn capabilities(post: bool, timed_out_until: Option<&str>) -> Value {
             "channelId": channel_id, "view": true, "post": post, "attach": true, "react": true,
             "threadReply": true, "connect": true, "speak": true, "video": true, "share": true,
             "managePermissions": false, "postingRoleNames": [],
-            "pin": true, "deleteAny": true, "seeRemoved": true,
+            "pin": true, "deleteAny": true, "seeRemoved": true, "restricted": false,
             "timedOutUntil": timed_out_until,
         })
     };

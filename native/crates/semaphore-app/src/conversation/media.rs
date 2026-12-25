@@ -54,7 +54,7 @@ pub(crate) fn feeds_picker(view: &ViewKey, query: &str) -> bool {
 }
 
 /// A pick is the GIF's URL as the whole message, as the web sends it: the medium rendition when
-/// the server names one, else the full-size one (an older server).
+/// the server names one, else the full-size one.
 pub(crate) fn pick_draft(gif: &GifView) -> MessageDraft {
     MessageDraft {
         text: gif.medium_url.clone().unwrap_or_else(|| gif.url.clone()),

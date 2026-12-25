@@ -19,8 +19,6 @@ use syn::{Token, parse_quote};
 
 /// Schemas not generated: `semaphore-wire/src/overrides.rs` defines them.
 const OVERRIDDEN: &[&str] = &[
-    "AppearanceSettingsResponseDto",
-    "OnboardingStatusDto",
     "UpdateMessageDto",
     "UpdateRoleDto",
 ];

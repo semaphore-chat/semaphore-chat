@@ -54,7 +54,7 @@ pub fn message_text_length(spans: &[SpanInput]) -> u32 {
 /// only in the last tenth of the limit, as Discord does, and always once over it.
 pub fn draft_length(draft: &MessageDraft, limit: u32) -> DraftLength {
     let count = message_text_length(&draft_to_spans(draft));
-    // No limit: a server older than `maxMessageLength` (#1215) enforces none, so neither do we.
+    // No limit known (the server's settings aren't read yet): none is enforced here.
     if limit == 0 {
         return DraftLength {
             count,

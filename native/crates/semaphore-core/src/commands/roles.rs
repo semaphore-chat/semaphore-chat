@@ -481,7 +481,7 @@ impl Core {
             let (colour, base_colour) = colour_edit(&patch, current.as_ref())?;
             let base = patch
                 .base_hoist
-                .or_else(|| current.as_ref().and_then(|role| role.hoist));
+                .or_else(|| current.as_ref().map(|role| role.hoist));
             let hoist = patch.hoist.filter(|hoist| base != Some(*hoist));
             Ok(wire::UpdateRoleDto {
                 actions,
@@ -561,7 +561,7 @@ impl Core {
             Some(role) => CoreError::RoleChanged {
                 message: error.line_or(crate::wording::SERVER_ERROR),
                 colour: role.colour,
-                hoist: role.hoist,
+                hoist: Some(role.hoist),
             },
             None => error,
         }
@@ -838,7 +838,7 @@ impl Core {
             state.ensure_query(key.clone());
             let rereading = state.fetching.contains_key(&key);
             let revision = match state.w5b_value(&key) {
-                Some(W5bValue::Overwrites(found)) => found.revision.clone(),
+                Some(W5bValue::Overwrites(found)) => Some(found.revision.clone()),
                 _ => None,
             };
             let stored: Vec<wire::ChannelOverwriteDto> = match state.w5b_value(&key) {

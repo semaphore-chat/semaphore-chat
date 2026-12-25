@@ -11,9 +11,7 @@ use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, px};
 use semaphore_core::channel_presets::{stored_choice, toggle_poster};
-use semaphore_core::commands::overwrites::{
-    ACCESS_CONFLICT_NOTHING_LEFT, SAVED_CHANNEL_NOT_PERMISSIONS,
-};
+use semaphore_core::commands::overwrites::ACCESS_CONFLICT_NOTHING_LEFT;
 use semaphore_core::model::{
     AccessDraft, AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelOverwritesView,
     ChannelPreset, ColourChange, DetectedPreset, ErrorView, LoadState, MemberRolesView,
@@ -849,7 +847,7 @@ fn overrides_rig(
     cx: &mut TestAppContext,
     view: ChannelOverwritesView,
 ) -> Rig<ChannelOverrides, ChannelOverridesEvent> {
-    rig(cx, 1200., move |_, cx| {
+    rig(cx, 1600., move |_, cx| {
         let mut editor = ChannelOverrides::new("ch".into());
         let access = access_for(&view);
         editor.set_overwrites(view, Some(access), cx);
@@ -915,20 +913,8 @@ fn without_the_permission_nothing_is_sent(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn an_older_server_is_said_and_offers_no_view(cx: &mut TestAppContext) {
-    let rig = overrides_rig(cx, overrides_view(true, vec![]));
-    assert!(rig.has(cx, "overrides-old-server"));
-    rig.click(cx, "overrides-private");
-    assert!(!rig.has(cx, "view-roles"));
-    rig.click(cx, "overrides-save");
-    let drafts = saved(&rig.events());
-    assert_eq!(drafts[0].is_private, Some(true));
-}
-
-#[gpui_kit::test]
 fn a_private_channel_chooses_the_roles_that_see_it(cx: &mut TestAppContext) {
     let rig = overrides_rig(cx, current(overrides_view(true, vec![])));
-    assert!(!rig.has(cx, "overrides-old-server"));
     assert!(!rig.has(cx, "view-roles"));
     rig.click(cx, "overrides-private");
     assert!(rig.has(cx, "view-roles"));
@@ -1354,7 +1340,7 @@ fn coloured_view(actions: Vec<AdminActionState>) -> RolesView {
     let mut view = roles_view(actions);
     for role in &mut view.roles {
         role.colour = (role.id == "a").then(|| "#ff0000".to_owned());
-        role.hoist = Some(role.id == "b");
+        role.hoist = role.id == "b";
     }
     view
 }
@@ -1379,7 +1365,7 @@ fn shows_controls(rig: &Rig<RolesPanel, RolesEvent>, cx: &mut TestAppContext) ->
 fn a_draft_sends_colour_and_grouping_only_when_changed_with_their_bases() {
     let mut row = role("r", "R", &["SPEAK"]);
     row.colour = Some("#ff0000".into());
-    row.hoist = Some(false);
+    row.hoist = false;
     let draft = RoleDraftState::edit(&row);
     assert!(!draft.is_dirty());
 
@@ -1408,7 +1394,7 @@ fn a_draft_sends_colour_and_grouping_only_when_changed_with_their_bases() {
 #[test]
 fn a_refused_save_keeps_the_users_change_on_top_of_theirs() {
     let mut row = role("r", "R", &["SPEAK"]);
-    row.hoist = Some(false);
+    row.hoist = false;
     let mut draft = RoleDraftState::edit(&row);
     draft.colour = Some("#00ff00".into());
     assert!(!draft.rebase_display(None, Some(false)), "nothing moved");
@@ -1428,14 +1414,11 @@ fn a_refused_save_keeps_the_users_change_on_top_of_theirs() {
 }
 
 #[test]
-fn colour_and_grouping_are_not_offered_on_member_or_an_old_server() {
+fn colour_and_grouping_are_not_offered_on_member() {
     let new = coloured_view(vec![]);
-    assert!(shows_display(Some(&new.roles[0]), &new.roles));
-    assert!(!shows_display(Some(&new.roles[2]), &new.roles), "Member");
-    assert!(shows_display(None, &new.roles));
-    let old = roles_view(vec![]);
-    assert!(!shows_display(Some(&old.roles[0]), &old.roles));
-    assert!(!shows_display(None, &old.roles));
+    assert!(shows_display(Some(&new.roles[0])));
+    assert!(!shows_display(Some(&new.roles[2])), "Member");
+    assert!(shows_display(None));
 }
 
 #[gpui_kit::test]
@@ -1447,12 +1430,6 @@ fn the_editor_hides_colour_and_grouping_where_they_cant_be_set(cx: &mut TestAppC
     assert!(!shows_controls(&rig, cx));
     open(&rig, cx, None);
     assert!(shows_controls(&rig, cx));
-    rig.with(cx, |view, _, cx| {
-        view.update(cx, |panel, cx| panel.set_roles(roles_view(vec![]), cx))
-    });
-    assert!(!shows_controls(&rig, cx), "a server without the fields");
-    open(&rig, cx, Some("a"));
-    assert!(!shows_controls(&rig, cx));
 }
 
 #[gpui_kit::test]
@@ -1739,27 +1716,6 @@ fn a_refusal_stays_said_when_theirs_already_has_my_change(cx: &mut TestAppContex
     assert!(rig.has(cx, "roles-overrides-conflict"), "still said");
     press_save(&rig, cx);
     assert!(rig.events().is_empty(), "nothing of mine is left");
-}
-
-#[gpui_kit::test]
-fn a_half_saved_change_moves_the_draft_onto_what_is_stored(cx: &mut TestAppContext) {
-    let rig = overrides_rig(cx, revised("one"));
-    rig.click(cx, "preset-announcement");
-    rig.click(cx, "overrides-save");
-    rig.clear();
-    let mut half = refused_as_changed(false);
-    for error in [
-        &mut half.op.actions[0].error,
-        &mut half.op.finished[0].error,
-    ] {
-        let error = error.as_mut().expect("failed");
-        error.code = "UNKNOWN".into();
-        error.message = SAVED_CHANNEL_NOT_PERMISSIONS.into();
-    }
-    show(&rig, cx, half);
-    assert!(!rig.has(cx, "roles-overrides-conflict"));
-    press_save(&rig, cx);
-    assert_eq!(expected_revisions(&rig.events()), [Some("two".to_owned())]);
 }
 
 #[gpui_kit::test]

@@ -86,8 +86,7 @@ pub struct NotificationSettings {
     pub default_level: NotifyLevel,
     /// Notify for DMs and groups.
     pub dm_notifications: bool,
-    /// Alert on an incoming friend request. `None`: the server has no such setting (older than
-    /// it), so no switch is shown.
+    /// Alert on an incoming friend request. `None`: not read yet, so no switch is shown.
     pub friend_requests: Option<bool>,
 }
 
@@ -161,8 +160,7 @@ pub struct OsNotification {
     pub parent_message_id: Option<String>,
     /// `None`: silent.
     pub sound: Option<NotifySound>,
-    /// Who sent it, for a conversation-style notification. `None` when nobody said: a push from
-    /// a server older than these fields.
+    /// Who sent it, for a conversation-style notification. `None` when nobody said.
     pub sender: Option<UserView>,
     /// The conversation's own name when it isn't the sender's: `#channel`, or a group DM's name
     /// or members. `None` for a one-to-one DM (the sender is the conversation) or when unknown.

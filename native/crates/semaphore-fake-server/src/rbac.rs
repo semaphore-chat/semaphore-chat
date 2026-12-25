@@ -210,12 +210,6 @@ pub(crate) fn action(name: &str) -> RbacAction {
         .unwrap_or_else(|_| RbacAction::Unknown(name.to_owned()))
 }
 
-/// A scenario's `"oldRoleServer": true`: a server from before role colours, with neither the
-/// fields nor the styles and online endpoints.
-pub(crate) fn old_role_server(inner: &Inner) -> bool {
-    inner.scenario.extra.get("oldRoleServer") == Some(&Value::Bool(true))
-}
-
 /// The community's state as first seen: the scenario's roles and members, or a community made
 /// over the API. `None` for a community the fake doesn't know.
 fn seed(inner: &Inner, community_id: &str) -> Option<CommunityRbac> {
@@ -249,14 +243,6 @@ fn seed(inner: &Inner, community_id: &str) -> Option<CommunityRbac> {
             if !roles.iter().any(|known| known.id == role.id) {
                 roles.push(role.clone());
             }
-        }
-    }
-    // A server with role display groups every role but Member until told otherwise, as its
-    // migration does; an older one has no such field.
-    if !old_role_server(inner) {
-        for role in &mut roles {
-            role.hoist
-                .get_or_insert(!(role.is_default && role.name == "Member"));
         }
     }
     roles.sort_by_key(|role| role.position);

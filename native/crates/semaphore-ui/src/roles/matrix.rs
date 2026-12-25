@@ -281,11 +281,9 @@ impl ChannelOverrides {
             )
             .child(select)
             .when(everyone, |root| {
-                root.child(caption(if preview.view_supported {
-                    "Inherit uses each person's roles. To hide this channel from everyone, turn on Private.".into()
-                } else {
-                    "Inherit uses each person's roles.".into()
-                }))
+                root.child(caption(
+                    "Inherit uses each person's roles. To hide this channel from everyone, turn on Private.".into(),
+                ))
             })
             .children(groups)
             .when(matrix.hidden_settings, |root| {

@@ -37,7 +37,7 @@ fn capability_list() -> serde_json::Value {
             "channelId": "c-1", "view": true, "post": true, "attach": true, "react": true,
             "threadReply": true, "connect": true, "speak": true, "video": true, "share": true,
             "managePermissions": false, "postingRoleNames": [], "timedOutUntil": null,
-            "pin": true, "deleteAny": false, "seeRemoved": false,
+            "pin": true, "deleteAny": false, "seeRemoved": false, "restricted": false,
         }],
     })
 }

@@ -385,7 +385,7 @@ fn the_call_is_drawn_again_when_my_timeout_passes(cx: &mut TestAppContext) {
             "channelId": CHANNEL, "view": true, "post": true, "attach": true, "react": true,
             "threadReply": true, "connect": true, "speak": false, "video": true, "share": true,
             "managePermissions": false, "postingRoleNames": [],
-            "pin": true, "deleteAny": true, "seeRemoved": true,
+            "pin": true, "deleteAny": true, "seeRemoved": true, "restricted": false,
             "timedOutUntil": "1970-01-01T00:20:00.000Z",
         }],
     }));

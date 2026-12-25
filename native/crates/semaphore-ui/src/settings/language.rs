@@ -17,10 +17,6 @@ use gpui_kit::*;
 use semaphore_core::model::{DictionaryView, LoadState};
 use semaphore_design::LoungeIcon;
 
-/// Under the dictionary line on a server older than the synced dictionary.
-pub const DICTIONARY_LOCAL_ONLY: &str =
-    "Saved on this device. Your server doesn't sync your dictionary.";
-
 /// What the tab shows and edits of this device's settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanguageState {
@@ -165,17 +161,6 @@ impl LanguageSettings {
                                         cx.listener(|this, _, _, cx| this.open_dictionary(cx)),
                                     ),
                             ),
-                    )
-                    .children(
-                        (!self.dictionary.synced && *state == LoadState::Ready).then(|| {
-                            div()
-                                .id("language-dictionary-local-only")
-                                .test_support()
-                                .child(
-                                    text(Variant::Caption, DICTIONARY_LOCAL_ONLY)
-                                        .text_color(secondary),
-                                )
-                        }),
                     )
                     .into_any_element()
             }

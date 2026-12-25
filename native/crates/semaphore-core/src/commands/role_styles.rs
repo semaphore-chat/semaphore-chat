@@ -114,7 +114,7 @@ fn style_role(role: &wire::RoleStyleDto) -> DisplayRole {
 }
 
 /// A member's `roles`, `display_role` and `colour`: from the styles when there are any, else from
-/// the roles the member row carries (an older server, whose roles all group, or a refusal).
+/// the roles the member row carries (before the styles load, or a refusal).
 fn display(
     user_id: &str,
     held: &[wire::RoleDto],
@@ -137,7 +137,7 @@ fn display(
     let Some(styles) = styles else {
         let group = held
             .iter()
-            .position(|role| role.hoist != Some(false))
+            .position(|role| role.hoist)
             .map(|index| roles[index].clone());
         let colour = roles.iter().find_map(|role| role.colour.clone());
         return (roles, group, colour);
@@ -590,7 +590,7 @@ impl Core {
 
     /// The stored colour (`#rrggbb`) of each person in the community who has one, by user id, for
     /// message rows: a UI reads it once per `ViewKey::RoleStyles` event (it copies the whole map),
-    /// keeps it, and passes a colour through `role_colour` when it draws a name. Empty until the styles load, on an older server, and
+    /// keeps it, and passes a colour through `role_colour` when it draws a name. Empty until the styles load and
     /// without the right to read them.
     pub fn author_colours(&self, community_id: String) -> HashMap<String, String> {
         self.write(|state, _| state.colours_of(&community_id))

@@ -13,15 +13,6 @@ use crate::retry::RetryClass;
 /// How many outdated counts in a row are dropped before one is shown anyway.
 const MAX_DROPPED_COUNTS: u8 = 2;
 
-/// Whether the server has no such route (it is older than the call), as opposed to a 404 about
-/// the thing asked for: Nest's own "Cannot GET /api/..." for a path nothing handles.
-pub(crate) fn route_missing(error: &crate::backend::BackendError) -> bool {
-    error.status == 404
-        && ["Cannot GET /", "Cannot POST /"]
-            .iter()
-            .any(|words| error.message.contains(words))
-}
-
 impl Core {
     pub(crate) async fn fetch_query(&self, key: QueryKey) {
         log::debug!("query fetch start op={}", key.op());
@@ -254,8 +245,8 @@ impl Core {
             ),
             keys::MEMBERS => CacheValue::Members(self.fetch_members(id, false).await?),
             admin_keys::VIEWERS => CacheValue::Members(self.fetch_members(id, true).await?),
-            // An older server has neither (404), and someone without READ_MEMBER is refused
-            // (403): nothing to show, kept as the answer until an event or a reconnect asks
+            // Someone without READ_MEMBER is refused (403), and a community that is gone
+            // answers 404: nothing to show, kept as the answer until an event or a reconnect asks
             // again. Any other failure is retried.
             keys::ROLE_STYLES => {
                 CacheValue::RoleStyles(match backend.roles_controller_get_role_styles(id).await {
@@ -331,14 +322,12 @@ impl Core {
                     .await
                     .map_err(|error| self.backend_failed(error))?,
             ),
-            keys::DICTIONARY => {
-                CacheValue::Dictionary(match backend.dictionary_controller_get_words().await {
-                    Ok(dto) => Some(dto),
-                    // A server older than the dictionary: the words stay on the device.
-                    Err(error) if error.status == 404 => None,
-                    Err(error) => return Err(self.backend_failed(error)),
-                })
-            }
+            keys::DICTIONARY => CacheValue::Dictionary(
+                backend
+                    .dictionary_controller_get_words()
+                    .await
+                    .map_err(|error| self.backend_failed(error))?,
+            ),
             keys::APPEARANCE => CacheValue::Appearance(
                 backend
                     .appearance_settings_controller_get_settings()

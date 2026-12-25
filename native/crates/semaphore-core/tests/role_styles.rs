@@ -23,7 +23,7 @@ fn user(id: &str) -> Value {
 
 fn role(id: &str, position: i64, colour: Option<&str>, hoist: Option<bool>) -> Value {
     let mut role = json!({
-        "id": id, "name": id, "position": position, "isDefault": false,
+        "id": id, "name": id, "position": position, "isDefault": false, "hoist": false,
         "actions": [], "createdAt": AT, "colour": colour,
     });
     if let Some(hoist) = hoist {
@@ -123,11 +123,14 @@ async fn a_late_joiner_is_in_their_group_and_nobody_is_listed_twice() {
 }
 
 #[tokio::test]
-async fn an_older_server_groups_by_the_rows_own_roles_and_is_not_asked_twice() {
+async fn a_refusal_groups_by_the_rows_own_roles_and_is_not_asked_twice() {
     let mut rig = Rig::new().signed_in().await;
     *rig.backend.members.lock().unwrap() = vec![membership(
         "ann",
-        json!([role("mod", 20, None, None), role("fan", 50, None, None)]),
+        json!([
+            role("mod", 20, None, Some(true)),
+            role("fan", 50, None, None)
+        ]),
     )];
     let list = read(&mut rig).await;
     assert_eq!(group(find(&list, "ann")), Some("mod"));
@@ -162,7 +165,7 @@ async fn without_styles_the_rows_hoist_and_colour_decide() {
 }
 
 #[tokio::test]
-async fn a_passing_failure_is_retried_rather_than_taken_for_an_older_server() {
+async fn a_passing_failure_is_retried_rather_than_taken_as_final() {
     let mut rig = rig().await;
     *rig.backend.role_styles_error.lock().unwrap() = Some(refusal(500, "boom"));
     let list = read(&mut rig).await;
@@ -358,10 +361,7 @@ async fn editor() -> Rig {
     rig.core.roles(C.into());
     rig.settle().await;
     let row = rig.core.roles(C.into()).roles.remove(0);
-    assert_eq!(
-        (row.colour.as_deref(), row.hoist),
-        (Some("#111111"), Some(false))
-    );
+    assert_eq!((row.colour.as_deref(), row.hoist), (Some("#111111"), false));
     rig
 }
 
@@ -766,7 +766,7 @@ async fn a_restricted_channels_viewers_are_coloured_grouped_and_nobody_else_is_l
         "channels": [{ "channelId": "secret", "view": true, "post": true, "attach": true,
             "react": true, "connect": true, "speak": true, "video": true, "share": true,
             "threadReply": true, "managePermissions": false, "postingRoleNames": [],
-            "restricted": true }] }));
+            "pin": true, "deleteAny": true, "seeRemoved": true, "restricted": true }] }));
     // `ann` and `bo` see the channel; `late` is coloured and online but does not.
     rig.backend.w4.answer(
         "viewers",

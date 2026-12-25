@@ -8260,7 +8260,7 @@ impl Client {
     */
     pub async fn onboarding_controller_get_status<'a>(
         &'a self,
-    ) -> Result<ResponseValue<semaphore_wire::overrides::OnboardingStatusDto>, Error<()>> {
+    ) -> Result<ResponseValue<types::OnboardingStatusDto>, Error<()>> {
         let url = format!("{}/api/onboarding/status", self.baseurl,);
         let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map.append(
@@ -8513,8 +8513,7 @@ impl Client {
     */
     pub async fn appearance_settings_controller_get_settings<'a>(
         &'a self,
-    ) -> Result<ResponseValue<semaphore_wire::overrides::AppearanceSettingsResponseDto>, Error<()>>
-    {
+    ) -> Result<ResponseValue<types::AppearanceSettingsResponseDto>, Error<()>> {
         let url = format!("{}/api/appearance-settings", self.baseurl,);
         let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map.append(
@@ -8551,8 +8550,7 @@ impl Client {
     pub async fn appearance_settings_controller_update_settings<'a>(
         &'a self,
         body: &'a types::UpdateAppearanceSettingsDto,
-    ) -> Result<ResponseValue<semaphore_wire::overrides::AppearanceSettingsResponseDto>, Error<()>>
-    {
+    ) -> Result<ResponseValue<types::AppearanceSettingsResponseDto>, Error<()>> {
         let url = format!("{}/api/appearance-settings", self.baseurl,);
         let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
         header_map.append(

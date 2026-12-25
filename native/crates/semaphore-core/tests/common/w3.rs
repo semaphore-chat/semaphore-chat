@@ -11,8 +11,19 @@ pub fn appearance_json(mode: &str, accent: &str, intensity: &str) -> Value {
     json!({
         "id": "6f0c3a52-1c1e-4b0e-9d43-2b8a5e0ca001", "userId": "me", "themeMode": mode,
         "accentColor": accent, "intensity": intensity,
+        "baseColor": accent_base(accent), "matchSystem": false, "loadRemoteContent": true,
         "createdAt": "2026-11-01T00:00:00Z", "updatedAt": "2026-11-01T00:00:00Z",
     })
+}
+
+/// The base colour a server stores beside a named accent.
+fn accent_base(accent: &str) -> String {
+    use semaphore_core::model::AccentColor;
+    let accent = AccentColor::ALL
+        .into_iter()
+        .find(|known| known.name() == accent)
+        .expect("a known accent");
+    accent.primary().to_hex()
 }
 
 pub fn session_json(id: &str, current: bool, last_used: &str) -> Value {

@@ -985,13 +985,7 @@ impl MessagesBackend for FakeBackend {
         &self,
         community_id: String,
     ) -> BackendResult<Vec<wire::ChannelReadPositionDto>> {
-        self.w2
-            .run_newer(
-                "mark_community",
-                &[&community_id],
-                "POST /api/read-receipts/communities/mark-read",
-            )
-            .await
+        self.w2.run("mark_community", &[&community_id]).await
     }
 
     async fn read_receipts_controller_get_dm_peer_reads(

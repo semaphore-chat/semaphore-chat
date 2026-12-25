@@ -72,7 +72,6 @@ class RemoteContentFlowJvmTest {
     }
 
     private class MemoryPrefs : RemoteContentPrefs {
-        override var deviceSwitch = true
         val pending = ConcurrentHashMap.newKeySet<String>()
         override fun pendingOff(key: String) = key in pending
         override fun setPendingOff(key: String, pending: Boolean) {
@@ -417,30 +416,6 @@ class RemoteContentFlowJvmTest {
             assertTrue("on at once", app.remote.allowed.value)
             assertTrue(app.host.thirdParty())
         } finally {
-            app.close()
-        }
-    }
-
-    @Test
-    fun anOlderServerUsesTheDeviceSwitchAndIsNeverSentIt() {
-        assumeTrue("android.sh passes the fake server", server != null)
-        val prefs = MemoryPrefs()
-        val app = App(Files.createTempDirectory("semaphore-remote-legacy").toFile(), MemorySecrets(), prefs)
-        control("legacy_appearance", """{"on":true}""")
-        try {
-            signIn(app)
-            until("the settings read") { app.remote.privacy.value.ready }
-            assertTrue("kept on the device", app.remote.privacy.value.deviceOnly)
-            until("the device's switch is on by default") { app.remote.allowed.value }
-            val before = saves()
-            app.remote.set(false)
-            until("off from the device's switch") { !app.remote.allowed.value }
-            assertFalse(prefs.deviceSwitch)
-            app.remote.set(true)
-            until("on again") { app.remote.allowed.value }
-            assertEquals("nothing sent", before, saves())
-        } finally {
-            control("legacy_appearance", """{"on":false}""")
             app.close()
         }
     }

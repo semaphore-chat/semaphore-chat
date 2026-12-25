@@ -116,8 +116,8 @@ fn session_row(session: &wire::SessionInfoDto, busy: bool) -> SessionRow {
     }
 }
 
-/// The server's row as the model shows it. A server older than the base colour sends none: the
-/// accent it names keeps working, and its primary is the base, as the web's `useThemeSync`.
+/// The server's row as the model shows it. An unreadable base colour falls back to the accent's
+/// primary, as the web's `useThemeSync`.
 fn appearance_of(dto: &wire::AppearanceSettingsResponseDto) -> Appearance {
     let accent = AccentColor::parse(&dto.accent_color).unwrap_or_default();
     Appearance {
@@ -126,13 +126,7 @@ fn appearance_of(dto: &wire::AppearanceSettingsResponseDto) -> Appearance {
         intensity: intensity(&dto.intensity),
         base: Rgb::parse(&dto.base_color).unwrap_or_else(|| accent.primary()),
         match_system: dto.match_system,
-        // A server older than the setting sends none: read as on, as the web does, and
-        // `remote_content_setting` tells the host to gate on its own switch instead.
-        load_remote_content: dto.load_remote_content.unwrap_or(true),
-        remote_content_setting: dto.load_remote_content.is_some(),
-        // A server with the base-colour settings always sends a valid `baseColor`; an older one
-        // none.
-        base_colour_settings: Rgb::parse(&dto.base_color).is_some(),
+        load_remote_content: dto.load_remote_content,
     }
 }
 
@@ -417,7 +411,6 @@ impl Core {
             PrivacyView {
                 // Off until the server has answered: nothing from another site loads meanwhile.
                 load_remote_content: load == LoadState::Ready && appearance.load_remote_content,
-                synced: appearance.remote_content_setting,
                 state: load,
                 saving: state.w3.privacy_saving > 0,
                 save_failed: state.w3.privacy_failed,
@@ -428,32 +421,16 @@ impl Core {
 
     /// Changes the fields the patch sets. Shown at once; back if the server refuses, except a
     /// refused "off" for `load_remote_content`, which stays off for the session (`held_off`).
-    ///
-    /// A server without the remote-content setting (`Appearance::remote_content_setting`) is never
-    /// sent `loadRemoteContent`: the host keeps that switch on the device.
-    pub async fn update_appearance(&self, mut patch: AppearancePatch) -> Result<(), CoreError> {
-        if patch.load_remote_content.is_some()
-            && !self.read(|state| state.effective_appearance().remote_content_setting)
-        {
-            patch.load_remote_content = None;
-            if patch == AppearancePatch::default() {
-                return Ok(());
-            }
-        }
+    pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {
         let (services, epoch) = self.begin("appearance settings")?;
-        // A base goes out with its nearest accent: a server with the base colour derives the
-        // accent from the base and ignores the one beside it, and an older server (below
-        // v0.11.0), which drops `baseColor`, takes the accent, so the pick still lands there.
         let base = patch
             .base
             .map(|base| wire::UpdateAppearanceSettingsDtoBaseColor::try_from(base.to_hex()))
             .transpose()
             .expect("`Rgb::to_hex` writes the #rrggbb the contract's pattern takes");
         let body = wire::UpdateAppearanceSettingsDto {
-            accent_color: match patch.base {
-                Some(base) => Some(wire_accent(AccentColor::nearest_to(base))),
-                None => patch.accent.map(wire_accent),
-            },
+            // A base wins over an accent beside it: the server derives the accent from it.
+            accent_color: patch.accent.map(wire_accent),
             base_color: base,
             intensity: patch.intensity.map(wire_intensity),
             load_remote_content: patch.load_remote_content,

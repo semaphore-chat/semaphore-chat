@@ -1381,7 +1381,7 @@ fn settings_responder(
             (
                 200,
                 format!(
-                    r#"{{"name":"{name}","maxFileSizeBytes":2048,"passwordResetEnabled":true,"registrationMode":"CLOSED","desktopBrowserLogin":false,"gifSearchEnabled":false}}"#
+                    r#"{{"name":"{name}","maxFileSizeBytes":2048,"appBrowserLogin":false,"attachmentTypeCaps":{{"imageBytes":1000,"videoBytes":1000,"audioBytes":1000,"documentBytes":1000}},"maxMessageLength":4000,"passwordResetEnabled":true,"registrationMode":"CLOSED","desktopBrowserLogin":false,"gifSearchEnabled":false}}"#
                 ),
             )
         } else if request.is("get /api/onboarding/status") {

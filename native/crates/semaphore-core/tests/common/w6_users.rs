@@ -48,7 +48,7 @@ pub fn role_json(id: &str, name: &str, actions: &[&str]) -> Value {
         "id": id,
         "name": name,
         "position": 1,
-        "isDefault": false,
+        "isDefault": false, "hoist": false,
         "createdAt": "2026-09-01T00:00:00Z",
         "actions": actions,
     })
@@ -74,7 +74,7 @@ pub fn instance_roles_json(actions: &[&str]) -> Value {
             "id": "role-instance-member",
             "name": "Member",
             "position": 0,
-            "isDefault": true,
+            "isDefault": true, "hoist": false,
             "createdAt": "2026-09-22T18:00:00.000Z",
             "actions": actions,
         }],

@@ -170,20 +170,6 @@ async fn a_devices_own_switch_decides_in_place_of_the_accounts() {
 }
 
 #[tokio::test]
-async fn a_server_without_the_setting_still_alerts_and_offers_no_switch() {
-    let mut old = settings(json!({}));
-    old.as_object_mut()
-        .unwrap()
-        .remove("friendRequestNotifications");
-    let rig = rig_with(old).await;
-    assert_eq!(
-        rig.core.notification_settings().settings.friend_requests,
-        None
-    );
-    assert_eq!(alerts(&take(&rig, notify()).await).len(), 1);
-}
-
-#[tokio::test]
 async fn the_switch_is_saved_under_the_servers_name() {
     let rig = rig().await;
     rig.backend.w2.answer(

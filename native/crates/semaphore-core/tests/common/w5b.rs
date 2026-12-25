@@ -120,7 +120,7 @@ pub fn refusal(status: u16, message: &str) -> BackendError {
 pub fn role_json(id: &str, position: i64, actions: &[&str]) -> Value {
     json!({
         "id": id, "name": format!("{id} name"), "position": position,
-        "isDefault": id == "member", "createdAt": "2026-09-22T18:00:00Z", "actions": actions,
+        "isDefault": id == "member", "hoist": false, "createdAt": "2026-09-22T18:00:00Z", "actions": actions,
     })
 }
 

@@ -27,7 +27,7 @@ const COMMUNITY: &str = "6f0c3a52-1c1e-4b0e-9d43-2b8a5e0cc001";
 fn settings(browser: bool, mode: &str) -> Value {
     json!({
         "name": "Test", "registrationMode": mode, "maxFileSizeBytes": 1000,
-        "gifSearchEnabled": false, "passwordResetEnabled": true, "desktopBrowserLogin": browser,
+        "gifSearchEnabled": false, "appBrowserLogin": false, "attachmentTypeCaps": { "imageBytes": 1000, "videoBytes": 1000, "audioBytes": 1000, "documentBytes": 1000 }, "maxMessageLength": 4000, "passwordResetEnabled": true, "desktopBrowserLogin": browser,
     })
 }
 
@@ -345,7 +345,7 @@ impl Drop for AppBrowser {
     }
 }
 
-/// A probed server that says `appBrowserLogin` (`Some`) or is older than it (`None`). No loopback:
+/// A probed server that says `appBrowserLogin` (`Some`) or leaves it off (`None`). No loopback:
 /// the app-link way needs none.
 async fn app_rig(app: Option<bool>) -> AppBrowser {
     let rig = Rig::new();
@@ -667,23 +667,6 @@ async fn the_probe_learns_an_instance_with_no_users_needs_setup() {
     assert!(!format!("{:?}", rig.events.take()).contains("a-setup-token"));
 }
 
-#[tokio::test]
-async fn a_server_older_than_the_setup_token_switch_still_needs_setup() {
-    // `setupTokenRequired` came with the setup-token switch, so a server older than it sends
-    // `needsSetup` and `hasUsers` only. Failing the whole read over the missing field made a fresh
-    // instance look set up, and the app would try to sign in to it.
-    let rig = Rig::new();
-    rig.backend
-        .w3
-        .answer("public_settings", settings(false, "OPEN"));
-    rig.backend.w3.answer(
-        "onboarding_status",
-        json!({ "needsSetup": true, "hasUsers": false }),
-    );
-    let info = rig.core.probe_server("http://server".into()).await.unwrap();
-    assert!(info.needs_setup);
-}
-
 #[test]
 fn the_setup_status_carries_the_token_requirement_when_it_is_sent() {
     fn status(value: Value) -> semaphore_wire::types::OnboardingStatusDto {
@@ -697,7 +680,7 @@ fn the_setup_status_carries_the_token_requirement_when_it_is_sent() {
 
 #[tokio::test]
 async fn a_server_that_cannot_say_whether_it_needs_setup_still_probes() {
-    // An older build without the route, or a failed read: the settings already answered, and a
+    // A failed read: the settings already answered, and a
     // signed-in instance is what the rest of the app assumes.
     let rig = Rig::new();
     rig.backend
@@ -1323,7 +1306,6 @@ async fn the_base_colour_is_parsed_and_falls_back_to_the_accent() {
     served["baseColor"] = json!("#123456");
     rig.backend.w3.answer("appearance", served);
     let rig = rig.signed_in().await;
-    assert!(rig.core.appearance().appearance.base_colour_settings);
     assert_eq!(
         rig.core.appearance().appearance.base,
         Rgb {
@@ -1333,29 +1315,24 @@ async fn the_base_colour_is_parsed_and_falls_back_to_the_accent() {
         }
     );
 
-    // A server older than the field sends no base, and an unreadable one is no better: the
-    // accent's own primary (rose) is the base either way.
+    // An unreadable base is no better than none: the accent's own primary (rose) is the base.
     let mut malformed = appearance_json("dark", "rose", "minimal");
     malformed["baseColor"] = json!("pink");
-    for served in [appearance_json("dark", "rose", "minimal"), malformed] {
-        let rig = Rig::new();
-        rig.backend.w3.answer("appearance", served);
-        let rig = rig.signed_in().await;
-        // No base colour served: the server stores neither it nor `matchSystem`.
-        assert!(!rig.core.appearance().appearance.base_colour_settings);
-        assert_eq!(
-            rig.core.appearance().appearance.base,
-            Rgb {
-                r: 0xf4,
-                g: 0x3f,
-                b: 0x5e
-            }
-        );
-    }
+    let rig = Rig::new();
+    rig.backend.w3.answer("appearance", malformed);
+    let rig = rig.signed_in().await;
+    assert_eq!(
+        rig.core.appearance().appearance.base,
+        Rgb {
+            r: 0xf4,
+            g: 0x3f,
+            b: 0x5e
+        }
+    );
 }
 
 #[tokio::test]
-async fn an_appearance_patch_sends_a_base_with_its_nearest_accent() {
+async fn an_appearance_patch_sends_only_what_it_sets() {
     let rig = Rig::new().signed_in().await;
     rig.backend.w3.answer(
         "update_appearance",
@@ -1374,38 +1351,19 @@ async fn an_appearance_patch_sends_a_base_with_its_nearest_accent() {
             .expect("the body is JSON")
     }
 
-    // A base goes with its nearest accent, never the patch's own: a server with the base colour
-    // derives the accent from the base (ignoring the one beside it), and an older server, which
-    // drops `baseColor`, takes the accent, so the pick lands there too.
-    let base = Rgb {
-        r: 0x12,
-        g: 0x34,
-        b: 0x56,
-    };
+    // A base goes alone: the server derives the accent from it.
     rig.core
         .update_appearance(AppearancePatch {
-            base: Some(base),
-            accent: Some(AccentColor::Rose),
+            base: Some(Rgb {
+                r: 0x12,
+                g: 0x34,
+                b: 0x56,
+            }),
             ..AppearancePatch::default()
         })
         .await
         .unwrap();
-    assert_eq!(
-        sent(&rig),
-        json!({ "baseColor": "#123456", "accentColor": AccentColor::nearest_to(base).name() })
-    );
-    // The default base goes with purple, the accent an older server shows for it.
-    rig.core
-        .update_appearance(AppearancePatch {
-            base: Some(semaphore_core::model::DEFAULT_BASE),
-            ..AppearancePatch::default()
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        sent(&rig),
-        json!({ "baseColor": "#8e75ff", "accentColor": "purple" })
-    );
+    assert_eq!(sent(&rig), json!({ "baseColor": "#123456" }));
 
     // A named accent goes alone, as the accent picker sends it.
     rig.core
@@ -1614,55 +1572,6 @@ async fn a_refused_on_goes_back_to_off() {
 }
 
 #[tokio::test]
-async fn a_server_without_the_remote_content_setting_is_never_sent_it() {
-    // The field came with the switch (v0.11.0); an older server sends none and drops it from an
-    // update. Core says so, so the host keeps the switch on the device, and never sends it.
-    let rig = Rig::new();
-    rig.backend
-        .w3
-        .answer("appearance", appearance_json("dark", "teal", "minimal"));
-    let rig = rig.signed_in().await;
-    assert!(!rig.core.appearance().appearance.remote_content_setting);
-    assert!(!rig.core.privacy().synced);
-    let updates = |rig: &Rig| {
-        rig.backend
-            .w3
-            .calls()
-            .into_iter()
-            .filter(|call| call.starts_with("update_appearance "))
-            .collect::<Vec<_>>()
-    };
-    rig.core
-        .update_appearance(AppearancePatch {
-            load_remote_content: Some(false),
-            ..AppearancePatch::default()
-        })
-        .await
-        .expect("nothing to send");
-    assert!(updates(&rig).is_empty(), "the switch alone sends nothing");
-
-    // Beside another change, that change goes and the switch doesn't.
-    rig.backend.w3.answer(
-        "update_appearance",
-        appearance_json("light", "teal", "minimal"),
-    );
-    rig.core
-        .update_appearance(AppearancePatch {
-            mode: Some(ThemeMode::Light),
-            load_remote_content: Some(false),
-            ..AppearancePatch::default()
-        })
-        .await
-        .expect("the server accepts it");
-    let sent = updates(&rig);
-    assert_eq!(sent.len(), 1);
-    let body: Value =
-        serde_json::from_str(sent[0].trim_start_matches("update_appearance ")).unwrap();
-    assert_eq!(body, json!({ "themeMode": "light" }));
-    assert!(!rig.core.privacy().held_off);
-}
-
-#[tokio::test]
 async fn the_remote_content_switch_is_off_until_the_settings_are_read() {
     // Before the server's answer (and after a failed read) the switch reads off, whatever the
     // server's default: nothing from another site loads on a guess.
@@ -1836,7 +1745,7 @@ async fn a_created_community_is_listed_at_once_and_once() {
 
 fn roles(actions: &[&str]) -> Value {
     json!({ "resourceType": "INSTANCE", "userId": ME, "resourceId": null, "roles": [{
-        "id": "r", "name": "Member", "position": 1, "isDefault": true, "actions": actions,
+        "id": "r", "name": "Member", "position": 1, "isDefault": true, "hoist": false, "actions": actions,
         "createdAt": "2026-09-22T18:00:00.000Z",
     }]})
 }

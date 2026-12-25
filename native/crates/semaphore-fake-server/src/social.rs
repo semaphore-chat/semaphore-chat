@@ -50,12 +50,7 @@ impl Social {
             settings: scenario
                 .notification_settings
                 .iter()
-                .map(|settings| {
-                    let mut settings = settings.clone();
-                    // The scenarios predate the setting; the backend's column defaults to on.
-                    settings.friend_request_notifications.get_or_insert(true);
-                    (settings.user_id.clone(), settings)
-                })
+                .map(|settings| (settings.user_id.clone(), settings.clone()))
                 .collect(),
             overrides: scenario.channel_overrides.clone(),
             next_id: 0,
@@ -108,7 +103,7 @@ pub(crate) fn default_settings(
         default_channel_level: "mentions".to_owned(),
         desktop_enabled: true,
         dm_notifications: true,
-        friend_request_notifications: Some(true),
+        friend_request_notifications: true,
         dnd_end_time: None,
         dnd_start_time: None,
         dnd_timezone: None,

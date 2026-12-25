@@ -243,7 +243,7 @@ async fn update_settings(State(inner): State<Arc<Inner>>, body: Bytes) -> Respon
         row.dm_notifications = value;
     }
     if let Some(value) = dto.friend_request_notifications {
-        row.friend_request_notifications = Some(value);
+        row.friend_request_notifications = value;
     }
     if let Some(value) = dto.dnd_end_time {
         row.dnd_end_time = Some(value.into());
@@ -276,10 +276,6 @@ fn channel_known(inner: &Inner, id: &str) -> bool {
 
 /// Every override of mine, in channels I can still see.
 async fn list_overrides(State(inner): State<Arc<Inner>>) -> Response {
-    if let Some(response) = super::missing_route(&inner, "GET /api/notifications/channel-overrides")
-    {
-        return response;
-    }
     let me = inner.scenario.me.id.clone();
     let mine: Vec<ChannelNotificationOverrideDto> = lock(&inner.data)
         .social

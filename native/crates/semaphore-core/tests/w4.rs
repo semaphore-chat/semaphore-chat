@@ -656,11 +656,15 @@ async fn a_stale_pushed_ring_is_dropped() {
 
 #[tokio::test]
 async fn the_socket_ring_and_the_push_for_it_ring_once() {
-    let mut rig = ringing(DM, "bob").await;
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = rig.clock.0.load(std::sync::atomic::Ordering::SeqCst);
+    rig.core.ingest(started_at(DM, "bob", start));
+    rig.settle().await;
     let before = rig.core.incoming_call().unwrap();
     rig.clock.advance(1_000);
     rig.core
-        .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
+        .push_incoming_call(pushed_at(DM, "bob", start, start + RING_MS));
     let events = rig.settle().await;
     assert_eq!(
         rig.core.incoming_call(),
@@ -1078,7 +1082,7 @@ async fn a_socket_event_without_a_start_after_a_decline_rings_as_before() {
     rig.settle().await;
     assert!(
         rig.core.incoming_call().is_some(),
-        "an older server's event still rings"
+        "an event without a start still rings"
     );
 }
 
@@ -2457,115 +2461,8 @@ async fn a_share_whose_audio_never_comes_records_its_video_after_two_seconds() {
     assert_eq!(rig.core.voice().replay_audio_wait_until_ms, None);
 }
 
-// --- Replay start retry (#848 A4): servers before #876 refuse starts with a 400 for up to a
-// minute after a share ends ("Could not stop the replay recorder").
-
-fn now_ms(rig: &Rig) -> u64 {
-    rig.clock.0.load(std::sync::atomic::Ordering::SeqCst)
-}
-
-fn wedged() -> BackendError {
-    let mut error = refusal(400, "BAD_REQUEST");
-    error.message = "Could not stop the replay recorder. Please try again.".into();
-    error
-}
-
-/// Moves the clock to the retry time and lets the host's timer fire.
-async fn retry_due(rig: &mut Rig) {
-    let at = rig.core.voice().replay_retry_at_ms.expect("a retry waits");
-    rig.clock.advance(at - now_ms(rig));
-    rig.core.retry_replay();
-    rig.settle().await;
-}
-
 #[tokio::test]
-async fn a_refused_replay_start_is_asked_again_until_the_server_takes_it() {
-    let mut rig = in_channel_call(&[ME]).await;
-    replay_answers(&rig);
-    rig.backend.w4.fail_next("replay_start", wedged());
-    share_published(&mut rig, false).await;
-    rig.settle().await;
-    assert_eq!(rig.backend.w4.count("replay_start"), 1);
-    assert_eq!(rig.core.voice().replay, ReplayState::Starting);
-    let first = semaphore_core::model::REPLAY_RETRY_DELAYS_MS[0];
-    assert_eq!(
-        rig.core.voice().replay_retry_at_ms,
-        Some(now_ms(&rig) + first)
-    );
-
-    // Early: nothing.
-    rig.clock.advance(first - 1);
-    rig.core.retry_replay();
-    rig.settle().await;
-    assert_eq!(rig.backend.w4.count("replay_start"), 1, "too early");
-
-    rig.backend.w4.fail_next("replay_start", wedged());
-    rig.clock.advance(1);
-    rig.core.retry_replay();
-    rig.settle().await;
-    assert_eq!(rig.backend.w4.count("replay_start"), 2);
-    assert_eq!(rig.core.voice().replay, ReplayState::Starting);
-    assert_eq!(
-        rig.core.voice().replay_retry_at_ms,
-        Some(now_ms(&rig) + semaphore_core::model::REPLAY_RETRY_DELAYS_MS[1])
-    );
-
-    retry_due(&mut rig).await;
-    assert_eq!(rig.backend.w4.count("replay_start"), 3);
-    assert_eq!(
-        rig.core.voice().replay,
-        ReplayState::Recording {
-            session_id: "sess".into()
-        }
-    );
-    assert_eq!(rig.core.voice().replay_retry_at_ms, None);
-    // A late or second timer does nothing.
-    rig.core.retry_replay();
-    rig.settle().await;
-    assert_eq!(rig.backend.w4.count("replay_start"), 3);
-}
-
-#[tokio::test]
-async fn a_replay_start_refused_through_every_retry_shows_the_failure() {
-    let mut rig = in_channel_call(&[ME]).await;
-    replay_answers(&rig);
-    rig.backend.w4.fail_next("replay_start", wedged());
-    share_published(&mut rig, false).await;
-    rig.settle().await;
-    let retries = semaphore_core::model::REPLAY_RETRY_DELAYS_MS.len();
-    for _ in 0..retries {
-        assert_eq!(rig.core.voice().replay, ReplayState::Starting);
-        rig.backend.w4.fail_next("replay_start", wedged());
-        retry_due(&mut rig).await;
-    }
-    assert_eq!(rig.backend.w4.count("replay_start"), 1 + retries);
-    assert!(
-        matches!(rig.core.voice().replay, ReplayState::Failed { .. }),
-        "{:?}",
-        rig.core.voice().replay
-    );
-    assert_eq!(rig.core.voice().replay_retry_at_ms, None);
-}
-
-#[tokio::test]
-async fn a_replay_start_refused_for_another_400_fails_at_once() {
-    let mut rig = in_channel_call(&[ME]).await;
-    replay_answers(&rig);
-    let mut error = refusal(400, "BAD_REQUEST");
-    error.message = "Could not start the replay recorder. Please try screen sharing again.".into();
-    rig.backend.w4.fail_next("replay_start", error);
-    share_published(&mut rig, false).await;
-    rig.settle().await;
-    assert!(matches!(
-        rig.core.voice().replay,
-        ReplayState::Failed { .. }
-    ));
-    assert_eq!(rig.core.voice().replay_retry_at_ms, None);
-    assert_eq!(rig.backend.w4.count("replay_start"), 1);
-}
-
-#[tokio::test]
-async fn a_replay_start_failing_otherwise_is_not_asked_again() {
+async fn a_refused_replay_start_fails_at_once() {
     let mut rig = in_channel_call(&[ME]).await;
     replay_answers(&rig);
     rig.backend
@@ -2577,75 +2474,7 @@ async fn a_replay_start_failing_otherwise_is_not_asked_again() {
         rig.core.voice().replay,
         ReplayState::Failed { .. }
     ));
-    assert_eq!(rig.core.voice().replay_retry_at_ms, None);
-}
-
-#[tokio::test]
-async fn a_new_share_drops_the_replay_retry_for_the_one_before() {
-    let mut rig = in_channel_call(&[ME]).await;
-    replay_answers(&rig);
-    rig.backend.w4.fail_next("replay_start", wedged());
-    share_published(&mut rig, false).await;
-    rig.settle().await;
-    let old_retry = rig.core.voice().replay_retry_at_ms.unwrap();
-    // The share is replaced: a new video track.
-    rig.core
-        .ingest_media(1, sharing(tracks("TR_v2", None), false));
-    rig.settle().await;
-    assert!(
-        rig.backend
-            .w4
-            .calls()
-            .contains(&format!("replay_start {VOICE} TR_v2  {ME}"))
-    );
-    assert_eq!(rig.core.voice().replay_retry_at_ms, None);
-    assert_eq!(
-        rig.core.voice().replay,
-        ReplayState::Recording {
-            session_id: "sess".into()
-        }
-    );
-    rig.clock.advance(old_retry - now_ms(&rig));
-    rig.core.retry_replay();
-    rig.settle().await;
-    assert_eq!(rig.backend.w4.count("replay_start"), 2, "no start for TR_v");
-}
-
-#[tokio::test]
-async fn ending_the_share_or_the_call_drops_a_waiting_replay_retry() {
-    for end_call in [false, true] {
-        let mut rig = in_channel_call(&[ME]).await;
-        replay_answers(&rig);
-        rig.backend.w4.fail_next("replay_start", wedged());
-        share_published(&mut rig, false).await;
-        rig.settle().await;
-        let at = rig.core.voice().replay_retry_at_ms.unwrap();
-        if end_call {
-            rig.core.leave_voice().await.unwrap();
-        } else {
-            rig.core.stop_screen_share().await.unwrap();
-        }
-        rig.settle().await;
-        assert_eq!(
-            rig.core.voice().replay_retry_at_ms,
-            None,
-            "end_call={end_call}"
-        );
-        assert_eq!(rig.core.voice().replay, ReplayState::Off);
-        rig.clock.advance(at - now_ms(&rig));
-        rig.core.retry_replay();
-        rig.settle().await;
-        assert_eq!(
-            rig.backend.w4.count("replay_start"),
-            1,
-            "end_call={end_call}"
-        );
-        assert_eq!(
-            rig.backend.w4.count("replay_stop"),
-            0,
-            "nothing is recording: end_call={end_call}"
-        );
-    }
+    assert_eq!(rig.backend.w4.count("replay_start"), 1);
 }
 
 #[tokio::test]
@@ -2658,12 +2487,13 @@ async fn a_refused_replay_stop_changes_nothing_for_the_user() {
         rig.core.voice().replay,
         ReplayState::Recording { .. }
     ));
-    rig.backend.w4.fail_next("replay_stop", wedged());
+    rig.backend
+        .w4
+        .fail_next("replay_stop", refusal(400, "BAD_REQUEST"));
     rig.core.stop_screen_share().await.unwrap();
     rig.settle().await;
     assert_eq!(rig.backend.w4.count("replay_stop"), 1);
     assert_eq!(rig.core.voice().replay, ReplayState::Off);
-    assert_eq!(rig.core.voice().replay_retry_at_ms, None);
 }
 
 #[tokio::test]
@@ -3598,76 +3428,7 @@ async fn a_capture_whose_snapshot_is_gone_says_so_instead_of_failing() {
 }
 
 #[tokio::test]
-async fn a_missing_async_route_captures_on_the_old_route_and_refreshes_the_library() {
-    let mut rig = signed_in().await;
-    rig.backend.w4.answer("clips", json!([]));
-    rig.core.clips();
-    rig.settle().await;
-    assert_eq!(rig.backend.w4.count("clips"), 1);
-    rig.backend.w4.fail_next(
-        "capture_async",
-        refused_with(404, "Cannot POST /api/livekit/replay/capture-async"),
-    );
-    captured_answer(&rig);
-    assert_eq!(
-        rig.core.queue_replay_capture(trim(10, 40)).await.unwrap(),
-        QueuedCapture::Saved {
-            clip: CapturedClip {
-                clip_id: "c1".into(),
-                file_id: "f".into(),
-                duration_seconds: 60,
-                size_bytes: 10,
-                download_url: "/api/file/f".into(),
-                message_id: None,
-            }
-        }
-    );
-    assert_eq!(rig.backend.w4.count("capture_async"), 1);
-    assert_eq!(rig.backend.w4.count("capture"), 1);
-    rig.settle().await;
-    assert_eq!(
-        rig.backend.w4.count("clips"),
-        2,
-        "the clip library is read again"
-    );
-}
-
-#[tokio::test]
-async fn a_composite_buffer_refusal_captures_on_the_old_route() {
-    let mut rig = signed_in().await;
-    rig.backend.w4.answer("clips", json!([]));
-    rig.core.clips();
-    rig.settle().await;
-    rig.backend.w4.fail_next(
-        "capture_async",
-        refused_with(
-            409,
-            "This replay buffer records with composite: use replay/capture.",
-        ),
-    );
-    captured_answer(&rig);
-    let queued = rig.core.queue_replay_capture(trim(10, 40)).await.unwrap();
-    assert_eq!(
-        queued,
-        QueuedCapture::Saved {
-            clip: CapturedClip {
-                clip_id: "c1".into(),
-                file_id: "f".into(),
-                duration_seconds: 60,
-                size_bytes: 10,
-                download_url: "/api/file/f".into(),
-                message_id: None,
-            }
-        }
-    );
-    assert_eq!(rig.backend.w4.count("capture_async"), 1);
-    assert_eq!(rig.backend.w4.count("capture"), 1);
-    rig.settle().await;
-    assert_eq!(rig.backend.w4.count("clips"), 2);
-}
-
-#[tokio::test]
-async fn another_404_does_not_fall_back_to_the_old_capture_route() {
+async fn a_404_queueing_a_clip_is_returned() {
     let rig = signed_in().await;
     let message = "Your replay recording has ended — start screen sharing again to capture.";
     rig.backend
@@ -3684,7 +3445,7 @@ async fn another_404_does_not_fall_back_to_the_old_capture_route() {
 }
 
 #[tokio::test]
-async fn another_409_does_not_fall_back_to_the_old_capture_route() {
+async fn a_409_queueing_a_clip_is_returned() {
     let rig = signed_in().await;
     let message = "This replay buffer is already recording another clip.";
     rig.backend
@@ -3698,83 +3459,6 @@ async fn another_409_does_not_fall_back_to_the_old_capture_route() {
     assert!(error.to_string().contains(message), "{error}");
     assert_eq!(rig.backend.w4.count("capture_async"), 1);
     assert_eq!(rig.backend.w4.count("capture"), 0);
-}
-
-#[tokio::test]
-async fn a_request_with_a_snapshot_never_falls_back() {
-    let rig = signed_in().await;
-    let message = "Cannot POST /api/livekit/replay/capture-async";
-    rig.backend
-        .w4
-        .fail_next("capture_async", refused_with(404, message));
-    assert_eq!(
-        rig.core
-            .queue_replay_capture(CaptureRequest {
-                snapshot_id: Some(SNAPSHOT_ID.into()),
-                ..trim(10, 40)
-            })
-            .await
-            .unwrap(),
-        QueuedCapture::SnapshotGone {
-            message: message.into()
-        }
-    );
-    assert_eq!(rig.backend.w4.count("capture_async"), 1);
-    assert_eq!(rig.backend.w4.count("capture"), 0);
-}
-
-#[tokio::test]
-async fn a_failed_fallback_returns_the_old_routes_error() {
-    let rig = signed_in().await;
-    rig.backend.w4.fail_next(
-        "capture_async",
-        refused_with(404, "Cannot POST /api/livekit/replay/capture-async"),
-    );
-    let message = "Encoding failed";
-    rig.backend
-        .w4
-        .fail_next("capture", refused_with(500, message));
-    let error = rig
-        .core
-        .queue_replay_capture(trim(10, 40))
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains(message), "{error}");
-    assert_eq!(rig.backend.w4.count("capture_async"), 1);
-    assert_eq!(rig.backend.w4.count("capture"), 1);
-}
-
-#[tokio::test]
-async fn old_servers_preview_refusals_say_the_preview_is_unsupported() {
-    let rig = signed_in().await;
-    let unsupported = semaphore_core::model::REPLAY_PREVIEW_UNSUPPORTED_MESSAGE;
-    for error in [
-        refused_with(404, "Cannot POST /api/livekit/replay/preview/snapshot"),
-        refused_with(
-            409,
-            "This replay buffer uses the HLS preview (replay/preview/playlist.m3u8).",
-        ),
-    ] {
-        rig.backend.w4.fail_next("snapshot", error);
-        let error = rig.core.replay_snapshot().await.unwrap_err();
-        assert_eq!(error.to_string(), unsupported);
-    }
-    for error in [
-        refused_with(
-            404,
-            "Your replay recording has ended — start screen sharing again to capture.",
-        ),
-        refused_with(
-            409,
-            "This replay buffer records with composite: use replay/capture.",
-        ),
-    ] {
-        let message = error.message.clone();
-        rig.backend.w4.fail_next("snapshot", error);
-        let error = rig.core.replay_snapshot().await.unwrap_err();
-        assert_ne!(error.to_string(), unsupported);
-        assert!(error.to_string().contains(&message), "{error}");
-    }
 }
 
 /// Captures with `status` on the old route and checks what the user and the library see.

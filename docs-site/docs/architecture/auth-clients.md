@@ -106,6 +106,8 @@ rather than the `token` query parameter, which ends up in access logs.
 
 ## Older servers and clients
 
+The desktop and Android apps need a server on 0.16.0 or newer.
+
 - **A native client on a server from before this contract** gets no
   `refreshToken` from a sign-in. It should tell the user that the server is too
   old, and must not pretend to be something else.

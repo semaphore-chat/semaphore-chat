@@ -1511,19 +1511,6 @@ async fn deleted_while_sending_drops_the_row() {
 }
 
 #[tokio::test]
-async fn an_older_servers_plain_id_ack_settles_too() {
-    let mut rig = Rig::new()
-        .signed_in()
-        .await
-        .open_channel(history("m", 1))
-        .await;
-    rig.realtime.ack(Ack::Now(Ok(vec![json!("real")])));
-    send(&mut rig, "hi").await;
-    rig.settle().await;
-    assert_eq!(rig.row("real").send_state, SendState::Sent);
-}
-
-#[tokio::test]
 async fn an_echo_with_no_nonce_stays_separate_until_the_ack_removes_the_placeholder() {
     let mut rig = Rig::new()
         .signed_in()

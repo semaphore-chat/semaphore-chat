@@ -63,8 +63,7 @@ pub trait MessagesBackend: Send + Sync {
         body: wire::MarkAsReadDto,
     ) -> BackendResult<wire::ReadReceiptDto>;
     /// `POST /api/read-receipts/communities/{id}/mark-read`: every channel of the community this
-    /// user can see, read up to its newest message. Answers the positions that moved. A server
-    /// older than it answers 404 for the route.
+    /// user can see, read up to its newest message. Answers the positions that moved.
     async fn read_receipts_controller_mark_community_as_read(
         &self,
         _community_id: String,

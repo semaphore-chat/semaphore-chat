@@ -92,7 +92,7 @@ pub struct SocketConfig {
     pub connect_timeout: Duration,
     pub presence_interval: Duration,
     /// How long to wait for the answer to `subscribeAll` before reporting
-    /// [`SocketEvent::Subscribed`] anyway: an older server never answers.
+    /// [`SocketEvent::Subscribed`] anyway: an answer can be lost.
     pub subscribe_timeout: Duration,
     /// The longest waits before `subscribeAll` is sent again when the server answers that it
     /// couldn't join every room. After the last it gives up until the next connection.

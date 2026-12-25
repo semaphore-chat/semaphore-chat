@@ -1006,11 +1006,7 @@ impl AppRoot {
         // The one switch for pictures from other sites: the server's, so every client gates the
         // same content; off until it has answered for this account, and off if it can't be read.
         // Off drops what was kept and stops every fetch (`media_apply_third_party`).
-        let remote = super::media::remote_content_allowed(
-            &view,
-            self.settings.get().third_party_media,
-            self.media_pending_off(),
-        );
+        let remote = super::media::remote_content_allowed(&view, self.media_pending_off());
         if let LoadState::Failed { error } = &view.state
             && !self.account.appearance_read_failed
         {
@@ -1070,10 +1066,7 @@ impl AppRoot {
             return;
         }
         let mut view = core.privacy();
-        if view.state == LoadState::Ready && !view.synced {
-            // A server older than the setting: the switch is this device's own.
-            view.load_remote_content = self.settings.get().third_party_media;
-        } else if view.state == LoadState::Ready && self.media_pending_off() {
+        if view.state == LoadState::Ready && self.media_pending_off() {
             // A refused "off" kept on the device (maybe from an earlier run): off, held, and
             // offered again unless its save is on its way.
             view.load_remote_content = false;

@@ -144,14 +144,7 @@ fn decoding_never_fails() {
 }
 
 #[test]
-fn presence_decodes_an_old_server_and_the_new_status_fields() {
-    // A server before `idleUserIds` sends only `presence`: nobody is idle.
-    let old: BulkPresenceResponseDto =
-        serde_json::from_value(json!({ "presence": { "u-1": true } }))
-            .expect("an old server's bulk presence decodes");
-    assert!(old.presence["u-1"]);
-    assert!(old.idle_user_ids.is_empty());
-
+fn presence_decodes_the_status_fields() {
     let current: BulkPresenceResponseDto = serde_json::from_value(json!({
         "presence": { "u-1": true, "u-2": true },
         "idleUserIds": ["u-1"],
@@ -159,7 +152,7 @@ fn presence_decodes_an_old_server_and_the_new_status_fields() {
     .expect("a current bulk presence decodes");
     assert_eq!(current.idle_user_ids, ["u-1"]);
 
-    // `userOnline` without `status` is from a server before it: the client reads it as online.
+    // `userOnline` without `status`: the client reads it as online.
     match ServerEvent::decode("userOnline", json!({ "userId": "u-1" })) {
         ServerEvent::UserOnline(payload) => assert!(payload.status.is_none()),
         other => panic!("expected userOnline, got {other:?}"),

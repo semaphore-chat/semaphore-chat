@@ -23,9 +23,8 @@ pub struct RoleRow {
     pub actions: Vec<String>,
     /// The stored `#rrggbb`, if the role has a colour.
     pub colour: Option<String>,
-    /// Shown as its own group in the member list. `None`: the server has no such fields, so a UI
-    /// offers neither the colour nor this.
-    pub hoist: Option<bool>,
+    /// Shown as its own group in the member list.
+    pub hoist: bool,
     /// This user may rename it and change its actions (within `RolesView::grantable`).
     pub editable: bool,
     pub deletable: bool,
@@ -65,7 +64,7 @@ pub struct RolePatch {
     pub name: Option<String>,
     pub actions: Option<Vec<String>>,
     /// The actions the editor opened with, sent with `actions`: the server then applies only the
-    /// difference, keeping changes made meanwhile. Servers before the field replace the list.
+    /// difference, keeping changes made meanwhile.
     pub base_actions: Option<Vec<String>>,
     /// The role's colour, when the editor changes it.
     pub colour: ColourChange,
@@ -321,7 +320,7 @@ pub struct AccessMatrix {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccessBase {
     pub revision: Option<String>,
-    /// The stored privacy the server told us; `None` from an older server.
+    /// The stored privacy the server told us, if it did.
     pub server_private: Option<bool>,
     pub is_private: bool,
     pub rows: Vec<OverwriteRow>,
@@ -372,8 +371,6 @@ pub struct AccessPreview {
     pub is_private: bool,
     pub privacy_changed: bool,
     pub view_changed: bool,
-    /// The server can take View entries (`ChannelOverwritesView::overridable_actions`).
-    pub view_supported: bool,
     /// Role names allowed and denied View by the set.
     pub view_allowed: Vec<String>,
     pub view_denied: Vec<String>,

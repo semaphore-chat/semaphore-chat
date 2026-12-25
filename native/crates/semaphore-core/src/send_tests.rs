@@ -24,16 +24,12 @@ fn a_good_ack_delivers_its_id() {
             message_id: "m1".into()
         }
     );
-    // An older server acks with the bare id.
-    assert_eq!(
-        read_ack(&[json!("m2")]),
-        SendOutcome::Delivered {
-            message_id: "m2".into()
-        }
-    );
     // Arguments after the first are not read.
     assert_eq!(
-        read_ack(&[json!("m3"), json!({ "ok": false })]),
+        read_ack(&[
+            json!({ "ok": true, "messageId": "m3" }),
+            json!({ "ok": false })
+        ]),
         SendOutcome::Delivered {
             message_id: "m3".into()
         }

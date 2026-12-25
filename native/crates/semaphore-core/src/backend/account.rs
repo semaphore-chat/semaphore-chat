@@ -50,7 +50,7 @@ pub trait AccountBackend: Send + Sync {
     ) -> BackendResult<wire::AppearanceSettingsResponseDto> {
         Err(unsupported("changing appearance settings"))
     }
-    /// This user's own spelling dictionary. A server older than it answers 404.
+    /// This user's own spelling dictionary.
     async fn dictionary_controller_get_words(&self) -> BackendResult<wire::DictionaryResponseDto> {
         Err(unsupported("reading the dictionary"))
     }

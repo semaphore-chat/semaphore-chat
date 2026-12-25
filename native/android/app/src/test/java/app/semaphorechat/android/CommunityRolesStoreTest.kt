@@ -130,7 +130,7 @@ class CommunityRolesStoreTest {
             displays += display
             refusal?.let {
                 refusal = null
-                server = server.map { role -> if (role.id == roleId) role.copy(colour = it.colour, hoist = it.hoist) else role }
+                server = server.map { role -> if (role.id == roleId) role.copy(colour = it.colour, hoist = it.hoist ?: role.hoist) else role }
                 throw it
             }
             call("update $roleId $name $actions")
@@ -345,13 +345,10 @@ class CommunityRolesStoreTest {
     }
 
     @Test
-    fun anOlderServerAndMemberHaveNoColourOrGrouping() = runTest {
-        val old = store(FakeBackend())
-        assertFalse(old.form("crew").showDisplay)
-        assertFalse(old.form(null).showDisplay)
-        val new = store(coloured())
-        assertFalse(new.form("member").showDisplay)
-        assertTrue(new.form(null).showDisplay)
+    fun memberHasNoColourOrGrouping() = runTest {
+        val store = store(coloured())
+        assertFalse(store.form("member").showDisplay)
+        assertTrue(store.form(null).showDisplay)
     }
 
     @Test

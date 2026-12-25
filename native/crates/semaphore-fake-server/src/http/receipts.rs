@@ -53,11 +53,6 @@ async fn mark_community_read(
     headers: HeaderMap,
     Path(community_id): Path<String>,
 ) -> Response {
-    if let Some(response) =
-        super::missing_route(&inner, "POST /api/read-receipts/communities/mark-read")
-    {
-        return response;
-    }
     let user = inner.user_of(bearer_token(&headers));
     let community = crate::admin::community(&inner, &community_id).filter(|_| {
         crate::rbac::is_owner(&inner, &user) || crate::rbac::is_member(&inner, &community_id, &user)

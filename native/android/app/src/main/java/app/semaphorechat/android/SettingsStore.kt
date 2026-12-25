@@ -911,7 +911,6 @@ fun appearanceModel(appearance: Appearance, systemDark: Boolean): AppearanceMode
         uniffi.semaphore.ThemeIntensity.BALANCED -> IntensityChoice.Balanced
         uniffi.semaphore.ThemeIntensity.VIBRANT -> IntensityChoice.Vibrant
     },
-    colourSettings = appearance.baseColourSettings,
 )
 
 /**

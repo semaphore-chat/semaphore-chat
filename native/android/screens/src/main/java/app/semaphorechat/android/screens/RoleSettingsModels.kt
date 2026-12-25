@@ -32,8 +32,8 @@ data class RoleItem(
     val assignBlocked: RoleBlock? = null,
     /** The stored name colour (`#rrggbb`), or none. */
     val colour: String? = null,
-    /** Members show separately in the member list; null on a server without colour and grouping. */
-    val hoist: Boolean? = null,
+    /** Members show separately in the member list. */
+    val hoist: Boolean = false,
 )
 
 /** A permission group of the editor (core's `PermissionGroup`): its id and its actions, in order. */
@@ -103,7 +103,7 @@ data class RoleDraft(
     val hoist: Boolean = false,
 ) {
     companion object {
-        fun of(role: RoleItem) = RoleDraft(role.name, role.actions.toSet(), role.colour, role.hoist == true)
+        fun of(role: RoleItem) = RoleDraft(role.name, role.actions.toSet(), role.colour, role.hoist)
     }
 
     /** [action] on or off; one the user can't grant stays as it is. */
@@ -226,7 +226,7 @@ data class RoleEditForm(
     val confirmDelete: Boolean = false,
     val deleting: Boolean = false,
     val deleteError: String? = null,
-    /** The role has a name colour and grouping here (not Member, nor on an older server). */
+    /** The role has a name colour and grouping here (not Member). */
     val showDisplay: Boolean = false,
     /** The hex field holds something that is not a colour: Save waits. */
     val colourInvalid: Boolean = false,

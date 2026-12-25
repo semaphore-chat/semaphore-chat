@@ -791,10 +791,9 @@ impl State {
     /// everything, as `RbacGuard` lets them.
     ///
     /// Pin and remove come from the channel's effective capabilities when the community's list
-    /// is loaded: those know the channel's own overwrites, which the roles alone don't. On an
-    /// older server, whose list has no such flags (below the contract's floor), each missing flag
-    /// comes from the roles. Unpin has no capability of its own, so it stays the roles'
-    /// `UNPIN_MESSAGE` either way. `None` while a flag the roles must answer waits for them.
+    /// is loaded: those know the channel's own overwrites, which the roles alone don't. Unpin has
+    /// no capability of its own, so it stays the roles' `UNPIN_MESSAGE`. `None` while a flag the
+    /// roles must answer waits for them.
     pub(crate) fn moderation_of(&self, channel_id: &str) -> Option<ChannelModeration> {
         if self.is_instance_owner() {
             return Some(ChannelModeration {
@@ -817,10 +816,10 @@ impl State {
         };
         let capability = self.channel_capability(channel_id);
         let pin = capability
-            .and_then(|capability| capability.pin)
+            .map(|capability| capability.pin)
             .or_else(|| has(&RbacAction::PinMessage))?;
         let remove_any = capability
-            .and_then(|capability| capability.delete_any)
+            .map(|capability| capability.delete_any)
             .or_else(|| has(&RbacAction::DeleteAnyMessage))?;
         Some(ChannelModeration {
             pin,
@@ -840,13 +839,13 @@ impl State {
             .find(|capability| capability.channel_id == channel_id)
     }
 
-    /// The channel capability's `seeRemoved`, when the list is loaded and the server sends it.
+    /// The channel capability's `seeRemoved`, when the list is loaded.
     fn capability_sees_removed(&self, channel_id: &str) -> Option<bool> {
-        self.channel_capability(channel_id)?.see_removed
+        Some(self.channel_capability(channel_id)?.see_removed)
     }
 
     /// Whether this user keeps seeing the text of a message a moderator removed in this channel.
-    /// The channel's capability when the server sends one; on an older server the roles'
+    /// The channel's capability once the list is loaded; until then the roles'
     /// `DELETE_ANY_MESSAGE`, which is the action the server's `canSeeRemovedMessages` asks for.
     pub(crate) fn may_see_removed(&self, channel_id: &str) -> bool {
         if self.is_instance_owner() {
@@ -929,7 +928,7 @@ impl State {
         let allowed = self.may_see_removed(channel_id);
         if !allowed && self.capability_sees_removed(channel_id).is_none() {
             // For the next one: the roles weren't asked for yet, or say no. A channel whose
-            // capability list has already answered (a server at the floor or newer) asks nothing.
+            // capability list has already answered asks nothing.
             self.ensure_query(keys::scoped(keys::CHANNEL_ROLES, channel_id));
         }
         if !loaded || !allowed {

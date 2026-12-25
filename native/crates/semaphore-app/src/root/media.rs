@@ -9,11 +9,9 @@
 use super::AppRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::model::{AppearancePatch, SessionState, ViewKey};
+use semaphore_core::model::{AppearancePatch, LoadState, SessionState, ViewKey};
 // The rules for pictures from other sites are core's, shared with the mobile hosts.
-pub(crate) use semaphore_core::model::{
-    PendingOff, RemoteContentSave, pending_off_step, remote_content_allowed, remote_content_save,
-};
+pub(crate) use semaphore_core::model::{PendingOff, pending_off_step, remote_content_allowed};
 use semaphore_ui::nav::Route;
 
 /// WM's state. Gone with the session.
@@ -57,25 +55,16 @@ impl AppRoot {
 
     /// The switch moved (the Privacy section, or a GIF picker's "Allow").
     ///
-    /// A server that stores the setting: core shows the move at once and saves it, and
-    /// `ViewChanged { Appearance }` brings each step to `refresh_appearance`. A refused "on" goes
-    /// back to off; a refused "off" stays off for the session (fail closed). A server older than
-    /// the setting: saved on this device only, and never sent.
+    /// Core shows the move at once and saves it, and `ViewChanged { Appearance }` brings each step
+    /// to `refresh_appearance`. A refused "on" goes back to off; a refused "off" stays off for the
+    /// session (fail closed).
     pub(super) fn media_set_third_party(&mut self, on: bool, cx: &mut Context<Self>) {
         let Some(core) = self.core() else {
             return;
         };
-        match remote_content_save(&core.appearance()) {
-            RemoteContentSave::Server => {}
-            RemoteContentSave::Device => {
-                self.update_settings(cx, |settings| settings.third_party_media = on);
-                self.refresh_appearance(cx);
-                return;
-            }
-            RemoteContentSave::Unknown => {
-                log::info!("the remote-content switch moved before the settings were read");
-                return;
-            }
+        if core.appearance().state != LoadState::Ready {
+            log::info!("the remote-content switch moved before the settings were read");
+            return;
         }
         // A refused "off" must outlive this session: kept on the device until a save succeeds or
         // the user turns pictures back on.

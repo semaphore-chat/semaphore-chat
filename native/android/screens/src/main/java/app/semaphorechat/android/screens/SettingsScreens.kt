@@ -905,14 +905,12 @@ fun AppearanceScreen(model: AppearanceModel, actions: AppearanceActions, onBack:
                 horizontal = true,
                 enabled = !model.matchSystem,
             )
-            if (model.colourSettings) {
-                Switch(
-                    checked = model.matchSystem,
-                    onCheckedChange = actions.onMatchSystem,
-                    label = SettingsText.MATCH_SYSTEM,
-                    description = SettingsText.MATCH_SYSTEM_DESCRIPTION,
-                )
-            }
+            Switch(
+                checked = model.matchSystem,
+                onCheckedChange = actions.onMatchSystem,
+                label = SettingsText.MATCH_SYSTEM,
+                description = SettingsText.MATCH_SYSTEM_DESCRIPTION,
+            )
         }
         SettingsGroup(SettingsText.COLOUR) {
             ColourPicker(model, actions.onColour)
@@ -949,7 +947,6 @@ fun PrivacyScreen(model: PrivacyModel, actions: PrivacyActions, onBack: () -> Un
                     description = SettingsText.REMOTE_CONTENT_DESCRIPTION,
                     enabled = !model.saving,
                 )
-                if (model.deviceOnly) Text(SettingsText.REMOTE_CONTENT_LOCAL_ONLY, variant = TextVariant.Small, tone = TextTone.Secondary)
                 if (model.heldOff) {
                     Alert(
                         AlertSeverity.Danger,
@@ -1001,7 +998,7 @@ private fun ColourPicker(model: AppearanceModel, onColour: (String) -> Unit) {
             }
         }
     }
-    if (model.colourSettings) CustomColour(model.colourHex, onColour)
+    CustomColour(model.colourHex, onColour)
 }
 
 @Composable

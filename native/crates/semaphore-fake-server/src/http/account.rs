@@ -238,11 +238,7 @@ async fn revoke_others(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> R
 async fn appearance(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {
     let user_id = inner.user_of(bearer_token(&headers));
     let now = inner.now();
-    let mut row = lock(&inner.accounts).appearance_for(&user_id, now).clone();
-    if lock(&inner.faults).legacy_appearance {
-        // A server before v0.11.0 has no `loadRemoteContent`.
-        row.load_remote_content = None;
-    }
+    let row = lock(&inner.accounts).appearance_for(&user_id, now).clone();
     json_response(
         StatusCode::OK,
         serde_json::to_value(row).expect("settings serialize"),
@@ -266,7 +262,6 @@ async fn update_appearance(
     {
         return invalid("An appearance setting is not one of the allowed values");
     }
-    let legacy = lock(&inner.faults).legacy_appearance;
     let user_id = inner.user_of(bearer_token(&headers));
     let now = inner.now();
     let mut accounts = lock(&inner.accounts);
@@ -284,9 +279,8 @@ async fn update_appearance(
     if let Some(match_system) = dto.match_system {
         row.match_system = match_system;
     }
-    // A server before v0.11.0 strips the unknown field (`whitelist: true`) and stores nothing.
-    if let Some(load_remote_content) = dto.load_remote_content.filter(|_| !legacy) {
-        row.load_remote_content = Some(load_remote_content);
+    if let Some(load_remote_content) = dto.load_remote_content {
+        row.load_remote_content = load_remote_content;
     }
     // `updateUserSettings` keeps the two colours in step once, here: a `baseColor` wins and
     // derives `accentColor` (an `accentColor` beside it is ignored), while a *changed*
@@ -308,11 +302,8 @@ async fn update_appearance(
         }
     }
     row.updated_at = now;
-    let mut row = row.clone();
+    let row = row.clone();
     drop(accounts);
-    if legacy {
-        row.load_remote_content = None;
-    }
     json_response(
         StatusCode::OK,
         serde_json::to_value(row).expect("settings serialize"),

@@ -852,6 +852,29 @@ pub mod types {
         )]
         pub older_continuation_token: ::std::option::Option<::std::string::String>,
     }
+    ///`AppearanceSettingsResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct AppearanceSettingsResponseDto {
+        #[serde(rename = "accentColor")]
+        pub accent_color: ::std::string::String,
+        #[serde(rename = "baseColor")]
+        pub base_color: ::std::string::String,
+        #[serde(rename = "createdAt")]
+        pub created_at: ::jiff::Timestamp,
+        pub id: ::std::string::String,
+        pub intensity: ::std::string::String,
+        ///Load pictures, site icons, GIFs and webhook avatars from other sites automatically.
+        #[serde(rename = "loadRemoteContent")]
+        pub load_remote_content: bool,
+        #[serde(rename = "matchSystem")]
+        pub match_system: bool,
+        #[serde(rename = "themeMode")]
+        pub theme_mode: ::std::string::String,
+        #[serde(rename = "updatedAt")]
+        pub updated_at: ::jiff::Timestamp,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
     ///`AssignInstanceRoleDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct AssignInstanceRoleDto {
@@ -1446,12 +1469,8 @@ pub mod types {
     ///`BulkPresenceResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct BulkPresenceResponseDto {
-        ///The subset of the true presence keys whose user is idle. Idle users remain true in presence. Missing on a server older than this field (below the contract's floor): None.
-        #[serde(
-            rename = "idleUserIds",
-            default,
-            skip_serializing_if = "::std::vec::Vec::is_empty"
-        )]
+        ///The subset of the true presence keys whose user is idle. Idle users remain true in presence.
+        #[serde(rename = "idleUserIds")]
         pub idle_user_ids: ::std::vec::Vec<::std::string::String>,
         pub presence: ::std::collections::HashMap<::std::string::String, bool>,
     }
@@ -1557,19 +1576,14 @@ pub mod types {
         pub channel_id: ::std::string::String,
         ///Connect to voice and listen (kept during a timeout).
         pub connect: bool,
-        ///Delete other members' messages here. Missing on a server older than this field (below the contract's floor): None.
-        #[serde(
-            rename = "deleteAny",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub delete_any: ::std::option::Option<bool>,
+        ///Delete other members' messages here.
+        #[serde(rename = "deleteAny")]
+        pub delete_any: bool,
         ///Edit this channel's permission overwrites.
         #[serde(rename = "managePermissions")]
         pub manage_permissions: bool,
-        ///Pin messages here. Missing on a server older than this field (below the contract's floor): None.
-        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub pin: ::std::option::Option<bool>,
+        ///Pin messages here.
+        pub pin: bool,
         ///Send messages.
         pub post: bool,
         /**Roles whose holders can post here, by rank (names only), for the
@@ -1580,16 +1594,11 @@ pub mod types {
         pub react: bool,
         /**The channel is private or hidden from everyone by an overwrite (denies of
         READ_CHANNEL on a role or member are not counted): list its viewers
-        (GET /membership/channel/:channelId/viewers), not the community. Missing on a server older than this field (below the contract's floor): None.*/
-        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub restricted: ::std::option::Option<bool>,
-        ///Keep seeing the text of messages removed by a moderator here. Missing on a server older than this field (below the contract's floor): None.
-        #[serde(
-            rename = "seeRemoved",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub see_removed: ::std::option::Option<bool>,
+        (GET /membership/channel/:channelId/viewers), not the community.*/
+        pub restricted: bool,
+        ///Keep seeing the text of messages removed by a moderator here.
+        #[serde(rename = "seeRemoved")]
+        pub see_removed: bool,
         ///Share the screen.
         pub share: bool,
         ///Publish the microphone.
@@ -1726,9 +1735,8 @@ pub mod types {
         pub overridable_actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
         pub overwrites: ::std::vec::Vec<ChannelOverwriteDto>,
         pub preset: semaphore_wire::enums::ChannelPreset,
-        ///Changes whenever the preset or overwrites do; see `expectedRevision`. Missing on a server older than this field (below the contract's floor): None.
-        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub revision: ::std::option::Option<::std::string::String>,
+        ///Changes whenever the preset or overwrites do; see `expectedRevision`.
+        pub revision: ::std::string::String,
     }
     ///`ChannelPermissionsUpdatedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -3784,13 +3792,9 @@ pub mod types {
         pub file_user_id: ::std::option::Option<::std::string::String>,
         pub filename: ::std::string::String,
         /**Whether a thumbnail was generated for this file. Clients fetch it from
-        `GET /file/:id/thumbnail`. Missing on a server older than this field (below the contract's floor): None.*/
-        #[serde(
-            rename = "hasThumbnail",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub has_thumbnail: ::std::option::Option<bool>,
+        `GET /file/:id/thumbnail`.*/
+        #[serde(rename = "hasThumbnail")]
+        pub has_thumbnail: bool,
         ///Display height in pixels, for images and videos; null when unknown.
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub height: ::std::option::Option<i64>,
@@ -4608,9 +4612,8 @@ pub mod types {
         pub overwrites: ::std::vec::Vec<ChannelOverwriteDto>,
         pub position: i64,
         pub preset: semaphore_wire::enums::ChannelPreset,
-        ///Changes whenever the preset or overwrites do; see `expectedRevision`. Missing on a server older than this field (below the contract's floor): None.
-        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub revision: ::std::option::Option<::std::string::String>,
+        ///Changes whenever the preset or overwrites do; see `expectedRevision`.
+        pub revision: ::std::string::String,
         #[serde(rename = "type")]
         pub type_: semaphore_wire::enums::ChannelType,
     }
@@ -5889,6 +5892,25 @@ pub mod types {
                 })
         }
     }
+    ///`OnboardingStatusDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OnboardingStatusDto {
+        #[serde(rename = "hasUsers")]
+        pub has_users: bool,
+        #[serde(rename = "needsSetup")]
+        pub needs_setup: bool,
+        ///Only sent when REQUIRE_SETUP_TOKEN=false and setup is needed.
+        #[serde(
+            rename = "setupToken",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub setup_token: ::std::option::Option<::std::string::String>,
+        /**True (the default, REQUIRE_SETUP_TOKEN) when the operator must enter the
+        setup token printed in the backend logs: `setupToken` is then never sent.*/
+        #[serde(rename = "setupTokenRequired")]
+        pub setup_token_required: bool,
+    }
     ///`OnlineMemberDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct OnlineMemberDto {
@@ -6156,20 +6178,12 @@ pub mod types {
         /**The Android app can sign in through the browser: the web page's
         `/#/desktop-login?return=android` hands the code back to the app with an
         intent for its package instead of a loopback redirect. Older servers
-        don't send it: the app hides the button for them. Missing on a server older than this field (below the contract's floor): None.*/
-        #[serde(
-            rename = "appBrowserLogin",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub app_browser_login: ::std::option::Option<bool>,
-        ///Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes. Missing on a server older than this field (below the contract's floor): None.
-        #[serde(
-            rename = "attachmentTypeCaps",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub attachment_type_caps: ::std::option::Option<AttachmentTypeCapsDto>,
+        don't send it: the app hides the button for them.*/
+        #[serde(rename = "appBrowserLogin")]
+        pub app_browser_login: bool,
+        ///Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes.
+        #[serde(rename = "attachmentTypeCaps")]
+        pub attachment_type_caps: AttachmentTypeCapsDto,
         /**The desktop app can sign in through the browser (POST
         /auth/desktop/authorize and /auth/desktop/token). Older servers don't
         send it: the app hides the button for them.*/
@@ -6180,13 +6194,9 @@ pub mod types {
         pub gif_search_enabled: bool,
         #[serde(rename = "maxFileSizeBytes")]
         pub max_file_size_bytes: i64,
-        ///The longest message text a client may send, in Unicode code points. Missing on a server older than this field (below the contract's floor): None.
-        #[serde(
-            rename = "maxMessageLength",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub max_message_length: ::std::option::Option<i64>,
+        ///The longest message text a client may send, in Unicode code points.
+        #[serde(rename = "maxMessageLength")]
+        pub max_message_length: i64,
         pub name: ::std::string::String,
         ///Signing in with the server's own OpenID Connect provider; null = off.
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
@@ -7114,9 +7124,8 @@ pub mod types {
         pub colour: ::std::option::Option<::std::string::String>,
         #[serde(rename = "createdAt")]
         pub created_at: ::jiff::Timestamp,
-        ///Whether the role's online members are shown as their own group in the member list. Missing on a server older than this field (below the contract's floor): None.
-        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub hoist: ::std::option::Option<bool>,
+        ///Whether the role's online members are shown as their own group in the member list.
+        pub hoist: bool,
         pub id: ::std::string::String,
         #[serde(rename = "isDefault")]
         pub is_default: bool,
@@ -9714,13 +9723,8 @@ pub mod types {
         pub dnd_timezone: ::std::option::Option<::std::string::String>,
         #[serde(rename = "doNotDisturb")]
         pub do_not_disturb: bool,
-        ///Missing on a server older than this field (below the contract's floor): None.
-        #[serde(
-            rename = "friendRequestNotifications",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub friend_request_notifications: ::std::option::Option<bool>,
+        #[serde(rename = "friendRequestNotifications")]
+        pub friend_request_notifications: bool,
         pub id: ::std::string::String,
         #[serde(rename = "playSound")]
         pub play_sound: bool,
@@ -9759,9 +9763,8 @@ pub mod types {
     pub struct UserPresenceResponseDto {
         #[serde(rename = "isOnline")]
         pub is_online: bool,
-        ///online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== "offline". Missing on a server older than this field (below the contract's floor): None.
-        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub status: ::std::option::Option<semaphore_wire::enums::PresenceStatus>,
+        ///online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== "offline".
+        pub status: semaphore_wire::enums::PresenceStatus,
         #[serde(rename = "userId")]
         pub user_id: ::std::string::String,
     }

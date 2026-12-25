@@ -258,7 +258,6 @@ pub enum ReplaySnapshotResult {
 pub enum QueuedCapture {
     Queued { job_id: String },
     SnapshotGone { message: String },
-    Saved { clip: CapturedClip },
 }
 
 #[uniffi::remote(Enum)]
@@ -524,12 +523,6 @@ impl SemaphoreCore {
     pub fn expire_replay_audio_wait(&self) {
         self.sync(move |core| {
             core.expire_replay_audio_wait();
-        })
-    }
-
-    pub fn retry_replay(&self) {
-        self.sync(move |core| {
-            core.retry_replay();
         })
     }
 

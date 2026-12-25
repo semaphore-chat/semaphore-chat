@@ -154,15 +154,13 @@ class SettingsStoreTest {
             dmNotifications = true,
         )
 
-        fun anAppearance(base: Rgb = Rgb(0x8Eu, 0x75u, 0xFFu), match: Boolean = false, mode: ThemeMode = ThemeMode.DARK, colours: Boolean = true) = Appearance(
+        fun anAppearance(base: Rgb = Rgb(0x8Eu, 0x75u, 0xFFu), match: Boolean = false, mode: ThemeMode = ThemeMode.DARK) = Appearance(
             mode = mode,
             accent = AccentColor.PURPLE,
             intensity = ThemeIntensity.MINIMAL,
             base = base,
             matchSystem = match,
-            baseColourSettings = colours,
             loadRemoteContent = true,
-            remoteContentSetting = true,
         )
 
         fun aProfile(name: String? = "Alex Rivera", status: String? = null, bio: String? = null, avatar: String? = null, banner: String? = null) = Profile(
@@ -1003,7 +1001,6 @@ class SettingsStoreTest {
         val fixed = anAppearance(mode = ThemeMode.LIGHT)
         assertEquals(ModeChoice.Light, appearanceModel(fixed, systemDark = true).mode)
         assertEquals("#8e75ff", appearanceModel(fixed, false).colourHex)
-        assertFalse(appearanceModel(anAppearance(colours = false), false).colourSettings)
         assertEquals(IntensityChoice.Minimal, appearanceModel(fixed, false).intensity)
     }
 

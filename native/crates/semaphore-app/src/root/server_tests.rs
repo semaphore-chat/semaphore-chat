@@ -388,7 +388,7 @@ fn handle_stub_request(stream: &mut TcpStream, logins: &AtomicUsize, stop: &Atom
         respond(
             stream,
             200,
-            r#"{"name":"Old","maxFileSizeBytes":2048,"passwordResetEnabled":false,"registrationMode":"CLOSED","desktopBrowserLogin":false,"gifSearchEnabled":false}"#,
+            r#"{"name":"Old","maxFileSizeBytes":2048,"appBrowserLogin":false,"attachmentTypeCaps":{"imageBytes":1000,"videoBytes":1000,"audioBytes":1000,"documentBytes":1000},"maxMessageLength":4000,"passwordResetEnabled":false,"registrationMode":"CLOSED","desktopBrowserLogin":false,"gifSearchEnabled":false}"#,
         );
     } else if line.starts_with("get /api/onboarding/status") {
         respond(

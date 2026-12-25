@@ -4,17 +4,12 @@
 
 use super::shell::tab_page;
 use super::{PrivacyEvent, PrivacySettings, REMOTE_CONTENT_LABEL};
-use crate::kit::{Alert, Severity, Skeleton, Switch, Variant, spacing, text};
+use crate::kit::{Alert, Severity, Skeleton, Switch, spacing};
 use crate::panel::common::error_block;
-use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::LoadState;
-
-/// Under the switch on a server older than the synced setting: it is kept on this device.
-pub const REMOTE_CONTENT_LOCAL_ONLY: &str =
-    "Saved on this device. Your server doesn't sync this setting.";
 
 /// The web's description under the switch, verbatim.
 pub const REMOTE_CONTENT_DESCRIPTION: &str = "Shows link pictures, site icons, GIFs and webhook avatars automatically. Turn this off to keep other sites from seeing your IP address: links then show their text only.";
@@ -56,12 +51,6 @@ impl Render for PrivacySettings {
                     view.update(cx, |_, cx| cx.emit(PrivacyEvent::SetLoadRemoteContent(on)))
                         .ok();
                 });
-                let secondary = cx.sem().role.text_secondary;
-                let local_only = (!self.view.synced).then(|| {
-                    div().id("privacy-local-only").test_support().child(
-                        text(Variant::Caption, REMOTE_CONTENT_LOCAL_ONLY).text_color(secondary),
-                    )
-                });
                 let failed = self.view.save_failed.then(|| {
                     if self.view.held_off {
                         // A refused "off" stays off here; saving it again is one click.
@@ -89,7 +78,6 @@ impl Render for PrivacySettings {
                     .flex_col()
                     .gap(spacing(2.))
                     .child(remote)
-                    .children(local_only)
                     .children(failed)
                     .into_any_element()
             }

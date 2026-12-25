@@ -1384,39 +1384,6 @@ mod preview {
     }
 
     #[gpui_kit::test]
-    fn an_unsupported_preview_shows_the_refusal_message(cx: &mut TestAppContext) {
-        let message = semaphore_core::model::REPLAY_PREVIEW_UNSUPPORTED_MESSAGE;
-        let fake = opened_at_start();
-        let rig = snapshot_timeline(cx, &fake);
-        rig.with(cx, |trim, _, cx| {
-            trim.update(cx, |trim, cx| answer(trim, Err(message.into()), cx))
-        });
-        assert!(rig.has(cx, "trim-snapshot-failed"));
-        let shown = rig.with(cx, |_, window, _| {
-            window
-                .find("replay-trim-alert-4")
-                .label()
-                .map(str::to_owned)
-        });
-        assert_eq!(shown.as_deref(), Some(message));
-
-        let fake = opened_at_start();
-        let rig = timeline(cx, Some(&fake));
-        rig.click(cx, "trim-refresh");
-        rig.with(cx, |trim, _, cx| {
-            trim.update(cx, |trim, cx| answer(trim, Err(message.into()), cx))
-        });
-        assert!(rig.has(cx, "trim-preview-error"));
-        let shown = rig.with(cx, |_, window, _| {
-            window
-                .find("replay-preview-alert")
-                .label()
-                .map(str::to_owned)
-        });
-        assert_eq!(shown.as_deref(), Some(message));
-    }
-
-    #[gpui_kit::test]
     fn a_first_snapshot_that_fails_says_why_and_retries(cx: &mut TestAppContext) {
         let fake = opened_at_start();
         let rig = snapshot_timeline(cx, &fake);

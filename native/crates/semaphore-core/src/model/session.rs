@@ -90,11 +90,10 @@ pub struct ServerInfo {
     pub url: String,
     pub name: Option<String>,
     pub max_file_bytes: Option<u64>,
-    /// The per-type caps under `max_file_bytes` (`attachmentTypeCaps`); `None` from a server older
-    /// than the field, which then only the server enforces.
+    /// The per-type caps under `max_file_bytes` (`attachmentTypeCaps`); `None` before a probe.
     pub attachment_type_caps: Option<AttachmentTypeCaps>,
-    /// The longest message text the server takes, in code points (`maxMessageLength`); 0 from a
-    /// server older than the field (#1215), which has no limit: no counter, no local refusal.
+    /// The longest message text the server takes, in code points (`maxMessageLength`); 0 before a
+    /// probe: no counter, no local refusal.
     pub max_message_length: u32,
     pub password_reset: bool,
     /// Who may register. Hide Register when `Closed`.
@@ -102,7 +101,7 @@ pub struct ServerInfo {
     /// The server offers sign in with browser (`Core::start_browser_sign_in`).
     pub browser_sign_in: bool,
     /// The server's sign-in page can hand the code back to the Android app
-    /// (`Core::start_app_browser_sign_in`, `appBrowserLogin`); false from an older server.
+    /// (`Core::start_app_browser_sign_in`, `appBrowserLogin`).
     pub app_browser_sign_in: bool,
     /// W7: the server offers GIF search (`gifSearchEnabled`).
     pub gif_search: bool,
@@ -155,19 +154,17 @@ impl ServerInfo {
             max_file_bytes: u64::try_from(settings.max_file_size_bytes)
                 .ok()
                 .filter(|bytes| *bytes > 0),
-            attachment_type_caps: settings.attachment_type_caps.as_ref().map(|caps| {
+            attachment_type_caps: {
+                let caps = &settings.attachment_type_caps;
                 let bytes = |value: i64| u64::try_from(value).unwrap_or(0);
-                AttachmentTypeCaps {
+                Some(AttachmentTypeCaps {
                     image_bytes: bytes(caps.image_bytes),
                     video_bytes: bytes(caps.video_bytes),
                     audio_bytes: bytes(caps.audio_bytes),
                     document_bytes: bytes(caps.document_bytes),
-                }
-            }),
-            max_message_length: settings
-                .max_message_length
-                .and_then(|length| u32::try_from(length).ok())
-                .unwrap_or(0),
+                })
+            },
+            max_message_length: u32::try_from(settings.max_message_length).unwrap_or(0),
             // A reset sets a password, which is no use while passwords can't sign in.
             password_reset: settings.password_reset_enabled
                 && settings.password_sign_in.unwrap_or(true),
@@ -178,7 +175,7 @@ impl ServerInfo {
                 _ => RegistrationMode::InviteOnly,
             },
             browser_sign_in: settings.desktop_browser_login,
-            app_browser_sign_in: settings.app_browser_login.unwrap_or(false),
+            app_browser_sign_in: settings.app_browser_login,
             gif_search: settings.gif_search_enabled,
             needs_setup,
             password_sign_in: settings.password_sign_in.unwrap_or(true),
@@ -259,7 +256,7 @@ mod tests {
     fn read_settings(extra: serde_json::Value) -> ServerInfo {
         let mut json = serde_json::json!({
             "name": "n", "registrationMode": "OPEN", "maxFileSizeBytes": 10,
-            "passwordResetEnabled": true, "desktopBrowserLogin": true,
+            "appBrowserLogin": false, "attachmentTypeCaps": { "imageBytes": 1000, "videoBytes": 1000, "audioBytes": 1000, "documentBytes": 1000 }, "maxMessageLength": 4000, "passwordResetEnabled": true, "desktopBrowserLogin": true,
             "gifSearchEnabled": false,
         });
         for (key, value) in extra.as_object().expect("an object") {
@@ -305,17 +302,16 @@ mod tests {
     }
 
     #[test]
-    fn settings_decode_with_and_without_the_caps() {
+    fn settings_decode_the_caps() {
         let mut json = serde_json::json!({
             "name": "n", "registrationMode": "OPEN", "maxFileSizeBytes": 10,
-            "maxMessageLength": 4000, "passwordResetEnabled": false,
+            "maxMessageLength": 4000, "appBrowserLogin": false, "attachmentTypeCaps": { "imageBytes": 1000, "videoBytes": 1000, "audioBytes": 1000, "documentBytes": 1000 }, "passwordResetEnabled": false,
             "desktopBrowserLogin": false, "gifSearchEnabled": false,
         });
         let read = |json: &serde_json::Value| {
             let settings = serde_json::from_value(json.clone()).expect("decodes");
             ServerInfo::from_settings("u".into(), &settings, false).attachment_type_caps
         };
-        assert_eq!(read(&json), None);
         json["attachmentTypeCaps"] = serde_json::json!({
             "imageBytes": 1, "videoBytes": 2, "audioBytes": 3, "documentBytes": 4,
         });

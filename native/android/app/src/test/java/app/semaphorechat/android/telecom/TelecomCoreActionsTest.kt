@@ -103,7 +103,6 @@ class TelecomCoreActionsTest {
 
         override suspend fun setCamera(on: Boolean) = Unit
 
-        override fun retryReplay() = Unit
 
         override suspend fun refreshPresence() = Unit
 
@@ -334,7 +333,6 @@ class TelecomCoreActionsTest {
         serverMuted = false,
         replay = ReplayState.Off,
         replayAudioWaitUntilMs = null,
-        replayRetryAtMs = null,
         ended = null,
     )
 }

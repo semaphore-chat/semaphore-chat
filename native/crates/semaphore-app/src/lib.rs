@@ -70,9 +70,7 @@ pub struct AppConfig {
     pub screen_capture: Option<Arc<dyn semaphore_core::platform::ScreenCapture>>,
     /// How often voice presence is refreshed: `voice::HEARTBEAT`, or less in the rig.
     pub heartbeat: std::time::Duration,
-    /// The local settings, loaded once at start (`SettingsStore::load(&data_dir)`). Only
-    /// `third_party_media` is read so far: on a server without the synced Privacy setting, it decides
-    /// whether link previews and GIFs load their images from the sites they're on.
+    /// The local settings, loaded once at start (`SettingsStore::load(&data_dir)`).
     pub settings: settings::SettingsStore,
     /// OS notifications for what core raises: the desktop's (`DesktopServices::notifier`) in the
     /// app, a recorder in the rig, `None` for none.

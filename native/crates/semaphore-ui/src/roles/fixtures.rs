@@ -1,6 +1,6 @@
 //! What the channel editor's stories and tests give it besides the view: core's rules.
 
-use semaphore_core::commands::overwrites::{Actor, Context as Rules, VIEW, channel_actions};
+use semaphore_core::commands::overwrites::{Actor, Context as Rules, channel_actions};
 use semaphore_core::commands::presets::Role as PresetRole;
 use semaphore_core::model::{AccessBase, ChannelOverwritesView};
 
@@ -38,16 +38,11 @@ pub(super) fn access_for(view: &ChannelOverwritesView) -> (Rules, AccessBase) {
         best: own.map(|role| role.position.into()),
         role_ids: own.map(|role| role.id.clone()).into_iter().collect(),
     };
-    let view_supported = view
-        .overridable_actions
-        .as_ref()
-        .is_some_and(|list| list.iter().any(|a| a == VIEW));
     (
         Rules {
             roles,
             actor,
             can_view: view.can_view,
-            view_supported,
             overridable: view.overridable_actions.clone(),
             voice: view.voice,
             on_list: true,
@@ -56,7 +51,7 @@ pub(super) fn access_for(view: &ChannelOverwritesView) -> (Rules, AccessBase) {
         },
         AccessBase {
             revision: view.revision.clone(),
-            server_private: view_supported.then_some(view.is_private),
+            server_private: Some(view.is_private),
             is_private: view.is_private,
             rows: view.overwrites.clone(),
             detected: view.detected.clone(),

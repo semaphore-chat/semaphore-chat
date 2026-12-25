@@ -226,13 +226,13 @@ impl RolesPanel {
             return false;
         };
         match &editor.role_id {
-            None => shows_display(None, &self.view.roles),
+            None => shows_display(None),
             Some(id) => self
                 .view
                 .roles
                 .iter()
                 .find(|role| role.id == *id)
-                .is_some_and(|role| shows_display(Some(role), &self.view.roles)),
+                .is_some_and(|role| shows_display(Some(role))),
         }
     }
 

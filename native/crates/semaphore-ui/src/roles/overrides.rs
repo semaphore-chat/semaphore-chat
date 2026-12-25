@@ -6,8 +6,7 @@
 //! the Edit Channel dialog's Permissions slot (`ChannelsTab::set_permissions_slot`).
 //!
 //! The rules are core's (`commands::overwrites`): this view edits an `AccessDraft` with them and
-//! emits it to be saved. A server older than View entries gets the presets and Private only, and
-//! the view says so.
+//! emits it to be saved.
 
 use super::common::{Observed, locked_note, phone};
 use super::rules::{
@@ -28,8 +27,7 @@ use semaphore_core::channel_presets::{
     summarize, toggle_poster,
 };
 use semaphore_core::commands::overwrites::{
-    ACCESS_CONFLICT_NOTHING_LEFT, Context as Rules, ROLE_LOADING, SAVED_CHANNEL_NOT_PERMISSIONS,
-    SAVED_PERMISSIONS_NOT_CHANNEL, draft_from,
+    ACCESS_CONFLICT_NOTHING_LEFT, Context as Rules, ROLE_LOADING, draft_from,
 };
 use semaphore_core::model::{
     AccessBase, AccessDraft, AccessPreview, AdminAction, AdminActionKind, ChannelOverwritesView,
@@ -68,8 +66,6 @@ pub struct ChannelOverrides {
     /// The last save was refused because the set changed: core's words for it, shown with the
     /// set as it is now while the draft still differs from it.
     conflict: Option<String>,
-    /// The last save only half landed: the draft moves onto what is stored now.
-    half_saved: bool,
 }
 
 impl EventEmitter<ChannelOverridesEvent> for ChannelOverrides {}
@@ -86,7 +82,6 @@ impl ChannelOverrides {
             select: None,
             pending: None,
             conflict: None,
-            half_saved: false,
         }
     }
 
@@ -107,21 +102,16 @@ impl ChannelOverrides {
                 Outcome::Waiting => {}
                 Outcome::Failed => {
                     // Refused as changed: the set is read again, and the draft moves onto it.
-                    if let Some(error) = failure(&view.op, &pending.action) {
-                        if error.code == "CONFLICT" {
-                            self.conflict = Some(error.line().to_owned());
-                        }
-                        self.half_saved =
-                            [SAVED_CHANNEL_NOT_PERMISSIONS, SAVED_PERMISSIONS_NOT_CHANNEL]
-                                .iter()
-                                .any(|said| error.message.starts_with(said));
+                    if let Some(error) = failure(&view.op, &pending.action)
+                        && error.code == "CONFLICT"
+                    {
+                        self.conflict = Some(error.line().to_owned());
                     }
                     self.pending = None;
                 }
                 Outcome::Succeeded => {
                     self.pending = None;
                     self.conflict = None;
-                    self.half_saved = false;
                     self.draft = None;
                 }
             }
@@ -134,10 +124,7 @@ impl ChannelOverrides {
             let next = match self.draft.take() {
                 // Untouched: it follows what is stored.
                 Some(draft) if rules.preview(&draft).dirty => {
-                    if (self.conflict.is_some() || self.half_saved)
-                        && !self.view.rereading
-                        && draft.base != base
-                    {
+                    if self.conflict.is_some() && !self.view.rereading && draft.base != base {
                         rules.rebase(&draft, base.clone())
                     } else {
                         draft
@@ -333,7 +320,6 @@ impl ChannelOverrides {
         };
         self.pending = Some(Pending::new(self.action(), &self.view.op));
         self.conflict = None;
-        self.half_saved = false;
         cx.emit(ChannelOverridesEvent::Save {
             draft: Box::new(draft),
         });
@@ -343,7 +329,6 @@ impl ChannelOverrides {
     /// Drops the draft for the stored set, after a refusal.
     pub(crate) fn use_theirs(&mut self, cx: &mut Context<Self>) {
         self.conflict = None;
-        self.half_saved = false;
         if let Some((_, base)) = &self.access {
             self.draft = Some(draft_from(&self.channel_id, base.clone()));
         }
@@ -601,11 +586,7 @@ impl ChannelOverrides {
             .child(
                 text(
                     Variant::Caption,
-                    if preview.view_supported {
-                        "Choosing a preset above replaces these, except who can see the channel."
-                    } else {
-                        "Choosing a preset above replaces these."
-                    },
+                    "Choosing a preset above replaces these, except who can see the channel.",
                 )
                 .text_color(sem.role.text_secondary),
             )
@@ -617,11 +598,7 @@ impl ChannelOverrides {
     fn privacy(&self, preview: &AccessPreview, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.weak_entity();
         Switch::new("overrides-private", "Private channel", preview.is_private)
-            .description(if preview.view_supported {
-                "Only people you add and roles you choose can see it."
-            } else {
-                "Only members you add can see it."
-            })
+            .description("Only people you add and roles you choose can see it.")
             .disabled(!self.editable())
             .on_change(move |on, _, cx| {
                 entity.update(cx, |view, cx| view.set_private(on, cx)).ok();
@@ -821,16 +798,8 @@ impl Render for ChannelOverrides {
         }
 
         let privacy = self.privacy(&preview, cx);
-        let older = (!preview.view_supported).then(|| {
-            locked_note(
-                "overrides-old-server",
-                "Update the server to choose which roles can see this channel.",
-                cx,
-            )
-        });
         let audience = self.audience(&preview, cx);
-        let view_roles =
-            (preview.view_supported && preview.is_private).then(|| self.view_roles(&preview, cx));
+        let view_roles = preview.is_private.then(|| self.view_roles(&preview, cx));
         let stored = self.stored();
         let card_views: Vec<AnyElement> = cards(Card::of(stored.preset), Card::of(choice.preset))
             .into_iter()
@@ -878,7 +847,6 @@ impl Render for ChannelOverrides {
             });
         root.children(locked)
             .child(privacy)
-            .children(older)
             .children(audience)
             .children(view_roles)
             .child(

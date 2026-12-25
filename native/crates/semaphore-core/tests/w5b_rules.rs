@@ -742,7 +742,7 @@ async fn the_overrides_editor_knows_the_roles_the_preset_and_what_is_missing() {
     script(&rig, &[role_json("lead", 15, LEAD)]);
     rig.backend.w5b.answer(
         "overwrites chan",
-        json!({ "channelId": CHANNEL, "preset": "ANNOUNCEMENT", "overwrites": [
+        json!({ "channelId": CHANNEL, "preset": "ANNOUNCEMENT", "revision": "r1", "overwrites": [
             { "targetType": "EVERYONE", "roleId": null, "allow": [], "deny": ["CREATE_MESSAGE", "ATTACH_FILES"] },
             { "targetType": "ROLE", "roleId": "helper", "allow": ["CREATE_MESSAGE", "ATTACH_FILES"], "deny": [] },
             { "targetType": "ROLE", "roleId": "gone", "allow": ["CREATE_MESSAGE"], "deny": [] },
@@ -798,7 +798,7 @@ async fn the_overrides_editor_knows_the_roles_the_preset_and_what_is_missing() {
     script(&rig, &[]);
     rig.backend.w5b.answer(
         "overwrites chan",
-        json!({ "channelId": CHANNEL, "preset": "CUSTOM", "overwrites": [
+        json!({ "channelId": CHANNEL, "preset": "CUSTOM", "revision": "r1", "overwrites": [
             { "targetType": "MEMBER", "roleId": null, "allow": [], "deny": ["VIDEO"] },
         ] }),
     );
@@ -1249,7 +1249,7 @@ async fn a_refused_permissions_save_reads_as_being_read_again_until_it_is() {
     script(&rig, &[role_json("lead", 15, LEAD)]);
     rig.backend.w5b.answer(
         "overwrites chan",
-        json!({ "channelId": CHANNEL, "preset": "NORMAL", "overwrites": [] }),
+        json!({ "channelId": CHANNEL, "preset": "NORMAL", "revision": "r1", "overwrites": [] }),
     );
     rig.core.channels(COMMUNITY.into());
     rig.settle().await;

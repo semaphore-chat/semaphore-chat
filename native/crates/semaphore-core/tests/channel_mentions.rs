@@ -282,7 +282,7 @@ fn settings_json() -> Value {
     json!({
         "id": "s", "userId": ME, "desktopEnabled": true, "playSound": true, "soundType": "default",
         "doNotDisturb": false, "dndStartTime": null, "dndEndTime": null, "dndTimezone": null,
-        "defaultChannelLevel": "mentions", "dmNotifications": true,
+        "defaultChannelLevel": "mentions", "dmNotifications": true, "friendRequestNotifications": true,
         "createdAt": "2026-09-20T10:00:00.000Z", "updatedAt": "2026-09-20T10:00:00.000Z",
     })
 }

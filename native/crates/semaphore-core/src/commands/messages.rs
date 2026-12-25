@@ -1,6 +1,5 @@
 //! Conversations: opening, paging, sending, reactions, read state and typing.
 
-use super::queries::route_missing;
 use super::reading::OPEN_COUNTS_WAIT_MS;
 use super::{Step, Want};
 use crate::cache::keys;
@@ -46,10 +45,6 @@ pub fn open_failure(error: &CoreError) -> OpenFailure {
     }
 }
 
-/// At most four channels a second: the server allows 100 requests in 10 s, and 50 socket events
-/// in 10 s, which sending messages shares.
-const MARK_PACE: std::time::Duration = std::time::Duration::from_millis(250);
-
 /// Ends a community's "mark all as read", also when the command is dropped.
 struct MarkingCommunity {
     core: Core,
@@ -69,8 +64,6 @@ impl Drop for MarkingCommunity {
 
 /// What "Mark all as read" says when its one request fails without the server saying why.
 const COMMUNITY_READ_FAILED: &str = "Couldn't mark this community as read. Try again.";
-/// What it says on a server without that request, when some of the channels fail.
-const CHANNELS_READ_FAILED: &str = "Some channels couldn't be marked as read. Try again.";
 
 impl State {
     /// Each channel's unread and mention counts, by id.
@@ -631,12 +624,8 @@ impl Core {
     /// when it left, so a message that arrives meanwhile stays unread; then they and the
     /// notifications are read again.
     ///
-    /// A server without the request: every channel of the cached list with unread messages, each
-    /// as [`Core::mark_conversation_read`], `MARK_PACE` apart to stay under the server's rate
-    /// limits. One that fails doesn't stop the rest.
-    ///
-    /// An error's message is what to show: a refusal of the one request in the server's words,
-    /// any other failure of it, or of some channel, in core's.
+    /// An error's message is what to show: a refusal of the request in the server's words, any
+    /// other failure of it in core's.
     ///
     /// Stops when the session ends. Does nothing while the community is already being marked.
     pub async fn mark_community_read(&self, community_id: String) -> Result<(), CoreError> {
@@ -649,17 +638,9 @@ impl Core {
             {
                 return None;
             }
-            let channels: Vec<String> = state
-                .cache
-                .channels(&keys::scoped(keys::CHANNELS, &community_id))
-                .into_iter()
-                .flatten()
-                .map(|channel| channel.id.clone())
-                .filter(|id| state.unread_for(id).0 > 0)
-                .collect();
-            Some((state.session_epoch, channels))
+            Some(state.session_epoch)
         });
-        let Some((epoch, channels)) = begun else {
+        let Some(epoch) = begun else {
             return Ok(());
         };
         let _marking = MarkingCommunity {
@@ -680,9 +661,6 @@ impl Core {
             return Ok(());
         }
         let result = match result {
-            Err(error) if route_missing(&error) => {
-                return self.mark_channels_read(channels, epoch).await;
-            }
             Err(error) => Err(match self.backend_refused(error) {
                 refused @ CoreError::Refused { .. } => refused,
                 other => {
@@ -709,34 +687,6 @@ impl Core {
             state.recount_notifications();
         });
         result
-    }
-
-    /// Each channel marked on its own, for a server without the community request.
-    async fn mark_channels_read(&self, channels: Vec<String>, epoch: u64) -> Result<(), CoreError> {
-        let mut failed = None;
-        for id in channels {
-            if self.read(|state| state.session_epoch) != epoch {
-                return Ok(());
-            }
-            match self
-                .mark_conversation_read(Conversation::Channel { id })
-                .await
-            {
-                // Read meanwhile: nothing was asked of the server.
-                Ok(false) => continue,
-                Ok(true) => {}
-                Err(error) => {
-                    failed.get_or_insert(error);
-                }
-            }
-            tokio::time::sleep(MARK_PACE).await;
-        }
-        failed.map_or(Ok(()), |error| {
-            log::warn!("marking a community's channels read failed: {error}");
-            Err(CoreError::Failed {
-                message: CHANNELS_READ_FAILED.into(),
-            })
-        })
     }
 
     /// Marks a channel or DM read up to its newest message, whatever is on screen: the web's

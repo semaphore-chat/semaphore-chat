@@ -4,8 +4,8 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, InstancePermissionsView, LoadState,
-    PendingOff, PrivacyView, RemoteContentSave, Rgb, SessionRow, SessionsView, SignInMethodsView,
-    ThemeIntensity, ThemeMode,
+    PendingOff, PrivacyView, Rgb, SessionRow, SessionsView, SignInMethodsView, ThemeIntensity,
+    ThemeMode,
 };
 
 #[uniffi::remote(Record)]
@@ -90,9 +90,7 @@ pub struct Appearance {
     pub intensity: ThemeIntensity,
     pub base: Rgb,
     pub match_system: bool,
-    pub base_colour_settings: bool,
     pub load_remote_content: bool,
-    pub remote_content_setting: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -115,17 +113,9 @@ pub struct AppearanceView {
 pub struct PrivacyView {
     pub state: LoadState,
     pub load_remote_content: bool,
-    pub synced: bool,
     pub saving: bool,
     pub save_failed: bool,
     pub held_off: bool,
-}
-
-#[uniffi::remote(Enum)]
-pub enum RemoteContentSave {
-    Server,
-    Device,
-    Unknown,
 }
 
 #[uniffi::remote(Enum)]
@@ -136,17 +126,10 @@ pub enum PendingOff {
 }
 
 /// `semaphore_core::model::remote_content_allowed`: whether pictures from other sites may load
-/// now. `local` is the device's own switch (used only on a server older than the setting) and
-/// `pending_off` whether a refused "off" for this server and user waits on the device.
+/// now. `pending_off`: a refused "off" for this server and user waits on the device.
 #[uniffi::export]
-pub fn remote_content_allowed(view: AppearanceView, local: bool, pending_off: bool) -> bool {
-    semaphore_core::model::remote_content_allowed(&view, local, pending_off)
-}
-
-/// `semaphore_core::model::remote_content_save`: where a move of the switch is saved.
-#[uniffi::export]
-pub fn remote_content_save(view: AppearanceView) -> RemoteContentSave {
-    semaphore_core::model::remote_content_save(&view)
+pub fn remote_content_allowed(view: AppearanceView, pending_off: bool) -> bool {
+    semaphore_core::model::remote_content_allowed(&view, pending_off)
 }
 
 /// `semaphore_core::model::pending_off_step`: what to do about a refused "off" kept on the

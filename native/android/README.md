@@ -647,8 +647,6 @@ SDK's manifest asks for). A share under your own name, from another device, gets
 - **From elsewhere**, the call bar opens the call. The community home's card of the room you are
   in lists who is live; a tap opens the call with that share large. The server does not say who is
   sharing in a room you are not in, so that card only says who is there; join, then watch.
-- **Replay retry.** `VoiceStore` keeps one timer for core's `replay_retry_at_ms` and calls
-  `retry_replay()` at it, as the desktop host does.
 
 `DeviceVoiceTest.watchingAnotherParticipantsShareOpensItLarge` publishes a share from a second
 room in the test itself and watches it from the app.
