@@ -45,6 +45,8 @@ import org.junit.runner.RunWith
  * The fake server serves one signed-in user, so the other side of each request is the scenario's,
  * not a second live client.
  */
+// FriendsStoreTest, FriendsScreenTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceFriendsTest {

@@ -37,6 +37,8 @@ import org.junit.runner.RunWith
  * message pushed off the screen by newer ones is found from the channel sheet's "Search
  * messages", and tapping the result takes the search away and scrolls the chat back to it.
  */
+// SearchFlowJvmTest, SearchScreenTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceSearchTest {

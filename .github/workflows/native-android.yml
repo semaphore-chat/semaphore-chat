@@ -9,6 +9,9 @@ name: Native Android
 # A second job runs the instrumented test on an x86_64 emulator
 # (native/scripts/android-device-test.sh). It has been run on this host's Docker and /dev/kvm, but
 # not on a GitHub runner: the first CI run is what proves the KVM rule below on that image.
+# A pull request leaves out the @MainOnly tests, which JVM tests cover as well, unless it changes
+# the tests or their harness (see `changes`) or has the "e2e-full" label. Pushes to main and manual
+# runs run them all, and a failed run on main opens or updates an issue.
 #
 # Caches (#887): the images are pulled from GHCR by their content-hash tag
 # (native/scripts/image-cache.sh), with no login and no packages permission; a miss builds the
@@ -67,6 +70,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       android: ${{ steps.apps.outputs.android }}
+      device_tests: ${{ steps.apps.outputs.device_tests }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -80,7 +84,14 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git diff --no-renames --name-only "origin/$BASE_REF"...HEAD | native/scripts/ci-apps.sh >> "$GITHUB_OUTPUT"
+          files="$(git diff --no-renames --name-only "origin/$BASE_REF"...HEAD)"
+          printf '%s\n' "$files" | native/scripts/ci-apps.sh >> "$GITHUB_OUTPUT"
+          # The device tests, their runner or this workflow changed: the pull request runs them all.
+          if grep -qE '^(native/android/app/src/androidTest/|native/scripts/android-device-test\.sh$|\.github/workflows/native-android\.yml$)' <<<"$files"; then
+            echo "device_tests=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "device_tests=false" >> "$GITHUB_OUTPUT"
+          fi
 
   # Both jobs below: not on a pull request that can only affect the desktop (see `changes`).
   debug-apk:
@@ -249,6 +260,9 @@ jobs:
         id: device-test
         env:
           SEMAPHORE_SKIP_JVM_TESTS: ${{ (env.NATIVE_CACHE_SAVE == 'true' && steps.gradle-cache.outputs.cache-hit != 'true') && '0' || '1' }}
+          # '1' leaves out @MainOnly. Only a pull request, and only when `changes` positively said
+          # the tests are untouched ('false'): a failed detection runs everything.
+          SEMAPHORE_PR_DEVICE_TESTS: ${{ (github.event_name == 'pull_request' && needs.changes.outputs.device_tests == 'false' && !contains(github.event.pull_request.labels.*.name, 'e2e-full')) && '1' || '0' }}
         run: scripts/android-device-test.sh
       - name: Fetch the release build's dependencies for the cache
         if: ${{ steps.device-test.outcome == 'success' && env.NATIVE_CACHE_SAVE == 'true' && steps.gradle-cache.outputs.cache-hit != 'true' }}
@@ -278,3 +292,33 @@ jobs:
             native/android/app/build/reports/androidTests
           if-no-files-found: ignore
           retention-days: 14
+
+  # A pull request leaves device tests out, so a break in one shows only here. One issue, found by
+  # its title, gets a comment for each further failed run.
+  report-main-failure:
+    name: Report a failed run on main
+    needs: [debug-apk, device-test]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          title="Native Android checks fail on main"
+          body="The Native Android workflow failed on main at $COMMIT: $RUN_URL"
+          number="$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

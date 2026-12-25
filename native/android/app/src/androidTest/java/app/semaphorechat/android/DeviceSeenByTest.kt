@@ -45,6 +45,8 @@ import org.junit.runner.RunWith
  * member reads it; each read arrives live (`readReceiptUpdated`) and the line names them; with
  * three, a tap lists everyone in a sheet; the list stays where it was as the line grows.
  */
+// DmSeenByJvmTest, ChatScreenSeenByTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceSeenByTest {

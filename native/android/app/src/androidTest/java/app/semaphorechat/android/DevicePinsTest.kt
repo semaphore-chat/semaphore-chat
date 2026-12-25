@@ -42,6 +42,8 @@ import org.junit.runner.RunWith
  * closes the sheet and scrolls the chat back to it; Unpin from the sheet takes it away, leaving
  * the empty state.
  */
+// PinsFlowJvmTest, PinsSheetTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DevicePinsTest {

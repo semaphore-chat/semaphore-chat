@@ -46,6 +46,8 @@ import org.junit.runner.RunWith
  * recreated activity, the app in the background, and a thread or settings over the channel (#1415);
  * after another visit to the channel list it lands at the new first unread.
  */
+// UnreadFlowJvmTest, ChatScreenUnreadTest
+@MainOnly
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceUnreadTest {
