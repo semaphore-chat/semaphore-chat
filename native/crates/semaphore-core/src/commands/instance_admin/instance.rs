@@ -615,3 +615,64 @@ impl Core {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod sign_in_rows_tests {
+    use super::sign_in_rows;
+    use semaphore_wire::types as wire;
+    use serde_json::json;
+
+    fn rows(change: serde_json::Value) -> Vec<(String, String)> {
+        let mut settings = json!({
+            "enabled": false, "issuerUrl": "", "clientId": "", "hasClientSecret": false,
+            "clientSecretUnreadable": false, "scopes": " ", "buttonText": "",
+            "autoRegister": false, "autoLaunch": false, "passwordSignIn": true,
+            "adminClaim": null, "redirectUri": null, "accountsWithoutPassword": 0,
+            "publicUrlFromEnvironment": false, "youAreLinked": false,
+        });
+        settings
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        let settings: wire::OidcSettingsResponseDto = serde_json::from_value(settings).unwrap();
+        sign_in_rows(&settings)
+            .into_iter()
+            .map(|row| (row.label, row.value))
+            .collect()
+    }
+
+    fn value(rows: &[(String, String)], label: &str) -> String {
+        rows.iter().find(|row| row.0 == label).unwrap().1.clone()
+    }
+
+    #[test]
+    fn what_is_not_set_says_so() {
+        let rows = rows(json!({}));
+        assert_eq!(value(&rows, "Sign in with your provider"), "Off");
+        assert_eq!(value(&rows, "Issuer URL"), "Not set");
+        assert_eq!(value(&rows, "Client secret"), "Not set");
+        assert_eq!(value(&rows, "Scope"), "Not set");
+        assert_eq!(
+            value(&rows, "Redirect URI"),
+            "Save the public address to get it."
+        );
+        assert_eq!(value(&rows, "Admin claim"), "None");
+        assert_eq!(value(&rows, "Accounts with no password"), "0");
+    }
+
+    #[test]
+    fn what_is_set_shows_and_the_secret_never_does() {
+        let rows = rows(json!({
+            "clientSecretUnreadable": true, "hasClientSecret": true,
+            "passwordSignIn": false, "redirectUri": "https://a.example/cb",
+            "accountsWithoutPassword": 3,
+        }));
+        assert_eq!(
+            value(&rows, "Client secret"),
+            "Can't be read. Enter it again."
+        );
+        assert_eq!(value(&rows, "Redirect URI"), "https://a.example/cb");
+        assert!(value(&rows, "Password sign-in").starts_with("Off"));
+        assert_eq!(value(&rows, "Accounts with no password"), "3");
+    }
+}
