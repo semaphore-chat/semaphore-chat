@@ -1,0 +1,49 @@
+{
+  "realm": "semaphore",
+  "enabled": true,
+  "sslRequired": "none",
+  "clients": [
+    {
+      "clientId": "semaphore-chat",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "e2e-oidc-client-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:5173/api/auth/oidc/callback",
+        "http://localhost:5174/api/auth/oidc/callback"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "kc-owner",
+      "enabled": true,
+      "email": "kc-owner@idp.local",
+      "emailVerified": true,
+      "firstName": "Keycloak",
+      "lastName": "Owner",
+      "credentials": [{ "type": "password", "value": "kc-password", "temporary": false }]
+    },
+    {
+      "username": "kc-newcomer",
+      "enabled": true,
+      "email": "kc-newcomer@idp.local",
+      "emailVerified": true,
+      "firstName": "New",
+      "lastName": "Comer",
+      "credentials": [{ "type": "password", "value": "kc-password", "temporary": false }]
+    },
+    {
+      "username": "kc-linker",
+      "enabled": true,
+      "email": "testuser3@test.local",
+      "emailVerified": true,
+      "firstName": "Link",
+      "lastName": "Er",
+      "credentials": [{ "type": "password", "value": "kc-password", "temporary": false }]
+    }
+  ]
+}

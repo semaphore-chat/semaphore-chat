@@ -36,6 +36,7 @@ on:
           - all
           - playwright
           - voice
+          - oidc
 
 # A newer push to a PR cancels that PR's in-flight run. Every other run (push
 # to main, the nightly schedule, manual dispatch) gets its own group (run_id),
@@ -102,7 +103,7 @@ jobs:
     # on every other event).
     if: >-
       !cancelled() &&
-      inputs.suite != 'voice' &&
+      inputs.suite != 'voice' && inputs.suite != 'oidc' &&
       (needs.changes.outputs.app != 'false' ||
       needs.changes.outputs.workflow == 'true' ||
       contains(github.event.pull_request.labels.*.name, 'e2e-full'))
@@ -183,6 +184,7 @@ jobs:
           JWT_REFRESH_SECRET: e2e-test-refresh-secret-change-in-production
           SKIP_INVITE_CODE: 'true'
           WS_CONNECTION_RATE_LIMIT: '1000'
+          OIDC_ALLOW_INSECURE_HTTP: 'true'
           # LiveKit placeholders (voice/video is not tested here)
           LIVEKIT_URL: wss://e2e-test.livekit.cloud
           LIVEKIT_API_KEY: e2e-test-api-key
@@ -391,7 +393,7 @@ jobs:
     # voice suite is verified locally via scripts/run-voice-e2e.sh.)
     if: >-
       github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' && inputs.suite != 'playwright')
+      (github.event_name == 'workflow_dispatch' && inputs.suite != 'playwright' && inputs.suite != 'oidc')
 
     env:
       COMPOSE: docker compose -f docker-compose.e2e.yml -f docker-compose.voice-e2e.yml -f docker-compose.voice-e2e.host.yml
@@ -565,3 +567,38 @@ jobs:
       - name: Stop Docker services
         if: always()
         run: $COMPOSE down -v
+
+  # Signing in with an identity provider, against a real one (Keycloak). Runs
+  # the same script as locally, so it builds the compose images. Nightly and on
+  # demand only: not on PRs and not on push to main.
+  oidc-e2e:
+    name: OIDC E2E (Keycloak)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'oidc'))
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run the OIDC spec
+        run: scripts/run-e2e.sh oidc
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: oidc-playwright-report
+          path: frontend/playwright-report/
+          retention-days: 7
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: oidc-test-results
+          path: frontend/test-results/
+          retention-days: 7

@@ -9,6 +9,7 @@
 #   ./scripts/run-e2e.sh --ui         # Run with Playwright UI (on the host)
 #   ./scripts/run-e2e.sh --headed     # Run with visible browser (on the host)
 #   ./scripts/run-e2e.sh auth         # Run specific test file
+#   ./scripts/run-e2e.sh oidc         # Sign-in with a provider, against Keycloak (only this way)
 #   ./scripts/run-e2e.sh --grep=@smoke --project=auth-tests   # other args go to Playwright
 #   ./scripts/run-e2e.sh --clean      # Clean up this checkout's e2e containers only
 #
@@ -87,6 +88,12 @@ if [ "$UI_MODE" = true ] || [ "$HEADED" = true ]; then
   HOST_MODE=true
 fi
 
+# The provider spec needs Keycloak and runs its own Playwright project.
+OIDC_MODE=false
+if [ "$TEST_PATTERN" = "oidc" ]; then
+  OIDC_MODE=true
+fi
+
 # Per-checkout stack name (compose project + container name prefix). The e2e-
 # prefix keeps it clear of the dev stack's project (see #403) and of
 # scripts/test-stack.sh tickets.
@@ -106,7 +113,8 @@ fi
 # The project name is this stack's own, so `down -v --remove-orphans` only ever
 # touches this checkout's e2e containers and volumes; the network is external,
 # so compose never removes it.
-COMPOSE=(docker compose -p "$E2E_STACK" -f docker-compose.e2e.yml)
+# --profile oidc: so cleanup removes keycloak-test too; `up` only starts what it names.
+COMPOSE=(docker compose -p "$E2E_STACK" -f docker-compose.e2e.yml --profile oidc)
 
 echo -e "${BLUE}╔══════════════════════════════════════════════════════════════╗${NC}"
 echo -e "${BLUE}║        Semaphore Chat E2E Test Runner                        ║${NC}"
@@ -252,6 +260,28 @@ else
   exit 1
 fi
 
+if [ "$OIDC_MODE" = true ]; then
+  echo -e "${BLUE}🔑 Starting Keycloak...${NC}"
+  "${COMPOSE[@]}" up -d keycloak-test
+  # Asked from the backend's container: the address it will use
+  discovery="http://${E2E_STACK}-keycloak:8080/realms/semaphore/.well-known/openid-configuration"
+  ready=false
+  for ((i = 1; i <= 90; i++)); do
+    if "${COMPOSE[@]}" exec -T backend-test node -e \
+      "fetch('$discovery').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))" >/dev/null 2>&1; then
+      ready=true
+      break
+    fi
+    sleep 2
+  done
+  if [ "$ready" = false ]; then
+    echo -e "${RED}✗ Keycloak failed to start. Logs:${NC}"
+    "${COMPOSE[@]}" logs keycloak-test --tail=50
+    exit 1
+  fi
+  echo -e "${GREEN}✓ Keycloak is ready${NC}"
+fi
+
 # Step 3: Run Playwright tests
 echo ""
 echo -e "${BLUE}🎭 Running Playwright tests...${NC}"
@@ -264,7 +294,12 @@ if [ "$UI_MODE" = true ]; then
 elif [ "$HEADED" = true ]; then
   PLAYWRIGHT_ARGS+=(--headed)
 fi
-if [ "$ALL_BROWSERS" = false ] && [ "$UI_MODE" = false ]; then
+if [ "$OIDC_MODE" = true ]; then
+  export E2E_OIDC=1
+  export E2E_OIDC_ISSUER="http://${E2E_STACK}-keycloak:8080/realms/semaphore"
+  PLAYWRIGHT_ARGS+=(--project=oidc)
+  TEST_PATTERN=""
+elif [ "$ALL_BROWSERS" = false ] && [ "$UI_MODE" = false ]; then
   PLAYWRIGHT_ARGS+=(--project=chromium)
 fi
 if [ -n "$TEST_PATTERN" ]; then
@@ -272,16 +307,34 @@ if [ -n "$TEST_PATTERN" ]; then
 fi
 PLAYWRIGHT_ARGS+=(${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
 
+run_playwright() {
+  if [ "$HOST_MODE" = true ]; then
+    frontend_port="$("${COMPOSE[@]}" port frontend-test 5173 | sed 's/.*://')"
+    echo -e "${YELLOW}Running on the host: npx playwright $* (E2E_BASE_URL=http://localhost:${frontend_port})${NC}"
+    echo ""
+    (cd "$PROJECT_ROOT/frontend" && E2E_BASE_URL="http://localhost:${frontend_port}" npx playwright "$@")
+  else
+    echo -e "${YELLOW}Running in Docker: playwright $*${NC}"
+    echo ""
+    # `-e NAME` passes a variable on only when it is set here
+    "${COMPOSE[@]}" run --rm -e E2E_OIDC -e E2E_OIDC_ISSUER playwright /app/node_modules/.bin/playwright "$@"
+  fi
+}
+
 TEST_EXIT_CODE=0
-if [ "$HOST_MODE" = true ]; then
-  frontend_port="$("${COMPOSE[@]}" port frontend-test 5173 | sed 's/.*://')"
-  echo -e "${YELLOW}Running on the host: npx playwright ${PLAYWRIGHT_ARGS[*]} (E2E_BASE_URL=http://localhost:${frontend_port})${NC}"
-  echo ""
-  (cd "$PROJECT_ROOT/frontend" && E2E_BASE_URL="http://localhost:${frontend_port}" npx playwright "${PLAYWRIGHT_ARGS[@]}") || TEST_EXIT_CODE=$?
+if [ "$OIDC_MODE" = true ]; then
+  # The spec ends with password sign-in off. The server command turns it back
+  # on, and the rest of the spec checks that it did.
+  run_playwright "${PLAYWRIGHT_ARGS[@]}" --grep-invert @after-server-command || TEST_EXIT_CODE=$?
+  if [ $TEST_EXIT_CODE -eq 0 ]; then
+    echo -e "${BLUE}🔧 semaphore-admin enable-password-login${NC}"
+    "${COMPOSE[@]}" exec -T backend-test node dist/src/scripts/semaphore-admin.js enable-password-login || TEST_EXIT_CODE=$?
+  fi
+  if [ $TEST_EXIT_CODE -eq 0 ]; then
+    run_playwright "${PLAYWRIGHT_ARGS[@]}" --grep @after-server-command || TEST_EXIT_CODE=$?
+  fi
 else
-  echo -e "${YELLOW}Running in Docker: playwright ${PLAYWRIGHT_ARGS[*]}${NC}"
-  echo ""
-  "${COMPOSE[@]}" run --rm playwright /app/node_modules/.bin/playwright "${PLAYWRIGHT_ARGS[@]}" || TEST_EXIT_CODE=$?
+  run_playwright "${PLAYWRIGHT_ARGS[@]}" || TEST_EXIT_CODE=$?
 fi
 
 echo ""

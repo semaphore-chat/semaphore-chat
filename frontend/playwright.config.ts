@@ -50,8 +50,24 @@ export default defineConfig({
       // Anchored at e2e/: Playwright matches these against the absolute path,
       // so a bare /voice\// also matched every spec in a checkout whose
       // directory name ends in "voice" (e.g. a semaphore-chat-wt-voice worktree).
-      testIgnore: [/\/e2e\/auth\.spec\.ts$/, /\/e2e\/voice\//],
+      testIgnore: [/\/e2e\/auth\.spec\.ts$/, /\/e2e\/voice\//, /\/e2e\/oidc\.spec\.ts$/],
     },
+
+    // Sign-in with an identity provider, against a real one. Only there when
+    // `scripts/run-e2e.sh oidc` set it up: it needs Keycloak, and it changes
+    // how the whole instance signs people in.
+    ...(process.env.E2E_OIDC
+      ? [
+          {
+            name: 'oidc',
+            use: { ...devices['Desktop Chrome'] },
+            testMatch: /\/e2e\/oidc\.spec\.ts$/,
+            // Each step builds on the last one
+            retries: 0,
+            timeout: 90 * 1000,
+          },
+        ]
+      : []),
 
     // Token delivery on Firefox, whose page script can send what Chromium's
     // can't. Only this spec, so the normal E2E runtime doesn't grow; Chromium

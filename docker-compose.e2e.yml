@@ -76,6 +76,8 @@ services:
       # through the frontend's dev proxy), so the per-address WebSocket
       # connection limit (10 a minute) would refuse a busy run's page loads
       - WS_CONNECTION_RATE_LIMIT=1000
+      # The oidc spec's provider (keycloak-test) is plain HTTP on the test network
+      - OIDC_ALLOW_INSECURE_HTTP=true
       # LiveKit - placeholder values for E2E (not testing voice/video)
       - LIVEKIT_URL=wss://e2e-test.livekit.cloud
       - LIVEKIT_API_KEY=e2e-test-api-key
@@ -119,6 +121,21 @@ services:
     working_dir: /app/frontend
     depends_on:
       - backend-test
+
+  # The identity provider for e2e/oidc.spec.ts (`scripts/run-e2e.sh oidc`
+  # starts it; no other run does). The browser and the backend both reach it as
+  # http://<E2E_STACK>-keycloak:8080, so one issuer address works for both. The
+  # realm, its client and its test users are imported from a file.
+  keycloak-test:
+    profiles: ["oidc"]
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+    container_name: ${E2E_STACK:-semaphore-e2e}-keycloak
+    command: start-dev --import-realm
+    environment:
+      KC_HOSTNAME: http://${E2E_STACK:-semaphore-e2e}-keycloak:8080
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ./frontend/e2e/assets/keycloak-realm.json:/opt/keycloak/data/import/semaphore-realm.json:ro
 
   # Playwright test runner (scripts/run-e2e.sh runs it with `compose run`).
   # It shares frontend-test's network namespace, so the browser opens the app
