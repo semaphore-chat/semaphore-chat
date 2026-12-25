@@ -103,7 +103,10 @@ export class WebsocketService {
 
     try {
       const wireArgs = args.map((arg) => toWirePayload(arg)) as typeof args;
-      this.server.to(room).except(except).emit(event, ...wireArgs);
+      this.server
+        .to(room)
+        .except(except)
+        .emit(event, ...wireArgs);
       return true;
     } catch (error) {
       this.logger.error(

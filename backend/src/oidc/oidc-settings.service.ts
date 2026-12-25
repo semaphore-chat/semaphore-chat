@@ -229,8 +229,7 @@ export class OidcSettingsService {
       !passwordsNext &&
       !dto.confirmProviderChange &&
       next.enabled &&
-      setupNext !==
-        providerSetupHash(current, this.baseUrl(current.publicUrl))
+      setupNext !== providerSetupHash(current, this.baseUrl(current.publicUrl))
     ) {
       throw new BadRequestException(
         'Password sign-in is off, so nobody could sign in if these provider settings are wrong. Confirm the change to save it.',

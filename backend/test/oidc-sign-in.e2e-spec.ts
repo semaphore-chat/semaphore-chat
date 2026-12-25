@@ -768,7 +768,7 @@ describe('OIDC sign-in (e2e)', () => {
       await run(
         { name, args: [] },
         {
-          db: db as unknown as Parameters<typeof run>[1]['db'],
+          db: db,
           env: process.env,
           log: (line) => lines.push(line),
           sessions: { connect: jest.fn(), end: jest.fn() },

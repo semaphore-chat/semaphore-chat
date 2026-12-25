@@ -17,10 +17,7 @@ import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 import { LoginResponseDto } from '@/auth/dto/auth-response.dto';
 import { Public } from '@/auth/public.decorator';
 import { SignInClient } from '@/auth/client-type.util';
-import {
-  getDeviceInfo,
-  respondWithNewSession,
-} from '@/auth/session-response';
+import { getDeviceInfo, respondWithNewSession } from '@/auth/session-response';
 import { AuthenticatedRequest } from '@/types';
 import {
   AuthMethodsResponseDto,

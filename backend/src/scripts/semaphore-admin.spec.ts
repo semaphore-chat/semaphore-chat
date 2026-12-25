@@ -333,10 +333,22 @@ describe('semaphore-admin', () => {
   });
 
   describe('a link removed while disabling passwords', () => {
+    it('keeps password sign-in on until an owner signed in with the settings', async () => {
+      const { db, call } = setup();
+      db.user.count.mockResolvedValueOnce(1).mockResolvedValue(0);
+      await expect(call('disable-password-login')).rejects.toThrow(
+        'Sign in once with your provider first, then turn passwords off.',
+      );
+      expect(db.instanceSettings.updateMany).not.toHaveBeenCalled();
+    });
+
     it('keeps password sign-in on', async () => {
       const { db, call } = setup();
-      // Linked when first looked, gone once the settings row is held
-      db.user.count.mockResolvedValueOnce(1).mockResolvedValue(0);
+      // Linked and signed in when first looked, gone once the settings row is held
+      db.user.count
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(1)
+        .mockResolvedValue(0);
       await expect(call('disable-password-login')).rejects.toThrow(
         'no owner is linked',
       );

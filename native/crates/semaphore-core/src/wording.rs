@@ -386,7 +386,10 @@ mod sign_in_tests {
         assert!(remove_provider_link_description(false, true).contains("Reset password"));
         assert!(remove_provider_link_description(true, false).contains("Password sign-in is off"));
         let neither = remove_provider_link_description(false, false);
-        assert!(neither.contains("can't connect again until you set one"), "{neither}");
+        assert!(
+            neither.contains("can't connect again until you set one"),
+            "{neither}"
+        );
         assert!(!neither.contains("turned back on"), "{neither}");
     }
 }

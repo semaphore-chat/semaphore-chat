@@ -12,12 +12,7 @@ import { randomBytes } from 'crypto';
 import { Logger } from '@nestjs/common';
 import type { FactoryProvider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import {
-  InstanceRole,
-  OidcSettings,
-  Prisma,
-  PrismaClient,
-} from '@prisma/client';
+import { OidcSettings, Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { ServerEvents } from '@semaphore-chat/shared';
