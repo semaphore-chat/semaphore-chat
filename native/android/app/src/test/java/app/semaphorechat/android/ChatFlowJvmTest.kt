@@ -193,7 +193,7 @@ class ChatFlowJvmTest {
             composer.attach(listOf(notes.picked, data.picked))
             assertEquals(listOf("notes.txt", "data.bin"), composer.state.value.files.map { it.name })
             assertEquals(0, reads[0])
-            composer.onDraftChange(TextFieldValue("two files", TextRange(9)))
+            composer.userTypes(TextFieldValue("two files", TextRange(9)))
             composer.sendAndDraw()
             assertTrue("the tray clears at once", composer.state.value.files.isEmpty())
             until("the message with both files") {
@@ -226,14 +226,14 @@ class ChatFlowJvmTest {
 
             // A file that can't be read when sent: nothing goes, and text and file come back.
             composer.attach(listOf(PickedFile("gone.txt", 3, "text/plain") { throw UnreadableFile("gone.txt") }))
-            composer.onDraftChange(TextFieldValue("with a lost file", TextRange(16)))
+            composer.userTypes(TextFieldValue("with a lost file", TextRange(16)))
             composer.sendAndDraw()
             until("the draft back") { composer.draft.text == "with a lost file" }
             assertEquals(listOf("gone.txt"), composer.state.value.files.map { it.name })
             assertEquals("Couldn't read \"gone.txt\"", composer.state.value.fileProblem)
             assertFalse("nothing sent", "with a lost file" in requestLog())
             composer.removeFile(0)
-            composer.onDraftChange(TextFieldValue())
+            composer.userTypes(TextFieldValue())
             assertTrue(composer.state.value.files.isEmpty())
 
             // A pick the picker's provider refused: the tray says so instead of dropping it.
@@ -244,7 +244,7 @@ class ChatFlowJvmTest {
             // An upload that fails stays on its row with why; Retry sends it again.
             control("fail_route", """{"operationId":"FileUploadController_uploadFile","status":500,"code":"INTERNAL"}""")
             composer.attach(listOf(MemoryFile("retry.txt", "again".toByteArray()).picked))
-            composer.onDraftChange(TextFieldValue("upload fails", TextRange(12)))
+            composer.userTypes(TextFieldValue("upload fails", TextRange(12)))
             composer.sendAndDraw()
             until("the failed upload") { last()?.let { words(it) == "upload fails" && it.uploads.singleOrNull()?.failed != null } == true }
             chat.retryUpload(last()!!.clientNonce!!, last()!!.uploads.single().id)
@@ -255,7 +255,7 @@ class ChatFlowJvmTest {
             // Removed instead: the message settles with no file.
             control("fail_route", """{"operationId":"FileUploadController_uploadFile","status":500,"code":"INTERNAL"}""")
             composer.attach(listOf(MemoryFile("drop.txt", "never".toByteArray()).picked))
-            composer.onDraftChange(TextFieldValue("upload dropped", TextRange(14)))
+            composer.userTypes(TextFieldValue("upload dropped", TextRange(14)))
             composer.sendAndDraw()
             until("the second failed upload") { last()?.let { words(it) == "upload dropped" && it.uploads.singleOrNull()?.failed != null } == true }
             chat.removeUpload(last()!!.clientNonce!!, last()!!.uploads.single().id)
@@ -329,7 +329,7 @@ class ChatFlowJvmTest {
             control("delay_route", """{"operationId":"MessagesController_findAllForChannel","ms":3000}""")
             control("fail_next_send", """{"code":"RATE_LIMITED"}""")
             chat.open()
-            composer.onDraftChange(TextFieldValue("early words", TextRange(11)))
+            composer.userTypes(TextFieldValue("early words", TextRange(11)))
             composer.sendAndDraw()
             until("the text back") { composer.draft.text == "early words" }
             assertEquals("still loading", ChatFace.Loading, chat.state.value.face)
@@ -357,8 +357,8 @@ class ChatFlowJvmTest {
             // Typing out: "started" once while keys arrive within the interval, "stopped" on send.
             val startedBefore = clientEvents("typingStart")
             val stoppedBefore = clientEvents("typingStop")
-            composer.onDraftChange(TextFieldValue("h", TextRange(1)))
-            composer.onDraftChange(TextFieldValue("hello from the composer", TextRange(23)))
+            composer.userTypes(TextFieldValue("h", TextRange(1)))
+            composer.userTypes(TextFieldValue("hello from the composer", TextRange(23)))
             until("the typing signal") { clientEvents("typingStart") == startedBefore + 1 }
             composer.sendAndDraw()
             until("the sent row") { last()?.let(::words) == "hello from the composer" }
@@ -366,41 +366,41 @@ class ChatFlowJvmTest {
             until("confirmed") { last()!!.state == MessageState.Sent }
             assertEquals("only one start", startedBefore + 1, clientEvents("typingStart"))
             // Cleared by hand: "stopped" too.
-            composer.onDraftChange(TextFieldValue("x", TextRange(1)))
-            composer.onDraftChange(TextFieldValue(""))
+            composer.userTypes(TextFieldValue("x", TextRange(1)))
+            composer.userTypes(TextFieldValue(""))
             until("the stop on clearing") { clientEvents("typingStop") == stoppedBefore + 2 }
 
             // The interval, on the composer's own clock: a second "started" only 3 s on.
             var now = 1_000_000L
             val timed = ComposerStore(Conversation.Channel(channelId), communityId, channelId, core, scope) { now }
             val base = clientEvents("typingStart")
-            timed.onDraftChange(TextFieldValue("a", TextRange(1)))
+            timed.userTypes(TextFieldValue("a", TextRange(1)))
             until("the first start") { clientEvents("typingStart") == base + 1 }
             now += TYPING_EVERY_MS - 1
-            timed.onDraftChange(TextFieldValue("ab", TextRange(2)))
+            timed.userTypes(TextFieldValue("ab", TextRange(2)))
             now += 1
-            timed.onDraftChange(TextFieldValue("abc", TextRange(3)))
+            timed.userTypes(TextFieldValue("abc", TextRange(3)))
             until("the start 3 s on") { clientEvents("typingStart") == base + 2 }
-            timed.onDraftChange(TextFieldValue(""))
+            timed.userTypes(TextFieldValue(""))
             timed.close()
             assertEquals("none inside the interval", base + 2, clientEvents("typingStart"))
 
             // A blank draft sends nothing; padding is trimmed, as the web and desktop do.
-            composer.onDraftChange(TextFieldValue("   \n  "))
+            composer.userTypes(TextFieldValue("   \n  "))
             composer.sendAndDraw()
             assertEquals("   \n  ", composer.draft.text)
-            composer.onDraftChange(TextFieldValue("\n  padded words  \n\n"))
+            composer.userTypes(TextFieldValue("\n  padded words  \n\n"))
             composer.sendAndDraw()
             until("the trimmed row") { last()?.let { words(it) == "padded words" && it.state == MessageState.Sent } == true }
 
             // A lone surrogate (half an emoji) is sent as U+FFFD, through the real FFI, not a crash.
-            composer.onDraftChange(TextFieldValue("lone \uD83D half"))
+            composer.userTypes(TextFieldValue("lone \uD83D half"))
             composer.sendAndDraw()
             until("the lone surrogate row") { last()?.let { words(it) == "lone � half" && it.state == MessageState.Sent } == true }
 
             // Delete throws a failed one away.
             control("fail_next_send", """{"code":"RATE_LIMITED"}""")
-            composer.onDraftChange(TextFieldValue("throw me away", TextRange(13)))
+            composer.userTypes(TextFieldValue("throw me away", TextRange(13)))
             composer.sendAndDraw()
             until("the second failed row") { last()?.let { words(it) == "throw me away" && it.state is MessageState.Failed } == true }
             chat.discardSend(last()!!.clientNonce!!)
@@ -408,14 +408,14 @@ class ChatFlowJvmTest {
 
             // Mentions: "@" lists members; picking one after an emoji sends a user mention whose
             // byte range core reads back as that member's name.
-            composer.onDraftChange(TextFieldValue("👩‍👩‍👧 hi @", TextRange("👩‍👩‍👧 hi @".length)))
+            composer.userTypes(TextFieldValue("👩‍👩‍👧 hi @", TextRange("👩‍👩‍👧 hi @".length)))
             until("member suggestions") { composer.state.value.suggestions.any { it.kind == SuggestionKind.User && it.id != meId } }
             val member = composer.state.value.suggestions.first { it.kind == SuggestionKind.User && it.id != meId }
             composer.pick(member)
             assertEquals("👩‍👩‍👧 hi ${member.insertText} ", composer.draft.text)
             assertEquals(composer.draft.text.length, composer.draft.selection.end)
             assertTrue("picking closes the list", composer.state.value.suggestions.isEmpty())
-            composer.onDraftChange(composer.draft.copy(text = composer.draft.text + "😀 look"))
+            composer.userTypes(composer.draft.copy(text = composer.draft.text + "😀 look"))
             composer.sendAndDraw()
             until("the mention confirmed") { last()?.let { it.state == MessageState.Sent && words(it).startsWith("👩‍👩‍👧 hi") } == true }
             val mention = last()!!.pieces.single { it.kind is PieceKind.Mention }
@@ -431,7 +431,7 @@ class ChatFlowJvmTest {
             var typed = "ping "
             for (c in member.insertText + " in #" + channelName) {
                 typed += c
-                composer.onDraftChange(TextFieldValue(typed, TextRange(typed.length)))
+                composer.userTypes(TextFieldValue(typed, TextRange(typed.length)))
             }
             composer.sendAndDraw()
             until("the typed mentions confirmed") { last()?.let { it.state == MessageState.Sent && words(it).startsWith("ping") } == true }
@@ -450,7 +450,7 @@ class ChatFlowJvmTest {
             until("the community's emoji") { core.customEmoji(communityId).emojis.isNotEmpty() }
             val emoji = core.customEmoji(communityId).emojis.first()
             val emojiSpansBefore = Regex("\"EMOJI\"[^{}]*\"${emoji.id}\"|\"${emoji.id}\"[^{}]*\"EMOJI\"").findAll(requestLog()).count()
-            composer.onDraftChange(TextFieldValue("look :${emoji.name}: ok", TextRange(("look :${emoji.name}: ok").length)))
+            composer.userTypes(TextFieldValue("look :${emoji.name}: ok", TextRange(("look :${emoji.name}: ok").length)))
             composer.sendAndDraw()
             until("the emoji message confirmed") { last()?.let { it.state == MessageState.Sent && it.copyText.startsWith("look :${emoji.name}:") } == true }
             assertEquals(
@@ -463,9 +463,9 @@ class ChatFlowJvmTest {
                 Regex("\"EMOJI\"[^{}]*\"${emoji.id}\"|\"${emoji.id}\"[^{}]*\"EMOJI\"").findAll(requestLog()).count() > emojiSpansBefore,
             )
             // "#" lists channels.
-            composer.onDraftChange(TextFieldValue("#", TextRange(1)))
+            composer.userTypes(TextFieldValue("#", TextRange(1)))
             until("channel suggestions") { composer.state.value.suggestions.any { it.kind == SuggestionKind.Channel } }
-            composer.onDraftChange(TextFieldValue(""))
+            composer.userTypes(TextFieldValue(""))
             assertTrue(composer.state.value.suggestions.isEmpty())
 
             // A timeout replaces the composer and counts down on the composer's clock, while shown.
@@ -489,10 +489,10 @@ class ChatFlowJvmTest {
             control("time_out", """{"communityId":"$communityId","userId":"$meId","seconds":0}""")
 
             // Drafts are per channel and stay while the app runs.
-            composer.onDraftChange(TextFieldValue("half a thought", TextRange(14)))
+            composer.userTypes(TextFieldValue("half a thought", TextRange(14)))
             val other = store.composer(communityId, "another-channel")
             assertEquals("", other.draft.text)
-            other.onDraftChange(TextFieldValue("elsewhere", TextRange(9)))
+            other.userTypes(TextFieldValue("elsewhere", TextRange(9)))
             assertTrue(store.composer(communityId, channelId) === composer)
             assertEquals("half a thought", store.composer(communityId, channelId).draft.text)
             assertEquals("elsewhere", store.composer(communityId, "another-channel").draft.text)

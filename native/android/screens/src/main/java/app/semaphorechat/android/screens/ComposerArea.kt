@@ -48,6 +48,7 @@ import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.chat.ComposerBanner
 import app.semaphorechat.android.kit.chat.ComposerField
+import app.semaphorechat.android.kit.chat.ComposerFieldHandle
 import app.semaphorechat.android.kit.chat.ComposerNotice
 import app.semaphorechat.android.kit.chat.ComposerNoticeAction
 import app.semaphorechat.android.kit.chat.ComposerText
@@ -111,6 +112,7 @@ internal fun ComposerArea(
         }
     }
     val fieldFocus = remember { FocusRequester() }
+    val field = remember { ComposerFieldHandle() }
     val panelFocus = remember { FocusRequester() }
     // Whether the panel was open, and whether the field's own focus closed it (then focus is
     // already where the reader put it).
@@ -192,7 +194,13 @@ internal fun ComposerArea(
                         )
                     },
                     shown = ComposerCaps.SUGGESTIONS_SHOWN,
-                    onPick = { index -> suggestions.getOrNull(index)?.let(actions.onPickMention) },
+                    onPick = { index ->
+                        suggestions.getOrNull(index)?.let {
+                            // The pick goes into what is typed by now.
+                            field.flush()
+                            actions.onPickMention(it)
+                        }
+                    },
                     // Measured after the field: with the keyboard up the list gets only what is
                     // left, and never squeezes the field and Send.
                     modifier = Modifier.weight(1f, fill = false),
@@ -261,6 +269,8 @@ internal fun ComposerArea(
                     value = draft,
                     onValueChange = actions.onDraftChange,
                     onShown = actions.onDraftShown,
+                    onContent = composer.onContent,
+                    handle = field,
                     placeholder = when {
                         mode is ComposerMode.Editing -> ComposerText.EDIT_PLACEHOLDER
                         placeholder != null -> placeholder
@@ -348,7 +358,7 @@ internal fun ComposerArea(
                         } else {
                             EmojiPicker(
                                 emoji,
-                                onPick = { cell -> actions.onDraftChange(insertAtCaret(draft, cell.insertText())) },
+                                onPick = { cell -> field.edit { insertAtCaret(it, cell.insertText()) } },
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                                 focusRequester = panelFocus,
                             )

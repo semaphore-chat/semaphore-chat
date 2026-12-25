@@ -95,6 +95,8 @@ class UnreadableFile(
     val tooLarge: Boolean = false,
 ) : IOException("unreadable file")
 
+fun tooManyFiles(): String = "Maximum ${ComposerCaps.MAX_FILES} files per message"
+
 /**
  * Why picking [picked] on top of [queued] files is refused, as desktop's `attachment_problem` says
  * it, or null: attaching turned off here, a file over the server's size limit, or too many files.
@@ -114,7 +116,7 @@ fun attachProblem(
     picked.firstOrNull { (it.sizeBytes ?: 0) > limitOf(it) }?.let {
         return "File \"${it.name}\" exceeds the ${fileSizeText(limitOf(it))} size limit"
     }
-    if (queued + picked.size > ComposerCaps.MAX_FILES) return "Maximum ${ComposerCaps.MAX_FILES} files per message"
+    if (queued + picked.size > ComposerCaps.MAX_FILES) return tooManyFiles()
     return null
 }
 

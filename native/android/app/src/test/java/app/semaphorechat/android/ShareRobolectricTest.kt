@@ -86,6 +86,16 @@ class ShareRobolectricTest {
     }
 
     @Test
+    fun aPasteNeverReadsTheAppsOwnFiles() {
+        val intake = contentIntake(app)
+        val private = Uri.parse("file:///data/data/$own/shared_prefs/secrets.xml")
+        val sources = intake.sources(listOf(private, Uri.parse("content://$own.files/x"), photo), "image/png").map { it() }
+        assertEquals(listOf(true, true, false), sources.map { it === REFUSED_SOURCE })
+        assertEquals("a sender that names no type gets the paste's", "image/png", sources[2].mimeType)
+        assertEquals(outgoingDir(app), intake.dir)
+    }
+
+    @Test
     fun filePathsAndTheAppsOwnProvidersAreRefused() {
         val private = Uri.parse("file:///data/data/$own/shared_prefs/secrets.xml")
         val ours = Uri.parse("content://$own.files/open/a.pdf")

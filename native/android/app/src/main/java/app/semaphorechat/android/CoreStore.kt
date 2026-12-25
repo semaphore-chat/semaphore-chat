@@ -146,6 +146,8 @@ class CoreStore(
     private val inForeground: () -> Boolean = { false },
     /** Told of each send a composer prepares ([UploadWatch] in the app). */
     private val sends: SendWatch = SendWatch.None,
+    /** Reads what is pasted into a composer (the app's content resolver); null in the tests that don't. */
+    private val intake: ContentIntake? = null,
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
@@ -807,7 +809,7 @@ class CoreStore(
     fun composer(communityId: String, channelId: String): ComposerStore {
         val conversation = Conversation.Channel(channelId)
         return synchronized(composers) {
-            composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation), sends = sends) }
+            composers.getOrPut(conversation) { ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation), sends = sends, intake = intake) }
         }
     }
 
@@ -815,7 +817,7 @@ class CoreStore(
     fun dmComposer(dmId: String): ComposerStore {
         val conversation = Conversation.DirectMessage(dmId)
         return synchronized(composers) {
-            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope, onEditFailed = editFailed(conversation), sends = sends) }
+            composers.getOrPut(conversation) { ComposerStore(conversation, null, null, core, scope, onEditFailed = editFailed(conversation), sends = sends, intake = intake) }
         }
     }
 
@@ -828,7 +830,7 @@ class CoreStore(
         val conversation = Conversation.Thread(parentMessageId)
         return synchronized(composers) {
             composers.getOrPut(conversation) {
-                ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation), sends = sends)
+                ComposerStore(conversation, communityId, channelId, core, scope, onEditFailed = editFailed(conversation), sends = sends, intake = intake)
             }
         }
     }
