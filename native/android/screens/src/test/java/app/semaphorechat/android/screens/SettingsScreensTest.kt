@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.screens.SignInMethodsModel
+import app.semaphorechat.android.screens.SignInMethodsContent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -156,6 +158,34 @@ class SettingsScreensTest {
         assertEquals(listOf("b"), asked)
         rule.onNodeWithText(SettingsText.SIGN_OUT_OTHERS).performClick()
         assertEquals(1, others)
+    }
+
+    @Test
+    fun signInMethodsShowOnlyWhereThereAreSomeAndOpenTheWebPage() {
+        val sessions = Load.Ready(listOf(SessionItem("a", "Pixel", "Active now", current = true)))
+        var model by mutableStateOf(SessionsModel(sessions))
+        val opened = mutableListOf<String>()
+        themed { SessionsScreen(model, SessionsActions(onChangeSignIn = { opened += it }), onBack = {}) }
+        rule.onNodeWithText("Sign-in methods").assertDoesNotExist()
+
+        val content = SignInMethodsContent(
+            passwordLine = "Set",
+            providerLabel = "Sign-in provider",
+            providerLine = "Connected as ada@example.com",
+            connected = "Connected",
+            changeLabel = "Change in browser",
+            changeUrl = "https://chat.example.com/#/settings/sessions",
+        )
+        model = SessionsModel(sessions, signIn = SignInMethodsModel("Sign-in methods", Load.Ready(content), "Couldn't load"))
+        rule.waitForIdle()
+        rule.onNodeWithText("Connected as ada@example.com").assertExists()
+        rule.onNodeWithText("Change in browser").performScrollTo().performClick()
+        assertEquals(listOf("https://chat.example.com/#/settings/sessions"), opened)
+
+        model = model.copy(signIn = model.signIn!!.copy(content = Load.Ready(content.copy(changeUrl = null, note = "Ask an administrator."))))
+        rule.waitForIdle()
+        rule.onNodeWithText("Ask an administrator.").assertExists()
+        rule.onNodeWithText("Change in browser").assertDoesNotExist()
     }
 
     @Test

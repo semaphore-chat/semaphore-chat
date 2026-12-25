@@ -15,7 +15,9 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, SessionRow};
-use semaphore_core::wording::{CHANGE_IN_BROWSER, SIGN_IN_METHODS, SIGN_IN_PROVIDER};
+use semaphore_core::wording::{
+    CHANGE_IN_BROWSER, CONNECTED, SIGN_IN_METHODS, SIGN_IN_METHODS_FAILED, SIGN_IN_PROVIDER,
+};
 use semaphore_design::LoungeIcon;
 
 /// The row's name: the device the server recorded, or "Unknown device".
@@ -158,7 +160,7 @@ impl SessionsSettings {
             LoadState::Failed { .. } => group
                 .child(error_block(
                     "sign-in-methods-retry",
-                    "Couldn't load your sign-in methods",
+                    SIGN_IN_METHODS_FAILED,
                     "Check your connection and try again.",
                     cx.listener(|_, _, _, cx| cx.emit(SessionsEvent::Retry)),
                     cx,
@@ -171,7 +173,7 @@ impl SessionsSettings {
                 let provider = row("sign-in-provider", SIGN_IN_PROVIDER, &methods.provider_line);
                 let provider = if methods.connected {
                     provider
-                        .trailing(Pill::new("Connected").tone(PillTone::Positive))
+                        .trailing(Pill::new(CONNECTED).tone(PillTone::Positive))
                         .trailing_label("connected")
                 } else {
                     provider

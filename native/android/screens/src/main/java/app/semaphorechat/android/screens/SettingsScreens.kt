@@ -52,6 +52,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.PillTone
+import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
@@ -1030,6 +1032,7 @@ fun SessionsScreen(model: SessionsModel, actions: SessionsActions, onBack: () ->
             )
         }
         Text(SettingsText.SESSIONS_DESCRIPTION, tone = TextTone.Secondary)
+        model.signIn?.let { SignInMethods(it, actions) }
         when (val sessions = model.sessions) {
             Load.Loading -> SectionSkeleton(SettingsText.SESSIONS_LOADING, rows = 3)
             is Load.Failed -> Alert(
@@ -1041,6 +1044,35 @@ fun SessionsScreen(model: SessionsModel, actions: SessionsActions, onBack: () ->
         }
     }
     SessionConfirmDialog(model.confirm, actions)
+}
+
+/** How this account can sign in; changing it is the web page's job. */
+@Composable
+private fun SignInMethods(model: SignInMethodsModel, actions: SessionsActions) {
+    SettingsGroup(model.title) {
+        when (val content = model.content) {
+            Load.Loading -> SectionSkeleton(model.title, rows = 2)
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                content.message,
+                title = model.failed,
+                action = AlertAction(SettingsText.TRY_AGAIN, actions.onRetry),
+            )
+            is Load.Ready -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                val methods = content.value
+                ListRow(SignInText.PASSWORD, secondary = methods.passwordLine)
+                ListRow(
+                    methods.providerLabel,
+                    secondary = methods.providerLine,
+                    trailing = methods.connected?.let { tag -> { Pill(tag, tone = PillTone.Positive, small = true) } },
+                )
+                methods.note?.let { Text(it, tone = TextTone.Secondary) }
+                methods.changeUrl?.let { url ->
+                    Button(methods.changeLabel, onClick = { actions.onChangeSignIn(url) }, fullWidth = true)
+                }
+            }
+        }
+    }
 }
 
 @Composable

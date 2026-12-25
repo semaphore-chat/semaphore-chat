@@ -42,6 +42,14 @@ private fun signIn(state: SignInState, browser: BrowserSignIn = BrowserSignIn.Id
     SignInScreen(state, ignore, ignore, none, none, none, none, browser = browser)
 }
 
+/** A server with its own sign-in provider; a server older than the feature draws as `BROWSER`. */
+private val PROVIDER = BROWSER.copy(browserLabel = "Sign in with Acme")
+
+/** The same with password sign-in off (core then offers no reset and no registration). */
+private val PROVIDER_ONLY = PROVIDER.copy(passwordSignIn = false, canRegister = false, passwordReset = false)
+
+private const val LONG_PROVIDER = "Sign in with the Northwind Makers Guild single sign-on service"
+
 private fun register(state: RegisterState) = @androidx.compose.runtime.Composable {
     RegisterScreen(state, ignore, ignore, ignore, ignore, none, none)
 }
@@ -87,6 +95,38 @@ val AUTH_STORIES: List<Story> = listOf(
     ),
     Story("screen-sign-in-browser-long-name", signIn(SignInState(LONG.copy(browserSignIn = true)), BrowserSignIn.Waiting)),
     Story("screen-sign-in-browser-insecure", signIn(SignInState(PLAIN.copy(browserSignIn = true)))),
+    Story("screen-sign-in-provider", signIn(SignInState(PROVIDER))),
+    Story("screen-sign-in-provider-only", signIn(SignInState(PROVIDER_ONLY))),
+    Story("screen-sign-in-provider-only-waiting", signIn(SignInState(PROVIDER_ONLY), BrowserSignIn.Waiting)),
+    Story(
+        "screen-sign-in-provider-only-cancelled",
+        signIn(SignInState(PROVIDER_ONLY), BrowserSignIn.Failed(BrowserSignInText.DENIED, cancelled = true)),
+    ),
+    Story(
+        "screen-sign-in-provider-only-no-browser",
+        signIn(SignInState(PROVIDER_ONLY), BrowserSignIn.Failed(BrowserSignInText.NO_BROWSER_NO_PASSWORD)),
+    ),
+    Story("screen-sign-in-provider-long-label", signIn(SignInState(PROVIDER_ONLY.copy(browserLabel = LONG_PROVIDER)))),
+    Story(
+        "screen-sign-in-password-off-refused",
+        signIn(
+            SignInState(
+                PROVIDER_ONLY,
+                error = "Password sign-in is turned off on this server. Use the other sign-in button.",
+            ),
+        ),
+    ),
+    Story(
+        "screen-sign-in-no-way",
+        signIn(
+            SignInState(
+                PROVIDER_ONLY.copy(
+                    browserSignIn = false,
+                    noWayText = "Password sign-in is turned off on this server, and it offers this app no other way to sign in. Ask an administrator.",
+                ),
+            ),
+        ),
+    ),
     Story("screen-sign-in-invite") {
         SignInScreen(SignInState(SERVER), ignore, ignore, none, none, none, none, inviteWaiting = true)
     },

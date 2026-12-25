@@ -676,10 +676,33 @@ sealed interface SessionConfirm {
     data class Others(val count: Int, override val busy: Boolean = false, override val error: String? = null) : SessionConfirm
 }
 
+/** "Sign-in methods" on a server with a sign-in provider; every sentence is core's. */
+data class SignInMethodsModel(
+    val title: String,
+    val content: Load<SignInMethodsContent>,
+    /** The alert's title when the read failed. */
+    val failed: String,
+)
+
+data class SignInMethodsContent(
+    val passwordLine: String,
+    val providerLabel: String,
+    val providerLine: String,
+    /** The provider row's tag; null when the account isn't connected. */
+    val connected: String? = null,
+    /** Why the connection can't be changed. */
+    val note: String? = null,
+    val changeLabel: String,
+    /** The web page that changes it; null when there is nothing to change there. */
+    val changeUrl: String? = null,
+)
+
 data class SessionsModel(
     val sessions: Load<List<SessionItem>> = Load.Loading,
     val confirm: SessionConfirm? = null,
     val notice: SettingsNotice? = null,
+    /** Null on a server without a sign-in provider. */
+    val signIn: SignInMethodsModel? = null,
 ) {
     val others: List<SessionItem> get() = (sessions as? Load.Ready)?.value.orEmpty().filter { !it.current }
 }
@@ -691,6 +714,8 @@ class SessionsActions(
     val onCancel: () -> Unit = {},
     val onDismissNotice: () -> Unit = {},
     val onRetry: () -> Unit = {},
+    /** "Change in browser" under the sign-in methods. */
+    val onChangeSignIn: (String) -> Unit = {},
 )
 
 /**

@@ -41,6 +41,12 @@ data class ServerSummary(
     val passwordReset: Boolean,
     /** The server's sign-in page hands a code back to this app: sign-in offers "Sign in with browser". */
     val browserSignIn: Boolean = false,
+    /** Password sign-in is on: the username and password fields show. */
+    val passwordSignIn: Boolean = true,
+    /** The browser button's words: the server's own for its sign-in provider (core's). */
+    val browserLabel: String = BrowserSignInText.BUTTON,
+    /** Core's words when passwords are off and the server offers this app no other way in. */
+    val noWayText: String? = null,
 ) {
     /** Plain `http://`: passwords and messages cross the network readable. */
     val insecure: Boolean get() = url.startsWith("http://", ignoreCase = true)

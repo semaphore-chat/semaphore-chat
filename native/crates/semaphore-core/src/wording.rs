@@ -156,6 +156,13 @@ pub const NOT_CONNECTED: &str = "Not connected";
 pub const LINKED_TO_PROVIDER: &str = "Linked to the provider";
 pub const NO_PASSWORD: &str = "No password";
 pub const REMOVE_PROVIDER_LINK: &str = "Remove provider link";
+/// Under the owner's "Sign-in" page title: the one place the interface says "OIDC", since an
+/// owner needs the term to set up their provider.
+pub const SIGN_IN_SETTINGS_CAPTION: &str =
+    "Let people sign in with your own identity provider, using OpenID Connect (OIDC).";
+pub const SIGN_IN_SETTINGS_FAILED: &str = "Couldn't load the sign-in settings";
+pub const SIGN_IN_METHODS_FAILED: &str = "Couldn't load your sign-in methods";
+pub const CONNECTED: &str = "Connected";
 /// The button that opens the web page where sign-in is changed.
 pub const CHANGE_IN_BROWSER: &str = "Change in browser";
 /// Added to "delete this user" while a provider is on.

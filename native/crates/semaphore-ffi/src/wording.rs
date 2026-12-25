@@ -22,6 +22,33 @@ pub fn no_way_to_sign_in_text() -> String {
     semaphore_core::wording::NO_WAY_TO_SIGN_IN.to_owned()
 }
 
+/// The fixed words of the sign-in settings pages, as the desktop writes them.
+#[derive(uniffi::Record)]
+pub struct SignInWords {
+    pub methods_title: String,
+    pub methods_failed: String,
+    pub provider_label: String,
+    pub connected: String,
+    pub change_in_browser: String,
+    pub settings_caption: String,
+    pub settings_failed: String,
+    pub remove_provider_link: String,
+}
+
+#[uniffi::export]
+pub fn sign_in_words() -> SignInWords {
+    SignInWords {
+        methods_title: wording::SIGN_IN_METHODS.to_owned(),
+        methods_failed: wording::SIGN_IN_METHODS_FAILED.to_owned(),
+        provider_label: wording::SIGN_IN_PROVIDER.to_owned(),
+        connected: wording::CONNECTED.to_owned(),
+        change_in_browser: wording::CHANGE_IN_BROWSER.to_owned(),
+        settings_caption: wording::SIGN_IN_SETTINGS_CAPTION.to_owned(),
+        settings_failed: wording::SIGN_IN_SETTINGS_FAILED.to_owned(),
+        remove_provider_link: wording::REMOVE_PROVIDER_LINK.to_owned(),
+    }
+}
+
 /// How a mention suggestion reads.
 #[uniffi::export]
 pub fn mention_suggestion_text(candidate: MentionCandidate) -> SuggestionText {

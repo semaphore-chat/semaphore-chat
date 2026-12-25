@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.screens.stories
 
+import app.semaphorechat.android.screens.SignInMethodsModel
+import app.semaphorechat.android.screens.SignInMethodsContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import app.semaphorechat.android.kit.Kit
@@ -126,6 +128,21 @@ private fun Privacy(model: PrivacyModel) = PrivacyScreen(model, PrivacyActions()
 
 @Composable
 private fun Sessions(model: SessionsModel) = SessionsScreen(model, SessionsActions(), none)
+
+private fun signInMethods(content: Load<SignInMethodsContent>) = SessionsModel(
+    Load.Ready(SESSIONS.take(2)),
+    signIn = SignInMethodsModel("Sign-in methods", content, "Couldn't load your sign-in methods"),
+)
+
+private val METHODS = SignInMethodsContent(
+    passwordLine = "Set",
+    providerLabel = "Sign-in provider",
+    providerLine = "Not connected",
+    changeLabel = "Change in browser",
+    changeUrl = "https://chat.lumen.studio/#/settings/sessions",
+)
+
+private val CONNECTED = METHODS.copy(providerLine = "Connected as alex@lumen.studio", connected = "Connected")
 
 @Composable
 private fun Updates(model: UpdateSettingsModel) = UpdatesScreen(model, UpdateSettingsActions(), none)
@@ -315,6 +332,26 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-privacy-older-server") { Privacy(PrivacyModel(ready = true, on = false, deviceOnly = true)) },
 
     Story("settings-sessions") { Sessions(SessionsModel(Load.Ready(SESSIONS))) },
+    Story("settings-sessions-sign-in") { Sessions(signInMethods(Load.Ready(METHODS))) },
+    Story("settings-sessions-sign-in-connected") { Sessions(signInMethods(Load.Ready(CONNECTED))) },
+    Story("settings-sessions-sign-in-provider-only") {
+        Sessions(
+            signInMethods(
+                Load.Ready(
+                    CONNECTED.copy(
+                        passwordLine = "This account has no password",
+                        note = "You sign in only through the provider. To disconnect it, first ask an administrator to set a password for you.",
+                        changeUrl = null,
+                    ),
+                ),
+            ),
+        )
+    },
+    Story("settings-sessions-sign-in-long") {
+        Sessions(signInMethods(Load.Ready(CONNECTED.copy(providerLine = "Connected as a-very-long-address-for-a-person@a-very-long-subdomain.example.com"))))
+    },
+    Story("settings-sessions-sign-in-loading") { Sessions(signInMethods(Load.Loading)) },
+    Story("settings-sessions-sign-in-failed") { Sessions(signInMethods(Load.Failed("The server didn't answer."))) },
     Story("settings-sessions-loading") { Sessions(SessionsModel()) },
     Story("settings-sessions-error") { Sessions(SessionsModel(Load.Failed("x"))) },
     Story("settings-sessions-alone") { Sessions(SessionsModel(Load.Ready(SESSIONS.take(1)))) },

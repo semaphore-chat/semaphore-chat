@@ -25,6 +25,8 @@ import app.semaphorechat.android.screens.ProfileForm
 import app.semaphorechat.android.screens.SessionConfirm
 import app.semaphorechat.android.screens.SessionItem
 import app.semaphorechat.android.screens.SessionsModel
+import app.semaphorechat.android.screens.SignInMethodsContent
+import app.semaphorechat.android.screens.SignInMethodsModel
 import app.semaphorechat.android.screens.SettingsNotice
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SettingsText
@@ -59,6 +61,9 @@ import uniffi.semaphore.ProfileView
 import uniffi.semaphore.Rgb
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionsView
+import uniffi.semaphore.SignInMethodsView
+import uniffi.semaphore.SignInWords
+import uniffi.semaphore.signInWords
 import uniffi.semaphore.ViewKey
 
 /** The calls the settings make on core; a fake in the unit tests. */
@@ -66,6 +71,8 @@ interface SettingsBackend {
     fun notificationSettings(): NotificationSettingsView
     suspend fun updateNotificationSettings(patch: NotificationSettingsPatch)
     fun sessions(): SessionsView
+    /** "Sign-in methods"; null on a server without a sign-in provider. */
+    fun signInMethods(): SignInMethodsModel?
     suspend fun revokeSession(id: String)
     suspend fun revokeOtherSessions(): UInt
     fun appearance(): AppearanceView
@@ -81,6 +88,7 @@ class CoreSettings(private val core: SemaphoreCoreInterface) : SettingsBackend {
     override fun notificationSettings() = core.notificationSettings()
     override suspend fun updateNotificationSettings(patch: NotificationSettingsPatch) = core.updateNotificationSettings(patch)
     override fun sessions() = core.sessions()
+    override fun signInMethods() = core.signInMethods().let { if (it.shown) signInMethodsModel(it, signInWords()) else null }
     override suspend fun revokeSession(id: String) = core.revokeSession(id)
     override suspend fun revokeOtherSessions() = core.revokeOtherSessions()
     override fun appearance() = core.appearance()
@@ -325,6 +333,25 @@ class NotificationsStore(
 
 // ----- sessions ------------------------------------------------------------------------------------
 
+/** Core's sign-in methods as Settings > Sessions draws them, in core's words. */
+internal fun signInMethodsModel(view: SignInMethodsView, words: SignInWords): SignInMethodsModel = SignInMethodsModel(
+    title = words.methodsTitle,
+    content = when (val state = view.state) {
+        is LoadState.Failed -> Load.Failed(viewErrorText(state.error))
+        LoadState.Loading -> Load.Loading
+        LoadState.Ready -> Load.Ready(SignInMethodsContent(
+            passwordLine = view.passwordLine,
+            providerLabel = words.providerLabel,
+            providerLine = view.providerLine,
+            connected = words.connected.takeIf { view.connected },
+            note = view.note,
+            changeLabel = words.changeInBrowser,
+            changeUrl = view.changeUrl,
+        ))
+    },
+    failed = words.methodsFailed,
+)
+
 /**
  * Settings > Sessions: core's list (read when the section is shown, and again after each revoke),
  * and the questions before signing one device out or all the others. A failure stays in its
@@ -342,6 +369,7 @@ class SessionsStore(
     private var confirm: SessionConfirm? = null
     private var notice: SettingsNotice? = null
     private var list: Load<List<SessionItem>> = Load.Loading
+    private var signIn: SignInMethodsModel? = null
 
     @Volatile
     var watched = false
@@ -370,12 +398,14 @@ class SessionsStore(
         confirm = null
         notice = null
         list = Load.Loading
+        signIn = null
         publish()
     }
 
     fun read() {
         if (!watched) return
         val view = backend.sessions()
+        val methods = backend.signInMethods()
         val rows = view.sessions.map {
             SessionItem(
                 id = it.id,
@@ -388,6 +418,7 @@ class SessionsStore(
             // Hidden while the list was read: another screen's state, not this one's to publish.
             if (!watched) return
             list = loadOf(view.state, rows)
+            signIn = methods
             publish()
         }
     }
@@ -468,7 +499,7 @@ class SessionsStore(
     }
 
     private fun publish() {
-        state.value = SessionsModel(list, confirm, notice)
+        state.value = SessionsModel(list, confirm, notice, signIn)
     }
 }
 

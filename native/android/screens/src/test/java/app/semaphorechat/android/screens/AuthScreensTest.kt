@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.screens.BrowserSignInText
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,6 +59,44 @@ class AuthScreensTest {
         rule.waitForIdle()
         rule.onNodeWithText(SignInText.FORGOT).assertDoesNotExist()
         rule.onNodeWithText(SignInText.REGISTER).assertDoesNotExist()
+    }
+
+    @Test
+    fun aProviderNamesTheBrowserButtonAndPasswordsOffHidesThePasswordForm() {
+        val older = server.copy(browserSignIn = true)
+        var state by mutableStateOf(SignInState(older))
+        var browser = 0
+        show { SignInScreen(state, {}, {}, {}, {}, {}, {}, onBrowser = { browser++ }) }
+
+        // An older server: the password form and the plain browser button.
+        rule.onNodeWithText(SignInText.USERNAME).assertExists()
+        rule.onNodeWithText(SignInText.PASSWORD).assertExists()
+        rule.onNodeWithText(BrowserSignInText.BUTTON).assertExists()
+
+        state = SignInState(older.copy(browserLabel = "Sign in with Acme"))
+        rule.waitForIdle()
+        rule.onNodeWithText(SignInText.PASSWORD).assertExists()
+        rule.onNodeWithText(BrowserSignInText.BUTTON).assertDoesNotExist()
+        rule.onNodeWithText("Sign in with Acme").assertExists()
+
+        state = SignInState(
+            older.copy(browserLabel = "Sign in with Acme", passwordSignIn = false, canRegister = false, passwordReset = false),
+            error = "Passwords are off.",
+        )
+        rule.waitForIdle()
+        rule.onNodeWithText(SignInText.USERNAME).assertDoesNotExist()
+        rule.onNodeWithText(SignInText.PASSWORD).assertDoesNotExist()
+        rule.onNodeWithText(SignInText.FORGOT).assertDoesNotExist()
+        rule.onNodeWithText(SignInText.REGISTER).assertDoesNotExist()
+        rule.onNodeWithText("Passwords are off.").assertExists()
+        rule.onNodeWithText("Sign in with Acme").performScrollTo().performClick()
+        assertEquals(1, browser)
+
+        state = SignInState(older.copy(browserSignIn = false, passwordSignIn = false, noWayText = "No way in."))
+        rule.waitForIdle()
+        rule.onNodeWithText("No way in.").assertExists()
+        rule.onNodeWithText(BrowserSignInText.BUTTON).assertDoesNotExist()
+        rule.onNodeWithText(SignInText.PASSWORD).assertDoesNotExist()
     }
 
     @Test

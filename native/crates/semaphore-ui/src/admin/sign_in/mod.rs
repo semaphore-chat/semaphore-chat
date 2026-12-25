@@ -9,17 +9,15 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{InstanceAdminCaps, LoadState, SignInSettingsView};
-use semaphore_core::wording::CHANGE_IN_BROWSER;
+use semaphore_core::wording::{
+    CHANGE_IN_BROWSER, SIGN_IN_SETTINGS_CAPTION, SIGN_IN_SETTINGS_FAILED,
+};
 use semaphore_design::LoungeIcon;
 
 #[cfg(feature = "stories")]
 mod stories;
 #[cfg(test)]
 mod tests;
-
-/// The one place the interface says "OIDC": an owner needs the term to set up their provider.
-const CAPTION: &str =
-    "Let people sign in with your own identity provider, using OpenID Connect (OIDC).";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInEvent {
@@ -107,7 +105,7 @@ impl Render for SignInPage {
                 }
                 LoadState::Failed { .. } => error_block(
                     "sign-in-retry",
-                    "Couldn't load the sign-in settings",
+                    SIGN_IN_SETTINGS_FAILED,
                     "Check your connection and try again.",
                     cx.listener(|_, _, _, cx| cx.emit(SignInEvent::Retry)),
                     cx,
@@ -136,7 +134,7 @@ impl Render for SignInPage {
         settings_page(
             "admin-sign-in",
             "Sign-in",
-            Some(CAPTION.into()),
+            Some(SIGN_IN_SETTINGS_CAPTION.into()),
             Vec::new(),
             body,
             window,

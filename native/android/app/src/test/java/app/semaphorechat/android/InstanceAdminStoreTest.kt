@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.RemoveLinkModel
+import app.semaphorechat.android.screens.InstanceSignInModel
 import app.semaphorechat.android.screens.AttentionLevel
 import app.semaphorechat.android.screens.AttentionRow
 import app.semaphorechat.android.screens.AttentionTarget
@@ -390,6 +392,17 @@ class InstanceAdminStoreTest {
         }
 
         override fun settings() = settings
+        var signInReads = 0
+        var signIn = InstanceSignInModel("Caption", "Change", "https://c.example/#/admin/sign-in", "Failed", Load.Loading)
+        val removedLinks = mutableListOf<String>()
+        override fun signInSettings(): InstanceSignInModel {
+            signInReads++
+            return signIn
+        }
+        override suspend fun removeProviderLink(userId: String) {
+            action()
+            removedLinks += userId
+        }
         override suspend fun updateSettings(patch: SettingsPatchValues) {
             action(gate = false)
             if (saveFails) throw CoreException.Failed("Service Unavailable (503)")
@@ -637,6 +650,44 @@ class InstanceAdminStoreTest {
         store.confirm()
         advanceUntilIdle()
         assertEquals(listOf("u1"), core.bans)
+        assertNull(store.model.value.user.panel)
+    }
+
+    @Test
+    fun theSignInPageIsReadOnlyForAnOwnerAndAgainWhenCoreSaysSo() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.SignIn)
+        assertEquals(0, core.signInReads)
+        assertNull(store.model.value.signIn)
+
+        core.rights = all.copy(signIn = true)
+        store.refresh(setOf(ViewKey.InstancePermissions), requested = false)
+        assertEquals(Load.Loading, store.model.value.signIn?.rows)
+        core.signIn = core.signIn.copy(rows = Load.Ready(listOf(InfoLine("Issuer URL", "https://id.example"))))
+        store.refresh(setOf(ViewKey.InstanceSettings), requested = false)
+        assertEquals(core.signIn, store.model.value.signIn)
+    }
+
+    @Test
+    fun removingAProviderLinkAsksThenSendsAndSendsNothingOnceItIsGone() = runTest {
+        val linked = row.copy(removeLink = RemoveLinkModel("Remove provider link", "Remove?", "Signs out.", "Remove link"))
+        val core = FakeBackend().apply { user = Load.Ready(linked) }
+        val store = InstanceAdminStore(core, this)
+        store.openUser("u1")
+        store.askPanel(UserPanel.RemoveLink)
+        store.confirm()
+        advanceUntilIdle()
+        assertEquals(listOf("u1"), core.removedLinks)
+        assertNull(store.model.value.user.panel)
+
+        store.askPanel(UserPanel.RemoveLink)
+        core.user = Load.Ready(row)
+        store.retry()
+        store.confirm()
+        advanceUntilIdle()
+        assertEquals(listOf("u1"), core.removedLinks)
         assertNull(store.model.value.user.panel)
     }
 

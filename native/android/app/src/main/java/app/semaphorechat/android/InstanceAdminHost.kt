@@ -30,6 +30,7 @@ import app.semaphorechat.android.screens.InstanceRights
 import app.semaphorechat.android.screens.InstanceRoleEditorScreen
 import app.semaphorechat.android.screens.InstanceRolesScreen
 import app.semaphorechat.android.screens.InstanceSettingsScreen
+import app.semaphorechat.android.screens.InstanceSignInScreen
 import app.semaphorechat.android.screens.InstanceStorageScreen
 import app.semaphorechat.android.screens.InstanceUserScreen
 import app.semaphorechat.android.screens.InstanceUsersScreen
@@ -283,6 +284,12 @@ fun InstanceAdminHost(
                     onRetry = store::retry,
                 )
             },
+            onBack = model::back,
+        )
+        route.section == InstanceAdminSection.SignIn -> InstanceSignInScreen(
+            model = state.signIn,
+            onOpen = openWeb,
+            onRetry = model.store::retry,
             onBack = model::back,
         )
         route.section == InstanceAdminSection.Invites -> InvitesHost(model, route, state, safeRights)

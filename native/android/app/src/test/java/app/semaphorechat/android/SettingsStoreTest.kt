@@ -2,6 +2,9 @@
 
 package app.semaphorechat.android
 
+import uniffi.semaphore.SignInWords
+import uniffi.semaphore.SignInMethodsView
+import app.semaphorechat.android.screens.SignInMethodsModel
 import app.semaphorechat.android.screens.ChannelLevel
 import app.semaphorechat.android.screens.IntensityChoice
 import app.semaphorechat.android.screens.Load
@@ -85,6 +88,8 @@ class SettingsStoreTest {
         }
 
         override fun sessions() = sessionsView
+        var methods: SignInMethodsModel? = null
+        override fun signInMethods() = methods
         override suspend fun revokeSession(id: String) {
             call()
             revoked += id
@@ -553,6 +558,33 @@ class SettingsStoreTest {
         assertEquals("Active 5 minutes ago · 10.0.0.1", items[0].detail)
         assertEquals("Active 5 minutes ago", items[1].detail)
         assertEquals(listOf(true, false, false), items.map { it.current })
+    }
+
+    @Test
+    fun theSignInMethodsAreReadWithTheListAndForgottenWithTheSession() = runTest {
+        val backend = FakeBackend().also(::withSessions)
+        val store = sessions(backend)
+        store.read()
+        assertNull("no provider, nothing to show", store.model.value.signIn)
+        val methods = SignInMethodsModel("Sign-in methods", Load.Loading, "Couldn't load")
+        backend.methods = methods
+        store.read()
+        assertEquals(methods, store.model.value.signIn)
+        store.reset()
+        assertNull(store.model.value.signIn)
+    }
+
+    @Test
+    fun coresSignInMethodsKeepTheirWordsAndTagOnlyAConnectedAccount() {
+        val words = SignInWords("Methods", "Failed", "Provider", "Connected", "Change", "Caption", "No settings", "Remove link")
+        val view = SignInMethodsView(true, LoadState.Ready, "Set", "Not connected", false, null, "https://c.example/x")
+        val content = (signInMethodsModel(view, words).content as Load.Ready).value
+        assertNull(content.connected)
+        assertEquals("https://c.example/x", content.changeUrl)
+        val linked = signInMethodsModel(view.copy(connected = true, changeUrl = null, note = "Why"), words)
+        assertEquals("Connected", (linked.content as Load.Ready).value.connected)
+        assertEquals("Why", (linked.content as Load.Ready).value.note)
+        assertEquals(Load.Loading, signInMethodsModel(view.copy(state = LoadState.Loading), words).content)
     }
 
     @Test

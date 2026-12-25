@@ -89,6 +89,8 @@ object BrowserSignInText {
     const val NOT_OFFERED = "This server doesn't offer signing in with the browser."
     const val EXPIRED = "That sign-in expired. Try again."
     const val NO_BROWSER = "Couldn't open a browser. Try again, or sign in with your password."
+    /** [NO_BROWSER] where password sign-in is off. */
+    const val NO_BROWSER_NO_PASSWORD = "Couldn't open a browser. Try again."
 }
 
 /** The start screen's texts, shared with the tests. */
@@ -268,40 +270,56 @@ fun SignInScreen(
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
         if (inviteWaiting) Alert(AlertSeverity.Info, SignInText.INVITE_WAITING, announce = false)
         if (state.server.insecure) Alert(AlertSeverity.Warning, INSECURE_NOTICE, announce = false)
-        TextField(
-            state.username,
-            onUsernameChange,
-            label = SignInText.USERNAME,
-            enabled = !busy,
-            contentType = TextFieldContent.Username,
-            imeAction = ImeAction.Next,
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+        val passwords = state.server.passwordSignIn
+        state.server.noWayText?.let { Alert(AlertSeverity.Warning, it, announce = false) }
+        if (passwords) {
             TextField(
-                state.password,
-                onPasswordChange,
-                label = SignInText.PASSWORD,
-                type = TextFieldType.Password,
-                contentType = TextFieldContent.Password,
+                state.username,
+                onUsernameChange,
+                label = SignInText.USERNAME,
                 enabled = !busy,
-                imeAction = ImeAction.Done,
-                onImeAction = { if (!busy && state.username.isNotBlank() && state.password.isNotEmpty()) onSignIn() },
+                contentType = TextFieldContent.Username,
+                imeAction = ImeAction.Next,
             )
-            if (state.server.passwordReset) {
-                Button(SignInText.FORGOT, onClick = onForgot, variant = ButtonVariant.Text, enabled = !busy)
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                TextField(
+                    state.password,
+                    onPasswordChange,
+                    label = SignInText.PASSWORD,
+                    type = TextFieldType.Password,
+                    contentType = TextFieldContent.Password,
+                    enabled = !busy,
+                    imeAction = ImeAction.Done,
+                    onImeAction = { if (!busy && state.username.isNotBlank() && state.password.isNotEmpty()) onSignIn() },
+                )
+                if (state.server.passwordReset) {
+                    Button(SignInText.FORGOT, onClick = onForgot, variant = ButtonVariant.Text, enabled = !busy)
+                }
             }
         }
         state.error?.let { Alert(AlertSeverity.Danger, it) }
-        Button(
-            label = SignInText.SIGN_IN,
-            onClick = onSignIn,
-            variant = ButtonVariant.Primary,
-            size = ButtonSize.Lg,
-            fullWidth = true,
-            loading = state.busy,
-            enabled = !redeeming && state.username.isNotBlank() && state.password.isNotEmpty(),
-        )
-        if (state.server.browserSignIn) BrowserSignInPanel(browser, enabled = !state.busy, onBrowser, onCancelBrowser)
+        if (passwords) {
+            Button(
+                label = SignInText.SIGN_IN,
+                onClick = onSignIn,
+                variant = ButtonVariant.Primary,
+                size = ButtonSize.Lg,
+                fullWidth = true,
+                loading = state.busy,
+                enabled = !redeeming && state.username.isNotBlank() && state.password.isNotEmpty(),
+            )
+        }
+        if (state.server.browserSignIn) {
+            BrowserSignInPanel(
+                browser,
+                label = state.server.browserLabel,
+                // The only way in is the screen's main button.
+                primary = !passwords,
+                enabled = !state.busy,
+                onBrowser,
+                onCancelBrowser,
+            )
+        }
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
             if (state.server.canRegister) {
                 Button(SignInText.REGISTER, onClick = onRegister, variant = ButtonVariant.Text, enabled = !busy)
@@ -319,6 +337,8 @@ fun SignInScreen(
 @Composable
 private fun BrowserSignInPanel(
     browser: BrowserSignIn,
+    label: String,
+    primary: Boolean,
     enabled: Boolean,
     onBrowser: () -> Unit,
     onCancel: () -> Unit,
@@ -348,8 +368,9 @@ private fun BrowserSignInPanel(
                     Alert(if (it.cancelled) AlertSeverity.Info else AlertSeverity.Danger, it.message)
                 }
                 Button(
-                    BrowserSignInText.BUTTON,
+                    label,
                     onClick = onBrowser,
+                    variant = if (primary) ButtonVariant.Primary else ButtonVariant.Secondary,
                     size = ButtonSize.Lg,
                     fullWidth = true,
                     loading = browser == BrowserSignIn.Opening,

@@ -521,7 +521,6 @@ impl Core {
         })
     }
 
-    /// `GET /instance/settings`.
     /// How people sign in to this instance, for the owner. `ViewKey::InstanceSettings` says when
     /// to read again.
     pub fn sign_in_settings(&self) -> SignInSettingsView {
@@ -545,6 +544,7 @@ impl Core {
         })
     }
 
+    /// `GET /instance/settings`.
     pub fn instance_settings(&self) -> InstanceSettingsView {
         self.write(|state, now| {
             let key = cache_keys::op(keys::SETTINGS);

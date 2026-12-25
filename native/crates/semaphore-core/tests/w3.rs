@@ -364,6 +364,32 @@ async fn app_rig(app: Option<bool>) -> AppBrowser {
     AppBrowser { rig, driver }
 }
 
+#[tokio::test]
+async fn an_app_link_sign_in_goes_straight_to_a_servers_provider() {
+    let rig = Rig::new();
+    let mut answer = settings(true, "OPEN");
+    answer["appBrowserLogin"] = json!(true);
+    answer["passwordSignIn"] = json!(true);
+    answer["oidc"] = json!({
+        "buttonText": "Sign in with Acme",
+        "autoLaunch": false,
+        "startUrl": "http://server/api/auth/oidc/start"
+    });
+    rig.backend.w3.answer("public_settings", answer);
+    rig.core
+        .probe_server("http://server/".into())
+        .await
+        .unwrap();
+    let driver = drive(&rig.core);
+    let b = AppBrowser { rig, driver };
+    let url = b.rig.core.start_app_browser_sign_in().await.unwrap();
+    assert!(
+        url.ends_with("&return=android&via=oidc"),
+        "{}",
+        query(&url, "return")
+    );
+}
+
 fn app_link(code: &str, state: &str) -> String {
     format!("app.semaphorechat.android://sign-in?code={code}&state={state}")
 }
