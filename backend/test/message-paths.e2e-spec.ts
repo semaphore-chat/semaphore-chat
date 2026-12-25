@@ -62,7 +62,7 @@ describe('Message paths (e2e)', () => {
   });
 
   describe('welcome message', () => {
-    it('is stored without search text', async () => {
+    it('is stored with search text', async () => {
       const redis = app.get<Redis>(REDIS_CLIENT);
       await resetDatabase(app);
       await redis.del('onboarding:setup-token');
@@ -83,7 +83,7 @@ describe('Message paths (e2e)', () => {
       expect(welcome.spans.map((s) => [s.position, s.type])).toEqual([
         [0, 'PLAINTEXT'],
       ]);
-      expect(welcome.searchText).toBeNull(); // changes in PR 2
+      expect(welcome.searchText).toContain('welcome to paths!');
       await redis.del('onboarding:setup-token');
     });
   });
@@ -975,47 +975,115 @@ describe('Message paths (e2e)', () => {
     ];
 
     it.each(deadMentions)(
-      'fails a send, reply or edit with a $type of something deleted',
+      'stores a $type of something deleted as plain text, on send, reply and edit',
       async ({ type, key }) => {
         const spans = [span({ type, text: '@gone', [key]: randomUUID() })];
         const before = await db.message.count();
+        const storedAsText = async (messageId: string) => {
+          const stored = await db.messageSpan.findMany({
+            where: { messageId },
+          });
+          expect(
+            stored.map((s) => [
+              s.type,
+              s.text,
+              s.userId,
+              s.aliasId,
+              s.communityId,
+            ]),
+          ).toEqual([['PLAINTEXT', '@gone', null, null, null]]);
+        };
 
         for (const send of [toChannel, toDm]) {
-          expect((await send({ spans })).answer).toEqual(INTERNAL); // changes in PR 2
+          await storedAsText((await send({ spans })).messageId!);
         }
         for (const place of ['channel', 'dm'] as const) {
           const parent = await parentIn(place);
-          const { answer } = await toThread(parent, { spans });
-          // changes in PR 2
-          expect(answer).toMatchObject({
-            ok: false,
-            error: { errorCode: ErrorCode.INTERNAL },
-          });
+          const { messageId } = await toThread(parent, { spans });
+          await storedAsText(messageId!);
         }
-        // Only the two parents were written
-        expect(await db.message.count()).toBe(before + 2);
+        // The two parents and the four messages
+        expect(await db.message.count()).toBe(before + 6);
 
         const own = (await toChannel()).messageId!;
         const edit = await http()
           .patch(`/api/messages/${own}`)
           .set('Authorization', auth('sender'))
           .send({ spans });
-        expect(edit.status).toBe(500); // changes in PR 2
+        expect(edit.status).toBe(200);
+        await storedAsText(own);
       },
     );
+
+    it('stores a mention of a group that does not resolve here as plain text', async () => {
+      const place = await db.community.create({
+        data: { name: `Groups ${randomUUID()}` },
+      });
+      try {
+        const group = await db.aliasGroup.create({
+          data: { name: 'team', communityId: place.id },
+        });
+        const spans = [
+          span({ type: 'ALIAS_MENTION', text: '@team', aliasId: group.id }),
+        ];
+        for (const send of [toChannel, toDm]) {
+          const { messageId } = await send({ spans });
+          const [stored] = await db.messageSpan.findMany({
+            where: { messageId },
+          });
+          expect([stored.type, stored.text, stored.aliasId]).toEqual([
+            'PLAINTEXT',
+            '@team',
+            null,
+          ]);
+        }
+      } finally {
+        await db.community.delete({ where: { id: place.id } });
+      }
+    });
 
     // --- one file twice --------------------------------------------------
 
     it.each(userPaths)(
-      '$name: fails when the same file is attached twice',
+      '$name: attaches a file listed twice once',
       async ({ prepare }) => {
         const send = await prepare();
         const file = await makeFile(1);
-        const { answer } = await send({ attachments: [file, file] });
-        // changes in PR 2
-        expect(code({ answer })).toBe(ErrorCode.INTERNAL);
+        const { messageId } = await send({ attachments: [file, file] });
+        const attached = await db.messageAttachment.findMany({
+          where: { messageId },
+        });
+        expect(attached.map((a) => [a.position, a.fileId])).toEqual([
+          [0, file],
+        ]);
       },
     );
+
+    it('edit: attaches a new file listed twice once', async () => {
+      const own = (await toChannel()).messageId!;
+      const file = await makeFile(1);
+      const edit = await http()
+        .patch(`/api/messages/${own}`)
+        .set('Authorization', auth('sender'))
+        .send({ attachments: [file, file] });
+      expect(edit.status).toBe(200);
+      expect(
+        await db.messageAttachment.count({ where: { messageId: own } }),
+      ).toBe(1);
+    });
+
+    it('edit: a message left without text is not found by its old text', async () => {
+      const own = (await toChannel()).messageId!;
+      const edit = await http()
+        .patch(`/api/messages/${own}`)
+        .set('Authorization', auth('sender'))
+        .send({ spans: [span({ text: '' })] });
+      expect(edit.status).toBe(200);
+      const { searchText } = await db.message.findUniqueOrThrow({
+        where: { id: own },
+      });
+      expect(searchText).toBeNull();
+    });
 
     // --- a webhook deleted during its own post ---------------------------
 

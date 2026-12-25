@@ -21,18 +21,16 @@ import { toWireMessage } from '@/common/utils/message-wire.utils';
 import { ServerEvents } from '@semaphore-chat/shared';
 import type { MessageDto } from '@/messages/dto/message-response.dto';
 import { PermissionsService } from '@/roles/permissions.service';
-import { flattenSpansToText } from '@/common/utils/text.utils';
-import { sanitizeEmojiSpans } from '@/common/utils/emoji-span.utils';
 import { assertFilesAttachable } from '@/common/utils/attachable-files.utils';
-import { assertMessageLength } from '@/common/utils/message-length.utils';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
-import { sanitizeChannelMentionSpans } from '@/common/utils/channel-mention-span.utils';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { lockUserShared } from '@/channels/channel-lock.util';
 import { CreateThreadReplyDto } from './dto/create-thread-reply.dto';
 import { MessagesService } from '@/messages/messages.service';
 import { MESSAGE_INCLUDE, toMessageDto } from '@/messages/message.mapper';
-import { Message, Prisma, $Enums } from '@prisma/client';
+import { prepareContent } from '@/messages/posting/message-content';
+import { addToThread, insertMessage } from '@/messages/posting/message-insert';
+import { Message, Prisma } from '@prisma/client';
 
 /**
  * Service for managing message threads.
@@ -50,42 +48,6 @@ export class ThreadsService {
     private readonly messageDispatchService: MessageDispatchService,
     private readonly messagesService: MessagesService,
   ) {}
-
-  /**
-   * Sanitize spans to only include valid Prisma Span fields.
-   * This strips any extra fields that may be sent by the client.
-   */
-  private sanitizeSpans(
-    spans: {
-      type: $Enums.SpanType;
-      text?: string | null;
-      userId?: string | null;
-      specialKind?: string | null;
-      communityId?: string | null;
-      channelId?: string | null;
-      aliasId?: string | null;
-      emojiId?: string | null;
-      bold?: boolean | null;
-      italic?: boolean | null;
-      strikethrough?: boolean | null;
-      code?: boolean | null;
-    }[],
-  ) {
-    return spans.map((span) => ({
-      type: span.type,
-      text: span.text ?? null,
-      userId: span.userId ?? null,
-      specialKind: span.specialKind ?? null,
-      communityId: span.communityId ?? null,
-      channelId: span.channelId ?? null,
-      aliasId: span.aliasId ?? null,
-      emojiId: span.emojiId ?? null,
-      bold: span.bold ?? null,
-      italic: span.italic ?? null,
-      strikethrough: span.strikethrough ?? null,
-      code: span.code ?? null,
-    }));
-  }
 
   /**
    * Get the parent message for a thread.
@@ -256,31 +218,20 @@ export class ThreadsService {
       attachments ?? [],
     );
 
-    // Sanitize spans to only include valid Prisma fields
-    const fieldSanitizedSpans = this.sanitizeSpans(spans);
-
-    // Convert EMOJI spans with unknown/foreign emojiIds to plaintext so a
-    // hand-crafted payload can't trip the FK (P2003 -> 500) or reference
-    // another community's emoji. DM threads (no channelId) downgrade all
-    // EMOJI spans since there is no community to validate against.
-    const emojiSafeSpans = await sanitizeEmojiSpans(
-      this.databaseService,
-      fieldSanitizedSpans,
-      parent.channelId,
+    const content = await prepareContent(
+      {
+        db: this.databaseService,
+        canViewChannel: (userId, channelId) =>
+          this.channelAccessService.canViewChannel(userId, channelId),
+      },
+      { kind: 'readable', spans, attachments: attachments ?? [] },
+      {
+        channelId: parent.channelId,
+        directMessageGroupId: parent.directMessageGroupId,
+        parent: { id: parentMessageId, authorId: parent.authorId },
+      },
+      { userId: authorId },
     );
-    // #channel mentions: same community, visible to the author, no name stored
-    const sanitizedSpans = await sanitizeChannelMentionSpans(
-      this.databaseService,
-      emojiSafeSpans,
-      parent.channelId,
-      authorId,
-      (userId, channelId) =>
-        this.channelAccessService.canViewChannel(userId, channelId),
-    );
-    // After sanitizing: a downgraded channel mention can change the text.
-    assertMessageLength(sanitizedSpans);
-
-    const searchText = flattenSpansToText(sanitizedSpans);
 
     // Use transaction to ensure atomicity
     const insert = async (tx: Prisma.TransactionClient) => {
@@ -297,76 +248,25 @@ export class ThreadsService {
         if (exists && userId !== authorId) parentAuthorId = userId;
       }
 
-      // Create the reply message
-      const reply = await tx.message.create({
-        data: {
-          authorId,
-          channelId: parent.channelId,
-          directMessageGroupId: parent.directMessageGroupId,
-          parentMessageId,
-          spans: {
-            create: sanitizedSpans.map((s, i) => ({ position: i, ...s })),
-          },
-          searchText,
-          ...(attachments && attachments.length > 0
-            ? {
-                attachments: {
-                  create: attachments.map((fileId, i) => ({
-                    fileId,
-                    position: i,
-                  })),
-                },
-              }
-            : {}),
-          pendingAttachments: pendingAttachments || 0,
-          clientNonce,
-        },
-        include: MESSAGE_INCLUDE,
+      const reply = await insertMessage(tx, {
+        ...content,
+        authorId,
+        channelId: parent.channelId,
+        directMessageGroupId: parent.directMessageGroupId,
+        parentMessageId,
+        pendingAttachments: pendingAttachments || 0,
+        clientNonce,
       });
-      // Update parent message's reply count and lastReplyAt
-      const { replyCount } = await tx.message.update({
-        where: { id: parentMessageId },
-        data: {
-          replyCount: { increment: 1 },
-          lastReplyAt: new Date(),
-        },
-        select: { replyCount: true },
-      });
-
-      // The first reply subscribes the parent's author, who may have followed
-      // the thread already (or be doing so right now). Deleting every reply
-      // brings the count back to zero, so an author who left is subscribed
-      // again by the next one.
-      if (parentAuthorId && replyCount === 1) {
-        await tx.threadSubscriber.createMany({
-          data: [{ userId: parentAuthorId, parentMessageId }],
-          skipDuplicates: true,
-        });
-      }
-
-      // Auto-subscribe the replier to the thread (upsert to avoid duplicates)
-      await tx.threadSubscriber.upsert({
-        where: {
-          userId_parentMessageId: {
-            userId: authorId,
-            parentMessageId,
-          },
-        },
-        create: {
-          userId: authorId,
-          parentMessageId,
-        },
-        update: {}, // No update needed if already subscribed
-      });
+      await addToThread(tx, { parentMessageId, authorId, parentAuthorId });
 
       // Last: files are locked after messages (channel-lock.util)
-      if (attachments && attachments.length > 0) {
-        await assertFilesStillLive(tx, attachments);
+      if (content.attachments.length > 0) {
+        await assertFilesStillLive(tx, content.attachments);
       }
 
       return reply;
     };
-    let result: Awaited<ReturnType<typeof insert>>;
+    let result: MessageDto;
     try {
       result = await this.databaseService.$transaction(insert);
     } catch (error) {
@@ -381,7 +281,7 @@ export class ThreadsService {
       `Created thread reply ${result.id} for parent ${parentMessageId}`,
     );
 
-    return toMessageDto(result);
+    return result;
   }
 
   /**

@@ -269,7 +269,7 @@ describe('MessagesService', () => {
           parentMessageId: null,
           spans: {
             create: [
-              {
+              expect.objectContaining({
                 position: 0,
                 type: SpanType.PLAINTEXT,
                 text: 'Hello world',
@@ -278,7 +278,7 @@ describe('MessagesService', () => {
                 channelId: null,
                 communityId: null,
                 aliasId: null,
-              },
+              }),
             ],
           },
         }),
@@ -629,6 +629,23 @@ describe('MessagesService', () => {
       },
     ];
 
+    beforeEach(() => {
+      mockDatabase.message.findUnique.mockResolvedValue({
+        channelId: 'channel-1',
+        directMessageGroupId: null,
+        authorId: 'user-1',
+      });
+    });
+
+    it('refuses an edit of a message that is gone, before writing', async () => {
+      mockDatabase.message.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.update('msg-123', { spans: plainSpans('x') }),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+    });
+
     it('accepts an edit of exactly the maximum length', async () => {
       mockDatabase.messageSpan.deleteMany.mockResolvedValue({ count: 1 });
       mockDatabase.messageSpan.createMany.mockResolvedValue({ count: 1 });
@@ -722,7 +739,7 @@ describe('MessagesService', () => {
       });
       expect(mockDatabase.messageSpan.createMany).toHaveBeenCalledWith({
         data: [
-          {
+          expect.objectContaining({
             messageId,
             position: 0,
             type: SpanType.PLAINTEXT,
@@ -732,7 +749,7 @@ describe('MessagesService', () => {
             channelId: null,
             communityId: null,
             aliasId: null,
-          },
+          }),
         ],
       });
       const updateCall = mockDatabase.message.update.mock.calls[0][0];
