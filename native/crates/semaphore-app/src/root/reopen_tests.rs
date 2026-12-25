@@ -12,15 +12,15 @@ use gpui_kit::*;
 use semaphore_net::{ClientInfo, HttpBackend};
 use std::sync::Arc;
 
-struct App {
-    core: Rig,
-    app: AppRig,
+pub(super) struct App {
+    pub(super) core: Rig,
+    pub(super) app: AppRig,
     /// The runtime core's commands are queued on: they run when `pump` polls it.
-    runtime: tokio::runtime::Runtime,
+    pub(super) runtime: tokio::runtime::Runtime,
 }
 
 /// Signed in, with the app's own pane and shell, on the channel.
-fn app(cx: &mut TestAppContext, width: f32) -> App {
+pub(super) fn app(cx: &mut TestAppContext, width: f32) -> App {
     app_over(cx, width, fake_server(10, 9, 0), |_| {})
 }
 
@@ -68,7 +68,7 @@ fn app_over(
 }
 
 impl App {
-    fn pump(&mut self, cx: &mut TestAppContext) {
+    pub(super) fn pump(&mut self, cx: &mut TestAppContext) {
         for _ in 0..6 {
             self.runtime.block_on(async {
                 for _ in 0..16 {

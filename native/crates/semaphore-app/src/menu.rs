@@ -162,7 +162,7 @@ impl MenuAction {
     /// can't be added to the menu without a handler.
     fn run(self, cx: &mut App) {
         match self {
-            MenuAction::Quit => cx.quit(),
+            MenuAction::Quit => request_quit(cx),
             MenuAction::CloseWindow => DesktopShell::close_window(cx),
             MenuAction::CloseToTray => toggle_close_to_tray(cx),
             MenuAction::ToggleFullScreen => toggle_full_screen(cx),
@@ -393,6 +393,14 @@ pub(crate) fn target(cx: &mut Context<AppRoot>) {
 
 fn target_root(cx: &mut App) -> Option<WeakEntity<AppRoot>> {
     cx.try_global::<MenuTarget>().map(|target| target.0.clone())
+}
+
+/// Quit, from the menu or its keys: asks first while files are on their way.
+fn request_quit(cx: &mut App) {
+    match target_root(cx) {
+        Some(root) => crate::root::quit::request(&root, cx),
+        None => cx.quit(),
+    }
 }
 
 /// Flips the Close to Tray setting: the same change the settings screen and the tray's check box

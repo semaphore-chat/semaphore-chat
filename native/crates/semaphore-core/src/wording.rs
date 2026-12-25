@@ -7,6 +7,9 @@ use crate::model::{MentionCandidate, MentionKind};
 /// An invite that reached its maximum number of uses.
 pub const USED_UP: &str = "Used up";
 
+/// Asked before something would cut a running upload off: a quit, or an update's install.
+pub const UPLOAD_RUNNING: &str = "An upload is still running.";
+
 /// For a failure whose own words may not be shown, where the screen has no line of its own.
 pub const SERVER_ERROR: &str = "The server answered with an error. Try again in a moment.";
 

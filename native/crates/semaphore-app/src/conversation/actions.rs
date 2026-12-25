@@ -677,10 +677,13 @@ impl ConversationPane {
                         }
                     })
                     .collect();
+                // Until core has them, the files count as on their way (`root::quit`).
+                let preparing = (!attachments.is_empty()).then(|| crate::root::quit::preparing(cx));
                 self.exec.run(
                     window,
                     cx,
                     async move {
+                        let _preparing = preparing;
                         // Reading the files is blocking work, off the async workers too.
                         let files = handle
                             .spawn_blocking(move || read_files(attachments))

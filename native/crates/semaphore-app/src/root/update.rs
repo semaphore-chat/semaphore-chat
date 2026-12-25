@@ -279,7 +279,7 @@ impl AppRoot {
                 self.show_update_banner(cx);
             }
             UpdateBannerEvent::Retry | UpdateBannerEvent::Download => self.check_for_updates(cx),
-            UpdateBannerEvent::Restart => self.restart_to_update(cx),
+            UpdateBannerEvent::Restart => self.restart_to_update(false, cx),
             UpdateBannerEvent::ShowPackage => {
                 if let UpdateState::Ready {
                     action: ReadyAction::Package { path, .. },
@@ -309,8 +309,9 @@ impl AppRoot {
     }
 
     /// "Restart to update": never during a call (it would end it); otherwise the binary's seam
-    /// starts the new build and quits, or says why it couldn't and the app carries on.
-    fn restart_to_update(&mut self, cx: &mut Context<Self>) {
+    /// starts the new build and quits, or says why it couldn't and the app carries on. While files
+    /// are on their way it asks first (`quit`), before anything is started, unless `confirmed`.
+    pub(super) fn restart_to_update(&mut self, confirmed: bool, cx: &mut Context<Self>) {
         let in_call = self
             .services
             .as_ref()
@@ -326,6 +327,9 @@ impl AppRoot {
         let UpdateState::Ready { action, .. } = self.updates.state.clone() else {
             return;
         };
+        if !confirmed && self.hold_quit(super::quit::QuitThen::Restart, cx) {
+            return;
+        }
         let Some(restart) = self.config.restart.clone() else {
             log::warn!(
                 "the update is in place but this build has no way to restart: it runs next start"
