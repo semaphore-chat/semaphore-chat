@@ -25,6 +25,7 @@ import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import java.time.Duration
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -219,5 +220,35 @@ class ThreadScreenRuleMeasureTest {
             rule.onNodeWithContentDescription(ComposerText.SEND).performClick()
         }
         assertFalse("at the bottom", list.canScrollForward)
+    }
+}
+
+/** A new search's scroll to its newest result, inside the same measure ([ChatScreenRuleMeasureTest]). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
+class SearchScreenRuleMeasureTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun aNewSearchStartsAtTheTopFromInsideAMeasure() {
+        val hits = (1..40).map { SearchItem("m$it", null, "u-sam", "Sam", sentAtMs = NOW, text = "friday $it") }
+        val first = SearchModel(query = "friday", face = SearchFace.Results(hits))
+        var place: SearchPlace? = null
+        // The harness swaps chat models: the second stands for the new query.
+        val chat = ChatModel(ChatFace.Ready, emptyList(), landing = 0)
+        val search = Screen(rule.activity, chat, chat.copy(landing = 1)) { model, list ->
+            val shown = if (model.landing == 1L) first.copy(query = "plans") else first
+            SearchScreen(shown, ChatFormat.fixed(NOW), SearchActions(), place = place ?: SearchPlace(list).also { place = it }, focusOnOpen = false)
+        }
+        rule.runOnUiThread { search.show() }
+        rule.waitForIdle()
+        rule.runOnIdle { runBlocking { search.list.scrollToItem(30) } }
+        rule.waitForIdle()
+        rule.runOnUiThread { search.measureShorter() }
+        rule.waitUntil {
+            rule.onNodeWithTag(SearchText.LIST_TAG).assertIsDisplayed()
+            search.list.firstVisibleItemIndex == 0
+        }
     }
 }

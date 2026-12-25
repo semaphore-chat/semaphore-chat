@@ -18,6 +18,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,6 +61,8 @@ class UpdateController(
     private val handOver: suspend (UpdateInstaller, File) -> Unit = { installer, file ->
         withContext(Dispatchers.IO) { installer.install(file) }
     },
+    /** How long a confirmed install gets to start before it counts as given up on. */
+    private val settleMs: Long = 2_000,
 ) {
     val machine = UpdateMachine()
 
@@ -272,6 +275,8 @@ class UpdateController(
             openInstallPermission(activity)
             return
         }
+        // A prompt given up on may still have its session.
+        installer?.discard()
         val installing = UpdateInstaller(
             context = context,
             launchConfirmation = { confirm ->
@@ -279,6 +284,8 @@ class UpdateController(
             },
             onResult = { result ->
                 scope.launch {
+                    // A late word from an install that was given up on.
+                    if (machine.state !is UpdateState.Installing) return@launch
                     when (result) {
                         InstallResult.Installed -> {
                             machine.idle()
@@ -298,6 +305,21 @@ class UpdateController(
         installer = installing
         runCatching { handOver(installing, file) }.onFailure { failure ->
             machine.failed(update, failure.message ?: "Android couldn't start the install.")
+            publish()
+        }
+    }
+
+    /**
+     * The app has the screen again. An install Android is no longer working on is offered again:
+     * only the reader starts it. Looked at twice: an install just confirmed takes a moment to start.
+     */
+    fun onBackInFront() {
+        val attempt = installer?.takeIf { it.stalled() } ?: return
+        scope.launch {
+            delay(settleMs)
+            val installing = machine.state as? UpdateState.Installing ?: return@launch
+            if (installer !== attempt || !attempt.stalled()) return@launch
+            machine.heldBack(installing.update)
             publish()
         }
     }

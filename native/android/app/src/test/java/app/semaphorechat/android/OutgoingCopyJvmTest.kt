@@ -216,6 +216,42 @@ class OutgoingCopyJvmTest {
         assertEquals(listOf("a.txt"), composer.names())
     }
 
+    /** A GIF is a send too: core stays connected for it, and its failure is said while away. */
+    @Test
+    fun aGifStillJumpingToTheNewestIsUnfinishedAndItsFailureSaidAway() {
+        val host = FakeUploadHost()
+        val watch = UploadWatch(host, TestScope(), online = true, away = false, size = { "$it B" })
+        sends = watch
+        val jump = CompletableDeferred<Unit>().also { holdJump = it }
+        val composer = composer()
+
+        composer.sendGif("https://example.invalid/a.gif")
+        watch.left()
+        assertTrue("core stays connected", host.sending)
+
+        jump.completeExceptionally(IllegalStateException("no network"))
+        until("the watch told") { !host.sending }
+        assertEquals("Couldn't send your message", host.alert!!.title)
+    }
+
+    /** A DM's thread is opened from its conversation, as a channel's is from its channel. */
+    @Test
+    fun aFailedSendInADmsThreadLeadsBackToThatThread() {
+        val host = FakeUploadHost()
+        val watch = UploadWatch(host, TestScope(), online = true, away = false, size = { "$it B" })
+        val jump = CompletableDeferred<Unit>().also { holdJump = it }
+        val composer = ComposerStore(Conversation.Thread("parent"), null, null, core, scope, sends = watch, dmId = "d1")
+        composer.userTypes(TextFieldValue("words"))
+
+        composer.sendAndDraw()
+        watch.left()
+        jump.completeExceptionally(IllegalStateException("no network"))
+        until("the watch told") { host.alert != null }
+        val tap = host.alert!!.tap!!
+        assertEquals(Conversation.DirectMessage("d1"), tap.link.conversation)
+        assertEquals("parent", tap.parentMessageId)
+    }
+
     @Test
     fun aRefusedSendKeepsTheCopiesForTheNextOne() {
         val composer = composer()

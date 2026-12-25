@@ -167,6 +167,12 @@ class MainActivity : ComponentActivity() {
         SemaphoreHost.smallWindow(isInPictureInPictureMode)
     }
 
+    /** Focus, not resume: a paused activity recreated under Android's install prompt resumes too. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) runCatching { UpdateHost.get(this).onBackInFront() }
+    }
+
     override fun onStop() {
         super.onStop()
         AppLog.d(TAG, "activity stopped action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")

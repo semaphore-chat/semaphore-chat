@@ -13,12 +13,17 @@ import android.content.pm.PackageManager
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -30,6 +35,35 @@ import org.junit.runner.RunWith
 class DeviceUpdateStatusTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+
+    /**
+     * Android's prompt never answered: it says nothing more, and only the session shows that nothing
+     * goes on. The app's own APK, and no permission to install it, so nothing is ever installed.
+     */
+    @Test
+    fun anUnansweredInstallPromptIsNoticed() {
+        assumeFalse("this app may install packages here", UpdateInstaller.canInstall(context))
+        assumeTrue("an idle session says nothing before Android 14", Build.VERSION.SDK_INT >= 34)
+        val results = LinkedBlockingQueue<InstallResult>()
+        val apk = File(context.cacheDir, "prompt-test.apk")
+        File(context.applicationInfo.sourceDir).copyTo(apk, overwrite = true)
+        val installer = UpdateInstaller(context, launchConfirmation = {}, onResult = { results.add(it) })
+        try {
+            instrumentation.runOnMainSync { installer.install(apk) }
+            assertEquals(InstallResult.AwaitingUser, results.poll(60, TimeUnit.SECONDS))
+            val until = SystemClock.elapsedRealtime() + 10_000
+            while (!installer.stalled() && SystemClock.elapsedRealtime() < until) SystemClock.sleep(50)
+            assertTrue("the install came to nothing", installer.stalled())
+        } finally {
+            instrumentation.runOnMainSync { installer.discard() }
+            apk.delete()
+        }
+        // Android drops an abandoned session a moment later.
+        val sessions = context.packageManager.packageInstaller
+        val until = SystemClock.elapsedRealtime() + 10_000
+        while (sessions.mySessions.isNotEmpty() && SystemClock.elapsedRealtime() < until) SystemClock.sleep(50)
+        assertEquals("sessions left (id, active)", emptyList<Any>(), sessions.mySessions.map { it.sessionId to it.isActive })
+    }
 
     @Test
     fun onlyTheAppsOwnStatusArrives() {
