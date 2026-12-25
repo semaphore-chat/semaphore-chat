@@ -194,7 +194,7 @@ export const PasswordAndProvider = providerStory([oidcSettings()]);
 /** Password sign-in off: only the provider's button. */
 export const ProviderOnly = providerStory([oidcSettings({ passwordSignIn: false })]);
 
-/** A long button text wraps inside the card. */
+/** A long button text is cut with an ellipsis inside the card. */
 export const ProviderLongButtonText = providerStory([
   oidcSettings({ buttonText: 'Sign in with the Example Cooperative Society single sign-on service' }),
 ]);
