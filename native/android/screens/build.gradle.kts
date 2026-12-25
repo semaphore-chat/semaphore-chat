@@ -53,6 +53,11 @@ android.testOptions.unitTests.all { test ->
         "semaphore.colourVectors",
         layout.projectDirectory.file("../../../design/vectors/colour.json").asFile.absolutePath,
     )
+    // The tests read the vectors by path: declared here, so that a change to them runs the tests
+    // again instead of taking their results from the build cache.
+    test.inputs.files(
+        layout.projectDirectory.file("../../../design/vectors/colour.json"),
+    ).withPropertyName("designVectors").withPathSensitivity(PathSensitivity.RELATIVE)
     test.systemProperty("roborazzi.test.record", "true")
     providers.gradleProperty("semaphore.shotsDir").orNull?.let {
         test.systemProperty("semaphore.shotsDir", it)

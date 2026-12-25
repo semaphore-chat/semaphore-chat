@@ -31,6 +31,10 @@
 # - SEMAPHORE_SKIP_JVM_TESTS=1 builds the debug APK and fake-server without the JVM tests (no
 #   testDebugUnitTest, no host libsemaphore_mobile.so). Off by default. For CI's emulator job
 #   (native-android.yml), whose APK job runs them in the same workflow.
+# - SEMAPHORE_STORY_CACHE_ONLY=1 keeps only the kit's and the screens' test results in Gradle's
+#   build cache (caches/build-cache-1), so that they are FROM-CACHE while nothing they read
+#   changes. For CI's APK job, which saves that cache on main and restores it on pull requests.
+#   The story PNGs under build/outputs are not restored.
 #
 # The release APK (native/docs/packaging.md, "Android release APK"):
 #
@@ -151,6 +155,7 @@ if [ "${1:-}" != --inner ] && [ "${1:-}" != --sign ]; then
     -e "SEMAPHORE_UPDATE_CHECKS_IN_DEBUG=${SEMAPHORE_UPDATE_CHECKS_IN_DEBUG:-}" \
     -e "SEMAPHORE_LIVEKIT_PATCH=${SEMAPHORE_LIVEKIT_PATCH:-}" \
     -e "SEMAPHORE_SKIP_JVM_TESTS=${SEMAPHORE_SKIP_JVM_TESTS:-}" \
+    -e "SEMAPHORE_STORY_CACHE_ONLY=${SEMAPHORE_STORY_CACHE_ONLY:-}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android.sh --inner "${build_args[@]}"
   }
@@ -517,8 +522,25 @@ else
   echo "=== fonts"
   "$ROOT/design/fonts/fetch.sh" --check
 
+  # Every other task (and the app's tests, which load a library Gradle doesn't see as an input)
+  # stays out of the build cache.
+  story_cache_args=()
+  if [ "${SEMAPHORE_STORY_CACHE_ONLY:-}" = 1 ]; then
+    story_cache_init="$(mktemp --suffix=.gradle)"
+    cat >"$story_cache_init" <<'GRADLE'
+allprojects {
+    tasks.configureEach { task ->
+        if (!(task.path in [':kit:testDebugUnitTest', ':screens:testDebugUnitTest'])) {
+            task.outputs.doNotCacheIf('only the story tests are cached') { true }
+        }
+    }
+}
+GRADLE
+    story_cache_args=(--init-script "$story_cache_init")
+  fi
+
   echo "=== gradle assembleDebug testDebugUnitTest"
-  ./gradlew --no-daemon --console=plain assembleDebug testDebugUnitTest \
+  ./gradlew --no-daemon --console=plain assembleDebug testDebugUnitTest "${story_cache_args[@]}" \
     -Psemaphore.abis="$ANDROID_ABIS" \
     -Psemaphore.hostLibDir="$HOST_LIB_DIR" \
     -Psemaphore.fakeServer="$fake_url" \

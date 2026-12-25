@@ -16,6 +16,9 @@ name: Native Android
 # the cargo registry are host directories bind-mounted in place of the Docker volumes, restored
 # with actions/cache keyed on the Gradle build files and Cargo.lock. Only runs on main save them,
 # so pull requests share main's copy and add none of their own; the push trigger is what writes it.
+#
+# The kit's and the screens' story tests also use Gradle's build cache: main always runs them and
+# saves their results, and a pull request that changes nothing they read takes them from there.
 on:
   push:
     branches: [main]
@@ -127,8 +130,29 @@ jobs:
           restore-keys: |
             native-cargo-android-
             native-cargo-
+      # The story tests' results (see the top of the file). On main this only asks whether the
+      # entry exists, so that main runs the tests every time; a manual run restores nothing.
+      - name: Restore the story test results
+        id: story-cache
+        if: github.event_name == 'pull_request' || env.NATIVE_CACHE_SAVE == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.NATIVE_GRADLE_CACHE }}/caches/build-cache-1
+          key: native-stories-${{ hashFiles('native/android/**/*.kt', 'native/android/**/*.kts', 'native/android/**/*.xml', 'native/android/gradle.properties', 'native/docker/Dockerfile.android', 'design/fonts/**', 'design/vectors/**') }}
+          restore-keys: |
+            native-stories-
+          lookup-only: ${{ env.NATIVE_CACHE_SAVE == 'true' }}
       - name: Build the APK
+        env:
+          SEMAPHORE_STORY_CACHE_ONLY: '1'
         run: scripts/android.sh
+      # Straight after the build: the release build below would add its own outputs to this cache.
+      - name: Save the story test results
+        if: env.NATIVE_CACHE_SAVE == 'true' && steps.story-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.NATIVE_GRADLE_CACHE }}/caches/build-cache-1
+          key: ${{ steps.story-cache.outputs.cache-primary-key }}
       # The release path of release.yml (the unsigned assembleRelease, then the signing step
       # in its own --network none container, apksigner verify and aapt2 badging) with a throwaway
       # key, so a break there shows on the pull request rather than on the next vX.Y.Z release,
