@@ -1266,6 +1266,20 @@ async fn each_server_has_its_own_device_id() {
     assert_eq!(device_at_sign_in(&next, &a).await, at_a);
 }
 
+/// An older version run here later reads the shared id: it is the first server's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_install_also_keeps_its_first_id_for_an_older_version() {
+    let a = Stub::auth("a").await;
+    let b = Stub::auth("b").await;
+    let secrets = Arc::new(Secrets::default());
+    let backend = started(&secrets, None);
+    let at_a = device_at_sign_in(&backend, &a).await;
+    device_at_sign_in(&backend, &b).await;
+    assert!(flush(&backend).await);
+    assert_eq!(secrets.get("device-id"), Some(at_a));
+    assert_eq!(secrets.get("device-id-server"), Some(a.url.clone()));
+}
+
 /// The update from one id per install: the server signed in to last keeps it, through a restored
 /// session, a sign-out and a sign-in; any other server gets its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -55,11 +55,12 @@ pub use client_info::{ClientInfo, ClientInfoError, ClientKind};
 
 /// Each server has its own device id, under this and its address (see [`server_address`]).
 const DEVICE_ID_PREFIX: &str = "device-id:";
-/// The one device id an install had before each server got its own. It belongs to the server
-/// [`DEVICE_ID_OWNER_KEY`] names, and is never written or deleted here.
+/// The one device id an install had before each server got its own, which an older version still
+/// reads. It belongs to the server [`DEVICE_ID_OWNER_KEY`] names; written once, by a new install,
+/// and never changed or deleted.
 const SHARED_DEVICE_ID_KEY: &str = "device-id";
 /// The address of the server that keeps [`SHARED_DEVICE_ID_KEY`]'s id: the one signed in to last
-/// when this was first settled. Written once.
+/// when this was first settled, or a new install's first. Written once.
 const DEVICE_ID_OWNER_KEY: &str = "device-id-server";
 
 /// A server's address in core's normal form, which its device id is kept under.
@@ -246,6 +247,15 @@ impl DeviceId {
     }
 }
 
+/// What [`StoreThread::stored_device_id`] found for a server.
+struct StoredId {
+    id: Option<uuid::Uuid>,
+    /// It has yet to be saved under the server's own key.
+    save: bool,
+    /// This install has no device id at all yet.
+    first: bool,
+}
+
 /// The one thread that touches the store, and what it remembers between jobs.
 struct StoreThread {
     secrets: Arc<dyn SecretStore>,
@@ -413,7 +423,11 @@ impl StoreThread {
         {
             return;
         }
-        let (stored, save) = match self.stored_device_id(&address) {
+        let StoredId {
+            id: stored,
+            save,
+            first,
+        } = match self.stored_device_id(&address) {
             Ok(read) => read,
             Err(error) => {
                 log::warn!(
@@ -436,24 +450,42 @@ impl StoreThread {
         let id = device_id.id.to_string();
         drop(device_ids);
         if save {
-            self.save(format!("{DEVICE_ID_PREFIX}{address}"), id, 0);
+            self.save(format!("{DEVICE_ID_PREFIX}{address}"), id.clone(), 0);
+        }
+        // Also under the shared key, so that an older version run here sends this server the id
+        // it knows.
+        if first {
+            self.device_id_owner = Some(Some(address.clone()));
+            self.save(DEVICE_ID_OWNER_KEY.into(), address, 0);
+            self.save(SHARED_DEVICE_ID_KEY.into(), id, 0);
         }
     }
 
-    /// What the store holds for `address`, and whether it has yet to be saved under it. A value
-    /// the contract's `format: uuid` would refuse counts as none.
-    fn stored_device_id(&mut self, address: &str) -> Result<(Option<uuid::Uuid>, bool), CoreError> {
+    /// What the store holds for `address`. A value the contract's `format: uuid` would refuse
+    /// counts as none.
+    fn stored_device_id(&mut self, address: &str) -> Result<StoredId, CoreError> {
         let parse = |id: Option<String>| id.and_then(|id| id.parse().ok());
         let own = parse(self.secrets.load(format!("{DEVICE_ID_PREFIX}{address}"))?);
         // Settled at the first chance, whether or not this address needs it.
         let owner = self.device_id_owner();
+        let mut read = StoredId {
+            id: own,
+            save: false,
+            first: false,
+        };
         if own.is_some() {
-            return Ok((own, false));
+            return Ok(read);
         }
-        if owner?.as_deref() != Some(address) {
-            return Ok((None, true));
+        read.save = true;
+        match owner? {
+            Some(owner) if owner == address => {
+                read.id = parse(self.secrets.load(SHARED_DEVICE_ID_KEY.into())?);
+            }
+            Some(_) => {}
+            // No id of any kind yet: a new install.
+            None => read.first = self.secrets.load(SHARED_DEVICE_ID_KEY.into())?.is_none(),
         }
-        Ok((parse(self.secrets.load(SHARED_DEVICE_ID_KEY.into())?), true))
+        Ok(read)
     }
 
     /// The server that keeps the shared id. Settled once: the one signed in to at the last run,

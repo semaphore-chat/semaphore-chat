@@ -1521,8 +1521,9 @@ impl Rig {
             .0
             .lock()
             .unwrap()
-            .get("device-id")
-            .cloned()
+            .iter()
+            .find(|(key, _)| key.starts_with("device-id:"))
+            .map(|(_, id)| id.clone())
             .ok_or_else(|| anyhow!("the app stored no device id"))?;
         let headers = format!(
             "X-Client-Type: desktop-native\r\nX-Device-Id: {device}\r\nUser-Agent: Semaphore-Native/rig\r\n"

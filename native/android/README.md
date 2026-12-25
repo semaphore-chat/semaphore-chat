@@ -259,9 +259,8 @@ encrypts each notification to the connector's P-256 key (`aes128gcm`, RFC 8291).
   user has, so their other devices get it too. On the background connection the server cannot send
   a test over the socket, so the app posts a local notification on the same channel instead and
   says so.
-- There is no sign-out screen in this build yet. `PushController.signOut` (and
-  `PushRegistrar.signOut`) is the path a sign-out will call before `core.signOut()`; the JVM test
-  covers it against the fake server.
+- A sign-out is `core.signOut()`: the server drops the session's subscriptions, and the ended
+  session (`PushController.sessionEnded`) unregisters from the distributor and clears the store.
 
 ## Uploads after leaving the app
 
