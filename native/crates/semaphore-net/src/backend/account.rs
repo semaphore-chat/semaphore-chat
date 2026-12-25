@@ -18,6 +18,9 @@ impl AccountBackend for HttpBackend {
         rpc!(self, c => c.user_controller_update_profile(body))
     }
 
+    async fn auth_methods_controller_methods(&self) -> BackendResult<wire::AuthMethodsResponseDto> {
+        rpc!(self, c => c.auth_methods_controller_methods())
+    }
     async fn auth_controller_get_sessions(&self) -> BackendResult<Vec<wire::SessionInfoDto>> {
         rpc!(self, c => c.auth_controller_get_sessions())
     }

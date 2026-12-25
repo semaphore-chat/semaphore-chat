@@ -54,6 +54,37 @@ from the link:
   backgrounded Android app can be frozen while the browser is in front, so it
   doesn't listen on loopback.
 
+## Signing in with your own provider
+
+The server can use [one OIDC provider](../installation/sign-in-provider.md).
+`GET /instance/settings/public` says what is offered:
+
+| Field | Meaning |
+|---|---|
+| `passwordSignIn` | `false`: `POST /auth/login` and `POST /users` answer 403 `PASSWORD_SIGN_IN_OFF`. Missing on older servers, which means `true` |
+| `oidc` | `{ buttonText, autoLaunch, startUrl }`, or `null` when there is no provider |
+
+Native clients don't talk to the provider. They use **Sign in with browser**
+and add `&via=oidc` to the page's address, and get their tokens from
+`POST /auth/desktop/token` as before.
+
+The web app's flow, all under `/auth/oidc`:
+
+1. `POST start` answers with the provider's address and a `flow` id, and sets
+   a cookie for this attempt.
+2. The provider redirects to `GET callback`. It never makes a session: it sends
+   the browser to `/#/oidc?flow=…`, with `&error=<code>` on failure.
+3. `POST resolve` signs in, or asks for a username (`POST create`) or an
+   existing account (`POST link-existing`).
+
+All three finishing calls need the attempt's cookie, and take the same headers
+as other sign-ins. A signed-in browser connects and disconnects with
+`start-linked`, `confirm-link` and `unlink`; `GET /auth/methods` says what the
+account has.
+
+`POST /auth/desktop/authorize` takes **either** `password` **or** `oidcFlow`, a
+provider sign-in made for that app's challenge within the last 5 minutes.
+
 ## Refreshing
 
 `POST /auth/refresh` takes the token from the body or the cookie:
@@ -92,9 +123,13 @@ prevents that:
 1. **The cookie is httpOnly, and a cookie refresh never answers in the body.**
    A page can't read the cookie, so it has no token to put in a request body.
    This is the protection, and it doesn't depend on any header.
-2. **A sign-in needs a password or a PKCE code.** Whoever has one of those can
-   redeem it from any machine, so body delivery on these endpoints gives script
-   in a page nothing new.
+2. **`POST /auth/login` needs a password and `POST /auth/desktop/token` a PKCE
+   code.** Script in a page can't make either by itself, so body delivery on
+   these endpoints gives it nothing new.
+3. **The provider sign-in routes (`/auth/oidc/*`) always use cookie delivery**,
+   whatever the request says it is. A provider sign-in can go through without
+   the person typing anything, and only the web app in a browser uses these
+   routes: an app signs in with `POST /auth/desktop/token`.
 
 ### The header checks are defense in depth
 

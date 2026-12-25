@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.screens.stories
 
+import app.semaphorechat.android.screens.RemoveLinkModel
+import app.semaphorechat.android.screens.InstanceSignInModel
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
@@ -128,6 +130,36 @@ private fun blocked(reason: String) = UserActionsModel(
     setOwner = reason,
     roles = reason,
 )
+
+private val LINKED = ADA.copy(
+    signInNotes = listOf("Linked to the provider", "No password"),
+    deleteWarning = "If new accounts are made automatically, they can sign in with the provider again and get a new, empty account. Ban them instead to keep them out.",
+    removeLink = RemoveLinkModel(
+        "Remove provider link",
+        "Remove Ada Lovelace's provider link?",
+        "This signs them out everywhere. They have no password, so reset their password so they can sign in.",
+        "Remove link",
+    ),
+)
+
+private fun signInPage(rows: Load<List<InfoLine>>) = InstanceSignInModel(
+    caption = "Let people sign in with your own identity provider, using OpenID Connect (OIDC).",
+    changeLabel = "Change in browser",
+    changeUrl = "https://chat.lumen.studio/#/admin/sign-in",
+    failed = "Couldn't load the sign-in settings",
+    rows = rows,
+)
+
+private val SIGN_IN_ROWS = listOf(
+    InfoLine("Sign-in provider", "On"),
+    InfoLine("Issuer URL", "https://auth.lumen.studio/application/o/semaphore-chat/"),
+    InfoLine("Client ID", "semaphore-chat"),
+    InfoLine("Password sign-in", "Off"),
+)
+
+@Composable
+private fun signInScreen(model: InstanceSignInModel?) =
+    app.semaphorechat.android.screens.InstanceSignInScreen(model, onOpen = {}, onRetry = {}, onBack = {})
 
 private val TILES = listOf(
     StatTile(StatKind.Users, InstanceAdminText.TILE_USERS, "1,204", InstanceAdminSection.Users),
@@ -333,6 +365,24 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
     },
     // The section list.
     Story("instance-admin-list") { InstanceAdminListScreen(ALL, onOpen = {}, onBack = {}) },
+    Story("instance-admin-list-sign-in") { InstanceAdminListScreen(ALL.copy(signIn = true), onOpen = {}, onBack = {}) },
+    Story("instance-admin-sign-in") { signInScreen(signInPage(Load.Ready(SIGN_IN_ROWS))) },
+    Story("instance-admin-sign-in-long") {
+        signInScreen(
+            signInPage(
+                Load.Ready(
+                    listOf(InfoLine("Issuer URL", "https://a-very-long-subdomain.of-a-long-domain.example.com/application/o/semaphore-chat-production-instance/")) +
+                        SIGN_IN_ROWS.filter { it.label != "Issuer URL" } + InfoLine("Button text", "Sign in with the Northwind Makers Guild single sign-on service"),
+                ),
+            ),
+        )
+    },
+    Story("instance-admin-sign-in-loading") { signInScreen(signInPage(Load.Loading)) },
+    Story("instance-admin-sign-in-failed") { signInScreen(signInPage(Load.Failed("The server didn't answer."))) },
+    Story("instance-admin-users-sign-in") { users(InstanceUsersPage(rows = Load.Ready(listOf(LINKED, ADA.copy(id = "u9", signInNotes = listOf("No password")), LONG_USER.copy(signInNotes = listOf("Linked to the provider")))))) },
+    Story("instance-admin-user-sign-in") { userPage(UserPageModel(user = Load.Ready(LINKED), roles = Load.Ready(InstanceRolesModel()))) },
+    Story("instance-admin-user-delete-provider") { userPage(UserPageModel(user = Load.Ready(LINKED), panel = UserPanel.Delete)) },
+    Story("instance-admin-user-remove-link") { userPage(UserPageModel(user = Load.Ready(LINKED), panel = UserPanel.RemoveLink)) },
     Story("instance-admin-list-some") {
         InstanceAdminListScreen(InstanceRights(showAdmin = true, usersRead = true, invitesRead = true), onOpen = {}, onBack = {})
     },

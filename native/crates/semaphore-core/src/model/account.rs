@@ -28,6 +28,25 @@ pub struct SessionsView {
     pub revoking_others: bool,
 }
 
+/// `Core::sign_in_methods`: the account's password and its connection to the server's sign-in
+/// provider. `ViewKey::Sessions` says when to read again. The server sends no event, so it's read
+/// again as the sessions are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignInMethodsView {
+    /// False: draw nothing (no provider is on, or the server is older than the feature).
+    pub shown: bool,
+    pub state: LoadState,
+    /// The "Password" row's line; empty until ready.
+    pub password_line: String,
+    /// The "Sign-in provider" row's line; empty until ready.
+    pub provider_line: String,
+    pub connected: bool,
+    /// Why the connection can't be changed, or what has to happen first.
+    pub note: Option<String>,
+    /// The web page that connects or disconnects; `None` when this account can do neither.
+    pub change_url: Option<String>,
+}
+
 /// What this user may do on the instance, from their instance roles (`GET /roles/my/instance`)
 /// and whether they own it (an owner may do everything, as the server's `RbacGuard`).
 /// `ViewKey::InstancePermissions` says when to read again.

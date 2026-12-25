@@ -1697,3 +1697,79 @@ fn every_failed_test_has_its_own_words_and_a_server_that_answered_has_none() {
         "the transport's own text is not shown"
     );
 }
+
+fn options_rig(
+    cx: &mut TestAppContext,
+    password: bool,
+    browser: BrowserLogin,
+) -> Rig<AuthScreen, AuthEvent> {
+    rig(cx, 1280., move |window, cx| {
+        let mut step = sign_in_step();
+        if let AuthStep::SignIn { browser: b, .. } = &mut step {
+            *b = browser;
+        }
+        let mut screen = AuthScreen::new(step, window, cx);
+        screen.set_sign_in_options(
+            SignInOptions {
+                password,
+                provider_button: Some("Sign in with Acme".into()),
+            },
+            cx,
+        );
+        screen
+    })
+}
+
+#[gpui_kit::test]
+fn a_provider_names_the_browser_button_beside_the_password_form(cx: &mut TestAppContext) {
+    let rig = options_rig(cx, true, BrowserLogin::Idle);
+    assert!(shown(&rig, cx, "Sign in with Acme"));
+    assert!(rig.has(cx, "auth-username"));
+    assert!(rig.has(cx, "auth-password"));
+    rig.click(cx, "auth-browser");
+    assert!(matches!(
+        rig.events().as_slice(),
+        [AuthEvent::BrowserSignIn { .. }]
+    ));
+}
+
+#[gpui_kit::test]
+fn with_passwords_off_only_the_provider_is_offered(cx: &mut TestAppContext) {
+    let rig = options_rig(cx, false, BrowserLogin::Idle);
+    assert!(rig.has(cx, "auth-browser"));
+    for id in [
+        "auth-username",
+        "auth-password",
+        "auth-login",
+        "auth-forgot",
+        "auth-register",
+        "auth-register-closed",
+        "auth-no-way",
+    ] {
+        assert!(!rig.has(cx, id), "{id}");
+    }
+    rig.with(cx, |screen, window, cx| {
+        screen.update(cx, |screen, cx| screen.submit_sign_in(window, cx))
+    });
+    assert!(rig.events().is_empty());
+}
+
+#[gpui_kit::test]
+fn with_passwords_off_and_no_browser_sign_in_the_screen_says_so(cx: &mut TestAppContext) {
+    let rig = options_rig(cx, false, BrowserLogin::Unavailable);
+    assert!(rig.has(cx, "auth-no-way"));
+    assert!(!rig.has(cx, "auth-browser"));
+    assert!(!rig.has(cx, "auth-username"));
+}
+
+#[gpui_kit::test]
+fn the_password_form_returns_when_the_server_takes_passwords_again(cx: &mut TestAppContext) {
+    let rig = options_rig(cx, false, BrowserLogin::Idle);
+    rig.with(cx, |screen, _, cx| {
+        screen.update(cx, |screen, cx| {
+            screen.set_sign_in_options(SignInOptions::default(), cx)
+        })
+    });
+    assert!(rig.has(cx, "auth-username"));
+    assert!(shown(&rig, cx, "Sign in with browser"));
+}

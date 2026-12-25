@@ -60,6 +60,7 @@ const SECTIONS = {
   roles: true,
   storage: true,
   settings: true,
+  signIn: false,
 };
 
 const render = (rights = { read: true }, sections = SECTIONS) =>

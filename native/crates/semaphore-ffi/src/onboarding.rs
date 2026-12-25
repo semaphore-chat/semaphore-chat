@@ -13,8 +13,8 @@ use semaphore_core::links::{ServerInput, ServerScheme};
 use semaphore_core::model::{
     AttachmentTypeCaps, BrowserSignInFailure, BrowserSignInView, CreatedCommunity, ErrorView,
     InviteJoin, InvitePreview, InvitePreviewView, InviteSkipReason, JoinedCommunity, LoadState,
-    NewCommunity, ProbeOutcome, RegisterForm, RegisterRequirements, RegistrationMode, ServerInfo,
-    SignOutReason, SkippedInviteCommunity,
+    NewCommunity, ProbeOutcome, ProviderInfo, RegisterForm, RegisterRequirements, RegistrationMode,
+    ServerInfo, SignOutReason, SkippedInviteCommunity,
 };
 
 /// Why a sign-in failed: `semaphore_core::auth_forms::SignInProblem`.
@@ -25,6 +25,7 @@ pub enum SignInProblem {
     Unreachable,
     Tls,
     Banned,
+    PasswordSignInOff,
     Server,
 }
 
@@ -164,6 +165,20 @@ pub struct ServerInfo {
     pub app_browser_sign_in: bool,
     pub gif_search: bool,
     pub needs_setup: bool,
+    #[uniffi(default = true)]
+    pub password_sign_in: bool,
+    #[uniffi(default = None)]
+    pub provider: Option<ProviderInfo>,
+    #[uniffi(default = false)]
+    pub provider_support: bool,
+}
+
+/// The server's own sign-in provider, when it has one on.
+#[uniffi::remote(Record)]
+pub struct ProviderInfo {
+    pub button_text: String,
+    pub auto_launch: bool,
+    pub start_url: String,
 }
 
 #[uniffi::remote(Enum)]

@@ -35,7 +35,7 @@ use gpui_kit::*;
 use semaphore_core::cache::keys;
 use semaphore_core::model::{ChannelKind, DmRow, SessionState, ViewKey};
 use semaphore_core::{Core, CoreEvent};
-use semaphore_ui::auth::{InviteJoinState, InviteScreen};
+use semaphore_ui::auth::{InviteJoinState, InviteScreen, SignInOptions};
 use semaphore_ui::dms::names::dm_title;
 use semaphore_ui::dms::picker::{SEARCH_LIMIT, UserPicker, UserPickerEvent};
 use semaphore_ui::dms::{DmHeader, DmHeaderEvent};
@@ -350,9 +350,18 @@ impl AppRoot {
             .and_then(|core| core.server_info())
             .filter(|info| info.needs_setup)
             .map(|info| info.url.clone());
+        let options = core
+            .as_ref()
+            .and_then(|core| core.server_info())
+            .map(|info| SignInOptions {
+                password: info.password_sign_in,
+                provider_button: info.provider.map(|provider| provider.button_text),
+            })
+            .unwrap_or_default();
         let requirements = core.map(|core| core.register_requirements());
         auth.update(cx, |auth, cx| {
             auth.set_setup_needed(notice, cx);
+            auth.set_sign_in_options(options, cx);
             if let Some(requirements) = requirements {
                 auth.set_register_requirements(requirements, cx);
             }

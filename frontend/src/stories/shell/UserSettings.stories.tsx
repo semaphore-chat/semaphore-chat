@@ -19,6 +19,7 @@ import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
 import { useDriver, wait } from '../fixtures/edge/chat';
 import { avatarFileId, bannerFileId } from '../fixtures/avatars';
 import { onDevice, withWebInstall } from '../fixtures/device';
+import { oidcSettings } from '../fixtures/oidcSettings';
 
 const listRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_PATH)!;
 const sectionRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_SECTION_PATH)!;
@@ -106,9 +107,11 @@ interface StoryOptions {
   inCall?: boolean;
   /** Something to click once it shows (the unsaved-changes bar, a question): a selector, and the text it must have. */
   click?: { selector: string; text?: string };
+  /** Drives the story further than one click. */
+  extra?: ReactNode;
 }
 
-const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click }: StoryOptions = {}) =>
+const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click, extra }: StoryOptions = {}) =>
   defineComponent(
     bigCommunityScenario,
     () => {
@@ -118,6 +121,7 @@ const settingsStory = (section: string | null, { mode = 'dark', handlers = [], i
       const frame = (
         <Frame mode={mode} choice={choice}>
           {click && <ClickOnShow {...click} />}
+          {extra}
         </Frame>
       );
       return inCall ? (
@@ -336,6 +340,68 @@ export const SessionsError = settingsStory('sessions', { handlers: [failing('/ap
 
 /** Sign out of all other devices: the question. */
 export const SessionsConfirm = settingsStory('sessions', { click: { selector: 'button', text: 'Sign out of all other devices' } });
+
+// ── Sessions on a server with its own sign-in provider ───────────────────────
+
+const signInMethods = ({ linked = false, hasPassword = true, passwordSignIn = true, label = 'alex@example.com' } = {}) =>
+  http.get('/api/auth/methods', () =>
+    HttpResponse.json({
+      hasPassword,
+      passwordSignIn,
+      provider: { buttonText: 'Sign in with Authentik', linked, label: linked ? label : null },
+    }),
+  );
+
+const signInStory = (methods: HttpHandler, options: StoryOptions = {}) =>
+  settingsStory('sessions', { ...options, handlers: [...(options.handlers ?? []), methods, oidcSettings()] });
+
+const connectButton = { selector: 'button', text: 'Connect' };
+
+export const SessionsSignInNotConnected = signInStory(signInMethods());
+export const SessionsSignInConnected = signInStory(signInMethods({ linked: true }));
+export const SessionsSignInConnectedLight = signInStory(signInMethods({ linked: true }), { mode: 'light' });
+export const SessionsSignInNoPassword = signInStory(signInMethods({ linked: true, hasPassword: false }));
+export const SessionsSignInPasswordsOff = signInStory(signInMethods({ linked: true, passwordSignIn: false }));
+export const SessionsSignInLongName = signInStory(
+  signInMethods({ linked: true, label: 'maximilian.alexander.featherstonehaugh-of-the-north@a-very-long-household-domain.example.org' }),
+);
+export const SessionsSignInLoading = signInStory(pending('/api/auth/methods'));
+export const SessionsSignInError = signInStory(failing('/api/auth/methods'));
+export const SessionsSignInConnectDialog = signInStory(signInMethods(), { click: connectButton });
+export const SessionsSignInDisconnectDialog = signInStory(signInMethods({ linked: true }), {
+  click: { selector: 'button', text: 'Disconnect' },
+});
+
+/** Opens Connect, types a password and continues: the server refuses it. */
+function WrongPassword(): null {
+  const button = (text: string) => () => {
+    const element = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+      (candidate) => candidate.textContent === text && !candidate.disabled,
+    );
+    element?.click();
+    return element !== undefined;
+  };
+  useDriver([
+    button('Connect'),
+    () => {
+      const input = document.querySelector<HTMLInputElement>('[role="dialog"] input');
+      if (!input) return false;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'not-the-password');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    },
+    button('Continue'),
+    wait(400),
+  ]);
+  return null;
+}
+
+export const SessionsSignInWrongPassword = signInStory(signInMethods(), {
+  handlers: [
+    http.post('/api/auth/oidc/start-linked', () => HttpResponse.json({ statusCode: 403 }, { status: 403 })),
+  ],
+  extra: <WrongPassword />,
+});
 
 /** In a call (Squad Up): the call bar under the sections at compact and wide, above the bottom on a phone. */
 export const InCall = settingsStory('appearance', { inCall: true });

@@ -39,6 +39,29 @@ export type ChannelDto = {
     isPrivate: boolean;
 };
 
+export const FileType = {
+    IMAGE: 'IMAGE',
+    VIDEO: 'VIDEO',
+    AUDIO: 'AUDIO',
+    DOCUMENT: 'DOCUMENT',
+    OTHER: 'OTHER'
+} as const;
+
+export type FileType = typeof FileType[keyof typeof FileType];
+
+export type VoicePresenceUserDto = {
+    /**
+     * ISO-8601 timestamp, as sent on the socket.
+     */
+    joinedAt: string;
+    id: string;
+    username: string;
+    displayName?: string;
+    avatarUrl?: string;
+    isDeafened: boolean;
+    isServerMuted: boolean;
+};
+
 export const SpanType = {
     PLAINTEXT: 'PLAINTEXT',
     USER_MENTION: 'USER_MENTION',
@@ -133,16 +156,6 @@ export type ReplyToPreviewDto = {
     spans: Array<SpanDto>;
 };
 
-export const FileType = {
-    IMAGE: 'IMAGE',
-    VIDEO: 'VIDEO',
-    AUDIO: 'AUDIO',
-    DOCUMENT: 'DOCUMENT',
-    OTHER: 'OTHER'
-} as const;
-
-export type FileType = typeof FileType[keyof typeof FileType];
-
 export type AttachmentDto = {
     fileType: FileType;
     size: number;
@@ -211,19 +224,6 @@ export type MessageReactionsDto = {
     directMessageGroupId: string | null;
     parentMessageId: string | null;
     reactions: Array<ReactionDto>;
-};
-
-export type VoicePresenceUserDto = {
-    /**
-     * ISO-8601 timestamp, as sent on the socket.
-     */
-    joinedAt: string;
-    id: string;
-    username: string;
-    displayName?: string;
-    avatarUrl?: string;
-    isDeafened: boolean;
-    isServerMuted: boolean;
 };
 
 export const NotificationType = {

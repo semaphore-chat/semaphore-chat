@@ -32,7 +32,8 @@ export type InstanceAdminSectionId =
   | 'invites'
   | 'roles'
   | 'storage'
-  | 'settings';
+  | 'settings'
+  | 'signIn';
 
 /** The actions the user holds: every action (the instance OWNER), or the union of their instance roles' actions. */
 export type HeldActions = 'all' | ReadonlySet<string>;
@@ -100,6 +101,11 @@ export interface AdminSettingsRights {
   write: boolean;
 }
 
+/** The sign-in provider's settings are the instance owner's alone (`OwnerGuard`). */
+export interface AdminSignInRights {
+  read: boolean;
+}
+
 /** What the dashboard needs: `READ_INSTANCE_STATS` (the totals and the storage/server panel). */
 export interface AdminDashboardRights {
   read: boolean;
@@ -113,6 +119,7 @@ export interface InstanceAdminRights {
   roles: AdminRolesRights;
   storage: AdminStorageRights;
   settings: AdminSettingsRights;
+  signIn: AdminSignInRights;
 }
 
 export interface InstanceAdminAccess {
@@ -166,6 +173,7 @@ export function instanceAdminAccess(
     read: holds(held, RBAC_ACTIONS.READ_INSTANCE_SETTINGS),
     write: holds(held, RBAC_ACTIONS.UPDATE_INSTANCE_SETTINGS),
   };
+  const signIn = { read: users.actorIsOwner };
   return {
     sections: {
       dashboard,
@@ -175,8 +183,9 @@ export function instanceAdminAccess(
       roles: roles.read,
       storage: storage.read,
       settings: settings.read,
+      signIn: signIn.read,
     },
-    rights: { dashboard: { read: dashboard }, users, communities, invites, roles, storage, settings },
+    rights: { dashboard: { read: dashboard }, users, communities, invites, roles, storage, settings, signIn },
   };
 }
 

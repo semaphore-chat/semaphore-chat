@@ -18,6 +18,8 @@ import { RolesModule } from '@/roles/roles.module';
 import { DatabaseModule } from '@/database/database.module';
 import { RedisModule } from '@/redis/redis.module';
 import { MailerModule } from '@/mailer/mailer.module';
+import { InstanceModule } from '@/instance/instance.module';
+import { OidcModule } from '@/oidc/oidc.module';
 import { RbacGuard } from './rbac.guard';
 import { WsJwtAuthGuard } from './ws-jwt-auth.guard';
 
@@ -30,6 +32,8 @@ import { WsJwtAuthGuard } from './ws-jwt-auth.guard';
     RedisModule,
     AuthAttemptLimiterModule,
     MailerModule,
+    InstanceModule,
+    OidcModule,
     TokenRevocationModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],

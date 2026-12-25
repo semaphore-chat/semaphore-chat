@@ -196,6 +196,7 @@ fun SettingsHost(
                     onConfirm = settings.sessions::confirm,
                     onCancel = settings.sessions::cancel,
                     onDismissNotice = settings.sessions::dismissNotice,
+                    onChangeSignIn = openWeb,
                     onRetry = model.store::retry,
                 )
             }

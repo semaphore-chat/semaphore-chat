@@ -316,10 +316,11 @@ class AuthStore(
     }
 
     /** The page couldn't be opened in a browser: core stops waiting, and sign-in says so. */
-    fun browserTabFailed() {
+    fun browserTabFailed(passwordSignIn: Boolean = true) {
         opening = 0L
         backend.cancelBrowserSignIn()
-        showNote(BrowserSignIn.Failed(BrowserSignInText.NO_BROWSER))
+        val text = if (passwordSignIn) BrowserSignInText.NO_BROWSER else BrowserSignInText.NO_BROWSER_NO_PASSWORD
+        showNote(BrowserSignIn.Failed(text))
     }
 
     /**

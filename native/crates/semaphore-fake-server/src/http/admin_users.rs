@@ -49,6 +49,10 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route("/api/users/admin/{id}/role", patch(update_role))
         .route("/api/users/admin/{id}/ban", patch(set_ban_status))
         .route("/api/users/admin/{id}/password", patch(set_user_password))
+        .route(
+            "/api/users/admin/{id}/provider-link",
+            axum::routing::delete(remove_provider_link),
+        )
 }
 
 pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
@@ -59,6 +63,7 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("PATCH", "/api/users/admin/{id}/role") => "UserController_updateUserRole",
         ("PATCH", "/api/users/admin/{id}/ban") => "UserController_setBanStatus",
         ("PATCH", "/api/users/admin/{id}/password") => "UserController_setUserPassword",
+        ("DELETE", "/api/users/admin/{id}/provider-link") => "UserController_removeProviderLink",
         _ => return None,
     })
 }
@@ -157,6 +162,13 @@ pub(crate) fn has_full_authority(inner: &Inner, user_id: &str) -> bool {
 /// The user as the admin API shows them: the state's ban, the scenario's own values.
 fn admin_user(inner: &Inner, user: &UserEntity, users: &Users) -> AdminUserEntity {
     let ban = users.ban(&user.id);
+    let (linked, has_password) = {
+        let accounts = lock(&inner.accounts);
+        (
+            accounts.provider_linked.contains(&user.id),
+            !accounts.no_password.contains(&user.id),
+        )
+    };
     AdminUserEntity {
         avatar_url: user.avatar_url.clone(),
         banner_url: user.banner_url.clone(),
@@ -176,6 +188,8 @@ fn admin_user(inner: &Inner, user: &UserEntity, users: &Users) -> AdminUserEntit
         storage_used_bytes: 0,
         username: user.username.clone(),
         verified: true,
+        linked: Some(linked),
+        has_password: Some(has_password),
     }
 }
 
@@ -472,4 +486,34 @@ async fn delete_user(
         json!({ "reason": "ACCOUNT_DELETED" }),
     );
     ok(SuccessResponseDto { success: true })
+}
+
+/// Disconnects the user from the sign-in provider and ends their sessions.
+async fn remove_provider_link(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let actor = me(&inner, &headers);
+    let known = inner.user_entity(&id).is_some();
+    tri!(check_uuid(&inner, &id, known));
+    tri!(guard(&inner, &actor, "UPDATE_USER"));
+    let Some((user, false)) = find_user(&inner, &id) else {
+        return not_found(&inner);
+    };
+    let passwords_off = lock(&inner.accounts).public_settings.get("passwordSignIn")
+        == Some(&serde_json::json!(false));
+    if id == actor && passwords_off && crate::rbac::is_owner(&inner, &id) {
+        return inner.error(
+            403,
+            "PASSWORD_SIGN_IN_OFF",
+            "Password sign-in is off, so you can't remove your own link",
+            false,
+        );
+    }
+    tri!(may_manage(&inner, &actor, &id));
+    lock(&inner.accounts).provider_linked.remove(&id);
+    revoke_sessions(&inner, &id);
+    let users = lock(&inner.w6_users);
+    ok(admin_user(&inner, &user, &users))
 }

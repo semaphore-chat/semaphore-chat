@@ -52,15 +52,42 @@ import {
   AuthAttemptLimiter,
   loginFailureGroup,
 } from '@/auth/auth-attempt-limiter.service';
-import { lockUserForSessionRevocation } from '@/auth/session-lock.util';
+import { passwordSignInOffException } from '@/auth/account-status.util';
+import { lockOidcSettings } from '@/auth/session-lock.util';
+import { linkedOwnersWhere } from '@/oidc/provider-proof';
+import { ErrorCode } from '@semaphore-chat/shared';
 import { lockCommunityShared } from '@/channels/channel-lock.util';
+import {
+  HashedPassword,
+  hashPassword,
+  removeProviderLinks,
+  replacePassword,
+} from '@/common/utils/password.utils';
 
 /** Results of one user search, by default and at most. */
 const SEARCH_DEFAULT_LIMIT = 25;
 const SEARCH_MAX_LIMIT = 50;
 
-/** A password hashed for storing (UserService.hashPassword). */
-export type HashedPassword = string & { readonly __hashedPassword: true };
+export type { HashedPassword };
+
+/** What UserService.createAccount stores; the caller has checked it all. */
+export interface NewAccount {
+  /** Stored in lower case. */
+  username: string;
+  displayName: string;
+  email?: string | null;
+  /** Null: the account signs in at the provider only. */
+  hashedPassword: string | null;
+  /** The instance invite to redeem: it names the communities to join. */
+  invite: InstanceInvite | null;
+  /** The person at the provider the account belongs to. */
+  identity?: {
+    issuer: string;
+    subject: string;
+    label?: string | null;
+    provenWith?: string;
+  };
+}
 
 /**
  * The event a friendship's own remove path emits, for a row a block deleted: an
@@ -128,7 +155,12 @@ export class UserService {
     password: string,
     email?: string,
   ): Promise<User> {
-    const { registrationMode } = await this.instanceService.getSettings();
+    const { registrationMode, passwordSignIn } =
+      await this.instanceService.getSettings();
+
+    if (!passwordSignIn) {
+      throw passwordSignInOffException();
+    }
 
     // Closed means closed: refusing before the invite lookup keeps a valid
     // code from being redeemed on a server that takes no registrations.
@@ -148,15 +180,37 @@ export class UserService {
     }
     await this.checkForFieldConflicts(username, email);
 
+    return this.createAccount({
+      username,
+      displayName: username.toLowerCase(),
+      email,
+      hashedPassword: await bcrypt.hash(password, 10),
+      invite,
+    });
+  }
+
+  /**
+   * Store a new account, redeem its invite and join that invite's communities,
+   * in one transaction. Whether registering is allowed, and whether the name
+   * and email are free, is the caller's to check first.
+   */
+  async createAccount({
+    username,
+    displayName,
+    email,
+    hashedPassword,
+    invite,
+    identity,
+  }: NewAccount): Promise<User> {
     const userCount = await this.databaseService.user.count();
     // The first account on an empty instance becomes its owner, but only when
     // it came in on an invite, as before. Open registration without a code
     // never makes an owner: if an instance were ever left with no users while
-    // open, the first passer-by would otherwise own it.
-    const firstUser = userCount === 0 && invite !== null;
+    // open, the first passer-by would otherwise own it. Neither does the
+    // provider: an owner can't be made from outside.
+    const firstUser = userCount === 0 && invite !== null && !identity;
     const role = firstUser ? InstanceRole.OWNER : InstanceRole.USER;
     const verified = firstUser;
-    const hashedPassword = await bcrypt.hash(password, 10);
 
     // Epoch bumps from the tx-nested role mutations below are collected here
     // and executed only after the transaction commits (see
@@ -180,17 +234,27 @@ export class UserService {
           }
         }
 
-        const lowerName = username.toLowerCase();
         const createdUser = await tx.user.create({
           data: {
-            username: lowerName,
-            displayName: lowerName,
+            username: username.toLowerCase(),
+            displayName,
             email,
             hashedPassword,
             verified,
             role,
           },
         });
+        if (identity) {
+          await tx.userIdentity.create({
+            data: {
+              userId: createdUser.id,
+              issuer: identity.issuer,
+              subject: identity.subject,
+              label: identity.label,
+              provenWith: identity.provenWith,
+            },
+          });
+        }
 
         // An open registration without a code joins no communities: the invite
         // is the only thing that adds a new user to any.
@@ -557,7 +621,7 @@ export class UserService {
     const resultUsers = hasMore ? users.slice(0, -1) : users;
 
     return {
-      users: resultUsers.map((u) => new AdminUserEntity(u)),
+      users: await this.toAdminUsers(resultUsers),
       continuationToken: hasMore
         ? resultUsers[resultUsers.length - 1].id
         : undefined,
@@ -584,7 +648,7 @@ export class UserService {
     const changesOwner =
       (targetUser.role === InstanceRole.OWNER) !==
       (newRole === InstanceRole.OWNER);
-    if (!changesOwner) return new AdminUserEntity(targetUser);
+    if (!changesOwner) return this.toAdminUser(targetUser);
 
     const actingUser = await this.findById(actingUserId);
     if (actingUser?.role !== InstanceRole.OWNER) {
@@ -593,7 +657,11 @@ export class UserService {
       );
     }
 
+    const demoting = newRole !== InstanceRole.OWNER;
+    if (demoting) await this.ensureOidcSettingsRow();
     const updatedUser = await this.databaseService.$transaction(async (tx) => {
+      // Before the users, the lock order
+      if (demoting) await lockOidcSettings(tx);
       // The owners' rows locked: two owners demoting each other go one at a
       // time, so the second sees it would leave nobody.
       const owners = await tx.$queryRaw<{ id: string }[]>`
@@ -606,13 +674,51 @@ export class UserService {
           'Cannot demote the last owner. Promote another user first.',
         );
       }
+      if (demoting) await this.requireAnotherLinkedOwner(tx, targetUserId);
       return tx.user.update({
         where: { id: targetUserId },
         data: { role: newRole },
       });
     });
 
-    return new AdminUserEntity(updatedUser);
+    return this.toAdminUser(updatedUser);
+  }
+
+  /** So there is a row to lock (lockOidcSettings). */
+  private async ensureOidcSettingsRow(): Promise<void> {
+    await this.databaseService.oidcSettings.upsert({
+      where: { id: 1 },
+      create: { id: 1 },
+      update: {},
+    });
+  }
+
+  /**
+   * While password sign-in is off, one owner stays connected to the provider:
+   * refuses a change that takes the last one away. The caller holds the
+   * settings lock.
+   */
+  private async requireAnotherLinkedOwner(
+    tx: Prisma.TransactionClient,
+    targetUserId: string,
+  ): Promise<void> {
+    const instance = await tx.instanceSettings.findFirst();
+    if (instance?.passwordSignIn !== false) return;
+    const settings = await tx.oidcSettings.findUnique({ where: { id: 1 } });
+    if (!settings?.issuer) return;
+    const owners = await tx.user.findMany({
+      where: linkedOwnersWhere(settings.issuer),
+      select: { id: true },
+    });
+    if (owners.length === 1 && owners[0].id === targetUserId) {
+      throw new ForbiddenException(
+        'Password sign-in is off and this is the only owner connected to the provider. Connect another owner first, or turn password sign-in on.',
+        {
+          description: 'Forbidden',
+          errorCode: ErrorCode.PASSWORD_SIGN_IN_OFF,
+        },
+      );
+    }
   }
 
   private async assertMayManageUser(
@@ -625,6 +731,51 @@ export class UserService {
       { id: actingUserId, role: actor?.role ?? InstanceRole.USER },
       targetUserId,
     );
+  }
+
+  /**
+   * Whether the actor may change how the target signs in: their password or
+   * their provider link. Only an owner (or the owner themselves) may for an
+   * owner, so instance admins can't take over owner accounts.
+   */
+  private async assertMayChangeSignIn(
+    actingUserId: string,
+    target: { id: string; role: InstanceRole },
+    ownerRefusal: string,
+  ): Promise<void> {
+    if (target.role === InstanceRole.OWNER && target.id !== actingUserId) {
+      const actingUser = await this.findById(actingUserId);
+      if (actingUser?.role !== InstanceRole.OWNER) {
+        throw new ForbiddenException(ownerRefusal);
+      }
+    }
+    await this.assertMayManageUser(actingUserId, target.id);
+  }
+
+  /** `linked` is about the provider set up now. */
+  private async toAdminUsers(users: User[]): Promise<AdminUserEntity[]> {
+    const settings = await this.databaseService.oidcSettings.findUnique({
+      where: { id: 1 },
+      select: { issuer: true },
+    });
+    const links = settings?.issuer
+      ? await this.databaseService.userIdentity.findMany({
+          where: {
+            userId: { in: users.map((user) => user.id) },
+            issuer: settings.issuer,
+          },
+          select: { userId: true },
+        })
+      : [];
+    const linked = new Set(links.map((link) => link.userId));
+    return users.map(
+      (user) => new AdminUserEntity({ ...user, linked: linked.has(user.id) }),
+    );
+  }
+
+  private async toAdminUser(user: User): Promise<AdminUserEntity> {
+    const [admin] = await this.toAdminUsers([user]);
+    return admin;
   }
 
   /**
@@ -673,7 +824,7 @@ export class UserService {
       );
     }
 
-    return new AdminUserEntity(updatedUser);
+    return this.toAdminUser(updatedUser);
   }
 
   /**
@@ -681,7 +832,7 @@ export class UserService {
    * transaction takes locks (resetPasswordAndRevokeSessions).
    */
   async hashPassword(password: string): Promise<HashedPassword> {
-    return (await bcrypt.hash(password, 10)) as HashedPassword;
+    return hashPassword(password);
   }
 
   /**
@@ -703,23 +854,7 @@ export class UserService {
     hashedPassword: HashedPassword,
     tx: Prisma.TransactionClient,
   ): Promise<User> {
-    // Serialized with refreshes (see session-lock.util): the delete below
-    // also removes the token a racing refresh rotated in
-    await lockUserForSessionRevocation(tx, userId);
-    const user = await tx.user.update({
-      where: { id: userId },
-      data: { hashedPassword },
-    });
-    await tx.refreshToken.deleteMany({
-      where: { userId },
-    });
-    // A subscription outlives sessions, so whoever had the account could
-    // otherwise keep receiving message previews on a device of their own.
-    await tx.pushSubscription.deleteMany({
-      where: { userId },
-    });
-
-    return user;
+    return replacePassword(tx, userId, hashedPassword);
   }
 
   /**
@@ -737,21 +872,11 @@ export class UserService {
       throw new NotFoundException('User not found');
     }
 
-    // Only an owner (or the owner themselves) may override an owner's
-    // password — prevents instance admins from taking over owner accounts
-    if (
-      targetUser.role === InstanceRole.OWNER &&
-      targetUserId !== actingUserId
-    ) {
-      const actingUser = await this.findById(actingUserId);
-      if (actingUser?.role !== InstanceRole.OWNER) {
-        throw new ForbiddenException(
-          "Only an instance owner can reset another owner's password",
-        );
-      }
-    }
-
-    await this.assertMayManageUser(actingUserId, targetUserId);
+    await this.assertMayChangeSignIn(
+      actingUserId,
+      targetUser,
+      "Only an instance owner can reset another owner's password",
+    );
 
     const hashedPassword = await this.hashPassword(newPassword);
     const updatedUser = await this.databaseService.$transaction((tx) =>
@@ -771,7 +896,60 @@ export class UserService {
       `Password reset for user ${targetUserId} by admin ${actingUserId}; all refresh tokens revoked`,
     );
 
-    return new AdminUserEntity(updatedUser);
+    return this.toAdminUser(updatedUser);
+  }
+
+  /**
+   * Remove an account's links to the sign-in provider (admin action), with the
+   * guards of the password override. Ends all of the user's sessions.
+   */
+  async removeProviderLink(
+    targetUserId: string,
+    actingUserId: string,
+  ): Promise<AdminUserEntity> {
+    const targetUser = await this.findById(targetUserId);
+    if (!targetUser) {
+      throw new NotFoundException('User not found');
+    }
+    await this.assertMayChangeSignIn(
+      actingUserId,
+      targetUser,
+      "Only an instance owner can remove another owner's provider link",
+    );
+
+    // An owner removing their own link with passwords off could not get back
+    // in, and the last owner's link is the way back in for everyone
+    const ownerLink = targetUser.role === InstanceRole.OWNER;
+    const ownLink = ownerLink && targetUserId === actingUserId;
+    if (ownerLink) await this.ensureOidcSettingsRow();
+    await this.databaseService.$transaction(async (tx) => {
+      if (ownerLink) {
+        // Before reading the switch, as `unlink` does
+        await lockOidcSettings(tx);
+        const instance = await tx.instanceSettings.findFirst();
+        if (ownLink && instance?.passwordSignIn === false) {
+          throw new ForbiddenException(
+            "You can't remove your own provider link while password sign-in is off",
+            {
+              description: 'Forbidden',
+              errorCode: ErrorCode.PASSWORD_SIGN_IN_OFF,
+            },
+          );
+        }
+        await this.requireAnotherLinkedOwner(tx, targetUserId);
+      }
+      await removeProviderLinks(tx, targetUserId);
+    });
+    await this.sessionRevocationService.revokeAllUserSessions(
+      targetUserId,
+      'SESSION_REVOKED',
+    );
+
+    this.logger.log(
+      `Provider link of user ${targetUserId} removed by admin ${actingUserId}; all refresh tokens revoked`,
+    );
+
+    return this.toAdminUser(targetUser);
   }
 
   /**
@@ -839,7 +1017,7 @@ export class UserService {
     if (!user) {
       return null;
     }
-    return new AdminUserEntity(user);
+    return this.toAdminUser(user);
   }
 
   // ============================================

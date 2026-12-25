@@ -26,7 +26,12 @@ import {
 } from '@nestjs/swagger';
 import { LocalAuthGuard } from './local-auth.guard';
 import { JwtAuthGuard } from './jwt-auth.guard';
-import { AuthService, DeviceInfo } from './auth.service';
+import { AuthService } from './auth.service';
+import {
+  getDeviceInfo,
+  respondWithNewSession,
+  signInClient,
+} from './session-response';
 import {
   AccessTokenClaims,
   TokenBlacklistService,
@@ -35,19 +40,12 @@ import { SessionRevocationService } from './session-revocation.service';
 import { PasswordResetService } from './password-reset.service';
 import { RefreshTokenGraceService } from './refresh-token-grace.service';
 import { RefreshThrottlerGuard } from './refresh-throttler.guard';
-import { DEVICE_ID_HEADER, parseDeviceId } from './device-id.util';
 import {
   CLIENT_TYPE_HEADER,
-  ClientType,
-  DEVICE_NAME_HEADER,
-  SignInClient,
-  hasNativeClientIdentity,
   isNativeClientType,
   parseClientType,
-  parseDeviceName,
   presentedRefreshToken,
   refreshingClientType,
-  resolveSignInClient,
 } from './client-type.util';
 import { ApiClientHeaders } from './client-headers.decorator';
 import { Throttle } from '@nestjs/throttler';
@@ -56,12 +54,13 @@ import { ErrorCode } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { AuthenticatedRequest } from '@/types';
 import {
-  setAccessTokenCookie,
   clearAccessTokenCookie,
+  setAccessTokenCookie,
   setRefreshTokenCookie,
   clearRefreshTokenCookie,
   REFRESH_TOKEN_COOKIE_NAME,
 } from './cookie-helper';
+import { InstanceService } from '@/instance/instance.service';
 import {
   lockRefreshToken,
   lockUserForSessionRevocation,
@@ -70,6 +69,7 @@ import {
 import { databaseNow } from './db-clock.util';
 import {
   accountBannedException,
+  passwordSignInOffException,
   accountDeletedException,
 } from './account-status.util';
 
@@ -97,6 +97,8 @@ import {
   ResetPasswordRequestDto,
 } from './dto/password-reset-request.dto';
 import { Public } from './public.decorator';
+import { bearerSession } from './bearer-session';
+import { OidcApprovalService } from '@/oidc/oidc-approval.service';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 /** How a refresh ended, decided in its transaction. */
@@ -114,7 +116,6 @@ type RefreshOutcome =
     }
   /** A token of a revoked session, or issued before a password reset. */
   | { kind: 'revoked'; tokenId: string; familyId: string | null };
-
 @Controller('auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
@@ -128,44 +129,9 @@ export class AuthController {
     private readonly sessionRevocationService: SessionRevocationService,
     private readonly refreshTokenGraceService: RefreshTokenGraceService,
     private readonly deviceLoginGrantService: DeviceLoginGrantService,
+    private readonly oidcApprovalService: OidcApprovalService,
+    private readonly instanceService: InstanceService,
   ) {}
-
-  /**
-   * Extract device info from request headers
-   */
-  private getDeviceInfo(req: Request, clientType?: ClientType): DeviceInfo {
-    const userAgent = req.headers['user-agent'] || '';
-    // req.ip respects the TRUST_PROXY setting configured in main.ts
-    const ipAddress = req.ip || req.socket?.remoteAddress || '';
-    const deviceId = parseDeviceId(req.headers[DEVICE_ID_HEADER]);
-    return {
-      userAgent,
-      ipAddress,
-      deviceId,
-      clientType,
-      // A browser's or the Electron app's name comes from its user agent
-      deviceName: isNativeClientType(clientType)
-        ? parseDeviceName(req.headers[DEVICE_NAME_HEADER])
-        : undefined,
-    };
-  }
-
-  /**
-   * How to answer a sign-in. Run before anything is spent (a grant's code):
-   * a native client that can't identify itself gets to try again.
-   */
-  private signInClient(req: Request): SignInClient {
-    const client = resolveSignInClient(req.headers);
-    if (
-      isNativeClientType(client.clientType) &&
-      !hasNativeClientIdentity(req.headers)
-    ) {
-      throw new BadRequestException(
-        'Native clients must send X-Device-Id and a User-Agent',
-      );
-    }
-    return client;
-  }
 
   @Public()
   @Throttle({ short: { limit: 4, ttl: 1000 }, long: { limit: 10, ttl: 60000 } })
@@ -179,44 +145,19 @@ export class AuthController {
     @Req() req: AuthenticatedRequest,
     @Res({ passthrough: true }) res: Response,
   ): Promise<LoginResponseDto> {
-    const client = this.signInClient(req);
+    const client = signInClient(req);
     if (req.user.banned) {
       throw accountBannedException();
     }
-    const deviceInfo = this.getDeviceInfo(req, client.clientType);
+    const deviceInfo = getDeviceInfo(req, client.clientType);
     // Refused if a password reset committed since the password was checked
     const { refreshToken, accessToken } =
       await this.authService.issueLoginTokens(req.user, deviceInfo);
 
-    return this.respondWithNewSession(res, client, {
+    return respondWithNewSession(res, client, {
       refreshToken,
       accessToken,
     });
-  }
-
-  /**
-   * Answer a sign-in with its new session's tokens: cookies for web clients
-   * (access token for browser media, refresh for sessions), the refresh token
-   * in the body for clients that store it themselves. A native client has no
-   * use for cookies, and gets none.
-   */
-  private respondWithNewSession(
-    res: Response,
-    client: SignInClient,
-    tokens: { refreshToken: string; accessToken: string },
-  ): LoginResponseDto {
-    if (!isNativeClientType(client.clientType)) {
-      setAccessTokenCookie(res, tokens.accessToken);
-      this.setRefreshCookie(res, tokens.refreshToken);
-    }
-
-    if (client.tokenDelivery === 'body') {
-      return {
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-      };
-    }
-    return { accessToken: tokens.accessToken };
   }
 
   /**
@@ -234,41 +175,44 @@ export class AuthController {
   @Post('desktop/authorize')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: AuthorizeDesktopLoginResponseDto })
-  @CheckedElsewhere('own session, bearer header and password')
+  @CheckedElsewhere(
+    'own session, bearer header, and password or a new provider sign-in',
+  )
   async authorizeDesktopLogin(
     @Req() req: AuthenticatedRequest,
     @Body() dto: AuthorizeDesktopLoginRequestDto,
   ): Promise<AuthorizeDesktopLoginResponseDto> {
-    const header = req.headers.authorization;
-    const bearer = header?.startsWith('Bearer ')
-      ? header.slice('Bearer '.length)
-      : undefined;
-    if (!bearer) {
-      throw new UnauthorizedException(
-        'Approving a desktop sign-in needs the Authorization header',
-      );
-    }
-    // Verified by JwtAuthGuard already (the same token: the header comes
-    // first in extractAccessToken), so decoding is enough
-    const claims = this.jwtService.decode<AccessTokenClaims | null>(bearer);
-    if (
-      !claims ||
-      claims.sub !== req.user.id ||
-      typeof claims.sid !== 'string'
-    ) {
-      // Tokens from before sessions were tracked can't vouch for a session
-      throw new UnauthorizedException('Sign in again to approve this');
-    }
+    const claims = bearerSession(
+      req,
+      this.jwtService,
+      'Approving a desktop sign-in needs the Authorization header',
+    );
     // A session alone isn't enough to sign in a new device: script running in
-    // the page, or a browser left open, has a session and not the password.
+    // the page, or a browser left open, has a session and not the password,
+    // and can't sign in at the provider.
     // Forbidden, not Unauthorized: the session is fine, and clients answer a
     // 401 by refreshing it.
-    if (!(await this.authService.checkPassword(req.user.id, dto.password))) {
-      throw new ForbiddenException('Wrong password');
+    if (dto.oidcFlow) {
+      if (dto.password !== undefined) {
+        throw new BadRequestException('Send a password or oidcFlow, not both');
+      }
+      await this.oidcApprovalService.consume(
+        dto.oidcFlow,
+        { userId: req.user.id, sessionId: claims.sid },
+        dto.codeChallenge,
+      );
+    } else {
+      // A password can't start a session then, on any device
+      if (!(await this.instanceService.getSettings()).passwordSignIn) {
+        throw passwordSignInOffException();
+      }
+      if (!(await this.authService.checkPassword(req.user.id, dto.password!))) {
+        throw new ForbiddenException('Wrong password');
+      }
     }
     const grant = await this.deviceLoginGrantService.createApproved(
       dto.codeChallenge,
-      { ...claims, sid: claims.sid },
+      claims,
     );
     return { code: grant.id, expiresInSeconds: grant.expiresInSeconds };
   }
@@ -291,16 +235,16 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
     @Body() dto: DesktopLoginTokenRequestDto,
   ): Promise<LoginResponseDto> {
-    const client = this.signInClient(req);
+    const client = signInClient(req);
     const result = await this.deviceLoginGrantService.redeem(
       dto.code,
       dto.codeVerifier,
-      this.getDeviceInfo(req, client.clientType),
+      getDeviceInfo(req, client.clientType),
     );
     if (!result.ok) {
       throw new UnauthorizedException('Invalid or expired sign-in code');
     }
-    return this.respondWithNewSession(res, client, result);
+    return respondWithNewSession(res, client, result);
   }
 
   @Public()
@@ -337,7 +281,7 @@ export class AuthController {
     if (user.banned) {
       throw accountBannedException();
     }
-    const deviceInfo = this.getDeviceInfo(
+    const deviceInfo = getDeviceInfo(
       req,
       refreshingClientType(via, req.headers),
     );

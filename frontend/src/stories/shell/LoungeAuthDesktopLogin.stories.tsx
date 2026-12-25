@@ -22,6 +22,9 @@ import { buildScenario } from '../fixtures/builder';
 import type { Scenario } from '../fixtures/types';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 import { withHangingEndpoint } from '../fixtures/edge/states';
+import { CleanTab } from '../fixtures/oidc';
+import { oidcSettings } from '../fixtures/oidcSettings';
+import { saveApproval } from '../../data/oidc';
 
 const LINK = `/desktop-login?challenge=${'c'.repeat(43)}&state=${'s'.repeat(43)}&port=51234`;
 
@@ -161,3 +164,61 @@ export const DesktopLoginAndroidApproveFailed = android({ approve: approveRefuse
 
 /** Cancelled for the Android app: the app stops waiting; no way back is offered. */
 export const DesktopLoginAndroidCancelled = android({ initialPhase: 'cancelled' });
+
+const methods = (linked: boolean, hasPassword: boolean): HttpHandler =>
+  http.get('/api/auth/methods', () =>
+    HttpResponse.json({
+      hasPassword,
+      passwordSignIn: true,
+      provider: { buttonText: 'Sign in with Authentik', linked, label: 'alice@example.com' },
+    }),
+  );
+
+interface ProviderOptions {
+  search?: string;
+  linked?: boolean;
+  hasPassword?: boolean;
+  passwordSignIn?: boolean;
+  /** Back from the provider with its yes. */
+  confirmed?: boolean;
+}
+
+function providerStory({
+  search = LINK,
+  linked = true,
+  hasPassword = true,
+  passwordSignIn = true,
+  confirmed,
+}: ProviderOptions = {}): LadleStoryComponent {
+  const Card = story({ search });
+  const Screen: LadleStoryComponent = () => (
+    <CleanTab
+      seed={() => {
+        if (confirmed) saveApproval('f'.repeat(43), 'c'.repeat(43));
+      }}
+    >
+      <Card />
+    </CleanTab>
+  );
+  Screen.msw = [oidcSettings({ passwordSignIn }), methods(linked, hasPassword), ...(Card.msw ?? [])];
+  return Screen;
+}
+
+/** A linked account with a password: either proves it. */
+export const DesktopLoginPasswordOrProvider = providerStory();
+
+/** No password: the provider is the only proof. */
+export const DesktopLoginProviderOnly = providerStory({ hasPassword: false });
+
+/** Password sign-in off: the password is not offered, even to an account that has one. */
+export const DesktopLoginPasswordSignInOff = providerStory({ passwordSignIn: false });
+
+/** Back from the provider: one click, no password. */
+export const DesktopLoginProviderConfirmed = providerStory({ confirmed: true });
+
+/** No password and no connection to the provider: nothing to approve with. */
+export const DesktopLoginNothingToProveWith = providerStory({ linked: false, hasPassword: false });
+
+export const DesktopLoginAndroidPasswordOrProvider = providerStory({ search: ANDROID_LINK });
+
+export const DesktopLoginAndroidProviderConfirmed = providerStory({ search: ANDROID_LINK, confirmed: true });

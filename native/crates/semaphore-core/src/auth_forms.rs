@@ -404,6 +404,8 @@ pub enum SignInProblem {
     Unreachable,
     Tls,
     Banned,
+    /// The server takes no passwords: the provider's button is the way in.
+    PasswordSignInOff,
     Server,
 }
 
@@ -415,6 +417,7 @@ pub fn sign_in_problem(error: &ErrorView) -> SignInProblem {
         client_codes::CLIENT_UNREACHABLE => SignInProblem::Unreachable,
         client_codes::CLIENT_TLS => SignInProblem::Tls,
         "ACCOUNT_BANNED" => SignInProblem::Banned,
+        "PASSWORD_SIGN_IN_OFF" => SignInProblem::PasswordSignInOff,
         _ => SignInProblem::Server,
     }
 }
@@ -428,6 +431,7 @@ pub fn sign_in_problem_text(problem: SignInProblem) -> &'static str {
         }
         SignInProblem::Tls => "Couldn't make a secure connection to the server.",
         SignInProblem::Banned => "This account is banned from this server.",
+        SignInProblem::PasswordSignInOff => crate::wording::PASSWORD_SIGN_IN_OFF,
         SignInProblem::Server => "The server had a problem. Try again in a moment.",
     }
 }

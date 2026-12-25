@@ -96,6 +96,7 @@ object InstanceAdminTags {
     const val INVITES = "instance-admin-invites"
     const val INVITES_CREATE = "instance-admin-invites-create"
     const val INVITES_DELETE = "instance-admin-invites-delete"
+    const val SIGN_IN = "instance-admin-sign-in"
     const val SETTINGS = "instance-admin-settings"
     const val SETTINGS_SAVE = "instance-admin-settings-save"
     const val SETTINGS_NAME = "instance-admin-settings-name"
@@ -139,7 +140,8 @@ fun InstanceAdminListScreen(
             return@SettingsFrame
         }
         Column(Modifier.testTag(InstanceAdminTags.LIST), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-            InstanceAdminSection.entries.forEach { section ->
+            // "Sign-in" is left out rather than locked: most people and older servers have no use for it.
+            InstanceAdminSection.entries.filter { it != InstanceAdminSection.SignIn || rights.signIn }.forEach { section ->
                 val locked = sectionLockedReason(section, rights)
                 ListRow(
                     section.title,
@@ -165,6 +167,7 @@ private fun InstanceAdminSection.icon() = when (this) {
     InstanceAdminSection.Roles -> Icons.Shield
     InstanceAdminSection.Storage -> Icons.HardDrive
     InstanceAdminSection.Settings -> Icons.Settings
+    InstanceAdminSection.SignIn -> Icons.Lock
 }
 
 // ----- dashboard --------------------------------------------------------------------------------
@@ -435,7 +438,9 @@ class UsersActions(
 private fun UserRow(row: InstanceUserRow, onOpen: () -> Unit) {
     val name = row.userName()
     val handle = "@${row.username}".takeIf { name != row.username }
-    val secondary = listOfNotNull(handle, row.email?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { null }
+    // The sign-in notes lead: a long email would cut them off.
+    val secondary = (row.signInNotes + listOfNotNull(handle, row.email?.takeIf { it.isNotBlank() }))
+        .joinToString(" · ").ifEmpty { null }
     ListRow(
         name,
         modifier = Modifier.testTag(InstanceAdminTags.user(row.id)),
@@ -497,7 +502,7 @@ fun InstanceUserScreen(
         ConfirmDialog(
             open = page.panel == UserPanel.Delete,
             title = InstanceAdminText.DELETE_USER,
-            description = InstanceAdminText.deleteBody(user.username),
+            description = listOfNotNull(InstanceAdminText.deleteBody(user.username), user.deleteWarning).joinToString(" "),
             confirmLabel = InstanceAdminText.DELETE,
             onConfirm = actions.onConfirm,
             onCancel = actions.onCancel,
@@ -516,6 +521,19 @@ fun InstanceUserScreen(
             error = page.error,
             tone = ConfirmTone.Neutral,
         )
+        user.removeLink?.let { link ->
+            ConfirmDialog(
+                open = page.panel == UserPanel.RemoveLink,
+                title = link.title,
+                description = link.description,
+                confirmLabel = link.confirm,
+                onConfirm = actions.onConfirm,
+                onCancel = actions.onCancel,
+                busy = page.busy,
+                error = page.error,
+                tone = ConfirmTone.Destructive,
+            )
+        }
         ResetPasswordDialog(open = page.panel == UserPanel.ResetPassword, page = page, userName = user.username, actions = actions)
         QuotaDialog(open = page.panel == UserPanel.Quota, page = page, name = user.userName(), actions = actions)
     }
@@ -560,6 +578,9 @@ private fun UserHeader(row: InstanceUserRow) {
         }
         Text(row.joined, variant = TextVariant.Meta, tone = TextTone.Secondary)
         Text(row.lastSeen ?: InstanceAdminText.NO_ACTIVITY, variant = TextVariant.Meta, tone = TextTone.Secondary)
+        if (row.signInNotes.isNotEmpty()) {
+            Text(row.signInNotes.joinToString(" · "), variant = TextVariant.Meta, tone = TextTone.Secondary)
+        }
     }
 }
 
@@ -578,6 +599,9 @@ private fun UserActionRows(row: InstanceUserRow, page: UserPageModel, actions: U
                 UserPanel.Owner,
             )
             UserActionRow(InstanceAdminText.RESET_PASSWORD, Icons.RotateCcwKey, row.actions.resetPassword, busy, InstanceAdminTags.action("password"), actions, UserPanel.ResetPassword)
+            row.removeLink?.let {
+                UserActionRow(it.action, Icons.Link, null, busy, InstanceAdminTags.action("remove-link"), actions, UserPanel.RemoveLink, danger = true)
+            }
             UserActionRow(InstanceAdminText.STORAGE_SET_QUOTA, Icons.HardDrive, row.actions.setQuota, busy, InstanceAdminTags.action("quota"), actions, UserPanel.Quota)
             if (row.banned) {
                 UserActionRow(
@@ -1590,6 +1614,45 @@ private fun InviteCreateDialog(create: InviteCreateModel, page: InstanceInvitesP
             loading = create.busy,
             enabled = uses.isSuccess && !create.communitiesLoading,
         )
+    }
+}
+
+// ----- sign-in ------------------------------------------------------------------------------------
+
+/**
+ * Settings > Instance admin > Sign-in: how people sign in to this instance, read only; it is
+ * changed on the web page, which the button opens.
+ */
+@Composable
+fun InstanceSignInScreen(model: InstanceSignInModel?, onOpen: (String) -> Unit, onRetry: () -> Unit, onBack: () -> Unit) {
+    SettingsFrame(InstanceAdminSection.SignIn.title, onBack) {
+        if (model == null) {
+            SectionSkeleton(InstanceAdminText.SIGN_IN, 5)
+            return@SettingsFrame
+        }
+        Text(model.caption, tone = TextTone.Secondary)
+        when (val rows = model.rows) {
+            Load.Loading -> SectionSkeleton(InstanceAdminText.SIGN_IN, 5)
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                rows.message,
+                title = model.failed,
+                action = AlertAction(InstanceAdminText.TRY_AGAIN, onRetry),
+            )
+            is Load.Ready -> Column(
+                Modifier.testTag(InstanceAdminTags.SIGN_IN),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
+            ) {
+                Button(model.changeLabel, onClick = { onOpen(model.changeUrl) }, variant = ButtonVariant.Primary, fullWidth = true)
+                // The label over its value: an address is long, and has no spaces to wrap at.
+                rows.value.forEach { row ->
+                    Column(Modifier.semantics(mergeDescendants = true) {}) {
+                        Text(row.label, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                        Text(row.value)
+                    }
+                }
+            }
+        }
     }
 }
 

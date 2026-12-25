@@ -153,21 +153,41 @@ fn check_query(query: &str, state: &Secret) -> Callback {
 
 /// The instance's sign-in page for an attempt. The web app routes in the fragment, which the
 /// browser never sends to the server, so the challenge and `state` stay out of its logs.
-pub(crate) fn sign_in_url(server_url: &str, challenge: &str, state: &Secret, port: u16) -> String {
+///
+/// `provider`: the server has its own sign-in provider on, so the page goes straight to it
+/// (`via=oidc`). An older server ignores the parameter.
+pub(crate) fn sign_in_url(
+    server_url: &str,
+    challenge: &str,
+    state: &Secret,
+    port: u16,
+    provider: bool,
+) -> String {
     format!(
-        "{}/#/desktop-login?challenge={challenge}&state={}&port={port}",
+        "{}/#/desktop-login?challenge={challenge}&state={}&port={port}{}",
         server_url.trim_end_matches('/'),
-        state.expose()
+        state.expose(),
+        via(provider)
     )
+}
+
+fn via(provider: bool) -> &'static str {
+    if provider { "&via=oidc" } else { "" }
 }
 
 /// As [`sign_in_url`], for an attempt whose code comes back in an app link: the page hands it to
 /// the Android app's package (`return=android`), never to a URL from the link.
-pub(crate) fn app_sign_in_url(server_url: &str, challenge: &str, state: &Secret) -> String {
+pub(crate) fn app_sign_in_url(
+    server_url: &str,
+    challenge: &str,
+    state: &Secret,
+    provider: bool,
+) -> String {
     format!(
-        "{}/#/desktop-login?challenge={challenge}&state={}&return=android",
+        "{}/#/desktop-login?challenge={challenge}&state={}&return=android{}",
         server_url.trim_end_matches('/'),
-        state.expose()
+        state.expose(),
+        via(provider)
     )
 }
 
@@ -186,6 +206,19 @@ mod tests {
 
     const STATE: &str = "s7ateS7ateS7ateS7ateS7ateS7ateS7ateS7ate123";
     const CODE: &str = "c0deC0deC0deC0deC0deC0deC0deC0deC0deC0de_-x";
+
+    #[test]
+    fn a_server_with_a_provider_is_asked_to_go_straight_to_it() {
+        let state = Secret::new(STATE.into());
+        assert!(
+            sign_in_url("https://c.example", "CH", &state, 1, true).ends_with("&port=1&via=oidc")
+        );
+        assert!(
+            app_sign_in_url("https://c.example", "CH", &state, true)
+                .ends_with("&return=android&via=oidc")
+        );
+        assert!(!sign_in_url("https://c.example", "CH", &state, 1, false).contains("via"));
+    }
 
     #[test]
     fn rfc_7636_appendix_b() {
@@ -290,7 +323,7 @@ mod tests {
     fn the_url_carries_the_challenge_state_and_port_in_the_fragment() {
         let state = Secret::new(STATE.into());
         assert_eq!(
-            sign_in_url("https://chat.example/", "CH", &state, 4100),
+            sign_in_url("https://chat.example/", "CH", &state, 4100, false),
             format!("https://chat.example/#/desktop-login?challenge=CH&state={STATE}&port=4100")
         );
     }
@@ -299,7 +332,7 @@ mod tests {
     fn the_app_url_asks_the_page_for_the_android_app() {
         let state = Secret::new(STATE.into());
         assert_eq!(
-            app_sign_in_url("https://chat.example/", "CH", &state),
+            app_sign_in_url("https://chat.example/", "CH", &state, false),
             format!(
                 "https://chat.example/#/desktop-login?challenge=CH&state={STATE}&return=android"
             )

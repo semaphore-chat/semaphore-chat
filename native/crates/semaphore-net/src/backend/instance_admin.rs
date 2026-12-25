@@ -8,6 +8,9 @@ use super::*;
 
 #[async_trait]
 impl InstanceAdminBackend for HttpBackend {
+    async fn oidc_settings_controller_get(&self) -> BackendResult<wire::OidcSettingsResponseDto> {
+        rpc!(self, c => c.oidc_settings_controller_get())
+    }
     async fn instance_controller_get_settings(
         &self,
     ) -> BackendResult<wire::InstanceSettingsResponseDto> {

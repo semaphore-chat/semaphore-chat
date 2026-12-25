@@ -19,14 +19,14 @@ use std::prelude::rust_2024::test;
 
 /// Files of the app that may call `open_url(`, and how many times: the opener itself and the
 /// screens whose links are the app's own (About, onboarding, sign-in in the browser, the admin
-/// dashboard, the update notice), plus the one place a message link opens.
+/// dashboard and sign-in settings, the update notice), plus the one place a message link opens.
 const APP_OPENERS: &[(&str, usize)] = &[
     ("lib.rs", 2),
     ("root.rs", 1),
     ("root/about.rs", 1),
     ("root/onboarding.rs", 1),
     ("root/u9.rs", 1),
-    ("root/admin.rs", 1),
+    ("root/admin.rs", 2),
     ("root/update.rs", 1),
     ("conversation/actions.rs", 1),
 ];

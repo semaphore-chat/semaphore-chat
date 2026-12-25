@@ -65,40 +65,6 @@ impl ClientInfo<()> for Client {
 impl ClientHooks<()> for &Client {}
 #[allow(clippy::all)]
 impl Client {
-    /**Sends a `GET` request to `/api`
-
-    */
-    pub async fn app_controller_get_hello<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<::std::string::String>, Error<()>> {
-        let url = format!("{}/api", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "app_controller_get_hello",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
     /**Sends a `POST` request to `/api/auth/login`
 
     Arguments:
@@ -529,47 +495,6 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "auth_controller_revoke_session",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `GET` request to `/api/users`
-
-    */
-    pub async fn user_controller_find_all_users<'a>(
-        &'a self,
-        continuation_token: Option<&'a str>,
-        limit: Option<i64>,
-    ) -> Result<ResponseValue<types::UserListResponseDto>, Error<()>> {
-        let url = format!("{}/api/users", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "continuationToken",
-                &continuation_token,
-            ))
-            .query(&progenitor_client::QueryParam::new("limit", &limit))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "user_controller_find_all_users",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -1018,6 +943,48 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "user_controller_set_user_password",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Remove a user's link to the sign-in provider (admin action).
+    Ends the user's sessions, like a password override
+
+    Sends a `DELETE` request to `/api/users/admin/{id}/provider-link`
+
+    */
+    pub async fn user_controller_remove_provider_link<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> Result<ResponseValue<types::AdminUserEntity>, Error<()>> {
+        let url = format!(
+            "{}/api/users/admin/{}/provider-link",
+            self.baseurl,
+            encode_path(&id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .delete(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "user_controller_remove_provider_link",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -2751,6 +2718,2068 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Sends a `GET` request to `/api/instance/oidc`
+
+    */
+    pub async fn oidc_settings_controller_get<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::OidcSettingsResponseDto>, Error<()>> {
+        let url = format!("{}/api/instance/oidc", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_settings_controller_get",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `PATCH` request to `/api/instance/oidc`
+
+    */
+    pub async fn oidc_settings_controller_update<'a>(
+        &'a self,
+        body: &'a types::UpdateOidcSettingsDto,
+    ) -> Result<ResponseValue<types::OidcSettingsResponseDto>, Error<()>> {
+        let url = format!("{}/api/instance/oidc", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .patch(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_settings_controller_update",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/instance/oidc/check`
+
+    */
+    pub async fn oidc_settings_controller_check<'a>(
+        &'a self,
+        body: &'a types::CheckOidcProviderDto,
+    ) -> Result<ResponseValue<types::OidcProviderCheckResponseDto>, Error<()>> {
+        let url = format!("{}/api/instance/oidc/check", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_settings_controller_check",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/auth/oidc/start`
+
+    */
+    pub async fn oidc_controller_start<'a>(
+        &'a self,
+        body: &'a types::OidcStartRequestDto,
+    ) -> Result<ResponseValue<types::OidcStartResponseDto>, Error<()>> {
+        let url = format!("{}/api/auth/oidc/start", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_controller_start",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/auth/oidc/start-linked`
+
+    */
+    pub async fn oidc_controller_start_linked<'a>(
+        &'a self,
+        body: &'a types::OidcStartLinkedRequestDto,
+    ) -> Result<ResponseValue<types::OidcStartResponseDto>, Error<()>> {
+        let url = format!("{}/api/auth/oidc/start-linked", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_controller_start_linked",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/auth/oidc/confirm-link`
+
+    */
+    pub async fn oidc_controller_confirm_link<'a>(
+        &'a self,
+        body: &'a types::OidcFlowRequestDto,
+    ) -> Result<ResponseValue<types::AuthMethodsResponseDto>, Error<()>> {
+        let url = format!("{}/api/auth/oidc/confirm-link", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_controller_confirm_link",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/auth/oidc/unlink`
+
+    */
+    pub async fn oidc_controller_unlink<'a>(
+        &'a self,
+        body: &'a types::OidcUnlinkRequestDto,
+    ) -> Result<ResponseValue<types::AuthMethodsResponseDto>, Error<()>> {
+        let url = format!("{}/api/auth/oidc/unlink", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_controller_unlink",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/auth/oidc/callback`
+
+    */
+    pub async fn oidc_controller_callback<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<ByteStream>, Error<()>> {
+        let url = format!("{}/api/auth/oidc/callback", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self.client.get(url).headers(header_map).build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_controller_callback",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200..=299 => Ok(ResponseValue::stream(response)),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/auth/oidc/resolve`
+
+    */
+    pub async fn oidc_controller_resolve<'a>(
+        &'a self,
+        body: &'a types::OidcFlowRequestDto,
+    ) -> Result<ResponseValue<types::OidcResolveResponseDto>, Error<()>> {
+        let url = format!("{}/api/auth/oidc/resolve", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_controller_resolve",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/auth/oidc/create`
+
+    */
+    pub async fn oidc_controller_create<'a>(
+        &'a self,
+        body: &'a types::OidcCreateAccountRequestDto,
+    ) -> Result<ResponseValue<types::LoginResponseDto>, Error<()>> {
+        let url = format!("{}/api/auth/oidc/create", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_controller_create",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/auth/oidc/link-existing`
+
+    */
+    pub async fn oidc_controller_link_existing<'a>(
+        &'a self,
+        body: &'a types::OidcLinkExistingRequestDto,
+    ) -> Result<ResponseValue<types::LoginResponseDto>, Error<()>> {
+        let url = format!("{}/api/auth/oidc/link-existing", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "oidc_controller_link_existing",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**How the signed-in account can prove who it is
+
+    Sends a `GET` request to `/api/auth/methods`
+
+    */
+    pub async fn auth_methods_controller_methods<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::AuthMethodsResponseDto>, Error<()>> {
+        let url = format!("{}/api/auth/methods", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "auth_methods_controller_methods",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/file-upload`
+
+    */
+    pub async fn file_upload_controller_upload_file<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::FileUploadResponseDto>, Error<()>> {
+        let url = format!("{}/api/file-upload", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "file_upload_controller_upload_file",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get instance-wide storage statistics (admin only)
+
+    Sends a `GET` request to `/api/storage/instance`
+
+    */
+    pub async fn storage_quota_controller_get_instance_storage_stats<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::InstanceStorageStatsDto>, Error<()>> {
+        let url = format!("{}/api/storage/instance", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "storage_quota_controller_get_instance_storage_stats",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get users list with storage usage (admin only, for storage management page)
+
+    Sends a `GET` request to `/api/storage/users`
+
+    */
+    pub async fn storage_quota_controller_get_users_storage_list<'a>(
+        &'a self,
+        min_percent_used: Option<i64>,
+        skip: Option<i64>,
+        take: Option<i64>,
+    ) -> Result<ResponseValue<types::UserStorageListResponseDto>, Error<()>> {
+        let url = format!("{}/api/storage/users", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "minPercentUsed",
+                &min_percent_used,
+            ))
+            .query(&progenitor_client::QueryParam::new("skip", &skip))
+            .query(&progenitor_client::QueryParam::new("take", &take))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "storage_quota_controller_get_users_storage_list",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get specific user's storage stats (admin only)
+
+    Sends a `GET` request to `/api/storage/users/{userId}`
+
+    */
+    pub async fn storage_quota_controller_get_user_storage_stats<'a>(
+        &'a self,
+        user_id: &'a str,
+    ) -> Result<ResponseValue<types::UserStorageStatsDto>, Error<()>> {
+        let url = format!(
+            "{}/api/storage/users/{}",
+            self.baseurl,
+            encode_path(&user_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "storage_quota_controller_get_user_storage_stats",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Update user's storage quota (admin only)
+
+    Sends a `PATCH` request to `/api/storage/users/{userId}/quota`
+
+    */
+    pub async fn storage_quota_controller_update_user_quota<'a>(
+        &'a self,
+        user_id: &'a str,
+        body: &'a types::UpdateUserQuotaDto,
+    ) -> Result<ResponseValue<types::UserStorageStatsDto>, Error<()>> {
+        let url = format!(
+            "{}/api/storage/users/{}/quota",
+            self.baseurl,
+            encode_path(&user_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .patch(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "storage_quota_controller_update_user_quota",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Recalculate user's storage usage (admin only)
+
+    Sends a `POST` request to `/api/storage/users/{userId}/recalculate`
+
+    */
+    pub async fn storage_quota_controller_recalculate_user_storage<'a>(
+        &'a self,
+        user_id: &'a str,
+    ) -> Result<ResponseValue<types::UserStorageStatsDto>, Error<()>> {
+        let url = format!(
+            "{}/api/storage/users/{}/recalculate",
+            self.baseurl,
+            encode_path(&user_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "storage_quota_controller_recalculate_user_storage",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/livekit/token`
+
+    */
+    pub async fn livekit_controller_generate_token<'a>(
+        &'a self,
+        body: &'a types::CreateTokenDto,
+    ) -> Result<ResponseValue<types::TokenResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/token", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_generate_token",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/livekit/dm-token`
+
+    */
+    pub async fn livekit_controller_generate_dm_token<'a>(
+        &'a self,
+        body: &'a types::CreateTokenDto,
+    ) -> Result<ResponseValue<types::TokenResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/dm-token", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_generate_dm_token",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/livekit/channels/{channelId}/mute-participant`
+
+    */
+    pub async fn livekit_controller_mute_participant<'a>(
+        &'a self,
+        channel_id: &'a str,
+        body: &'a types::MuteParticipantDto,
+    ) -> Result<ResponseValue<types::SuccessResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/livekit/channels/{}/mute-participant",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_mute_participant",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Remove someone from this voice call only: they leave the LiveKit room but
+    stay a community member, and may rejoin. The participant_left webhook
+    announces the leave and clears their presence
+
+    Sends a `POST` request to `/api/livekit/channels/{channelId}/remove-participant`
+
+    */
+    pub async fn livekit_controller_remove_participant<'a>(
+        &'a self,
+        channel_id: &'a str,
+        body: &'a types::RemoveParticipantDto,
+    ) -> Result<ResponseValue<types::SuccessResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/livekit/channels/{}/remove-participant",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_remove_participant",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/livekit/connection-info`
+
+    */
+    pub async fn livekit_controller_get_connection_info<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::ConnectionInfoResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/connection-info", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_get_connection_info",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/livekit/health`
+
+    */
+    pub async fn livekit_controller_validate_configuration<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::LivekitHealthResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/health", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_validate_configuration",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Start the replay buffer (the replay recorder) for a screen share
+
+    Sends a `POST` request to `/api/livekit/replay/start`
+
+    */
+    pub async fn livekit_controller_start_replay_buffer<'a>(
+        &'a self,
+        body: &'a types::StartReplayBufferDto,
+    ) -> Result<ResponseValue<types::StartReplayResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/replay/start", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_start_replay_buffer",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Stop the current user's replay buffer
+
+    Sends a `POST` request to `/api/livekit/replay/stop`
+
+    */
+    pub async fn livekit_controller_stop_replay_buffer<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::StopReplayResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/replay/stop", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_stop_replay_buffer",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Stream a replay clip directly (download-only, no persistence)
+    Creates a temporary file, streams it, and deletes it after streaming completes.
+    One download per user at a time: each holds a whole clip of temp disk
+
+    Sends a `GET` request to `/api/livekit/replay/stream`
+
+    Arguments:
+    - `duration_minutes`: Duration preset in minutes (optional if using custom range)
+    User selects from: 1, 2, 5, or 10 minutes
+    - `end_seconds`: Custom clip end time in seconds from buffer start
+    Required if using custom range (no durationMinutes)
+    - `start_seconds`: Custom clip start time in seconds from buffer start
+    Required if using custom range (no durationMinutes)
+    */
+    pub async fn livekit_controller_stream_replay<'a>(
+        &'a self,
+        duration_minutes: Option<&'a semaphore_wire::enums::ReplayDurationMinutes>,
+        end_seconds: Option<::std::num::NonZeroU64>,
+        start_seconds: Option<u64>,
+    ) -> Result<ResponseValue<ByteStream>, Error<()>> {
+        let url = format!("{}/api/livekit/replay/stream", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .query(&progenitor_client::QueryParam::new(
+                "durationMinutes",
+                &duration_minutes,
+            ))
+            .query(&progenitor_client::QueryParam::new(
+                "endSeconds",
+                &end_seconds,
+            ))
+            .query(&progenitor_client::QueryParam::new(
+                "startSeconds",
+                &start_seconds,
+            ))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_stream_replay",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => Ok(ResponseValue::stream(response)),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get session info for active replay buffer (for trim UI)
+
+    Sends a `GET` request to `/api/livekit/replay/session-info`
+
+    */
+    pub async fn livekit_controller_get_session_info<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::SessionInfoResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/replay/session-info", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_get_session_info",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Snapshot the replay buffer for the trim preview: an MP4 index over the
+    recorded chunks, no copy and no encode. 10 a minute, one at a time per
+    user (429 when another takes more than 10 s)
+
+    Sends a `POST` request to `/api/livekit/replay/preview/snapshot`
+
+    */
+    pub async fn livekit_controller_create_preview_snapshot<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::ReplaySnapshotResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/replay/preview/snapshot", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_create_preview_snapshot",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**A preview snapshot, with range requests: MP4 (H.264/AAC)
+
+    Sends a `GET` request to `/api/livekit/replay/preview/snapshot/{snapshotId}`
+
+    */
+    pub async fn livekit_controller_get_preview_snapshot<'a>(
+        &'a self,
+        snapshot_id: &'a str,
+    ) -> Result<ResponseValue<ByteStream>, Error<()>> {
+        let url = format!(
+            "{}/api/livekit/replay/preview/snapshot/{}",
+            self.baseurl,
+            encode_path(&snapshot_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self.client.get(url).headers(header_map).build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_get_preview_snapshot",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => Ok(ResponseValue::stream(response)),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Queue a clip and answer at once. The clip arrives as replayClipReady
+    (or replayClipFailed) on the user's socket
+
+    Sends a `POST` request to `/api/livekit/replay/capture-async`
+
+    */
+    pub async fn livekit_controller_capture_replay_async<'a>(
+        &'a self,
+        body: &'a types::CaptureReplayDto,
+    ) -> Result<ResponseValue<types::CaptureReplayJobResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/replay/capture-async", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_capture_replay_async",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            202u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Capture a replay clip from the buffer and post to channel or DM
+    Rate limited: 3 per minute, 15 per hour to prevent abuse
+
+    Sends a `POST` request to `/api/livekit/replay/capture`
+
+    */
+    pub async fn livekit_controller_capture_replay<'a>(
+        &'a self,
+        body: &'a types::CaptureReplayDto,
+    ) -> Result<ResponseValue<types::CaptureReplayResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/replay/capture", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_capture_replay",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get current user's clip library
+
+    Sends a `GET` request to `/api/livekit/clips`
+
+    */
+    pub async fn livekit_controller_get_my_clips<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<::std::vec::Vec<types::ClipResponseDto>>, Error<()>> {
+        let url = format!("{}/api/livekit/clips", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_get_my_clips",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get public clips for a specific user (for profile viewing)
+
+    Sends a `GET` request to `/api/livekit/clips/user/{userId}`
+
+    */
+    pub async fn livekit_controller_get_user_public_clips<'a>(
+        &'a self,
+        user_id: &'a str,
+    ) -> Result<ResponseValue<::std::vec::Vec<types::ClipResponseDto>>, Error<()>> {
+        let url = format!(
+            "{}/api/livekit/clips/user/{}",
+            self.baseurl,
+            encode_path(&user_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_get_user_public_clips",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Update a clip (e.g., toggle public visibility)
+
+    Sends a `PUT` request to `/api/livekit/clips/{clipId}`
+
+    */
+    pub async fn livekit_controller_update_clip<'a>(
+        &'a self,
+        clip_id: &'a str,
+        body: &'a types::UpdateClipDto,
+    ) -> Result<ResponseValue<types::ClipResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/livekit/clips/{}",
+            self.baseurl,
+            encode_path(&clip_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .put(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_update_clip",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Delete a clip from user's library
+
+    Sends a `DELETE` request to `/api/livekit/clips/{clipId}`
+
+    */
+    pub async fn livekit_controller_delete_clip<'a>(
+        &'a self,
+        clip_id: &'a str,
+    ) -> Result<ResponseValue<types::SuccessResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/livekit/clips/{}",
+            self.baseurl,
+            encode_path(&clip_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .delete(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_delete_clip",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Share an existing clip to a channel or DM
+
+    Sends a `POST` request to `/api/livekit/clips/{clipId}/share`
+
+    */
+    pub async fn livekit_controller_share_clip<'a>(
+        &'a self,
+        clip_id: &'a str,
+        body: &'a types::ShareClipDto,
+    ) -> Result<ResponseValue<types::ShareClipResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/livekit/clips/{}/share",
+            self.baseurl,
+            encode_path(&clip_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_controller_share_clip",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Handle LiveKit webhook events
+
+    Verifies webhook signature and processes room/presence events
+
+    Sends a `POST` request to `/api/livekit/webhook`
+
+    */
+    pub async fn livekit_webhook_controller_handle_webhook<'a>(
+        &'a self,
+        authorization: &'a str,
+        body: &'a types::LiveKitWebhookDto,
+    ) -> Result<ResponseValue<types::SuccessResponseDto>, Error<()>> {
+        let url = format!("{}/api/livekit/webhook", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        header_map.append("authorization", authorization.to_string().try_into()?);
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "livekit_webhook_controller_handle_webhook",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/channels/{channelId}/voice-presence`
+
+    */
+    pub async fn voice_presence_controller_get_channel_presence<'a>(
+        &'a self,
+        channel_id: &'a str,
+    ) -> Result<ResponseValue<types::ChannelVoicePresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/channels/{}/voice-presence",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "voice_presence_controller_get_channel_presence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/channels/{channelId}/voice-presence/refresh`
+
+    */
+    pub async fn voice_presence_controller_refresh_presence<'a>(
+        &'a self,
+        channel_id: &'a str,
+    ) -> Result<ResponseValue<types::RefreshPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/channels/{}/voice-presence/refresh",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "voice_presence_controller_refresh_presence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/channels/{channelId}/voice-presence/join`
+
+    */
+    pub async fn voice_presence_controller_join_presence<'a>(
+        &'a self,
+        channel_id: &'a str,
+    ) -> Result<ResponseValue<types::RefreshPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/channels/{}/voice-presence/join",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "voice_presence_controller_join_presence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/channels/{channelId}/voice-presence/leave`
+
+    */
+    pub async fn voice_presence_controller_leave_presence<'a>(
+        &'a self,
+        channel_id: &'a str,
+    ) -> Result<ResponseValue<types::RefreshPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/channels/{}/voice-presence/leave",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "voice_presence_controller_leave_presence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/channels/{channelId}/voice-presence/deafen`
+
+    */
+    pub async fn voice_presence_controller_update_deafen_state<'a>(
+        &'a self,
+        channel_id: &'a str,
+        body: &'a types::UpdateDeafenStateDto,
+    ) -> Result<ResponseValue<types::RefreshPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/channels/{}/voice-presence/deafen",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "voice_presence_controller_update_deafen_state",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/voice-presence/me`
+
+    */
+    pub async fn user_voice_presence_controller_get_my_voice_channels<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::UserVoiceChannelsResponseDto>, Error<()>> {
+        let url = format!("{}/api/voice-presence/me", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "user_voice_presence_controller_get_my_voice_channels",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/dm-groups/{dmGroupId}/voice-presence`
+
+    */
+    pub async fn dm_voice_presence_controller_get_dm_presence<'a>(
+        &'a self,
+        dm_group_id: &'a str,
+    ) -> Result<ResponseValue<types::DmVoicePresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/dm-groups/{}/voice-presence",
+            self.baseurl,
+            encode_path(&dm_group_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "dm_voice_presence_controller_get_dm_presence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/dm-groups/{dmGroupId}/voice-presence/refresh`
+
+    */
+    pub async fn dm_voice_presence_controller_refresh_dm_presence<'a>(
+        &'a self,
+        dm_group_id: &'a str,
+    ) -> Result<ResponseValue<types::RefreshDmPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/dm-groups/{}/voice-presence/refresh",
+            self.baseurl,
+            encode_path(&dm_group_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "dm_voice_presence_controller_refresh_dm_presence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/dm-groups/{dmGroupId}/voice-presence/deafen`
+
+    */
+    pub async fn dm_voice_presence_controller_update_dm_deafen_state<'a>(
+        &'a self,
+        dm_group_id: &'a str,
+        body: &'a types::UpdateDeafenStateDto,
+    ) -> Result<ResponseValue<types::RefreshDmPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/dm-groups/{}/voice-presence/deafen",
+            self.baseurl,
+            encode_path(&dm_group_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "dm_voice_presence_controller_update_dm_deafen_state",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/dm-groups/{dmGroupId}/voice-presence/decline`
+
+    */
+    pub async fn dm_voice_presence_controller_decline_dm_voice_call<'a>(
+        &'a self,
+        dm_group_id: &'a str,
+    ) -> Result<ResponseValue<types::DeclineDmVoiceCallResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/dm-groups/{}/voice-presence/decline",
+            self.baseurl,
+            encode_path(&dm_group_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "dm_voice_presence_controller_decline_dm_voice_call",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Decline a ringing DM call from a push notification's Decline button.
+    POST /voice-presence/push/decline
+
+    Sends a `POST` request to `/api/voice-presence/push/decline`
+
+    */
+    pub async fn voice_presence_push_controller_decline_dm_call<'a>(
+        &'a self,
+        body: &'a types::PushDeclineDmCallDto,
+    ) -> Result<ResponseValue<types::SuccessMessageDto>, Error<()>> {
+        let url = format!("{}/api/voice-presence/push/decline", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "voice_presence_push_controller_decline_dm_call",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get the VAPID public key for client subscription
+    Returns null if push notifications are not configured
+
+    Sends a `GET` request to `/api/push/vapid-public-key`
+
+    */
+    pub async fn push_notifications_controller_get_vapid_public_key<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::VapidPublicKeyResponseDto>, Error<()>> {
+        let url = format!("{}/api/push/vapid-public-key", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "push_notifications_controller_get_vapid_public_key",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Subscribe to push notifications
+
+    Sends a `POST` request to `/api/push/subscribe`
+
+    */
+    pub async fn push_notifications_controller_subscribe<'a>(
+        &'a self,
+        body: &'a types::SubscribePushDto,
+    ) -> Result<ResponseValue<types::SuccessMessageDto>, Error<()>> {
+        let url = format!("{}/api/push/subscribe", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "push_notifications_controller_subscribe",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Unsubscribe from push notifications
+
+    Sends a `DELETE` request to `/api/push/unsubscribe`
+
+    */
+    pub async fn push_notifications_controller_unsubscribe<'a>(
+        &'a self,
+        body: &'a types::UnsubscribePushDto,
+    ) -> Result<ResponseValue<types::SuccessMessageDto>, Error<()>> {
+        let url = format!("{}/api/push/unsubscribe", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .delete(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "push_notifications_controller_unsubscribe",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Get current push subscription status
+
+    Sends a `GET` request to `/api/push/status`
+
+    */
+    pub async fn push_notifications_controller_get_status<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::PushStatusResponseDto>, Error<()>> {
+        let url = format!("{}/api/push/status", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "push_notifications_controller_get_status",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Send a test push notification to the current user
+    POST /push/test
+    Any authenticated user can test their own push notifications
+
+    Sends a `POST` request to `/api/push/test`
+
+    */
+    pub async fn push_notifications_controller_send_test_push_to_self<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::TestPushResponseDto>, Error<()>> {
+        let url = format!("{}/api/push/test", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "push_notifications_controller_send_test_push_to_self",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Sends a `GET` request to `/api/health`
 
     */
@@ -3729,1800 +5758,6 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "messages_controller_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `GET` request to `/api/channels/{channelId}/voice-presence`
-
-    */
-    pub async fn voice_presence_controller_get_channel_presence<'a>(
-        &'a self,
-        channel_id: &'a str,
-    ) -> Result<ResponseValue<types::ChannelVoicePresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/channels/{}/voice-presence",
-            self.baseurl,
-            encode_path(&channel_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "voice_presence_controller_get_channel_presence",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/channels/{channelId}/voice-presence/refresh`
-
-    */
-    pub async fn voice_presence_controller_refresh_presence<'a>(
-        &'a self,
-        channel_id: &'a str,
-    ) -> Result<ResponseValue<types::RefreshPresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/channels/{}/voice-presence/refresh",
-            self.baseurl,
-            encode_path(&channel_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "voice_presence_controller_refresh_presence",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/channels/{channelId}/voice-presence/join`
-
-    */
-    pub async fn voice_presence_controller_join_presence<'a>(
-        &'a self,
-        channel_id: &'a str,
-    ) -> Result<ResponseValue<types::RefreshPresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/channels/{}/voice-presence/join",
-            self.baseurl,
-            encode_path(&channel_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "voice_presence_controller_join_presence",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/channels/{channelId}/voice-presence/leave`
-
-    */
-    pub async fn voice_presence_controller_leave_presence<'a>(
-        &'a self,
-        channel_id: &'a str,
-    ) -> Result<ResponseValue<types::RefreshPresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/channels/{}/voice-presence/leave",
-            self.baseurl,
-            encode_path(&channel_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "voice_presence_controller_leave_presence",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/channels/{channelId}/voice-presence/deafen`
-
-    */
-    pub async fn voice_presence_controller_update_deafen_state<'a>(
-        &'a self,
-        channel_id: &'a str,
-        body: &'a types::UpdateDeafenStateDto,
-    ) -> Result<ResponseValue<types::RefreshPresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/channels/{}/voice-presence/deafen",
-            self.baseurl,
-            encode_path(&channel_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "voice_presence_controller_update_deafen_state",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `GET` request to `/api/voice-presence/me`
-
-    */
-    pub async fn user_voice_presence_controller_get_my_voice_channels<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::UserVoiceChannelsResponseDto>, Error<()>> {
-        let url = format!("{}/api/voice-presence/me", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "user_voice_presence_controller_get_my_voice_channels",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `GET` request to `/api/dm-groups/{dmGroupId}/voice-presence`
-
-    */
-    pub async fn dm_voice_presence_controller_get_dm_presence<'a>(
-        &'a self,
-        dm_group_id: &'a str,
-    ) -> Result<ResponseValue<types::DmVoicePresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/dm-groups/{}/voice-presence",
-            self.baseurl,
-            encode_path(&dm_group_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "dm_voice_presence_controller_get_dm_presence",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/dm-groups/{dmGroupId}/voice-presence/refresh`
-
-    */
-    pub async fn dm_voice_presence_controller_refresh_dm_presence<'a>(
-        &'a self,
-        dm_group_id: &'a str,
-    ) -> Result<ResponseValue<types::RefreshDmPresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/dm-groups/{}/voice-presence/refresh",
-            self.baseurl,
-            encode_path(&dm_group_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "dm_voice_presence_controller_refresh_dm_presence",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/dm-groups/{dmGroupId}/voice-presence/deafen`
-
-    */
-    pub async fn dm_voice_presence_controller_update_dm_deafen_state<'a>(
-        &'a self,
-        dm_group_id: &'a str,
-        body: &'a types::UpdateDeafenStateDto,
-    ) -> Result<ResponseValue<types::RefreshDmPresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/dm-groups/{}/voice-presence/deafen",
-            self.baseurl,
-            encode_path(&dm_group_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "dm_voice_presence_controller_update_dm_deafen_state",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/dm-groups/{dmGroupId}/voice-presence/decline`
-
-    */
-    pub async fn dm_voice_presence_controller_decline_dm_voice_call<'a>(
-        &'a self,
-        dm_group_id: &'a str,
-    ) -> Result<ResponseValue<types::DeclineDmVoiceCallResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/dm-groups/{}/voice-presence/decline",
-            self.baseurl,
-            encode_path(&dm_group_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "dm_voice_presence_controller_decline_dm_voice_call",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Decline a ringing DM call from a push notification's Decline button.
-    POST /voice-presence/push/decline
-
-    Sends a `POST` request to `/api/voice-presence/push/decline`
-
-    */
-    pub async fn voice_presence_push_controller_decline_dm_call<'a>(
-        &'a self,
-        body: &'a types::PushDeclineDmCallDto,
-    ) -> Result<ResponseValue<types::SuccessMessageDto>, Error<()>> {
-        let url = format!("{}/api/voice-presence/push/decline", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "voice_presence_push_controller_decline_dm_call",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get the VAPID public key for client subscription
-    Returns null if push notifications are not configured
-
-    Sends a `GET` request to `/api/push/vapid-public-key`
-
-    */
-    pub async fn push_notifications_controller_get_vapid_public_key<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::VapidPublicKeyResponseDto>, Error<()>> {
-        let url = format!("{}/api/push/vapid-public-key", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "push_notifications_controller_get_vapid_public_key",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Subscribe to push notifications
-
-    Sends a `POST` request to `/api/push/subscribe`
-
-    */
-    pub async fn push_notifications_controller_subscribe<'a>(
-        &'a self,
-        body: &'a types::SubscribePushDto,
-    ) -> Result<ResponseValue<types::SuccessMessageDto>, Error<()>> {
-        let url = format!("{}/api/push/subscribe", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "push_notifications_controller_subscribe",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Unsubscribe from push notifications
-
-    Sends a `DELETE` request to `/api/push/unsubscribe`
-
-    */
-    pub async fn push_notifications_controller_unsubscribe<'a>(
-        &'a self,
-        body: &'a types::UnsubscribePushDto,
-    ) -> Result<ResponseValue<types::SuccessMessageDto>, Error<()>> {
-        let url = format!("{}/api/push/unsubscribe", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "push_notifications_controller_unsubscribe",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get current push subscription status
-
-    Sends a `GET` request to `/api/push/status`
-
-    */
-    pub async fn push_notifications_controller_get_status<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::PushStatusResponseDto>, Error<()>> {
-        let url = format!("{}/api/push/status", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "push_notifications_controller_get_status",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**The current user's push subscriptions, so they can see what still
-    receives their notifications
-
-    Sends a `GET` request to `/api/push/subscriptions`
-
-    */
-    pub async fn push_notifications_controller_list_subscriptions<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<::std::vec::Vec<types::PushSubscriptionInfoDto>>, Error<()>> {
-        let url = format!("{}/api/push/subscriptions", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "push_notifications_controller_list_subscriptions",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Revoke one of the current user's push subscriptions
-
-    Sends a `DELETE` request to `/api/push/subscriptions/{id}`
-
-    */
-    pub async fn push_notifications_controller_revoke_subscription<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> Result<ResponseValue<types::SuccessMessageDto>, Error<()>> {
-        let url = format!(
-            "{}/api/push/subscriptions/{}",
-            self.baseurl,
-            encode_path(&id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "push_notifications_controller_revoke_subscription",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Send a test push notification to the current user
-    POST /push/test
-    Any authenticated user can test their own push notifications
-
-    Sends a `POST` request to `/api/push/test`
-
-    */
-    pub async fn push_notifications_controller_send_test_push_to_self<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::TestPushResponseDto>, Error<()>> {
-        let url = format!("{}/api/push/test", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "push_notifications_controller_send_test_push_to_self",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/push/debug/send-test`
-
-    */
-    pub async fn push_notifications_controller_send_test_push<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::TestPushResponseDto>, Error<()>> {
-        let url = format!("{}/api/push/debug/send-test", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "push_notifications_controller_send_test_push",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/livekit/token`
-
-    */
-    pub async fn livekit_controller_generate_token<'a>(
-        &'a self,
-        body: &'a types::CreateTokenDto,
-    ) -> Result<ResponseValue<types::TokenResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/token", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_generate_token",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/livekit/dm-token`
-
-    */
-    pub async fn livekit_controller_generate_dm_token<'a>(
-        &'a self,
-        body: &'a types::CreateTokenDto,
-    ) -> Result<ResponseValue<types::TokenResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/dm-token", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_generate_dm_token",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/livekit/channels/{channelId}/mute-participant`
-
-    */
-    pub async fn livekit_controller_mute_participant<'a>(
-        &'a self,
-        channel_id: &'a str,
-        body: &'a types::MuteParticipantDto,
-    ) -> Result<ResponseValue<types::SuccessResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/livekit/channels/{}/mute-participant",
-            self.baseurl,
-            encode_path(&channel_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_mute_participant",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Remove someone from this voice call only: they leave the LiveKit room but
-    stay a community member, and may rejoin. The participant_left webhook
-    announces the leave and clears their presence
-
-    Sends a `POST` request to `/api/livekit/channels/{channelId}/remove-participant`
-
-    */
-    pub async fn livekit_controller_remove_participant<'a>(
-        &'a self,
-        channel_id: &'a str,
-        body: &'a types::RemoveParticipantDto,
-    ) -> Result<ResponseValue<types::SuccessResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/livekit/channels/{}/remove-participant",
-            self.baseurl,
-            encode_path(&channel_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_remove_participant",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `GET` request to `/api/livekit/connection-info`
-
-    */
-    pub async fn livekit_controller_get_connection_info<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::ConnectionInfoResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/connection-info", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_get_connection_info",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `GET` request to `/api/livekit/health`
-
-    */
-    pub async fn livekit_controller_validate_configuration<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::LivekitHealthResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/health", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_validate_configuration",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Start the replay buffer (the replay recorder) for a screen share
-
-    Sends a `POST` request to `/api/livekit/replay/start`
-
-    */
-    pub async fn livekit_controller_start_replay_buffer<'a>(
-        &'a self,
-        body: &'a types::StartReplayBufferDto,
-    ) -> Result<ResponseValue<types::StartReplayResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/replay/start", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_start_replay_buffer",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Stop the current user's replay buffer
-
-    Sends a `POST` request to `/api/livekit/replay/stop`
-
-    */
-    pub async fn livekit_controller_stop_replay_buffer<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::StopReplayResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/replay/stop", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_stop_replay_buffer",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Stream a replay clip directly (download-only, no persistence)
-    Creates a temporary file, streams it, and deletes it after streaming completes.
-    One download per user at a time: each holds a whole clip of temp disk
-
-    Sends a `GET` request to `/api/livekit/replay/stream`
-
-    Arguments:
-    - `duration_minutes`: Duration preset in minutes (optional if using custom range)
-    User selects from: 1, 2, 5, or 10 minutes
-    - `end_seconds`: Custom clip end time in seconds from buffer start
-    Required if using custom range (no durationMinutes)
-    - `start_seconds`: Custom clip start time in seconds from buffer start
-    Required if using custom range (no durationMinutes)
-    */
-    pub async fn livekit_controller_stream_replay<'a>(
-        &'a self,
-        duration_minutes: Option<&'a semaphore_wire::enums::ReplayDurationMinutes>,
-        end_seconds: Option<::std::num::NonZeroU64>,
-        start_seconds: Option<u64>,
-    ) -> Result<ResponseValue<ByteStream>, Error<()>> {
-        let url = format!("{}/api/livekit/replay/stream", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .query(&progenitor_client::QueryParam::new(
-                "durationMinutes",
-                &duration_minutes,
-            ))
-            .query(&progenitor_client::QueryParam::new(
-                "endSeconds",
-                &end_seconds,
-            ))
-            .query(&progenitor_client::QueryParam::new(
-                "startSeconds",
-                &start_seconds,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_stream_replay",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => Ok(ResponseValue::stream(response)),
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get session info for active replay buffer (for trim UI)
-
-    Sends a `GET` request to `/api/livekit/replay/session-info`
-
-    */
-    pub async fn livekit_controller_get_session_info<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::SessionInfoResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/replay/session-info", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_get_session_info",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Snapshot the replay buffer into one MP4 for the trim preview (stream
-    copy, no encode). Each copies the whole buffer: 10 a minute, one at a
-    time per user (429)
-
-    Sends a `POST` request to `/api/livekit/replay/preview/snapshot`
-
-    */
-    pub async fn livekit_controller_create_preview_snapshot<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::ReplaySnapshotResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/replay/preview/snapshot", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_create_preview_snapshot",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**A preview snapshot, with range requests: MP4 (H.264/AAC)
-
-    Sends a `GET` request to `/api/livekit/replay/preview/snapshot/{snapshotId}`
-
-    */
-    pub async fn livekit_controller_get_preview_snapshot<'a>(
-        &'a self,
-        snapshot_id: &'a str,
-    ) -> Result<ResponseValue<ByteStream>, Error<()>> {
-        let url = format!(
-            "{}/api/livekit/replay/preview/snapshot/{}",
-            self.baseurl,
-            encode_path(&snapshot_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self.client.get(url).headers(header_map).build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_get_preview_snapshot",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => Ok(ResponseValue::stream(response)),
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Queue a clip and answer at once. The clip arrives as replayClipReady
-    (or replayClipFailed) on the user's socket
-
-    Sends a `POST` request to `/api/livekit/replay/capture-async`
-
-    */
-    pub async fn livekit_controller_capture_replay_async<'a>(
-        &'a self,
-        body: &'a types::CaptureReplayDto,
-    ) -> Result<ResponseValue<types::CaptureReplayJobResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/replay/capture-async", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_capture_replay_async",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            202u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Capture a replay clip from the buffer and post to channel or DM
-    Rate limited: 3 per minute, 15 per hour to prevent abuse
-
-    Sends a `POST` request to `/api/livekit/replay/capture`
-
-    */
-    pub async fn livekit_controller_capture_replay<'a>(
-        &'a self,
-        body: &'a types::CaptureReplayDto,
-    ) -> Result<ResponseValue<types::CaptureReplayResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/replay/capture", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_capture_replay",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get current user's clip library
-
-    Sends a `GET` request to `/api/livekit/clips`
-
-    */
-    pub async fn livekit_controller_get_my_clips<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<::std::vec::Vec<types::ClipResponseDto>>, Error<()>> {
-        let url = format!("{}/api/livekit/clips", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_get_my_clips",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get public clips for a specific user (for profile viewing)
-
-    Sends a `GET` request to `/api/livekit/clips/user/{userId}`
-
-    */
-    pub async fn livekit_controller_get_user_public_clips<'a>(
-        &'a self,
-        user_id: &'a str,
-    ) -> Result<ResponseValue<::std::vec::Vec<types::ClipResponseDto>>, Error<()>> {
-        let url = format!(
-            "{}/api/livekit/clips/user/{}",
-            self.baseurl,
-            encode_path(&user_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_get_user_public_clips",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Update a clip (e.g., toggle public visibility)
-
-    Sends a `PUT` request to `/api/livekit/clips/{clipId}`
-
-    */
-    pub async fn livekit_controller_update_clip<'a>(
-        &'a self,
-        clip_id: &'a str,
-        body: &'a types::UpdateClipDto,
-    ) -> Result<ResponseValue<types::ClipResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/livekit/clips/{}",
-            self.baseurl,
-            encode_path(&clip_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_update_clip",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Delete a clip from user's library
-
-    Sends a `DELETE` request to `/api/livekit/clips/{clipId}`
-
-    */
-    pub async fn livekit_controller_delete_clip<'a>(
-        &'a self,
-        clip_id: &'a str,
-    ) -> Result<ResponseValue<types::SuccessResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/livekit/clips/{}",
-            self.baseurl,
-            encode_path(&clip_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_delete_clip",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Share an existing clip to a channel or DM
-
-    Sends a `POST` request to `/api/livekit/clips/{clipId}/share`
-
-    */
-    pub async fn livekit_controller_share_clip<'a>(
-        &'a self,
-        clip_id: &'a str,
-        body: &'a types::ShareClipDto,
-    ) -> Result<ResponseValue<types::ShareClipResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/livekit/clips/{}/share",
-            self.baseurl,
-            encode_path(&clip_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_controller_share_clip",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Handle LiveKit webhook events
-
-    Verifies webhook signature and processes room/presence events
-
-    Sends a `POST` request to `/api/livekit/webhook`
-
-    */
-    pub async fn livekit_webhook_controller_handle_webhook<'a>(
-        &'a self,
-        authorization: &'a str,
-        body: &'a types::LiveKitWebhookDto,
-    ) -> Result<ResponseValue<types::SuccessResponseDto>, Error<()>> {
-        let url = format!("{}/api/livekit/webhook", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        header_map.append("authorization", authorization.to_string().try_into()?);
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "livekit_webhook_controller_handle_webhook",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get current user's storage stats (for user settings)
-
-    Sends a `GET` request to `/api/storage/my-usage`
-
-    */
-    pub async fn storage_quota_controller_get_my_storage_stats<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::UserStorageStatsDto>, Error<()>> {
-        let url = format!("{}/api/storage/my-usage", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "storage_quota_controller_get_my_storage_stats",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get instance-wide storage statistics (admin only)
-
-    Sends a `GET` request to `/api/storage/instance`
-
-    */
-    pub async fn storage_quota_controller_get_instance_storage_stats<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::InstanceStorageStatsDto>, Error<()>> {
-        let url = format!("{}/api/storage/instance", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "storage_quota_controller_get_instance_storage_stats",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get users list with storage usage (admin only, for storage management page)
-
-    Sends a `GET` request to `/api/storage/users`
-
-    */
-    pub async fn storage_quota_controller_get_users_storage_list<'a>(
-        &'a self,
-        min_percent_used: Option<i64>,
-        skip: Option<i64>,
-        take: Option<i64>,
-    ) -> Result<ResponseValue<types::UserStorageListResponseDto>, Error<()>> {
-        let url = format!("{}/api/storage/users", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "minPercentUsed",
-                &min_percent_used,
-            ))
-            .query(&progenitor_client::QueryParam::new("skip", &skip))
-            .query(&progenitor_client::QueryParam::new("take", &take))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "storage_quota_controller_get_users_storage_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get specific user's storage stats (admin only)
-
-    Sends a `GET` request to `/api/storage/users/{userId}`
-
-    */
-    pub async fn storage_quota_controller_get_user_storage_stats<'a>(
-        &'a self,
-        user_id: &'a str,
-    ) -> Result<ResponseValue<types::UserStorageStatsDto>, Error<()>> {
-        let url = format!(
-            "{}/api/storage/users/{}",
-            self.baseurl,
-            encode_path(&user_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "storage_quota_controller_get_user_storage_stats",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Update user's storage quota (admin only)
-
-    Sends a `PATCH` request to `/api/storage/users/{userId}/quota`
-
-    */
-    pub async fn storage_quota_controller_update_user_quota<'a>(
-        &'a self,
-        user_id: &'a str,
-        body: &'a types::UpdateUserQuotaDto,
-    ) -> Result<ResponseValue<types::UserStorageStatsDto>, Error<()>> {
-        let url = format!(
-            "{}/api/storage/users/{}/quota",
-            self.baseurl,
-            encode_path(&user_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .patch(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "storage_quota_controller_update_user_quota",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Recalculate user's storage usage (admin only)
-
-    Sends a `POST` request to `/api/storage/users/{userId}/recalculate`
-
-    */
-    pub async fn storage_quota_controller_recalculate_user_storage<'a>(
-        &'a self,
-        user_id: &'a str,
-    ) -> Result<ResponseValue<types::UserStorageStatsDto>, Error<()>> {
-        let url = format!(
-            "{}/api/storage/users/{}/recalculate",
-            self.baseurl,
-            encode_path(&user_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "storage_quota_controller_recalculate_user_storage",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Update instance storage settings (admin only)
-
-    Sends a `PATCH` request to `/api/storage/settings`
-
-    */
-    pub async fn storage_quota_controller_update_storage_settings<'a>(
-        &'a self,
-        body: &'a types::UpdateStorageSettingsDto,
-    ) -> Result<ResponseValue<types::SuccessResponseDto>, Error<()>> {
-        let url = format!("{}/api/storage/settings", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .patch(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "storage_quota_controller_update_storage_settings",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -6736,122 +6971,6 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**DEBUG: Send a test notification to the current user
-    POST /notifications/debug/send-test
-    Only available to OWNER users
-
-    Sends a `POST` request to `/api/notifications/debug/send-test`
-
-    */
-    pub async fn notifications_controller_send_test_notification<'a>(
-        &'a self,
-        body: &'a types::SendTestNotificationDto,
-    ) -> Result<ResponseValue<types::DebugNotificationResponseDto>, Error<()>> {
-        let url = format!("{}/api/notifications/debug/send-test", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_send_test_notification",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**DEBUG: Get all push subscriptions for current user
-    GET /notifications/debug/subscriptions
-    Only available to OWNER users
-
-    Sends a `GET` request to `/api/notifications/debug/subscriptions`
-
-    */
-    pub async fn notifications_controller_get_debug_subscriptions<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::DebugSubscriptionsResponseDto>, Error<()>> {
-        let url = format!("{}/api/notifications/debug/subscriptions", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_get_debug_subscriptions",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**DEBUG: Clear all notification settings for current user
-    DELETE /notifications/debug/clear-all
-    Only available to OWNER users
-
-    Sends a `DELETE` request to `/api/notifications/debug/clear-all`
-
-    */
-    pub async fn notifications_controller_clear_debug_settings<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::ClearNotificationDataResponseDto>, Error<()>> {
-        let url = format!("{}/api/notifications/debug/clear-all", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "notifications_controller_clear_debug_settings",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
     /**Mark a notification as read from a push notification action button.
     POST /notifications/push/mark-read
 
@@ -7541,100 +7660,6 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "read_receipts_controller_get_unread_counts",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get unread count for a specific channel or DM group
-    GET /read-receipts/unread-count?channelId=xxx or ?directMessageGroupId=xxx
-
-    Sends a `GET` request to `/api/read-receipts/unread-count`
-
-    */
-    pub async fn read_receipts_controller_get_unread_count<'a>(
-        &'a self,
-        channel_id: Option<&'a str>,
-        direct_message_group_id: Option<&'a str>,
-    ) -> Result<ResponseValue<types::UnreadCountDto>, Error<()>> {
-        let url = format!("{}/api/read-receipts/unread-count", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "channelId",
-                &channel_id,
-            ))
-            .query(&progenitor_client::QueryParam::new(
-                "directMessageGroupId",
-                &direct_message_group_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "read_receipts_controller_get_unread_count",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Get the last read message ID for a specific channel or DM group
-    GET /read-receipts/last-read?channelId=xxx or ?directMessageGroupId=xxx
-
-    Sends a `GET` request to `/api/read-receipts/last-read`
-
-    */
-    pub async fn read_receipts_controller_get_last_read_message_id<'a>(
-        &'a self,
-        channel_id: Option<&'a str>,
-        direct_message_group_id: Option<&'a str>,
-    ) -> Result<ResponseValue<types::LastReadResponseDto>, Error<()>> {
-        let url = format!("{}/api/read-receipts/last-read", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .query(&progenitor_client::QueryParam::new(
-                "channelId",
-                &channel_id,
-            ))
-            .query(&progenitor_client::QueryParam::new(
-                "directMessageGroupId",
-                &direct_message_group_id,
-            ))
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "read_receipts_controller_get_last_read_message_id",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -8409,45 +8434,6 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Sends a `GET` request to `/api/direct-messages/{id}/messages`
-
-    */
-    pub async fn direct_messages_controller_get_dm_messages<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> Result<ResponseValue<types::PaginatedMessagesResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/direct-messages/{}/messages",
-            self.baseurl,
-            encode_path(&id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "direct_messages_controller_get_dm_messages",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
     /**Sends a `POST` request to `/api/direct-messages/{id}/members`
 
     */
@@ -8517,79 +8503,6 @@ impl Client {
         let response = result?;
         match response.status().as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `POST` request to `/api/file-upload`
-
-    */
-    pub async fn file_upload_controller_upload_file<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::FileUploadResponseDto>, Error<()>> {
-        let url = format!("{}/api/file-upload", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "file_upload_controller_upload_file",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `DELETE` request to `/api/file-upload/{id}`
-
-    */
-    pub async fn file_upload_controller_remove<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> Result<ResponseValue<types::FileUploadResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/file-upload/{}",
-            self.baseurl,
-            encode_path(&id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "file_upload_controller_remove",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
@@ -9150,50 +9063,6 @@ impl Client {
         let response = result?;
         match response.status().as_u16() {
             200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Create a reply in a thread.
-    Permission check: Uses message resource type to verify access to parent message context
-
-    Sends a `POST` request to `/api/threads/{parentMessageId}/replies`
-
-    */
-    pub async fn threads_controller_create_reply<'a>(
-        &'a self,
-        parent_message_id: &'a str,
-        body: &'a types::CreateThreadReplyBodyDto,
-    ) -> Result<ResponseValue<types::MessageDto>, Error<()>> {
-        let url = format!(
-            "{}/api/threads/{}/replies",
-            self.baseurl,
-            encode_path(&parent_message_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "threads_controller_create_reply",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            201u16 => ResponseValue::from_response(response).await,
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }

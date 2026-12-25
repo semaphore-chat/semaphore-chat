@@ -24,7 +24,7 @@ export class UserEntity implements User {
 
   @Exclude()
   @ApiHideProperty()
-  hashedPassword: string;
+  hashedPassword: string | null;
 
   avatarUrl: string | null;
   bannerUrl: string | null;

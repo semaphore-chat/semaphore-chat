@@ -24,6 +24,7 @@ import {
   type RegisterOutcome,
 } from '../../../data/auth';
 import { RegisterForm } from './RegisterForm';
+import { ProviderButton } from './ProviderButton';
 
 /** The invite's expiry. */
 function formatDate(date: Date | string): string {
@@ -139,28 +140,39 @@ export function JoinInviteScreen(): JSX.Element {
     }
   };
 
+  const provider = settings?.oidc ?? null;
+  const passwordSignIn = settings?.passwordSignIn !== false;
+  const joinPath = `/join/${encodeURIComponent(inviteCode ?? '')}`;
+
   return (
     <SingleColumn
       title={name}
       lead={lead}
       footer={
+        passwordSignIn ? (
         <Stack gap="xs">
           <Button
             variant="text"
             onClick={() =>
               navigate('/login', {
-                state: { returnTo: `/join/${encodeURIComponent(inviteCode ?? "")}` } satisfies LoginLocationState,
+                state: { returnTo: joinPath } satisfies LoginLocationState,
               })
             }
           >
             Already have an account? Sign in
           </Button>
         </Stack>
+        ) : undefined
       }
     >
       <Stack gap="md">
         {meta}
-        <RegisterForm code={inviteCode} submitLabel="Join the community" onRegistered={handleRegistered} />
+        {provider && (
+          <ProviderButton provider={provider} returnTo={joinPath} primary={!passwordSignIn} />
+        )}
+        {passwordSignIn && (
+          <RegisterForm code={inviteCode} submitLabel="Join the community" onRegistered={handleRegistered} />
+        )}
       </Stack>
     </SingleColumn>
   );

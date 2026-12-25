@@ -117,6 +117,7 @@ fn page_locked(caps: &InstanceAdminCaps, page: AdminPage) -> Option<String> {
         AdminPage::Roles => (caps.roles_read, "Read instance settings"),
         AdminPage::Storage => (caps.storage, "Manage user storage"),
         AdminPage::Settings => (caps.settings_read, "Read instance settings"),
+        AdminPage::SignIn => (caps.sign_in, "Instance owner"),
     };
     (!allowed).then(|| needs(permission))
 }

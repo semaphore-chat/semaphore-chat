@@ -137,6 +137,22 @@ describe('public-address util', () => {
   describe('guardedLookup (connection time)', () => {
     beforeEach(() => fakeDns(TABLE));
 
+    it('also admits what the caller names, and nothing else', async () => {
+      const lookup = guardedLookup(
+        () => true,
+        (address) => address === '127.0.0.1',
+      );
+
+      await expect(lookupAll(lookup, 'loop.lan')).resolves.toEqual({
+        error: null,
+      });
+      await expect(lookupAll(lookup, 'mixed.lan')).resolves.toEqual({
+        error: null,
+      });
+      const { error } = await lookupAll(lookup, 'metadata.lan');
+      expect(error?.code).toBe('ENOTFOUND');
+    });
+
     const allowLan = guardedLookup(
       (host) =>
         host === 'ntfy.lan' ||

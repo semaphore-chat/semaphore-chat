@@ -9,6 +9,7 @@ import { Alert, Button, IconButton, ListRow, Pill, Stack, Text, useConfirmDestru
 import { useSessions, type SessionInfo } from '../../../../data/sessions';
 import { logger } from '../../../../utils/logger';
 import { SectionHeading, SectionSkeleton, SettingsGroup } from './parts';
+import { SignInMethods } from './SignInMethods';
 
 function lastActive(session: SessionInfo): string {
   const when = `Active ${formatDistanceToNow(new Date(session.lastUsedAt), { addSuffix: true })}`;
@@ -60,6 +61,7 @@ export function SessionsSection(): JSX.Element {
   return (
     <Stack gap="lg">
       <SectionHeading title="Sessions" description={description} />
+      <SignInMethods />
       <SettingsGroup title="This device">
         {current.map((session) => (
           <ListRow

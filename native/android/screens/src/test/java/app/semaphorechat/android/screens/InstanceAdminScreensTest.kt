@@ -2,6 +2,10 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.screens.RemoveLinkModel
+import app.semaphorechat.android.screens.InstanceSignInScreen
+import app.semaphorechat.android.screens.InstanceSignInModel
+import app.semaphorechat.android.screens.InfoLine
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -107,6 +111,62 @@ class InstanceAdminScreensTest {
         editable = true,
         deletable = true,
     )
+
+    @Test
+    fun theSignInPageIsListedOnlyForWhoMayOpenIt() {
+        var rights by mutableStateOf(all)
+        val opened = mutableListOf<InstanceAdminSection>()
+        show { InstanceAdminListScreen(rights, onOpen = { opened += it }, onBack = {}) }
+        rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.SignIn)).assertDoesNotExist()
+        rights = all.copy(signIn = true)
+        rule.waitForIdle()
+        rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.SignIn)).performScrollTo().performClick()
+        assertEquals(listOf(InstanceAdminSection.SignIn), opened)
+    }
+
+    @Test
+    fun theSignInPageShowsItsRowsAndOpensTheWebPage() {
+        val opened = mutableListOf<String>()
+        var retried = 0
+        var model by mutableStateOf(
+            InstanceSignInModel("Caption", "Change in browser", "https://c.example/#/admin/sign-in", "Couldn't load", Load.Ready(listOf(InfoLine("Issuer URL", "https://id.example")))),
+        )
+        show { InstanceSignInScreen(model, onOpen = { opened += it }, onRetry = { retried++ }, onBack = {}) }
+        rule.onNodeWithText("Issuer URL").assertExists()
+        rule.onNodeWithText("https://id.example").assertExists()
+        rule.onNodeWithText("Change in browser").performClick()
+        assertEquals(listOf("https://c.example/#/admin/sign-in"), opened)
+
+        model = model.copy(rows = Load.Failed("No answer."))
+        rule.waitForIdle()
+        rule.onNodeWithText("Couldn't load").assertExists()
+        rule.onNodeWithText("Change in browser").assertDoesNotExist()
+        rule.onNodeWithText(InstanceAdminText.TRY_AGAIN).performClick()
+        assertEquals(1, retried)
+    }
+
+    @Test
+    fun aLinkedUserShowsItsNotesAndTheDeleteWarning() {
+        val linked = ada.copy(
+            signInNotes = listOf("No password"),
+            deleteWarning = "Ban them instead.",
+            removeLink = RemoveLinkModel("Remove provider link", "Remove Ada's provider link?", "Signs them out.", "Remove link"),
+        )
+        var panel by mutableStateOf<UserPanel?>(null)
+        val asked = mutableListOf<UserPanel>()
+        show {
+            InstanceUserScreen(UserPageModel(user = Load.Ready(linked), panel = panel), all, UserActions(onAsk = { asked += it }), onBack = {})
+        }
+        rule.onNodeWithText("No password").assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.action("remove-link")).performScrollTo().performClick()
+        assertEquals(listOf(UserPanel.RemoveLink), asked)
+        panel = UserPanel.Delete
+        rule.waitForIdle()
+        rule.onNodeWithText(InstanceAdminText.deleteBody("ada") + " Ban them instead.").assertExists()
+        panel = UserPanel.RemoveLink
+        rule.waitForIdle()
+        rule.onNodeWithText("Remove Ada's provider link?").assertExists()
+    }
 
     @Test
     fun theListShowsEverySectionAndLocksWhatTheRightsDoNotOpen() {

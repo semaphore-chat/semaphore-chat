@@ -24,6 +24,7 @@ import {
   MAX_VIDEO_ATTACHMENT_BYTES,
 } from '@/common/constants/storage-limits.constant';
 import { MailerService } from '@/mailer/mailer.service';
+import { OidcSettingsService } from '@/oidc/oidc-settings.service';
 import { UpdateInstanceSettingsDto } from './dto/update-instance-settings.dto';
 import { InstanceSettingsResponseDto } from './dto/instance-settings-response.dto';
 import {
@@ -38,6 +39,7 @@ export class InstanceController {
     private readonly instanceService: InstanceService,
     private readonly configService: ConfigService,
     private readonly mailerService: MailerService,
+    private readonly oidcSettings: OidcSettingsService,
   ) {}
 
   /**
@@ -48,6 +50,7 @@ export class InstanceController {
   @ApiOkResponse({ type: PublicSettingsResponseDto })
   async getPublicSettings(): Promise<PublicSettingsResponseDto> {
     const settings = await this.instanceService.getSettings();
+    const provider = await this.oidcSettings.getProvider();
     return {
       name: settings.name,
       registrationMode: settings.registrationMode,
@@ -63,6 +66,12 @@ export class InstanceController {
       passwordResetEnabled: this.mailerService.isEnabled,
       desktopBrowserLogin: true,
       appBrowserLogin: true,
+      passwordSignIn: settings.passwordSignIn,
+      oidc: provider && {
+        buttonText: provider.buttonText,
+        autoLaunch: provider.autoLaunch,
+        startUrl: provider.startUrl,
+      },
     };
   }
 

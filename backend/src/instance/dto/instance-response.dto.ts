@@ -16,6 +16,18 @@ export class AttachmentTypeCapsDto {
   documentBytes: number;
 }
 
+export class PublicOidcDto {
+  /** The text for the sign-in button. */
+  buttonText: string;
+  /** Start the provider sign-in without waiting for a click. */
+  autoLaunch: boolean;
+  /**
+   * The sign-in page on the server's own address. A page open on another
+   * address goes there first: the sign-in cookie would not come back.
+   */
+  startUrl: string;
+}
+
 export class PublicSettingsResponseDto {
   @ApiProperty()
   name: string;
@@ -57,6 +69,14 @@ export class PublicSettingsResponseDto {
    */
   @ApiProperty()
   appBrowserLogin: boolean;
+
+  /** Off: a password can't start a session and nobody can register with one. */
+  @ApiProperty()
+  passwordSignIn: boolean;
+
+  /** Signing in with the server's own OpenID Connect provider; null = off. */
+  @ApiProperty({ type: PublicOidcDto, nullable: true })
+  oidc: PublicOidcDto | null;
 }
 
 export class InstanceStatsResponseDto {

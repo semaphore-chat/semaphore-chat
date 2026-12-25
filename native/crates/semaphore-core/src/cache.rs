@@ -80,6 +80,7 @@ pub mod keys {
     pub const CHANNEL_LEVEL: &str = "notificationsControllerGetChannelOverride";
     // W3
     pub const SESSIONS: &str = "authControllerGetSessions";
+    pub const SIGN_IN_METHODS: &str = "authMethodsControllerMethods";
     pub const APPEARANCE: &str = "appearanceSettingsControllerGetSettings";
     /// This user's spelling dictionary (`commands::dictionary`).
     pub const DICTIONARY: &str = "dictionaryControllerGetWords";
@@ -141,6 +142,7 @@ pub enum CacheValue {
     ChannelLevel(Option<crate::model::NotifyLevel>),
     /// W3: this account's sessions.
     Sessions(Vec<wire::SessionInfoDto>),
+    SignInMethods(Box<wire::AuthMethodsResponseDto>),
     /// W3: the theme the server keeps.
     Appearance(wire::AppearanceSettingsResponseDto),
     /// This user's spelling dictionary. `None`: the server has none (older than it), so the words
@@ -340,6 +342,12 @@ impl QueryCache {
         wire::UserRolesResponseDto
     );
     typed_read!(sessions, sessions_mut, Sessions, Vec<wire::SessionInfoDto>);
+    typed_read!(
+        sign_in_methods,
+        sign_in_methods_mut,
+        SignInMethods,
+        Box<wire::AuthMethodsResponseDto>
+    );
     typed_read!(
         dm_voice_presence,
         dm_voice_presence_mut,

@@ -11,8 +11,9 @@ use semaphore_core::model::{
     AttentionItem, AttentionSeverity, AttentionTarget, InstanceActionGroup, InstanceAdminCaps,
     InstanceInviteDraft, InstanceInviteRow, InstanceRoleDraft, InstanceRoleRef, InstanceRoleRow,
     InstanceRoleUsersView, InstanceRolesView, InstanceSettingsPatch, InstanceSettingsView,
-    InstanceStats, InstanceStorage, InviteCommunity, LoadState, RegistrationMode, ServerHealth,
-    StorageByKind, StorageDistribution, StorageRow, UserView,
+    InstanceStats, InstanceStorage, InviteCommunity, LoadState, RegistrationMode,
+    RemoveProviderLink, ServerHealth, SignInSettingsRow, SignInSettingsView, StorageByKind,
+    StorageDistribution, StorageRow, UserView,
 };
 
 #[uniffi::remote(Record)]
@@ -20,6 +21,8 @@ pub struct InstanceAdminCaps {
     pub show_admin: bool,
     pub dashboard: bool,
     pub settings_read: bool,
+    #[uniffi(default = false)]
+    pub sign_in: bool,
     pub settings_write: bool,
     pub users_read: bool,
     pub users_update: bool,
@@ -66,6 +69,7 @@ pub enum AdminPage {
     Roles,
     Storage,
     Settings,
+    SignIn,
 }
 
 #[uniffi::remote(Enum)]
@@ -217,6 +221,12 @@ pub struct AdminUserRow {
     pub storage_used_bytes: u64,
     pub storage_quota_bytes: u64,
     pub actions: AdminUserActions,
+    #[uniffi(default = [])]
+    pub sign_in_notes: Vec<String>,
+    #[uniffi(default = None)]
+    pub remove_link: Option<RemoveProviderLink>,
+    #[uniffi(default = None)]
+    pub delete_warning: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -387,6 +397,15 @@ impl SemaphoreCore {
         self.sync(move |core| core.admin_dashboard())
     }
 
+    pub fn sign_in_settings(&self) -> SignInSettingsView {
+        self.sync(move |core| core.sign_in_settings())
+    }
+
+    pub async fn remove_provider_link(&self, user_id: String) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.remove_provider_link(user_id).await })
+            .await
+    }
+
     pub fn instance_settings(&self) -> InstanceSettingsView {
         self.sync(move |core| core.instance_settings())
     }
@@ -550,4 +569,24 @@ impl SemaphoreCore {
     pub fn instance_role_users(&self, role_id: String) -> InstanceRoleUsersView {
         self.sync(move |core| core.instance_role_users(role_id))
     }
+}
+
+#[uniffi::remote(Record)]
+pub struct RemoveProviderLink {
+    pub title: String,
+    pub description: String,
+    pub confirm: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct SignInSettingsRow {
+    pub label: String,
+    pub value: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct SignInSettingsView {
+    pub state: LoadState,
+    pub rows: Vec<SignInSettingsRow>,
+    pub change_url: String,
 }

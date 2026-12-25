@@ -24,6 +24,7 @@ fn caps() -> InstanceAdminCaps {
         dashboard: true,
         settings_read: true,
         settings_write: true,
+        sign_in: false,
         users_read: true,
         users_update: true,
         users_ban: true,

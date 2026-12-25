@@ -223,6 +223,22 @@ export class UserController {
   }
 
   /**
+   * Remove a user's link to the sign-in provider (admin action).
+   * Ends the user's sessions, like a password override.
+   */
+  @Delete('admin/:id/provider-link')
+  @UseGuards(JwtAuthGuard, RbacGuard)
+  @RequiredActions(RbacActions.UPDATE_USER)
+  @RbacResource({ type: RbacResourceType.INSTANCE })
+  @ApiOkResponse({ type: AdminUserEntity })
+  async removeProviderLink(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<AdminUserEntity> {
+    return this.userService.removeProviderLink(id, req.user.id);
+  }
+
+  /**
    * Delete a user account (admin action)
    */
   @Delete('admin/:id')

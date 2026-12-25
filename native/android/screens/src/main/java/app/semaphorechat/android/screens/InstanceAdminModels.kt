@@ -46,6 +46,8 @@ data class InstanceRights(
     val rolesRead: Boolean = false,
     /** UPDATE_INSTANCE_SETTINGS: create, edit and delete instance roles. */
     val rolesWrite: Boolean = false,
+    /** Owner, on a server that knows about sign-in providers: the "Sign-in" page. */
+    val signIn: Boolean = false,
 )
 
 /** The admin sections, in the web's order (`AdminLayout.tsx`). */
@@ -57,6 +59,7 @@ enum class InstanceAdminSection(val title: String) {
     Roles(InstanceAdminText.ROLES),
     Storage(InstanceAdminText.STORAGE),
     Settings(InstanceAdminText.SETTINGS),
+    SignIn(InstanceAdminText.SIGN_IN),
 }
 
 /** The sections [rights] opens. */
@@ -71,6 +74,7 @@ operator fun InstanceRights.contains(section: InstanceAdminSection): Boolean = w
     InstanceAdminSection.Roles -> rolesRead
     InstanceAdminSection.Storage -> storage
     InstanceAdminSection.Settings -> settingsRead
+    InstanceAdminSection.SignIn -> signIn
 }
 
 /** The permission a section needs, in the admin pages' words (desktop's `page_locked`). */
@@ -82,6 +86,7 @@ fun sectionPermission(section: InstanceAdminSection): String = when (section) {
     InstanceAdminSection.Roles -> InstanceAdminText.PERM_READ_SETTINGS
     InstanceAdminSection.Storage -> InstanceAdminText.PERM_STORAGE
     InstanceAdminSection.Settings -> InstanceAdminText.PERM_READ_SETTINGS
+    InstanceAdminSection.SignIn -> InstanceAdminText.PERM_OWNER
 }
 
 /** A section the rights don't open says what it needs, as desktop's `needs` note; null when it opens. */
@@ -91,6 +96,8 @@ fun sectionLockedReason(section: InstanceAdminSection, rights: InstanceRights): 
 /** The words the instance admin screens share with their tests. */
 object InstanceAdminText {
     const val TITLE = "Instance admin"
+    const val SIGN_IN = "Sign-in"
+    const val PERM_OWNER = "Instance owner"
     const val ADMIN_ENTRY = "Instance admin"
     const val BACK = "Back"
     const val TRY_AGAIN = "Try again"
@@ -466,6 +473,26 @@ data class InstanceUserRow(
     /** "Last seen Dec 18, 2026"; null when no activity is recorded. */
     val lastSeen: String? = null,
     val actions: UserActionsModel = UserActionsModel(),
+    /** How they sign in, when it is worth saying ("No password"); core's words. */
+    val signInNotes: List<String> = emptyList(),
+    /** Added to "delete this user" while a sign-in provider is on. */
+    val deleteWarning: String? = null,
+    /** "Remove provider link", when core offers it. */
+    val removeLink: RemoveLinkModel? = null,
+)
+
+/** The action and its confirm, in core's words. */
+data class RemoveLinkModel(val action: String, val title: String, val description: String, val confirm: String)
+
+/** The owner's "Sign-in" page: how people sign in, read only; every sentence is core's. */
+data class InstanceSignInModel(
+    val caption: String,
+    val changeLabel: String,
+    /** The web page where it is changed. */
+    val changeUrl: String,
+    /** The alert's title when the read failed. */
+    val failed: String,
+    val rows: Load<List<InfoLine>> = Load.Loading,
 )
 
 data class InstanceUsersPage(
@@ -478,7 +505,7 @@ data class InstanceUsersPage(
 )
 
 /** What a user's page has open, if anything. */
-enum class UserPanel { Ban, Delete, Owner, ResetPassword, Quota }
+enum class UserPanel { Ban, Delete, Owner, ResetPassword, Quota, RemoveLink }
 
 data class InstanceRoleItem(
     val id: String,

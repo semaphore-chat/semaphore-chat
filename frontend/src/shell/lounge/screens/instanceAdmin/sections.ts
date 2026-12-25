@@ -10,6 +10,7 @@ import {
   INSTANCE_ADMIN_PATH,
   INSTANCE_ADMIN_ROLES_PATH,
   INSTANCE_ADMIN_SETTINGS_PATH,
+  INSTANCE_ADMIN_SIGN_IN_PATH,
   INSTANCE_ADMIN_STORAGE_PATH,
   INSTANCE_ADMIN_USERS_PATH,
 } from '../../../loungeRoutes';
@@ -28,6 +29,7 @@ export const INSTANCE_ADMIN_SECTIONS: readonly InstanceAdminSection[] = [
   { id: 'roles', name: 'Roles', path: INSTANCE_ADMIN_ROLES_PATH },
   { id: 'storage', name: 'Storage', path: INSTANCE_ADMIN_STORAGE_PATH },
   { id: 'settings', name: 'Settings', path: INSTANCE_ADMIN_SETTINGS_PATH },
+  { id: 'signIn', name: 'Sign-in', path: INSTANCE_ADMIN_SIGN_IN_PATH },
 ];
 
 /** Pure: the pages the user may open, in the nav's order. */

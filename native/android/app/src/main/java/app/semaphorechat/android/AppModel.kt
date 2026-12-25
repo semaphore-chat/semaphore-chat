@@ -28,6 +28,7 @@ import app.semaphorechat.android.screens.CommunityAddStart
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.anchorOf
 import app.semaphorechat.android.screens.ServerScheme
+import app.semaphorechat.android.screens.BrowserSignInText
 import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.ShareTarget
@@ -683,7 +684,7 @@ class AppModel(
 
     fun signIn() {
         val state = signInState.value ?: return
-        if (state.busy) return
+        if (state.busy || !state.server.passwordSignIn) return
         stopAutomaticRetry()
         signInState.value = state.copy(busy = true, error = null)
         scope.launch {
@@ -694,7 +695,18 @@ class AppModel(
                 signInProblemText(SignInProblem.SERVER)
             }
             // Success clears the form when the session opens the Lounge (onSession).
-            if (error != null) signInState.update { it?.copy(busy = false, password = "", error = error) }
+            // Core asks the server again when it refuses because passwords are off: draw what there is now.
+            val server = if (error != null) core.serverInfo()?.let(::summaryOf) else null
+            if (error != null) {
+                signInState.update {
+                    it?.copy(
+                        busy = false,
+                        password = "",
+                        error = error,
+                        server = server?.takeIf { now -> now.url == it.server.url } ?: it.server,
+                    )
+                }
+            }
         }
     }
 
@@ -1748,9 +1760,14 @@ class AppModel(
         fun summaryOf(info: ServerInfo) = ServerSummary(
             url = info.url,
             name = info.name,
-            canRegister = info.registration != RegistrationMode.CLOSED,
+            // Registering makes a username and password account.
+            canRegister = info.passwordSignIn && info.registration != RegistrationMode.CLOSED,
             passwordReset = info.passwordReset,
             browserSignIn = info.appBrowserSignIn,
+            passwordSignIn = info.passwordSignIn,
+            browserLabel = info.provider?.let { uniffi.semaphore.browserSignInLabel(it.buttonText) }
+                ?: BrowserSignInText.BUTTON,
+            noWayText = if (!info.passwordSignIn && !info.appBrowserSignIn) uniffi.semaphore.noWayToSignInText() else null,
         )
     }
 }

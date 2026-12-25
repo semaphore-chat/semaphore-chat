@@ -30,6 +30,7 @@ type PressHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 enum Press {
     Ban,
     Delete,
+    RemoveLink,
     Owner,
     Reset,
     Quota,
@@ -161,8 +162,27 @@ impl UsersPage {
                     "admin-delete",
                     AdminActionKind::DeleteUser,
                     "Delete User",
-                    format!("Delete {name}? This can't be undone."),
+                    match &row.delete_warning {
+                        Some(warning) => format!("Delete {name}? This can't be undone. {warning}"),
+                        None => format!("Delete {name}? This can't be undone."),
+                    },
                     "Delete",
+                    true,
+                    busy,
+                    cx,
+                )
+                .into_any_element()
+            }
+            Panel::RemoveLink => {
+                // Gone from the row: the link was removed, and the change's end closes this.
+                let link = row.remove_link.clone().unwrap_or_default();
+                let busy = self.busy(AdminActionKind::RemoveProviderLink);
+                self.confirm(
+                    "admin-remove-link",
+                    AdminActionKind::RemoveProviderLink,
+                    link.title,
+                    link.description,
+                    link.confirm,
                     true,
                     busy,
                     cx,
@@ -376,9 +396,9 @@ impl UsersPage {
         &self,
         id: &'static str,
         kind: AdminActionKind,
-        title: &'static str,
+        title: impl Into<SharedString>,
         message: String,
-        confirm: &'static str,
+        confirm: impl Into<SharedString>,
         danger: bool,
         busy: bool,
         cx: &Context<Self>,
@@ -386,6 +406,7 @@ impl UsersPage {
         let cancel = press(cx, Press::Cancel);
         let go = match id {
             "admin-delete" => press(cx, Press::Delete),
+            "admin-remove-link" => press(cx, Press::RemoveLink),
             "admin-owner" => press(cx, Press::Owner),
             _ => press(cx, Press::Ban),
         };
@@ -633,6 +654,11 @@ impl UsersPage {
             Press::Delete => self.send(
                 AdminActionKind::DeleteUser,
                 UsersEvent::Delete { user_id },
+                cx,
+            ),
+            Press::RemoveLink => self.send(
+                AdminActionKind::RemoveProviderLink,
+                UsersEvent::RemoveLink { user_id },
                 cx,
             ),
             Press::Owner => {

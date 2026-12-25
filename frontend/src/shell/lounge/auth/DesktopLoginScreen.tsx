@@ -3,7 +3,8 @@
  * one card (kit SingleColumn) over data/desktopLogin's phase machine. The link's parameters, the
  * approve call, the code and the hand-over to the app (the desktop app's loopback listener, or the
  * Android app's package) are all headless; this screen only renders the state and names the app the
- * link is for. The account password is asked for again: a session alone can't approve a device.
+ * link is for. A session alone can't approve a device: the password is asked for again, or (with a
+ * sign-in provider) the person signs in there again.
  */
 import type { FormEvent, JSX } from 'react';
 import {
@@ -30,6 +31,18 @@ function refusalCopy(kind: DesktopLoginErrorKind, app: string): string {
       return `Your session has ended. Sign in again, then start over from the ${app}.`;
     case 'network':
       return "Couldn't reach the server. Check your connection and try again.";
+    case 'providerExpired':
+      return 'That check has expired. Sign in again to approve the app.';
+    case 'providerNotLinked':
+      return "That isn't the sign-in connected to this account. Sign in there as yourself, then try again.";
+    case 'providerNotFresh':
+      return "The sign-in provider didn't ask you to sign in again, so it can't approve the app. Ask an administrator.";
+    case 'providerOff':
+      return `Signing in that way has been turned off. Start over from the ${app}.`;
+    case 'noPassword':
+      return 'This account has no password. Ask an administrator to set one.';
+    case 'passwordOff':
+      return `Password sign-in is turned off on this server. Start over from the ${app}.`;
     case 'failed':
       return `Couldn't approve the sign-in. Try again, or start over from the ${app}.`;
   }
@@ -65,6 +78,7 @@ export function DesktopLoginScreen({
     logoutLoading,
     canReturnToApp,
     returnToApp,
+    proof,
   } = useDesktopLogin({ redirect, initialPhase, initialPassword });
   const settings = usePublicSettings();
   const brand = settings?.name || undefined;
@@ -122,7 +136,20 @@ export function DesktopLoginScreen({
 
   const who = user ? user.displayName || user.username : null;
   // Busy is the button's own loading state; it must not be `disabled`, or the kit shows no spinner.
-  const ready = Boolean(password) && !userLoading && Boolean(user);
+  const ready = (proof.confirmed || Boolean(password)) && !userLoading && Boolean(user);
+  const checking = !userLoading && proof.loading;
+  const form = !checking && (proof.confirmed || proof.password);
+  const stuck = !userLoading && !checking && !form && !proof.providerButton;
+
+  if (proof.leaving) {
+    return (
+      <SingleColumn brand={brand} title={`Sign in to the ${words.app}?`}>
+        <Stack gap="md" align="start">
+          <Spinner size="lg" label="Taking you to sign in again" />
+        </Stack>
+      </SingleColumn>
+    );
+  }
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -171,36 +198,61 @@ export function DesktopLoginScreen({
       {error && errorKind ? (
         <Alert severity="danger">{refusalCopy(errorKind, words.app)}</Alert>
       ) : null}
-      <form method="post" onSubmit={handleSubmit}>
-        <Stack gap="md">
-          {/* For password managers: which account the password belongs to */}
-          <input
-            type="text"
-            name="username"
-            autoComplete="username"
-            value={user?.username ?? ''}
-            readOnly
-            hidden
-          />
-          <PasswordField
-            label="Password"
-            autoComplete="current-password"
-            name="password"
-            value={password}
-            onChange={setPassword}
-            disabled={pending}
-          />
+      {proof.error && <Alert severity="danger">{proof.error}</Alert>}
+      {checking && (
+        <Stack gap="md" align="start">
+          <Spinner size="lg" label="Loading your account" />
+        </Stack>
+      )}
+      {stuck && (
+        <Alert severity="info" announce={false}>
+          {proof.passwordOff
+            ? "Password sign-in is turned off and this account isn't connected to a sign-in provider. Sign out, then sign in through the provider to connect it."
+            : "This account has no password and isn't connected to a sign-in provider. Ask an administrator to set a password."}
+        </Alert>
+      )}
+      {form && (
+        <form method="post" onSubmit={handleSubmit}>
+          <Stack gap="md">
+            {proof.password && (
+              <>
+                {/* For password managers: which account the password belongs to */}
+                <input
+                  type="text"
+                  name="username"
+                  autoComplete="username"
+                  value={user?.username ?? ''}
+                  readOnly
+                  hidden
+                />
+                <PasswordField
+                  label="Password"
+                  autoComplete="current-password"
+                  name="password"
+                  value={password}
+                  onChange={setPassword}
+                  disabled={pending}
+                />
+              </>
+            )}
+            <Button type="submit" variant="primary" fullWidth loading={pending} disabled={!ready}>
+              Sign in to the {words.app}
+            </Button>
+          </Stack>
+        </form>
+      )}
+      {proof.providerButton && (
+        <Stack gap="xs">
           <Button
-            type="submit"
-            variant="primary"
+            variant={proof.password ? 'soft' : 'primary'}
             fullWidth
-            loading={pending}
-            disabled={!ready}
+            disabled={pending}
+            onClick={() => void proof.confirmAtProvider()}
           >
-            Sign in to the {words.app}
+            {proof.providerButton}
           </Button>
         </Stack>
-      </form>
+      )}
     </SingleColumn>
   );
 }

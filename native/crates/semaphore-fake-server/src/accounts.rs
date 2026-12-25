@@ -173,6 +173,9 @@ pub(crate) struct Accounts {
     pub public_settings: serde_json::Map<String, serde_json::Value>,
     /// `GET /onboarding/status`: a fresh instance with no users, from the `onboarding` control.
     pub needs_setup: bool,
+    /// Users connected to the sign-in provider, and users with no password.
+    pub provider_linked: std::collections::BTreeSet<String>,
+    pub no_password: std::collections::BTreeSet<String>,
     legacy_claimed: bool,
     next: u64,
 }
@@ -192,6 +195,8 @@ impl Accounts {
             held: Vec::new(),
             public_settings: serde_json::Map::new(),
             needs_setup: false,
+            provider_linked: Default::default(),
+            no_password: Default::default(),
             legacy_claimed: false,
             next: 0,
         }

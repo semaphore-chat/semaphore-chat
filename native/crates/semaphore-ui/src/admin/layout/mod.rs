@@ -42,7 +42,7 @@ pub struct AdminShell {
 impl EventEmitter<AdminShellEvent> for AdminShell {}
 
 /// The pages in the web's order, with the web's labels (`AdminLayout.tsx`).
-const PAGES: [AdminPage; 7] = [
+const PAGES: [AdminPage; 8] = [
     AdminPage::Dashboard,
     AdminPage::Users,
     AdminPage::Communities,
@@ -50,6 +50,7 @@ const PAGES: [AdminPage; 7] = [
     AdminPage::Roles,
     AdminPage::Storage,
     AdminPage::Settings,
+    AdminPage::SignIn,
 ];
 
 fn label(page: AdminPage) -> &'static str {
@@ -61,6 +62,7 @@ fn label(page: AdminPage) -> &'static str {
         AdminPage::Roles => "Roles",
         AdminPage::Storage => "Storage",
         AdminPage::Settings => "Settings",
+        AdminPage::SignIn => "Sign-in",
     }
 }
 
@@ -74,6 +76,7 @@ fn key(page: AdminPage) -> &'static str {
         AdminPage::Roles => "roles",
         AdminPage::Storage => "storage",
         AdminPage::Settings => "settings",
+        AdminPage::SignIn => "sign-in",
     }
 }
 
@@ -86,6 +89,7 @@ fn icon(page: AdminPage) -> LoungeIcon {
         AdminPage::Roles => LoungeIcon::Shield,
         AdminPage::Storage => LoungeIcon::HardDrive,
         AdminPage::Settings => LoungeIcon::Settings,
+        AdminPage::SignIn => LoungeIcon::Lock,
     }
 }
 
@@ -102,6 +106,8 @@ fn gate(caps: &InstanceAdminCaps, page: AdminPage) -> (bool, &'static str) {
         AdminPage::Roles => (caps.roles_read, "Read instance settings"),
         AdminPage::Storage => (caps.storage, "Manage user storage"),
         AdminPage::Settings => (caps.settings_read, "Read instance settings"),
+        // Not listed at all unless allowed: it's the owner's alone, no permission grants it.
+        AdminPage::SignIn => (caps.sign_in, "Instance owner"),
     }
 }
 
@@ -189,6 +195,7 @@ impl AdminShell {
             );
         let rows: Vec<_> = PAGES
             .into_iter()
+            .filter(|page| *page != AdminPage::SignIn || self.caps.sign_in)
             .map(|page| {
                 let view = cx.weak_entity();
                 let locked = self.locked(page);

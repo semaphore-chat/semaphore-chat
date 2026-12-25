@@ -70,6 +70,8 @@ pub enum UsersEvent {
     Unban { user_id: String },
     /// Confirmed: `Core::delete_user`.
     Delete { user_id: String },
+    /// Confirmed: `Core::remove_provider_link`.
+    RemoveLink { user_id: String },
     /// `Core::reset_user_password(user_id, password)`.
     ResetPassword {
         user_id: String,
@@ -93,6 +95,7 @@ enum Panel {
     Menu,
     Ban,
     Delete,
+    RemoveLink,
     ResetPassword,
     Owner,
     Roles,
@@ -105,6 +108,7 @@ impl Panel {
         match self {
             Panel::Ban => Some(AdminActionKind::BanUser),
             Panel::Delete => Some(AdminActionKind::DeleteUser),
+            Panel::RemoveLink => Some(AdminActionKind::RemoveProviderLink),
             Panel::ResetPassword => Some(AdminActionKind::SetUserPassword),
             Panel::Owner => Some(AdminActionKind::SetOwner),
             Panel::Menu | Panel::Roles | Panel::Quota => None,

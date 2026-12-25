@@ -201,6 +201,7 @@ impl Route {
                 "/admin/invites" => admin(AdminPage::Invites),
                 "/admin/roles" => admin(AdminPage::Roles),
                 "/admin/storage" => admin(AdminPage::Storage),
+                "/admin/sign-in" => admin(AdminPage::SignIn),
                 "/admin/settings" => admin(AdminPage::Settings),
                 _ => Route::Unbuilt {
                     pattern,
@@ -304,6 +305,7 @@ pub fn admin_path(page: AdminPage) -> &'static str {
         AdminPage::Roles => "/admin/roles",
         AdminPage::Storage => "/admin/storage",
         AdminPage::Settings => "/admin/settings",
+        AdminPage::SignIn => "/admin/sign-in",
     }
 }
 

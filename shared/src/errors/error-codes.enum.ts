@@ -77,6 +77,26 @@ export enum ErrorCode {
   SOUNDBOARD_SERVER_MUTED = 'SOUNDBOARD_SERVER_MUTED',
   /** You are deafened. */
   SOUNDBOARD_DEAFENED = 'SOUNDBOARD_DEAFENED',
+
+  // Signing in with a provider (OIDC)
+  /** A password can't start a session or create an account on this server. */
+  PASSWORD_SIGN_IN_OFF = 'PASSWORD_SIGN_IN_OFF',
+  /** The request needs the account's password, and it has none. */
+  NO_PASSWORD = 'NO_PASSWORD',
+  /** No provider is switched on. */
+  OIDC_OFF = 'OIDC_OFF',
+  /** This sign-in attempt ran out or was used already: start again. */
+  OIDC_FLOW_EXPIRED = 'OIDC_FLOW_EXPIRED',
+  /** The provider could not be reached, or its answer was refused. */
+  OIDC_PROVIDER_FAILED = 'OIDC_PROVIDER_FAILED',
+  /** This person at the provider is linked to another account. */
+  OIDC_ALREADY_LINKED = 'OIDC_ALREADY_LINKED',
+  /** The person at the provider isn't linked to the signed-in account. */
+  OIDC_NOT_LINKED = 'OIDC_NOT_LINKED',
+  /** The provider may only sign in accounts that exist already. */
+  OIDC_NO_NEW_ACCOUNTS = 'OIDC_NO_NEW_ACCOUNTS',
+  /** Another account has this username. */
+  USERNAME_TAKEN = 'USERNAME_TAKEN',
 }
 
 /**

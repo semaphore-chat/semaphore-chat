@@ -66,6 +66,14 @@ impl AdminUsersBackend for HttpBackend {
         rpc!(self, c => c.user_controller_set_ban_status(id, body))
     }
 
+    async fn user_controller_remove_provider_link(
+        &self,
+        id: String,
+    ) -> BackendResult<wire::AdminUserEntity> {
+        let id = id.as_str();
+        rpc!(self, c => c.user_controller_remove_provider_link(id))
+    }
+
     async fn user_controller_set_user_password(
         &self,
         id: String,

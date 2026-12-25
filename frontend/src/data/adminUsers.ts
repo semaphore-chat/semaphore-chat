@@ -14,6 +14,7 @@ import {
   rolesControllerRemoveInstanceRoleMutation,
   userControllerDeleteUserMutation,
   userControllerFindAllUsersAdminOptions,
+  userControllerRemoveProviderLinkMutation,
   userControllerSetBanStatusMutation,
   userControllerSetUserPasswordMutation,
   userControllerUpdateUserRoleMutation,
@@ -86,6 +87,8 @@ export function useAdminUserActions(): {
   promote(userId: string): Promise<void>;
   demote(userId: string): Promise<void>;
   remove(userId: string): Promise<void>;
+  /** Also signs the person out everywhere. */
+  removeProviderLink(userId: string): Promise<void>;
   setPassword(userId: string, password: string): Promise<void>;
   /** Forget the last password: its plaintext must not outlive the dialog that set it. */
   resetPassword(): void;
@@ -116,6 +119,7 @@ export function useAdminUserActions(): {
       invalidateInstanceRoleQueries(queryClient);
     },
   });
+  const linkMutation = useMutation({ ...userControllerRemoveProviderLinkMutation(), onSuccess: invalidate });
   const passwordMutation = useMutation({
     ...userControllerSetUserPasswordMutation(),
     mutationKey: PASSWORD_MUTATION_KEY,
@@ -123,6 +127,7 @@ export function useAdminUserActions(): {
   const { mutateAsync: setBanStatus } = banMutation;
   const { mutateAsync: updateRole } = roleMutation;
   const { mutateAsync: deleteUser } = deleteMutation;
+  const { mutateAsync: removeLink } = linkMutation;
   const { mutateAsync: setUserPassword, reset: resetPasswordMutation } = passwordMutation;
   const resetPassword = useCallback(() => {
     resetPasswordMutation();
@@ -162,6 +167,12 @@ export function useAdminUserActions(): {
     },
     [deleteUser],
   );
+  const removeProviderLink = useCallback(
+    async (userId: string) => {
+      await removeLink({ path: { id: userId } });
+    },
+    [removeLink],
+  );
   const setPassword = useCallback(
     async (userId: string, password: string) => {
       await setUserPassword({ path: { id: userId }, body: { password } });
@@ -174,9 +185,10 @@ export function useAdminUserActions(): {
     promote,
     demote,
     remove,
+    removeProviderLink,
     setPassword,
     resetPassword,
-    saving: banMutation.isPending || roleMutation.isPending || deleteMutation.isPending || passwordMutation.isPending,
+    saving: banMutation.isPending || roleMutation.isPending || deleteMutation.isPending || linkMutation.isPending || passwordMutation.isPending,
   };
 }
 

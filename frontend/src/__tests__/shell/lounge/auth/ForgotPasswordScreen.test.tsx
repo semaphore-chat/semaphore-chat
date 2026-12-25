@@ -40,6 +40,8 @@ const DEFAULT_SETTINGS: PublicSettingsResponseDto = {
   passwordResetEnabled: true,
   desktopBrowserLogin: true,
   appBrowserLogin: true,
+  passwordSignIn: true,
+  oidc: null,
 };
 
 function Here() {

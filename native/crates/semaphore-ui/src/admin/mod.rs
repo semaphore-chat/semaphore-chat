@@ -8,6 +8,7 @@ pub mod invites;
 pub mod layout;
 pub mod roles;
 pub mod settings;
+pub mod sign_in;
 pub mod storage;
 pub mod users;
 
@@ -17,6 +18,7 @@ pub fn stories() -> Vec<crate::stories::Story> {
         layout::stories(),
         dashboard::stories(),
         settings::stories(),
+        sign_in::stories(),
         users::stories(),
         communities::stories(),
         invites::stories(),

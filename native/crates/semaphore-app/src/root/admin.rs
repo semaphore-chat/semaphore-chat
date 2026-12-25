@@ -30,6 +30,7 @@ use semaphore_ui::admin::invites::{InstanceInvitesEvent, InstanceInvitesPage};
 use semaphore_ui::admin::layout::{AdminNav, AdminShell, AdminShellEvent};
 use semaphore_ui::admin::roles::{InstanceRolesEvent, InstanceRolesPage};
 use semaphore_ui::admin::settings::{InstanceSettingsEvent, InstanceSettingsPage};
+use semaphore_ui::admin::sign_in::{SignInEvent, SignInPage};
 use semaphore_ui::admin::storage::{StorageEvent, StoragePage};
 use semaphore_ui::admin::users::{NewPassword, UsersEvent, UsersPage};
 use semaphore_ui::kit::ToastRequest;
@@ -79,6 +80,8 @@ pub enum Feed {
     Dashboard,
     /// `InstanceSettingsPage::set_view(core.instance_settings())`.
     Settings,
+    /// `SignInPage::set_view(core.sign_in_settings())`.
+    SignIn,
     /// `UsersPage::set_view(core.admin_users(query))` for the open query.
     Users,
     /// `UsersPage::set_user(Some(core.admin_user(id)))` for the open user.
@@ -116,6 +119,7 @@ pub fn feeds(view: &ViewKey, open: &OpenState) -> Vec<Feed> {
         ViewKey::InstancePermissions => Feed::Caps,
         ViewKey::AdminDashboard if page == AdminPage::Dashboard => Feed::Dashboard,
         ViewKey::InstanceSettings if page == AdminPage::Settings => Feed::Settings,
+        ViewKey::InstanceSettings if page == AdminPage::SignIn => Feed::SignIn,
         ViewKey::AdminUsers { query } if page == AdminPage::Users && *query == open.users_query => {
             Feed::Users
         }
@@ -169,6 +173,7 @@ pub fn opening(open: &OpenState) -> Vec<Feed> {
     feeds.push(match open.page {
         AdminPage::Dashboard => Feed::Dashboard,
         AdminPage::Settings => Feed::Settings,
+        AdminPage::SignIn => Feed::SignIn,
         AdminPage::Users => Feed::Users,
         AdminPage::Communities => Feed::Communities(open.communities_search.clone()),
         AdminPage::Invites => Feed::Invites,
@@ -186,6 +191,7 @@ pub fn opening(open: &OpenState) -> Vec<Feed> {
 enum Page {
     Dashboard(Entity<DashboardPage>),
     Settings(Entity<InstanceSettingsPage>),
+    SignIn(Entity<SignInPage>),
     Users(Entity<UsersPage>),
     Communities(Entity<CommunitiesPage>),
     Invites(Entity<InstanceInvitesPage>),
@@ -198,6 +204,7 @@ impl Page {
         match self {
             Page::Dashboard(_) => AdminPage::Dashboard,
             Page::Settings(_) => AdminPage::Settings,
+            Page::SignIn(_) => AdminPage::SignIn,
             Page::Users(_) => AdminPage::Users,
             Page::Communities(_) => AdminPage::Communities,
             Page::Invites(_) => AdminPage::Invites,
@@ -210,6 +217,7 @@ impl Page {
         match self {
             Page::Dashboard(screen) => screen.clone().into(),
             Page::Settings(screen) => screen.clone().into(),
+            Page::SignIn(screen) => screen.clone().into(),
             Page::Users(screen) => screen.clone().into(),
             Page::Communities(screen) => screen.clone().into(),
             Page::Invites(screen) => screen.clone().into(),
@@ -223,6 +231,7 @@ impl Page {
         match self {
             Page::Dashboard(screen) => screen.update(cx, |screen, cx| screen.set_caps(caps, cx)),
             Page::Settings(screen) => screen.update(cx, |screen, cx| screen.set_caps(caps, cx)),
+            Page::SignIn(screen) => screen.update(cx, |screen, cx| screen.set_caps(caps, cx)),
             Page::Users(screen) => screen.update(cx, |screen, cx| screen.set_caps(caps, cx)),
             Page::Communities(screen) => screen.update(cx, |screen, cx| screen.set_caps(caps, cx)),
             Page::Invites(screen) => screen.update(cx, |screen, cx| screen.set_caps(caps, cx)),
@@ -429,6 +438,11 @@ impl AppRoot {
                 subscriptions.push(cx.subscribe_in(&screen, window, Self::on_admin_settings));
                 Page::Settings(screen)
             }
+            AdminPage::SignIn => {
+                let screen = cx.new(|cx| SignInPage::new(window, cx));
+                subscriptions.push(cx.subscribe_in(&screen, window, Self::on_admin_sign_in));
+                Page::SignIn(screen)
+            }
             AdminPage::Users => {
                 let screen = cx.new(|cx| UsersPage::new(window, cx));
                 subscriptions.push(cx.subscribe_in(&screen, window, Self::on_admin_users));
@@ -530,6 +544,13 @@ impl AppRoot {
                         continue;
                     };
                     let view = core.instance_settings();
+                    screen.update(cx, |screen, cx| screen.set_view(view, cx));
+                }
+                Feed::SignIn => {
+                    let Page::SignIn(screen) = &page else {
+                        continue;
+                    };
+                    let view = core.sign_in_settings();
                     screen.update(cx, |screen, cx| screen.set_view(view, cx));
                 }
                 Feed::Users => {
@@ -712,6 +733,23 @@ impl AppRoot {
         }
     }
 
+    fn on_admin_sign_in(
+        &mut self,
+        _: &Entity<SignInPage>,
+        event: &SignInEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SignInEvent::Open { url } => crate::open_url(url, cx),
+            SignInEvent::Retry => {
+                if let Some(core) = self.core() {
+                    core.retry_failed();
+                }
+            }
+        }
+    }
+
     fn on_admin_users(
         &mut self,
         screen: &Entity<UsersPage>,
@@ -787,6 +825,10 @@ impl AppRoot {
                     async move { core.delete_user(user_id).await },
                 )
             }
+            UsersEvent::RemoveLink { user_id } => self
+                .admin_command("removing a provider link", async move {
+                    core.remove_provider_link(user_id).await
+                }),
             UsersEvent::ResetPassword {
                 user_id,
                 password: NewPassword(password),

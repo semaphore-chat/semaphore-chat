@@ -4,18 +4,25 @@ import { LocalStrategy } from './local.strategy';
 import { AuthService } from './auth.service';
 import { UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
+import type { InstanceSettings } from '@prisma/client';
+import { InstanceService } from '@/instance/instance.service';
 
 describe('LocalStrategy', () => {
   // The client address is passed on for the failed sign-in limit
   const req = { ip: '203.0.113.5' } as Request;
   let strategy: LocalStrategy;
   let authService: Mocked<AuthService>;
+  let instanceService: Mocked<InstanceService>;
 
   beforeEach(async () => {
     const { unit, unitRef } = await TestBed.solitary(LocalStrategy).compile();
 
     strategy = unit;
     authService = unitRef.get(AuthService);
+    instanceService = unitRef.get(InstanceService);
+    instanceService.getSettings.mockResolvedValue({
+      passwordSignIn: true,
+    } as InstanceSettings);
   });
 
   afterEach(() => {
@@ -31,6 +38,21 @@ describe('LocalStrategy', () => {
   });
 
   describe('validate', () => {
+    it('refuses before looking at the password when password sign-in is off', async () => {
+      instanceService.getSettings.mockResolvedValue({
+        passwordSignIn: false,
+      } as InstanceSettings);
+
+      await expect(
+        strategy.validate(req, 'testuser', 'password123'),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          errorCode: 'PASSWORD_SIGN_IN_OFF',
+        }),
+      });
+      expect(authService.validateUser).not.toHaveBeenCalled();
+    });
+
     it('should return user when credentials are valid', async () => {
       const mockUser = {
         id: 'user-123',

@@ -15,6 +15,8 @@ export const AppRoutes: React.FC = () => (
     <Route path="/forgot-password" element={<PublicRoute><AuthRoute screen="forgotPassword" /></PublicRoute>} />
     <Route path="/reset-password" element={<PublicRoute><AuthRoute screen="resetPassword" /></PublicRoute>} />
     <Route path="/onboarding" element={<AuthRoute screen="onboarding" />} />
+    {/* Back from the sign-in provider: works signed in or out. */}
+    <Route path="/oidc" element={<AuthRoute screen="oidc" />} />
     <Route path="/join/:inviteCode" element={<AuthRoute screen="joinInvite" />} />
 
     {/* Authenticated routes — AuthGate validates token + mounts providers */}
@@ -38,6 +40,7 @@ export const AppRoutes: React.FC = () => (
         <Route path="admin/roles" element={null} />
         <Route path="admin/storage" element={null} />
         <Route path="admin/settings" element={null} />
+        <Route path="admin/sign-in" element={null} />
         <Route path="profile" element={null} />
         <Route path="profile/edit" element={null} />
         <Route path="profile/:userId" element={null} />

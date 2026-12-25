@@ -6,6 +6,7 @@ import {
   IsString,
   Matches,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 
 export class LoginRequestDto {
@@ -49,14 +50,24 @@ export class AuthorizeDesktopLoginRequestDto {
   @IsIn(['S256'])
   codeChallengeMethod: 'S256';
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
-      "The account's password: approving a new device needs more than a session.",
+      "The account's password: approving a new device needs more than a session. Either this or `oidcFlow`.",
   })
+  @ValidateIf((dto: AuthorizeDesktopLoginRequestDto) => !dto.oidcFlow)
   @IsString()
   @IsNotEmpty()
   @MaxLength(128)
-  password: string;
+  password?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Instead of the password: the `flow` of a sign-in at the provider made for this code challenge, in this session, in the last 5 minutes.',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{43}$/)
+  oidcFlow?: string;
 }
 
 export class DesktopLoginTokenRequestDto {

@@ -89,6 +89,14 @@ export class EnvironmentVariables {
   @IsString()
   PUSH_PRIVATE_HOSTS?: string;
 
+  // Lets the OIDC provider be on http: or loopback (tests, closed networks).
+  // It loosens a guard, so it is an operator setting. Empty counts as unset.
+  @ValidateIf((env: EnvironmentVariables) => !!env.OIDC_ALLOW_INSECURE_HTTP)
+  @IsIn(['true', 'false'], {
+    message: 'OIDC_ALLOW_INSECURE_HTTP must be true or false',
+  })
+  OIDC_ALLOW_INSECURE_HTTP?: string;
+
   // Thumbnail backfill (issue #409) ---------------------------------------
 
   @IsOptional()

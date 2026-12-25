@@ -14,7 +14,8 @@ use crate::commands::community_admin::OpKey;
 use crate::model::{
     AdminActionKind, AdminDashboardView, AdminPage, AttentionId, AttentionItem, AttentionSeverity,
     AttentionTarget, InstanceSettingsPatch, InstanceSettingsView, InstanceStats, InstanceStorage,
-    LoadState, RegistrationMode, ServerHealth, StorageByKind, StorageDistribution, ViewKey,
+    LoadState, RegistrationMode, ServerHealth, SignInSettingsRow, SignInSettingsView,
+    StorageByKind, StorageDistribution, ViewKey,
 };
 use crate::platform::CoreError;
 use crate::resync::unavailable;
@@ -27,12 +28,13 @@ use super::W6Value;
 /// W6-A's query ids: the web's `operationId`s.
 pub mod keys {
     pub const SETTINGS: &str = "instanceControllerGetSettings";
+    pub const SIGN_IN: &str = "oidcSettingsControllerGet";
     pub const STATS: &str = "instanceControllerGetStats";
     pub const STORAGE: &str = "storageQuotaControllerGetInstanceStorageStats";
     pub const LIVEKIT: &str = "livekitControllerValidateConfiguration";
 
     /// What a new connection reads again: none of these has socket events.
-    pub const RECONNECT: &[&str] = &[SETTINGS, STATS, STORAGE, LIVEKIT];
+    pub const RECONNECT: &[&str] = &[SETTINGS, SIGN_IN, STATS, STORAGE, LIVEKIT];
 }
 
 /// The disk use (percent) at which the dashboard asks for attention: the web's
@@ -56,6 +58,7 @@ pub struct InstanceState {}
 /// W6-A's cached responses.
 #[derive(Debug, Clone)]
 pub enum InstanceValue {
+    SignIn(Box<wire::OidcSettingsResponseDto>),
     Settings(wire::InstanceSettingsResponseDto),
     Stats(wire::InstanceStatsResponseDto),
     /// Boxed: it is by far the largest of these, and `W6Value` holds one of them.
@@ -66,7 +69,7 @@ pub enum InstanceValue {
 /// The view a W6-A query feeds.
 pub(crate) fn view_for(key: &QueryKey) -> Option<ViewKey> {
     Some(match key.op() {
-        keys::SETTINGS => ViewKey::InstanceSettings,
+        keys::SETTINGS | keys::SIGN_IN => ViewKey::InstanceSettings,
         keys::STATS | keys::STORAGE | keys::LIVEKIT => ViewKey::AdminDashboard,
         _ => return None,
     })
@@ -157,6 +160,62 @@ pub fn attention_items(
         AttentionSeverity::Warning => 1,
     });
     items
+}
+
+/// The "Sign-in" page's rows, with the web page's labels.
+pub fn sign_in_rows(settings: &wire::OidcSettingsResponseDto) -> Vec<SignInSettingsRow> {
+    let on = |on: bool| if on { "On" } else { "Off" }.to_owned();
+    let or = |value: &str, unset: &str| {
+        if value.trim().is_empty() {
+            unset.to_owned()
+        } else {
+            value.to_owned()
+        }
+    };
+    let secret = if settings.client_secret_unreadable {
+        "Can't be read. Enter it again."
+    } else if settings.has_client_secret {
+        "Saved"
+    } else {
+        "Not set"
+    };
+    let passwords = if settings.password_sign_in {
+        "On: people can sign in with a username and password."
+    } else {
+        "Off: people can sign in only with your provider."
+    };
+    [
+        ("Sign in with your provider", on(settings.enabled)),
+        ("Issuer URL", or(&settings.issuer_url, "Not set")),
+        ("Client ID", or(&settings.client_id, "Not set")),
+        ("Client secret", secret.to_owned()),
+        ("Scope", or(&settings.scopes, "Not set")),
+        (
+            "Redirect URI",
+            or(
+                settings.redirect_uri.as_deref().unwrap_or_default(),
+                "Save the public address to get it.",
+            ),
+        ),
+        ("Button text", or(&settings.button_text, "Not set")),
+        ("Auto register", on(settings.auto_register)),
+        ("Auto launch", on(settings.auto_launch)),
+        (
+            "Admin claim",
+            or(settings.admin_claim.as_deref().unwrap_or_default(), "None"),
+        ),
+        ("Password sign-in", passwords.to_owned()),
+        (
+            "Accounts with no password",
+            format!("{}", settings.accounts_without_password as u64),
+        ),
+    ]
+    .into_iter()
+    .map(|(label, value)| SignInSettingsRow {
+        label: label.to_owned(),
+        value,
+    })
+    .collect()
 }
 
 fn disk_severity(percent: f64) -> Option<AttentionSeverity> {
@@ -391,6 +450,12 @@ impl Core {
                 .backend;
             let failed = |error| self.backend_failed(error);
             let value = match key.op() {
+                keys::SIGN_IN => InstanceValue::SignIn(Box::new(
+                    backend
+                        .oidc_settings_controller_get()
+                        .await
+                        .map_err(failed)?,
+                )),
                 keys::SETTINGS => InstanceValue::Settings(
                     backend
                         .instance_controller_get_settings()
@@ -452,6 +517,29 @@ impl Core {
                 storage,
                 livekit_configured,
                 attention,
+            }
+        })
+    }
+
+    /// How people sign in to this instance, for the owner. `ViewKey::InstanceSettings` says when
+    /// to read again.
+    pub fn sign_in_settings(&self) -> SignInSettingsView {
+        self.write(|state, now| {
+            let key = cache_keys::op(keys::SIGN_IN);
+            state.w5a_ensure(&key, now, true);
+            let change_url = state
+                .auth
+                .server_url
+                .as_deref()
+                .map(|url| crate::commands::account::web_url(url, "/admin/sign-in"))
+                .unwrap_or_default();
+            SignInSettingsView {
+                state: state.query_load_state(&key),
+                rows: match state.instance_value(&key) {
+                    Some(InstanceValue::SignIn(settings)) => sign_in_rows(settings),
+                    _ => Vec::new(),
+                },
+                change_url,
             }
         })
     }
@@ -525,5 +613,66 @@ impl Core {
             let _ = self.probe_server(url).await;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod sign_in_rows_tests {
+    use super::sign_in_rows;
+    use semaphore_wire::types as wire;
+    use serde_json::json;
+
+    fn rows(change: serde_json::Value) -> Vec<(String, String)> {
+        let mut settings = json!({
+            "enabled": false, "issuerUrl": "", "clientId": "", "hasClientSecret": false,
+            "clientSecretUnreadable": false, "scopes": " ", "buttonText": "",
+            "autoRegister": false, "autoLaunch": false, "passwordSignIn": true,
+            "adminClaim": null, "redirectUri": null, "accountsWithoutPassword": 0,
+            "publicUrlFromEnvironment": false, "youAreLinked": false,
+        });
+        settings
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        let settings: wire::OidcSettingsResponseDto = serde_json::from_value(settings).unwrap();
+        sign_in_rows(&settings)
+            .into_iter()
+            .map(|row| (row.label, row.value))
+            .collect()
+    }
+
+    fn value(rows: &[(String, String)], label: &str) -> String {
+        rows.iter().find(|row| row.0 == label).unwrap().1.clone()
+    }
+
+    #[test]
+    fn what_is_not_set_says_so() {
+        let rows = rows(json!({}));
+        assert_eq!(value(&rows, "Sign in with your provider"), "Off");
+        assert_eq!(value(&rows, "Issuer URL"), "Not set");
+        assert_eq!(value(&rows, "Client secret"), "Not set");
+        assert_eq!(value(&rows, "Scope"), "Not set");
+        assert_eq!(
+            value(&rows, "Redirect URI"),
+            "Save the public address to get it."
+        );
+        assert_eq!(value(&rows, "Admin claim"), "None");
+        assert_eq!(value(&rows, "Accounts with no password"), "0");
+    }
+
+    #[test]
+    fn what_is_set_shows_and_the_secret_never_does() {
+        let rows = rows(json!({
+            "clientSecretUnreadable": true, "hasClientSecret": true,
+            "passwordSignIn": false, "redirectUri": "https://a.example/cb",
+            "accountsWithoutPassword": 3,
+        }));
+        assert_eq!(
+            value(&rows, "Client secret"),
+            "Can't be read. Enter it again."
+        );
+        assert_eq!(value(&rows, "Redirect URI"), "https://a.example/cb");
+        assert!(value(&rows, "Password sign-in").starts_with("Off"));
+        assert_eq!(value(&rows, "Accounts with no password"), "3");
     }
 }

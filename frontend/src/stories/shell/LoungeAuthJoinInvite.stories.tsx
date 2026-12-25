@@ -19,6 +19,7 @@ import { makeHandlers } from '../fixtures/handlers';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 import { withHangingEndpoint } from '../fixtures/edge/states';
 import { clickButtonByText, useDriver } from '../fixtures/edge/chat';
+import { oidcSettings } from '../fixtures/oidcSettings';
 
 const INVITE = {
   code: 'join-me',
@@ -168,3 +169,16 @@ export const JoinInviteLongCreatorSignedIn = story({
   signedIn: true,
   invite: inviteLookup({ ...INVITE, createdBy: { username: 'an_extraordinarily_long_creator_username_without_any_break_points_at_all' } }),
 });
+
+/** Signed out, with a sign-in provider beside the registration form. */
+export const JoinInviteWithProvider = story({ invite: inviteLookup() });
+JoinInviteWithProvider.msw = [oidcSettings(), inviteLookup(), signedOutRefresh, ...makeHandlers(bigCommunityScenario)];
+
+/** Password sign-in off: the provider is the only way to join. */
+export const JoinInviteProviderOnly = story();
+JoinInviteProviderOnly.msw = [
+  oidcSettings({ passwordSignIn: false }),
+  inviteLookup(),
+  signedOutRefresh,
+  ...makeHandlers(bigCommunityScenario),
+];

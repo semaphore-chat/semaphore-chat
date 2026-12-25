@@ -55,6 +55,13 @@ export type DesktopLoginApp = DesktopLoginParams["app"];
 const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
 const STATE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
+/** The app says its sign-in button named the provider (`via=oidc`): start there without a click. */
+export function isViaProvider(returnTo: string | URLSearchParams): boolean {
+  const search =
+    typeof returnTo === "string" ? new URLSearchParams(returnTo.split("?")[1] ?? "") : returnTo;
+  return search.get("via") === "oidc";
+}
+
 /**
  * The link's parameters, or null when any is missing or malformed. A link
  * names exactly one way back: a loopback `port` (desktop) or `return=android`.

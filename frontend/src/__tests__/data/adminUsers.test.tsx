@@ -18,6 +18,7 @@ vi.mock('../../api-client/@tanstack/react-query.gen', () => {
     rolesControllerGetInstanceRolesOptions: options,
     rolesControllerRemoveInstanceRoleMutation: mutation,
     userControllerDeleteUserMutation: mutation,
+    userControllerRemoveProviderLinkMutation: mutation,
     userControllerFindAllUsersAdminOptions: options,
     userControllerSetBanStatusMutation: mutation,
     userControllerSetUserPasswordMutation: () => ({
@@ -61,6 +62,14 @@ describe('useAdminUserActions', () => {
       await result.current.remove('u-1');
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: [{ _id: 'rolesControllerGetInstanceRoleUsers' }] });
+  });
+
+  it('refreshes the account list after a provider link is removed', async () => {
+    const { invalidate, result } = setup();
+    await act(async () => {
+      await result.current.removeProviderLink('u-1');
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: [{ _id: 'userControllerFindAllUsersAdmin' }] });
   });
 
   it('forgets the plaintext password on resetPassword', async () => {

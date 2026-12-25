@@ -20,6 +20,8 @@ pub struct InstanceAdminCaps {
     pub dashboard: bool,
     /// `READ_INSTANCE_SETTINGS`.
     pub settings_read: bool,
+    /// The "Sign-in" page: an owner, on a server new enough to have a sign-in provider.
+    pub sign_in: bool,
     /// `UPDATE_INSTANCE_SETTINGS`.
     pub settings_write: bool,
     /// `READ_USER`.
@@ -141,6 +143,7 @@ pub enum AdminPage {
     Roles,
     Storage,
     Settings,
+    SignIn,
 }
 
 /// Where an attention item's action goes.
@@ -323,6 +326,38 @@ pub struct AdminUserRow {
     pub storage_used_bytes: u64,
     pub storage_quota_bytes: u64,
     pub actions: AdminUserActions,
+    /// How the account signs in, when not just by password: "Linked to the provider",
+    /// "No password". Empty from an older server.
+    pub sign_in_notes: Vec<String>,
+    /// "Remove provider link" and its confirm, when it's offered for this user.
+    pub remove_link: Option<RemoveProviderLink>,
+    /// What deleting also means while a provider is on.
+    pub delete_warning: Option<String>,
+}
+
+/// The confirm of "Remove provider link" (`Core::remove_provider_link`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoveProviderLink {
+    pub title: String,
+    pub description: String,
+    pub confirm: String,
+}
+
+/// One setting on the "Sign-in" page, in words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignInSettingsRow {
+    pub label: String,
+    pub value: String,
+}
+
+/// `Core::sign_in_settings`: how people sign in to this instance, for its owner to read. It's
+/// changed on the web page at `change_url`. `ViewKey::InstanceSettings` says when to read again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignInSettingsView {
+    pub state: LoadState,
+    /// Empty until ready.
+    pub rows: Vec<SignInSettingsRow>,
+    pub change_url: String,
 }
 
 /// `Core::admin_users`. `ViewKey::AdminUsers { query }` says when to read again.

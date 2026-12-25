@@ -7,6 +7,11 @@
 
 package app.semaphorechat.android
 
+import uniffi.semaphore.signInWords
+import uniffi.semaphore.SignInWords
+import uniffi.semaphore.SignInSettingsView
+import app.semaphorechat.android.screens.RemoveLinkModel
+import app.semaphorechat.android.screens.InstanceSignInModel
 import app.semaphorechat.android.screens.AttentionLevel
 import app.semaphorechat.android.screens.AttentionRow
 import app.semaphorechat.android.screens.AttentionTarget
@@ -190,6 +195,8 @@ interface InstanceAdminBackend {
     suspend fun setUserQuota(userId: String, quotaBytes: Long)
     suspend fun recalculateStorage(userId: String)
     fun settings(): Load<SettingsValues>
+    fun signInSettings(): InstanceSignInModel
+    suspend fun removeProviderLink(userId: String)
     suspend fun updateSettings(patch: SettingsPatchValues)
     fun now(): Long = System.currentTimeMillis()
     fun zone(): ZoneId = ZoneId.systemDefault()
@@ -216,6 +223,7 @@ fun instanceRights(view: InstancePermissionsView): InstanceRights? =
                 communitiesDelete = caps.communitiesDelete,
                 rolesRead = caps.rolesRead,
                 rolesWrite = caps.rolesWrite,
+                signIn = caps.signIn,
             )
         }
     } else {
@@ -230,6 +238,7 @@ private fun AdminPage.section(): InstanceAdminSection = when (this) {
     AdminPage.ROLES -> InstanceAdminSection.Roles
     AdminPage.STORAGE -> InstanceAdminSection.Storage
     AdminPage.SETTINGS -> InstanceAdminSection.Settings
+    AdminPage.SIGN_IN -> InstanceAdminSection.SignIn
 }
 
 private fun AttentionSeverity.level(): AttentionLevel =
@@ -391,7 +400,26 @@ internal fun userRow(row: AdminUserRow, form: ChatFormat): InstanceUserRow = Ins
         roles = notAllowed(row.actions.editRoles),
         setQuota = notAllowed(row.actions.setQuota),
     ),
+    signInNotes = row.signInNotes,
+    deleteWarning = row.deleteWarning,
+    removeLink = row.removeLink?.let { RemoveLinkModel(signInWords().removeProviderLink, it.title, it.description, it.confirm) },
 )
+
+/** Core's sign-in settings as the owner's page draws them, in core's words. */
+internal fun signInModel(view: SignInSettingsView, words: SignInWords): InstanceSignInModel {
+    val state = view.state
+    return InstanceSignInModel(
+        caption = words.settingsCaption,
+        changeLabel = words.changeInBrowser,
+        changeUrl = view.changeUrl,
+        failed = words.settingsFailed,
+        rows = when (state) {
+            is LoadState.Failed -> Load.Failed(viewErrorText(state.error))
+            LoadState.Loading -> Load.Loading
+            LoadState.Ready -> Load.Ready(view.rows.map { InfoLine(it.label, it.value) })
+        },
+    )
+}
 
 /** Core's community row as the screens name it. */
 internal fun communityRow(row: CoreCommunityRow, form: ChatFormat): InstanceCommunityRow = InstanceCommunityRow(
@@ -682,6 +710,10 @@ class CoreInstanceAdmin(
         ),
     )
 
+    override fun signInSettings() = signInModel(core.signInSettings(), signInWords())
+
+    override suspend fun removeProviderLink(userId: String) = core.removeProviderLink(userId)
+
     override fun now() = System.currentTimeMillis()
     override fun zone() = zone
 }
@@ -701,6 +733,8 @@ data class InstanceAdminState(
     val user: UserPageModel = UserPageModel(),
     val invites: InstanceInvitesPage = InstanceInvitesPage(),
     val settings: Load<InstanceSettingsForm> = Load.Loading,
+    /** The "Sign-in" page; null before its first read. */
+    val signIn: InstanceSignInModel? = null,
     val communities: InstanceCommunitiesPage = InstanceCommunitiesPage(),
     /** The community's page open, if any. */
     val openCommunityId: String? = null,
@@ -827,6 +861,7 @@ class InstanceAdminStore(
                     if (all || views.any { it is ViewKey.AdminStorage && it.minPercent.toInt() == current.storage.filter.minPercent }) readStorage()
                 }
                 InstanceAdminSection.Settings -> if (all || ViewKey.InstanceSettings in views) readSettings()
+                InstanceAdminSection.SignIn -> if (all || ViewKey.InstanceSettings in views) readSignIn()
                 null -> Unit
             }
             val open = current.openUserId
@@ -852,6 +887,7 @@ class InstanceAdminStore(
             InstanceAdminSection.Roles -> readRoles()
             InstanceAdminSection.Storage -> readStorage()
             InstanceAdminSection.Settings -> readSettings()
+            InstanceAdminSection.SignIn -> readSignIn()
             null -> Unit
         }
         if (state.value.openUserId != null) readUser()
@@ -1058,11 +1094,17 @@ class InstanceAdminStore(
             synchronized(lock) { state.value = state.value.copy(user = state.value.user.copy(panel = null, error = null)) }
             return
         }
+        // The link went while this dialog was open (removed elsewhere): nothing to send.
+        if (panel == UserPanel.RemoveLink && row != null && row.removeLink == null) {
+            synchronized(lock) { state.value = state.value.copy(user = state.value.user.copy(panel = null, error = null)) }
+            return
+        }
         // Core says the action isn't offered (the rights went while the dialog was open): send nothing.
         if (row != null && row.actions.reason(panel) != null) return
         val action: suspend () -> Unit = when (panel) {
             UserPanel.Ban -> suspend { backend.banUser(id) }
             UserPanel.Delete -> suspend { backend.deleteUser(id) }
+            UserPanel.RemoveLink -> suspend { backend.removeProviderLink(id) }
             UserPanel.Owner -> {
                 val owner = row?.isOwner != true
                 suspend { backend.setUserOwner(id, owner) }
@@ -1085,6 +1127,8 @@ class InstanceAdminStore(
     private fun UserActionsModel.reason(panel: UserPanel): String? = when (panel) {
         UserPanel.Ban -> ban
         UserPanel.Delete -> delete
+        // Offered or not is the row's `removeLink`.
+        UserPanel.RemoveLink -> null
         UserPanel.Owner -> setOwner
         UserPanel.ResetPassword -> resetPassword
         UserPanel.Quota -> setQuota
@@ -1995,6 +2039,19 @@ class InstanceAdminStore(
                 )
             }
             if (failure == null) readInvites()
+        }
+    }
+
+    // ----- sign-in -------------------------------------------------------------------------------
+
+    private fun readSignIn() {
+        synchronized(readLock) {
+            if (state.value.rights?.signIn != true) return
+            val page = backend.signInSettings()
+            synchronized(lock) {
+                if (state.value.section != InstanceAdminSection.SignIn) return
+                state.value = state.value.copy(signIn = page)
+            }
         }
     }
 

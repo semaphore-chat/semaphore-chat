@@ -4,8 +4,8 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, InstancePermissionsView, LoadState,
-    PendingOff, PrivacyView, RemoteContentSave, Rgb, SessionRow, SessionsView, ThemeIntensity,
-    ThemeMode,
+    PendingOff, PrivacyView, RemoteContentSave, Rgb, SessionRow, SessionsView, SignInMethodsView,
+    ThemeIntensity, ThemeMode,
 };
 
 #[uniffi::remote(Record)]
@@ -25,6 +25,17 @@ pub struct SessionsView {
     pub state: LoadState,
     pub sessions: Vec<SessionRow>,
     pub revoking_others: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct SignInMethodsView {
+    pub shown: bool,
+    pub state: LoadState,
+    pub password_line: String,
+    pub provider_line: String,
+    pub connected: bool,
+    pub note: Option<String>,
+    pub change_url: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -153,6 +164,10 @@ pub fn sessions_stale_ms() -> u64 {
 
 #[uniffi::export]
 impl SemaphoreCore {
+    pub fn sign_in_methods(&self) -> SignInMethodsView {
+        self.sync(move |core| core.sign_in_methods())
+    }
+
     pub fn sessions(&self) -> SessionsView {
         self.sync(move |core| core.sessions())
     }

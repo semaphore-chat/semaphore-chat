@@ -17,7 +17,8 @@ use gpui_kit::*;
 use semaphore_core::model::{
     AdminAction, AdminActionKind as K, AdminActionState, AdminNotAllowed as NA, AdminOp, AdminPage,
     AdminUserActions, AdminUserQuery, AdminUserRolesView, AdminUserRow, AdminUserView,
-    AdminUsersView, ErrorView, InstanceAdminCaps, InstanceRoleRef, LoadState, UserView,
+    AdminUsersView, ErrorView, InstanceAdminCaps, InstanceRoleRef, LoadState, RemoveProviderLink,
+    UserView,
 };
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -31,6 +32,7 @@ fn caps() -> InstanceAdminCaps {
         dashboard: true,
         settings_read: true,
         settings_write: true,
+        sign_in: false,
         users_read: true,
         users_update: true,
         users_ban: true,
@@ -83,7 +85,36 @@ fn row(
         storage_used_bytes: (used_gb * GIB as f64) as u64,
         storage_quota_bytes: quota_gb * GIB,
         actions,
+        sign_in_notes: Vec::new(),
+        remove_link: None,
+        delete_warning: None,
     }
+}
+
+/// People on a server with a sign-in provider on.
+fn provider_people() -> Vec<AdminUserRow> {
+    use semaphore_core::wording;
+    people()
+        .into_iter()
+        .skip(1)
+        .take(3)
+        .enumerate()
+        .map(|(index, mut row)| {
+            row.delete_warning = Some(wording::DELETE_WITH_PROVIDER.into());
+            if index < 2 {
+                row.sign_in_notes.push(wording::LINKED_TO_PROVIDER.into());
+                row.remove_link = Some(RemoveProviderLink {
+                    title: format!("Remove {}'s provider link?", row.user.username),
+                    description: wording::remove_provider_link_description(index == 1, true),
+                    confirm: "Remove link".into(),
+                });
+            }
+            if index == 0 {
+                row.sign_in_notes.push(wording::NO_PASSWORD.into());
+            }
+            row
+        })
+        .collect()
 }
 
 fn people() -> Vec<AdminUserRow> {
@@ -593,6 +624,37 @@ pub(crate) fn stories() -> Vec<Story> {
                 Panel::Ban,
                 people().into_iter().next().expect("an owner"),
                 erred(K::BanUser, Some("u-river"), "Cannot ban an instance owner"),
+                w,
+                cx,
+                |_, _, _| {},
+            )
+        }),
+        ("admin-users-provider-accounts", |_, w, cx| {
+            build(
+                AdminUsersView {
+                    rows: provider_people(),
+                    ..ready()
+                },
+                w,
+                cx,
+                |_, _, _| {},
+            )
+        }),
+        ("admin-users-remove-link-confirm", |_, w, cx| {
+            dialog(
+                Panel::RemoveLink,
+                provider_people().remove(0),
+                AdminOp::default(),
+                w,
+                cx,
+                |_, _, _| {},
+            )
+        }),
+        ("admin-users-delete-with-provider", |_, w, cx| {
+            dialog(
+                Panel::Delete,
+                provider_people().remove(1),
+                AdminOp::default(),
                 w,
                 cx,
                 |_, _, _| {},

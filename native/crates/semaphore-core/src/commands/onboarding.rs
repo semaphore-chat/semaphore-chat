@@ -97,18 +97,19 @@ impl Core {
     /// only with an invite code (`InviteOnly`), or one without a code (`Open`). Unknown until a
     /// probe, which reads as `InviteOnly`, the stricter of the two that still register.
     pub fn register_requirements(&self) -> RegisterRequirements {
-        let mode = self
+        let (mode, passwords) = self
             .read(|state| {
                 state
                     .auth
                     .server_info
                     .as_ref()
-                    .map(|info| info.registration)
+                    .map(|info| (info.registration, info.password_sign_in))
             })
-            .unwrap_or(RegistrationMode::InviteOnly);
+            .unwrap_or((RegistrationMode::InviteOnly, true));
         RegisterRequirements {
             mode,
-            can_register: mode != RegistrationMode::Closed,
+            // Registering makes a username and password account.
+            can_register: passwords && mode != RegistrationMode::Closed,
             invite_required: mode == RegistrationMode::InviteOnly,
         }
     }

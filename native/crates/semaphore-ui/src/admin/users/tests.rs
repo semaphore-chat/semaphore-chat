@@ -59,6 +59,9 @@ fn user_row(
         storage_used_bytes: 2 * GIB,
         storage_quota_bytes: 50 * GIB,
         actions,
+        sign_in_notes: Vec::new(),
+        remove_link: None,
+        delete_warning: None,
     }
 }
 
@@ -805,4 +808,33 @@ fn a_row_with_no_activity_says_so(cx: &mut TestAppContext) {
         assert!(window.try_find_by_label("Joined Oct 1, 2025").is_some());
         assert!(window.try_find_by_label("Last seen Nov 4, 2026").is_none());
     });
+}
+
+#[gpui_kit::test]
+fn a_linked_account_is_labelled_and_its_link_removed_after_a_confirm(cx: &mut TestAppContext) {
+    let mut row = user_row("u2", "bo", false, false, AdminUserActions::default());
+    row.sign_in_notes = vec!["Linked to the provider".into(), "No password".into()];
+    row.remove_link = Some(semaphore_core::model::RemoveProviderLink {
+        title: "Remove bo's provider link?".into(),
+        description: "This signs them out everywhere.".into(),
+        confirm: "Remove link".into(),
+    });
+    let rig = users_rig_rows(cx, vec![row.clone()]);
+    assert!(rig.has(cx, "admin-user-notes-u2"));
+    open_menu(&rig, cx, row);
+    rig.click(cx, "admin-user-remove-link");
+    rig.click(cx, "admin-remove-link-confirm");
+    assert!(rig.events().contains(&UsersEvent::RemoveLink {
+        user_id: "u2".into()
+    }));
+}
+
+#[gpui_kit::test]
+fn an_account_with_no_link_offers_no_removal(cx: &mut TestAppContext) {
+    let row = user_row("u2", "bo", false, false, AdminUserActions::default());
+    let rig = users_rig_rows(cx, vec![row.clone()]);
+    assert!(!rig.has(cx, "admin-user-notes-u2"));
+    open_menu(&rig, cx, row);
+    assert!(rig.has(cx, "admin-user-delete"), "the menu is open");
+    assert!(!rig.has(cx, "admin-user-remove-link"));
 }

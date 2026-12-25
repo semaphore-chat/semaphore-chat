@@ -1527,3 +1527,28 @@ fn the_server_section_says_what_change_server_does(cx: &mut TestAppContext) {
         window.find_by_label("Address: https://chat.example.org");
     });
 }
+
+#[gpui_kit::test]
+fn the_sign_in_methods_open_the_web_page_and_hide_without_a_provider(cx: &mut TestAppContext) {
+    let rig = sessions(cx, session_view());
+    assert!(!rig.has(cx, "sign-in-methods"), "no provider, nothing");
+    let url = "https://chat.example.com/#/settings/sessions".to_owned();
+    rig.with(cx, |settings, _, cx| {
+        settings.update(cx, |settings, cx| {
+            settings.set_sign_in_methods(
+                semaphore_core::model::SignInMethodsView {
+                    shown: true,
+                    state: LoadState::Ready,
+                    password_line: "Set".into(),
+                    provider_line: "Not connected".into(),
+                    change_url: Some(url.clone()),
+                    ..Default::default()
+                },
+                cx,
+            )
+        })
+    });
+    assert!(rig.has(cx, "sign-in-methods"));
+    rig.click(cx, "sign-in-methods-change");
+    assert_eq!(rig.events(), [SessionsEvent::ChangeSignIn { url }]);
+}

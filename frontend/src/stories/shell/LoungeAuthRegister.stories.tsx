@@ -15,6 +15,7 @@ import { KitFrameStage } from '../fixtures/kitStory';
 import { makeHandlers } from '../fixtures/handlers';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 import { withHangingEndpoint } from '../fixtures/edge/states';
+import { oidcSettings } from '../fixtures/oidcSettings';
 
 const SETTINGS: PublicSettingsResponseDto = {
   name: bigCommunityScenario.instanceName,
@@ -31,6 +32,8 @@ const SETTINGS: PublicSettingsResponseDto = {
   passwordResetEnabled: true,
   desktopBrowserLogin: true,
   appBrowserLogin: true,
+  passwordSignIn: true,
+  oidc: null,
 };
 
 const publicSettings = (overrides: Partial<PublicSettingsResponseDto>): HttpHandler =>
@@ -118,3 +121,14 @@ export const RegisterServerError = story({
 
 /** The screen in the light theme. */
 export const Light = story({ mode: 'light' });
+
+/** A sign-in provider beside the form. */
+export const RegisterWithProvider = story({ settingsRequest: oidcSettings({ registrationMode: 'OPEN' }) });
+
+/** Password sign-in off: only the provider's button. */
+export const RegisterProviderOnly = story({ settingsRequest: oidcSettings({ passwordSignIn: false }) });
+
+/** Registration closed: the provider can still make accounts. */
+export const RegisterClosedWithProvider = story({
+  settingsRequest: oidcSettings({ registrationMode: 'CLOSED' }),
+});

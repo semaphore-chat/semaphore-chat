@@ -310,7 +310,8 @@ model User {
   username       String       @unique
   email          String?      @unique
   verified       Boolean      @default(false)
-  hashedPassword String
+  hashedPassword String? // Null: an account that signs in at the provider only
+  identities     UserIdentity[]
   memberships    Membership[] @relation("UserMemberships")
   role           InstanceRole @default(USER)
   createdAt      DateTime     @default(now())
@@ -511,6 +512,44 @@ model InstanceSettings {
   vapidPublicKey  String?
   vapidPrivateKey String?
   vapidSubject    String?
+
+  // Off: a password can no longer start a session (see OidcSettings)
+  passwordSignIn Boolean @default(true)
+}
+
+/// A link between an account and one person at an OpenID Connect provider
+model UserIdentity {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  issuer     String // From the discovery document, exactly as written there
+  subject    String
+  label      String? // Email or name at the provider, shown only to the account's owner
+  provenWith String? // providerSetupHash of the settings it last signed in with
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  @@unique([issuer, subject])
+  @@unique([userId, issuer])
+}
+
+/// The one OpenID Connect provider of this instance. One row: the migration
+/// adds CHECK (id = 1).
+model OidcSettings {
+  id              Int      @id @default(1)
+  enabled         Boolean  @default(false)
+  issuerUrl       String   @default("")
+  issuer          String? // What discovery answered
+  clientId        String   @default("")
+  clientSecretEnc String?
+  scopes          String   @default("openid email profile")
+  buttonText      String   @default("Sign in with your provider")
+  autoRegister    Boolean  @default(true)
+  autoLaunch      Boolean  @default(false)
+  adminClaim      String?
+  publicUrl       String? // Used when PUBLIC_APP_URL is not set
+  revision        Int      @default(0) // +1 on every change; running flows with another number stop
+  updatedAt       DateTime @updatedAt
 }
 
 enum RegistrationMode {

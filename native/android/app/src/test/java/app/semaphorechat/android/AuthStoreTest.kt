@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import uniffi.semaphore.ServerInfo
+import uniffi.semaphore.ProviderInfo
 import app.semaphorechat.android.screens.BrowserSignIn
 import app.semaphorechat.android.screens.BrowserSignInText
 import app.semaphorechat.android.screens.ForgotText
@@ -192,6 +194,42 @@ class AuthStoreTest {
         assertEquals(Route.SignIn, navigator.top)
         assertNull("the form is done with", store.register.value)
     }
+
+    @Test
+    fun summaryOfKeepsAnOlderServerAsItWasAndReadsTheProvider() {
+        val older = AppModel.summaryOf(info())
+        assertTrue(older.passwordSignIn)
+        assertTrue(older.canRegister)
+        assertEquals(BrowserSignInText.BUTTON, older.browserLabel)
+        assertNull(older.noWayText)
+
+        val provider = ProviderInfo("Sign in with Acme", false, "https://chat.example.com/api/auth/oidc/start")
+        val both = AppModel.summaryOf(info().copy(provider = provider, providerSupport = true))
+        assertTrue(both.passwordSignIn)
+        assertEquals("Sign in with Acme", both.browserLabel)
+
+        val only = AppModel.summaryOf(info().copy(passwordSignIn = false, provider = provider))
+        assertFalse(only.passwordSignIn)
+        assertFalse(only.canRegister)
+        assertNull(only.noWayText)
+
+        val none = AppModel.summaryOf(info().copy(passwordSignIn = false, provider = provider, appBrowserSignIn = false))
+        assertTrue(none.noWayText!!.startsWith("Password sign-in is turned off"))
+    }
+
+    private fun info() = ServerInfo(
+        url = "https://chat.example.com",
+        name = "Example",
+        maxFileBytes = null,
+        attachmentTypeCaps = null,
+        maxMessageLength = 4000u,
+        passwordReset = true,
+        registration = RegistrationMode.OPEN,
+        browserSignIn = false,
+        appBrowserSignIn = true,
+        gifSearch = false,
+        needsSetup = false,
+    )
 
     @Test
     fun aClosedServerNeverRegisters() {

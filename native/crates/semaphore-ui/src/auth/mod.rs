@@ -56,6 +56,7 @@ use semaphore_core::model::{
     BrowserSignInFailure, BrowserSignInView, ProbeOutcome, RegisterRequirements, RegistrationMode,
     SessionState,
 };
+use semaphore_core::wording::{BROWSER_SIGN_IN_HINT, NO_WAY_TO_SIGN_IN, browser_sign_in_label};
 use semaphore_design::lounge::{LAYOUT_DIALOG_SM, RADIUS_CARD};
 
 /// The scheme dropdown's choices, in the order drawn.
@@ -224,8 +225,27 @@ pub enum AuthStep {
     },
 }
 
+/// How the server lets people sign in, beyond `BrowserLogin` (`ServerInfo::password_sign_in`
+/// and `provider`). The default is a server with passwords and no provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInOptions {
+    pub password: bool,
+    /// The provider button's words (`ProviderInfo::button_text`).
+    pub provider_button: Option<String>,
+}
+
+impl Default for SignInOptions {
+    fn default() -> Self {
+        Self {
+            password: true,
+            provider_button: None,
+        }
+    }
+}
+
 pub struct AuthScreen {
     step: AuthStep,
+    options: SignInOptions,
     session: SessionState,
     requirements: RegisterRequirements,
     /// `ServerInfo::needs_setup`'s web address: this server has no users yet.
@@ -318,6 +338,7 @@ impl AuthScreen {
         ));
         Self {
             step,
+            options: SignInOptions::default(),
             session: SessionState::SignedOut,
             requirements: requirements_of(RegistrationMode::default()),
             setup_url: None,
@@ -425,7 +446,7 @@ impl AuthScreen {
     /// Sign in, for the button and Enter. Returns while a sign-in is on its way. An empty
     /// username or password is named on its field, which takes focus, and nothing is sent.
     pub(crate) fn submit_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || !self.options.password {
             return;
         }
         let AuthStep::SignIn { server_url, .. } = &self.step else {
@@ -544,6 +565,15 @@ impl AuthScreen {
     pub fn set_session(&mut self, session: SessionState, cx: &mut Context<Self>) {
         self.session = session;
         cx.notify();
+    }
+
+    /// `Core::server_info`'s ways in: with passwords off the fields, "Forgot your password?"
+    /// and registering are gone; a provider names the browser button.
+    pub fn set_sign_in_options(&mut self, options: SignInOptions, cx: &mut Context<Self>) {
+        if self.options != options {
+            self.options = options;
+            cx.notify();
+        }
     }
 
     /// `ServerInfo::registration`: "Register here" shows unless it's `Closed`.
@@ -822,6 +852,8 @@ impl AuthScreen {
         } else {
             login.primary()
         };
+        let passwords = self.options.password;
+        let browser_label = browser_sign_in_label(self.options.provider_button.as_deref());
         let reset_view = view.clone();
         let register_view = view.clone();
         let can_register = self.requirements.can_register;
@@ -874,72 +906,86 @@ impl AuthScreen {
                     };
                     form.child(browser_panel(
                         browser,
+                        browser_label,
                         error,
                         server_url.clone(),
                         view.clone(),
                         &sem,
                     ))
-                    .child(or_divider(&sem))
+                    .when(passwords, |form| form.child(or_divider(&sem)))
                 })
-                .child(
-                    div().w_full().mb(spacing(2.)).child(
-                        TextField::new("auth-username", &self.username, "Username")
-                            .required(true)
-                            .error(self.username_error.is_some())
-                            .when_some(self.username_error, |field, message| field.helper(message)),
-                    ),
-                )
-                .child(
-                    div().w_full().mb(spacing(2.)).child(
-                        TextField::new("auth-password", &self.password, "Password")
-                            .required(true)
-                            .error(self.password_error.is_some())
-                            .when_some(self.password_error, |field, message| field.helper(message)),
-                    ),
-                )
-                .child(div().w_full().mb(spacing(2.)).child(login))
-                .when(password_reset, |form| {
-                    form.child(div().mb(spacing(1.)).child(link(
-                        "auth-forgot",
-                        "Forgot your password?",
-                        cx,
-                        move |_, cx| {
-                            reset_view
-                                .update(cx, |_, cx| cx.emit(AuthEvent::ForgotPassword))
-                                .ok();
-                        },
+                .when(!passwords && !browser_available, |form| {
+                    form.child(div().w_full().child(Alert::new(
+                        "auth-no-way",
+                        Severity::Warning,
+                        NO_WAY_TO_SIGN_IN,
                     )))
                 })
-                .when(can_register, |form| {
+                .when(passwords, |form| {
                     form.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .justify_center()
-                            .gap_x(px(4.))
-                            .text_color(sem.role.text_secondary)
-                            .child(text(Variant::Body2, "Need an account?"))
-                            .child(link("auth-register", "Register", cx, move |_, cx| {
-                                register_view
-                                    .update(cx, |_, cx| cx.emit(AuthEvent::Register))
+                        div().w_full().mb(spacing(2.)).child(
+                            TextField::new("auth-username", &self.username, "Username")
+                                .required(true)
+                                .error(self.username_error.is_some())
+                                .when_some(self.username_error, |field, message| {
+                                    field.helper(message)
+                                }),
+                        ),
+                    )
+                    .child(
+                        div().w_full().mb(spacing(2.)).child(
+                            TextField::new("auth-password", &self.password, "Password")
+                                .required(true)
+                                .error(self.password_error.is_some())
+                                .when_some(self.password_error, |field, message| {
+                                    field.helper(message)
+                                }),
+                        ),
+                    )
+                    .child(div().w_full().mb(spacing(2.)).child(login))
+                    .when(password_reset, |form| {
+                        form.child(div().mb(spacing(1.)).child(link(
+                            "auth-forgot",
+                            "Forgot your password?",
+                            cx,
+                            move |_, cx| {
+                                reset_view
+                                    .update(cx, |_, cx| cx.emit(AuthEvent::ForgotPassword))
                                     .ok();
-                            })),
-                    )
-                })
-                .when(!can_register, |form| {
-                    form.child(
-                        div()
-                            .id("auth-register-closed")
-                            .test_support()
-                            .w_full()
-                            .flex()
-                            .justify_center()
-                            .text_color(sem.role.text_secondary)
-                            .child(text(
-                                Variant::Body2,
-                                "Registration is closed on this server.",
-                            )),
-                    )
+                            },
+                        )))
+                    })
+                    .when(can_register, |form| {
+                        form.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .justify_center()
+                                .gap_x(px(4.))
+                                .text_color(sem.role.text_secondary)
+                                .child(text(Variant::Body2, "Need an account?"))
+                                .child(link("auth-register", "Register", cx, move |_, cx| {
+                                    register_view
+                                        .update(cx, |_, cx| cx.emit(AuthEvent::Register))
+                                        .ok();
+                                })),
+                        )
+                    })
+                    .when(!can_register, |form| {
+                        form.child(
+                            div()
+                                .id("auth-register-closed")
+                                .test_support()
+                                .w_full()
+                                .flex()
+                                .justify_center()
+                                .text_color(sem.role.text_secondary)
+                                .child(text(
+                                    Variant::Body2,
+                                    "Registration is closed on this server.",
+                                )),
+                        )
+                    })
                 }),
         )
     }
@@ -1045,6 +1091,7 @@ fn or_divider(sem: &crate::theme::Sem) -> impl IntoElement + use<> {
 
 fn browser_panel(
     browser: BrowserLogin,
+    label: String,
     error: Option<(Severity, &'static str)>,
     server_url: String,
     view: WeakEntity<AuthScreen>,
@@ -1104,25 +1151,20 @@ fn browser_panel(
         .gap(spacing(1.))
         .children(error.map(|(severity, message)| Alert::new("auth-alert-4", severity, message)))
         .child(
-            Button::new("auth-browser", "Sign in with browser")
+            Button::new("auth-browser", label)
                 .primary()
                 .size(ButtonSize::Lg)
                 .full_width()
                 .on_click(move |_, _, cx| {
                     let server_url = server_url.clone();
-                    view.update(cx, |_, cx| {
-                        cx.emit(AuthEvent::BrowserSignIn { server_url })
-                    })
-                    .ok();
+                    view.update(cx, |_, cx| cx.emit(AuthEvent::BrowserSignIn { server_url }))
+                        .ok();
                 }),
         )
         .child(
-            text(
-                Variant::Body2,
-                "Opens your browser, so you can use its password manager or the session you already have.",
-            )
-            .text_color(sem.role.text_secondary)
-            .text_center(),
+            text(Variant::Body2, BROWSER_SIGN_IN_HINT)
+                .text_color(sem.role.text_secondary)
+                .text_center(),
         )
         .into_any_element()
 }
@@ -1192,6 +1234,25 @@ pub fn stories() -> Vec<crate::stories::Story> {
             notice: notice.map(str::to_owned),
             password_reset: true,
         }
+    }
+
+    fn with_provider(
+        password: bool,
+        button: &str,
+        browser: BrowserLogin,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let options = SignInOptions {
+            password,
+            provider_button: Some(button.to_owned()),
+        };
+        cx.new(|cx| {
+            let mut screen = AuthScreen::new(sign_in(browser, None), window, cx);
+            screen.options = options;
+            screen
+        })
+        .into()
     }
 
     fn screen(step: AuthStep, session: SessionState, window: &mut Window, cx: &mut App) -> AnyView {
@@ -1358,6 +1419,57 @@ pub fn stories() -> Vec<crate::stories::Story> {
             screen(
                 sign_in(BrowserLogin::Unavailable, None),
                 SessionState::SignedOut,
+                window,
+                cx,
+            )
+        }),
+        // A server with its own provider. A server older than the feature draws as
+        // `auth-sign-in`.
+        Story::new("auth-sign-in-provider", |_, window, cx| {
+            with_provider(true, "Sign in with Acme", BrowserLogin::Idle, window, cx)
+        }),
+        Story::new("auth-sign-in-provider-light", |_, window, cx| {
+            crate::stories::light_theme(cx);
+            with_provider(true, "Sign in with Acme", BrowserLogin::Idle, window, cx)
+        }),
+        Story::new("auth-sign-in-provider-only", |_, window, cx| {
+            with_provider(false, "Sign in with Acme", BrowserLogin::Idle, window, cx)
+        }),
+        Story::new("auth-sign-in-provider-long-label", |_, window, cx| {
+            with_provider(
+                false,
+                "Sign in with the Northwind Makers Guild single sign-on service",
+                BrowserLogin::Idle,
+                window,
+                cx,
+            )
+        }),
+        Story::new("auth-sign-in-provider-failed", |_, window, cx| {
+            with_provider(false, "Sign in with Acme", BrowserLogin::Failed, window, cx)
+        }),
+        Story::new("auth-sign-in-password-off-refused", |_, window, cx| {
+            let view = with_provider(false, "Sign in with Acme", BrowserLogin::Idle, window, cx);
+            let screen = view.clone().downcast::<AuthScreen>().expect("the screen");
+            screen.update(cx, |screen, cx| {
+                screen.set_session(
+                    SessionState::SignInFailed {
+                        error: ErrorView {
+                            code: "PASSWORD_SIGN_IN_OFF".into(),
+                            message: String::new(),
+                            retryable: false,
+                            retry_after_ms: None,
+                        },
+                    },
+                    cx,
+                )
+            });
+            view
+        }),
+        Story::new("auth-sign-in-no-way", |_, window, cx| {
+            with_provider(
+                false,
+                "Sign in with Acme",
+                BrowserLogin::Unavailable,
                 window,
                 cx,
             )

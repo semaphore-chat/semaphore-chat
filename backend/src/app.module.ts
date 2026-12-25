@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { validateEnv } from './config/env.validation';
 import { UserModule } from './user/user.module';
 import { AuthModule } from './auth/auth.module';
+import { OidcSignInModule } from './oidc/oidc-sign-in.module';
 import { DatabaseModule } from './database/database.module';
 import { RolesModule } from './roles/roles.module';
 import { InviteModule } from './invite/invite.module';
@@ -58,6 +59,7 @@ import { JobsModule } from './jobs/jobs.module';
 @Module({
   imports: [
     AuthModule,
+    OidcSignInModule,
     HealthModule,
     DatabaseModule,
     InviteModule,

@@ -75,7 +75,7 @@ internal fun SignInRoute(model: AppModel) {
                         } else {
                             openSignInTab(context.findActivity() ?: context, page)
                         }
-                        if (!opened) model.auth.browserTabFailed()
+                        if (!opened) model.auth.browserTabFailed(it.server.passwordSignIn)
                     }
                 }
             },

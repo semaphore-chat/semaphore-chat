@@ -131,6 +131,8 @@ pub enum AdminActionKind {
     CreateInstanceRole,
     UpdateInstanceRole,
     DeleteInstanceRole,
+    /// W6-B: on `AdminUser` (target: the user).
+    RemoveProviderLink,
 }
 
 /// A change and what it changes: the community, channel, user, group, emoji, sound, webhook or

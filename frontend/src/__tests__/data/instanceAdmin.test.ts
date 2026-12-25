@@ -57,6 +57,13 @@ describe('instanceAdminAccess', () => {
     expect(pages('MANAGE_USER_STORAGE')).toEqual(['storage']);
   });
 
+  it('the sign-in page is the owner’s alone, whatever actions someone holds', () => {
+    expect(instanceAdminAccess('all').sections.signIn).toBe(true);
+    const everything = held('READ_INSTANCE_SETTINGS', 'UPDATE_INSTANCE_SETTINGS', 'UPDATE_USER');
+    expect(instanceAdminAccess(everything, { id: 'u', isOwner: false }).sections.signIn).toBe(false);
+    expect(instanceAdminAccess(NONE, { id: 'u', isOwner: true }).rights.signIn.read).toBe(true);
+  });
+
   it('an action without its page’s read permission opens nothing', () => {
     expect(instanceAdminAccess(held('BAN_USER')).sections.users).toBe(false);
     expect(instanceAdminAccess(held('DELETE_COMMUNITY')).sections.communities).toBe(false);
@@ -164,6 +171,7 @@ const settings = (overrides: Partial<InstanceSettingsResponseDto> = {}): Instanc
   updatedAt: AT,
   vapidPublicKey: null,
   vapidSubject: null,
+  passwordSignIn: true,
   ...overrides,
 });
 

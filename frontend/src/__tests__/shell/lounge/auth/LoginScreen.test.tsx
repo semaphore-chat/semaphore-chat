@@ -41,6 +41,8 @@ const DEFAULT_SETTINGS: PublicSettingsResponseDto = {
   passwordResetEnabled: false,
   desktopBrowserLogin: true,
   appBrowserLogin: true,
+  passwordSignIn: true,
+  oidc: null,
 };
 
 const loginFailure = (status: number): HttpHandler =>

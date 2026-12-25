@@ -198,8 +198,21 @@ Self-service password reset is optional. The feature is auto-disabled — no err
 !!! warning "SMTP_HOST requires SMTP_FROM"
     Startup validation fails if `SMTP_HOST` is set without `SMTP_FROM`.
 
-!!! note "PUBLIC_APP_URL has a second use"
-    It's also used to build absolute incoming-webhook execution URLs. When unset, webhook URLs are returned as relative API paths instead.
+!!! note "PUBLIC_APP_URL has other uses"
+    It's also used to build absolute incoming-webhook execution URLs (when unset, they are returned as relative API paths) and the redirect URI for [sign-in with your own provider](sign-in-provider.md).
+
+### Sign in with your own provider
+
+The provider is set up in the web app, not with environment variables. See
+[Sign in with your own provider](sign-in-provider.md).
+
+| Variable | Description | Default |
+|----------|------------|---------|
+| `PUBLIC_APP_URL` | When set, the redirect URI is built from it, in place of the address typed on the Sign-in page | *(unset)* |
+| `OIDC_ALLOW_INSECURE_HTTP` | `true` allows a provider over plain `http:` or on a loopback address. Only for tests and closed networks | `false` |
+| `NODE_EXTRA_CA_CERTS` | Node's own setting: a file with your private certificate authority, mounted into the backend container | *(unset)* |
+
+The stored client secret is encrypted with a key made from `JWT_SECRET`.
 
 ### GIF search (Giphy)
 
