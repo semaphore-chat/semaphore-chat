@@ -125,6 +125,18 @@ describe('OidcPictureService', () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
+  it('reaches a private address only on the host and port of the provider', async () => {
+    const warn = jest.fn();
+    const picture = service(false);
+    (picture as unknown as { logger: { warn: jest.Mock } }).logger.warn = warn;
+    await picture.adopt(
+      user,
+      'https://10.0.0.1:8443/a.png',
+      'https://10.0.0.1',
+    );
+    expect(warn.mock.calls[0][0]).toMatch(/Refusing to connect/);
+  });
+
   it.each([
     'https://10.0.0.1/a.png',
     'https://192.168.1.1/a.png',

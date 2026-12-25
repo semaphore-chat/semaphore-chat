@@ -60,8 +60,8 @@ export class OidcPictureService {
       target.host === issuer.host;
     const fetch = createProviderFetch({
       allowInsecure,
-      allowPrivateNetwork: (hostname) =>
-        hostname === issuer.hostname.replace(/^\[|\]$/g, ''),
+      // The provider's host and port, not another service beside it
+      allowPrivateNetwork: () => target.host === issuer.host,
       timeoutMs: PICTURE_TIMEOUT_MS,
       maxBytes: PICTURE_MAX_BYTES,
     });

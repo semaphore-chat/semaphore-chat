@@ -30,6 +30,30 @@ export async function replacePassword(
     where: { id: userId },
     data: { hashedPassword },
   });
+  await deleteSessions(tx, userId);
+
+  return user;
+}
+
+/**
+ * Delete the account's links to the provider and what keeps its sessions
+ * alive. The caller then revokes the access tokens. A password reset keeps the
+ * links (without passwords they may be the only way in), so this is separate.
+ */
+export async function removeProviderLinks(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  await lockUserForSessionRevocation(tx, userId);
+  // Sessions first: the lock order is User, RefreshToken, UserIdentity
+  await deleteSessions(tx, userId);
+  await tx.userIdentity.deleteMany({ where: { userId } });
+}
+
+async function deleteSessions(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
   await tx.refreshToken.deleteMany({
     where: { userId },
   });
@@ -38,6 +62,4 @@ export async function replacePassword(
   await tx.pushSubscription.deleteMany({
     where: { userId },
   });
-
-  return user;
 }

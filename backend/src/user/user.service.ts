@@ -57,6 +57,7 @@ import { lockCommunityShared } from '@/channels/channel-lock.util';
 import {
   HashedPassword,
   hashPassword,
+  removeProviderLinks,
   replacePassword,
 } from '@/common/utils/password.utils';
 
@@ -611,7 +612,7 @@ export class UserService {
     const resultUsers = hasMore ? users.slice(0, -1) : users;
 
     return {
-      users: resultUsers.map((u) => new AdminUserEntity(u)),
+      users: await this.toAdminUsers(resultUsers),
       continuationToken: hasMore
         ? resultUsers[resultUsers.length - 1].id
         : undefined,
@@ -638,7 +639,7 @@ export class UserService {
     const changesOwner =
       (targetUser.role === InstanceRole.OWNER) !==
       (newRole === InstanceRole.OWNER);
-    if (!changesOwner) return new AdminUserEntity(targetUser);
+    if (!changesOwner) return this.toAdminUser(targetUser);
 
     const actingUser = await this.findById(actingUserId);
     if (actingUser?.role !== InstanceRole.OWNER) {
@@ -666,7 +667,7 @@ export class UserService {
       });
     });
 
-    return new AdminUserEntity(updatedUser);
+    return this.toAdminUser(updatedUser);
   }
 
   private async assertMayManageUser(
@@ -679,6 +680,41 @@ export class UserService {
       { id: actingUserId, role: actor?.role ?? InstanceRole.USER },
       targetUserId,
     );
+  }
+
+  /**
+   * Whether the actor may change how the target signs in: their password or
+   * their provider link. Only an owner (or the owner themselves) may for an
+   * owner, so instance admins can't take over owner accounts.
+   */
+  private async assertMayChangeSignIn(
+    actingUserId: string,
+    target: { id: string; role: InstanceRole },
+    ownerRefusal: string,
+  ): Promise<void> {
+    if (target.role === InstanceRole.OWNER && target.id !== actingUserId) {
+      const actingUser = await this.findById(actingUserId);
+      if (actingUser?.role !== InstanceRole.OWNER) {
+        throw new ForbiddenException(ownerRefusal);
+      }
+    }
+    await this.assertMayManageUser(actingUserId, target.id);
+  }
+
+  private async toAdminUsers(users: User[]): Promise<AdminUserEntity[]> {
+    const links = await this.databaseService.userIdentity.findMany({
+      where: { userId: { in: users.map((user) => user.id) } },
+      select: { userId: true },
+    });
+    const linked = new Set(links.map((link) => link.userId));
+    return users.map(
+      (user) => new AdminUserEntity({ ...user, linked: linked.has(user.id) }),
+    );
+  }
+
+  private async toAdminUser(user: User): Promise<AdminUserEntity> {
+    const [admin] = await this.toAdminUsers([user]);
+    return admin;
   }
 
   /**
@@ -727,7 +763,7 @@ export class UserService {
       );
     }
 
-    return new AdminUserEntity(updatedUser);
+    return this.toAdminUser(updatedUser);
   }
 
   /**
@@ -775,21 +811,11 @@ export class UserService {
       throw new NotFoundException('User not found');
     }
 
-    // Only an owner (or the owner themselves) may override an owner's
-    // password — prevents instance admins from taking over owner accounts
-    if (
-      targetUser.role === InstanceRole.OWNER &&
-      targetUserId !== actingUserId
-    ) {
-      const actingUser = await this.findById(actingUserId);
-      if (actingUser?.role !== InstanceRole.OWNER) {
-        throw new ForbiddenException(
-          "Only an instance owner can reset another owner's password",
-        );
-      }
-    }
-
-    await this.assertMayManageUser(actingUserId, targetUserId);
+    await this.assertMayChangeSignIn(
+      actingUserId,
+      targetUser,
+      "Only an instance owner can reset another owner's password",
+    );
 
     const hashedPassword = await this.hashPassword(newPassword);
     const updatedUser = await this.databaseService.$transaction((tx) =>
@@ -809,7 +835,40 @@ export class UserService {
       `Password reset for user ${targetUserId} by admin ${actingUserId}; all refresh tokens revoked`,
     );
 
-    return new AdminUserEntity(updatedUser);
+    return this.toAdminUser(updatedUser);
+  }
+
+  /**
+   * Remove an account's links to the sign-in provider (admin action), with the
+   * guards of the password override. Ends all of the user's sessions.
+   */
+  async removeProviderLink(
+    targetUserId: string,
+    actingUserId: string,
+  ): Promise<AdminUserEntity> {
+    const targetUser = await this.findById(targetUserId);
+    if (!targetUser) {
+      throw new NotFoundException('User not found');
+    }
+    await this.assertMayChangeSignIn(
+      actingUserId,
+      targetUser,
+      "Only an instance owner can remove another owner's provider link",
+    );
+
+    await this.databaseService.$transaction((tx) =>
+      removeProviderLinks(tx, targetUserId),
+    );
+    await this.sessionRevocationService.revokeAllUserSessions(
+      targetUserId,
+      'SESSION_REVOKED',
+    );
+
+    this.logger.log(
+      `Provider link of user ${targetUserId} removed by admin ${actingUserId}; all refresh tokens revoked`,
+    );
+
+    return this.toAdminUser(targetUser);
   }
 
   /**
@@ -877,7 +936,7 @@ export class UserService {
     if (!user) {
       return null;
     }
-    return new AdminUserEntity(user);
+    return this.toAdminUser(user);
   }
 
   // ============================================

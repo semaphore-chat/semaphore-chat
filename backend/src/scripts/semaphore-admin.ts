@@ -30,12 +30,18 @@ import {
   loginFailureGroup,
 } from '@/auth/auth-attempt-limiter.service';
 import { TokenBlacklistService } from '@/auth/token-blacklist.service';
-import { hashPassword, replacePassword } from '@/common/utils/password.utils';
+import { lockOidcSettings } from '@/auth/session-lock.util';
+import {
+  hashPassword,
+  removeProviderLinks,
+  replacePassword,
+} from '@/common/utils/password.utils';
 import { RoomName } from '@/common/utils/room-name.util';
 import { LivekitAccessService } from '@/livekit/livekit-access.service';
 import { LivekitService } from '@/livekit/livekit.service';
 import { RoomServiceProvider } from '@/livekit/providers/room-service.provider';
 import { withTimeout } from '@/livekit/livekit-request-timeout.util';
+import { publicBaseUrl } from '@/oidc/public-url.util';
 import { SecretBox } from '@/oidc/secret-box';
 
 export const HELP = `Usage: semaphore-admin <command>
@@ -51,6 +57,8 @@ once; the server does not need a restart.
   disable-oidc-login           Turn sign-in with your provider off.
   reset-password <username>    Give an account a new random password, print it
                                once and sign the account out everywhere.
+  unlink <username>            Remove an account's link to the provider and
+                               sign the account out everywhere.
   move-issuer <old> <new>      Your provider has a new issuer address: keep
                                the accounts linked to it. Write both exactly
                                as the provider does, including any final "/".
@@ -67,6 +75,7 @@ const COMMANDS = {
   'enable-oidc-login': 0,
   'disable-oidc-login': 0,
   'reset-password': 1,
+  unlink: 1,
   'move-issuer': 2,
 } as const;
 
@@ -108,21 +117,27 @@ export function parseCommand(argv: string[]): Command | null {
     throw new CommandError(
       name === 'reset-password'
         ? 'Usage: semaphore-admin reset-password <username>\nIt makes the password itself: none can be given.'
-        : name === 'move-issuer'
-          ? 'Usage: semaphore-admin move-issuer <old> <new>'
-          : `${name} takes no arguments.`,
+        : name === 'unlink'
+          ? 'Usage: semaphore-admin unlink <username>'
+          : name === 'move-issuer'
+            ? 'Usage: semaphore-admin move-issuer <old> <new>'
+            : `${name} takes no arguments.`,
       2,
     );
   }
   return { name: name as CommandName, args };
 }
 
-/** What `reset-password` needs from Redis and LiveKit. */
+/** What ending an account's sessions needs from Redis and LiveKit. */
 export interface Sessions {
   /** Throws if sessions can't be ended now. */
   connect(): Promise<void>;
-  /** End what is still open for an account whose password was replaced. */
-  end(userId: string, username: string): Promise<void>;
+  /** End what is still open for an account whose sessions were deleted. */
+  end(
+    userId: string,
+    username: string,
+    reason: 'PASSWORD_CHANGED' | 'SESSION_REVOKED',
+  ): Promise<void>;
 }
 
 export interface Context {
@@ -172,18 +187,10 @@ function providerProblem(
   if (new SecretBox(env.JWT_SECRET ?? '').open(oidc.clientSecretEnc) === null) {
     return 'the stored client secret cannot be read with this JWT_SECRET: enter it again in the web app.';
   }
-  if (!env.PUBLIC_APP_URL?.trim() && !oidc.publicUrl) {
+  if (!publicBaseUrl(env.PUBLIC_APP_URL, oidc.publicUrl)) {
     return "the server's public address is not set (PUBLIC_APP_URL).";
   }
   return null;
-}
-
-/**
- * The lock a change to who can sign in takes first, as the app's saves and
- * unlinks do: settings row, then user, then link.
- */
-async function lockSettings(tx: Prisma.TransactionClient): Promise<void> {
-  await tx.$queryRaw`SELECT 1 FROM "OidcSettings" WHERE "id" = 1 FOR UPDATE`;
 }
 
 /** Owners who can sign in through the provider. */
@@ -316,10 +323,8 @@ async function setOidcLogin(
 /** 24 characters, 144 random bits. */
 export const generatePassword = () => randomBytes(18).toString('base64url');
 
-async function resetPassword(
-  { db, sessions, log }: Context,
-  username: string,
-): Promise<void> {
+/** The account a command names, with Redis ready to end its sessions. */
+async function accountToSignOut({ db, sessions }: Context, username: string) {
   // As sign-in looks it up
   const user = await db.user.findUnique({
     where: { username: username.toLocaleLowerCase() },
@@ -327,8 +332,8 @@ async function resetPassword(
   });
   if (!user) throw new CommandError(`There is no user named ${username}.`);
 
-  // Before anything changes: a new password that leaves the old sessions
-  // open would not be enough
+  // Before anything changes: a change that leaves the old sessions open would
+  // not be enough
   try {
     await sessions.connect();
   } catch (error) {
@@ -336,7 +341,15 @@ async function resetPassword(
       `Cannot reach Redis, so open sessions could not be ended. Nothing was changed. (${reason(error)})`,
     );
   }
+  return user;
+}
 
+async function resetPassword(
+  context: Context,
+  username: string,
+): Promise<void> {
+  const { db, sessions, log } = context;
+  const user = await accountToSignOut(context, username);
   const password = generatePassword();
   const hashed = await hashPassword(password);
   await db.$transaction((tx) => replacePassword(tx, user.id, hashed));
@@ -345,19 +358,50 @@ async function resetPassword(
   log(password);
 
   try {
-    await sessions.end(user.id, user.username);
+    await sessions.end(user.id, user.username, 'PASSWORD_CHANGED');
   } catch (error) {
     throw new CommandError(
       `The password was changed, but not every open session could be ended: ${reason(error)}\nRun the command again once that works.`,
     );
   }
   log('The account was signed out everywhere.');
+  if ((await db.userIdentity.count({ where: { userId: user.id } })) > 0) {
+    log(
+      `Note: this account can still sign in through the provider. If that link is not the person's, run semaphore-admin unlink ${user.username}.`,
+    );
+  }
   if (user.banned) {
     log('Note: this account is banned and still cannot sign in.');
   }
   if (!(await readSettings(db)).passwordSignIn) {
     log(
       'Note: password sign-in is off. Run semaphore-admin enable-password-login to use this password.',
+    );
+  }
+}
+
+async function unlink(context: Context, username: string): Promise<void> {
+  const { db, sessions, log } = context;
+  const user = await accountToSignOut(context, username);
+  const links = await db.userIdentity.count({ where: { userId: user.id } });
+  await db.$transaction((tx) => removeProviderLinks(tx, user.id));
+  log(
+    links > 0
+      ? `${user.username} is no longer linked to the provider.`
+      : `${user.username} had no link to the provider.`,
+  );
+
+  try {
+    await sessions.end(user.id, user.username, 'SESSION_REVOKED');
+  } catch (error) {
+    throw new CommandError(
+      `The link was removed, but not every open session could be ended: ${reason(error)}\nRun the command again once that works.`,
+    );
+  }
+  log('The account was signed out everywhere.');
+  if (!(await readSettings(db)).passwordSignIn) {
+    log(
+      'Note: password sign-in is off, so this account can not sign in with a password. Run semaphore-admin enable-password-login if it needs to.',
     );
   }
 }
@@ -410,7 +454,7 @@ async function moveIssuer(
   }
 
   await db.$transaction(async (tx) => {
-    await lockSettings(tx);
+    await lockOidcSettings(tx);
     await tx.userIdentity.updateMany({
       where: { issuer: from },
       data: { issuer: to },
@@ -441,6 +485,8 @@ export async function run(command: Command, context: Context): Promise<void> {
       return setOidcLogin(context, false);
     case 'reset-password':
       return resetPassword(context, first);
+    case 'unlink':
+      return unlink(context, first);
     case 'move-issuer':
       return moveIssuer(context, first, second);
   }
@@ -487,12 +533,14 @@ function createSessions(env: Context['env']): Sessions & { close(): void } {
       }
     },
 
-    async end(userId, username) {
+    async end(userId, username, reason) {
       const client = redis!;
       await new TokenBlacklistService(client).revokeAllUserTokens(userId);
-      await new AuthAttemptLimiter(client, new ConfigService()).clearGroup(
-        loginFailureGroup(username),
-      );
+      if (reason === 'PASSWORD_CHANGED') {
+        await new AuthAttemptLimiter(client, new ConfigService()).clearGroup(
+          loginFailureGroup(username),
+        );
+      }
 
       const pub = createClient({
         socket: {
@@ -510,9 +558,7 @@ function createSessions(env: Context['env']): Sessions & { close(): void } {
       // Not listening anywhere: it only publishes to the running instances
       const io = new Server({ adapter: createAdapter(pub, sub) });
       const room = RoomName.user(userId);
-      io.to(room).emit(ServerEvents.SESSION_TERMINATED, {
-        reason: 'PASSWORD_CHANGED',
-      });
+      io.to(room).emit(ServerEvents.SESSION_TERMINATED, { reason });
       io.in(room).disconnectSockets(true);
       // close() sends what is queued first
       await pub.close();

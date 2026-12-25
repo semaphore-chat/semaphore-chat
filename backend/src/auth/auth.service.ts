@@ -273,6 +273,16 @@ export class AuthService {
         this.logger.warn(`Login refused: user ${user.id} is banned`);
         throw accountBannedException();
       }
+      const { refreshToken, sessionId, replacedSessionIds } =
+        await this.generateRefreshToken(
+          user.id,
+          deviceInfo,
+          tx,
+          undefined,
+          prepared,
+        );
+      // After the session tokens, as unlinking locks them: User,
+      // RefreshToken, UserIdentity. A refusal here rolls the token back.
       if (
         options.identityId !== undefined &&
         !(await lockUserIdentity(tx, user.id, options.identityId))
@@ -282,14 +292,6 @@ export class AuthService {
         );
         throw new UnauthorizedException();
       }
-      const { refreshToken, sessionId, replacedSessionIds } =
-        await this.generateRefreshToken(
-          user.id,
-          deviceInfo,
-          tx,
-          undefined,
-          prepared,
-        );
       // Signed before the commit (see above)
       return {
         refreshToken,

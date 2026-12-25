@@ -1036,6 +1036,47 @@
         ]
       }
     },
+    "/api/users/admin/{id}/provider-link": {
+      "delete": {
+        "operationId": "UserController_removeProviderLink",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserEntity"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Remove a user's link to the sign-in provider (admin action).\nEnds the user's sessions, like a password override.",
+        "tags": [
+          "User"
+        ]
+      }
+    },
     "/api/users/block/{userId}": {
       "post": {
         "operationId": "UserController_blockUser",
@@ -11847,6 +11888,10 @@
           "hasPassword": {
             "type": "boolean",
             "description": "False: the account signs in at the provider only."
+          },
+          "linked": {
+            "type": "boolean",
+            "description": "True: the account is linked to a sign-in provider."
           }
         },
         "required": [
@@ -11868,7 +11913,8 @@
           "bannedById",
           "storageQuotaBytes",
           "storageUsedBytes",
-          "hasPassword"
+          "hasPassword",
+          "linked"
         ]
       },
       "AdminUserListResponseDto": {

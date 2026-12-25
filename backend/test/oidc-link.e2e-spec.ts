@@ -15,6 +15,7 @@ import {
 } from './helpers/e2e-app';
 import { FakeOidcProvider } from './helpers/fake-oidc-provider';
 import { lockHarness } from './helpers/lock-harness';
+import { AuthService } from '@/auth/auth.service';
 import { DatabaseService } from '@/database/database.service';
 import { OidcPictureService } from '@/oidc/oidc-picture.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
@@ -612,6 +613,37 @@ describe('OIDC linking and app approval (e2e)', () => {
       await adminList().expect(403);
     });
 
+    it('gives nothing to a sign-in that is then refused', async () => {
+      const auth = app.get(AuthService);
+      const real = auth.issueLoginTokens.bind(
+        auth,
+      ) as AuthService['issueLoginTokens'];
+      jest
+        .spyOn(auth, 'issueLoginTokens')
+        .mockImplementation(async (...a: Parameters<typeof real>) => {
+          await db.userIdentity.deleteMany({ where: { userId: aliceId } });
+          return real(...a);
+        });
+      person('alice-at-provider', { chat_role: 'admin' });
+      const attempt = await back(
+        attemptFrom(await post('auth/oidc/start', {})),
+      );
+      expect((await resolve(attempt)).status).toBe(401);
+      await expect(
+        db.userRoles.count({
+          where: { userId: aliceId, isInstanceRole: true },
+        }),
+      ).resolves.toBe(0);
+    });
+
+    it('is taken away by a confirmation, without a new session', async () => {
+      await signInWith('admin');
+      await adminList().expect(200);
+      person('alice-at-provider', { chat_role: 'user' });
+      await confirmed(alice, pkce().challenge);
+      await adminList().expect(403);
+    });
+
     it('leaves an owner alone', async () => {
       await db.userIdentity.deleteMany();
       await linkTo(ownerId, 'alice-at-provider');
@@ -628,6 +660,184 @@ describe('OIDC linking and app approval (e2e)', () => {
         db.user.findUnique({ where: { id: ownerId } }),
       ).resolves.toMatchObject({ role: 'OWNER' });
     });
+  });
+
+  describe('an admin removing a link', () => {
+    const remove = (who: LoginResult, userId: string) =>
+      request(server())
+        .delete(`/api/users/admin/${userId}/provider-link`)
+        .set('Authorization', `Bearer ${who.accessToken}`);
+    const signInWithProvider = async () =>
+      resolve(await back(attemptFrom(await post('auth/oidc/start', {}))));
+    const linkedInList = async () => {
+      const res = await request(server())
+        .get('/api/users/admin/list')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      const { users } = res.body as {
+        users: { id: string; linked: boolean }[];
+      };
+      return Object.fromEntries(users.map((u) => [u.id, u.linked]));
+    };
+
+    beforeEach(() => linkTo(aliceId, 'alice-at-provider'));
+
+    it('takes the way in away, and ends the sessions', async () => {
+      await expect(linkedInList()).resolves.toEqual({
+        [ownerId]: false,
+        [aliceId]: true,
+      });
+
+      const res = await remove(owner, aliceId);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ id: aliceId, linked: false });
+      await expect(identities(aliceId)).resolves.toEqual([]);
+      await request(server())
+        .get('/api/auth/methods')
+        .set('Authorization', `Bearer ${alice.accessToken}`)
+        .expect(401);
+      await expect(
+        db.refreshToken.count({ where: { userId: aliceId } }),
+      ).resolves.toBe(0);
+      expect((await signInWithProvider()).body.status).toBe('newAccount');
+    });
+
+    it('is kept by a password reset, whose answer says so', async () => {
+      const res = await request(server())
+        .patch(`/api/users/admin/${aliceId}/password`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ password: 'Another456!' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ linked: true });
+      await expect(identities(aliceId)).resolves.toHaveLength(1);
+    });
+
+    it('has the guards of the password reset', async () => {
+      await linkTo(ownerId, 'owner-at-provider');
+      expect((await remove(alice, ownerId)).status).toBe(403);
+
+      // With the Instance Admin role, still not an owner's
+      person('alice-at-provider', { chat_role: 'admin' });
+      await signInWithProvider();
+      const res = await remove(alice, ownerId);
+
+      expect(res.status).toBe(403);
+      expect((res.body as { message: string }).message).toContain(
+        "another owner's provider link",
+      );
+      await expect(identities(ownerId)).resolves.toHaveLength(1);
+    });
+  });
+
+  describe('a password reset by email', () => {
+    const redeem = async () => {
+      const token = randomBytes(32).toString('hex');
+      await db.passwordResetToken.create({
+        data: {
+          userId: aliceId,
+          tokenHash: createHash('sha256').update(token).digest('hex'),
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      });
+      const res = await post('auth/reset-password', {
+        token,
+        newPassword: 'Another456!',
+      });
+      expect(res.status).toBe(200);
+    };
+
+    beforeEach(() => linkTo(aliceId, 'alice-at-provider'));
+
+    it('removes the link while password sign-in is on', async () => {
+      await redeem();
+      await expect(identities(aliceId)).resolves.toEqual([]);
+    });
+
+    it('keeps the link while password sign-in is off', async () => {
+      await passwordSignIn(false);
+      await redeem();
+      await expect(identities(aliceId)).resolves.toHaveLength(1);
+    });
+  });
+
+  it('unlinking and a sign-in on the same device do not deadlock', async () => {
+    const link = await linkTo(aliceId, 'alice-at-provider');
+    const deviceId = randomUUID();
+    await db.refreshToken.updateMany({
+      where: { userId: aliceId },
+      data: { deviceId },
+    });
+    const attempt = await back(attemptFrom(await post('auth/oidc/start', {})));
+    // Stops the unlink between its session lock and the link's removal
+    const blocker = hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "UserIdentity" WHERE "id" = ${link.id} FOR SHARE`,
+    );
+    await blocker.locked;
+    let unlinking: ReturnType<typeof unlink>;
+    let signingIn: Promise<number>;
+    try {
+      unlinking = unlink(alice);
+      await waitBlocked(1);
+      // Replaces the session the unlink is using
+      signingIn = request(server())
+        .post('/api/auth/oidc/resolve')
+        .set('Cookie', attempt.cookie)
+        .set('X-Device-Id', deviceId)
+        .send({ flow: attempt.flow })
+        .then((res) => res.status);
+      await waitBlocked(2);
+    } finally {
+      await blocker.release();
+    }
+    expect((await unlinking).status).toBe(200);
+    expect(await signingIn).toBe(401);
+  });
+
+  it.each(['https://Chat.Test', 'https://chat.test:443'])(
+    'signs in with the public address saved as %s',
+    async (saved) => {
+      await linkTo(aliceId, 'alice-at-provider');
+      await request(server())
+        .patch('/api/instance/oidc')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ publicUrl: saved })
+        .expect(200);
+      const attempt = await back(
+        attemptFrom(await post('auth/oidc/start', {})),
+      );
+      expect((await resolve(attempt)).body.status).toBe('signedIn');
+      expect(attempt.callback.origin).toBe(publicUrl);
+    },
+  );
+
+  it('cleans and cuts the label shown for a link', async () => {
+    person('alice-at-provider', {
+      email: `\u202e${'a'.repeat(5000)}@provider.test`,
+    });
+    const attempt = await back(attemptFrom(await startLink(alice)));
+    expect((await resolve(attempt)).body.label).toBe('a'.repeat(32));
+    expect((await confirmLink(attempt, alice)).status).toBe(200);
+    await expect(identities(aliceId)).resolves.toMatchObject([
+      { label: 'a'.repeat(32) },
+    ]);
+  });
+
+  it('refuses a password for a new device while password sign-in is off', async () => {
+    await passwordSignIn(false);
+    const res = await post(
+      'auth/desktop/authorize',
+      {
+        codeChallenge: pkce().challenge,
+        codeChallengeMethod: 'S256',
+        password,
+      },
+      { token: alice.accessToken },
+    );
+    expect(res.status).toBe(403);
+    expect(res.body.errorCode).toBe(ErrorCode.PASSWORD_SIGN_IN_OFF);
   });
 
   describe('the picture of a new account', () => {

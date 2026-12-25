@@ -124,7 +124,9 @@ export const isUniqueViolation = (error: unknown) =>
 export const short = (flowId: string) => flowId.slice(0, 8);
 
 export const labelOf = (identity: ProviderIdentity) =>
-  identity.email ?? identity.name ?? identity.preferredUsername;
+  cleanDisplayName(identity.email) ??
+  cleanDisplayName(identity.name) ??
+  cleanDisplayName(identity.preferredUsername);
 
 /**
  * Signing in with the provider. Logs name the attempt, the user and why: never
@@ -294,7 +296,7 @@ export class OidcSignInService {
       include: { user: true },
     });
     if (flow.purpose !== 'signIn') {
-      return this.resolveForAccount(flowId, flow, identity, link?.userId);
+      return this.resolveForAccount(flowId, flow, identity, link?.user);
     }
     if (link) {
       try {
@@ -344,21 +346,26 @@ export class OidcSignInService {
     flowId: string,
     flow: OidcFlow,
     identity: ProviderIdentity,
-    linkedTo: string | undefined,
+    linkedTo: User | undefined,
   ): Promise<ResolveResult> {
     if (flow.purpose === 'link') {
-      if (linkedTo !== undefined && linkedTo !== flow.userId) {
+      if (linkedTo && linkedTo.id !== flow.userId) {
         await this.flows.delete(flowId);
         throw linkedException();
       }
       return { status: 'confirmLink', label: labelOf(identity) };
     }
-    if (linkedTo !== flow.userId) {
+    if (!linkedTo || linkedTo.id !== flow.userId) {
       this.logger.warn(
         `App approval refused: not user ${flow.userId} at the provider (${short(flowId)})`,
       );
       await this.flows.delete(flowId);
       throw notLinkedException();
+    }
+    // The provider takes the role away here too: a session that only keeps
+    // renewing never signs in again
+    if (identity.adminClaim === 'user') {
+      await this.adminClaims.apply(linkedTo, identity.adminClaim);
     }
     await this.flows.move(flowId, 'resolved', 'done');
     return { status: 'confirmed', redirectUri: flow.redirectUri };
@@ -508,12 +515,25 @@ export class OidcSignInService {
     { identityId, adminClaim }: { identityId: string; adminClaim?: string },
   ): Promise<SessionTokens> {
     // Before the session: a role that could not be taken away fails the sign-in
-    await this.adminClaims.apply(user, adminClaim);
+    if (adminClaim === 'user') {
+      await this.adminClaims.apply(user, adminClaim);
+    }
     const tokens = await this.authService.issueLoginTokens(
       new UserEntity(user),
       device,
       { identityId },
     );
+    // Only for a sign-in that wasn't refused. The session exists by now, so a
+    // role that could not be given waits for the next sign-in.
+    if (adminClaim === 'admin') {
+      try {
+        await this.adminClaims.apply(user, adminClaim);
+      } catch (error) {
+        this.logger.warn(
+          `Could not give user ${user.id} the admin role: ${String(error)}`,
+        );
+      }
+    }
     const claims = this.jwtService.decode<{ sid?: string } | null>(
       tokens.accessToken,
     );
