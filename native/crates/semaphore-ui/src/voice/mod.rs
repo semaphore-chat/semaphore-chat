@@ -39,9 +39,7 @@ pub use demands::DemandKeeper;
 pub(crate) use frames::Fit;
 pub use frames::VideoFrames;
 
-pub(crate) use bar::{
-    deafen_name, mic_name, recording_dot, recording_words, soundboard_anchor, talk_hint,
-};
+pub(crate) use bar::{mic_tip, reason_tip, recording_dot, recording_words, soundboard_anchor};
 pub use incoming::{
     DmCallActions, DmCallState, IncomingActions, IncomingProps, dm_call_controls,
     incoming_call_banner, incoming_subtitle,
@@ -51,12 +49,10 @@ pub use menu::{
     toggled_volume,
 };
 pub use model::{
-    CANNOT_SHARE_REASON, CANNOT_SPEAK_REASON, CANNOT_VIDEO_REASON, CallViewPrefs, NoController,
-    PttState, QualityLevel, ShareLook, StageLayout, StageMode, StageView, StreamKind, TileDemand,
-    TileFilter, VoiceController, VoiceStageModel, Watch, WatchSet, bar_subtitle, build_tiles,
-    camera_label, camera_label_for, cannot_speak, display_name, drop_unpublished, filter_tiles,
-    grid_columns, mic_blocked_reason, published, screen_label, screen_label_for,
-    speak_blocked_reason, timed_out_reason,
+    CallViewPrefs, NoController, PttState, QualityLevel, StageLayout, StageMode, StageView,
+    StreamKind, TileDemand, TileFilter, VoiceController, VoiceStageModel, Watch, WatchSet,
+    bar_subtitle, build_tiles, display_name, drop_unpublished, filter_tiles, grid_columns,
+    published,
 };
 pub use offer::OfferRow;
 pub use picker::{

@@ -11,9 +11,10 @@
 //!   community's channel call), Voice and video settings, then Open call view and Connection
 //!   details (the debug panel). Camera and Share do what the call view's buttons do.
 //! - Too narrow for six: Camera and Share move into More, before anything else does.
+//! - The buttons' names, states and reasons are core's (`call_controls`).
 //! - A mic that can do nothing (muted by a moderator, the push-to-talk key) stays focusable and
-//!   named, reads as unavailable, and says why when pressed. A moderator's mute is also the line,
-//!   in full.
+//!   named, reads as unavailable, and says why when pressed. A moderator's mute, and a mic that
+//!   failed to open, are also the line, in full.
 //! - Joining: the room and "Joining…" only, with nothing to press.
 //! - Reconnecting: a row with the attempt and Cancel above the rest, and no "connected" line.
 
@@ -24,15 +25,16 @@ use crate::kit::{
 };
 use crate::theme::SemTheme;
 use crate::voice::{
-    CallStats, ConnectionBars, QualityLevel, ShareLook, SoundboardBar, VoiceController,
-    VoiceStageModel, camera_label_for, cannot_speak, recording_dot, recording_words,
-    screen_label_for, soundboard_anchor, speak_blocked_reason,
+    CallStats, ConnectionBars, QualityLevel, SoundboardBar, VoiceController, VoiceStageModel,
+    mic_tip, reason_tip, recording_dot, recording_words, soundboard_anchor,
 };
-use crate::voice::{deafen_name, mic_name, talk_hint};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{LocalShare, ReplayState, VoiceStatus};
+use semaphore_core::model::{
+    CallControl, CallControls, ControlAction, ControlReason, ControlState, LocalShare, ReplayState,
+    VoiceStatus,
+};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     self as t, CONTROL_SM, ICON_MD, LAYOUT_GUTTER, LAYOUT_LEFT_COLUMN, SPACE_MD, SPACE_XS,
@@ -65,25 +67,19 @@ pub struct CallBarModel {
     pub phase: CallPhase,
     /// Muted by you (`VoiceView::muted`).
     pub muted: bool,
+    /// The mic stays shut until you unmute (`VoiceView::mic_off`).
+    pub mic_off: bool,
     /// The push-to-talk key is held.
     pub transmitting: bool,
     /// The engine hears you talking.
     pub speaking: bool,
     pub mode: MicMode,
-    pub server_muted: bool,
-    /// The call won't let you speak: connected and `may_speak` is false (no SPEAK permission, or
-    /// timed out), with no moderator's mute (which wins).
-    pub speak_blocked: bool,
-    /// When my timeout ends, in the app's time format, while one runs: the reason the mic, camera
-    /// and share give.
-    pub timed_out_until: Option<String>,
+    /// The buttons: the call view's.
+    pub controls: CallControls,
     pub deafened: bool,
     /// Who else is talking, first in the list.
     pub talking: Option<String>,
     pub sharing_screen: bool,
-    /// The camera and screen buttons, as the call view's.
-    pub camera: ShareLook,
-    pub screen: ShareLook,
     /// The replay buffer records: More offers Capture replay.
     pub replay_recording: bool,
     /// Your connection, as the engine rates it.
@@ -96,6 +92,7 @@ impl CallBarModel {
     pub fn from_stage(model: &VoiceStageModel) -> Option<Self> {
         let voice = &model.voice;
         voice.room.as_ref()?;
+        let controls = model.controls()?;
         let phase = match (voice.status, model.reconnect_attempt) {
             (VoiceStatus::Disconnected, _) => return None,
             (VoiceStatus::Connecting, _) => CallPhase::Connecting,
@@ -132,39 +129,21 @@ impl CallBarModel {
             is_dm: model.is_dm,
             phase,
             muted: voice.muted,
+            mic_off: voice.mic_off,
             transmitting,
             speaking: voice
                 .participants
                 .iter()
                 .any(|person| person.is_self && person.speaking),
             mode,
-            server_muted: voice.server_muted,
-            speak_blocked: cannot_speak(voice),
-            timed_out_until: model.timed_out_until.clone(),
+            controls,
             deafened: voice.deafened,
             talking,
             sharing_screen: voice.local.screen == LocalShare::On,
-            camera: ShareLook::of(&voice.local.camera, voice.local.may_camera),
-            screen: ShareLook::of(&voice.local.screen, voice.local.may_share),
             replay_recording: matches!(voice.replay, ReplayState::Recording { .. }),
             quality: model.local_quality,
             stats: model.stats,
         })
-    }
-
-    /// Why the mic can't be turned on, when the channel won't let me speak.
-    pub fn speak_reason(&self) -> String {
-        speak_blocked_reason(self.timed_out_until.as_deref())
-    }
-
-    /// The camera button's name: the reason when it isn't allowed.
-    pub fn camera_name(&self) -> String {
-        camera_label_for(self.camera, self.timed_out_until.as_deref())
-    }
-
-    /// The screen-share button's name: the reason when it isn't allowed.
-    pub fn screen_name(&self) -> String {
-        screen_label_for(self.screen, self.timed_out_until.as_deref())
     }
 
     /// Your voice is going out: the key held, or you talking into an open mic.
@@ -174,12 +153,13 @@ impl CallBarModel {
 
     /// The mic is sending: unmuted, or the push-to-talk key held.
     pub fn live(&self) -> bool {
-        if self.speak_blocked {
+        let mic = self.controls.mic.state;
+        if self.mic_off || matches!(mic, ControlState::Blocked | ControlState::Failed) {
             return false;
         }
         match self.mode {
-            MicMode::Toggle => !self.muted && !self.server_muted,
-            MicMode::PushToTalk { .. } => self.transmitting,
+            MicMode::Toggle => !self.muted,
+            MicMode::PushToTalk { .. } => mic == ControlState::On,
         }
     }
 }
@@ -216,11 +196,14 @@ pub fn call_bar_line(model: &CallBarModel) -> Option<CallBarLine> {
     if model.phase == CallPhase::Connecting {
         return line("Joining\u{2026}", Secondary, false);
     }
-    if model.server_muted {
-        return line("Muted by a moderator", Danger, true);
-    }
-    if model.speak_blocked {
-        return line(model.speak_reason(), Secondary, true);
+    let mic = &model.controls.mic;
+    let why = match mic.reason {
+        Some(ControlReason::ModeratorMuted | ControlReason::DeviceFailed) => Some(Danger),
+        Some(ControlReason::TimedOut | ControlReason::NotAllowed) => Some(Secondary),
+        _ => None,
+    };
+    if let (Some(tone), Some(reason)) = (why, &mic.reason_text) {
+        return line(reason.clone(), tone, true);
     }
     let live = model.live();
     // Mute doesn't undeafen: unmuting while deafened leaves you talking without hearing anyone.
@@ -237,11 +220,11 @@ pub fn call_bar_line(model: &CallBarModel) -> Option<CallBarLine> {
             line("Muted", Secondary, false)
         };
     }
-    if model.transmitting {
+    if live && matches!(model.mode, MicMode::PushToTalk { .. }) {
         return line("You're talking", Accent, false);
     }
-    if let MicMode::PushToTalk { key } = &model.mode {
-        return line(talk_hint(key), Secondary, false);
+    if mic.action == ControlAction::Hold {
+        return line(mic.label.clone(), Secondary, false);
     }
     if !live {
         return line("Muted", Secondary, false);
@@ -289,20 +272,6 @@ fn inner_width(window: &Window) -> f32 {
         LAYOUT_LEFT_COLUMN
     };
     slot - 2. * SPACE_MD
-}
-
-/// Why the mic can do nothing right now, said when it is pressed. `None` when a press acts.
-pub fn mic_unavailable_reason(model: &CallBarModel) -> Option<String> {
-    if model.server_muted {
-        return Some("Muted by a moderator".into());
-    }
-    if model.speak_blocked {
-        return Some(model.speak_reason());
-    }
-    if let MicMode::PushToTalk { key } = &model.mode {
-        return Some(talk_hint(key));
-    }
-    None
 }
 
 /// The bar. Its buttons call the controller, as the call view's do.
@@ -367,25 +336,27 @@ fn cell(button: impl IntoElement) -> Div {
 fn share_button(
     id: &'static str,
     glyph: LoungeIcon,
-    look: ShareLook,
-    label: String,
+    control: &CallControl,
     danger: Hsla,
     toggle: impl Fn() + 'static,
 ) -> IconButton {
-    let button = IconButton::new(id, glyph, label)
+    let button = IconButton::new(id, glyph, control.label.clone())
         .fill_width()
-        .selected(look == ShareLook::On)
-        .disabled(!look.clickable())
-        .when(look == ShareLook::Failed, |button| button.color(danger));
-    if look.clickable() {
+        .selected(control.state == ControlState::On)
+        .disabled(!control.enabled())
+        .tip(reason_tip(control))
+        .when(control.state == ControlState::Failed, |button| {
+            button.color(danger)
+        });
+    if control.enabled() {
         button.on_click(move |_, _, _| toggle())
     } else {
         button
     }
 }
 
-fn camera_glyph(look: ShareLook) -> LoungeIcon {
-    if look == ShareLook::On {
+fn camera_glyph(camera: &CallControl) -> LoungeIcon {
+    if camera.state == ControlState::On {
         LoungeIcon::Video
     } else {
         LoungeIcon::VideoOff
@@ -401,22 +372,23 @@ fn more_entries(
 ) -> Vec<MenuEntry> {
     let mut entries: Vec<MenuEntry> = Vec::new();
     if folded {
-        let (camera, look) = (controller.clone(), model.camera);
+        let CallControls { camera, screen, .. } = &model.controls;
+        let (set, on) = (controller.clone(), camera.state == ControlState::On);
         entries.push(
-            MenuItem::new("call-bar-more-camera", model.camera_name(), move |_, _| {
-                camera.set_camera(look != ShareLook::On)
+            MenuItem::new("call-bar-more-camera", camera.label.clone(), move |_, _| {
+                set.set_camera(!on)
             })
-            .icon(camera_glyph(look))
-            .disabled(!look.clickable())
+            .icon(camera_glyph(camera))
+            .disabled(!camera.enabled())
             .into(),
         );
         let share = controller.clone();
         entries.push(
-            MenuItem::new("call-bar-more-share", model.screen_name(), move |_, _| {
+            MenuItem::new("call-bar-more-share", screen.label.clone(), move |_, _| {
                 share.toggle_screen_share()
             })
             .icon(LoungeIcon::ScreenShare)
-            .disabled(!model.screen.clickable())
+            .disabled(!screen.enabled())
             .into(),
         );
     }
@@ -485,16 +457,16 @@ impl RenderOnce for CallBar {
 
         let controls = (!joining).then(|| {
             let live = model.live();
-            let reason = mic_unavailable_reason(&model);
+            let control = &model.controls.mic;
             let (mute, deafen, leave) = (
                 self.controller.clone(),
                 self.controller.clone(),
                 self.controller.clone(),
             );
-            let muted = model.muted;
             let deafened = model.deafened;
-            let toggle = model.mode == MicMode::Toggle;
-            let said = reason.clone();
+            let holds = control.action == ControlAction::Hold;
+            // Pressed, it says why it does nothing: the key is the way, or the reason.
+            let said = (holds || !control.enabled()).then(|| control.label.clone());
             let mic = IconButton::new(
                 "call-bar-mic",
                 if live {
@@ -504,31 +476,51 @@ impl RenderOnce for CallBar {
                 },
                 // The name stays "Mute" (pressed means muted), except when the channel or a
                 // moderator won't let you speak: then the button says why.
-                if model.speak_blocked || model.server_muted {
-                    reason.clone().unwrap_or_else(|| "Mute".into())
+                if control.enabled() {
+                    "Mute".to_owned()
                 } else {
-                    "Mute".into()
+                    control.label.clone()
                 },
             )
             .fill_width()
             // The name says what the toggle is; the hover text says what a press does.
             .tip(Some(
-                reason.clone().unwrap_or_else(|| mic_name(muted).to_owned()),
+                mic_tip(control).unwrap_or_else(|| control.label.clone()),
             ))
             .transmitting(model.sending())
-            .selected(toggle && !live)
-            .variant(if model.transmitting {
+            .selected(match control.state {
+                ControlState::Failed => model.mic_off,
+                ControlState::Blocked => model.mode == MicMode::Toggle,
+                _ => !holds && !live,
+            })
+            .variant(if holds && live {
                 IconButtonVariant::Primary
             } else {
                 IconButtonVariant::Ghost
             })
-            .unavailable(reason.is_some())
+            .when(control.state == ControlState::Failed, |button| {
+                button.color(sem.role.danger)
+            })
+            .unavailable(said.is_some())
             .on_unavailable_press(move |_, window, cx| {
                 if let Some(said) = &said {
                     announce(said.clone(), Politeness::Polite, window, cx);
                 }
             })
-            .on_click(move |_, _, _| mute.set_muted(!muted));
+            .on_click({
+                let muted = control.action == ControlAction::TurnOff;
+                let said = (matches!(model.mode, MicMode::PushToTalk { .. })
+                    && control.reason == Some(ControlReason::Deafened))
+                .then(|| control.reason_text.clone())
+                .flatten();
+                move |_, window, cx| {
+                    // Deafened with push to talk, the press changes nothing to see: say why.
+                    if let Some(said) = &said {
+                        announce(said.clone(), Politeness::Polite, window, cx);
+                    }
+                    mute.set_muted(muted);
+                }
+            });
 
             let deafen = IconButton::new(
                 "call-bar-deafen",
@@ -540,36 +532,37 @@ impl RenderOnce for CallBar {
                 "Deafen",
             )
             .fill_width()
-            .tip(Some(deafen_name(deafened)))
+            .tip(Some(model.controls.deafen.label.clone()))
             .selected(deafened)
             .on_click(move |_, _, _| deafen.set_deafened(!deafened));
 
             let shares = (!folded).then(|| {
                 let (camera, share) = (self.controller.clone(), self.controller.clone());
-                let camera_look = model.camera;
+                let CallControls {
+                    camera: video,
+                    screen,
+                    ..
+                } = &model.controls;
+                let camera_on = video.state == ControlState::On;
                 [
                     cell(share_button(
                         "call-bar-camera",
-                        camera_glyph(camera_look),
-                        camera_look,
-                        model.camera_name(),
+                        camera_glyph(video),
+                        video,
                         sem.role.danger,
-                        move || camera.set_camera(camera_look != ShareLook::On),
+                        move || camera.set_camera(!camera_on),
                     )),
                     cell(
                         share_button(
                             "call-bar-share",
                             LoungeIcon::ScreenShare,
-                            model.screen,
-                            model.screen_name(),
+                            screen,
                             sem.role.danger,
                             move || share.toggle_screen_share(),
                         )
-                        .tip(
-                            model
-                                .replay_recording
-                                .then(|| recording_words(&model.screen_name())),
-                        ),
+                        .when(model.replay_recording, |button| {
+                            button.tip(Some(recording_words(&screen.label)))
+                        }),
                     )
                     .when(model.replay_recording, |cell| {
                         cell.child(recording_dot(sem.role.positive))

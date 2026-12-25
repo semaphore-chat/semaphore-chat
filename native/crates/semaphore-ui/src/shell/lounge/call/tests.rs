@@ -6,16 +6,16 @@ use super::*;
 use crate::dms::rig::{Rig, rig};
 use crate::kit::BehaviourRoot;
 use crate::voice::{
-    CANNOT_SPEAK_REASON, CallStats, PttState, QualityLevel, ShareLook, TileDemand, VoiceController,
-    VoiceStageModel,
+    CallStats, PttState, QualityLevel, TileDemand, VoiceController, VoiceStageModel,
 };
 use core::prelude::v1::test;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{
-    JoinFailureClass, LocalMediaView, LocalShare, ParticipantView, UserView, VideoTrackView,
-    VoiceEndReason, VoiceEnded, VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
+    ControlState, JoinFailureClass, LocalMediaView, LocalShare, ParticipantView, UserView,
+    VideoTrackView, VoiceEndReason, VoiceRoom, VoiceStatus, VoiceView, call_ended_notice,
+    join_failed_notice,
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -42,6 +42,7 @@ fn stage(status: VoiceStatus) -> VoiceStageModel {
     VoiceStageModel {
         voice: VoiceView {
             status,
+            rights_known: status == VoiceStatus::Connected,
             room: Some(VoiceRoom::Channel {
                 channel_id: "vc".into(),
                 community_id: Some("c".into()),
@@ -62,6 +63,34 @@ fn bar(edit: impl FnOnce(&mut CallBarModel)) -> CallBarModel {
     let mut model = CallBarModel::from_stage(&stage(VoiceStatus::Connected)).expect("a call");
     edit(&mut model);
     model
+}
+
+/// The bar of an edited call: what the buttons say is worked out from it.
+fn staged(edit: impl FnOnce(&mut VoiceStageModel)) -> CallBarModel {
+    let mut stage = stage(VoiceStatus::Connected);
+    edit(&mut stage);
+    CallBarModel::from_stage(&stage).expect("a call")
+}
+
+fn moderated(stage: &mut VoiceStageModel) {
+    stage.voice.server_muted = true;
+}
+
+fn talk_key(stage: &mut VoiceStageModel, key: &str, held: bool) {
+    stage.ptt = Some(PttState {
+        held,
+        key_label: key.into(),
+    });
+}
+
+fn allow_video(stage: &mut VoiceStageModel) {
+    stage.voice.local.may_camera = true;
+    stage.voice.local.may_share = true;
+}
+
+fn muted(stage: &mut VoiceStageModel) {
+    stage.voice.muted = true;
+    stage.voice.mic_off = true;
 }
 
 fn text(model: &CallBarModel) -> Option<(String, LineTone, bool)> {
@@ -134,7 +163,7 @@ fn the_line_says_the_most_important_thing_first() {
         s("Joining\u{2026}", Secondary, false)
     );
     assert_eq!(
-        text(&bar(|m| m.server_muted = true)),
+        text(&staged(moderated)),
         s("Muted by a moderator", Danger, true)
     );
     assert_eq!(
@@ -157,18 +186,15 @@ fn the_line_says_the_most_important_thing_first() {
         s("Muted", Secondary, false)
     );
     assert_eq!(
-        text(&bar(|m| {
-            m.mode = ptt("V");
-            m.transmitting = true;
-        })),
+        text(&staged(|stage| talk_key(stage, "V", true))),
         s("You're talking", Accent, false)
     );
     assert_eq!(
-        text(&bar(|m| m.mode = ptt("V"))),
+        text(&staged(|stage| talk_key(stage, "V", false))),
         s("Hold V to talk", Secondary, false)
     );
     assert_eq!(
-        text(&bar(|m| m.mode = ptt(""))),
+        text(&staged(|stage| talk_key(stage, "", false))),
         s("Hold the key to talk", Secondary, false)
     );
     assert_eq!(text(&bar(|m| m.muted = true)), s("Muted", Secondary, false));
@@ -208,50 +234,32 @@ fn the_line_says_the_most_important_thing_first() {
     );
 }
 
-#[test]
-fn the_mic_says_why_it_can_do_nothing() {
-    assert_eq!(mic_unavailable_reason(&bar(|_| {})), None);
-    assert_eq!(
-        mic_unavailable_reason(&bar(|m| m.server_muted = true)).as_deref(),
-        Some("Muted by a moderator")
-    );
-    assert_eq!(
-        mic_unavailable_reason(&bar(|m| m.mode = ptt("V"))).as_deref(),
-        Some("Hold V to talk")
-    );
-    // A moderator's mute closes the mic whatever you chose.
-    assert!(!bar(|m| m.server_muted = true).live());
-}
-
 /// A timeout explains the mic, the camera and the share alike, with the clock time the app wrote.
 #[test]
 fn a_timeout_is_the_reason_for_the_mic_the_camera_and_the_share() {
     use LineTone::*;
     let timed_out = |until: Option<&str>| {
-        let mut stage = stage(VoiceStatus::Connected);
-        stage.voice.local.may_speak = false;
-        stage.voice.local.may_camera = false;
-        stage.voice.local.may_share = false;
-        stage.timed_out_until = until.map(str::to_owned);
-        CallBarModel::from_stage(&stage).expect("a call")
+        staged(|stage| {
+            stage.voice.local.may_speak = false;
+            stage.timed_out_until = until.map(str::to_owned);
+        })
     };
     let model = timed_out(Some("3:40 PM"));
     let reason = "Timed out: you can listen until 3:40 PM";
-    assert_eq!(mic_unavailable_reason(&model).as_deref(), Some(reason));
+    let controls = &model.controls;
+    for control in [&controls.mic, &controls.camera, &controls.screen] {
+        assert_eq!(control.label, reason);
+        assert!(!control.enabled());
+    }
     assert_eq!(text(&model), Some((reason.to_owned(), Secondary, true)));
-    assert_eq!(model.camera_name(), reason);
-    assert_eq!(model.screen_name(), reason);
     assert!(!model.live(), "the mic doesn't look on");
 
     // No timeout: the channel's own words.
-    let model = timed_out(None);
+    let controls = timed_out(None).controls;
+    assert_eq!(controls.mic.label, "You can't speak in this channel");
+    assert_eq!(controls.camera.label, "You can't use video in this channel");
     assert_eq!(
-        mic_unavailable_reason(&model).as_deref(),
-        Some("You can't speak in this channel")
-    );
-    assert_eq!(model.camera_name(), "You can't use video in this channel");
-    assert_eq!(
-        model.screen_name(),
+        controls.screen.label,
         "You can't share your screen in this channel"
     );
 }
@@ -259,23 +267,21 @@ fn a_timeout_is_the_reason_for_the_mic_the_camera_and_the_share() {
 #[test]
 fn the_mic_is_blocked_when_connected_without_the_right_to_speak() {
     use LineTone::*;
-    let reason = CANNOT_SPEAK_REASON;
+    let reason = "You can't speak in this channel";
     let blocked = |status| {
         let mut stage = stage(status);
         stage.voice.local.may_speak = false;
         CallBarModel::from_stage(&stage).expect("a call")
     };
     let connected = blocked(VoiceStatus::Connected);
-    assert!(connected.speak_blocked);
+    assert!(!connected.controls.mic.enabled());
     assert!(!connected.live());
-    assert_eq!(mic_unavailable_reason(&connected).as_deref(), Some(reason));
     assert_eq!(text(&connected), Some((reason.to_owned(), Secondary, true)));
     // Connecting and reconnecting: the engine hasn't reported yet, so the mic is not blocked.
     for status in [VoiceStatus::Connecting, VoiceStatus::Reconnecting] {
         let model = blocked(status);
-        assert!(!model.speak_blocked, "{status:?}");
+        assert!(model.controls.mic.enabled(), "{status:?}");
         assert!(model.live(), "{status:?}");
-        assert_eq!(mic_unavailable_reason(&model), None, "{status:?}");
         assert_ne!(
             call_bar_line(&model).map(|line| line.text),
             Some(reason.to_owned()),
@@ -283,50 +289,145 @@ fn the_mic_is_blocked_when_connected_without_the_right_to_speak() {
         );
     }
     // A moderator's mute comes first and keeps its wording.
-    let moderated = {
-        let mut stage = stage(VoiceStatus::Connected);
+    let both = staged(|stage| {
         stage.voice.local.may_speak = false;
         stage.voice.server_muted = true;
-        CallBarModel::from_stage(&stage).expect("a call")
-    };
-    assert!(!moderated.speak_blocked);
-    assert!(!moderated.live());
+    });
+    assert!(!both.live());
     assert_eq!(
-        mic_unavailable_reason(&moderated).as_deref(),
-        Some("Muted by a moderator")
-    );
-    assert_eq!(
-        text(&moderated),
+        text(&both),
         Some(("Muted by a moderator".to_owned(), Danger, true))
     );
     // Push to talk: the key is refused too, and the line says why instead of how to talk.
-    let ptt_blocked = {
-        let mut stage = stage(VoiceStatus::Connected);
+    let ptt_blocked = staged(|stage| {
         stage.voice.local.may_speak = false;
-        stage.ptt = Some(PttState {
-            held: false,
-            key_label: "V".into(),
-        });
-        CallBarModel::from_stage(&stage).expect("a call")
-    };
-    assert!(ptt_blocked.speak_blocked);
+        talk_key(stage, "V", false);
+    });
     assert!(!ptt_blocked.live());
-    assert_eq!(
-        mic_unavailable_reason(&ptt_blocked).as_deref(),
-        Some(reason)
-    );
     assert_eq!(
         text(&ptt_blocked),
         Some((reason.to_owned(), Secondary, true))
     );
     // Allowed to speak: connected and normal.
-    let allowed = CallBarModel::from_stage(&stage(VoiceStatus::Connected)).expect("a call");
-    assert!(!allowed.speak_blocked && allowed.live());
-    assert_eq!(mic_unavailable_reason(&allowed), None);
+    let allowed = staged(|_| {});
+    assert!(allowed.live());
     assert_eq!(
         text(&allowed),
         Some(("Voice connected".to_owned(), Secondary, false))
     );
+}
+
+/// Finding 5: after "Join muted" with push to talk the key sends nothing, so nothing may say it
+/// does, and a press on the mic unmutes.
+#[gpui_kit::test]
+fn muted_with_push_to_talk_a_press_unmutes(cx: &mut TestAppContext) {
+    for held in [false, true] {
+        let model = staged(|stage| {
+            muted(stage);
+            talk_key(stage, "V", held);
+        });
+        assert!(!model.live(), "held {held}");
+        assert_eq!(
+            text(&model),
+            Some(("Muted".to_owned(), LineTone::Secondary, false)),
+            "held {held}"
+        );
+        assert_eq!(
+            said_on_hover(cx, model.clone(), |bar| bar, "call-bar-mic").as_deref(),
+            Some("Unmute")
+        );
+        let (rig, calls) = bar_rig(cx, model);
+        rig.click(cx, "call-bar-mic");
+        assert_eq!(calls.calls(), ["muted false"], "held {held}");
+    }
+}
+
+/// Finding 4: rights that aren't known yet are no refusal.
+#[gpui_kit::test]
+fn joining_and_rejoining_never_say_video_is_refused(cx: &mut TestAppContext) {
+    let unknown = |status| {
+        staged(|stage| {
+            stage.voice.status = status;
+            stage.voice.rights_known = false;
+            stage.voice.local = LocalMediaView::default();
+        })
+    };
+    // Joining has no row of buttons; the model says so too.
+    let joining = unknown(VoiceStatus::Connecting);
+    assert_eq!(joining.controls.camera.label, "Turn on camera");
+    assert_eq!(joining.controls.screen.label, "Share screen");
+    assert!(!joining.controls.camera.enabled());
+    let (rig, calls) = bar_rig(cx, unknown(VoiceStatus::Reconnecting));
+    for (id, label) in [
+        ("call-bar-camera", "Turn on camera"),
+        ("call-bar-share", "Share screen"),
+    ] {
+        let said = rig.with(cx, move |_, window, _| {
+            window.find(id).label().map(str::to_owned)
+        });
+        assert_eq!(said.as_deref(), Some(label));
+    }
+    // A rejoin has no room to publish into.
+    rig.click(cx, "call-bar-camera");
+    assert_eq!(calls.calls(), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn deafened_with_push_to_talk_a_press_is_told_why(cx: &mut TestAppContext) {
+    let model = staged(|stage| {
+        stage.voice.deafened = true;
+        stage.voice.mic_off = true;
+        talk_key(stage, "V", false);
+    });
+    let (rig, _) = bar_rig(cx, model);
+    rig.click(cx, "call-bar-mic");
+    let said = rig.with(cx, |_, window, _| {
+        window
+            .find(("kit-announce-polite", 1usize))
+            .label()
+            .map(str::to_owned)
+    });
+    assert_eq!(said.as_deref(), Some("You're deafened, so your mic is off"));
+}
+
+#[gpui_kit::test]
+fn a_camera_greyed_out_says_why_on_hover(cx: &mut TestAppContext) {
+    let model = staged(|stage| {
+        stage.voice.status = VoiceStatus::Reconnecting;
+        stage.voice.rights_known = false;
+    });
+    for id in ["call-bar-camera", "call-bar-share"] {
+        assert_eq!(
+            said_on_hover(cx, model.clone(), |bar| bar, id).as_deref(),
+            Some("Reconnecting voice\u{2026}"),
+            "{id}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_mic_that_failed_to_open_says_so(cx: &mut TestAppContext) {
+    let why = "The microphone isn't available, so you're listening only.";
+    let model = staged(|stage| stage.mic_failed = true);
+    assert!(!model.live());
+    assert_eq!(model.controls.mic.state, ControlState::Failed);
+    assert_eq!(text(&model), Some((why.to_owned(), LineTone::Danger, true)));
+    // Not being able to speak says more than the device.
+    let refused = staged(|stage| {
+        stage.mic_failed = true;
+        stage.voice.local.may_speak = false;
+    });
+    assert_eq!(
+        text(&refused).map(|line| line.0).as_deref(),
+        Some("You can't speak in this channel")
+    );
+    assert_eq!(
+        said_on_hover(cx, model.clone(), |bar| bar, "call-bar-mic").as_deref(),
+        Some(why)
+    );
+    let (rig, calls) = bar_rig(cx, model);
+    rig.click(cx, "call-bar-mic");
+    assert_eq!(calls.calls(), ["muted true"], "it can still be muted");
 }
 
 fn track(sid: &str) -> VideoTrackView {
@@ -401,152 +502,6 @@ fn the_summary_counts_by_kind_shares_first() {
         ]),
         "2 screens shared \u{b7} 2 cameras on"
     );
-}
-
-/// The web's end reasons (`voiceEndReason.ts`, `voiceNoticeModel.ts`): title, second line,
-/// severity, and whether Retry is offered (only for a connection lost for good).
-#[test]
-fn every_end_reason_reads_as_the_web_words_it() {
-    use NoticeSeverity::{Error, Info, Warning};
-    let table = [
-        (
-            VoiceEndReason::DuplicateIdentity,
-            "You joined from another device",
-            "Voice moved to the device you joined from last.",
-            Info,
-            false,
-        ),
-        (
-            VoiceEndReason::ParticipantRemoved,
-            "You were removed from the voice channel",
-            "A moderator removed you, or your access to the channel changed.",
-            Warning,
-            false,
-        ),
-        (
-            VoiceEndReason::RoomDeleted,
-            "The voice channel was closed",
-            "The call ended on the server.",
-            Info,
-            false,
-        ),
-        (
-            VoiceEndReason::ReconnectFailed,
-            "Lost connection to voice and could not reconnect",
-            "Check your connection, then try again.",
-            Error,
-            true,
-        ),
-        (
-            VoiceEndReason::AccessLost,
-            "You no longer have access to this voice channel",
-            "Your permissions changed while you were reconnecting.",
-            Warning,
-            false,
-        ),
-        (
-            VoiceEndReason::ChannelNotFound,
-            "This voice channel no longer exists",
-            "It may have been deleted.",
-            Warning,
-            false,
-        ),
-        (
-            VoiceEndReason::SessionExpired,
-            "Your session has ended. Sign in again to rejoin voice",
-            "You were signed out on this device.",
-            Warning,
-            false,
-        ),
-        (
-            VoiceEndReason::CallDeclined,
-            "Call declined",
-            "They declined this call.",
-            Info,
-            false,
-        ),
-        (
-            VoiceEndReason::Other,
-            "The call ended",
-            "You're no longer in the voice call.",
-            Info,
-            false,
-        ),
-    ];
-    for (reason, title, message, severity, retry) in table {
-        let notice = ended_notice(&VoiceEnded {
-            room: VoiceRoom::Channel {
-                channel_id: "vc".into(),
-                community_id: None,
-            },
-            reason,
-            // The notice follows the reason, not how the call was when it ended.
-            while_reconnecting: true,
-            error: Some("no route".into()),
-            options: VoiceJoinOptions::default(),
-        });
-        assert_eq!(notice.title, title, "{reason:?}");
-        assert_eq!(notice.message, message, "{reason:?}");
-        assert_eq!(notice.severity, severity, "{reason:?}");
-        assert_eq!(notice.retry, retry, "{reason:?}");
-    }
-}
-
-/// The web's join failures (`joinFailure.ts`): the copy, and Retry only where it can help.
-#[test]
-fn every_join_failure_reads_as_the_web_words_it() {
-    let table = [
-        (
-            JoinFailureClass::MediaUnreachable,
-            "Can't connect to voice",
-            "Can't reach the voice server's media ports. Your network may be blocking UDP: try another network, or ask your admin to check the TURN fallback.",
-            true,
-        ),
-        (
-            JoinFailureClass::ServerUnreachable,
-            "Can't reach the voice server",
-            "Check your internet connection. If it's working, the voice server may be down or blocked: ask your admin.",
-            true,
-        ),
-        (
-            JoinFailureClass::Permission,
-            "You can't join this voice channel",
-            "You don't have permission to connect here. Ask a moderator if you think you should.",
-            false,
-        ),
-        (
-            JoinFailureClass::NotFound,
-            "Voice channel not found",
-            "It may have been deleted.",
-            false,
-        ),
-        (
-            JoinFailureClass::Session,
-            "Your session has ended",
-            "Sign in again to join voice.",
-            false,
-        ),
-        (
-            JoinFailureClass::ServerError,
-            "Voice server error",
-            "Something went wrong on the server. Try again in a moment.",
-            true,
-        ),
-        (
-            JoinFailureClass::Unknown,
-            "Couldn't join voice",
-            "Something went wrong while connecting.",
-            true,
-        ),
-    ];
-    for (class, title, message, retry) in table {
-        let notice = join_failed_notice(class);
-        assert_eq!(notice.title, title, "{class:?}");
-        assert_eq!(notice.message, message, "{class:?}");
-        assert_eq!(notice.retry, retry, "{class:?}");
-        // A failed join is always an error, as the web's.
-        assert_eq!(notice.severity, NoticeSeverity::Error, "{class:?}");
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -672,7 +627,7 @@ fn said(rig: &Rig<Host, ()>, cx: &mut TestAppContext) -> Vec<String> {
 
 #[gpui_kit::test]
 fn an_unavailable_mic_does_nothing_and_its_reason_is_the_line(cx: &mut TestAppContext) {
-    let (rig, calls) = bar_rig(cx, bar(|m| m.server_muted = true));
+    let (rig, calls) = bar_rig(cx, staged(moderated));
     rig.click(cx, "call-bar-mic");
     assert!(calls.calls().is_empty(), "the mic stays shut");
     assert_eq!(
@@ -684,7 +639,7 @@ fn an_unavailable_mic_does_nothing_and_its_reason_is_the_line(cx: &mut TestAppCo
         rig.has(cx, "call-bar-line"),
         "read in full, on its own line"
     );
-    let (rig, calls) = bar_rig(cx, bar(|m| m.mode = ptt("V")));
+    let (rig, calls) = bar_rig(cx, staged(|stage| talk_key(stage, "V", false)));
     rig.click(cx, "call-bar-mic");
     assert!(calls.calls().is_empty());
     assert_eq!(said(&rig, cx), ["Hold V to talk"]);
@@ -694,12 +649,12 @@ fn an_unavailable_mic_does_nothing_and_its_reason_is_the_line(cx: &mut TestAppCo
 fn a_blocked_mic_says_why_instead_of_unmuting(cx: &mut TestAppContext) {
     let mut connected = stage(VoiceStatus::Connected);
     connected.voice.local.may_speak = false;
-    connected.voice.muted = true;
+    muted(&mut connected);
     let model = CallBarModel::from_stage(&connected).expect("a call");
     let (rig, calls) = bar_rig(cx, model);
     rig.click(cx, "call-bar-mic");
     assert!(calls.calls().is_empty(), "the mic stays shut");
-    assert_eq!(said(&rig, cx), [CANNOT_SPEAK_REASON]);
+    assert_eq!(said(&rig, cx), ["You can't speak in this channel"]);
     assert!(
         rig.has(cx, "call-bar-line"),
         "the reason is the line, in full"
@@ -715,7 +670,7 @@ fn a_blocked_mic_says_why_instead_of_unmuting(cx: &mut TestAppContext) {
     let (rig, calls) = bar_rig(cx, model);
     rig.click(cx, "call-bar-mic");
     assert!(calls.calls().is_empty());
-    assert_eq!(said(&rig, cx), [CANNOT_SPEAK_REASON]);
+    assert_eq!(said(&rig, cx), ["You can't speak in this channel"]);
 
     // Reconnecting is not blocked: a press mutes as usual.
     let mut reconnecting = stage(VoiceStatus::Reconnecting);
@@ -996,15 +951,7 @@ fn the_notice_retries_only_when_it_can_help(cx: &mut TestAppContext) {
             let model = if log.borrow().is_empty() {
                 join_failed_notice(JoinFailureClass::Unknown)
             } else {
-                ended_notice(&VoiceEnded {
-                    room: VoiceRoom::Dm {
-                        dm_group_id: "d".into(),
-                    },
-                    reason: VoiceEndReason::Other,
-                    while_reconnecting: false,
-                    error: None,
-                    options: VoiceJoinOptions::default(),
-                })
+                call_ended_notice(VoiceEndReason::Other)
             };
             VoiceNoticeBar::new(
                 model,
@@ -1040,8 +987,8 @@ fn the_model_reads_the_shares_replay_quality_and_numbers() {
         ..CallStats::default()
     });
     let bar = CallBarModel::from_stage(&model).expect("a call");
-    assert_eq!(bar.camera, ShareLook::On);
-    assert_eq!(bar.screen, ShareLook::NotAllowed);
+    assert_eq!(bar.controls.camera.state, ControlState::On);
+    assert_eq!(bar.controls.screen.state, ControlState::Blocked);
     assert!(bar.replay_recording);
     assert_eq!(bar.quality, QualityLevel::Poor);
     assert_eq!(bar.stats.and_then(|stats| stats.rtt_ms), Some(80));
@@ -1074,9 +1021,9 @@ fn camera_and_share_fold_only_when_six_cannot_fit() {
 fn camera_and_share_do_what_the_call_view_does(cx: &mut TestAppContext) {
     let (rig, calls) = bar_rig(
         cx,
-        bar(|m| {
-            m.camera = ShareLook::On;
-            m.screen = ShareLook::Off;
+        staged(|stage| {
+            allow_video(stage);
+            stage.voice.local.camera = LocalShare::On;
         }),
     );
     rig.click(cx, "call-bar-camera");
@@ -1085,9 +1032,9 @@ fn camera_and_share_do_what_the_call_view_does(cx: &mut TestAppContext) {
     // Starting or not allowed: shown, and nothing happens.
     let (rig, calls) = bar_rig(
         cx,
-        bar(|m| {
-            m.camera = ShareLook::Starting;
-            m.screen = ShareLook::NotAllowed;
+        staged(|stage| {
+            stage.voice.local.may_camera = true;
+            stage.voice.local.camera = LocalShare::Starting;
         }),
     );
     rig.click(cx, "call-bar-camera");
@@ -1131,11 +1078,7 @@ fn more_offers_replay_and_the_soundboard_when_there_are_any(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn too_narrow_camera_and_share_move_into_more(cx: &mut TestAppContext) {
-    let shares = |m: &mut CallBarModel| {
-        m.camera = ShareLook::Off;
-        m.screen = ShareLook::Off;
-    };
-    let (rig, calls) = bar_rig_with(cx, bar(shares), |bar| bar.inner_width(180.));
+    let (rig, calls) = bar_rig_with(cx, staged(allow_video), |bar| bar.inner_width(180.));
     assert!(!rig.has(cx, "call-bar-camera"));
     assert!(!rig.has(cx, "call-bar-share"));
     for id in [
@@ -1323,30 +1266,44 @@ fn said_on_hover(
     })
 }
 
-type Edit = fn(&mut CallBarModel);
+type Edit = fn(&mut VoiceStageModel);
 
 #[gpui_kit::test]
 fn the_mic_and_deafen_tooltips_say_what_a_press_does(cx: &mut TestAppContext) {
-    let cases: [(Edit, &str, &str); 6] = [
+    let cases: [(Edit, &str, &str); 7] = [
         (|_| {}, "call-bar-mic", "Mute"),
-        (|m| m.muted = true, "call-bar-mic", "Unmute"),
+        (muted, "call-bar-mic", "Unmute"),
+        (moderated, "call-bar-mic", "Muted by a moderator"),
         (
-            |m| m.server_muted = true,
+            |stage| talk_key(stage, "V", false),
             "call-bar-mic",
-            "Muted by a moderator",
+            "Hold V to talk",
         ),
-        (|m| m.mode = ptt("V"), "call-bar-mic", "Hold V to talk"),
+        (
+            |stage| {
+                stage.voice.muted = true;
+                stage.voice.deafened = true;
+            },
+            "call-bar-mic",
+            "You're deafened, so your mic is off",
+        ),
         (|_| {}, "call-bar-deafen", "Deafen"),
-        (|m| m.deafened = true, "call-bar-deafen", "Undeafen"),
+        (
+            |stage| stage.voice.deafened = true,
+            "call-bar-deafen",
+            "Undeafen",
+        ),
     ];
     for (edit, id, words) in cases {
-        let tip = said_on_hover(cx, bar(edit), |bar| bar, id);
+        let tip = said_on_hover(cx, staged(edit), |bar| bar, id);
         assert_eq!(tip.as_deref(), Some(words), "{id}");
     }
-    let mut blocked = bar(|m| m.speak_blocked = true);
-    blocked.muted = true;
+    let blocked = staged(|stage| {
+        muted(stage);
+        stage.voice.local.may_speak = false;
+    });
     let tip = said_on_hover(cx, blocked, |bar| bar, "call-bar-mic");
-    assert_eq!(tip.as_deref(), Some(CANNOT_SPEAK_REASON));
+    assert_eq!(tip.as_deref(), Some("You can't speak in this channel"));
 }
 
 #[gpui_kit::test]

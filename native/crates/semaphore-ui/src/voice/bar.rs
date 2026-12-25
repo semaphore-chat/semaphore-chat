@@ -2,10 +2,7 @@
 //! The bar is one rounded kit Card; its controls are kit IconButtons with the shared icon set.
 
 use super::connection::ConnectionBars;
-use super::model::{
-    ShareLook, VoiceController, VoiceStageModel, bar_failure, bar_subtitle, camera_label_for,
-    cannot_speak, mic_blocked_reason, screen_label_for, speak_blocked_reason,
-};
+use super::model::{VoiceController, VoiceStageModel, bar_subtitle};
 use super::soundboard::{SoundboardActions, SoundboardBar, soundboard_popover};
 use crate::kit::{
     Card, Icon, IconButton, IconButtonVariant, LiveElement, Padding, Politeness, announce,
@@ -17,7 +14,9 @@ use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{ReplayState, VoiceStatus};
+use semaphore_core::model::{
+    CallControl, CallControls, ControlAction, ControlReason, ControlState, ReplayState, VoiceStatus,
+};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     self as t, ICON_MD, ICON_XL, SPACE_2XS, SPACE_MD, SPACE_SM, SPACE_XS,
@@ -61,25 +60,34 @@ fn capture_button(controller: Arc<dyn VoiceController>, sem: &Sem) -> impl IntoE
         .on_click(move |_, _, _| controller.open_capture())
 }
 
-/// A camera or screen button in one of `ShareLook`'s states.
+/// Core's reason as the hover text, when it says more than the button's name.
+pub(crate) fn reason_tip(control: &CallControl) -> Option<String> {
+    control
+        .reason_text
+        .clone()
+        .filter(|text| *text != control.label)
+}
+
+/// A camera or screen button, as core says it is.
 fn share_button(
     id: &'static str,
     glyph: LoungeIcon,
-    look: ShareLook,
-    label: String,
+    control: &CallControl,
     sem: &Sem,
     toggle: impl Fn() + 'static,
 ) -> IconButton {
-    let button = IconButton::new(id, glyph, label)
+    let button = IconButton::new(id, glyph, control.label.clone())
         // On is the kit's toggle; off is quiet.
-        .selected(look == ShareLook::On)
-        .disabled(!look.clickable())
-        .color(if look == ShareLook::Failed {
+        .selected(control.state == ControlState::On)
+        .disabled(!control.enabled())
+        // Why it is off or failed, where the name doesn't say.
+        .tip(reason_tip(control))
+        .color(if control.state == ControlState::Failed {
             sem.role.danger
         } else {
             sem.role.text
         });
-    if look.clickable() {
+    if control.enabled() {
         button.on_click(move |_, _, _| toggle())
     } else {
         button
@@ -152,7 +160,8 @@ pub(super) fn voice_bar(
     narrow: bool,
     controller: Arc<dyn VoiceController>,
     cx: &App,
-) -> impl IntoElement + use<> {
+) -> Option<impl IntoElement + use<>> {
+    let controls = model.controls()?;
     let sem = cx.sem().clone();
     let voice = &model.voice;
     let name: SharedString = if model.channel_name.is_empty() {
@@ -170,8 +179,6 @@ pub(super) fn voice_bar(
         .reconnect_attempt
         .or((voice.status == VoiceStatus::Reconnecting).then_some(1));
     let ptt_held = model.ptt.as_ref().is_some_and(|ptt| ptt.held);
-    // Push to talk's resting state is a closed microphone, as the web's participant has it.
-    let ptt_idle = model.ptt.as_ref().is_some_and(|ptt| !ptt.held);
 
     let status = reconnecting.map(|attempt| {
         let leave = controller.clone();
@@ -245,7 +252,7 @@ pub(super) fn voice_bar(
                                 .truncate(),
                         )
                         .children(if narrow {
-                            narrow_line(model).map(|(line, tone)| {
+                            narrow_line(&controls).map(|(line, tone)| {
                                 type_text(t::TEXT_META, line)
                                     .text_color(match tone {
                                         LineTone::Danger => sem.role.danger,
@@ -276,51 +283,61 @@ pub(super) fn voice_bar(
             model.stats,
         ));
 
-    let blocked = mic_blocked_reason(voice, model.timed_out_until.as_deref());
-    let live = blocked.is_none() && (!(voice.muted || ptt_idle) || ptt_held);
+    let control = &controls.mic;
+    // Push to talk's resting state is a closed microphone, as the web's participant has it.
+    let live = control.state == ControlState::On;
     let mic_icon = if live {
         LoungeIcon::Mic
     } else {
         LoungeIcon::MicOff
     };
-    let muted = voice.muted;
+    let holds = control.action == ControlAction::Hold;
+    let press = match control.action {
+        ControlAction::TurnOn => Some(false),
+        ControlAction::TurnOff => Some(true),
+        _ => None,
+    };
     let mic_controller = controller.clone();
-    let push_to_talk = model.ptt.is_some();
-    let said = blocked.clone();
-    let mut mic = IconButton::new(
-        "voice-mic",
-        mic_icon,
-        // A server mute keeps the reason as the button's name, so it is always discoverable.
-        said.clone().unwrap_or_else(|| mic_name(muted).to_owned()),
-    )
-    // With push-to-talk a press does nothing, so "Mute" would be wrong. A block's reason wins.
-    .tip(
-        model
-            .ptt
-            .as_ref()
-            .filter(|_| blocked.is_none())
-            .map(|ptt| talk_hint(&ptt.key_label)),
-    )
-    .selected(blocked.is_none() && (voice.muted || ptt_idle))
-    .variant(if ptt_held {
-        IconButtonVariant::Primary
-    } else {
-        IconButtonVariant::Ghost
-    })
-    .unavailable(blocked.is_some())
-    .on_unavailable_press(move |_, window, cx| {
-        if let Some(said) = &said {
-            announce(said.clone(), Politeness::Polite, window, cx);
-        }
-    });
+    let said = (!control.enabled()).then(|| control.label.clone());
+    let mut mic = IconButton::new("voice-mic", mic_icon, control.label.clone())
+        // Where the name alone doesn't say why.
+        .tip(mic_tip(control))
+        .selected(match control.state {
+            ControlState::Failed => voice.mic_off,
+            ControlState::Blocked => false,
+            _ => !live,
+        })
+        .variant(if holds && ptt_held {
+            IconButtonVariant::Primary
+        } else {
+            IconButtonVariant::Ghost
+        })
+        .unavailable(!control.enabled())
+        .on_unavailable_press(move |_, window, cx| {
+            if let Some(said) = &said {
+                announce(said.clone(), Politeness::Polite, window, cx);
+            }
+        });
+    if control.state == ControlState::Failed {
+        mic = mic.color(sem.role.danger);
+    }
     let speaking = voice
         .participants
         .iter()
         .any(|person| person.is_self && person.speaking);
     mic = mic.transmitting(live && (ptt_held || speaking));
     // With push-to-talk the key decides, as on the web. A tap must not silently unmute.
-    if !push_to_talk {
-        mic = mic.on_click(move |_, _, _| mic_controller.set_muted(!muted));
+    if let Some(muted) = press {
+        let said = (model.ptt.is_some() && control.reason == Some(ControlReason::Deafened))
+            .then(|| control.reason_text.clone())
+            .flatten();
+        mic = mic.on_click(move |_, window, cx| {
+            // Deafened with push to talk, the press changes nothing to see: say why.
+            if let Some(said) = &said {
+                announce(said.clone(), Politeness::Polite, window, cx);
+            }
+            mic_controller.set_muted(muted);
+        });
     }
 
     let deafened = voice.deafened;
@@ -332,42 +349,37 @@ pub(super) fn voice_bar(
         } else {
             LoungeIcon::Headphones
         },
-        deafen_name(deafened),
+        controls.deafen.label.clone(),
     )
     .selected(deafened)
     .on_click(move |_, _, _| deafen_controller.set_deafened(!deafened));
 
-    let local = &voice.local;
-    let camera_look = ShareLook::of(&local.camera, local.may_camera);
+    let camera_on = controls.camera.state == ControlState::On;
     let camera_controller = controller.clone();
     let camera = share_button(
         "voice-camera",
-        if camera_look == ShareLook::On {
+        if camera_on {
             LoungeIcon::Video
         } else {
             LoungeIcon::VideoOff
         },
-        camera_look,
-        camera_label_for(camera_look, model.timed_out_until.as_deref()),
+        &controls.camera,
         &sem,
-        move || camera_controller.set_camera(camera_look != ShareLook::On),
+        move || camera_controller.set_camera(!camera_on),
     );
-    let screen_look = ShareLook::of(&local.screen, local.may_share);
     let screen_controller = controller.clone();
     let recording = matches!(voice.replay, ReplayState::Recording { .. });
-    let screen_label = screen_label_for(screen_look, model.timed_out_until.as_deref());
-    let screen_tip = recording.then(|| recording_words(&screen_label));
+    let screen_tip = recording.then(|| recording_words(&controls.screen.label));
     let screen = share_button(
         "voice-share",
         LoungeIcon::ScreenShare,
-        screen_look,
-        screen_label,
+        &controls.screen,
         &sem,
         move || screen_controller.toggle_screen_share(),
     )
-    .tip(screen_tip);
+    .when_some(screen_tip, |button, tip| button.tip(Some(tip)));
 
-    let sharing = screen_look == ShareLook::On;
+    let sharing = controls.screen.state == ControlState::On;
 
     let leave_controller = controller.clone();
     let leave = IconButton::new("voice-leave", LoungeIcon::PhoneOff, "Leave call")
@@ -375,19 +387,34 @@ pub(super) fn voice_bar(
         .on_click(move |_, _, _| leave_controller.leave());
 
     let settings_controller = controller.clone();
+    let failure = controls.failure.clone();
     let mut controls = div()
         .flex()
         .items_center()
         .flex_shrink_0()
         .gap(px(if narrow { SPACE_2XS } else { SPACE_XS }))
-        .child(if push_to_talk && blocked.is_none() {
+        .child(if model.ptt.is_some() {
             // Hold-to-talk with no keyboard to hold: the web gives touch screens this, and here
             // it's free. The events bubble from the kit button.
             let press = controller.clone();
             let release = controller.clone();
+            let release_out = controller.clone();
+            // Nothing opens while rejoining; a release is always heard, whatever the button
+            // turned into during the hold.
+            let can_press = holds && voice.status == VoiceStatus::Connected;
             div()
-                .on_mouse_down(MouseButton::Left, move |_, _, _| press.ptt_pressed(true))
+                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    if can_press {
+                        press.ptt_pressed(true);
+                    }
+                })
                 .on_mouse_up(MouseButton::Left, move |_, _, _| release.ptt_pressed(false))
+                // Let go off the button. Not while the key holds: that hold is the key's to end.
+                .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
+                    if !ptt_held {
+                        release_out.ptt_pressed(false);
+                    }
+                })
                 .child(mic)
                 .into_any_element()
         } else {
@@ -431,7 +458,7 @@ pub(super) fn voice_bar(
         .child(controls);
 
     // On a phone the name column is too narrow for why the camera or the share failed.
-    let failure_row = narrow.then(|| bar_failure(model)).flatten().map(|failure| {
+    let failure_row = failure.filter(|_| narrow).map(|failure| {
         div()
             .id("voice-failure")
             .test_support()
@@ -495,18 +522,20 @@ pub(super) fn voice_bar(
         None
     };
 
-    div()
-        .flex_shrink_0()
-        .w_full()
-        .px(px(SPACE_SM))
-        .pb(px(SPACE_SM))
-        .child(
-            Card::new("voice-bar")
-                .padding(Padding::Md)
-                .children(touch_row)
-                .children(failure_row)
-                .child(row),
-        )
+    Some(
+        div()
+            .flex_shrink_0()
+            .w_full()
+            .px(px(SPACE_SM))
+            .pb(px(SPACE_SM))
+            .child(
+                Card::new("voice-bar")
+                    .padding(Padding::Md)
+                    .children(touch_row)
+                    .children(failure_row)
+                    .child(row),
+            ),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -515,18 +544,25 @@ enum LineTone {
     Secondary,
 }
 
-/// The line under the name on a phone. No room for the subtitle there, but a server mute must say
-/// why the mic is greyed: there's no hover to show a tooltip.
-fn narrow_line(model: &VoiceStageModel) -> Option<(String, LineTone)> {
-    if model.voice.server_muted {
-        return Some(("Muted by a moderator".into(), LineTone::Danger));
-    }
-    cannot_speak(&model.voice).then(|| {
-        (
-            speak_blocked_reason(model.timed_out_until.as_deref()),
-            LineTone::Secondary,
-        )
-    })
+/// The line under the name on a phone. No room for the subtitle there, but a greyed or failed mic
+/// must say why: there's no hover to show a tooltip.
+fn narrow_line(controls: &CallControls) -> Option<(String, LineTone)> {
+    let tone = match controls.mic.reason {
+        Some(ControlReason::ModeratorMuted | ControlReason::DeviceFailed) => LineTone::Danger,
+        Some(ControlReason::TimedOut | ControlReason::NotAllowed) => LineTone::Secondary,
+        _ => return None,
+    };
+    Some((controls.mic.reason_text.clone()?, tone))
+}
+
+/// The mic's hover words where its name doesn't say why: deafened, or a device that failed.
+pub(crate) fn mic_tip(mic: &CallControl) -> Option<String> {
+    matches!(
+        mic.reason,
+        Some(ControlReason::Deafened | ControlReason::DeviceFailed)
+    )
+    .then(|| mic.reason_text.clone())
+    .flatten()
 }
 
 /// What the narrow bar's "more" says on hover while it wears the dot: which of the two it means.
@@ -541,28 +577,12 @@ fn more_tip(sharing: bool, recording: bool) -> Option<String> {
     }
 }
 
-/// What a push-to-talk mic says: the key opens it, not a press.
-pub(crate) fn talk_hint(key: &str) -> String {
-    let key = if key.is_empty() { "the key" } else { key };
-    format!("Hold {key} to talk")
-}
-
-/// The mic button's name: what pressing it does, as the player's mute button says it.
-pub(crate) fn mic_name(muted: bool) -> &'static str {
-    if muted { "Unmute" } else { "Mute" }
-}
-
-/// The deafen button's name, by what pressing it does.
-pub(crate) fn deafen_name(deafened: bool) -> &'static str {
-    if deafened { "Undeafen" } else { "Deafen" }
-}
-
 #[cfg(test)]
 mod mic_tests {
     use super::*;
     use crate::dms::rig::{Rig, rig};
     use crate::kit::BehaviourRoot;
-    use crate::voice::{CANNOT_SPEAK_REASON, PttState, TileDemand};
+    use crate::voice::{PttState, TileDemand};
     use core::prelude::v1::test;
     use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
     use semaphore_core::model::{
@@ -592,6 +612,9 @@ mod mic_tests {
             self.0.lock().unwrap().push("stop".into());
         }
         fn leave(&self) {}
+        fn ptt_pressed(&self, pressed: bool) {
+            self.0.lock().unwrap().push(format!("ptt {pressed}"));
+        }
         fn set_video_demands(&self, _: Vec<TileDemand>) {}
     }
 
@@ -607,10 +630,13 @@ mod mic_tests {
         }
     }
 
+    const CANNOT_SPEAK: &str = "You can't speak in this channel";
+
     fn stage(status: VoiceStatus, may_speak: bool) -> VoiceStageModel {
         VoiceStageModel {
             voice: VoiceView {
                 status,
+                rights_known: status == VoiceStatus::Connected,
                 room: Some(VoiceRoom::Channel {
                     channel_id: "vc".into(),
                     community_id: Some("c".into()),
@@ -642,7 +668,9 @@ mod mic_tests {
             let (model, controller, soundboard) =
                 (model.clone(), controller.clone(), soundboard.clone());
             Host(Box::new(move |_, cx| {
-                voice_bar(&model, &soundboard, narrow, controller.clone(), cx).into_any_element()
+                voice_bar(&model, &soundboard, narrow, controller.clone(), cx)
+                    .expect("a call")
+                    .into_any_element()
             }))
         });
         (rig, recorder)
@@ -688,7 +716,7 @@ mod mic_tests {
             Host(Box::new(move |_, cx| {
                 div()
                     .pt(px(500.))
-                    .child(voice_bar(
+                    .children(voice_bar(
                         &model,
                         &soundboard,
                         false,
@@ -741,7 +769,9 @@ mod mic_tests {
             let (model, controller, soundboard) =
                 (model.clone(), controller.clone(), soundboard.clone());
             Host(Box::new(move |_, cx| {
-                voice_bar(&model, &soundboard, narrow, controller.clone(), cx).into_any_element()
+                voice_bar(&model, &soundboard, narrow, controller.clone(), cx)
+                    .expect("a call")
+                    .into_any_element()
             }))
         });
         rig.with(cx, move |_, window, cx| window.hover(id, cx));
@@ -780,7 +810,7 @@ mod mic_tests {
         model.voice.server_muted = true;
         assert_eq!(shown(cx, &model, true), None);
         let muted = Some(("Muted by a moderator".into(), LineTone::Danger));
-        assert_eq!(narrow_line(&model), muted);
+        assert_eq!(narrow_line(&model.controls().unwrap()), muted);
     }
 
     #[gpui_kit::test]
@@ -795,7 +825,7 @@ mod mic_tests {
         // A moderator's mute is why the key does nothing, so it wins.
         model.voice.server_muted = true;
         let tip = hovered_tip(cx, model, false, "voice-mic");
-        assert_eq!(tip.as_deref(), Some("A moderator muted you"));
+        assert_eq!(tip.as_deref(), Some("Muted by a moderator"));
     }
 
     #[gpui_kit::test]
@@ -854,7 +884,7 @@ mod mic_tests {
         let (rig, _) = bar_rig(cx, blocked());
         assert_eq!(
             look(&rig, cx),
-            (CANNOT_SPEAK_REASON.into(), Some("unavailable".into()))
+            (CANNOT_SPEAK.into(), Some("unavailable".into()))
         );
         for status in [VoiceStatus::Connecting, VoiceStatus::Reconnecting] {
             let (rig, _) = bar_rig(cx, stage(status, false));
@@ -866,7 +896,7 @@ mod mic_tests {
         let (rig, _) = bar_rig(cx, moderated);
         assert_eq!(
             look(&rig, cx),
-            ("A moderator muted you".into(), Some("unavailable".into()))
+            ("Muted by a moderator".into(), Some("unavailable".into()))
         );
         // Push to talk doesn't make the mic look usable when the call won't let you speak.
         let mut ptt = blocked();
@@ -877,7 +907,7 @@ mod mic_tests {
         let (rig, _) = bar_rig(cx, ptt);
         assert_eq!(
             look(&rig, cx),
-            (CANNOT_SPEAK_REASON.into(), Some("unavailable".into()))
+            (CANNOT_SPEAK.into(), Some("unavailable".into()))
         );
         // Connected with may_speak true is an ordinary mic.
         let (rig, _) = bar_rig(cx, stage(VoiceStatus::Connected, true));
@@ -890,10 +920,11 @@ mod mic_tests {
     ) {
         let mut connected = stage(VoiceStatus::Connected, false);
         connected.voice.muted = true;
+        connected.voice.mic_off = true;
         let (rig, calls) = bar_rig(cx, connected.clone());
         rig.click(cx, "voice-mic");
         assert!(calls.calls().is_empty(), "the mic stays shut");
-        assert_eq!(said(&rig, cx), [CANNOT_SPEAK_REASON]);
+        assert_eq!(said(&rig, cx), [CANNOT_SPEAK]);
 
         // Push to talk is refused the same way: the reason, not a silent no-op.
         let mut ptt = connected.clone();
@@ -903,8 +934,8 @@ mod mic_tests {
         });
         let (rig, calls) = bar_rig(cx, ptt);
         rig.click(cx, "voice-mic");
-        assert!(calls.calls().is_empty());
-        assert_eq!(said(&rig, cx), [CANNOT_SPEAK_REASON]);
+        assert_eq!(calls.calls(), ["ptt false"]);
+        assert_eq!(said(&rig, cx), [CANNOT_SPEAK]);
 
         // A moderator's mute still says its own reason.
         let mut moderated = connected.clone();
@@ -912,7 +943,7 @@ mod mic_tests {
         let (rig, calls) = bar_rig(cx, moderated);
         rig.click(cx, "voice-mic");
         assert!(calls.calls().is_empty());
-        assert_eq!(said(&rig, cx), ["A moderator muted you"]);
+        assert_eq!(said(&rig, cx), ["Muted by a moderator"]);
 
         // The right to speak comes back: the button unmutes again.
         let mut allowed = connected;
@@ -922,6 +953,139 @@ mod mic_tests {
         rig.click(cx, "voice-mic");
         assert_eq!(calls.calls(), ["muted false"]);
         assert!(said(&rig, cx).is_empty());
+    }
+
+    fn label(rig: &Rig<Host, ()>, cx: &mut TestAppContext, id: &'static str) -> String {
+        rig.with(cx, move |_, window, _| {
+            window.find(id).label().unwrap_or_default().to_owned()
+        })
+    }
+
+    /// Finding 5: muted with push to talk, the mic is an ordinary button that unmutes, and holding
+    /// it opens nothing.
+    #[gpui_kit::test]
+    fn muted_with_push_to_talk_the_call_view_mic_unmutes(cx: &mut TestAppContext) {
+        let mut model = stage(VoiceStatus::Connected, true);
+        model.voice.muted = true;
+        model.voice.mic_off = true;
+        model.ptt = Some(PttState {
+            held: false,
+            key_label: "V".into(),
+        });
+        let (rig, calls) = bar_rig(cx, model);
+        assert_eq!(label(&rig, cx, "voice-mic"), "Unmute");
+        rig.click(cx, "voice-mic");
+        // The release also closes a hold that wasn't open.
+        assert_eq!(calls.calls(), ["muted false", "ptt false"]);
+    }
+
+    fn talking(status: VoiceStatus, held: bool) -> VoiceStageModel {
+        let mut model = stage(status, true);
+        model.ptt = Some(PttState {
+            held,
+            key_label: "V".into(),
+        });
+        model
+    }
+
+    /// Presses the mic with the mouse and lets go `off` the button, or on it.
+    fn hold_mic(rig: &Rig<Host, ()>, cx: &mut TestAppContext, off: bool) {
+        let at = rig.with(cx, |_, window, _| {
+            window.find("voice-mic").bounds().center()
+        });
+        let up = if off { point(px(880.), px(780.)) } else { at };
+        let mut vcx = VisualTestContext::from_window(rig.window, cx);
+        vcx.simulate_mouse_move(at, None, Modifiers::default());
+        vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_move(up, Some(MouseButton::Left), Modifiers::default());
+        vcx.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+        vcx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn a_hold_let_go_off_the_button_is_released(cx: &mut TestAppContext) {
+        let (rig, calls) = bar_rig(cx, talking(VoiceStatus::Connected, false));
+        hold_mic(&rig, cx, true);
+        assert_eq!(calls.calls(), ["ptt true", "ptt false"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_press_elsewhere_leaves_the_keys_hold_alone(cx: &mut TestAppContext) {
+        let (rig, calls) = bar_rig(cx, talking(VoiceStatus::Connected, true));
+        let off = point(px(880.), px(780.));
+        let mut vcx = VisualTestContext::from_window(rig.window, cx);
+        vcx.simulate_mouse_down(off, MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_up(off, MouseButton::Left, Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(calls.calls(), Vec::<String>::new());
+    }
+
+    #[gpui_kit::test]
+    fn a_hold_is_released_after_the_device_failed_during_it(cx: &mut TestAppContext) {
+        let mut model = talking(VoiceStatus::Connected, false);
+        model.mic_failed = true;
+        let (rig, calls) = bar_rig(cx, model);
+        hold_mic(&rig, cx, false);
+        // No new hold, and the old one's release is heard. The press is the failed mic's own.
+        let calls = calls.calls();
+        assert!(calls.contains(&"ptt false".to_owned()), "{calls:?}");
+        assert!(!calls.contains(&"ptt true".to_owned()), "{calls:?}");
+    }
+
+    #[gpui_kit::test]
+    fn rejoining_the_mouse_hold_opens_nothing(cx: &mut TestAppContext) {
+        let (rig, calls) = bar_rig(cx, talking(VoiceStatus::Reconnecting, false));
+        assert_eq!(label(&rig, cx, "voice-mic"), "Hold V to talk");
+        hold_mic(&rig, cx, false);
+        assert_eq!(calls.calls(), ["ptt false"]);
+    }
+
+    #[gpui_kit::test]
+    fn deafened_with_push_to_talk_the_call_view_tells_a_press_why(cx: &mut TestAppContext) {
+        let mut model = talking(VoiceStatus::Connected, false);
+        model.voice.deafened = true;
+        model.voice.mic_off = true;
+        let (rig, _) = bar_rig(cx, model);
+        rig.click(cx, "voice-mic");
+        assert_eq!(said(&rig, cx), ["You're deafened, so your mic is off"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_camera_greyed_out_says_why_on_hover(cx: &mut TestAppContext) {
+        let why = "Reconnecting voice\u{2026}";
+        for id in ["voice-camera", "voice-share"] {
+            let model = stage(VoiceStatus::Reconnecting, true);
+            assert_eq!(
+                hovered_tip(cx, model, false, id).as_deref(),
+                Some(why),
+                "{id}"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn joining_and_rejoining_the_call_view_never_says_video_is_refused(cx: &mut TestAppContext) {
+        for status in [VoiceStatus::Connecting, VoiceStatus::Reconnecting] {
+            let (rig, _) = bar_rig(cx, stage(status, false));
+            assert_eq!(
+                label(&rig, cx, "voice-camera"),
+                "Turn on camera",
+                "{status:?}"
+            );
+            assert_eq!(label(&rig, cx, "voice-share"), "Share screen", "{status:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_call_view_says_the_microphone_failed(cx: &mut TestAppContext) {
+        let why = "The microphone isn't available, so you're listening only.";
+        let mut model = stage(VoiceStatus::Connected, true);
+        model.mic_failed = true;
+        assert_eq!(bar_subtitle(&model), why);
+        let line = narrow_line(&model.controls().unwrap());
+        assert_eq!(line, Some((why.to_owned(), LineTone::Danger)));
+        let tip = hovered_tip(cx, model, false, "voice-mic");
+        assert_eq!(tip.as_deref(), Some(why));
     }
 
     #[gpui_kit::test]
@@ -995,19 +1159,5 @@ mod mic_tests {
         assert_eq!(label.as_deref(), Some("Stop sound"));
         rig.click(cx, "soundboard-stop");
         assert_eq!(recorder.calls(), ["stop"]);
-    }
-}
-
-#[cfg(test)]
-mod name_tests {
-    use super::*;
-    use std::prelude::rust_2024::test;
-
-    #[test]
-    fn the_mic_and_deafen_names_follow_their_state() {
-        assert_eq!(mic_name(false), "Mute");
-        assert_eq!(mic_name(true), "Unmute");
-        assert_eq!(deafen_name(false), "Deafen");
-        assert_eq!(deafen_name(true), "Undeafen");
     }
 }

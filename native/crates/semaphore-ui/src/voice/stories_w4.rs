@@ -627,6 +627,7 @@ fn server_muted_me(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = model(people);
     call.voice.server_muted = true;
     call.voice.muted = true;
+    call.voice.mic_off = true;
     call.voice.local.may_speak = false;
     stage_entity(call, window, cx).into()
 }
@@ -634,6 +635,7 @@ fn server_muted_me(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
 fn cannot_speak(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = model(people());
     call.voice.muted = true;
+    call.voice.mic_off = true;
     call.voice.local.may_speak = false;
     stage_entity(call, window, cx).into()
 }
@@ -641,10 +643,42 @@ fn cannot_speak(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
 fn timed_out(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = model(people());
     call.voice.muted = true;
+    call.voice.mic_off = true;
     call.voice.local.may_speak = false;
     call.voice.local.may_camera = false;
     call.voice.local.may_share = false;
     call.timed_out_until = Some("3:40 PM".into());
+    stage_entity(call, window, cx).into()
+}
+
+/// The microphone couldn't be opened: listen-only.
+fn mic_failed(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(people());
+    call.mic_failed = true;
+    stage_entity(call, window, cx).into()
+}
+
+/// Rejoining with the camera off: no word about rights that aren't known.
+fn reconnecting_camera_off(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(people());
+    call.voice.status = VoiceStatus::Reconnecting;
+    call.voice.rights_known = false;
+    call.voice.local = Default::default();
+    call.reconnect_attempt = Some(2);
+    stage_entity(call, window, cx).into()
+}
+
+/// Rejoining with push to talk: the mic stays the key's button.
+fn ptt_reconnecting(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(people());
+    call.voice.status = VoiceStatus::Reconnecting;
+    call.voice.rights_known = false;
+    call.voice.local = Default::default();
+    call.reconnect_attempt = Some(2);
+    call.ptt = Some(crate::voice::PttState {
+        held: false,
+        key_label: "V".into(),
+    });
     stage_entity(call, window, cx).into()
 }
 
@@ -672,6 +706,7 @@ fn share_withdrawn(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
 fn camera_timed_out(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = model(people());
     call.voice.muted = true;
+    call.voice.mic_off = true;
     call.voice.local.camera = LocalShare::Failed {
         message: CAMERA_NOT_ALLOWED.into(),
     };
@@ -1129,6 +1164,9 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-server-muted-me", server_muted_me),
         Story::new("voice-cannot-speak", cannot_speak),
         Story::new("voice-timed-out", timed_out),
+        Story::new("voice-mic-failed", mic_failed),
+        Story::new("voice-reconnecting-camera-off", reconnecting_camera_off),
+        Story::new("voice-ptt-reconnecting", ptt_reconnecting),
         Story::new("voice-camera-withdrawn", camera_withdrawn),
         Story::new("voice-share-withdrawn", share_withdrawn),
         Story::new("voice-camera-timed-out", camera_timed_out),
