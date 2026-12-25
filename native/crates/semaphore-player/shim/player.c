@@ -242,7 +242,7 @@ int sp_stream_info_get(const sp_media *media, int index, sp_stream_info *out) {
   return SP_OK;
 }
 
-int sp_enable(sp_media *media, int index) {
+int sp_enable(sp_media *media, int index, int threads) {
   if (index < 0 || index >= media->count) return SP_E_ARG;
   decoder *d = &media->decoders[index];
   if (d->type != DEC_NONE) return SP_OK;
@@ -253,7 +253,7 @@ int sp_enable(sp_media *media, int index) {
   switch (par->codec_id) {
     case AV_CODEC_ID_VP8:
     case AV_CODEC_ID_VP9: {
-      vpx_codec_dec_cfg_t cfg = {1, (unsigned)par->width, (unsigned)par->height};
+      vpx_codec_dec_cfg_t cfg = {(unsigned)threads, (unsigned)par->width, (unsigned)par->height};
       vpx_codec_iface_t *iface =
           par->codec_id == AV_CODEC_ID_VP8 ? vpx_codec_vp8_dx() : vpx_codec_vp9_dx();
       if (vpx_codec_dec_init(&d->vpx, iface, &cfg, 0) != VPX_CODEC_OK) return SP_E_DECODE;
@@ -294,7 +294,8 @@ int sp_enable(sp_media *media, int index) {
     return SP_E_DECODE;
   }
   av->pkt_timebase = stream->time_base;
-  av->thread_count = 1;
+  /* Video only. Frame threads hold a few frames back; draining and flushing give or drop them. */
+  av->thread_count = par->codec_type == AVMEDIA_TYPE_VIDEO ? threads : 1;
   if (avcodec_open2(av, codec, NULL) < 0) {
     avcodec_free_context(&av);
     return SP_E_DECODE;
@@ -564,7 +565,7 @@ int sp_seek(sp_media *media, int64_t us) {
         av_frame_unref(d->frame);
         break;
       case DEC_VPX:
-        /* Nothing buffered with one thread and no frame parallelism; the keyframe resets it. */
+        /* Nothing buffered without frame parallelism; the keyframe resets it. */
         d->iter = NULL;
         break;
       case DEC_DAV1D:

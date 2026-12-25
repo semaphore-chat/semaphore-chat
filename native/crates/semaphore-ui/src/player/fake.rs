@@ -40,6 +40,8 @@ pub struct Script {
     pub colour: Option<[u8; 3]>,
     /// `pause()` doesn't report Paused: a player whose pause lands after the next position.
     pub slow_pause: bool,
+    /// Says it is still looking for the picture once opened: a seek that hasn't landed.
+    pub seeking: bool,
 }
 
 impl Script {
@@ -58,6 +60,7 @@ impl Script {
             buffered: vec![0.0..0.35],
             colour: Some([38, 98, 160]),
             slow_pause: false,
+            seeking: false,
         }
     }
 
@@ -93,6 +96,18 @@ impl Script {
     pub fn at(mut self, position: Duration, on_play: PlaybackState) -> Self {
         self.position = position;
         self.on_play = on_play;
+        self
+    }
+
+    pub fn seeking(mut self) -> Self {
+        self.seeking = true;
+        self
+    }
+
+    /// Opened, with nothing on the surface yet.
+    pub fn no_frame(mut self) -> Self {
+        self.colour = None;
+        self.seeking = true;
         self
     }
 
@@ -208,6 +223,9 @@ impl PlayerOpener for FakeOpener {
                 events(PlayerEvent::Position(script.position));
                 if let (Some(colour), Some(surface)) = (script.colour, &surface) {
                     push_solid(surface, colour, meta.width.max(2), meta.height.max(2));
+                }
+                if script.seeking {
+                    events(PlayerEvent::Seeking(true));
                 }
                 true
             }

@@ -91,9 +91,9 @@ pub use controls::{
 };
 pub use display::{
     Alert, Avatar, AvatarImages, AvatarShape, AvatarSize, AvatarStack, Badge, BadgeTone,
-    ControlHeight, CountMeaning, EmptyState, Icon, IconSize, LinearProgress, Pill, PillSize,
-    PillTone, Presence, ProgressTone, Severity, Skeleton, SkeletonLine, Spinner, StackPerson,
-    Toast, ToastTone, count_words, reduced_motion, set_reduced_motion,
+    ControlHeight, CountMeaning, EmptyState, Icon, IconSize, LinearProgress, MediaLoading, Pill,
+    PillSize, PillTone, Presence, ProgressTone, Severity, Skeleton, SkeletonLine, Spinner,
+    StackPerson, Toast, ToastTone, count_words, reduced_motion, set_reduced_motion,
 };
 pub use fields::{
     FieldShape, PasswordField, SelectField, TextField, select_state, submit_on_enter, text_state,

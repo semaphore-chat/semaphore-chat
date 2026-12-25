@@ -92,6 +92,9 @@ pub struct Timeouts {
     pub upload_stall: Duration,
     /// For the answer, once the last of the file has been taken.
     pub upload_reply: Duration,
+    /// The read deadline of a replay preview snapshot: the server copies the whole buffer before
+    /// it answers.
+    pub snapshot: Duration,
 }
 
 impl Default for Timeouts {
@@ -104,6 +107,7 @@ impl Default for Timeouts {
             store_retry: Duration::from_secs(2),
             upload_stall: Duration::from_secs(120),
             upload_reply: LONG_READ,
+            snapshot: Duration::from_secs(180),
         }
     }
 }
