@@ -26,9 +26,10 @@ name: Release
 # Dry runs: a pull request that touches the release plumbing, and every manual dispatch, build
 # what the release would ship, sign with throwaway keys, use no secret, create no tag or release,
 # and upload the whole release (its assets and notes.md) as the workflow artifact
-# `release-<version>`. A pull request builds the next minor version after the newest v* tag; one
-# that changes only the notes, parts or feed scripts builds no app
-# (.github/scripts/release-needs-build.sh). Publishing is by tag push only:
+# `release-<version>`. A pull request builds the next minor version after the newest v* tag, and
+# only what it can affect (.github/scripts/release-needs-build.sh): one that changes only the
+# notes, parts or feed scripts builds no app, and one that changes only one app's build builds that
+# app, without assembling a release (the artifact then holds the notes alone). Publishing is by tag push only:
 # a tag pushed by this workflow's token wouldn't start docker-publish.yml and helm-publish.yml.
 # Tags are plain vX.Y.Z: this workflow, docker-publish.yml and helm-publish.yml each refuse a
 # pre-release tag (v1.0.0-rc.1).
@@ -54,6 +55,7 @@ on:
       - '.github/scripts/release-parts.sh'
       - '.github/scripts/release-version.sh'
       - '.github/scripts/release-needs-build.sh'
+      - '.github/scripts/previous-release.sh'
       - '.github/scripts/test-release-parts.sh'
       - 'native/scripts/assemble-release.py'
       - 'native/scripts/release-notes.sh'
@@ -150,7 +152,7 @@ jobs:
           fi
           # The release this one follows, named explicitly for GitHub's generated notes:
           # left to itself GitHub may pick one of the retired native-v* pre-releases.
-          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "HEAD^" 2>/dev/null || true)"
+          previous="$(.github/scripts/previous-release.sh "$version")"
           {
             echo "version=$version"
             echo "tag=$tag"
@@ -182,7 +184,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          build=true
+          build=all
           if [ "$EVENT" = pull_request ]; then
             # HEAD is the PR's merge commit, HEAD^1 its base.
             changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
@@ -193,7 +195,7 @@ jobs:
   native:
     name: Native
     needs: prepare
-    if: needs.prepare.outputs.apps == 'true' && needs.prepare.outputs.build == 'true'
+    if: needs.prepare.outputs.apps == 'true' && needs.prepare.outputs.build != 'none'
     permissions:
       contents: read
     uses: ./.github/workflows/native-build-release.yml
@@ -201,8 +203,10 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       tag: ${{ needs.prepare.outputs.tag }}
       sign: ${{ needs.prepare.outputs.publish == 'true' }}
-      desktop: ${{ needs.prepare.outputs.desktop == 'true' }}
-      android: ${{ needs.prepare.outputs.android == 'true' }}
+      desktop: ${{ needs.prepare.outputs.desktop == 'true' && needs.prepare.outputs.build != 'android' }}
+      android: ${{ needs.prepare.outputs.android == 'true' && needs.prepare.outputs.build != 'desktop' }}
+      # 'all' for every publishing and dispatch run.
+      assemble: ${{ needs.prepare.outputs.build == 'all' }}
       previous_tag: ${{ needs.prepare.outputs.previous_tag }}
     # Only a publishing run gets the keys; a dry run gets none.
     secrets:
@@ -214,14 +218,15 @@ jobs:
 
   # Read-only: turns the native build into exactly the release's assets and its body. It runs when
   # the native build succeeded, or was skipped on purpose (no app in this release, or a dry run of
-  # a script-only change). A failed or cancelled native build never gets here.
+  # a script-only change). A dry run of one app's build has no native release to assemble: it
+  # writes the notes alone. A failed or cancelled native build never gets here.
   assemble:
     name: Assemble the release
     needs: [prepare, native]
     if: >-
       !cancelled() && needs.prepare.result == 'success' &&
       (needs.native.result == 'success' || (needs.native.result == 'skipped' &&
-      (needs.prepare.outputs.apps == 'false' || needs.prepare.outputs.build == 'false')))
+      (needs.prepare.outputs.apps == 'false' || needs.prepare.outputs.build == 'none')))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -231,6 +236,7 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       PREVIOUS: ${{ needs.prepare.outputs.previous }}
       PUBLISH: ${{ needs.prepare.outputs.publish }}
+      BUILD: ${{ needs.prepare.outputs.build }}
       APPS: ${{ needs.prepare.outputs.apps }}
       DESKTOP: ${{ needs.prepare.outputs.desktop }}
       ANDROID: ${{ needs.prepare.outputs.android }}
@@ -244,7 +250,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Download the native release
-        if: needs.native.result == 'success'
+        if: needs.native.result == 'success' && env.BUILD == 'all'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: native-release-${{ needs.prepare.outputs.version }}
@@ -252,7 +258,7 @@ jobs:
       # A release of one app: the other's fixed-name downloads, from the releases latest.json names.
       # combine-release.py checks their size and SHA-256.
       - name: Download the carried-over packages
-        if: needs.native.result == 'success' && needs.prepare.outputs.previous_tag != ''
+        if: needs.native.result == 'success' && env.BUILD == 'all' && needs.prepare.outputs.previous_tag != ''
         run: |
           set -euo pipefail
           left_out=android
@@ -271,7 +277,7 @@ jobs:
               -o "carried/${url##*/}" "$url"
           done <<<"$urls"
       - name: Combine the assets
-        if: needs.native.result == 'success'
+        if: needs.native.result == 'success' && env.BUILD == 'all'
         run: |
           set -euo pipefail
           options=()
@@ -285,7 +291,7 @@ jobs:
             --native built/native "${options[@]}" --out release/assets
       # Each entry is a file of this release or, for an app it leaves out, the previous entry.
       - name: Check native-latest.json names this release's files and carried entries
-        if: needs.native.result == 'success'
+        if: needs.native.result == 'success' && env.BUILD == 'all'
         run: |
           set -euo pipefail
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"

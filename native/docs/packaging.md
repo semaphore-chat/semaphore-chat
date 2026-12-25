@@ -967,7 +967,8 @@ The release steps are the repository's (CLAUDE.md, "Cutting a release"); for nat
    every native package with the feed URL compiled in, signs with throwaway keys, uses no
    secret, creates no tag or release, writes the notes into the run summary and uploads the
    whole release (`assets/` and `notes.md`) as the artifact `release-X.Y.Z`. A pull request that
-   touches the release plumbing runs the same dry run for the next minor version.
+   touches the release plumbing runs a dry run for the next minor version, of what it can affect
+   only: one that changes one app's packaging just builds that app, so the full check is this one.
 2. Check the artifact: install a package, `semaphore-app --version`, read `notes.md`.
 3. **Publish** by pushing the tag, on the commit you dry-ran: `git tag -a vX.Y.Z -m "vX.Y.Z" &&
    git push origin vX.Y.Z`. A full release is tagged on `main`; a hotfix on its `hotfix/X.Y.Z`

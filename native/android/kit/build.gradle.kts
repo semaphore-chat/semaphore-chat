@@ -72,6 +72,15 @@ android.testOptions.unitTests.all { test ->
         "semaphore.personVectors",
         layout.projectDirectory.file("../../../design/vectors/person-colour.json").asFile.absolutePath,
     )
+    // Read by path (the vectors) or the machine the tests run on (the image's Dockerfiles: JDK,
+    // system libraries, environment): declared here, so that a change to them runs the tests
+    // again instead of taking their results from the build cache.
+    test.inputs.files(
+        layout.projectDirectory.file("../../../design/vectors/colour.json"),
+        layout.projectDirectory.file("../../../design/vectors/person-colour.json"),
+        layout.projectDirectory.file("../../docker/Dockerfile.android"),
+        layout.projectDirectory.file("../../docker/Dockerfile.build"),
+    ).withPropertyName("vectorsAndImage").withPathSensitivity(PathSensitivity.RELATIVE)
     // Roborazzi writes a capture only when recording; the stories always write theirs.
     test.systemProperty("roborazzi.test.record", "true")
     providers.gradleProperty("semaphore.shotsDir").orNull?.let {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests release-parts.sh (the `Parts:` line, in temporary git repositories with tags),
-# release-version.sh, release-needs-build.sh, the release notes of a partial release, and that no
+# release-version.sh, previous-release.sh, release-needs-build.sh, the release notes of a partial release, and that no
 # app crate depends on a crate that counts for the other app only.
 #
 #   .github/scripts/test-release-parts.sh
@@ -346,33 +346,73 @@ for bad in 'v1.2.3-rc.1' 'v1.2' 'v01.2.3' 'v1.2.3;echo x' $'v1.2.3\nversion=9'; 
 done
 ok "anything else is refused, from a tag or an input"
 
+echo "== previous-release.sh"
+# previous <version> <expected>
+previous() {
+  local got
+  got="$("$SCRIPTS/previous-release.sh" "$1")" || fail "previous-release.sh $1 failed"
+  [ "$got" = "$2" ] || fail "previous release of $1: got '$got', not '$2'"
+}
+newrepo 0.9.0
+previous 0.9.0 ""
+previous 0.1.0 ""
+git tag v0.14.0; git tag v0.14.1; git tag v0.9.10
+git tag v0.20.0-rc.1; git tag native-v0.19.0; git tag v0.19; git tag v0.019.0
+# Tagged off this branch's line, where `git describe` can't find it.
+git checkout -q -b side; change backend/a; git add -A; git commit -qm side; git tag v0.16.1
+git checkout -q -; change backend/b; git add -A; git commit -qm main
+previous 0.17.0 v0.16.1
+previous 0.16.1 v0.14.1
+previous 0.14.1 v0.14.0
+previous 0.14.0 v0.9.10
+previous 0.9.10 v0.9.0
+previous 99.0.0 v0.16.1
+ok "the highest lower plain tag, on any branch, compared as numbers"
+for bad in v1.2.3 1.2 '1.2.3;echo x' $'1.2.3\nv9'; do
+  if "$SCRIPTS/previous-release.sh" "$bad" >"$work/out" 2>"$work/err"; then fail "version $bad was accepted"; fi
+done
+ok "a version that isn't X.Y.Z is refused"
+# shellcheck disable=SC2016
+grep -qF '.github/scripts/previous-release.sh "$version"' "$ROOT/.github/workflows/release.yml" \
+  || fail "release.yml doesn't use previous-release.sh"
+ok "release.yml uses it"
+
 echo "== release-needs-build.sh"
 needs() {
-  local want="$1"; shift
-  [ "$(printf '%s\n' "$@" | "$SCRIPTS/release-needs-build.sh")" = "$want" ] || fail "needs-build $*: not $want"
+  local want="$1" got; shift
+  got="$(printf '%s\n' "$@" | "$SCRIPTS/release-needs-build.sh")"
+  [ "$got" = "$want" ] || fail "needs-build $*: got $got, not $want"
 }
-needs false .github/scripts/release-notes.sh native/scripts/release-notes.sh backend/a
-needs false .github/scripts/release-parts.sh native/scripts/update-feed.sh
-needs true .github/scripts/combine-release.py
-needs true .github/scripts/release-notes.sh .github/workflows/release.yml
-needs true native/packaging/windows/a
-needs true native/scripts/assemble-release.py
-needs true ""
-ok "script-only changes skip the build; anything else builds"
+needs none .github/scripts/release-notes.sh native/scripts/release-notes.sh backend/a
+needs none .github/scripts/release-parts.sh native/scripts/update-feed.sh
+needs all .github/scripts/combine-release.py
+needs all .github/scripts/release-notes.sh .github/workflows/release.yml
+needs all native/scripts/assemble-release.py
+needs all native/packaging/update-signing-key.pub.pem
+needs all ""
+needs desktop native/packaging/windows/a .github/scripts/release-notes.sh backend/a
+needs desktop native/packaging/linux/a native/packaging/openh264/a
+needs all .github/workflows/native-package.yml
+needs android native/scripts/android.sh native/scripts/android-version-code.sh
+needs android native/packaging/android-release-cert.sha256 native/scripts/update-feed.sh
+needs all native/scripts/android.sh native/packaging/linux/a
+needs all native/scripts/android.sh .github/workflows/native-build-release.yml
+ok "script-only changes build nothing, one app's build that app, anything else both"
 listed="$(sed -n "/^  pull_request:/,/^concurrency:/s/^      - '\(.*\)'\$/\1/p" "$ROOT/.github/workflows/release.yml")"
 [ -n "$listed" ] || fail "no paths read from release.yml"
 while IFS= read -r path; do
   path="${path/\*\*/a}"
-  # A listed path is either built or a script the fixture tests cover: it builds alone, and it
-  # still builds (or not) when a covered script changed too.
+  # A listed path is either built or a script the fixture tests cover: alone, and next to a
+  # covered script, it builds (or not) the same.
   alone="$(echo "$path" | "$SCRIPTS/release-needs-build.sh")"
   both="$(printf '%s\n' "$path" .github/scripts/x | "$SCRIPTS/release-needs-build.sh")"
   case "$path" in
     .github/scripts/combine-release.py)
-      [ "$alone$both" = truetrue ] || fail "$path: it shapes the built release" ;;
+      [ "$alone $both" = "all all" ] || fail "$path: it shapes the built release" ;;
     .github/scripts/* | native/scripts/release-notes.sh | native/scripts/update-feed.sh)
-      [ "$alone$both" = falsefalse ] || fail "$path: a covered script builds" ;;
-    *) [ "$alone$both" = truetrue ] || fail "$path is on neither list of release-needs-build.sh" ;;
+      [ "$alone $both" = "none none" ] || fail "$path: a covered script builds" ;;
+    *) [ "$alone" != none ] && [ "$alone" = "$both" ] \
+      || fail "$path is on no list of release-needs-build.sh" ;;
   esac
 done <<<"$listed"
 ok "every path release.yml starts on is classified"
