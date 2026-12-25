@@ -156,6 +156,17 @@ impl DesktopCapturer {
         self.handle.set_max_frame_rate(max_frame_rate);
     }
 
+    /// Selects the source with this id, as [`start_capture`](Self::start_capture) does with the
+    /// one it is given.
+    ///
+    /// With the xdg portal, `start_capture` reads the selected id's restore token before it
+    /// returns, and the token the portal answers with is filed under the id selected by then
+    /// (with none, the capturer's own). libwebrtc never replaces a filed token, so a capturer
+    /// that restores a choice selects its own id once it has started. (Semaphore patch.)
+    pub fn select_source_id(&self, id: u64) -> bool {
+        self.handle.select_source(id)
+    }
+
     /// Retrieves a list of available capture sources.
     ///
     /// Returns a list of screens or windows that can be captured, depending

@@ -38,6 +38,7 @@ Every change to `webrtc-sys` and `libwebrtc` is marked `Semaphore patch` in the 
 | `src/native/openh264.rs`, `src/native/video_encoder_probe.rs` (new), `src/native/mod.rs`, `src/lib.rs` | `libwebrtc::native::openh264::{load, version}` and `libwebrtc::native::video_encoder_probe::encode` | The safe API over the OpenH264 and probe bridges above |
 | `src/native/mediafoundation.rs` (new), `src/native/mod.rs`, `src/lib.rs` | `libwebrtc::native::mediafoundation`: `compiled_in`, `available`, `encoder`, `probe`, `state`, `probe_pending`, `activation_count` | The safe API over the `webrtc-sys` Media Foundation bridge above; `activation_count` is what the test uses to prove factory creation activates no MFT |
 | `src/native/camera_capturer.rs` (new), `src/native/mod.rs`, `src/lib.rs` | `libwebrtc::native::camera_capturer`: `CameraCapturer::new(CameraBackend, timeout)`, `devices()`, `start(id, mode, on_frame)`, `stop()` | The safe API over the camera bridge. `CameraBackend::PipeWire { fd }` takes an fd that libwebrtc then owns (it passes it to `pw_context_connect_fd`); `None` asks the xdg camera portal, which a sandbox needs |
+| `src/desktop_capturer.rs` | `DesktopCapturer::select_source_id` | "Same as last time" in the share dialog ([#1034](https://github.com/semaphore-chat/semaphore-chat/issues/1034)). libwebrtc files the ScreenCast portal's restore token under a source id, sends it when a capturer starts with that id selected, and never replaces a filed one (`RestoreTokenManager::AddToken` inserts), so a restored share would keep the used token. Upstream selects a source only inside `start_capture`; selecting the capturer's own id just after it files the new token there instead. Whether the answer had a token is read from the portal's D-Bus signal in our own crate (`semaphore-media-livekit/src/video/portal_bus.rs`), because libwebrtc files the token it sent when the portal returns none |
 
 ## `patches/livekit.patch`
 
@@ -180,6 +181,6 @@ use the primary selection.
 3. Rebuild the patches: vendor the new versions unpatched into a scratch directory, then
    `diff -ruN a b` against the edited `vendor/` copy, with paths `a/...` and `b/...` (no
    timestamps). Then run `vendor.sh --check`.
-4. Run `scripts/capture-probe.sh` (screens and cameras, headless) and
+4. Run `scripts/capture-probe.sh` (screens, cameras and the portal's restore token, headless) and
    `scripts/in-image.sh sh scripts/check-webrtc-windows.sh -p semaphore-media-livekit --example capture_probe`.
    The `windows-link` CI job compiles the C++ for Windows.
