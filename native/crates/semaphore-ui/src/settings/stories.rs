@@ -20,7 +20,7 @@ use gpui_kit::*;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearanceView, CAMERA_TEST_TRACK_SID, LoadState,
     NotificationSettings, NotificationSettingsView, PrivacyView, SessionRow, SessionsView,
-    ThemeIntensity, ThemeMode,
+    SignInMethodsView, ThemeIntensity, ThemeMode,
 };
 use semaphore_design::{Intensity, Mode};
 
@@ -354,6 +354,35 @@ fn sessions_story(view: SessionsView, notice: Option<(Severity, String)>, cx: &m
         settings
     })
     .into()
+}
+
+/// "Sign-in methods" above the device list.
+fn sign_in_methods_story(methods: SignInMethodsView, cx: &mut App) -> AnyView {
+    let view = sessions_story(sample_sessions(), None, cx);
+    let settings = view
+        .clone()
+        .downcast::<SessionsSettings>()
+        .expect("sessions");
+    settings.update(cx, |settings, cx| settings.set_sign_in_methods(methods, cx));
+    view
+}
+
+fn sign_in_methods(connected: bool, has_password: bool, passwords: bool) -> SignInMethodsView {
+    use semaphore_core::wording;
+    SignInMethodsView {
+        shown: true,
+        state: LoadState::Ready,
+        password_line: wording::password_line(has_password, passwords).into(),
+        provider_line: if connected {
+            wording::connected_line(Some("ada.lovelace@auth.northwind.example"))
+        } else {
+            wording::NOT_CONNECTED.into()
+        },
+        connected,
+        note: wording::sign_in_methods_note(connected, has_password, passwords).map(str::to_owned),
+        change_url: (has_password && (!connected || passwords))
+            .then(|| "https://chat.example.com/#/settings/sessions".into()),
+    }
 }
 
 pub(crate) fn sample_desktop(links: LinkHandler) -> DesktopAppState {
@@ -909,6 +938,45 @@ pub fn stories() -> Vec<Story> {
             )
         }),
         // Sessions.
+        Story::new("settings-sessions-sign-in-connected", |_, _, cx| {
+            sign_in_methods_story(sign_in_methods(true, true, true), cx)
+        }),
+        Story::new("settings-sessions-sign-in-not-connected", |_, _, cx| {
+            sign_in_methods_story(sign_in_methods(false, true, true), cx)
+        }),
+        Story::new("settings-sessions-sign-in-provider-only", |_, _, cx| {
+            sign_in_methods_story(sign_in_methods(true, false, false), cx)
+        }),
+        Story::new("settings-sessions-sign-in-light", |_, _, cx| {
+            crate::stories::light_theme(cx);
+            sign_in_methods_story(sign_in_methods(true, true, true), cx)
+        }),
+        Story::new("settings-sessions-sign-in-loading", |_, _, cx| {
+            sign_in_methods_story(
+                SignInMethodsView {
+                    shown: true,
+                    ..Default::default()
+                },
+                cx,
+            )
+        }),
+        Story::new("settings-sessions-sign-in-failed", |_, _, cx| {
+            sign_in_methods_story(
+                SignInMethodsView {
+                    shown: true,
+                    state: LoadState::Failed {
+                        error: semaphore_core::model::ErrorView {
+                            code: "INTERNAL".into(),
+                            message: "boom".into(),
+                            retryable: true,
+                            retry_after_ms: None,
+                        },
+                    },
+                    ..Default::default()
+                },
+                cx,
+            )
+        }),
         Story::new("settings-sessions-loading", |_, _, cx| {
             sessions_story(SessionsView::default(), None, cx)
         }),

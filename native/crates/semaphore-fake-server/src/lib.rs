@@ -1029,6 +1029,15 @@ impl FakeServer {
         self.approve(code_challenge, false)
     }
 
+    /// Connects the user to the sign-in provider, with or without a password of their own.
+    pub fn link_to_provider(&self, user_id: &str, has_password: bool) {
+        let mut accounts = lock(&self.inner.accounts);
+        accounts.provider_linked.insert(user_id.to_owned());
+        if !has_password {
+            accounts.no_password.insert(user_id.to_owned());
+        }
+    }
+
     /// As `approve_desktop`, but the approving session has since ended, so redeeming fails.
     pub fn approve_desktop_with_revoked_approver(&self, code_challenge: &str) -> String {
         self.approve(code_challenge, true)

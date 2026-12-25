@@ -12,10 +12,11 @@ use crate::cache::{CacheValue, keys};
 use crate::client::{Core, State};
 use crate::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, ErrorView, InstancePermissionsView,
-    LoadState, PrivacyView, ProfileUpload, Rgb, SessionRow, SessionsView, ThemeIntensity,
-    ThemeMode, ViewKey,
+    LoadState, PrivacyView, ProfileUpload, Rgb, SessionRow, SessionsView, SignInMethodsView,
+    ThemeIntensity, ThemeMode, ViewKey,
 };
 use crate::platform::CoreError;
+use crate::wording;
 use semaphore_wire::enums::RbacAction;
 use semaphore_wire::enums::{
     AccentColor as WireAccent, ThemeIntensity as WireIntensity, ThemeMode as WireMode,
@@ -95,6 +96,11 @@ fn wire_intensity(intensity: ThemeIntensity) -> WireIntensity {
         ThemeIntensity::Balanced => WireIntensity::Balanced,
         ThemeIntensity::Vibrant => WireIntensity::Vibrant,
     }
+}
+
+/// A page of the server's web app, which routes in the fragment.
+pub(crate) fn web_url(server_url: &str, path: &str) -> String {
+    format!("{}/#{path}", server_url.trim_end_matches('/'))
 }
 
 fn session_row(session: &wire::SessionInfoDto, busy: bool) -> SessionRow {
@@ -214,6 +220,59 @@ impl Core {
                 state: state.query_load_state(&key),
                 sessions,
                 revoking_others: state.w3.revoking_others > 0,
+            }
+        })
+    }
+
+    /// How this account can sign in, for Settings > Sessions. Changing it is the web page's job
+    /// (`change_url`). `ViewKey::Sessions` says when to read again.
+    pub fn sign_in_methods(&self) -> SignInMethodsView {
+        self.write(|state, now| {
+            let Some(server) = state.auth.server_info.clone() else {
+                return SignInMethodsView::default();
+            };
+            if server.provider.is_none() {
+                return SignInMethodsView::default();
+            }
+            let key = keys::op(keys::SIGN_IN_METHODS);
+            let old = state.cache.get(&key).is_some_and(|entry| {
+                !entry.stale && now.saturating_sub(entry.fetched_at_ms) > SESSIONS_STALE_MS
+            });
+            if old {
+                state.invalidate(&key);
+            }
+            state.ensure_query(key.clone());
+            let loading = SignInMethodsView {
+                shown: true,
+                state: state.query_load_state(&key),
+                ..Default::default()
+            };
+            let Some(methods) = state.cache.sign_in_methods(&key) else {
+                return loading;
+            };
+            let Some(provider) = methods.provider.as_ref() else {
+                return SignInMethodsView::default();
+            };
+            let (linked, has_password, passwords) = (
+                provider.linked,
+                methods.has_password,
+                methods.password_sign_in,
+            );
+            SignInMethodsView {
+                password_line: wording::password_line(has_password, passwords).to_owned(),
+                provider_line: if linked {
+                    wording::connected_line(provider.label.as_deref())
+                } else {
+                    wording::NOT_CONNECTED.to_owned()
+                },
+                connected: linked,
+                note: wording::sign_in_methods_note(linked, has_password, passwords)
+                    .map(str::to_owned),
+                // As the web offers its button: connecting and disconnecting ask for the
+                // password, and disconnecting needs passwords on.
+                change_url: (has_password && (!linked || passwords))
+                    .then(|| web_url(&server.url, "/settings/sessions")),
+                ..loading
             }
         })
     }

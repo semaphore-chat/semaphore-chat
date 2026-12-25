@@ -313,6 +313,12 @@ impl Core {
             keys::NOTIFICATIONS => self.fetch_notifications().await?,
             keys::NOTIFY_SETTINGS => self.fetch_notify_settings().await?,
             keys::CHANNEL_LEVEL => self.fetch_channel_level(id).await?,
+            keys::SIGN_IN_METHODS => CacheValue::SignInMethods(Box::new(
+                backend
+                    .auth_methods_controller_methods()
+                    .await
+                    .map_err(failed)?,
+            )),
             keys::SESSIONS => CacheValue::Sessions(
                 backend
                     .auth_controller_get_sessions()

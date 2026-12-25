@@ -72,8 +72,19 @@ pub fn attachment_limit(
     }
 }
 
-/// What a server says about itself before anyone signs in.
+/// The server's own sign-in provider (`PublicSettingsResponseDto::oidc`), when it has one on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderInfo {
+    /// The button's words, the admin's own.
+    pub button_text: String,
+    /// The web page starts the provider sign-in by itself. The apps don't.
+    pub auto_launch: bool,
+    /// The web address the provider sign-in starts at.
+    pub start_url: String,
+}
+
+/// What a server says about itself before anyone signs in.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerInfo {
     /// The URL requests go to, as it was normalised.
     pub url: String,
@@ -99,6 +110,35 @@ pub struct ServerInfo {
     /// /onboarding/status`'s `needsSetup`, read by `Core::probe_server`). The native app doesn't
     /// set an instance up: the connect screen says so and offers to open `url` in the browser.
     pub needs_setup: bool,
+    /// A username and password can sign in (`passwordSignIn`). True from a server older than
+    /// the field, which always takes them.
+    pub password_sign_in: bool,
+    /// The sign-in provider that is on. `None`: none, or an older server.
+    pub provider: Option<ProviderInfo>,
+    /// The server is new enough to have a sign-in provider at all, on or not: it has the owner's
+    /// "Sign-in" settings.
+    pub provider_support: bool,
+}
+
+impl Default for ServerInfo {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            name: None,
+            max_file_bytes: None,
+            attachment_type_caps: None,
+            max_message_length: 0,
+            password_reset: false,
+            registration: RegistrationMode::default(),
+            browser_sign_in: false,
+            app_browser_sign_in: false,
+            gif_search: false,
+            needs_setup: false,
+            password_sign_in: true,
+            provider: None,
+            provider_support: false,
+        }
+    }
 }
 
 impl ServerInfo {
@@ -128,7 +168,9 @@ impl ServerInfo {
                 .max_message_length
                 .and_then(|length| u32::try_from(length).ok())
                 .unwrap_or(0),
-            password_reset: settings.password_reset_enabled,
+            // A reset sets a password, which is no use while passwords can't sign in.
+            password_reset: settings.password_reset_enabled
+                && settings.password_sign_in.unwrap_or(true),
             registration: match settings.registration_mode {
                 semaphore_wire::enums::RegistrationMode::Open => RegistrationMode::Open,
                 semaphore_wire::enums::RegistrationMode::Closed => RegistrationMode::Closed,
@@ -139,6 +181,13 @@ impl ServerInfo {
             app_browser_sign_in: settings.app_browser_login.unwrap_or(false),
             gif_search: settings.gif_search_enabled,
             needs_setup,
+            password_sign_in: settings.password_sign_in.unwrap_or(true),
+            provider: settings.oidc.as_ref().map(|oidc| ProviderInfo {
+                button_text: oidc.button_text.clone(),
+                auto_launch: oidc.auto_launch,
+                start_url: oidc.start_url.clone(),
+            }),
+            provider_support: settings.password_sign_in.is_some(),
         }
     }
 }
@@ -205,6 +254,54 @@ mod tests {
     fn a_server_without_caps_leaves_the_instance_limit() {
         assert_eq!(attachment_limit(Some(7), None, "image/png"), Some(7));
         assert_eq!(attachment_limit(None, None, "image/png"), None);
+    }
+
+    fn read_settings(extra: serde_json::Value) -> ServerInfo {
+        let mut json = serde_json::json!({
+            "name": "n", "registrationMode": "OPEN", "maxFileSizeBytes": 10,
+            "passwordResetEnabled": true, "desktopBrowserLogin": true,
+            "gifSearchEnabled": false,
+        });
+        for (key, value) in extra.as_object().expect("an object") {
+            json[key] = value.clone();
+        }
+        let settings = serde_json::from_value(json).expect("decodes");
+        ServerInfo::from_settings("u".into(), &settings, false)
+    }
+
+    #[test]
+    fn an_older_server_takes_passwords_and_has_no_provider() {
+        let info = read_settings(serde_json::json!({}));
+        assert!(info.password_sign_in);
+        assert!(info.password_reset);
+        assert_eq!(info.provider, None);
+        assert!(!info.provider_support);
+    }
+
+    #[test]
+    fn a_new_server_with_the_provider_off() {
+        let info = read_settings(serde_json::json!({ "passwordSignIn": true, "oidc": null }));
+        assert!(info.password_sign_in && info.provider_support);
+        assert_eq!(info.provider, None);
+    }
+
+    #[test]
+    fn a_provider_beside_passwords_and_alone() {
+        let oidc = serde_json::json!({
+            "buttonText": "Sign in with Acme", "autoLaunch": true,
+            "startUrl": "https://chat.example.com/#/login",
+        });
+        for passwords in [true, false] {
+            let info = read_settings(
+                serde_json::json!({ "passwordSignIn": passwords, "oidc": oidc.clone() }),
+            );
+            assert_eq!(info.password_sign_in, passwords);
+            assert_eq!(info.password_reset, passwords);
+            let provider = info.provider.expect("a provider");
+            assert_eq!(provider.button_text, "Sign in with Acme");
+            assert!(provider.auto_launch);
+            assert_eq!(provider.start_url, "https://chat.example.com/#/login");
+        }
     }
 
     #[test]

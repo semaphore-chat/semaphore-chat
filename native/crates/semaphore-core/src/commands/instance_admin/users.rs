@@ -19,10 +19,11 @@ use crate::commands::community_admin::OpKey;
 use crate::commands::instance_admin::W6Value;
 use crate::model::{
     AdminActionKind, AdminNotAllowed, AdminUserActions, AdminUserQuery, AdminUserRolesView,
-    AdminUserRow, AdminUserView, AdminUsersView, InstanceAdminCaps, InstanceRoleRef, UserView,
-    ViewKey,
+    AdminUserRow, AdminUserView, AdminUsersView, InstanceAdminCaps, InstanceRoleRef,
+    RemoveProviderLink, UserView, ViewKey,
 };
 use crate::platform::CoreError;
+use crate::wording;
 use semaphore_wire::enums::{BooleanString, InstanceRole};
 use semaphore_wire::events::ServerEvent;
 use semaphore_wire::types as wire;
@@ -324,6 +325,34 @@ impl State {
             banned: user.banned,
             actions: self.admin_user_actions(&user.id),
         };
+        let actions = user_actions(&self.admin_actor(), &target);
+        let server = self.auth.server_info.as_ref();
+        let provider = server.is_some_and(|info| info.provider.is_some());
+        let passwords = server.is_none_or(|info| info.password_sign_in);
+        let linked = user.linked.unwrap_or(false);
+        let has_password = user.has_password.unwrap_or(true);
+        let mut sign_in_notes = Vec::new();
+        if linked {
+            sign_in_notes.push(wording::LINKED_TO_PROVIDER.to_owned());
+        }
+        if !has_password {
+            sign_in_notes.push(wording::NO_PASSWORD.to_owned());
+        }
+        // Who may reset a password may remove a link; the server refuses an owner removing their
+        // own while passwords are off.
+        let own_owner = user.id == self.me_id() && target.is_owner;
+        let remove_link = (linked && actions.reset_password.is_none() && (passwords || !own_owner))
+            .then(|| RemoveProviderLink {
+                title: format!(
+                    "Remove {}'s provider link?",
+                    user.display_name
+                        .as_deref()
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or(&user.username)
+                ),
+                description: wording::remove_provider_link_description(has_password, passwords),
+                confirm: "Remove link".to_owned(),
+            });
         AdminUserRow {
             user: UserView {
                 id: user.id.clone(),
@@ -339,7 +368,10 @@ impl State {
             last_seen_ms: user.last_seen.map(|at| at.as_millisecond()),
             storage_used_bytes: user.storage_used_bytes.max(0) as u64,
             storage_quota_bytes: user.storage_quota_bytes.max(0) as u64,
-            actions: user_actions(&self.admin_actor(), &target),
+            actions,
+            sign_in_notes,
+            remove_link,
+            delete_warning: provider.then(|| wording::DELETE_WITH_PROVIDER.to_owned()),
         }
     }
 
@@ -800,6 +832,33 @@ impl Core {
         let result = services
             .backend
             .user_controller_set_user_password(user_id.clone(), body)
+            .await;
+        self.w5a_settle(
+            epoch,
+            &view,
+            change,
+            result,
+            |state, _, user| state.put_admin_user(user),
+            |_| {},
+        )
+        .map(|_| ())
+    }
+
+    /// Disconnects the user from the sign-in provider. It signs them out everywhere.
+    pub async fn remove_provider_link(&self, user_id: String) -> Result<(), CoreError> {
+        let view = OpKey::new(
+            ViewKey::AdminUser {
+                user_id: user_id.clone(),
+            },
+            AdminActionKind::RemoveProviderLink,
+            Some(user_id.clone()),
+        );
+        // A link is removed by whoever may reset the password.
+        self.assert_user_action(&view, &user_id, |actions| actions.reset_password)?;
+        let (services, epoch, change) = self.w5a_begin(&view, "removing a provider link")?;
+        let result = services
+            .backend
+            .user_controller_remove_provider_link(user_id.clone())
             .await;
         self.w5a_settle(
             epoch,

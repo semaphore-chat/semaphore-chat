@@ -230,6 +230,8 @@ private fun AdminPage.section(): InstanceAdminSection = when (this) {
     AdminPage.ROLES -> InstanceAdminSection.Roles
     AdminPage.STORAGE -> InstanceAdminSection.Storage
     AdminPage.SETTINGS -> InstanceAdminSection.Settings
+    // No Sign-in section here yet.
+    AdminPage.SIGN_IN -> InstanceAdminSection.Settings
 }
 
 private fun AttentionSeverity.level(): AttentionLevel =

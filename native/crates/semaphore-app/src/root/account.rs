@@ -1156,7 +1156,11 @@ impl AppRoot {
             return;
         }
         let view = core.sessions();
-        tab.update(cx, |tab, cx| tab.set_view(view, cx));
+        let methods = core.sign_in_methods();
+        tab.update(cx, |tab, cx| {
+            tab.set_view(view, cx);
+            tab.set_sign_in_methods(methods, cx);
+        });
     }
 
     fn on_sessions(
@@ -1211,6 +1215,7 @@ impl AppRoot {
                 },
             ),
             SessionsEvent::Retry => core.retry_failed(),
+            SessionsEvent::ChangeSignIn { url } => crate::open_url(&url, cx),
         }
     }
 

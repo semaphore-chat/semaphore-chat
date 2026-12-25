@@ -9,6 +9,10 @@ use super::{BackendResult, unsupported};
 #[async_trait]
 pub trait InstanceAdminBackend: Send + Sync {
     /// `GET /instance/settings` (READ_INSTANCE_SETTINGS).
+    /// Owner only. A server older than the sign-in provider answers 404.
+    async fn oidc_settings_controller_get(&self) -> BackendResult<wire::OidcSettingsResponseDto> {
+        Err(unsupported("reading the sign-in settings"))
+    }
     async fn instance_controller_get_settings(
         &self,
     ) -> BackendResult<wire::InstanceSettingsResponseDto> {

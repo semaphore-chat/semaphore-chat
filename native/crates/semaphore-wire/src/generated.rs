@@ -258,6 +258,15 @@ pub mod enums {
             SoundboardNotInCall = "SOUNDBOARD_NOT_IN_CALL",
             SoundboardServerMuted = "SOUNDBOARD_SERVER_MUTED",
             SoundboardDeafened = "SOUNDBOARD_DEAFENED",
+            PasswordSignInOff = "PASSWORD_SIGN_IN_OFF",
+            NoPassword = "NO_PASSWORD",
+            OidcOff = "OIDC_OFF",
+            OidcFlowExpired = "OIDC_FLOW_EXPIRED",
+            OidcProviderFailed = "OIDC_PROVIDER_FAILED",
+            OidcAlreadyLinked = "OIDC_ALREADY_LINKED",
+            OidcNotLinked = "OIDC_NOT_LINKED",
+            OidcNoNewAccounts = "OIDC_NO_NEW_ACCOUNTS",
+            UsernameTaken = "USERNAME_TAKEN",
         }
     }
 
@@ -741,6 +750,13 @@ pub mod types {
         pub display_name: ::std::option::Option<::std::string::String>,
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub email: ::std::option::Option<::std::string::String>,
+        ///False: the account signs in at the provider only. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "hasPassword",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub has_password: ::std::option::Option<bool>,
         pub id: ::std::string::String,
         #[serde(
             rename = "lastSeen",
@@ -748,6 +764,9 @@ pub mod types {
             default
         )]
         pub last_seen: ::std::option::Option<::jiff::Timestamp>,
+        ///True: the account is linked to a sign-in provider. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub linked: ::std::option::Option<bool>,
         pub role: semaphore_wire::enums::InstanceRole,
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub status: ::std::option::Option<::std::string::String>,
@@ -1209,6 +1228,28 @@ pub mod types {
                 })
         }
     }
+    ///`AuthMethodsProviderDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct AuthMethodsProviderDto {
+        #[serde(rename = "buttonText")]
+        pub button_text: ::std::string::String,
+        ///The email or name at the provider.
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub label: ::std::option::Option<::std::string::String>,
+        ///Whether this account is linked to the provider.
+        pub linked: bool,
+    }
+    ///`AuthMethodsResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct AuthMethodsResponseDto {
+        #[serde(rename = "hasPassword")]
+        pub has_password: bool,
+        #[serde(rename = "passwordSignIn")]
+        pub password_sign_in: bool,
+        ///Null while provider sign-in is off.
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub provider: ::std::option::Option<AuthMethodsProviderDto>,
+    }
     ///`AuthorizeDesktopLoginRequestDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct AuthorizeDesktopLoginRequestDto {
@@ -1217,8 +1258,16 @@ pub mod types {
         pub code_challenge: AuthorizeDesktopLoginRequestDtoCodeChallenge,
         #[serde(rename = "codeChallengeMethod")]
         pub code_challenge_method: semaphore_wire::enums::CodeChallengeMethod,
-        ///The account's password: approving a new device needs more than a session.
-        pub password: AuthorizeDesktopLoginRequestDtoPassword,
+        ///Instead of the password: the `flow` of a sign-in at the provider made for this code challenge, in this session, in the last 5 minutes.
+        #[serde(
+            rename = "oidcFlow",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub oidc_flow: ::std::option::Option<AuthorizeDesktopLoginRequestDtoOidcFlow>,
+        ///The account's password: approving a new device needs more than a session. Either this or `oidcFlow`.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub password: ::std::option::Option<AuthorizeDesktopLoginRequestDtoPassword>,
     }
     ///PKCE S256 code challenge: base64url SHA-256 of the desktop app's code verifier
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -1276,7 +1325,61 @@ pub mod types {
                 })
         }
     }
-    ///The account's password: approving a new device needs more than a session.
+    ///Instead of the password: the `flow` of a sign-in at the provider made for this code challenge, in this session, in the last 5 minutes.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct AuthorizeDesktopLoginRequestDtoOidcFlow(::std::string::String);
+    impl ::std::ops::Deref for AuthorizeDesktopLoginRequestDtoOidcFlow {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<AuthorizeDesktopLoginRequestDtoOidcFlow> for ::std::string::String {
+        fn from(value: AuthorizeDesktopLoginRequestDtoOidcFlow) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for AuthorizeDesktopLoginRequestDtoOidcFlow {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[A-Za-z0-9_-]{43}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z0-9_-]{43}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for AuthorizeDesktopLoginRequestDtoOidcFlow {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for AuthorizeDesktopLoginRequestDtoOidcFlow {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for AuthorizeDesktopLoginRequestDtoOidcFlow {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///The account's password: approving a new device needs more than a session. Either this or `oidcFlow`.
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct AuthorizeDesktopLoginRequestDtoPassword(::std::string::String);
@@ -1712,17 +1815,66 @@ pub mod types {
         #[serde(rename = "communityId")]
         pub community_id: ::std::string::String,
     }
-    ///`ClearNotificationDataResponseDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct ClearNotificationDataResponseDto {
-        pub message: ::std::string::String,
-        #[serde(rename = "notificationsDeleted")]
-        pub notifications_deleted: i64,
-        #[serde(rename = "overridesDeleted")]
-        pub overrides_deleted: i64,
-        #[serde(rename = "settingsDeleted")]
-        pub settings_deleted: i64,
-        pub success: bool,
+    ///`CheckOidcProviderDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+    pub struct CheckOidcProviderDto {
+        ///Left out: the saved one.
+        #[serde(
+            rename = "issuerUrl",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub issuer_url: ::std::option::Option<CheckOidcProviderDtoIssuerUrl>,
+    }
+    ///Left out: the saved one.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CheckOidcProviderDtoIssuerUrl(::std::string::String);
+    impl ::std::ops::Deref for CheckOidcProviderDtoIssuerUrl {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CheckOidcProviderDtoIssuerUrl> for ::std::string::String {
+        fn from(value: CheckOidcProviderDtoIssuerUrl) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CheckOidcProviderDtoIssuerUrl {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 2048usize {
+                return Err("longer than 2048 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CheckOidcProviderDtoIssuerUrl {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CheckOidcProviderDtoIssuerUrl {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CheckOidcProviderDtoIssuerUrl {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`ClipResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -2816,27 +2968,6 @@ pub mod types {
                 })
         }
     }
-    ///`CreateThreadReplyBodyDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct CreateThreadReplyBodyDto {
-        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-        pub attachments: ::std::vec::Vec<::std::string::String>,
-        /**The sender's id for this send (a UUID). Retrying with the same one returns
-        the same message instead of creating another.*/
-        #[serde(
-            rename = "clientNonce",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub client_nonce: ::std::option::Option<::uuid::Uuid>,
-        #[serde(
-            rename = "pendingAttachments",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub pending_attachments: ::std::option::Option<u64>,
-        pub spans: ::std::vec::Vec<CreateMessageSpanDto>,
-    }
     ///`CreateTokenDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct CreateTokenDto {
@@ -3083,35 +3214,6 @@ pub mod types {
         pub file_id: ::std::string::String,
         pub id: ::std::string::String,
         pub name: ::std::string::String,
-    }
-    ///`DebugNotificationResponseDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct DebugNotificationResponseDto {
-        pub message: ::std::string::String,
-        pub notification: NotificationDto,
-        pub success: bool,
-    }
-    ///`DebugPushSubscriptionDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct DebugPushSubscriptionDto {
-        #[serde(rename = "createdAt")]
-        pub created_at: ::jiff::Timestamp,
-        pub endpoint: ::std::string::String,
-        pub id: ::std::string::String,
-        #[serde(
-            rename = "userAgent",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub user_agent: ::std::option::Option<::std::string::String>,
-    }
-    ///`DebugSubscriptionsResponseDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct DebugSubscriptionsResponseDto {
-        pub count: i64,
-        #[serde(rename = "pushEnabled")]
-        pub push_enabled: bool,
-        pub subscriptions: ::std::vec::Vec<DebugPushSubscriptionDto>,
     }
     ///`DeclineDmVoiceCallResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -4211,6 +4313,13 @@ pub mod types {
         #[serde(rename = "maxFileSizeBytes")]
         pub max_file_size_bytes: i64,
         pub name: ::std::string::String,
+        ///Read-only here: PATCH instance/settings can't change it. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "passwordSignIn",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub password_sign_in: ::std::option::Option<bool>,
         #[serde(rename = "registrationMode")]
         pub registration_mode: semaphore_wire::enums::RegistrationMode,
         #[serde(rename = "updatedAt")]
@@ -4345,16 +4454,6 @@ pub mod types {
     pub struct KickUserDto {
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub reason: ::std::option::Option<::std::string::String>,
-    }
-    ///`LastReadResponseDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct LastReadResponseDto {
-        #[serde(
-            rename = "lastReadMessageId",
-            deserialize_with = "::std::option::Option::deserialize",
-            default
-        )]
-        pub last_read_message_id: ::std::option::Option<::std::string::String>,
     }
     ///`LinkPreviewDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -5057,6 +5156,1052 @@ pub mod types {
         pub direct_message_group_id: ::std::option::Option<::std::string::String>,
         pub scope: semaphore_wire::enums::NotificationsReadScope,
     }
+    ///`OidcControllerCreateXClientType`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum OidcControllerCreateXClientType {
+        #[serde(rename = "web")]
+        Web,
+        #[serde(rename = "electron")]
+        Electron,
+        #[serde(rename = "desktop-native")]
+        DesktopNative,
+        #[serde(rename = "mobile-native")]
+        MobileNative,
+    }
+    impl ::std::fmt::Display for OidcControllerCreateXClientType {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Web => f.write_str("web"),
+                Self::Electron => f.write_str("electron"),
+                Self::DesktopNative => f.write_str("desktop-native"),
+                Self::MobileNative => f.write_str("mobile-native"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for OidcControllerCreateXClientType {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "web" => Ok(Self::Web),
+                "electron" => Ok(Self::Electron),
+                "desktop-native" => Ok(Self::DesktopNative),
+                "mobile-native" => Ok(Self::MobileNative),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcControllerCreateXClientType {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerCreateXClientType {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    ///`OidcControllerCreateXDeviceName`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcControllerCreateXDeviceName(::std::string::String);
+    impl ::std::ops::Deref for OidcControllerCreateXDeviceName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcControllerCreateXDeviceName> for ::std::string::String {
+        fn from(value: OidcControllerCreateXDeviceName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcControllerCreateXDeviceName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 64usize {
+                return Err("longer than 64 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcControllerCreateXDeviceName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerCreateXDeviceName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcControllerCreateXDeviceName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`OidcControllerLinkExistingXClientType`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum OidcControllerLinkExistingXClientType {
+        #[serde(rename = "web")]
+        Web,
+        #[serde(rename = "electron")]
+        Electron,
+        #[serde(rename = "desktop-native")]
+        DesktopNative,
+        #[serde(rename = "mobile-native")]
+        MobileNative,
+    }
+    impl ::std::fmt::Display for OidcControllerLinkExistingXClientType {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Web => f.write_str("web"),
+                Self::Electron => f.write_str("electron"),
+                Self::DesktopNative => f.write_str("desktop-native"),
+                Self::MobileNative => f.write_str("mobile-native"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for OidcControllerLinkExistingXClientType {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "web" => Ok(Self::Web),
+                "electron" => Ok(Self::Electron),
+                "desktop-native" => Ok(Self::DesktopNative),
+                "mobile-native" => Ok(Self::MobileNative),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcControllerLinkExistingXClientType {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerLinkExistingXClientType {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    ///`OidcControllerLinkExistingXDeviceName`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcControllerLinkExistingXDeviceName(::std::string::String);
+    impl ::std::ops::Deref for OidcControllerLinkExistingXDeviceName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcControllerLinkExistingXDeviceName> for ::std::string::String {
+        fn from(value: OidcControllerLinkExistingXDeviceName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcControllerLinkExistingXDeviceName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 64usize {
+                return Err("longer than 64 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcControllerLinkExistingXDeviceName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerLinkExistingXDeviceName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcControllerLinkExistingXDeviceName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`OidcControllerResolveXClientType`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum OidcControllerResolveXClientType {
+        #[serde(rename = "web")]
+        Web,
+        #[serde(rename = "electron")]
+        Electron,
+        #[serde(rename = "desktop-native")]
+        DesktopNative,
+        #[serde(rename = "mobile-native")]
+        MobileNative,
+    }
+    impl ::std::fmt::Display for OidcControllerResolveXClientType {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Web => f.write_str("web"),
+                Self::Electron => f.write_str("electron"),
+                Self::DesktopNative => f.write_str("desktop-native"),
+                Self::MobileNative => f.write_str("mobile-native"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for OidcControllerResolveXClientType {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "web" => Ok(Self::Web),
+                "electron" => Ok(Self::Electron),
+                "desktop-native" => Ok(Self::DesktopNative),
+                "mobile-native" => Ok(Self::MobileNative),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcControllerResolveXClientType {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerResolveXClientType {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    ///`OidcControllerResolveXDeviceName`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcControllerResolveXDeviceName(::std::string::String);
+    impl ::std::ops::Deref for OidcControllerResolveXDeviceName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcControllerResolveXDeviceName> for ::std::string::String {
+        fn from(value: OidcControllerResolveXDeviceName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcControllerResolveXDeviceName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 64usize {
+                return Err("longer than 64 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcControllerResolveXDeviceName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcControllerResolveXDeviceName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcControllerResolveXDeviceName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`OidcCreateAccountRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OidcCreateAccountRequestDto {
+        pub flow: ::std::string::String,
+        ///An instance invite: the account joins its communities.
+        #[serde(
+            rename = "inviteCode",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub invite_code: ::std::option::Option<OidcCreateAccountRequestDtoInviteCode>,
+        pub username: OidcCreateAccountRequestDtoUsername,
+    }
+    ///An instance invite: the account joins its communities.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcCreateAccountRequestDtoInviteCode(::std::string::String);
+    impl ::std::ops::Deref for OidcCreateAccountRequestDtoInviteCode {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcCreateAccountRequestDtoInviteCode> for ::std::string::String {
+        fn from(value: OidcCreateAccountRequestDtoInviteCode) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcCreateAccountRequestDtoInviteCode {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 255usize {
+                return Err("longer than 255 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcCreateAccountRequestDtoInviteCode {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcCreateAccountRequestDtoInviteCode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcCreateAccountRequestDtoInviteCode {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`OidcCreateAccountRequestDtoUsername`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcCreateAccountRequestDtoUsername(::std::string::String);
+    impl ::std::ops::Deref for OidcCreateAccountRequestDtoUsername {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcCreateAccountRequestDtoUsername> for ::std::string::String {
+        fn from(value: OidcCreateAccountRequestDtoUsername) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcCreateAccountRequestDtoUsername {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 32usize {
+                return Err("longer than 32 characters".into());
+            }
+            if value.chars().count() < 2usize {
+                return Err("shorter than 2 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[a-zA-Z0-9_-]+$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-zA-Z0-9_-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcCreateAccountRequestDtoUsername {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcCreateAccountRequestDtoUsername {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcCreateAccountRequestDtoUsername {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`OidcFlowRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OidcFlowRequestDto {
+        pub flow: ::std::string::String,
+    }
+    ///`OidcLinkExistingRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OidcLinkExistingRequestDto {
+        pub flow: ::std::string::String,
+        pub password: OidcLinkExistingRequestDtoPassword,
+        pub username: OidcLinkExistingRequestDtoUsername,
+    }
+    ///`OidcLinkExistingRequestDtoPassword`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcLinkExistingRequestDtoPassword(::std::string::String);
+    impl ::std::ops::Deref for OidcLinkExistingRequestDtoPassword {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcLinkExistingRequestDtoPassword> for ::std::string::String {
+        fn from(value: OidcLinkExistingRequestDtoPassword) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcLinkExistingRequestDtoPassword {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcLinkExistingRequestDtoPassword {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcLinkExistingRequestDtoPassword {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcLinkExistingRequestDtoPassword {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`OidcLinkExistingRequestDtoUsername`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcLinkExistingRequestDtoUsername(::std::string::String);
+    impl ::std::ops::Deref for OidcLinkExistingRequestDtoUsername {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcLinkExistingRequestDtoUsername> for ::std::string::String {
+        fn from(value: OidcLinkExistingRequestDtoUsername) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcLinkExistingRequestDtoUsername {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcLinkExistingRequestDtoUsername {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcLinkExistingRequestDtoUsername {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcLinkExistingRequestDtoUsername {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`OidcProviderCheckResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OidcProviderCheckResponseDto {
+        ///Why discovery failed.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub error: ::std::option::Option<::std::string::String>,
+        #[serde(
+            rename = "hasUserInfo",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub has_user_info: ::std::option::Option<bool>,
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub issuer: ::std::option::Option<::std::string::String>,
+        pub ok: bool,
+        ///False: app sign-in may not be able to tell that a sign-in is fresh.
+        #[serde(
+            rename = "reportsAuthTime",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub reports_auth_time: ::std::option::Option<bool>,
+        #[serde(
+            rename = "signingAlgorithms",
+            default,
+            skip_serializing_if = "::std::vec::Vec::is_empty"
+        )]
+        pub signing_algorithms: ::std::vec::Vec<::std::string::String>,
+        #[serde(
+            rename = "tokenEndpointAuthMethod",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub token_endpoint_auth_method: ::std::option::Option<::std::string::String>,
+    }
+    ///`OidcResolveResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OidcResolveResponseDto {
+        ///`signedIn`: as in the answer of POST /auth/login.
+        #[serde(
+            rename = "accessToken",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub access_token: ::std::option::Option<::std::string::String>,
+        ///`newAccount`: false when only an existing account can be linked.
+        #[serde(
+            rename = "canCreate",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub can_create: ::std::option::Option<bool>,
+        ///`newAccount`: an account here has the provider's email.
+        #[serde(
+            rename = "emailInUse",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub email_in_use: ::std::option::Option<bool>,
+        ///`newAccount`, `confirmLink`: the email or name at the provider.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub label: ::std::option::Option<::std::string::String>,
+        #[serde(
+            rename = "refreshToken",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub refresh_token: ::std::option::Option<::std::string::String>,
+        pub status: OidcResolveResponseDtoStatus,
+        ///`newAccount`: may be empty.
+        #[serde(
+            rename = "suggestedUsername",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub suggested_username: ::std::option::Option<::std::string::String>,
+    }
+    ///`OidcResolveResponseDtoStatus`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum OidcResolveResponseDtoStatus {
+        #[serde(rename = "signedIn")]
+        SignedIn,
+        #[serde(rename = "newAccount")]
+        NewAccount,
+        #[serde(rename = "confirmLink")]
+        ConfirmLink,
+        #[serde(rename = "confirmed")]
+        Confirmed,
+    }
+    impl ::std::fmt::Display for OidcResolveResponseDtoStatus {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::SignedIn => f.write_str("signedIn"),
+                Self::NewAccount => f.write_str("newAccount"),
+                Self::ConfirmLink => f.write_str("confirmLink"),
+                Self::Confirmed => f.write_str("confirmed"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for OidcResolveResponseDtoStatus {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "signedIn" => Ok(Self::SignedIn),
+                "newAccount" => Ok(Self::NewAccount),
+                "confirmLink" => Ok(Self::ConfirmLink),
+                "confirmed" => Ok(Self::Confirmed),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcResolveResponseDtoStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcResolveResponseDtoStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    ///`OidcSettingsResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OidcSettingsResponseDto {
+        #[serde(rename = "accountsWithoutPassword")]
+        pub accounts_without_password: f64,
+        #[serde(
+            rename = "adminClaim",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub admin_claim: ::std::option::Option<::std::string::String>,
+        #[serde(rename = "autoLaunch")]
+        pub auto_launch: bool,
+        #[serde(rename = "autoRegister")]
+        pub auto_register: bool,
+        #[serde(rename = "buttonText")]
+        pub button_text: ::std::string::String,
+        #[serde(rename = "clientId")]
+        pub client_id: ::std::string::String,
+        ///A secret is stored but can't be read (JWT_SECRET changed): enter it again.
+        #[serde(rename = "clientSecretUnreadable")]
+        pub client_secret_unreadable: bool,
+        pub enabled: bool,
+        #[serde(rename = "hasClientSecret")]
+        pub has_client_secret: bool,
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub issuer: ::std::option::Option<::std::string::String>,
+        #[serde(rename = "issuerUrl")]
+        pub issuer_url: ::std::string::String,
+        #[serde(rename = "passwordSignIn")]
+        pub password_sign_in: bool,
+        #[serde(
+            rename = "publicUrl",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub public_url: ::std::option::Option<::std::string::String>,
+        ///PUBLIC_APP_URL is set, so `publicUrl` is not used.
+        #[serde(rename = "publicUrlFromEnvironment")]
+        pub public_url_from_environment: bool,
+        ///The address to register at the provider.
+        #[serde(
+            rename = "redirectUri",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub redirect_uri: ::std::option::Option<::std::string::String>,
+        pub scopes: ::std::string::String,
+        ///Whether the owner asking is linked to this provider.
+        #[serde(rename = "youAreLinked")]
+        pub you_are_linked: bool,
+    }
+    ///`OidcStartLinkedRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OidcStartLinkedRequestDto {
+        ///`confirm`: PKCE S256 challenge of the app to approve.
+        #[serde(
+            rename = "codeChallenge",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub code_challenge: ::std::option::Option<OidcStartLinkedRequestDtoCodeChallenge>,
+        ///`link`: the account's password.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub password: ::std::option::Option<OidcStartLinkedRequestDtoPassword>,
+        pub purpose: OidcStartLinkedRequestDtoPurpose,
+    }
+    ///`confirm`: PKCE S256 challenge of the app to approve.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcStartLinkedRequestDtoCodeChallenge(::std::string::String);
+    impl ::std::ops::Deref for OidcStartLinkedRequestDtoCodeChallenge {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcStartLinkedRequestDtoCodeChallenge> for ::std::string::String {
+        fn from(value: OidcStartLinkedRequestDtoCodeChallenge) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcStartLinkedRequestDtoCodeChallenge {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[A-Za-z0-9_-]{43}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z0-9_-]{43}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcStartLinkedRequestDtoCodeChallenge {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcStartLinkedRequestDtoCodeChallenge {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcStartLinkedRequestDtoCodeChallenge {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`link`: the account's password.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcStartLinkedRequestDtoPassword(::std::string::String);
+    impl ::std::ops::Deref for OidcStartLinkedRequestDtoPassword {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcStartLinkedRequestDtoPassword> for ::std::string::String {
+        fn from(value: OidcStartLinkedRequestDtoPassword) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcStartLinkedRequestDtoPassword {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcStartLinkedRequestDtoPassword {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcStartLinkedRequestDtoPassword {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcStartLinkedRequestDtoPassword {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`OidcStartLinkedRequestDtoPurpose`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum OidcStartLinkedRequestDtoPurpose {
+        #[serde(rename = "link")]
+        Link,
+        #[serde(rename = "confirm")]
+        Confirm,
+    }
+    impl ::std::fmt::Display for OidcStartLinkedRequestDtoPurpose {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Link => f.write_str("link"),
+                Self::Confirm => f.write_str("confirm"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for OidcStartLinkedRequestDtoPurpose {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "link" => Ok(Self::Link),
+                "confirm" => Ok(Self::Confirm),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcStartLinkedRequestDtoPurpose {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcStartLinkedRequestDtoPurpose {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    ///`OidcStartRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+    pub struct OidcStartRequestDto {
+        ///PKCE S256 challenge of a desktop or Android app waiting to be approved. The person then signs in at the provider again.
+        #[serde(
+            rename = "codeChallenge",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub code_challenge: ::std::option::Option<OidcStartRequestDtoCodeChallenge>,
+    }
+    ///PKCE S256 challenge of a desktop or Android app waiting to be approved. The person then signs in at the provider again.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcStartRequestDtoCodeChallenge(::std::string::String);
+    impl ::std::ops::Deref for OidcStartRequestDtoCodeChallenge {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcStartRequestDtoCodeChallenge> for ::std::string::String {
+        fn from(value: OidcStartRequestDtoCodeChallenge) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcStartRequestDtoCodeChallenge {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[A-Za-z0-9_-]{43}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z0-9_-]{43}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcStartRequestDtoCodeChallenge {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcStartRequestDtoCodeChallenge {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcStartRequestDtoCodeChallenge {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`OidcStartResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OidcStartResponseDto {
+        ///The attempt; it is bound to this browser by a cookie.
+        pub flow: ::std::string::String,
+        ///The provider's page to send the browser to.
+        pub url: ::std::string::String,
+    }
+    ///`OidcUnlinkRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OidcUnlinkRequestDto {
+        pub password: OidcUnlinkRequestDtoPassword,
+    }
+    ///`OidcUnlinkRequestDtoPassword`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct OidcUnlinkRequestDtoPassword(::std::string::String);
+    impl ::std::ops::Deref for OidcUnlinkRequestDtoPassword {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<OidcUnlinkRequestDtoPassword> for ::std::string::String {
+        fn from(value: OidcUnlinkRequestDtoPassword) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for OidcUnlinkRequestDtoPassword {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for OidcUnlinkRequestDtoPassword {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for OidcUnlinkRequestDtoPassword {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for OidcUnlinkRequestDtoPassword {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///`OnlineMemberDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct OnlineMemberDto {
@@ -5304,6 +6449,20 @@ pub mod types {
         )]
         pub valid_until: ::std::option::Option<::jiff::Timestamp>,
     }
+    ///`PublicOidcDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct PublicOidcDto {
+        ///Start the provider sign-in without waiting for a click.
+        #[serde(rename = "autoLaunch")]
+        pub auto_launch: bool,
+        ///The text for the sign-in button.
+        #[serde(rename = "buttonText")]
+        pub button_text: ::std::string::String,
+        /**The sign-in page on the server's own address. A page open on another
+        address goes there first: the sign-in cookie would not come back.*/
+        #[serde(rename = "startUrl")]
+        pub start_url: ::std::string::String,
+    }
     ///`PublicSettingsResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct PublicSettingsResponseDto {
@@ -5342,8 +6501,18 @@ pub mod types {
         )]
         pub max_message_length: ::std::option::Option<i64>,
         pub name: ::std::string::String,
+        ///Signing in with the server's own OpenID Connect provider; null = off.
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub oidc: ::std::option::Option<PublicOidcDto>,
         #[serde(rename = "passwordResetEnabled")]
         pub password_reset_enabled: bool,
+        ///Off: a password can't start a session and nobody can register with one. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "passwordSignIn",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub password_sign_in: ::std::option::Option<bool>,
         #[serde(rename = "registrationMode")]
         pub registration_mode: semaphore_wire::enums::RegistrationMode,
     }
@@ -5415,28 +6584,6 @@ pub mod types {
         pub enabled: bool,
         #[serde(rename = "subscriptionCount")]
         pub subscription_count: i64,
-    }
-    ///`PushSubscriptionInfoDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct PushSubscriptionInfoDto {
-        #[serde(rename = "createdAt")]
-        pub created_at: ::jiff::Timestamp,
-        ///Host of the push service; the full endpoint URL is never returned.
-        #[serde(
-            rename = "endpointHost",
-            deserialize_with = "::std::option::Option::deserialize",
-            default
-        )]
-        pub endpoint_host: ::std::option::Option<::std::string::String>,
-        pub id: ::std::string::String,
-        #[serde(rename = "updatedAt")]
-        pub updated_at: ::jiff::Timestamp,
-        #[serde(
-            rename = "userAgent",
-            deserialize_with = "::std::option::Option::deserialize",
-            default
-        )]
-        pub user_agent: ::std::option::Option<::std::string::String>,
     }
     ///`PushSubscriptionKeys`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -6362,18 +7509,6 @@ pub mod types {
         )]
         pub retry_after_ms: ::std::option::Option<f64>,
         pub retryable: bool,
-    }
-    ///`SendTestNotificationDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct SendTestNotificationDto {
-        #[serde(
-            rename = "customMessage",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub custom_message: ::std::option::Option<::std::string::String>,
-        #[serde(rename = "type")]
-        pub type_: semaphore_wire::enums::NotificationType,
     }
     ///`SendThreadReplyDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -8150,6 +9285,430 @@ pub mod types {
                 })
         }
     }
+    ///`UpdateOidcSettingsDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+    pub struct UpdateOidcSettingsDto {
+        ///null or "" turns the admin claim off.
+        #[serde(
+            rename = "adminClaim",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub admin_claim: ::std::option::Option<UpdateOidcSettingsDtoAdminClaim>,
+        #[serde(
+            rename = "autoLaunch",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub auto_launch: ::std::option::Option<bool>,
+        #[serde(
+            rename = "autoRegister",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub auto_register: ::std::option::Option<bool>,
+        #[serde(
+            rename = "buttonText",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub button_text: ::std::option::Option<UpdateOidcSettingsDtoButtonText>,
+        #[serde(
+            rename = "clientId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub client_id: ::std::option::Option<UpdateOidcSettingsDtoClientId>,
+        ///Write-only: no answer ever contains it.
+        #[serde(
+            rename = "clientSecret",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub client_secret: ::std::option::Option<UpdateOidcSettingsDtoClientSecret>,
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub enabled: ::std::option::Option<bool>,
+        ///Changing it needs `clientSecret` in the same request.
+        #[serde(
+            rename = "issuerUrl",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub issuer_url: ::std::option::Option<UpdateOidcSettingsDtoIssuerUrl>,
+        ///Off: a password can no longer start a session.
+        #[serde(
+            rename = "passwordSignIn",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub password_sign_in: ::std::option::Option<bool>,
+        ///This server's address, used when PUBLIC_APP_URL is not set.
+        #[serde(
+            rename = "publicUrl",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub public_url: ::std::option::Option<UpdateOidcSettingsDtoPublicUrl>,
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub scopes: ::std::option::Option<UpdateOidcSettingsDtoScopes>,
+    }
+    ///null or "" turns the admin claim off.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateOidcSettingsDtoAdminClaim(::std::string::String);
+    impl ::std::ops::Deref for UpdateOidcSettingsDtoAdminClaim {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateOidcSettingsDtoAdminClaim> for ::std::string::String {
+        fn from(value: UpdateOidcSettingsDtoAdminClaim) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateOidcSettingsDtoAdminClaim {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 255usize {
+                return Err("longer than 255 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateOidcSettingsDtoAdminClaim {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateOidcSettingsDtoAdminClaim {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateOidcSettingsDtoAdminClaim {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`UpdateOidcSettingsDtoButtonText`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateOidcSettingsDtoButtonText(::std::string::String);
+    impl ::std::ops::Deref for UpdateOidcSettingsDtoButtonText {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateOidcSettingsDtoButtonText> for ::std::string::String {
+        fn from(value: UpdateOidcSettingsDtoButtonText) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateOidcSettingsDtoButtonText {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 80usize {
+                return Err("longer than 80 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateOidcSettingsDtoButtonText {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateOidcSettingsDtoButtonText {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateOidcSettingsDtoButtonText {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`UpdateOidcSettingsDtoClientId`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateOidcSettingsDtoClientId(::std::string::String);
+    impl ::std::ops::Deref for UpdateOidcSettingsDtoClientId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateOidcSettingsDtoClientId> for ::std::string::String {
+        fn from(value: UpdateOidcSettingsDtoClientId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateOidcSettingsDtoClientId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 255usize {
+                return Err("longer than 255 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateOidcSettingsDtoClientId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateOidcSettingsDtoClientId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateOidcSettingsDtoClientId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///Write-only: no answer ever contains it.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateOidcSettingsDtoClientSecret(::std::string::String);
+    impl ::std::ops::Deref for UpdateOidcSettingsDtoClientSecret {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateOidcSettingsDtoClientSecret> for ::std::string::String {
+        fn from(value: UpdateOidcSettingsDtoClientSecret) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateOidcSettingsDtoClientSecret {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 1024usize {
+                return Err("longer than 1024 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateOidcSettingsDtoClientSecret {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateOidcSettingsDtoClientSecret {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateOidcSettingsDtoClientSecret {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///Changing it needs `clientSecret` in the same request.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateOidcSettingsDtoIssuerUrl(::std::string::String);
+    impl ::std::ops::Deref for UpdateOidcSettingsDtoIssuerUrl {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateOidcSettingsDtoIssuerUrl> for ::std::string::String {
+        fn from(value: UpdateOidcSettingsDtoIssuerUrl) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateOidcSettingsDtoIssuerUrl {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 2048usize {
+                return Err("longer than 2048 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateOidcSettingsDtoIssuerUrl {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateOidcSettingsDtoIssuerUrl {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateOidcSettingsDtoIssuerUrl {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///This server's address, used when PUBLIC_APP_URL is not set.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateOidcSettingsDtoPublicUrl(::std::string::String);
+    impl ::std::ops::Deref for UpdateOidcSettingsDtoPublicUrl {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateOidcSettingsDtoPublicUrl> for ::std::string::String {
+        fn from(value: UpdateOidcSettingsDtoPublicUrl) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateOidcSettingsDtoPublicUrl {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 2048usize {
+                return Err("longer than 2048 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateOidcSettingsDtoPublicUrl {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateOidcSettingsDtoPublicUrl {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateOidcSettingsDtoPublicUrl {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`UpdateOidcSettingsDtoScopes`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateOidcSettingsDtoScopes(::std::string::String);
+    impl ::std::ops::Deref for UpdateOidcSettingsDtoScopes {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateOidcSettingsDtoScopes> for ::std::string::String {
+        fn from(value: UpdateOidcSettingsDtoScopes) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateOidcSettingsDtoScopes {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 512usize {
+                return Err("longer than 512 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("(^|\\s)openid(\\s|$)").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"(^|\\s)openid(\\s|$)\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateOidcSettingsDtoScopes {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateOidcSettingsDtoScopes {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateOidcSettingsDtoScopes {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///`UpdateProfileDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
     pub struct UpdateProfileDto {
@@ -8321,22 +9880,6 @@ pub mod types {
                 })
         }
     }
-    ///`UpdateStorageSettingsDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
-    pub struct UpdateStorageSettingsDto {
-        #[serde(
-            rename = "defaultStorageQuotaBytes",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub default_storage_quota_bytes: ::std::option::Option<i64>,
-        #[serde(
-            rename = "maxFileSizeBytes",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub max_file_size_bytes: ::std::option::Option<i64>,
-    }
     ///`UpdateUserQuotaDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct UpdateUserQuotaDto {
@@ -8444,17 +9987,6 @@ pub mod types {
         pub reason: ::std::option::Option<::std::string::String>,
         #[serde(rename = "userId")]
         pub user_id: ::std::string::String,
-    }
-    ///`UserListResponseDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-    pub struct UserListResponseDto {
-        #[serde(
-            rename = "continuationToken",
-            skip_serializing_if = "::std::option::Option::is_none",
-            default
-        )]
-        pub continuation_token: ::std::option::Option<::std::string::String>,
-        pub users: ::std::vec::Vec<UserEntity>,
     }
     ///`UserNotificationSettingsDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]

@@ -84,6 +84,7 @@ pub enum AdminActionKind {
     CreateInstanceRole,
     UpdateInstanceRole,
     DeleteInstanceRole,
+    RemoveProviderLink,
 }
 
 #[uniffi::remote(Record)]

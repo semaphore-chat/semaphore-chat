@@ -10,6 +10,18 @@ pub struct SuggestionText {
     pub detail: String,
 }
 
+/// The browser sign-in button's words: the server's own for its provider, else ours.
+#[uniffi::export]
+pub fn browser_sign_in_label(provider_button_text: Option<String>) -> String {
+    semaphore_core::wording::browser_sign_in_label(provider_button_text.as_deref())
+}
+
+/// What the sign-in screen says when passwords are off and there is no other way in.
+#[uniffi::export]
+pub fn no_way_to_sign_in_text() -> String {
+    semaphore_core::wording::NO_WAY_TO_SIGN_IN.to_owned()
+}
+
 /// How a mention suggestion reads.
 #[uniffi::export]
 pub fn mention_suggestion_text(candidate: MentionCandidate) -> SuggestionText {

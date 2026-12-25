@@ -86,6 +86,8 @@ pub fn caps_from(authority: &Authority) -> InstanceAdminCaps {
         show_admin: false,
         dashboard: has("READ_INSTANCE_STATS"),
         settings_read: has("READ_INSTANCE_SETTINGS"),
+        // Also needs a server that has the page: `State::instance_admin_caps`.
+        sign_in: authority.owner,
         settings_write: has("UPDATE_INSTANCE_SETTINGS"),
         users_read: has("READ_USER"),
         users_update: has("UPDATE_USER"),
@@ -147,9 +149,17 @@ impl State {
 
     /// What the admin area may show and do; all false while unknown.
     pub(crate) fn instance_admin_caps(&self) -> InstanceAdminCaps {
-        self.instance_authority()
+        let mut caps = self
+            .instance_authority()
             .map(|authority| caps_from(&authority))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        caps.sign_in = caps.sign_in
+            && self
+                .auth
+                .server_info
+                .as_ref()
+                .is_some_and(|info| info.provider_support);
+        caps
     }
 
     pub(crate) fn w6_query_changed(&mut self, key: &QueryKey) -> bool {

@@ -55,7 +55,7 @@ impl Core {
             })
             .expect("a sign-in always changes state");
         self.end_live_socket(&services);
-        services.backend.set_server_url(server_url);
+        services.backend.set_server_url(server_url.clone());
         let body = wire::LoginRequestDto { password, username };
         let signed_in = async {
             let login = services.backend.auth_controller_login(body).await?;
@@ -68,15 +68,26 @@ impl Core {
                 self.signed_in(&services, &login.access_token, profile, attempt);
             }
             // A newer attempt owns the session now: this result writes nothing.
-            Err(error) => self.write(|state, _| {
-                if state.sign_in_attempt != attempt {
-                    return;
+            Err(error) => {
+                let current = self.write(|state, _| {
+                    if state.sign_in_attempt != attempt {
+                        return false;
+                    }
+                    state.session = SessionState::SignInFailed {
+                        error: error.view(),
+                    };
+                    state.view_changed(ViewKey::Session);
+                    true
+                });
+                // Passwords were turned off since the server was asked: ask again, so the
+                // screen offers what there is.
+                if current
+                    && error.code.as_str() == "PASSWORD_SIGN_IN_OFF"
+                    && let Err(error) = self.probe_server(server_url).await
+                {
+                    log::info!("asking the server how to sign in: {error}");
                 }
-                state.session = SessionState::SignInFailed {
-                    error: error.view(),
-                };
-                state.view_changed(ViewKey::Session);
-            }),
+            }
         }
         Ok(())
     }

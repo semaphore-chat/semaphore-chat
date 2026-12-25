@@ -188,7 +188,7 @@ fn view_for(key: &QueryKey) -> Option<ViewKey> {
         keys::NOTIFICATIONS => Some(ViewKey::Notifications),
         keys::NOTIFY_SETTINGS => Some(ViewKey::NotificationSettings),
         keys::CHANNEL_LEVEL => Some(ViewKey::ChannelNotifyLevel { channel_id: id() }),
-        keys::SESSIONS => Some(ViewKey::Sessions),
+        keys::SESSIONS | keys::SIGN_IN_METHODS => Some(ViewKey::Sessions),
         keys::APPEARANCE => Some(ViewKey::Appearance),
         keys::DICTIONARY => Some(ViewKey::Dictionary),
         keys::INSTANCE_ROLES => Some(ViewKey::InstancePermissions),
@@ -537,7 +537,7 @@ impl State {
             keys::CHANNEL_LEVEL => {
                 self.view_changed(ViewKey::ChannelNotifyLevel { channel_id: id })
             }
-            keys::SESSIONS => self.view_changed(ViewKey::Sessions),
+            keys::SESSIONS | keys::SIGN_IN_METHODS => self.view_changed(ViewKey::Sessions),
             keys::APPEARANCE => self.view_changed(ViewKey::Appearance),
             keys::DICTIONARY => {
                 self.view_changed(ViewKey::Dictionary);

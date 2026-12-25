@@ -57,6 +57,7 @@ use gpui_kit::component::slider::SliderState;
 use gpui_kit::*;
 use semaphore_core::model::{
     AppearancePatch, AppearanceView, LoadState, PrivacyView, SessionsView, ShareResolution,
+    SignInMethodsView,
 };
 use std::sync::Arc;
 
@@ -564,10 +565,13 @@ pub enum SessionsEvent {
     RevokeOthers,
     /// The list failed and the user asked again: `Core::retry_failed`.
     Retry,
+    /// "Change in browser" under the sign-in methods: the owner opens the web page.
+    ChangeSignIn { url: String },
 }
 
 pub struct SessionsSettings {
     view: SessionsView,
+    sign_in: SignInMethodsView,
     clock: PanelClock,
     time: TimeFormat,
     notice: Option<(Severity, String)>,
@@ -580,6 +584,7 @@ impl SessionsSettings {
     pub fn new(_: &mut Context<Self>) -> Self {
         Self {
             view: SessionsView::default(),
+            sign_in: SignInMethodsView::default(),
             clock: PanelClock::default(),
             time: TimeFormat::default(),
             notice: None,
@@ -590,6 +595,12 @@ impl SessionsSettings {
     /// `Core::sessions`, read again on `ViewChanged { Sessions }`.
     pub fn set_view(&mut self, view: SessionsView, cx: &mut Context<Self>) {
         self.view = view;
+        cx.notify();
+    }
+
+    /// `Core::sign_in_methods`, read again on `ViewChanged { Sessions }`.
+    pub fn set_sign_in_methods(&mut self, view: SignInMethodsView, cx: &mut Context<Self>) {
+        self.sign_in = view;
         cx.notify();
     }
 

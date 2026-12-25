@@ -18,6 +18,8 @@ use std::sync::Arc;
 pub(super) fn routes() -> Router<Arc<Inner>> {
     Router::new()
         .route("/api/auth/login", post(login))
+        .route("/api/auth/methods", get(sign_in_methods))
+        .route("/api/instance/oidc", get(sign_in_settings))
         .route("/api/auth/refresh", post(refresh))
         .route("/api/auth/logout", post(logout))
         .route("/api/auth/desktop/token", post(redeem_desktop_login))
@@ -29,6 +31,8 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
 pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
     Some(match (method.as_str(), route) {
         ("POST", "/api/auth/login") => "AuthController_login",
+        ("GET", "/api/auth/methods") => "AuthMethodsController_methods",
+        ("GET", "/api/instance/oidc") => "OidcSettingsController_get",
         ("GET", "/api/instance/settings/public") => "InstanceController_getPublicSettings",
         ("POST", "/api/auth/refresh") => "AuthController_refresh",
         ("POST", "/api/auth/logout") => "AuthController_logout",
@@ -68,6 +72,15 @@ async fn login(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes)
     let now = inner.now();
     let required = inner.required_access_token();
     let mut accounts = lock(&inner.accounts);
+    if accounts.public_settings.get("passwordSignIn") == Some(&json!(false)) {
+        drop(accounts);
+        return inner.error(
+            403,
+            "PASSWORD_SIGN_IN_OFF",
+            "Password sign-in is turned off",
+            false,
+        );
+    }
     let user_id = match accounts.credentials.get(&dto.username.to_lowercase()) {
         Some(credential) if credential.password == dto.password => credential.user_id.clone(),
         Some(_) => return denied(),
@@ -272,11 +285,89 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         "passwordResetEnabled": false,
         "desktopBrowserLogin": true,
         "appBrowserLogin": true,
+        // A server with the sign-in settings and no provider on. `oidc` (with `buttonText`,
+        // `autoLaunch`, `startUrl`) and `passwordSignIn` come from the `public_settings` control;
+        // a control of `passwordSignIn: null` is an older server.
+        "passwordSignIn": true,
+        "oidc": null,
     });
     if let Some(object) = settings.as_object_mut() {
         for (key, value) in &crate::lock(&inner.accounts).public_settings {
             object.insert(key.clone(), value.clone());
         }
+        // An older server sends neither field.
+        if object
+            .get("passwordSignIn")
+            .is_some_and(|value| value.is_null())
+        {
+            object.remove("passwordSignIn");
+            object.remove("oidc");
+        }
     }
     json_response(StatusCode::OK, settings)
+}
+
+/// `GET /auth/methods`: the provider is the `public_settings` control's `oidc`.
+async fn sign_in_methods(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {
+    let user_id = inner.user_of(bearer_token(&headers));
+    let accounts = lock(&inner.accounts);
+    let linked = accounts.provider_linked.contains(&user_id);
+    let provider = accounts
+        .public_settings
+        .get("oidc")
+        .filter(|oidc| !oidc.is_null())
+        .map(|oidc| {
+            json!({
+                "buttonText": oidc["buttonText"],
+                "linked": linked,
+                "label": linked.then(|| format!("{user_id}@example.invalid")),
+            })
+        });
+    json_response(
+        StatusCode::OK,
+        json!({
+            "hasPassword": !accounts.no_password.contains(&user_id),
+            "passwordSignIn": accounts.public_settings.get("passwordSignIn") != Some(&json!(false)),
+            "provider": provider,
+        }),
+    )
+}
+
+/// `GET /instance/oidc`, the owner's alone; 404 on an older server (`passwordSignIn: null`).
+async fn sign_in_settings(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {
+    let user_id = inner.user_of(bearer_token(&headers));
+    if !crate::rbac::is_owner(&inner, &user_id) {
+        return inner.error(403, "FORBIDDEN", "Forbidden resource", false);
+    }
+    let accounts = lock(&inner.accounts);
+    if accounts.public_settings.get("passwordSignIn") == Some(&serde_json::Value::Null) {
+        return inner.error(404, "NOT_FOUND", "Cannot GET /api/instance/oidc", false);
+    }
+    let oidc = accounts
+        .public_settings
+        .get("oidc")
+        .filter(|oidc| !oidc.is_null());
+    let on = oidc.is_some();
+    json_response(
+        StatusCode::OK,
+        json!({
+            "enabled": on,
+            "issuerUrl": if on { "https://auth.example.invalid" } else { "" },
+            "issuer": on.then_some("https://auth.example.invalid"),
+            "clientId": if on { "semaphore-chat" } else { "" },
+            "hasClientSecret": on,
+            "clientSecretUnreadable": false,
+            "scopes": "openid email profile",
+            "buttonText": oidc.map_or(json!("Sign in with SSO"), |oidc| oidc["buttonText"].clone()),
+            "autoRegister": true,
+            "autoLaunch": oidc.is_some_and(|oidc| oidc["autoLaunch"] == json!(true)),
+            "adminClaim": null,
+            "passwordSignIn": accounts.public_settings.get("passwordSignIn") != Some(&json!(false)),
+            "publicUrl": "https://chat.example.invalid",
+            "publicUrlFromEnvironment": false,
+            "redirectUri": "https://chat.example.invalid/api/auth/oidc/callback",
+            "youAreLinked": accounts.provider_linked.contains(&user_id),
+            "accountsWithoutPassword": accounts.no_password.len(),
+        }),
+    )
 }

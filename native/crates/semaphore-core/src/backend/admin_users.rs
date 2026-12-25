@@ -50,6 +50,13 @@ pub trait AdminUsersBackend: Send + Sync {
         Err(unsupported("banning users"))
     }
     /// `PATCH /users/admin/{id}/password` (UPDATE_USER).
+    /// Ends the user's sessions too (the server does).
+    async fn user_controller_remove_provider_link(
+        &self,
+        _id: String,
+    ) -> BackendResult<wire::AdminUserEntity> {
+        Err(unsupported("removing a provider link"))
+    }
     async fn user_controller_set_user_password(
         &self,
         _id: String,

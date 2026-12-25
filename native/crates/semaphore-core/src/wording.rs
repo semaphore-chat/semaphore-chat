@@ -138,6 +138,92 @@ pub fn count_label(n: u64) -> String {
     format!("{scaled}{}", UNITS[unit].1)
 }
 
+// ----- signing in with the server's own provider (#287): the web's words --------------------------
+
+/// The browser button when the server names no other words for it.
+pub const SIGN_IN_WITH_BROWSER: &str = "Sign in with browser";
+/// Under that button.
+pub const BROWSER_SIGN_IN_HINT: &str =
+    "Opens your browser, so you can use its password manager or the session you already have.";
+/// A password sign-in the server refused because it has passwords off.
+pub const PASSWORD_SIGN_IN_OFF: &str =
+    "Password sign-in is turned off on this server. Use the other sign-in button.";
+/// Passwords off and nothing else this app can use.
+pub const NO_WAY_TO_SIGN_IN: &str = "Password sign-in is turned off on this server, and it offers this app no other way to sign in. Ask an administrator.";
+pub const SIGN_IN_METHODS: &str = "Sign-in methods";
+pub const SIGN_IN_PROVIDER: &str = "Sign-in provider";
+pub const NOT_CONNECTED: &str = "Not connected";
+pub const LINKED_TO_PROVIDER: &str = "Linked to the provider";
+pub const NO_PASSWORD: &str = "No password";
+pub const REMOVE_PROVIDER_LINK: &str = "Remove provider link";
+/// The button that opens the web page where sign-in is changed.
+pub const CHANGE_IN_BROWSER: &str = "Change in browser";
+/// Added to "delete this user" while a provider is on.
+pub const DELETE_WITH_PROVIDER: &str = "If new accounts are made automatically, they can sign in with the provider again and get a new, empty account. Ban them instead to keep them out.";
+
+/// The browser button's words: the server's for its provider, else [`SIGN_IN_WITH_BROWSER`].
+pub fn browser_sign_in_label(provider_button_text: Option<&str>) -> String {
+    provider_button_text
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or(SIGN_IN_WITH_BROWSER)
+        .to_owned()
+}
+
+/// "Connected as alice@example.com", or "Connected".
+pub fn connected_line(label: Option<&str>) -> String {
+    match label.filter(|label| !label.is_empty()) {
+        Some(label) => format!("Connected as {label}"),
+        None => "Connected".to_owned(),
+    }
+}
+
+/// The "Password" row of the sign-in methods.
+pub fn password_line(has_password: bool, password_sign_in: bool) -> &'static str {
+    if !has_password {
+        "This account has no password"
+    } else if password_sign_in {
+        "Set"
+    } else {
+        "Password sign-in is off on this server"
+    }
+}
+
+/// Why the connection can't be changed, when it can't.
+pub fn sign_in_methods_note(
+    linked: bool,
+    has_password: bool,
+    password_sign_in: bool,
+) -> Option<&'static str> {
+    if linked && !password_sign_in {
+        Some("Password sign-in is off on this server, so the provider can't be disconnected.")
+    } else if linked && !has_password {
+        Some(
+            "You sign in only through the provider. To disconnect it, first ask an administrator to set a password for you.",
+        )
+    } else if !has_password {
+        Some("To connect the provider, first ask an administrator to set a password for you.")
+    } else {
+        None
+    }
+}
+
+/// What the "Remove provider link" confirm says.
+pub fn remove_provider_link_description(has_password: bool, password_sign_in: bool) -> String {
+    let base = "This signs them out everywhere.";
+    if !password_sign_in {
+        format!(
+            "{base} Password sign-in is off, so they can't sign in until they're linked again or passwords are turned back on."
+        )
+    } else if !has_password {
+        format!(
+            "{base} They have no password, so they can't sign in until you set one with Reset password."
+        )
+    } else {
+        base.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +317,64 @@ mod suggestion_tests {
             read(candidate(MentionKind::Alias, "g", "4 members", "@devs")),
             is("@devs", "4 members")
         );
+    }
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    #[test]
+    fn the_browser_button_takes_the_servers_words() {
+        assert_eq!(browser_sign_in_label(None), "Sign in with browser");
+        assert_eq!(browser_sign_in_label(Some("  ")), "Sign in with browser");
+        assert_eq!(
+            browser_sign_in_label(Some("Sign in with Acme")),
+            "Sign in with Acme"
+        );
+    }
+
+    #[test]
+    fn the_method_rows_say_each_state() {
+        assert_eq!(connected_line(Some("a@b.c")), "Connected as a@b.c");
+        assert_eq!(connected_line(None), "Connected");
+        assert_eq!(password_line(false, true), "This account has no password");
+        assert_eq!(password_line(true, true), "Set");
+        assert_eq!(
+            password_line(true, false),
+            "Password sign-in is off on this server"
+        );
+    }
+
+    #[test]
+    fn the_note_explains_only_what_cannot_be_changed() {
+        assert_eq!(sign_in_methods_note(true, true, true), None);
+        assert_eq!(sign_in_methods_note(false, true, true), None);
+        assert_eq!(sign_in_methods_note(false, true, false), None);
+        assert!(
+            sign_in_methods_note(true, true, false)
+                .unwrap()
+                .contains("can't be disconnected")
+        );
+        assert!(
+            sign_in_methods_note(true, false, true)
+                .unwrap()
+                .starts_with("You sign in only")
+        );
+        assert!(
+            sign_in_methods_note(false, false, true)
+                .unwrap()
+                .starts_with("To connect")
+        );
+    }
+
+    #[test]
+    fn removing_a_link_warns_of_a_lock_out() {
+        assert_eq!(
+            remove_provider_link_description(true, true),
+            "This signs them out everywhere."
+        );
+        assert!(remove_provider_link_description(false, true).contains("Reset password"));
+        assert!(remove_provider_link_description(true, false).contains("Password sign-in is off"));
     }
 }

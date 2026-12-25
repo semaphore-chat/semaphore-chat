@@ -250,12 +250,18 @@ impl Core {
                     &pkce::challenge(&verifier),
                     &attempt_state,
                     listener.port(),
+                    info.provider.is_some(),
                 );
                 (Back::Listener(listener), url)
             }
             None => (
                 Back::App(Arc::new(tokio::sync::Notify::new())),
-                pkce::app_sign_in_url(&server_url, &pkce::challenge(&verifier), &attempt_state),
+                pkce::app_sign_in_url(
+                    &server_url,
+                    &pkce::challenge(&verifier),
+                    &attempt_state,
+                    info.provider.is_some(),
+                ),
             ),
         };
         let effect = match back {

@@ -21,6 +21,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminActionKind, AdminNotAllowed, AdminOp, AdminUserRow, LoadState};
+use semaphore_core::wording::REMOVE_PROVIDER_LINK;
 use semaphore_design::LoungeIcon;
 
 /// What a menu item does once picked.
@@ -33,6 +34,7 @@ enum Choice {
     Roles,
     Quota,
     Delete,
+    RemoveLink,
 }
 
 impl UsersPage {
@@ -234,6 +236,14 @@ impl UsersPage {
                         text(Variant::Caption, email)
                             .truncate()
                             .text_color(sem.role.text_secondary)
+                    }))
+                    .children((!person.sign_in_notes.is_empty()).then(|| {
+                        let notes = person.sign_in_notes.join(" · ");
+                        text(Variant::Caption, notes.clone())
+                            .id(SharedString::from(format!("admin-user-notes-{user_id}")))
+                            .test_support()
+                            .aria_label(notes)
+                            .text_color(sem.role.text_secondary)
                     })),
             );
         let storage = text(Variant::Body2, storage_text(person))
@@ -424,6 +434,21 @@ impl UsersPage {
             &user_id,
             cx,
         ));
+        if person.remove_link.is_some() {
+            items.push(self.menu_item(
+                "admin-user-remove-link",
+                REMOVE_PROVIDER_LINK,
+                LoungeIcon::LogOut,
+                None,
+                Some(AdminActionKind::RemoveProviderLink),
+                true,
+                Choice::RemoveLink,
+                narrow,
+                &op,
+                &user_id,
+                cx,
+            ));
+        }
         items.push(self.menu_item(
             "admin-user-quota",
             "Set Storage Quota",
@@ -532,6 +557,7 @@ impl UsersPage {
         match choice {
             Choice::Ban => self.open_panel(Panel::Ban, window, cx),
             Choice::Delete => self.open_panel(Panel::Delete, window, cx),
+            Choice::RemoveLink => self.open_panel(Panel::RemoveLink, window, cx),
             Choice::Owner => self.open_panel(Panel::Owner, window, cx),
             Choice::Roles => self.open_panel(Panel::Roles, window, cx),
             Choice::ResetPassword => self.open_panel(Panel::ResetPassword, window, cx),

@@ -15,6 +15,10 @@ pub trait AccountBackend: Send + Sync {
     ) -> BackendResult<wire::UserEntity> {
         Err(unsupported("editing the profile"))
     }
+    /// The signed-in account's ways to sign in. A server older than the call answers 404.
+    async fn auth_methods_controller_methods(&self) -> BackendResult<wire::AuthMethodsResponseDto> {
+        Err(unsupported("reading the sign-in methods"))
+    }
     async fn auth_controller_get_sessions(&self) -> BackendResult<Vec<wire::SessionInfoDto>> {
         Err(unsupported("listing sessions"))
     }

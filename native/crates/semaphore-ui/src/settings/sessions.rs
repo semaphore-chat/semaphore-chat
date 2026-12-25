@@ -15,6 +15,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{LoadState, SessionRow};
+use semaphore_core::wording::{CHANGE_IN_BROWSER, SIGN_IN_METHODS, SIGN_IN_PROVIDER};
 use semaphore_design::LoungeIcon;
 
 /// The row's name: the device the server recorded, or "Unknown device".
@@ -138,6 +139,65 @@ impl SessionsSettings {
         }
     }
 
+    /// "Sign-in methods": nothing on a server without a provider.
+    fn sign_in_methods(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let methods = &self.sign_in;
+        if !methods.shown {
+            return None;
+        }
+        let sem = cx.sem().clone();
+        let group = section(SIGN_IN_METHODS, cx)
+            .id("sign-in-methods")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(SIGN_IN_METHODS);
+        Some(match &methods.state {
+            LoadState::Loading => group
+                .child(Skeleton::text("sign-in-methods-loading", 2))
+                .into_any_element(),
+            LoadState::Failed { .. } => group
+                .child(error_block(
+                    "sign-in-methods-retry",
+                    "Couldn't load your sign-in methods",
+                    "Check your connection and try again.",
+                    cx.listener(|_, _, _, cx| cx.emit(SessionsEvent::Retry)),
+                    cx,
+                ))
+                .into_any_element(),
+            LoadState::Ready => {
+                let row = |id: &'static str, label: &'static str, line: &str| {
+                    ListRow::new(id, label).secondary(line.to_owned())
+                };
+                let provider = row("sign-in-provider", SIGN_IN_PROVIDER, &methods.provider_line);
+                let provider = if methods.connected {
+                    provider
+                        .trailing(Pill::new("Connected").tone(PillTone::Positive))
+                        .trailing_label("connected")
+                } else {
+                    provider
+                };
+                group
+                    .child(row("sign-in-password", "Password", &methods.password_line))
+                    .child(provider)
+                    .children(
+                        methods.note.clone().map(|note| {
+                            text(Variant::Body2, note).text_color(sem.role.text_secondary)
+                        }),
+                    )
+                    .children(methods.change_url.clone().map(|url| {
+                        div().flex().child(
+                            Button::new("sign-in-methods-change", CHANGE_IN_BROWSER).on_click(
+                                cx.listener(move |_, _, _, cx| {
+                                    cx.emit(SessionsEvent::ChangeSignIn { url: url.clone() })
+                                }),
+                            ),
+                        )
+                    }))
+                    .into_any_element()
+            }
+        })
+    }
+
     fn list(&self, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         match &self.view.state {
@@ -258,6 +318,7 @@ impl Render for SessionsSettings {
             .children(self.notice.as_ref().map(|(severity, message)| {
                 Alert::new("settings-sessions-alert", *severity, message.clone())
             }))
+            .children(self.sign_in_methods(cx))
             .child(self.list(cx))
             .children(sign_out_all);
         let dialog =
