@@ -53,18 +53,26 @@ class UpdateInstaller(
 
     /**
      * Whether this install has come to nothing without a status saying so: its session is gone, or
-     * sits idle waiting for a confirmation (dismissed, never answered, or never shown).
+     * sits idle waiting for a confirmation (dismissed, never answered, or never shown). Before
+     * Android 14 a confirmed session may stay idle while it installs, so there only a session that
+     * is gone counts.
      */
     fun stalled(): Boolean {
         val id = session ?: return false
         val info = context.packageManager.packageInstaller.getSessionInfo(id) ?: return true
-        return asked && !info.isActive
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && asked && !info.isActive
     }
 
-    /** Gives this install up: no status of its session is heard any more. */
+    /**
+     * Gives this install up: no status of its session is heard any more. One Android is working on
+     * is left to finish.
+     */
     fun discard() {
         stopWatching()
-        session?.let { runCatching { context.packageManager.packageInstaller.abandonSession(it) } }
+        val installer = context.packageManager.packageInstaller
+        session?.let { id ->
+            runCatching { if (installer.getSessionInfo(id)?.isActive == false) installer.abandonSession(id) }
+        }
         session = null
     }
 

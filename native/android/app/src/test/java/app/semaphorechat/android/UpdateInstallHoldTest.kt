@@ -33,6 +33,7 @@ class UpdateInstallHoldTest {
     private var call = false
     private var upload = false
     private var downloads = 0
+    private var settleMs = 0L
 
     /** Run while the APK downloads. */
     private var meanwhile = {}
@@ -62,6 +63,7 @@ class UpdateInstallHoldTest {
                 installer.watch(session)
                 installs++
             },
+            settleMs = settleMs,
         )
     }
 
@@ -129,6 +131,50 @@ class UpdateInstallHoldTest {
 
     @Before
     fun allowInstalls() = shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
+
+    /** Before Android 14 a session the reader confirmed looks like one still waiting for them. */
+    @Test
+    @Config(sdk = [30])
+    fun anIdleSessionOnAnOlderAndroidIsLeftAlone() {
+        // Robolectric doesn't grant install-time permissions; Android does.
+        shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        installing()
+        androidAsks()
+        sessionActive(false)
+        controller.onBackInFront()
+        assertEquals(UpdateState.Installing(update), controller.state.value)
+        context.packageManager.packageInstaller.abandonSession(session)
+        controller.onBackInFront()
+        assertEquals(UpdateState.Available(update), controller.state.value)
+    }
+
+    @Test
+    fun aPromptJustConfirmedIsLeftAlone() {
+        settleMs = 200
+        installing()
+        androidAsks()
+        sessionActive(false)
+        controller.onBackInFront()
+        // Android starts on it a moment after the prompt closed.
+        sessionActive(true)
+        Thread.sleep(600)
+        assertEquals(UpdateState.Installing(update), controller.state.value)
+    }
+
+    @Test
+    fun aLateFailureOfAnInstallGivenUpOnSaysNothing() {
+        installing()
+        androidAsks()
+        sessionActive(false)
+        controller.onBackInFront()
+        context.sendBroadcast(
+            Intent(UpdateInstaller.ACTION_INSTALL_STATUS).setPackage(context.packageName)
+                .putExtra(PackageInstaller.EXTRA_SESSION_ID, session)
+                .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(UpdateState.Available(update), controller.state.value)
+    }
 
     /** The APK is checked on an IO thread. */
     private fun waitFor(condition: () -> Boolean) {

@@ -23,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -42,6 +43,7 @@ class DeviceUpdateStatusTest {
     @Test
     fun anUnansweredInstallPromptIsNoticed() {
         assumeFalse("this app may install packages here", UpdateInstaller.canInstall(context))
+        assumeTrue("an idle session says nothing before Android 14", Build.VERSION.SDK_INT >= 34)
         val results = LinkedBlockingQueue<InstallResult>()
         val apk = File(context.cacheDir, "prompt-test.apk")
         File(context.applicationInfo.sourceDir).copyTo(apk, overwrite = true)
@@ -56,7 +58,11 @@ class DeviceUpdateStatusTest {
             instrumentation.runOnMainSync { installer.discard() }
             apk.delete()
         }
-        assertTrue("no session is left", context.packageManager.packageInstaller.mySessions.isEmpty())
+        // Android drops an abandoned session a moment later.
+        val sessions = context.packageManager.packageInstaller
+        val until = SystemClock.elapsedRealtime() + 10_000
+        while (sessions.mySessions.isNotEmpty() && SystemClock.elapsedRealtime() < until) SystemClock.sleep(50)
+        assertEquals("sessions left (id, active)", emptyList<Any>(), sessions.mySessions.map { it.sessionId to it.isActive })
     }
 
     @Test
