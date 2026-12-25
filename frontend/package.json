@@ -44,8 +44,8 @@
     "check:bundle-budget": "node scripts/check-bundle-budget.mjs"
   },
   "dependencies": {
-    "@fontsource/bricolage-grotesque": "5.3.0",
-    "@fontsource/figtree": "5.3.0"
+    "@fontsource/bricolage-grotesque": "5.3.2",
+    "@fontsource/figtree": "5.3.1"
   },
   "devDependencies": {
     "@emotion/react": "^11.14.0",
