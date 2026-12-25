@@ -368,13 +368,18 @@ fun SettingsListScreen(
  * "install unknown apps" grant is asked for only when an update is ready.
  */
 @Composable
-fun UpdatesScreen(model: UpdateSettingsModel, actions: UpdateSettingsActions, onBack: () -> Unit) {
+fun UpdatesScreen(
+    model: UpdateSettingsModel,
+    actions: UpdateSettingsActions,
+    words: DeviceWords,
+    onBack: () -> Unit,
+) {
     SettingsFrame(SettingsSection.Updates.title, onBack) {
         SettingsGroup(UpdateText.TITLE) {
             Switch(
                 checked = model.automatic,
                 onCheckedChange = actions.onAutomatic,
-                label = UpdateText.AUTOMATIC,
+                label = words.automaticUpdateChecks,
                 description = UpdateText.AUTOMATIC_DESCRIPTION,
                 modifier = Modifier.testTag(SettingsTags.UPDATE_AUTOMATIC),
             )
@@ -386,7 +391,7 @@ fun UpdatesScreen(model: UpdateSettingsModel, actions: UpdateSettingsActions, on
             )
         }
         when (val state = model.state) {
-            UpdateState.Idle -> Text(UpdateText.NOT_CHECKED, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            UpdateState.Idle -> Text(words.updateNotChecked, variant = TextVariant.Meta, tone = TextTone.Secondary)
             UpdateState.Checking -> Text(UpdateText.CHECKING, variant = TextVariant.Meta, tone = TextTone.Secondary)
             UpdateState.UpToDate -> Text(UpdateText.UP_TO_DATE, variant = TextVariant.Meta, tone = TextTone.Secondary)
             is UpdateState.Available -> {

@@ -49,6 +49,25 @@ pub fn sign_in_words() -> SignInWords {
     }
 }
 
+/// The fixed words of the update settings and the call's options, as the desktop writes them.
+#[derive(uniffi::Record)]
+pub struct DeviceWords {
+    pub automatic_update_checks: String,
+    pub update_not_checked: String,
+    pub only_show_sharing: String,
+    pub voice_and_video_settings: String,
+}
+
+#[uniffi::export]
+pub fn device_words() -> DeviceWords {
+    DeviceWords {
+        automatic_update_checks: wording::AUTOMATIC_UPDATE_CHECKS.to_owned(),
+        update_not_checked: wording::UPDATE_NOT_CHECKED.to_owned(),
+        only_show_sharing: wording::ONLY_SHOW_SHARING.to_owned(),
+        voice_and_video_settings: wording::VOICE_AND_VIDEO_SETTINGS.to_owned(),
+    }
+}
+
 /// How a mention suggestion reads.
 #[uniffi::export]
 pub fn mention_suggestion_text(candidate: MentionCandidate) -> SuggestionText {

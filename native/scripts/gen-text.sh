@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# The committed files are frozen (../fixtures/README.md): nothing runs this any more.
 # Export the web client's message-text vectors (mentionParser, richTextShortcuts, auto-link rule).
 #
 #   native/scripts/gen-text.sh          # write native/fixtures/text

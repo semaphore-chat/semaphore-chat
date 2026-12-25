@@ -70,6 +70,7 @@ import app.semaphorechat.android.screens.UpdateInfo
 import app.semaphorechat.android.screens.UpdateSettingsActions
 import app.semaphorechat.android.screens.UpdateSettingsModel
 import app.semaphorechat.android.screens.UpdateState
+import app.semaphorechat.android.screens.TEST_DEVICE_WORDS
 import app.semaphorechat.android.screens.UpdatesScreen
 import app.semaphorechat.android.screens.VoiceSettingsScreen
 
@@ -145,7 +146,7 @@ private val METHODS = SignInMethodsContent(
 private val CONNECTED = METHODS.copy(providerLine = "Connected as alex@lumen.studio", connected = "Connected")
 
 @Composable
-private fun Updates(model: UpdateSettingsModel) = UpdatesScreen(model, UpdateSettingsActions(), none)
+private fun Updates(model: UpdateSettingsModel) = UpdatesScreen(model, UpdateSettingsActions(), TEST_DEVICE_WORDS, none)
 
 @Composable
 private fun About(model: AboutModel) = AboutScreen(model, AboutActions(), none, none, none)

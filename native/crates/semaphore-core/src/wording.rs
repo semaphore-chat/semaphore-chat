@@ -141,6 +141,15 @@ pub fn count_label(n: u64) -> String {
 // ----- signing in with the server's own provider (#287): the web's words --------------------------
 
 /// The browser button when the server names no other words for it.
+/// Settings: the switch for the scheduled update check.
+pub const AUTOMATIC_UPDATE_CHECKS: &str = "Check for updates automatically";
+/// Settings: the update line before the first check.
+pub const UPDATE_NOT_CHECKED: &str = "Not checked yet.";
+/// The call view's filter that leaves out people with no camera or screen share.
+pub const ONLY_SHOW_SHARING: &str = "Only show people sharing";
+/// The call's way into Settings > Voice and video.
+pub const VOICE_AND_VIDEO_SETTINGS: &str = "Voice and video settings";
+
 pub const SIGN_IN_WITH_BROWSER: &str = "Sign in with browser";
 /// Under that button.
 pub const BROWSER_SIGN_IN_HINT: &str =
