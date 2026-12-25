@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.Blocked
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.ModerationDialogKind
 import app.semaphorechat.android.screens.ModerationTarget
@@ -17,8 +18,13 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import uniffi.semaphore.AdminOp
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.ModerationTargetView
+import uniffi.semaphore.NotAllowed
 import uniffi.semaphore.ViewKey
 
 /**
@@ -29,6 +35,43 @@ import uniffi.semaphore.ViewKey
 class ModerationStoreTest {
     private val start = 1_800_000_000_000L
     private val bo = TargetKey("c1", "u-bo")
+
+    @Test
+    fun eachActionKeepsItsOwnReason() {
+        assumeTrue("needs semaphore.hostLibDir (native/scripts/android.sh)", System.getProperty("semaphore.hostLibDir") != null)
+        val idle = AdminOp(false, null, null, null, emptyList(), emptyList())
+        val view = ModerationTargetView(
+            state = LoadState.Ready, userId = "u-bo",
+            canBan = true, canKick = false, canTimeout = false, canRemoveTimeout = false, canChangeRoles = false,
+            notAllowed = null, banNotAllowed = null, kickNotAllowed = NotAllowed.RANK,
+            timeoutNotAllowed = NotAllowed.SELF_TARGET, rolesNotAllowed = NotAllowed.MISSING,
+            op = idle, timedOutUntilMs = start,
+        )
+        assertEquals(
+            Load.Ready(
+                ModerationTarget(
+                    kick = Blocked.Rank, timeout = Blocked.SelfTarget, removeTimeout = Blocked.Missing,
+                    ban = null, changeRoles = Blocked.Missing, timedOutUntilMs = start,
+                ),
+            ),
+            moderationTarget(view),
+        )
+        assertEquals(
+            Load.Ready(
+                ModerationTarget(
+                    kick = null, timeout = Blocked.Missing, removeTimeout = null,
+                    ban = Blocked.Rank, changeRoles = Blocked.SelfTarget, timedOutUntilMs = null,
+                ),
+            ),
+            moderationTarget(
+                view.copy(
+                    canBan = false, canKick = true, canRemoveTimeout = true,
+                    banNotAllowed = NotAllowed.RANK, kickNotAllowed = null, timeoutNotAllowed = null,
+                    rolesNotAllowed = NotAllowed.SELF_TARGET, timedOutUntilMs = null,
+                ),
+            ),
+        )
+    }
 
     private class Fake(private val scope: TestScope, private val start: Long) : ModerationBackend {
         var target: Load<ModerationTarget> = Load.Ready(ModerationTarget(kick = null, timeout = null, ban = null))

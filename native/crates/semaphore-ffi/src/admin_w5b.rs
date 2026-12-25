@@ -756,11 +756,6 @@ pub fn lock_text(reason: LockReason, action: String) -> String {
 }
 
 #[uniffi::export]
-pub fn channel_action_label(action: String) -> String {
-    channel_presets::channel_action_label(&action)
-}
-
-#[uniffi::export]
 pub fn summarize_overwrites(overwrites: Vec<OverwriteRow>) -> Vec<String> {
     channel_presets::summarize(&overwrites)
 }

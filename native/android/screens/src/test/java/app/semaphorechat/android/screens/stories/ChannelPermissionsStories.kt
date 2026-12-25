@@ -246,7 +246,10 @@ val CHANNEL_PERMISSIONS_STORIES: List<Story> = listOf(
         Page(page(channel = GENERAL.copy(name = "a-channel-name-that-goes-on-well-past-the-phone-width")))
     },
     Story("channel-permissions-advanced-everyone") { Advanced(advanced(matrix(null), NORMAL.copy(isPrivate = false))) },
-    Story("channel-permissions-advanced-role") { Advanced(advanced(MIXED, PRIVATE.copy(dirty = true, keptRoleIds = listOf("r-admin")))) },
+    Story("channel-permissions-advanced-role") {
+        val kept = "Kept for Admin, which ranks at or above yours."
+        Advanced(advanced(MIXED, PRIVATE.copy(dirty = true, keptRoleIds = listOf("r-admin"), keptNote = kept)))
+    },
     Story("channel-permissions-advanced-voice") { Advanced(advanced(matrix("r-crew", voice = true))) },
     Story("channel-permissions-advanced-locked") {
         Advanced(advanced(LOCKED.copy(hiddenSettings = true, clearable = false)))

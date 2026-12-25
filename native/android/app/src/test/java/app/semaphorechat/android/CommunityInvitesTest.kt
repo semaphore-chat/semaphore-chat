@@ -6,6 +6,8 @@ import app.semaphorechat.android.screens.InviteItem
 import app.semaphorechat.android.screens.InviteStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 
 /** A community invite's chip (core's rule, over the bindings) and the link Invite people reuses. */
@@ -22,6 +24,11 @@ class CommunityInvitesTest {
         mine: Boolean = true,
         disabled: Boolean = false,
     ) = InviteItem(code, uses, maxUses, validUntil, disabled, createdAt, "Ada", mine = mine)
+
+    @Before
+    fun needsCore() {
+        assumeTrue("needs semaphore.hostLibDir (native/scripts/android.sh)", System.getProperty("semaphore.hostLibDir") != null)
+    }
 
     @Test
     fun theChipIsCores() {
