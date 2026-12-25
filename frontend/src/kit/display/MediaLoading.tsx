@@ -16,12 +16,15 @@ export interface MediaLoadingProps {
   clearOfControls?: boolean;
 }
 
+/** The browser's video controls: the row of buttons and the timeline under it. */
+export const CONTROLS_HEIGHT = tokens.control.lg + tokens.control.sm;
+
 const Over = styled('div', { shouldForwardProp: transientProps })<{ $clear: boolean }>(({ theme, $clear }) => ({
   position: 'absolute',
   top: 0,
   insetInline: 0,
-  // At most two fifths of a very low box.
-  bottom: $clear ? `min(${tokens.control.lg}px, 40%)` : 0,
+  // At most half of a very low box.
+  bottom: $clear ? `min(${CONTROLS_HEIGHT}px, 50%)` : 0,
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
@@ -31,14 +34,15 @@ const Over = styled('div', { shouldForwardProp: transientProps })<{ $clear: bool
   pointerEvents: 'none',
 }));
 
-const Backing = styled('div', { shouldForwardProp: transientProps })<{ $compact: boolean }>(({ theme, $compact }) => ({
+const Backing = styled('div', { shouldForwardProp: transientProps })<{ $compact: boolean; $tight: boolean }>(({ theme, $compact, $tight }) => ({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'center',
-  gap: `${tokens.space.sm}px`,
+  gap: `${$tight ? tokens.space.xs : tokens.space.sm}px`,
   maxWidth: '100%',
   boxSizing: 'border-box',
-  padding: `${$compact ? tokens.space.sm : tokens.space.md}px`,
+  // Less above the controls, so the words fit a 16:9 message video.
+  padding: `${$compact || $tight ? tokens.space.sm : tokens.space.md}px`,
   borderRadius: `${tokens.radius.md}px`,
   // The scrim's own dark, near solid: white reads on it over any picture.
   background: alpha(kitTheme(theme).palette.scrim, 0.9),
@@ -61,7 +65,7 @@ export function MediaLoading({ words, compact = false, silent = false, clearOfCo
     : ({ role: 'status', 'aria-live': 'polite', 'aria-label': words } as const);
   return (
     <Over {...accessibility} $clear={clearOfControls}>
-      <Backing $compact={compact}>
+      <Backing $compact={compact} $tight={clearOfControls}>
         <Ring side={compact ? tokens.control.sm : tokens.control.md} />
         {!compact && <span>{words}</span>}
       </Backing>

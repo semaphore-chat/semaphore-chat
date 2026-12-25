@@ -8,7 +8,7 @@ import { standOutFill, tintBase, useSurface, type Surface } from '../theme/onSur
 import { transientProps } from '../theme/transientProps';
 import { Icon } from '../display/Icon';
 import { Spinner } from '../display/Spinner';
-import { MediaLoading } from '../display/MediaLoading';
+import { CONTROLS_HEIGHT, MediaLoading } from '../display/MediaLoading';
 import { useVideoWait } from '../display/videoWait';
 import { LinearProgress } from '../display/LinearProgress';
 import { Button } from '../controls/Button';
@@ -156,7 +156,7 @@ const VideoBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Sur
 );
 
 /** A box under either of these has no room for the loading view's words above the browser's controls. */
-const WORDS_MIN = { width: tokens.space['3xl'] * 5, height: tokens.control.lg * 3 };
+const WORDS_MIN = { width: tokens.space['3xl'] * 5, height: CONTROLS_HEIGHT + tokens.control.lg * 2 };
 
 /** The browser's player in its box, under the loading view until it has a picture, and again while it buffers. */
 function VideoPlayer({ box, compact, on, fill, name, src, poster, tabIndex, player }: {

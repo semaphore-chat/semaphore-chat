@@ -14,7 +14,7 @@ test('over a playing video it leaves the control bar and takes no clicks', async
       const view = over.getBoundingClientRect();
       const backing = over.firstElementChild!.getBoundingClientRect();
       return {
-        clear: Math.round(shown.bottom - view.bottom) >= Math.floor(Math.min(48, box.height * 0.4)),
+        clear: Math.round(shown.bottom - view.bottom) >= Math.floor(Math.min(80, box.height * 0.5)),
         inside: backing.left >= view.left - 1 && backing.right <= view.right + 1 && backing.top >= view.top - 1 && backing.bottom <= view.bottom + 1,
         pressable: document.elementFromPoint(shown.left + shown.width / 2, shown.top + shown.height / 3) === video,
       };
