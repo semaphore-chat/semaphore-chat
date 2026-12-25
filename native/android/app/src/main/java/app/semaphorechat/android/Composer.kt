@@ -331,6 +331,8 @@ class ComposerStore(
     private var channelName = ""
     private var query: String? = null
     private var access: ComposerAccess = ComposerAccess.Open
+    /** "Reply in thread" on this conversation's messages: by `thread_reply`, as a thread's box. */
+    private var threadOpen = true
     private var slowmode: String? = null
 
     /** A 1:1 DM's partner the reader blocked, as last read (#1259); null otherwise. Under [lock]. */
@@ -1273,12 +1275,15 @@ class ComposerStore(
         val channel = if (communityId == null || channelId == null) null else core.channels(communityId).firstOrNull { it.id == channelId }
         val now = blockedPartner?.let { ComposerAccess.Blocked(BlockedDmText.NOTICE, it) }
             ?: composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs(), thread = conversation is Conversation.Thread)
+        val threads = blockedPartner == null &&
+            composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs(), thread = true) == ComposerAccess.Open
         val attach = channel?.permissions?.attach != false
         channelName = channel?.name.orEmpty()
         val wait = slowmodeWait()
         // Only a change re-reads the suggestions: reading them can itself make core send events.
-        if (now != access || attach != canAttach || stateFlow.value.access != now) {
+        if (now != access || threads != threadOpen || attach != canAttach || stateFlow.value.access != now) {
             access = now
+            threadOpen = threads
             canAttach = attach
             slowmode = wait
             publish()
@@ -1337,6 +1342,7 @@ class ComposerStore(
             sharedIntoDraft = sharedIntoStash && mode is ComposerMode.Editing,
             refusedEdit = refused.values.lastOrNull()?.let { replyLine(it.text) },
             onContent = onContent,
+            canReplyInThread = threadOpen,
         )
     }
 

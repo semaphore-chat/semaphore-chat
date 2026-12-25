@@ -263,7 +263,7 @@ impl RenderOnce for VoiceRoomCard {
                 face.into_any_element()
             };
             let name = if you == Some(person.id.as_str()) {
-                format!("{} (you)", person.name)
+                format!("{}{}", person.name, semaphore_core::wording::YOU_SUFFIX)
             } else {
                 person.name.clone()
             };

@@ -861,7 +861,7 @@ class VoiceStore(
             dmJoin = null
             prejoinRoom = VoiceRoomRef(communityId, channelId)
             val read = runCatching { core.prejoin(communityId, channelId) }.getOrNull() ?: return@launch
-            prejoinState.value = prejoinModel(read, micDenied)
+            prejoinState.value = prejoinModel(read, micDenied, me = runCatching { core.meId() }.getOrNull())
         }
     }
 
@@ -873,7 +873,7 @@ class VoiceStore(
         // Closed, or another room's, by the time core answered.
         if (prejoinRoom != room) return
         val shown = prejoinState.value ?: return
-        prejoinState.value = prejoinModel(read, shown.micDenied).copy(joiningMuted = shown.joiningMuted)
+        prejoinState.value = prejoinModel(read, shown.micDenied, me = runCatching { core.meId() }.getOrNull()).copy(joiningMuted = shown.joiningMuted)
     }
 
     /** The sheet closed. A join already on its way still finishes and opens the call. */

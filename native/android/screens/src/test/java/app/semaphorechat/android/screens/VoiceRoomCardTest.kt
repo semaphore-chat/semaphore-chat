@@ -11,18 +11,22 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.LIST_ROW_SUFFIX_TAG
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Who is in a voice room on the community home: their marks, and what a press on a person does. */
 @RunWith(RobolectricTestRunner::class)
@@ -69,6 +73,19 @@ class VoiceRoomCardTest {
         show(VoiceRoomItem("v", "Lounge", listOf(sam, ivan.copy(you = true))))
         rule.onNodeWithText("Ivan (you)").assertExists()
         rule.onNodeWithText("Sam").assertExists()
+    }
+
+    @Test
+    // Real text measuring: without it a letter is a pixel and nothing is ever cut.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aLongNameIsCutBeforeYouIs() {
+        val name = "Bartholomew Featherstonehaugh-Cholmondeley of the Upper Marshes"
+        show(VoiceRoomItem("v", "Lounge", listOf(ivan.copy(name = name, you = true))))
+        val row = rule.onNodeWithText("$name (you)").getUnclippedBoundsInRoot()
+        // "(you)" is a text of its own, which is laid out first: drawn whole, inside the card.
+        val you = rule.onNodeWithTag(LIST_ROW_SUFFIX_TAG, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("$you", (you.right - you.left).value > 20f)
+        assertTrue("$you in $row", you.right.value <= 360f)
     }
 
     @Test

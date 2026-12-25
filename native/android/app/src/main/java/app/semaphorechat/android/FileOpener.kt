@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.displayName
+import app.semaphorechat.android.kit.chat.shortName
 import app.semaphorechat.android.screens.fileSizeText
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -282,9 +283,9 @@ class FileOpener(
         return withContext(main) { share(uri, type) }
     }
 
-    /** Why [name] couldn't be read, when that can be worded. */
+    /** Why [name] couldn't be read, when that can be worded. Shown in a toast: a long name is cut. */
     private fun failureText(failure: Throwable, name: String): String? =
-        if (failure is TooLargeFile) fileTooLarge(displayName(name), fileSizeText(maxBytes)) else noRangeText(failure)
+        if (failure is TooLargeFile) fileTooLarge(shortName(displayName(name)), fileSizeText(maxBytes)) else noRangeText(failure)
 
     private fun share(uri: Uri, type: String): Boolean {
         val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)

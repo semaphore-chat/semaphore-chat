@@ -565,7 +565,10 @@ private fun VoicePersonRow(person: PersonItem, isLive: Boolean, onWatchLive: ((S
     // A muted person shows no ring: who is talking can lag their mute.
     val talking = person.speaking && !person.muted && !person.serverMuted
     ListRow(
-        if (person.you) person.name + SharedWords.YOU_SUFFIX else person.name,
+        person.name,
+        // A part of its own, so a long name cuts before it does; the row's gap is the space.
+        primarySuffix = SharedWords.YOU_SUFFIX.trim().takeIf { person.you },
+        suffixInName = true,
         size = ListRowSize.Sm,
         leading = {
             Avatar(

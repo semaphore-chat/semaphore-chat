@@ -41,6 +41,15 @@ class MessageActionsTest {
     }
 
     @Test
+    fun replyInThreadGoesByItsOwnRightNotByPosting() {
+        val readOnly = messageActions(message(), channel, canPost = false, canReplyInThread = true)!!
+        assertTrue(readOnly.canReplyInThread)
+        assertFalse(readOnly.canReply)
+        assertFalse(messageActions(message(), channel, canPost = true, canReplyInThread = false)!!.canReplyInThread)
+        assertFalse("never inside a thread", messageActions(message(), channel, inThread = true, canReplyInThread = true)!!.canReplyInThread)
+    }
+
+    @Test
     fun pinAndUnpinAreChannelOnlyAndEachBehindItsOwnRight() {
         assertEquals(PinAction.Pin, messageActions(message(), moderator)!!.pin)
         assertEquals(PinAction.Unpin, messageActions(message(pinned = true), moderator)!!.pin)
