@@ -331,7 +331,14 @@ const val TILE_SOUND_TAG = "tile-sound"
  * description says both.
  */
 @Composable
-internal fun TileMarks(person: VoiceParticipant, bucket: GridBucket, modifier: Modifier = Modifier, onOpenShare: (() -> Unit)? = null) {
+internal fun TileMarks(
+    person: VoiceParticipant,
+    bucket: GridBucket,
+    modifier: Modifier = Modifier,
+    onOpenShare: (() -> Unit)? = null,
+    /** As [VideoTile]'s `badgesEndInset`: the room a button takes beyond the mute marks. */
+    badgesEndInset: Dp = 0.dp,
+) {
     val marks = if (person.video == null) 0 else person.badges().size
     val clear = if (marks == 0) {
         0.dp
@@ -339,7 +346,7 @@ internal fun TileMarks(person: VoiceParticipant, bucket: GridBucket, modifier: M
         videoBadgeSize(bucket) * marks + Tokens.Space.Xs * (marks + 2)
     }
     Row(
-        modifier = modifier.padding(Tokens.Space.Sm).padding(end = clear),
+        modifier = modifier.padding(Tokens.Space.Sm).padding(end = clear + badgesEndInset),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
         // The Live mark's touch area is taller than the marks beside it: keep them level with it.
         verticalAlignment = if (person.live && onOpenShare != null) Alignment.Top else Alignment.CenterVertically,

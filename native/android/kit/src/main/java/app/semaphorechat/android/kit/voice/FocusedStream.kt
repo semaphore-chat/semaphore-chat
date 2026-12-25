@@ -173,6 +173,8 @@ private fun LargeCamera(person: VoiceParticipant, onBack: () -> Unit, onOpenPers
         onView = onBack,
         viewLabel = shareTileAction(focused = true),
     ) { inner ->
+        // The grid button sits in the top corner the mute marks have.
+        val inset = Kit.density.hitArea + Tokens.Space.Xs
         Box(inner) {
             VideoTile(
                 person,
@@ -181,10 +183,14 @@ private fun LargeCamera(person: VoiceParticipant, onBack: () -> Unit, onOpenPers
                 Modifier.fillMaxSize(),
                 mirror = person.self,
                 fit = true,
-                // The grid button sits in that corner.
-                badgesEndInset = Kit.density.hitArea + Tokens.Space.Xs,
+                badgesEndInset = inset,
             )
-            TileMarks(person.copy(screenTrack = null), GridBucket.Solo, Modifier.align(Alignment.TopStart))
+            TileMarks(
+                person.copy(screenTrack = null),
+                GridBucket.Solo,
+                Modifier.align(Alignment.TopStart),
+                badgesEndInset = inset,
+            )
         }
     }
 }

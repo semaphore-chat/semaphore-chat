@@ -7,6 +7,7 @@ import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.FakeVideoSurface
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.voiceRoom
+import app.semaphorechat.android.kit.voice.TileSound
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.FullscreenShare
 import app.semaphorechat.android.screens.VoiceCallScreen
@@ -68,6 +69,13 @@ val CALL_SHARE_STORIES: List<Story> = listOf(
     Story("screen-voice-camera-focused-long-name") {
         val people = cameras(CLEAN(4), setOf(1)).map {
             if (it.self) it else it.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder", muted = true, deafened = true)
+        }
+        Call(call(people = people), camera = people[1].id)
+    },
+    // A sound with the longest name the server takes, beside the mute marks.
+    Story("screen-voice-camera-focused-sound") {
+        val people = cameras(CLEAN(3), setOf(1)).map {
+            if (it.self) it else it.copy(muted = true, deafened = true, sound = TileSound("\uD83D\uDCEF", "Airhorn from the back of the room, very loud indeed"))
         }
         Call(call(people = people), camera = people[1].id)
     },

@@ -16,12 +16,17 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import app.semaphorechat.android.kit.voice.FocusedShareText
 import app.semaphorechat.android.kit.voice.StreamKind
+import app.semaphorechat.android.kit.voice.TILE_SOUND_TAG
+import app.semaphorechat.android.kit.voice.TileSound
+import app.semaphorechat.android.kit.voice.VIDEO_BADGES_TAG
 import app.semaphorechat.android.kit.voice.VideoSurface
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
@@ -77,6 +82,9 @@ class VoiceCameraTest {
     private var shown by mutableStateOf(true)
     private lateinit var view: View
 
+    /** True: a Watch is answered in the same frame, as the store on its own thread can. */
+    private var answers = false
+
     /** The call view. A Watch changes nothing until the test says the store answered. */
     private fun show(vararg start: VoiceParticipant, camera: String? = null) {
         people = start.toList()
@@ -91,7 +99,10 @@ class VoiceCameraTest {
                             onVideoTiles = { sent += it },
                             participants = ParticipantActions(
                                 open = { opened += it },
-                                watch = { id, kind, on -> watches += Triple(id, kind, on) },
+                                watch = { id, kind, on ->
+                                    watches += Triple(id, kind, on)
+                                    if (answers) answer(id, kind, on)
+                                },
                             ),
                             focusedCamera = camera,
                             onResume = none,
@@ -101,6 +112,16 @@ class VoiceCameraTest {
             }
         }
         rule.waitForIdle()
+    }
+
+    private fun answer(id: String, kind: StreamKind, on: Boolean) {
+        people = people.map {
+            when {
+                it.id != id -> it
+                kind == StreamKind.Camera -> it.copy(cameraWatched = on, video = if (on) bobVideo else null)
+                else -> it.copy(screenWatched = on)
+            }
+        }
     }
 
     private fun node(description: String) = rule.onNodeWithContentDescription(description)
@@ -264,5 +285,97 @@ class VoiceCameraTest {
         val largeTile = node("Bob").getBoundsInRoot()
         val mine = node("You").getBoundsInRoot()
         assertTrue("beside: $largeTile $mine", mine.left >= largeTile.right)
+    }
+
+    @Test
+    fun aWatchAnsweredAtOnceStillLetsStopWatchingCloseTheNextCamera() {
+        val carol = VoiceParticipant("carol", "Carol", cameraTrack = "cam-carol")
+        show(me, bobCamera, carol, camera = "bob")
+        answers = true
+        val watch = node("Carol").fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
+        change { watch.action() }
+        assertTrue(large("Carol"))
+
+        // Stop watching, from the options sheet.
+        change { answer("carol", StreamKind.Camera, false) }
+        assertFalse(large("Carol"))
+    }
+
+    @Test
+    fun aShareLeftThroughACameraStopsWhenAnotherOpens() {
+        val carl = VoiceParticipant("carl", "Carl", screenTrack = "screen-carl")
+        show(me, bobCamera, amySharing, carl)
+        press("Amy's screen")
+        press("Bob")
+        assertEquals("the camera stops nothing", emptyList<Any>(), watches)
+        press("Carl's screen")
+        assertEquals(
+            listOf(Triple("amy", StreamKind.Screen, false), Triple("carl", StreamKind.Screen, true)),
+            watches,
+        )
+    }
+
+    @Test
+    fun goingBackToTheGridKeepsBothSharesWatched() {
+        val carl = VoiceParticipant("carl", "Carl", screenTrack = "screen-carl")
+        show(me, amySharing, carl)
+        press("Amy's screen")
+        press("Amy's screen")
+        press("Carl's screen")
+        assertEquals(listOf(Triple("carl", StreamKind.Screen, true)), watches)
+    }
+
+    @Test
+    fun aRejoinThatListsNobodyKeepsTheLargeView() {
+        show(me, bobCamera)
+        press("Bob")
+        change {
+            status = CallStatus.Reconnecting
+            people = emptyList()
+        }
+        change {
+            status = CallStatus.Connected
+            people = listOf(me, bobCamera)
+        }
+        assertTrue(large("Bob"))
+    }
+
+    @Test
+    fun aStreamThatDidNotSurviveARejoinClosesOnceConnected() {
+        show(me, bobCamera)
+        press("Bob")
+        change {
+            status = CallStatus.Reconnecting
+            people = emptyList()
+        }
+        change {
+            status = CallStatus.Connected
+            people = listOf(me, bob)
+        }
+        change { people = listOf(me, bobCamera) }
+        assertEquals("View large", action("Bob"))
+    }
+
+    @Test
+    fun systemBackLeavesALargeCamera() {
+        show(me, bobCamera, camera = "bob")
+        change { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        assertFalse(large("Bob"))
+    }
+
+    @Test
+    fun talkBacksLongPressOnALargeCameraOpensTheOptions() {
+        show(me, bobCamera, camera = "bob")
+        node("Bob").performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.waitForIdle()
+        assertEquals(listOf("bob"), opened)
+    }
+
+    @Test
+    fun aLongSoundNameStaysClearOfTheMuteMarksOnALargeCamera() {
+        show(me, bobCamera.copy(muted = true, deafened = true, sound = TileSound(null, "x".repeat(50))), camera = "bob")
+        val chip = rule.onNodeWithTag(TILE_SOUND_TAG, useUnmergedTree = true).getBoundsInRoot()
+        val marks = rule.onNodeWithTag(VIDEO_BADGES_TAG, useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("chip $chip, marks $marks", chip.right <= marks.left)
     }
 }

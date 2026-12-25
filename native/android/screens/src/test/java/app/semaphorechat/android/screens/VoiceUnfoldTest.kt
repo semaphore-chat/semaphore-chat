@@ -9,7 +9,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
@@ -21,6 +23,7 @@ import app.semaphorechat.android.kit.voice.VoiceParticipant
 import io.livekit.android.renderer.TextureViewRenderer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +42,7 @@ class VoiceUnfoldTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     private var width by mutableStateOf(PHONE)
+    private var height by mutableStateOf(700)
 
     private class Recording : VideoSurface {
         val attached = mutableListOf<TextureViewRenderer>()
@@ -67,7 +71,7 @@ class VoiceUnfoldTest {
         )
         rule.setContent {
             SemaphoreTheme(STORY_THEMES.first().palette) {
-                Box(Modifier.size(width.dp, 700.dp)) {
+                Box(Modifier.size(width.dp, height.dp)) {
                     KitRoot {
                         LoungeLayout(
                             communities = Load.Ready(listOf(CommunitySummary("c1", "Lumen Studio"))),
@@ -100,6 +104,48 @@ class VoiceUnfoldTest {
             assertEquals("attached once, at $to dp", 1, video.attached.size)
             assertEquals("never detached, at $to dp", 0, video.detached)
             assertNotNull("the same renderer is still in the view tree at $to dp", renderer.parent)
+        }
+    }
+
+    @Test
+    fun aLargeCameraAndTheStripKeepTheirRenderersThroughEveryFoldAndRotation() {
+        val large = Recording()
+        val small = Recording()
+        val none: () -> Unit = {}
+        val call = VoiceCallModel(
+            "Lounge",
+            CallStatus.Connected,
+            listOf(
+                VoiceParticipant("me", "Me", self = true),
+                VoiceParticipant("bob", "Bob", cameraTrack = "cam-bob", cameraWatched = true, video = large),
+                VoiceParticipant("amy", "Amy", cameraTrack = "cam-amy", cameraWatched = true, video = small),
+            ),
+        )
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                Box(Modifier.size(width.dp, height.dp)) {
+                    KitRoot {
+                        VoiceCallScreen(call, none, none, none, none, none, onResume = none, focusedCamera = "bob")
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        fun strip() = rule.onNodeWithContentDescription("Amy").getBoundsInRoot()
+        fun largeTile() = rule.onNodeWithContentDescription("Bob").getBoundsInRoot()
+        assertTrue("under it, upright", strip().top >= largeTile().bottom)
+        // On its side, unfolded, folded again.
+        for ((w, h) in listOf(800 to 360, 673 to 700, 800 to 360, PHONE to 700)) {
+            rule.runOnIdle {
+                width = w
+                height = h
+            }
+            rule.waitForIdle()
+            if (h == 360) assertTrue("beside it, on its side", strip().left >= largeTile().right)
+            for (video in listOf(large, small)) {
+                assertEquals("attached once, at $w x $h", 1, video.attached.size)
+                assertEquals("never detached, at $w x $h", 0, video.detached)
+            }
         }
     }
 
