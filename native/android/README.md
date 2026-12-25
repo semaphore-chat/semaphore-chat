@@ -659,7 +659,9 @@ app, and a refusal is harmless).
 - **What is drawn.** The app stays composed at its old size and is not drawn (`FrozenWhile`), so
   coming back shows the page, sheets, scroll and fullscreen as left. `CallWindowTile` is drawn
   instead. The page's renderers stay 3 s after the window opens, and the window's 3 s after it
-  closes: LiveKit looks at a view's size only 2 s after a layout change.
+  closes: LiveKit looks at a view's size only 2 s after a layout change. A new or resized picture
+  doesn't wait for that: `LiveKitVideoSurface` has it look at once, or a stream opened just before
+  leaving could stay paused, with no picture and the window left at 16:9.
 - **Buttons** are `PendingIntent`s to `CallService`, the notification's own (`CallIntents`). Push
   to talk and listen-only calls have no mic button; a mic Android refused is a disabled one, so
   nothing in the window can open it.
