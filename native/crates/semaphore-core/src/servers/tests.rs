@@ -203,13 +203,11 @@ fn the_file_is_its_owners_only_and_holds_no_secret() {
         .mode();
     assert_eq!(mode & 0o777, 0o600);
     let value: Value = serde_json::from_str(&dir.text()).unwrap();
+    // Sorted: a workspace build keeps the file's order, the crate alone doesn't.
     let keys = |value: &Value| {
-        value
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>()
+        let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
     };
     assert_eq!(keys(&value), ["last", "servers", "version"]);
     assert_eq!(
