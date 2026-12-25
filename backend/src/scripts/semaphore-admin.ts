@@ -12,7 +12,12 @@ import { randomBytes } from 'crypto';
 import { Logger } from '@nestjs/common';
 import type { FactoryProvider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { InstanceRole, OidcSettings, PrismaClient } from '@prisma/client';
+import {
+  InstanceRole,
+  OidcSettings,
+  Prisma,
+  PrismaClient,
+} from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { ServerEvents } from '@semaphore-chat/shared';
@@ -173,8 +178,19 @@ function providerProblem(
   return null;
 }
 
+/**
+ * The lock a change to who can sign in takes first, as the app's saves and
+ * unlinks do: settings row, then user, then link.
+ */
+async function lockSettings(tx: Prisma.TransactionClient): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "OidcSettings" WHERE "id" = 1 FOR UPDATE`;
+}
+
 /** Owners who can sign in through the provider. */
-function linkedOwners(db: PrismaClient, issuer: string): Promise<number> {
+function linkedOwners(
+  db: Prisma.TransactionClient,
+  issuer: string,
+): Promise<number> {
   return db.user.count({
     where: {
       role: InstanceRole.OWNER,
@@ -192,6 +208,8 @@ async function saveSettings(
   db: PrismaClient,
   revision: number,
   change: { enabled?: boolean; passwordSignIn?: boolean },
+  /** Checked once the settings row is locked. */
+  guard?: (tx: Prisma.TransactionClient) => Promise<void>,
 ): Promise<void> {
   await db.oidcSettings.upsert({
     where: { id: 1 },
@@ -211,6 +229,7 @@ async function saveSettings(
         'The settings changed while this ran. Nothing was changed; run it again.',
       );
     }
+    await guard?.(tx);
     if (change.passwordSignIn !== undefined) {
       await tx.instanceSettings.updateMany({
         data: { passwordSignIn: change.passwordSignIn },
@@ -243,6 +262,13 @@ async function setPasswordLogin(
     log(`Password sign-in is already ${on ? 'on' : 'off'}. Nothing to change.`);
     return;
   }
+  const requireLinkedOwner = async (tx: Prisma.TransactionClient) => {
+    if ((await linkedOwners(tx, oidc.issuer!)) === 0) {
+      throw new CommandError(
+        'Password sign-in stays on: no owner is linked to the provider yet.',
+      );
+    }
+  };
   if (!on) {
     const problem = !oidc.enabled
       ? 'provider sign-in is off.'
@@ -252,13 +278,15 @@ async function setPasswordLogin(
         `Password sign-in stays on, or nobody could sign in: ${problem}`,
       );
     }
-    if ((await linkedOwners(db, oidc.issuer!)) === 0) {
-      throw new CommandError(
-        'Password sign-in stays on: no owner is linked to the provider yet.',
-      );
-    }
+    await requireLinkedOwner(db);
   }
-  await saveSettings(db, oidc.revision, { passwordSignIn: on });
+  await saveSettings(
+    db,
+    oidc.revision,
+    { passwordSignIn: on },
+    // Again under the lock: an unlink may have come in between
+    on ? undefined : requireLinkedOwner,
+  );
   log(`Password sign-in is now ${on ? 'on' : 'off'}.`);
 }
 
@@ -382,6 +410,7 @@ async function moveIssuer(
   }
 
   await db.$transaction(async (tx) => {
+    await lockSettings(tx);
     await tx.userIdentity.updateMany({
       where: { issuer: from },
       data: { issuer: to },

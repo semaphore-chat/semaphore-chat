@@ -71,7 +71,12 @@ export class OidcLinkExistingRequestDto extends OidcFlowRequestDto {
   password: string;
 }
 
-export const OIDC_RESOLVE_STATUSES = ['signedIn', 'newAccount'] as const;
+export const OIDC_RESOLVE_STATUSES = [
+  'signedIn',
+  'newAccount',
+  'confirmLink',
+  'confirmed',
+] as const;
 
 export class OidcResolveResponseDto {
   @ApiProperty({ enum: OIDC_RESOLVE_STATUSES })
@@ -85,7 +90,7 @@ export class OidcResolveResponseDto {
   canCreate?: boolean;
   /** `newAccount`: may be empty. */
   suggestedUsername?: string;
-  /** `newAccount`: the email or name at the provider. */
+  /** `newAccount`, `confirmLink`: the email or name at the provider. */
   label?: string;
   /** `newAccount`: an account here has the provider's email. */
   emailInUse?: boolean;

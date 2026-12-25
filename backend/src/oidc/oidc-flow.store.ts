@@ -47,6 +47,8 @@ export interface OidcFlow {
   codeChallenge?: string;
   /** The provider's answer, from `returned` on. */
   identity?: ProviderIdentity;
+  /** When that answer arrived, in milliseconds since 1970. */
+  returnedAt?: number;
   /** The session it belongs to (link, confirm) or made (`done`). */
   userId?: string;
   sessionId?: string;
@@ -63,6 +65,14 @@ flow.status = ARGV[2]
 local next = cjson.encode(flow)
 redis.call('SET', KEYS[1], next, 'KEEPTTL')
 return next
+`;
+
+/** Removes a `done` attempt, so only one caller can use it. */
+const TAKE_SCRIPT = `
+local value = redis.call('GET', KEYS[1])
+if not value then return 0 end
+if cjson.decode(value).status ~= 'done' then return 0 end
+return redis.call('DEL', KEYS[1])
 `;
 
 const sha256 = (value: string) =>
@@ -147,6 +157,14 @@ export class OidcFlowStore {
       ),
     )) as string | null;
     return value ? (JSON.parse(value) as OidcFlow) : null;
+  }
+
+  /** Use up a `done` attempt. False if it was gone already. */
+  async take(flowId: string): Promise<boolean> {
+    const taken = await this.run(() =>
+      this.redis.eval(TAKE_SCRIPT, 1, FLOW_PREFIX + flowId),
+    );
+    return taken === 1;
   }
 
   async delete(flowId: string): Promise<void> {

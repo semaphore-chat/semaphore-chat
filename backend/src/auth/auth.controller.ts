@@ -95,6 +95,8 @@ import {
   ResetPasswordRequestDto,
 } from './dto/password-reset-request.dto';
 import { Public } from './public.decorator';
+import { bearerSession } from './bearer-session';
+import { OidcApprovalService } from '@/oidc/oidc-approval.service';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 /** How a refresh ended, decided in its transaction. */
@@ -126,6 +128,7 @@ export class AuthController {
     private readonly sessionRevocationService: SessionRevocationService,
     private readonly refreshTokenGraceService: RefreshTokenGraceService,
     private readonly deviceLoginGrantService: DeviceLoginGrantService,
+    private readonly oidcApprovalService: OidcApprovalService,
   ) {}
 
   @Public()
@@ -170,41 +173,40 @@ export class AuthController {
   @Post('desktop/authorize')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: AuthorizeDesktopLoginResponseDto })
-  @CheckedElsewhere('own session, bearer header and password')
+  @CheckedElsewhere(
+    'own session, bearer header, and password or a new provider sign-in',
+  )
   async authorizeDesktopLogin(
     @Req() req: AuthenticatedRequest,
     @Body() dto: AuthorizeDesktopLoginRequestDto,
   ): Promise<AuthorizeDesktopLoginResponseDto> {
-    const header = req.headers.authorization;
-    const bearer = header?.startsWith('Bearer ')
-      ? header.slice('Bearer '.length)
-      : undefined;
-    if (!bearer) {
-      throw new UnauthorizedException(
-        'Approving a desktop sign-in needs the Authorization header',
-      );
-    }
-    // Verified by JwtAuthGuard already (the same token: the header comes
-    // first in extractAccessToken), so decoding is enough
-    const claims = this.jwtService.decode<AccessTokenClaims | null>(bearer);
-    if (
-      !claims ||
-      claims.sub !== req.user.id ||
-      typeof claims.sid !== 'string'
-    ) {
-      // Tokens from before sessions were tracked can't vouch for a session
-      throw new UnauthorizedException('Sign in again to approve this');
-    }
+    const claims = bearerSession(
+      req,
+      this.jwtService,
+      'Approving a desktop sign-in needs the Authorization header',
+    );
     // A session alone isn't enough to sign in a new device: script running in
-    // the page, or a browser left open, has a session and not the password.
+    // the page, or a browser left open, has a session and not the password,
+    // and can't sign in at the provider.
     // Forbidden, not Unauthorized: the session is fine, and clients answer a
     // 401 by refreshing it.
-    if (!(await this.authService.checkPassword(req.user.id, dto.password))) {
+    if (dto.oidcFlow) {
+      if (dto.password !== undefined) {
+        throw new BadRequestException('Send a password or oidcFlow, not both');
+      }
+      await this.oidcApprovalService.consume(
+        dto.oidcFlow,
+        { userId: req.user.id, sessionId: claims.sid },
+        dto.codeChallenge,
+      );
+    } else if (
+      !(await this.authService.checkPassword(req.user.id, dto.password!))
+    ) {
       throw new ForbiddenException('Wrong password');
     }
     const grant = await this.deviceLoginGrantService.createApproved(
       dto.codeChallenge,
-      { ...claims, sid: claims.sid },
+      claims,
     );
     return { code: grant.id, expiresInSeconds: grant.expiresInSeconds };
   }

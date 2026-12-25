@@ -31,6 +31,8 @@ export interface Misbehaviour {
   /** Answer this endpoint with a redirect to `redirectTo`. */
   redirect?: 'discovery' | 'token' | 'userinfo' | 'jwks';
   redirectTo?: string;
+  /** Wait this long before answering `/picture`. */
+  pictureDelayMs?: number;
   /** Wait this long before every answer. */
   delayMs?: number;
 }
@@ -68,6 +70,8 @@ export class FakeOidcProvider {
   /** How each token request authenticated the client. */
   clientAuthMethods: string[] = [];
 
+  /** Served at `/picture`; none: 404. */
+  picture?: Buffer;
   issuer = '';
   private key = newKey();
   private readonly grants = new Map<string, Grant>();
@@ -95,6 +99,7 @@ export class FakeOidcProvider {
     this.metadata = {};
     this.requests = [];
     this.clientAuthMethods = [];
+    this.picture = undefined;
   }
 
   rotateKey(): void {
@@ -167,6 +172,13 @@ export class FakeOidcProvider {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(value));
     };
+    if (endpoint === 'picture' && this.picture) {
+      const wait = this.misbehaviour.pictureDelayMs;
+      if (wait) await new Promise((done) => setTimeout(done, wait).unref());
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      res.end(this.picture);
+      return;
+    }
     if (endpoint === 'discovery') return json(200, this.discoveryDocument());
     if (endpoint === 'jwks') {
       const jwk = this.key.publicKey.export({ format: 'jwk' });

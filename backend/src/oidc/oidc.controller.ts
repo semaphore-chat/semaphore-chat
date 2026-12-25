@@ -8,10 +8,13 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { ApiFoundResponse, ApiOkResponse } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { ApiClientHeaders } from '@/auth/client-headers.decorator';
+import { bearerSession } from '@/auth/bearer-session';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 import { LoginResponseDto } from '@/auth/dto/auth-response.dto';
 import { Public } from '@/auth/public.decorator';
 import {
@@ -19,6 +22,12 @@ import {
   respondWithNewSession,
   signInClient,
 } from '@/auth/session-response';
+import { AuthenticatedRequest } from '@/types';
+import {
+  AuthMethodsResponseDto,
+  OidcStartLinkedRequestDto,
+  OidcUnlinkRequestDto,
+} from './dto/oidc-link.dto';
 import {
   OidcCreateAccountRequestDto,
   OidcFlowRequestDto,
@@ -28,7 +37,8 @@ import {
   OidcStartResponseDto,
 } from './dto/oidc-sign-in.dto';
 import { flowCookie, OIDC_FLOW_TTL_SECONDS } from './oidc-flow.store';
-import { Cookies, OidcSignInService } from './oidc-sign-in.service';
+import { OidcLinkService } from './oidc-link.service';
+import { Attempt, Cookies, OidcSignInService } from './oidc-sign-in.service';
 
 /** `start` and `callback`: per address. */
 const VISIT_LIMIT = {
@@ -43,6 +53,15 @@ const ACCOUNT_LIMIT = {
 
 const cookiesOf = (req: Request) => (req.cookies ?? {}) as Cookies;
 
+function setFlowCookie(res: Response, attempt: Attempt) {
+  const { name, options } = flowCookie(attempt.flow, attempt.redirectUri);
+  res.cookie(name, attempt.secret, {
+    ...options,
+    maxAge: OIDC_FLOW_TTL_SECONDS * 1000,
+  });
+  return { url: attempt.url, flow: attempt.flow };
+}
+
 function clearFlowCookie(res: Response, flow: string, redirectUri: string) {
   const { name, options } = flowCookie(flow, redirectUri);
   res.clearCookie(name, options);
@@ -51,7 +70,21 @@ function clearFlowCookie(res: Response, flow: string, redirectUri: string) {
 /** Signing in with the provider, from the web app in a browser. */
 @Controller('auth/oidc')
 export class OidcController {
-  constructor(private readonly signIns: OidcSignInService) {}
+  constructor(
+    private readonly signIns: OidcSignInService,
+    private readonly links: OidcLinkService,
+    private readonly jwtService: JwtService,
+  ) {}
+
+  /** The signed-in account and session, from the Authorization header. */
+  private session(req: AuthenticatedRequest) {
+    const { sid } = bearerSession(
+      req,
+      this.jwtService,
+      'This needs the Authorization header',
+    );
+    return { userId: req.user.id, sessionId: sid };
+  }
 
   @Public()
   @Throttle(VISIT_LIMIT)
@@ -62,15 +95,53 @@ export class OidcController {
     @Body() dto: OidcStartRequestDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<OidcStartResponseDto> {
-    const { url, flow, secret, redirectUri } = await this.signIns.start(
-      dto.codeChallenge,
+    return setFlowCookie(
+      res,
+      await this.signIns.start({ codeChallenge: dto.codeChallenge }),
     );
-    const { name, options } = flowCookie(flow, redirectUri);
-    res.cookie(name, secret, {
-      ...options,
-      maxAge: OIDC_FLOW_TTL_SECONDS * 1000,
-    });
-    return { url, flow };
+  }
+
+  @Throttle(ACCOUNT_LIMIT)
+  @Post('start-linked')
+  @HttpCode(HttpStatus.OK)
+  @CheckedElsewhere('own session, bearer header; linking needs the password')
+  @ApiOkResponse({ type: OidcStartResponseDto })
+  async startLinked(
+    @Req() req: AuthenticatedRequest,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: OidcStartLinkedRequestDto,
+  ): Promise<OidcStartResponseDto> {
+    return setFlowCookie(res, await this.links.start(this.session(req), dto));
+  }
+
+  @Throttle(VISIT_LIMIT)
+  @Post('confirm-link')
+  @HttpCode(HttpStatus.OK)
+  @CheckedElsewhere('the session that started the attempt, and its cookie')
+  @ApiOkResponse({ type: AuthMethodsResponseDto })
+  async confirmLink(
+    @Req() req: AuthenticatedRequest,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: OidcFlowRequestDto,
+  ): Promise<AuthMethodsResponseDto> {
+    const who = this.session(req);
+    const redirectUri = await this.links.confirm(dto.flow, cookiesOf(req), who);
+    clearFlowCookie(res, dto.flow, redirectUri);
+    return this.links.methods(who.userId);
+  }
+
+  @Throttle(ACCOUNT_LIMIT)
+  @Post('unlink')
+  @HttpCode(HttpStatus.OK)
+  @CheckedElsewhere('own session, bearer header and password')
+  @ApiOkResponse({ type: AuthMethodsResponseDto })
+  async unlink(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: OidcUnlinkRequestDto,
+  ): Promise<AuthMethodsResponseDto> {
+    const who = this.session(req);
+    await this.links.unlink(who, dto.password);
+    return this.links.methods(who.userId);
   }
 
   @Public()
@@ -105,8 +176,11 @@ export class OidcController {
       cookiesOf(req),
       getDeviceInfo(req, client.clientType),
     );
-    if (result.status !== 'signedIn') return result;
+    if (result.status === 'newAccount' || result.status === 'confirmLink') {
+      return result;
+    }
     clearFlowCookie(res, dto.flow, result.redirectUri);
+    if (result.status === 'confirmed') return { status: result.status };
     return {
       status: result.status,
       ...respondWithNewSession(res, client, result),

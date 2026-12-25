@@ -35,6 +35,8 @@ export type ProviderFetch = (
 export interface ProviderFetchOptions {
   /** `OIDC_ALLOW_INSECURE_HTTP`: `http:` and loopback providers. */
   allowInsecure: boolean;
+  /** Which hosts may be on a private network; default: any. */
+  allowPrivateNetwork?: (hostname: string) => boolean;
   timeoutMs?: number;
   maxBytes?: number;
 }
@@ -50,12 +52,13 @@ export class ProviderFetchError extends Error {}
  */
 export function createProviderFetch({
   allowInsecure,
+  allowPrivateNetwork = () => true,
   timeoutMs = PROVIDER_TIMEOUT_MS,
   maxBytes = PROVIDER_MAX_BYTES,
 }: ProviderFetchOptions): ProviderFetch {
   const alsoAllow = allowInsecure ? isLoopback : undefined;
   const dispatcher = new Agent({
-    connect: { lookup: guardedLookup(() => true, alsoAllow) },
+    connect: { lookup: guardedLookup(allowPrivateNetwork, alsoAllow) },
   });
 
   return async (url, options = {}) => {
@@ -68,10 +71,10 @@ export function createProviderFetch({
     }
     // A literal address skips the lookup, so it is checked here
     const host = target.hostname.replace(/^\[|\]$/g, '');
+    const kind = isIP(host) !== 0 ? classifyAddress(host) : 'public';
     if (
-      isIP(host) !== 0 &&
-      classifyAddress(host) === 'forbidden' &&
-      !alsoAllow?.(host)
+      (kind === 'forbidden' && !alsoAllow?.(host)) ||
+      (kind === 'private-network' && !allowPrivateNetwork(host))
     ) {
       throw new ProviderFetchError(
         `Refusing to connect to the address ${host}`,

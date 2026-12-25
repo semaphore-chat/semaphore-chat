@@ -29,6 +29,7 @@ import {
   flowIdFor,
   newFlowSecret,
   OidcFlow,
+  OidcFlowPurpose,
   OidcFlowStore,
   secretMatches,
   flowCookie,
@@ -38,6 +39,8 @@ import {
   OIDC_CALLBACK_PATH,
   OidcSettingsService,
 } from './oidc-settings.service';
+import { OidcAdminClaimService } from './oidc-admin-claim.service';
+import { OidcPictureService } from './oidc-picture.service';
 import {
   cleanDisplayName,
   suggestUsername,
@@ -55,7 +58,27 @@ export type ResolveResult =
       suggestedUsername: string;
       label?: string;
       emailInUse: boolean;
-    };
+    }
+  /** A link started in settings: `confirm-link` finishes it. */
+  | { status: 'confirmLink'; label?: string }
+  /** The signed-in person proved themselves at the provider again. */
+  | { status: 'confirmed'; redirectUri: string };
+
+export interface Attempt {
+  url: string;
+  flow: string;
+  secret: string;
+  redirectUri: string;
+}
+
+/** What makes an attempt other than a plain sign-in. */
+export interface AttemptFor {
+  purpose?: OidcFlowPurpose;
+  codeChallenge?: string;
+  /** link, confirm: the account and session that asked. */
+  userId?: string;
+  sessionId?: string;
+}
 
 export interface CallbackResult {
   /** Where to send the browser: the web app on the server's own address. */
@@ -67,12 +90,12 @@ const refusal = (errorCode: ErrorCode) => ({
   errorCode,
 });
 
-const offException = () =>
+export const offException = () =>
   new ForbiddenException(
     'Signing in with a provider is off',
     refusal(ErrorCode.OIDC_OFF),
   );
-const expiredException = () =>
+export const expiredException = () =>
   new BadRequestException(
     'This sign-in has expired. Start again.',
     refusal(ErrorCode.OIDC_FLOW_EXPIRED),
@@ -82,20 +105,25 @@ const takenException = () =>
     'A user with this username already exists.',
     refusal(ErrorCode.USERNAME_TAKEN),
   );
-const linkedException = () =>
+export const linkedException = () =>
   new ConflictException(
     'This is already linked to an account',
     refusal(ErrorCode.OIDC_ALREADY_LINKED),
   );
+export const notLinkedException = () =>
+  new ForbiddenException(
+    "The person signed in at the provider isn't linked to this account",
+    refusal(ErrorCode.OIDC_NOT_LINKED),
+  );
 
-const isUniqueViolation = (error: unknown) =>
+export const isUniqueViolation = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError &&
   error.code === 'P2002';
 
 /** The first characters of an attempt's id, enough to follow it in logs. */
-const short = (flowId: string) => flowId.slice(0, 8);
+export const short = (flowId: string) => flowId.slice(0, 8);
 
-const labelOf = (identity: ProviderIdentity) =>
+export const labelOf = (identity: ProviderIdentity) =>
   identity.email ?? identity.name ?? identity.preferredUsername;
 
 /**
@@ -114,14 +142,16 @@ export class OidcSignInService {
     private readonly authService: AuthService,
     private readonly userService: UserService,
     private readonly jwtService: JwtService,
+    private readonly adminClaims: OidcAdminClaimService,
+    private readonly pictures: OidcPictureService,
   ) {}
 
-  async start(codeChallenge?: string): Promise<{
-    url: string;
-    flow: string;
-    secret: string;
-    redirectUri: string;
-  }> {
+  async start({
+    purpose = 'signIn',
+    codeChallenge,
+    userId,
+    sessionId,
+  }: AttemptFor = {}): Promise<Attempt> {
     const provider = await this.settings.getProvider();
     if (!provider) throw offException();
 
@@ -144,7 +174,9 @@ export class OidcSignInService {
     const flow = flowIdFor(request.state);
     const { secret, hash } = newFlowSecret();
     await this.flows.create(flow, {
-      purpose: 'signIn',
+      purpose,
+      userId,
+      sessionId,
       status: 'started',
       cookieHash: hash,
       nonce: request.nonce,
@@ -210,7 +242,10 @@ export class OidcSignInService {
           nonce: flow.nonce,
           codeVerifier: flow.codeVerifier,
         });
-        await this.flows.move(flowId, 'exchanging', 'returned', { identity });
+        await this.flows.move(flowId, 'exchanging', 'returned', {
+          identity,
+          returnedAt: Date.now(),
+        });
         return answer();
       } catch (error) {
         await this.flows.delete(flowId);
@@ -243,7 +278,7 @@ export class OidcSignInService {
     cookies: Cookies,
     device: DeviceInfo,
   ): Promise<ResolveResult> {
-    await this.ownedSignIn(flowId, cookies);
+    if (!(await this.owned(flowId, cookies))) throw expiredException();
     const flow = await this.flows.move(flowId, 'returned', 'resolved');
     if (!flow?.identity) throw expiredException();
     const provider = await this.current(flow);
@@ -258,6 +293,9 @@ export class OidcSignInService {
       },
       include: { user: true },
     });
+    if (flow.purpose !== 'signIn') {
+      return this.resolveForAccount(flowId, flow, identity, link?.userId);
+    }
     if (link) {
       try {
         if (link.user.banned) {
@@ -269,7 +307,7 @@ export class OidcSignInService {
           'resolved',
           link.user,
           device,
-          { identityId: link.id },
+          { identityId: link.id, adminClaim: identity.adminClaim },
         );
         // Not `update`: the link may just have been removed
         await this.db.userIdentity.updateMany({
@@ -296,6 +334,34 @@ export class OidcSignInService {
       label: labelOf(identity),
       emailInUse: email ? (await this.usersWithEmail(email)).length > 0 : false,
     };
+  }
+
+  /**
+   * `resolve` for an attempt of a signed-in account. Nothing is changed here:
+   * linking and approving an app both need that account's bearer token.
+   */
+  private async resolveForAccount(
+    flowId: string,
+    flow: OidcFlow,
+    identity: ProviderIdentity,
+    linkedTo: string | undefined,
+  ): Promise<ResolveResult> {
+    if (flow.purpose === 'link') {
+      if (linkedTo !== undefined && linkedTo !== flow.userId) {
+        await this.flows.delete(flowId);
+        throw linkedException();
+      }
+      return { status: 'confirmLink', label: labelOf(identity) };
+    }
+    if (linkedTo !== flow.userId) {
+      this.logger.warn(
+        `App approval refused: not user ${flow.userId} at the provider (${short(flowId)})`,
+      );
+      await this.flows.delete(flowId);
+      throw notLinkedException();
+    }
+    await this.flows.move(flowId, 'resolved', 'done');
+    return { status: 'confirmed', redirectUri: flow.redirectUri };
   }
 
   /**
@@ -360,7 +426,15 @@ export class OidcSignInService {
       );
       const link = await this.linkOf(identity);
       if (!link) throw new UnauthorizedException();
-      return this.signIn(flowId, 'busy', user, device, { identityId: link.id });
+      const tokens = await this.signIn(flowId, 'busy', user, device, {
+        identityId: link.id,
+        adminClaim: identity.adminClaim,
+      });
+      // Not awaited: a picture never holds up or fails a sign-in
+      if (identity.picture) {
+        void this.pictures.adopt(user, identity.picture, provider.issuer);
+      }
+      return tokens;
     });
   }
 
@@ -391,7 +465,10 @@ export class OidcSignInService {
         this.logger.log(
           `User ${user.id} linked to the provider (${short(flowId)})`,
         );
-        return this.signIn(flowId, 'busy', user, device, { identityId });
+        return this.signIn(flowId, 'busy', user, device, {
+          identityId,
+          adminClaim: identity.adminClaim,
+        });
       },
     );
   }
@@ -428,12 +505,14 @@ export class OidcSignInService {
     from: 'resolved' | 'busy',
     user: User | UserEntity,
     device: DeviceInfo,
-    options: { identityId: string },
+    { identityId, adminClaim }: { identityId: string; adminClaim?: string },
   ): Promise<SessionTokens> {
+    // Before the session: a role that could not be taken away fails the sign-in
+    await this.adminClaims.apply(user, adminClaim);
     const tokens = await this.authService.issueLoginTokens(
       new UserEntity(user),
       device,
-      options,
+      { identityId },
     );
     const claims = this.jwtService.decode<{ sid?: string } | null>(
       tokens.accessToken,
@@ -533,10 +612,7 @@ export class OidcSignInService {
   }
 
   /** The attempt, if the cookie says it is this browser's. */
-  private async owned(
-    flowId: string,
-    cookies: Cookies,
-  ): Promise<OidcFlow | null> {
+  async owned(flowId: string, cookies: Cookies): Promise<OidcFlow | null> {
     const flow = await this.flows.read(flowId);
     if (!flow) return null;
     const { name } = flowCookie(flowId, flow.redirectUri);
@@ -549,7 +625,7 @@ export class OidcSignInService {
   }
 
   /** The provider as it is now, if the settings haven't changed since. */
-  private async current(flow: OidcFlow): Promise<ActiveOidcProvider> {
+  async current(flow: OidcFlow): Promise<ActiveOidcProvider> {
     const provider = await this.settings.getProvider();
     if (!provider) throw offException();
     if (provider.revision !== flow.revision) throw expiredException();

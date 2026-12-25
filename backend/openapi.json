@@ -3064,6 +3064,129 @@
         ]
       }
     },
+    "/api/auth/oidc/start-linked": {
+      "post": {
+        "operationId": "OidcController_startLinked",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcStartLinkedRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcStartResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Oidc"
+        ]
+      }
+    },
+    "/api/auth/oidc/confirm-link": {
+      "post": {
+        "operationId": "OidcController_confirmLink",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcFlowRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMethodsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Oidc"
+        ]
+      }
+    },
+    "/api/auth/oidc/unlink": {
+      "post": {
+        "operationId": "OidcController_unlink",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcUnlinkRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMethodsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Oidc"
+        ]
+      }
+    },
     "/api/auth/oidc/callback": {
       "get": {
         "operationId": "OidcController_callback",
@@ -3316,6 +3439,1777 @@
         },
         "tags": [
           "Oidc"
+        ]
+      }
+    },
+    "/api/auth/methods": {
+      "get": {
+        "operationId": "AuthMethodsController_methods",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMethodsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How the signed-in account can prove who it is.",
+        "tags": [
+          "AuthMethods"
+        ]
+      }
+    },
+    "/api/file-upload": {
+      "post": {
+        "operationId": "FileUploadController_uploadFile",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadFileBodyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUploadResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FileUpload"
+        ]
+      }
+    },
+    "/api/storage/instance": {
+      "get": {
+        "operationId": "StorageQuotaController_getInstanceStorageStats",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceStorageStatsDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get instance-wide storage statistics (admin only)",
+        "tags": [
+          "StorageQuota"
+        ]
+      }
+    },
+    "/api/storage/users": {
+      "get": {
+        "operationId": "StorageQuotaController_getUsersStorageList",
+        "parameters": [
+          {
+            "name": "skip",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "take",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "minPercentUsed",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserStorageListResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get users list with storage usage (admin only, for storage management page)",
+        "tags": [
+          "StorageQuota"
+        ]
+      }
+    },
+    "/api/storage/users/{userId}": {
+      "get": {
+        "operationId": "StorageQuotaController_getUserStorageStats",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserStorageStatsDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get specific user's storage stats (admin only)",
+        "tags": [
+          "StorageQuota"
+        ]
+      }
+    },
+    "/api/storage/users/{userId}/quota": {
+      "patch": {
+        "operationId": "StorageQuotaController_updateUserQuota",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserQuotaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserStorageStatsDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Update user's storage quota (admin only)",
+        "tags": [
+          "StorageQuota"
+        ]
+      }
+    },
+    "/api/storage/users/{userId}/recalculate": {
+      "post": {
+        "operationId": "StorageQuotaController_recalculateUserStorage",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserStorageStatsDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Recalculate user's storage usage (admin only)",
+        "tags": [
+          "StorageQuota"
+        ]
+      }
+    },
+    "/api/livekit/token": {
+      "post": {
+        "operationId": "LivekitController_generateToken",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/dm-token": {
+      "post": {
+        "operationId": "LivekitController_generateDmToken",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/channels/{channelId}/mute-participant": {
+      "post": {
+        "operationId": "LivekitController_muteParticipant",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MuteParticipantDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/channels/{channelId}/remove-participant": {
+      "post": {
+        "operationId": "LivekitController_removeParticipant",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveParticipantDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Remove someone from this voice call only: they leave the LiveKit room but\nstay a community member, and may rejoin. The participant_left webhook\nannounces the leave and clears their presence.",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/connection-info": {
+      "get": {
+        "operationId": "LivekitController_getConnectionInfo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionInfoResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/health": {
+      "get": {
+        "operationId": "LivekitController_validateConfiguration",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivekitHealthResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/replay/start": {
+      "post": {
+        "operationId": "LivekitController_startReplayBuffer",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartReplayBufferDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartReplayResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Start the replay buffer (the replay recorder) for a screen share",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/replay/stop": {
+      "post": {
+        "operationId": "LivekitController_stopReplayBuffer",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StopReplayResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stop the current user's replay buffer",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/replay/stream": {
+      "get": {
+        "operationId": "LivekitController_streamReplay",
+        "parameters": [
+          {
+            "name": "durationMinutes",
+            "required": false,
+            "in": "query",
+            "description": "Duration preset in minutes (optional if using custom range)\nUser selects from: 1, 2, 5, or 10 minutes",
+            "schema": {
+              "$ref": "#/components/schemas/ReplayDurationMinutes"
+            }
+          },
+          {
+            "name": "startSeconds",
+            "required": false,
+            "in": "query",
+            "description": "Custom clip start time in seconds from buffer start\nRequired if using custom range (no durationMinutes)",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "endSeconds",
+            "required": false,
+            "in": "query",
+            "description": "Custom clip end time in seconds from buffer start\nRequired if using custom range (no durationMinutes)",
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MP4 replay clip download",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stream a replay clip directly (download-only, no persistence)\nCreates a temporary file, streams it, and deletes it after streaming completes.\nOne download per user at a time: each holds a whole clip of temp disk.",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/replay/session-info": {
+      "get": {
+        "operationId": "LivekitController_getSessionInfo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfoResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get session info for active replay buffer (for trim UI)",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/replay/preview/snapshot": {
+      "post": {
+        "operationId": "LivekitController_createPreviewSnapshot",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplaySnapshotResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Snapshot the replay buffer for the trim preview: an MP4 index over the\nrecorded chunks, no copy and no encode. 10 a minute, one at a time per\nuser (429 when another takes more than 10 s).",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/replay/preview/snapshot/{snapshotId}": {
+      "get": {
+        "operationId": "LivekitController_getPreviewSnapshot",
+        "parameters": [
+          {
+            "name": "snapshotId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview snapshot (MP4)",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A preview snapshot, with range requests: MP4 (H.264/AAC).",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/replay/capture-async": {
+      "post": {
+        "operationId": "LivekitController_captureReplayAsync",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureReplayDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureReplayJobResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Queue a clip and answer at once. The clip arrives as replayClipReady\n(or replayClipFailed) on the user's socket.",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/replay/capture": {
+      "post": {
+        "operationId": "LivekitController_captureReplay",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureReplayDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureReplayResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Capture a replay clip from the buffer and post to channel or DM\nRate limited: 3 per minute, 15 per hour to prevent abuse",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/clips": {
+      "get": {
+        "operationId": "LivekitController_getMyClips",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClipResponseDto"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get current user's clip library",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/clips/user/{userId}": {
+      "get": {
+        "operationId": "LivekitController_getUserPublicClips",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClipResponseDto"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get public clips for a specific user (for profile viewing)",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/clips/{clipId}": {
+      "put": {
+        "operationId": "LivekitController_updateClip",
+        "parameters": [
+          {
+            "name": "clipId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateClipDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClipResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Update a clip (e.g., toggle public visibility)",
+        "tags": [
+          "Livekit"
+        ]
+      },
+      "delete": {
+        "operationId": "LivekitController_deleteClip",
+        "parameters": [
+          {
+            "name": "clipId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Delete a clip from user's library",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/clips/{clipId}/share": {
+      "post": {
+        "operationId": "LivekitController_shareClip",
+        "parameters": [
+          {
+            "name": "clipId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareClipDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareClipResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Share an existing clip to a channel or DM",
+        "tags": [
+          "Livekit"
+        ]
+      }
+    },
+    "/api/livekit/webhook": {
+      "post": {
+        "operationId": "LivekitWebhookController_handleWebhook",
+        "parameters": [
+          {
+            "name": "authorization",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveKitWebhookDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Handle LiveKit webhook events\n\nVerifies webhook signature and processes room/presence events",
+        "tags": [
+          "LivekitWebhook"
+        ]
+      }
+    },
+    "/api/channels/{channelId}/voice-presence": {
+      "get": {
+        "operationId": "VoicePresenceController_getChannelPresence",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelVoicePresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VoicePresence"
+        ]
+      }
+    },
+    "/api/channels/{channelId}/voice-presence/refresh": {
+      "post": {
+        "operationId": "VoicePresenceController_refreshPresence",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VoicePresence"
+        ]
+      }
+    },
+    "/api/channels/{channelId}/voice-presence/join": {
+      "post": {
+        "operationId": "VoicePresenceController_joinPresence",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VoicePresence"
+        ]
+      }
+    },
+    "/api/channels/{channelId}/voice-presence/leave": {
+      "post": {
+        "operationId": "VoicePresenceController_leavePresence",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VoicePresence"
+        ]
+      }
+    },
+    "/api/channels/{channelId}/voice-presence/deafen": {
+      "post": {
+        "operationId": "VoicePresenceController_updateDeafenState",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDeafenStateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VoicePresence"
+        ]
+      }
+    },
+    "/api/voice-presence/me": {
+      "get": {
+        "operationId": "UserVoicePresenceController_getMyVoiceChannels",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserVoiceChannelsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "UserVoicePresence"
+        ]
+      }
+    },
+    "/api/dm-groups/{dmGroupId}/voice-presence": {
+      "get": {
+        "operationId": "DmVoicePresenceController_getDmPresence",
+        "parameters": [
+          {
+            "name": "dmGroupId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DmVoicePresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DmVoicePresence"
+        ]
+      }
+    },
+    "/api/dm-groups/{dmGroupId}/voice-presence/refresh": {
+      "post": {
+        "operationId": "DmVoicePresenceController_refreshDmPresence",
+        "parameters": [
+          {
+            "name": "dmGroupId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshDmPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DmVoicePresence"
+        ]
+      }
+    },
+    "/api/dm-groups/{dmGroupId}/voice-presence/deafen": {
+      "post": {
+        "operationId": "DmVoicePresenceController_updateDmDeafenState",
+        "parameters": [
+          {
+            "name": "dmGroupId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDeafenStateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshDmPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DmVoicePresence"
+        ]
+      }
+    },
+    "/api/dm-groups/{dmGroupId}/voice-presence/decline": {
+      "post": {
+        "operationId": "DmVoicePresenceController_declineDmVoiceCall",
+        "parameters": [
+          {
+            "name": "dmGroupId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeclineDmVoiceCallResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DmVoicePresence"
+        ]
+      }
+    },
+    "/api/voice-presence/push/decline": {
+      "post": {
+        "operationId": "VoicePresencePushController_declineDmCall",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushDeclineDmCallDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessMessageDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Decline a ringing DM call from a push notification's Decline button.\nPOST /voice-presence/push/decline",
+        "tags": [
+          "VoicePresencePush"
+        ]
+      }
+    },
+    "/api/push/vapid-public-key": {
+      "get": {
+        "operationId": "PushNotificationsController_getVapidPublicKey",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VapidPublicKeyResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get the VAPID public key for client subscription\nReturns null if push notifications are not configured",
+        "tags": [
+          "PushNotifications"
+        ]
+      }
+    },
+    "/api/push/subscribe": {
+      "post": {
+        "operationId": "PushNotificationsController_subscribe",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscribePushDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessMessageDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Subscribe to push notifications",
+        "tags": [
+          "PushNotifications"
+        ]
+      }
+    },
+    "/api/push/unsubscribe": {
+      "delete": {
+        "operationId": "PushNotificationsController_unsubscribe",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnsubscribePushDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessMessageDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Unsubscribe from push notifications",
+        "tags": [
+          "PushNotifications"
+        ]
+      }
+    },
+    "/api/push/status": {
+      "get": {
+        "operationId": "PushNotificationsController_getStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushStatusResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get current push subscription status",
+        "tags": [
+          "PushNotifications"
+        ]
+      }
+    },
+    "/api/push/test": {
+      "post": {
+        "operationId": "PushNotificationsController_sendTestPushToSelf",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestPushResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Send a test push notification to the current user\nPOST /push/test\nAny authenticated user can test their own push notifications",
+        "tags": [
+          "PushNotifications"
         ]
       }
     },
@@ -4758,1704 +6652,6 @@
         },
         "tags": [
           "Messages"
-        ]
-      }
-    },
-    "/api/channels/{channelId}/voice-presence": {
-      "get": {
-        "operationId": "VoicePresenceController_getChannelPresence",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChannelVoicePresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "VoicePresence"
-        ]
-      }
-    },
-    "/api/channels/{channelId}/voice-presence/refresh": {
-      "post": {
-        "operationId": "VoicePresenceController_refreshPresence",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RefreshPresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "VoicePresence"
-        ]
-      }
-    },
-    "/api/channels/{channelId}/voice-presence/join": {
-      "post": {
-        "operationId": "VoicePresenceController_joinPresence",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RefreshPresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "VoicePresence"
-        ]
-      }
-    },
-    "/api/channels/{channelId}/voice-presence/leave": {
-      "post": {
-        "operationId": "VoicePresenceController_leavePresence",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RefreshPresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "VoicePresence"
-        ]
-      }
-    },
-    "/api/channels/{channelId}/voice-presence/deafen": {
-      "post": {
-        "operationId": "VoicePresenceController_updateDeafenState",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateDeafenStateDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RefreshPresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "VoicePresence"
-        ]
-      }
-    },
-    "/api/voice-presence/me": {
-      "get": {
-        "operationId": "UserVoicePresenceController_getMyVoiceChannels",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserVoiceChannelsResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "UserVoicePresence"
-        ]
-      }
-    },
-    "/api/dm-groups/{dmGroupId}/voice-presence": {
-      "get": {
-        "operationId": "DmVoicePresenceController_getDmPresence",
-        "parameters": [
-          {
-            "name": "dmGroupId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DmVoicePresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "DmVoicePresence"
-        ]
-      }
-    },
-    "/api/dm-groups/{dmGroupId}/voice-presence/refresh": {
-      "post": {
-        "operationId": "DmVoicePresenceController_refreshDmPresence",
-        "parameters": [
-          {
-            "name": "dmGroupId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RefreshDmPresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "DmVoicePresence"
-        ]
-      }
-    },
-    "/api/dm-groups/{dmGroupId}/voice-presence/deafen": {
-      "post": {
-        "operationId": "DmVoicePresenceController_updateDmDeafenState",
-        "parameters": [
-          {
-            "name": "dmGroupId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateDeafenStateDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RefreshDmPresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "DmVoicePresence"
-        ]
-      }
-    },
-    "/api/dm-groups/{dmGroupId}/voice-presence/decline": {
-      "post": {
-        "operationId": "DmVoicePresenceController_declineDmVoiceCall",
-        "parameters": [
-          {
-            "name": "dmGroupId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeclineDmVoiceCallResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "DmVoicePresence"
-        ]
-      }
-    },
-    "/api/voice-presence/push/decline": {
-      "post": {
-        "operationId": "VoicePresencePushController_declineDmCall",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PushDeclineDmCallDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessMessageDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Decline a ringing DM call from a push notification's Decline button.\nPOST /voice-presence/push/decline",
-        "tags": [
-          "VoicePresencePush"
-        ]
-      }
-    },
-    "/api/push/vapid-public-key": {
-      "get": {
-        "operationId": "PushNotificationsController_getVapidPublicKey",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VapidPublicKeyResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get the VAPID public key for client subscription\nReturns null if push notifications are not configured",
-        "tags": [
-          "PushNotifications"
-        ]
-      }
-    },
-    "/api/push/subscribe": {
-      "post": {
-        "operationId": "PushNotificationsController_subscribe",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SubscribePushDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessMessageDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Subscribe to push notifications",
-        "tags": [
-          "PushNotifications"
-        ]
-      }
-    },
-    "/api/push/unsubscribe": {
-      "delete": {
-        "operationId": "PushNotificationsController_unsubscribe",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UnsubscribePushDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessMessageDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Unsubscribe from push notifications",
-        "tags": [
-          "PushNotifications"
-        ]
-      }
-    },
-    "/api/push/status": {
-      "get": {
-        "operationId": "PushNotificationsController_getStatus",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PushStatusResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get current push subscription status",
-        "tags": [
-          "PushNotifications"
-        ]
-      }
-    },
-    "/api/push/test": {
-      "post": {
-        "operationId": "PushNotificationsController_sendTestPushToSelf",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TestPushResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Send a test push notification to the current user\nPOST /push/test\nAny authenticated user can test their own push notifications",
-        "tags": [
-          "PushNotifications"
-        ]
-      }
-    },
-    "/api/livekit/token": {
-      "post": {
-        "operationId": "LivekitController_generateToken",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateTokenDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TokenResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/dm-token": {
-      "post": {
-        "operationId": "LivekitController_generateDmToken",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateTokenDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TokenResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/channels/{channelId}/mute-participant": {
-      "post": {
-        "operationId": "LivekitController_muteParticipant",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MuteParticipantDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/channels/{channelId}/remove-participant": {
-      "post": {
-        "operationId": "LivekitController_removeParticipant",
-        "parameters": [
-          {
-            "name": "channelId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RemoveParticipantDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Remove someone from this voice call only: they leave the LiveKit room but\nstay a community member, and may rejoin. The participant_left webhook\nannounces the leave and clears their presence.",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/connection-info": {
-      "get": {
-        "operationId": "LivekitController_getConnectionInfo",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectionInfoResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/health": {
-      "get": {
-        "operationId": "LivekitController_validateConfiguration",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LivekitHealthResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/replay/start": {
-      "post": {
-        "operationId": "LivekitController_startReplayBuffer",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StartReplayBufferDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StartReplayResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Start the replay buffer (the replay recorder) for a screen share",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/replay/stop": {
-      "post": {
-        "operationId": "LivekitController_stopReplayBuffer",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StopReplayResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Stop the current user's replay buffer",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/replay/stream": {
-      "get": {
-        "operationId": "LivekitController_streamReplay",
-        "parameters": [
-          {
-            "name": "durationMinutes",
-            "required": false,
-            "in": "query",
-            "description": "Duration preset in minutes (optional if using custom range)\nUser selects from: 1, 2, 5, or 10 minutes",
-            "schema": {
-              "$ref": "#/components/schemas/ReplayDurationMinutes"
-            }
-          },
-          {
-            "name": "startSeconds",
-            "required": false,
-            "in": "query",
-            "description": "Custom clip start time in seconds from buffer start\nRequired if using custom range (no durationMinutes)",
-            "schema": {
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          {
-            "name": "endSeconds",
-            "required": false,
-            "in": "query",
-            "description": "Custom clip end time in seconds from buffer start\nRequired if using custom range (no durationMinutes)",
-            "schema": {
-              "minimum": 1,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "MP4 replay clip download",
-            "content": {
-              "video/mp4": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Stream a replay clip directly (download-only, no persistence)\nCreates a temporary file, streams it, and deletes it after streaming completes.\nOne download per user at a time: each holds a whole clip of temp disk.",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/replay/session-info": {
-      "get": {
-        "operationId": "LivekitController_getSessionInfo",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionInfoResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get session info for active replay buffer (for trim UI)",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/replay/preview/snapshot": {
-      "post": {
-        "operationId": "LivekitController_createPreviewSnapshot",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReplaySnapshotResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Snapshot the replay buffer for the trim preview: an MP4 index over the\nrecorded chunks, no copy and no encode. 10 a minute, one at a time per\nuser (429 when another takes more than 10 s).",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/replay/preview/snapshot/{snapshotId}": {
-      "get": {
-        "operationId": "LivekitController_getPreviewSnapshot",
-        "parameters": [
-          {
-            "name": "snapshotId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Preview snapshot (MP4)",
-            "content": {
-              "video/mp4": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "A preview snapshot, with range requests: MP4 (H.264/AAC).",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/replay/capture-async": {
-      "post": {
-        "operationId": "LivekitController_captureReplayAsync",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaptureReplayDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CaptureReplayJobResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Queue a clip and answer at once. The clip arrives as replayClipReady\n(or replayClipFailed) on the user's socket.",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/replay/capture": {
-      "post": {
-        "operationId": "LivekitController_captureReplay",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaptureReplayDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CaptureReplayResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Capture a replay clip from the buffer and post to channel or DM\nRate limited: 3 per minute, 15 per hour to prevent abuse",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/clips": {
-      "get": {
-        "operationId": "LivekitController_getMyClips",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ClipResponseDto"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get current user's clip library",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/clips/user/{userId}": {
-      "get": {
-        "operationId": "LivekitController_getUserPublicClips",
-        "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ClipResponseDto"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get public clips for a specific user (for profile viewing)",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/clips/{clipId}": {
-      "put": {
-        "operationId": "LivekitController_updateClip",
-        "parameters": [
-          {
-            "name": "clipId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateClipDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClipResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Update a clip (e.g., toggle public visibility)",
-        "tags": [
-          "Livekit"
-        ]
-      },
-      "delete": {
-        "operationId": "LivekitController_deleteClip",
-        "parameters": [
-          {
-            "name": "clipId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Delete a clip from user's library",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/clips/{clipId}/share": {
-      "post": {
-        "operationId": "LivekitController_shareClip",
-        "parameters": [
-          {
-            "name": "clipId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ShareClipDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ShareClipResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Share an existing clip to a channel or DM",
-        "tags": [
-          "Livekit"
-        ]
-      }
-    },
-    "/api/livekit/webhook": {
-      "post": {
-        "operationId": "LivekitWebhookController_handleWebhook",
-        "parameters": [
-          {
-            "name": "authorization",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LiveKitWebhookDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Handle LiveKit webhook events\n\nVerifies webhook signature and processes room/presence events",
-        "tags": [
-          "LivekitWebhook"
-        ]
-      }
-    },
-    "/api/storage/instance": {
-      "get": {
-        "operationId": "StorageQuotaController_getInstanceStorageStats",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InstanceStorageStatsDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get instance-wide storage statistics (admin only)",
-        "tags": [
-          "StorageQuota"
-        ]
-      }
-    },
-    "/api/storage/users": {
-      "get": {
-        "operationId": "StorageQuotaController_getUsersStorageList",
-        "parameters": [
-          {
-            "name": "skip",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "take",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "minPercentUsed",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserStorageListResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get users list with storage usage (admin only, for storage management page)",
-        "tags": [
-          "StorageQuota"
-        ]
-      }
-    },
-    "/api/storage/users/{userId}": {
-      "get": {
-        "operationId": "StorageQuotaController_getUserStorageStats",
-        "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserStorageStatsDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get specific user's storage stats (admin only)",
-        "tags": [
-          "StorageQuota"
-        ]
-      }
-    },
-    "/api/storage/users/{userId}/quota": {
-      "patch": {
-        "operationId": "StorageQuotaController_updateUserQuota",
-        "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateUserQuotaDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserStorageStatsDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Update user's storage quota (admin only)",
-        "tags": [
-          "StorageQuota"
-        ]
-      }
-    },
-    "/api/storage/users/{userId}/recalculate": {
-      "post": {
-        "operationId": "StorageQuotaController_recalculateUserStorage",
-        "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserStorageStatsDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Recalculate user's storage usage (admin only)",
-        "tags": [
-          "StorageQuota"
         ]
       }
     },
@@ -9495,47 +9691,6 @@
         ]
       }
     },
-    "/api/file-upload": {
-      "post": {
-        "operationId": "FileUploadController_uploadFile",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/UploadFileBodyDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FileUploadResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "FileUpload"
-        ]
-      }
-    },
     "/api/appearance-settings": {
       "get": {
         "operationId": "AppearanceSettingsController_getSettings",
@@ -11294,13 +11449,17 @@
           "password": {
             "type": "string",
             "maxLength": 128,
-            "description": "The account's password: approving a new device needs more than a session."
+            "description": "The account's password: approving a new device needs more than a session. Either this or `oidcFlow`."
+          },
+          "oidcFlow": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "Instead of the password: the `flow` of a sign-in at the provider made for this code challenge, in this session, in the last 5 minutes."
           }
         },
         "required": [
           "codeChallenge",
-          "codeChallengeMethod",
-          "password"
+          "codeChallengeMethod"
         ]
       },
       "AuthorizeDesktopLoginResponseDto": {
@@ -12966,6 +13125,31 @@
           "flow"
         ]
       },
+      "OidcStartLinkedRequestDto": {
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "enum": [
+              "link",
+              "confirm"
+            ],
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "`link`: the account's password."
+          },
+          "codeChallenge": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "`confirm`: PKCE S256 challenge of the app to approve."
+          }
+        },
+        "required": [
+          "purpose"
+        ]
+      },
       "OidcFlowRequestDto": {
         "type": "object",
         "properties": {
@@ -12977,13 +13161,75 @@
           "flow"
         ]
       },
+      "AuthMethodsProviderDto": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "nullable": true,
+            "description": "The email or name at the provider."
+          },
+          "buttonText": {
+            "type": "string"
+          },
+          "linked": {
+            "type": "boolean",
+            "description": "Whether this account is linked to the provider."
+          }
+        },
+        "required": [
+          "label",
+          "buttonText",
+          "linked"
+        ]
+      },
+      "AuthMethodsResponseDto": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "nullable": true,
+            "description": "Null while provider sign-in is off.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AuthMethodsProviderDto"
+              }
+            ]
+          },
+          "hasPassword": {
+            "type": "boolean"
+          },
+          "passwordSignIn": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider",
+          "hasPassword",
+          "passwordSignIn"
+        ]
+      },
+      "OidcUnlinkRequestDto": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
       "OidcResolveResponseDto": {
         "type": "object",
         "properties": {
           "status": {
             "enum": [
               "signedIn",
-              "newAccount"
+              "newAccount",
+              "confirmLink",
+              "confirmed"
             ],
             "type": "string"
           },
@@ -13004,7 +13250,7 @@
           },
           "label": {
             "type": "string",
-            "description": "`newAccount`: the email or name at the provider."
+            "description": "`newAccount`, `confirmLink`: the email or name at the provider."
           },
           "emailInUse": {
             "type": "boolean",
@@ -13059,482 +13305,41 @@
           "password"
         ]
       },
-      "CreateCommunityDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "description": {
-            "type": "string",
-            "nullable": true,
-            "maxLength": 500
-          },
-          "avatar": {
-            "type": "string",
-            "nullable": true
-          },
-          "banner": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "name"
-        ]
-      },
-      "CommunityResponseDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "avatar": {
-            "type": "string",
-            "nullable": true
-          },
-          "banner": {
-            "type": "string",
-            "nullable": true
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "description",
-          "avatar",
-          "banner",
-          "createdAt"
-        ]
-      },
-      "UpdateCommunityDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "description": {
-            "type": "string",
-            "nullable": true,
-            "maxLength": 500
-          },
-          "avatar": {
-            "type": "string",
-            "nullable": true
-          },
-          "banner": {
-            "type": "string",
-            "nullable": true
-          }
-        }
-      },
-      "CommunityStatsDto": {
-        "type": "object",
-        "properties": {
-          "memberCount": {
-            "type": "integer"
-          },
-          "channelCount": {
-            "type": "integer"
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "avatar": {
-            "type": "string",
-            "nullable": true
-          },
-          "banner": {
-            "type": "string",
-            "nullable": true
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "memberCount",
-          "channelCount",
-          "id",
-          "name",
-          "description",
-          "avatar",
-          "banner",
-          "createdAt"
-        ]
-      },
-      "CommunityStatsListResponseDto": {
-        "type": "object",
-        "properties": {
-          "communities": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CommunityStatsDto"
-            }
-          },
-          "continuationToken": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "communities"
-        ]
-      },
-      "CommunityStatsDetailDto": {
-        "type": "object",
-        "properties": {
-          "memberCount": {
-            "type": "integer"
-          },
-          "channelCount": {
-            "type": "integer"
-          },
-          "messageCount": {
-            "type": "integer"
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "avatar": {
-            "type": "string",
-            "nullable": true
-          },
-          "banner": {
-            "type": "string",
-            "nullable": true
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "memberCount",
-          "channelCount",
-          "messageCount",
-          "id",
-          "name",
-          "description",
-          "avatar",
-          "banner",
-          "createdAt"
-        ]
-      },
-      "SpanType": {
+      "ResourceType": {
         "type": "string",
         "enum": [
-          "PLAINTEXT",
-          "USER_MENTION",
-          "SPECIAL_MENTION",
-          "COMMUNITY_MENTION",
-          "ALIAS_MENTION",
-          "CHANNEL_MENTION",
-          "CODE_BLOCK",
-          "EMOJI"
+          "USER_AVATAR",
+          "USER_BANNER",
+          "COMMUNITY_BANNER",
+          "COMMUNITY_AVATAR",
+          "MESSAGE_ATTACHMENT",
+          "CUSTOM_EMOJI",
+          "REPLAY_CLIP",
+          "SOUNDBOARD_SOUND"
         ]
       },
-      "CreateMessageSpanDto": {
+      "UploadFileBodyDto": {
         "type": "object",
         "properties": {
-          "type": {
+          "resourceType": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SpanType"
+                "$ref": "#/components/schemas/ResourceType"
               }
             ]
           },
-          "text": {
+          "file": {
             "type": "string",
-            "nullable": true
+            "format": "binary"
           },
-          "userId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          },
-          "specialKind": {
-            "type": "string",
-            "nullable": true,
-            "description": "For SPECIAL_MENTION: the known @here / @channel kinds only.",
-            "enum": [
-              "here",
-              "channel"
-            ]
-          },
-          "communityId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          },
-          "channelId": {
-            "type": "string",
-            "nullable": true,
-            "description": "For CHANNEL_MENTION (text is ignored and stored as null).",
-            "format": "uuid"
-          },
-          "aliasId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          },
-          "emojiId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          },
-          "bold": {
-            "type": "boolean",
-            "nullable": true
-          },
-          "italic": {
-            "type": "boolean",
-            "nullable": true
-          },
-          "strikethrough": {
-            "type": "boolean",
-            "nullable": true
-          },
-          "code": {
-            "type": "boolean",
-            "nullable": true
-          }
-        },
-        "required": [
-          "type"
-        ]
-      },
-      "CreateMessageDto": {
-        "type": "object",
-        "properties": {
-          "channelId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          },
-          "directMessageGroupId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          },
-          "spans": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CreateMessageSpanDto"
-            }
-          },
-          "pendingAttachments": {
-            "type": "integer",
-            "nullable": true,
-            "minimum": 0
-          },
-          "clientNonce": {
-            "type": "string",
-            "nullable": true,
-            "description": "The sender's id for this send (a UUID). Retrying with the same one returns\nthe same message instead of creating another.",
-            "format": "uuid"
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "replyToId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          }
-        },
-        "required": [
-          "spans",
-          "attachments"
-        ]
-      },
-      "LinkPreviewDto": {
-        "type": "object",
-        "properties": {
-          "title": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "imageUrl": {
-            "type": "string"
-          },
-          "siteName": {
-            "type": "string"
-          },
-          "faviconUrl": {
-            "type": "string"
-          },
-          "authorName": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url"
-        ]
-      },
-      "WebhookInfoDto": {
-        "type": "object",
-        "properties": {
-          "avatarUrl": {
-            "type": "string",
-            "nullable": true
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name"
-        ]
-      },
-      "SpanDto": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/SpanType"
-              }
-            ]
-          },
-          "channelId": {
-            "type": "string",
-            "nullable": true,
-            "description": "For CHANNEL_MENTION; resolve the name from the channels you can see."
-          },
-          "emojiId": {
-            "type": "string",
-            "nullable": true
-          },
-          "bold": {
-            "type": "boolean",
-            "nullable": true
-          },
-          "italic": {
-            "type": "boolean",
-            "nullable": true
-          },
-          "strikethrough": {
-            "type": "boolean",
-            "nullable": true
-          },
-          "code": {
-            "type": "boolean",
-            "nullable": true
-          },
-          "text": {
-            "type": "string",
-            "nullable": true
-          },
-          "userId": {
-            "type": "string",
-            "nullable": true
-          },
-          "specialKind": {
-            "type": "string",
-            "nullable": true
-          },
-          "communityId": {
-            "type": "string",
-            "nullable": true
-          },
-          "aliasId": {
+          "resourceId": {
             "type": "string",
             "nullable": true
           }
         },
         "required": [
-          "type",
-          "text",
-          "userId",
-          "specialKind",
-          "communityId",
-          "aliasId"
-        ]
-      },
-      "ReplyToPreviewDto": {
-        "type": "object",
-        "properties": {
-          "sentAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "deletedAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
-          },
-          "webhook": {
-            "nullable": true,
-            "description": "The webhook the quoted post came through; null when a person wrote it.",
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/WebhookInfoDto"
-              }
-            ]
-          },
-          "id": {
-            "type": "string"
-          },
-          "authorId": {
-            "type": "string",
-            "nullable": true
-          },
-          "spans": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SpanDto"
-            }
-          }
-        },
-        "required": [
-          "sentAt",
-          "deletedAt",
-          "id",
-          "authorId",
-          "spans"
+          "resourceType",
+          "file"
         ]
       },
       "FileType": {
@@ -13547,7 +13352,15 @@
           "OTHER"
         ]
       },
-      "AttachmentDto": {
+      "StorageType": {
+        "type": "string",
+        "enum": [
+          "LOCAL",
+          "S3",
+          "AZURE_BLOB"
+        ]
+      },
+      "FileUploadResponseDto": {
         "type": "object",
         "properties": {
           "fileType": {
@@ -13561,6 +13374,10 @@
             "type": "integer",
             "format": "int64"
           },
+          "hasThumbnail": {
+            "type": "boolean",
+            "description": "Whether a thumbnail was generated for this file. Clients fetch it from\n`GET /file/:id/thumbnail`."
+          },
           "width": {
             "type": "integer",
             "nullable": true,
@@ -13571,6 +13388,20 @@
             "nullable": true,
             "description": "Display height in pixels, for images and videos; null when unknown."
           },
+          "resourceType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ResourceType"
+              }
+            ]
+          },
+          "storageType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StorageType"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -13580,828 +13411,292 @@
           "mimeType": {
             "type": "string"
           },
-          "hasThumbnail": {
-            "type": "boolean"
+          "checksum": {
+            "type": "string"
+          },
+          "uploadedById": {
+            "type": "string",
+            "nullable": true
+          },
+          "uploadedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deletedAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "fileUserId": {
+            "type": "string",
+            "nullable": true
+          },
+          "fileCommunityId": {
+            "type": "string",
+            "nullable": true
+          },
+          "fileMessageId": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
           "fileType",
           "size",
+          "hasThumbnail",
+          "resourceType",
+          "storageType",
           "id",
           "filename",
           "mimeType",
-          "hasThumbnail"
+          "checksum",
+          "uploadedById",
+          "uploadedAt",
+          "deletedAt",
+          "fileUserId",
+          "fileCommunityId",
+          "fileMessageId"
         ]
       },
-      "ReactionDto": {
+      "StorageDistributionDto": {
         "type": "object",
         "properties": {
-          "emoji": {
-            "type": "string"
-          },
-          "userIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "emoji",
-          "userIds"
-        ]
-      },
-      "MessageDto": {
-        "type": "object",
-        "properties": {
-          "pendingAttachments": {
-            "type": "integer",
-            "nullable": true
-          },
-          "linkPreviews": {
-            "nullable": true,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LinkPreviewDto"
-            }
-          },
-          "replyCount": {
+          "under25Percent": {
             "type": "integer"
           },
-          "lastReplyAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
-          },
-          "pinnedAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
-          },
-          "sentAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "editedAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
-          },
-          "deletedAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
-          },
-          "replyTo": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ReplyToPreviewDto"
-              }
-            ]
-          },
-          "webhook": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/WebhookInfoDto"
-              }
-            ]
-          },
-          "deletedBy": {
-            "type": "string",
-            "nullable": true,
-            "description": "Who removed the message. Null unless the reader may see removed messages."
-          },
-          "deletedByReason": {
-            "type": "string",
-            "nullable": true,
-            "description": "Why it was removed. Null unless the reader may see removed messages."
-          },
-          "clientNonce": {
-            "type": "string",
-            "nullable": true,
-            "description": "The id the sender gave this send, if any, to recognise its own message."
-          },
-          "id": {
-            "type": "string"
-          },
-          "channelId": {
-            "type": "string",
-            "nullable": true
-          },
-          "directMessageGroupId": {
-            "type": "string",
-            "nullable": true
-          },
-          "authorId": {
-            "type": "string",
-            "nullable": true,
-            "description": "Null for a deleted user's messages and for webhook messages."
-          },
-          "spans": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SpanDto"
-            }
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AttachmentDto"
-            }
-          },
-          "reactions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReactionDto"
-            }
-          },
-          "pinned": {
-            "type": "boolean"
-          },
-          "pinnedBy": {
-            "type": "string",
-            "nullable": true
-          },
-          "parentMessageId": {
-            "type": "string",
-            "nullable": true
-          },
-          "replyToId": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "pendingAttachments",
-          "linkPreviews",
-          "replyCount",
-          "lastReplyAt",
-          "pinnedAt",
-          "sentAt",
-          "editedAt",
-          "deletedAt",
-          "replyTo",
-          "webhook",
-          "id",
-          "channelId",
-          "directMessageGroupId",
-          "authorId",
-          "spans",
-          "attachments",
-          "reactions",
-          "pinned",
-          "pinnedBy",
-          "parentMessageId",
-          "replyToId"
-        ]
-      },
-      "MessagePageDirection": {
-        "type": "string",
-        "enum": [
-          "older",
-          "newer"
-        ]
-      },
-      "PaginatedMessagesResponseDto": {
-        "type": "object",
-        "properties": {
-          "messages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MessageDto"
-            }
-          },
-          "continuationToken": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "messages"
-        ]
-      },
-      "AnchoredMessagesResponseDto": {
-        "type": "object",
-        "properties": {
-          "messages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MessageDto"
-            }
-          },
-          "olderContinuationToken": {
-            "type": "string"
-          },
-          "newerContinuationToken": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "messages"
-        ]
-      },
-      "CommunitySearchResultDto": {
-        "type": "object",
-        "properties": {
-          "pendingAttachments": {
-            "type": "integer",
-            "nullable": true
-          },
-          "linkPreviews": {
-            "nullable": true,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LinkPreviewDto"
-            }
-          },
-          "replyCount": {
+          "under50Percent": {
             "type": "integer"
           },
-          "lastReplyAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
+          "under75Percent": {
+            "type": "integer"
           },
-          "pinnedAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
+          "under90Percent": {
+            "type": "integer"
           },
-          "sentAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "editedAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
-          },
-          "deletedAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
-          },
-          "replyTo": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ReplyToPreviewDto"
-              }
-            ]
-          },
-          "webhook": {
-            "nullable": true,
-            "type": "object",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/WebhookInfoDto"
-              }
-            ]
-          },
-          "deletedBy": {
-            "type": "string",
-            "nullable": true,
-            "description": "Who removed the message. Null unless the reader may see removed messages."
-          },
-          "deletedByReason": {
-            "type": "string",
-            "nullable": true,
-            "description": "Why it was removed. Null unless the reader may see removed messages."
-          },
-          "clientNonce": {
-            "type": "string",
-            "nullable": true,
-            "description": "The id the sender gave this send, if any, to recognise its own message."
-          },
-          "id": {
-            "type": "string"
-          },
-          "channelId": {
-            "type": "string",
-            "nullable": true
-          },
-          "directMessageGroupId": {
-            "type": "string",
-            "nullable": true
-          },
-          "authorId": {
-            "type": "string",
-            "nullable": true,
-            "description": "Null for a deleted user's messages and for webhook messages."
-          },
-          "spans": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SpanDto"
-            }
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AttachmentDto"
-            }
-          },
-          "reactions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReactionDto"
-            }
-          },
-          "pinned": {
-            "type": "boolean"
-          },
-          "pinnedBy": {
-            "type": "string",
-            "nullable": true
-          },
-          "parentMessageId": {
-            "type": "string",
-            "nullable": true
-          },
-          "replyToId": {
-            "type": "string",
-            "nullable": true
-          },
-          "channelName": {
-            "type": "string"
+          "over90Percent": {
+            "type": "integer"
           }
         },
         "required": [
-          "pendingAttachments",
-          "linkPreviews",
-          "replyCount",
-          "lastReplyAt",
-          "pinnedAt",
-          "sentAt",
-          "editedAt",
-          "deletedAt",
-          "replyTo",
-          "webhook",
-          "id",
-          "channelId",
-          "directMessageGroupId",
-          "authorId",
-          "spans",
-          "attachments",
-          "reactions",
-          "pinned",
-          "pinnedBy",
-          "parentMessageId",
-          "replyToId",
-          "channelName"
+          "under25Percent",
+          "under50Percent",
+          "under75Percent",
+          "under90Percent",
+          "over90Percent"
         ]
       },
-      "AddReactionDto": {
+      "StorageByTypeDto": {
         "type": "object",
         "properties": {
-          "messageId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "emoji": {
-            "type": "string",
-            "maxLength": 64
-          }
-        },
-        "required": [
-          "messageId",
-          "emoji"
-        ]
-      },
-      "MessageReactionsDto": {
-        "type": "object",
-        "properties": {
-          "deletedAt": {
-            "type": "string",
-            "nullable": true,
-            "format": "date-time"
-          },
-          "id": {
-            "type": "string"
-          },
-          "channelId": {
-            "type": "string",
-            "nullable": true
-          },
-          "directMessageGroupId": {
-            "type": "string",
-            "nullable": true
-          },
-          "parentMessageId": {
-            "type": "string",
-            "nullable": true
-          },
-          "reactions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReactionDto"
-            }
-          }
-        },
-        "required": [
-          "deletedAt",
-          "id",
-          "channelId",
-          "directMessageGroupId",
-          "parentMessageId",
-          "reactions"
-        ]
-      },
-      "RemoveReactionDto": {
-        "type": "object",
-        "properties": {
-          "messageId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "emoji": {
-            "type": "string",
-            "maxLength": 64
-          }
-        },
-        "required": [
-          "messageId",
-          "emoji"
-        ]
-      },
-      "AddAttachmentDto": {
-        "type": "object",
-        "properties": {
-          "fileId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      },
-      "UpdateMessageDto": {
-        "type": "object",
-        "properties": {
-          "channelId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          },
-          "directMessageGroupId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          },
-          "spans": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CreateMessageSpanDto"
-            }
-          },
-          "pendingAttachments": {
+          "bytes": {
             "type": "integer",
-            "nullable": true,
-            "minimum": 0
+            "format": "int64"
           },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
+          "count": {
+            "type": "integer"
           },
-          "replyToId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
+          "type": {
+            "type": "string"
           }
-        }
+        },
+        "required": [
+          "bytes",
+          "count",
+          "type"
+        ]
       },
-      "ChannelVoicePresenceUserDto": {
+      "ServerStatsDto": {
         "type": "object",
         "properties": {
-          "joinedAt": {
-            "type": "string",
-            "description": "ISO-8601 timestamp, as sent on the socket.",
-            "format": "date-time"
+          "memoryTotalBytes": {
+            "type": "integer",
+            "format": "int64"
           },
-          "canModerate": {
-            "type": "boolean",
-            "description": "Whether the caller may server mute this user or remove them from the\ncall. The server always sends it in this response (false for the caller's\nown entry). Optional in the type because clients also add users to this\nlist from socket events, which don't carry it."
+          "memoryUsedBytes": {
+            "type": "integer",
+            "format": "int64"
           },
-          "id": {
+          "memoryFreeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpuCores": {
+            "type": "integer"
+          },
+          "diskTotalBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "diskUsedBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "diskFreeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "memoryUsedPercent": {
+            "type": "number"
+          },
+          "cpuModel": {
+            "type": "string"
+          },
+          "loadAverage": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "diskUsedPercent": {
+            "type": "number"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "uptime": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "memoryTotalBytes",
+          "memoryUsedBytes",
+          "memoryFreeBytes",
+          "cpuCores",
+          "diskTotalBytes",
+          "diskUsedBytes",
+          "diskFreeBytes",
+          "memoryUsedPercent",
+          "cpuModel",
+          "loadAverage",
+          "diskUsedPercent",
+          "platform",
+          "hostname",
+          "uptime"
+        ]
+      },
+      "InstanceStorageStatsDto": {
+        "type": "object",
+        "properties": {
+          "totalStorageUsedBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "totalFileCount": {
+            "type": "integer"
+          },
+          "totalUserCount": {
+            "type": "integer"
+          },
+          "averageStoragePerUserBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "defaultQuotaBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxFileSizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "usersApproachingQuota": {
+            "type": "integer"
+          },
+          "usersOverQuota": {
+            "type": "integer"
+          },
+          "userStorageDistribution": {
+            "$ref": "#/components/schemas/StorageDistributionDto"
+          },
+          "storageByType": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageByTypeDto"
+            }
+          },
+          "server": {
+            "$ref": "#/components/schemas/ServerStatsDto"
+          }
+        },
+        "required": [
+          "totalStorageUsedBytes",
+          "totalFileCount",
+          "totalUserCount",
+          "averageStoragePerUserBytes",
+          "defaultQuotaBytes",
+          "maxFileSizeBytes",
+          "usersApproachingQuota",
+          "usersOverQuota",
+          "userStorageDistribution",
+          "storageByType",
+          "server"
+        ]
+      },
+      "UserStorageStatsDto": {
+        "type": "object",
+        "properties": {
+          "usedBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "quotaBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "fileCount": {
+            "type": "integer"
+          },
+          "userId": {
             "type": "string"
           },
           "username": {
             "type": "string"
           },
-          "displayName": {
-            "type": "string"
-          },
-          "avatarUrl": {
-            "type": "string"
-          },
-          "isDeafened": {
-            "type": "boolean"
-          },
-          "isServerMuted": {
-            "type": "boolean"
+          "percentUsed": {
+            "type": "number"
           }
         },
         "required": [
-          "joinedAt",
-          "id",
+          "usedBytes",
+          "quotaBytes",
+          "fileCount",
+          "userId",
           "username",
-          "isDeafened",
-          "isServerMuted"
+          "percentUsed"
         ]
       },
-      "ChannelVoicePresenceResponseDto": {
+      "UserStorageListResponseDto": {
         "type": "object",
         "properties": {
           "users": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ChannelVoicePresenceUserDto"
+              "$ref": "#/components/schemas/UserStorageStatsDto"
             }
           },
-          "count": {
+          "total": {
             "type": "integer"
-          },
-          "channelId": {
-            "type": "string"
           }
         },
         "required": [
           "users",
-          "count",
-          "channelId"
+          "total"
         ]
       },
-      "RefreshPresenceResponseDto": {
+      "UpdateUserQuotaDto": {
         "type": "object",
         "properties": {
-          "success": {
-            "type": "boolean"
-          },
-          "message": {
-            "type": "string"
-          },
-          "channelId": {
-            "type": "string"
+          "quotaBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "format": "int64"
           }
         },
         "required": [
-          "success",
-          "message",
-          "channelId"
-        ]
-      },
-      "UpdateDeafenStateDto": {
-        "type": "object",
-        "properties": {
-          "isDeafened": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "isDeafened"
-        ]
-      },
-      "UserVoiceChannelsResponseDto": {
-        "type": "object",
-        "properties": {
-          "userId": {
-            "type": "string"
-          },
-          "voiceChannels": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "userId",
-          "voiceChannels"
-        ]
-      },
-      "VoicePresenceUserDto": {
-        "type": "object",
-        "properties": {
-          "joinedAt": {
-            "type": "string",
-            "description": "ISO-8601 timestamp, as sent on the socket.",
-            "format": "date-time"
-          },
-          "id": {
-            "type": "string"
-          },
-          "username": {
-            "type": "string"
-          },
-          "displayName": {
-            "type": "string"
-          },
-          "avatarUrl": {
-            "type": "string"
-          },
-          "isDeafened": {
-            "type": "boolean"
-          },
-          "isServerMuted": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "joinedAt",
-          "id",
-          "username",
-          "isDeafened",
-          "isServerMuted"
-        ]
-      },
-      "DmVoicePresenceResponseDto": {
-        "type": "object",
-        "properties": {
-          "count": {
-            "type": "integer"
-          },
-          "dmGroupId": {
-            "type": "string"
-          },
-          "users": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/VoicePresenceUserDto"
-            }
-          }
-        },
-        "required": [
-          "count",
-          "dmGroupId",
-          "users"
-        ]
-      },
-      "RefreshDmPresenceResponseDto": {
-        "type": "object",
-        "properties": {
-          "success": {
-            "type": "boolean"
-          },
-          "message": {
-            "type": "string"
-          },
-          "dmGroupId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "success",
-          "message",
-          "dmGroupId"
-        ]
-      },
-      "DeclineDmVoiceCallResponseDto": {
-        "type": "object",
-        "properties": {
-          "success": {
-            "type": "boolean"
-          },
-          "message": {
-            "type": "string"
-          },
-          "dmGroupId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "success",
-          "message",
-          "dmGroupId"
-        ]
-      },
-      "PushDeclineDmCallDto": {
-        "type": "object",
-        "properties": {
-          "token": {
-            "type": "string",
-            "maxLength": 1024,
-            "description": "Signed decline token from the ring push payload (data.declineToken)."
-          }
-        },
-        "required": [
-          "token"
-        ]
-      },
-      "SuccessMessageDto": {
-        "type": "object",
-        "properties": {
-          "success": {
-            "type": "boolean"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "success",
-          "message"
-        ]
-      },
-      "VapidPublicKeyResponseDto": {
-        "type": "object",
-        "properties": {
-          "publicKey": {
-            "type": "string",
-            "nullable": true
-          },
-          "enabled": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "publicKey",
-          "enabled"
-        ]
-      },
-      "PushSubscriptionKeys": {
-        "type": "object",
-        "properties": {
-          "p256dh": {
-            "type": "string"
-          },
-          "auth": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "p256dh",
-          "auth"
-        ]
-      },
-      "SubscribePushDto": {
-        "type": "object",
-        "properties": {
-          "endpoint": {
-            "type": "string"
-          },
-          "keys": {
-            "$ref": "#/components/schemas/PushSubscriptionKeys"
-          },
-          "userAgent": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "endpoint",
-          "keys"
-        ]
-      },
-      "UnsubscribePushDto": {
-        "type": "object",
-        "properties": {
-          "endpoint": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "endpoint"
-        ]
-      },
-      "PushStatusResponseDto": {
-        "type": "object",
-        "properties": {
-          "subscriptionCount": {
-            "type": "integer"
-          },
-          "enabled": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "subscriptionCount",
-          "enabled"
-        ]
-      },
-      "TestPushResponseDto": {
-        "type": "object",
-        "properties": {
-          "sent": {
-            "type": "integer"
-          },
-          "failed": {
-            "type": "integer"
-          },
-          "success": {
-            "type": "boolean"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "sent",
-          "failed",
-          "success",
-          "message"
+          "quotaBytes"
         ]
       },
       "CreateTokenDto": {
@@ -14947,246 +14242,1340 @@
           "event"
         ]
       },
-      "StorageDistributionDto": {
+      "ChannelVoicePresenceUserDto": {
         "type": "object",
         "properties": {
-          "under25Percent": {
-            "type": "integer"
+          "joinedAt": {
+            "type": "string",
+            "description": "ISO-8601 timestamp, as sent on the socket.",
+            "format": "date-time"
           },
-          "under50Percent": {
-            "type": "integer"
+          "canModerate": {
+            "type": "boolean",
+            "description": "Whether the caller may server mute this user or remove them from the\ncall. The server always sends it in this response (false for the caller's\nown entry). Optional in the type because clients also add users to this\nlist from socket events, which don't carry it."
           },
-          "under75Percent": {
-            "type": "integer"
-          },
-          "under90Percent": {
-            "type": "integer"
-          },
-          "over90Percent": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "under25Percent",
-          "under50Percent",
-          "under75Percent",
-          "under90Percent",
-          "over90Percent"
-        ]
-      },
-      "StorageByTypeDto": {
-        "type": "object",
-        "properties": {
-          "bytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "count": {
-            "type": "integer"
-          },
-          "type": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "bytes",
-          "count",
-          "type"
-        ]
-      },
-      "ServerStatsDto": {
-        "type": "object",
-        "properties": {
-          "memoryTotalBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "memoryUsedBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "memoryFreeBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "cpuCores": {
-            "type": "integer"
-          },
-          "diskTotalBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "diskUsedBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "diskFreeBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "memoryUsedPercent": {
-            "type": "number"
-          },
-          "cpuModel": {
-            "type": "string"
-          },
-          "loadAverage": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
-          },
-          "diskUsedPercent": {
-            "type": "number"
-          },
-          "platform": {
-            "type": "string"
-          },
-          "hostname": {
-            "type": "string"
-          },
-          "uptime": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "memoryTotalBytes",
-          "memoryUsedBytes",
-          "memoryFreeBytes",
-          "cpuCores",
-          "diskTotalBytes",
-          "diskUsedBytes",
-          "diskFreeBytes",
-          "memoryUsedPercent",
-          "cpuModel",
-          "loadAverage",
-          "diskUsedPercent",
-          "platform",
-          "hostname",
-          "uptime"
-        ]
-      },
-      "InstanceStorageStatsDto": {
-        "type": "object",
-        "properties": {
-          "totalStorageUsedBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "totalFileCount": {
-            "type": "integer"
-          },
-          "totalUserCount": {
-            "type": "integer"
-          },
-          "averageStoragePerUserBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "defaultQuotaBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "maxFileSizeBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "usersApproachingQuota": {
-            "type": "integer"
-          },
-          "usersOverQuota": {
-            "type": "integer"
-          },
-          "userStorageDistribution": {
-            "$ref": "#/components/schemas/StorageDistributionDto"
-          },
-          "storageByType": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/StorageByTypeDto"
-            }
-          },
-          "server": {
-            "$ref": "#/components/schemas/ServerStatsDto"
-          }
-        },
-        "required": [
-          "totalStorageUsedBytes",
-          "totalFileCount",
-          "totalUserCount",
-          "averageStoragePerUserBytes",
-          "defaultQuotaBytes",
-          "maxFileSizeBytes",
-          "usersApproachingQuota",
-          "usersOverQuota",
-          "userStorageDistribution",
-          "storageByType",
-          "server"
-        ]
-      },
-      "UserStorageStatsDto": {
-        "type": "object",
-        "properties": {
-          "usedBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "quotaBytes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "fileCount": {
-            "type": "integer"
-          },
-          "userId": {
+          "id": {
             "type": "string"
           },
           "username": {
             "type": "string"
           },
-          "percentUsed": {
-            "type": "number"
+          "displayName": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": "string"
+          },
+          "isDeafened": {
+            "type": "boolean"
+          },
+          "isServerMuted": {
+            "type": "boolean"
           }
         },
         "required": [
-          "usedBytes",
-          "quotaBytes",
-          "fileCount",
-          "userId",
+          "joinedAt",
+          "id",
           "username",
-          "percentUsed"
+          "isDeafened",
+          "isServerMuted"
         ]
       },
-      "UserStorageListResponseDto": {
+      "ChannelVoicePresenceResponseDto": {
         "type": "object",
         "properties": {
           "users": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/UserStorageStatsDto"
+              "$ref": "#/components/schemas/ChannelVoicePresenceUserDto"
             }
           },
-          "total": {
+          "count": {
             "type": "integer"
+          },
+          "channelId": {
+            "type": "string"
           }
         },
         "required": [
           "users",
-          "total"
+          "count",
+          "channelId"
         ]
       },
-      "UpdateUserQuotaDto": {
+      "RefreshPresenceResponseDto": {
         "type": "object",
         "properties": {
-          "quotaBytes": {
-            "type": "integer",
-            "minimum": 0,
-            "format": "int64"
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string"
           }
         },
         "required": [
-          "quotaBytes"
+          "success",
+          "message",
+          "channelId"
         ]
+      },
+      "UpdateDeafenStateDto": {
+        "type": "object",
+        "properties": {
+          "isDeafened": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "isDeafened"
+        ]
+      },
+      "UserVoiceChannelsResponseDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "voiceChannels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "userId",
+          "voiceChannels"
+        ]
+      },
+      "VoicePresenceUserDto": {
+        "type": "object",
+        "properties": {
+          "joinedAt": {
+            "type": "string",
+            "description": "ISO-8601 timestamp, as sent on the socket.",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": "string"
+          },
+          "isDeafened": {
+            "type": "boolean"
+          },
+          "isServerMuted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "joinedAt",
+          "id",
+          "username",
+          "isDeafened",
+          "isServerMuted"
+        ]
+      },
+      "DmVoicePresenceResponseDto": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "dmGroupId": {
+            "type": "string"
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoicePresenceUserDto"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "dmGroupId",
+          "users"
+        ]
+      },
+      "RefreshDmPresenceResponseDto": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "dmGroupId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "dmGroupId"
+        ]
+      },
+      "DeclineDmVoiceCallResponseDto": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "dmGroupId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "dmGroupId"
+        ]
+      },
+      "PushDeclineDmCallDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "Signed decline token from the ring push payload (data.declineToken)."
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
+      "SuccessMessageDto": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "message"
+        ]
+      },
+      "VapidPublicKeyResponseDto": {
+        "type": "object",
+        "properties": {
+          "publicKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "publicKey",
+          "enabled"
+        ]
+      },
+      "PushSubscriptionKeys": {
+        "type": "object",
+        "properties": {
+          "p256dh": {
+            "type": "string"
+          },
+          "auth": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "p256dh",
+          "auth"
+        ]
+      },
+      "SubscribePushDto": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/PushSubscriptionKeys"
+          },
+          "userAgent": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "keys"
+        ]
+      },
+      "UnsubscribePushDto": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint"
+        ]
+      },
+      "PushStatusResponseDto": {
+        "type": "object",
+        "properties": {
+          "subscriptionCount": {
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "subscriptionCount",
+          "enabled"
+        ]
+      },
+      "TestPushResponseDto": {
+        "type": "object",
+        "properties": {
+          "sent": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sent",
+          "failed",
+          "success",
+          "message"
+        ]
+      },
+      "CreateCommunityDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 500
+          },
+          "avatar": {
+            "type": "string",
+            "nullable": true
+          },
+          "banner": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "CommunityResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "avatar": {
+            "type": "string",
+            "nullable": true
+          },
+          "banner": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "avatar",
+          "banner",
+          "createdAt"
+        ]
+      },
+      "UpdateCommunityDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 500
+          },
+          "avatar": {
+            "type": "string",
+            "nullable": true
+          },
+          "banner": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CommunityStatsDto": {
+        "type": "object",
+        "properties": {
+          "memberCount": {
+            "type": "integer"
+          },
+          "channelCount": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "avatar": {
+            "type": "string",
+            "nullable": true
+          },
+          "banner": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memberCount",
+          "channelCount",
+          "id",
+          "name",
+          "description",
+          "avatar",
+          "banner",
+          "createdAt"
+        ]
+      },
+      "CommunityStatsListResponseDto": {
+        "type": "object",
+        "properties": {
+          "communities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommunityStatsDto"
+            }
+          },
+          "continuationToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "communities"
+        ]
+      },
+      "CommunityStatsDetailDto": {
+        "type": "object",
+        "properties": {
+          "memberCount": {
+            "type": "integer"
+          },
+          "channelCount": {
+            "type": "integer"
+          },
+          "messageCount": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "avatar": {
+            "type": "string",
+            "nullable": true
+          },
+          "banner": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memberCount",
+          "channelCount",
+          "messageCount",
+          "id",
+          "name",
+          "description",
+          "avatar",
+          "banner",
+          "createdAt"
+        ]
+      },
+      "SpanType": {
+        "type": "string",
+        "enum": [
+          "PLAINTEXT",
+          "USER_MENTION",
+          "SPECIAL_MENTION",
+          "COMMUNITY_MENTION",
+          "ALIAS_MENTION",
+          "CHANNEL_MENTION",
+          "CODE_BLOCK",
+          "EMOJI"
+        ]
+      },
+      "CreateMessageSpanDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SpanType"
+              }
+            ]
+          },
+          "text": {
+            "type": "string",
+            "nullable": true
+          },
+          "userId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "specialKind": {
+            "type": "string",
+            "nullable": true,
+            "description": "For SPECIAL_MENTION: the known @here / @channel kinds only.",
+            "enum": [
+              "here",
+              "channel"
+            ]
+          },
+          "communityId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "channelId": {
+            "type": "string",
+            "nullable": true,
+            "description": "For CHANNEL_MENTION (text is ignored and stored as null).",
+            "format": "uuid"
+          },
+          "aliasId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "emojiId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "bold": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "italic": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "strikethrough": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "code": {
+            "type": "boolean",
+            "nullable": true
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "CreateMessageDto": {
+        "type": "object",
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "directMessageGroupId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreateMessageSpanDto"
+            }
+          },
+          "pendingAttachments": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "clientNonce": {
+            "type": "string",
+            "nullable": true,
+            "description": "The sender's id for this send (a UUID). Retrying with the same one returns\nthe same message instead of creating another.",
+            "format": "uuid"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "replyToId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "spans",
+          "attachments"
+        ]
+      },
+      "LinkPreviewDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "imageUrl": {
+            "type": "string"
+          },
+          "siteName": {
+            "type": "string"
+          },
+          "faviconUrl": {
+            "type": "string"
+          },
+          "authorName": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "WebhookInfoDto": {
+        "type": "object",
+        "properties": {
+          "avatarUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "SpanDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SpanType"
+              }
+            ]
+          },
+          "channelId": {
+            "type": "string",
+            "nullable": true,
+            "description": "For CHANNEL_MENTION; resolve the name from the channels you can see."
+          },
+          "emojiId": {
+            "type": "string",
+            "nullable": true
+          },
+          "bold": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "italic": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "strikethrough": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "code": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "text": {
+            "type": "string",
+            "nullable": true
+          },
+          "userId": {
+            "type": "string",
+            "nullable": true
+          },
+          "specialKind": {
+            "type": "string",
+            "nullable": true
+          },
+          "communityId": {
+            "type": "string",
+            "nullable": true
+          },
+          "aliasId": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "type",
+          "text",
+          "userId",
+          "specialKind",
+          "communityId",
+          "aliasId"
+        ]
+      },
+      "ReplyToPreviewDto": {
+        "type": "object",
+        "properties": {
+          "sentAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deletedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "webhook": {
+            "nullable": true,
+            "description": "The webhook the quoted post came through; null when a person wrote it.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WebhookInfoDto"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "authorId": {
+            "type": "string",
+            "nullable": true
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpanDto"
+            }
+          }
+        },
+        "required": [
+          "sentAt",
+          "deletedAt",
+          "id",
+          "authorId",
+          "spans"
+        ]
+      },
+      "AttachmentDto": {
+        "type": "object",
+        "properties": {
+          "fileType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FileType"
+              }
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "width": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Display width in pixels, for images and videos; null when unknown."
+          },
+          "height": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Display height in pixels, for images and videos; null when unknown."
+          },
+          "id": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "hasThumbnail": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "fileType",
+          "size",
+          "id",
+          "filename",
+          "mimeType",
+          "hasThumbnail"
+        ]
+      },
+      "ReactionDto": {
+        "type": "object",
+        "properties": {
+          "emoji": {
+            "type": "string"
+          },
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "emoji",
+          "userIds"
+        ]
+      },
+      "MessageDto": {
+        "type": "object",
+        "properties": {
+          "pendingAttachments": {
+            "type": "integer",
+            "nullable": true
+          },
+          "linkPreviews": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkPreviewDto"
+            }
+          },
+          "replyCount": {
+            "type": "integer"
+          },
+          "lastReplyAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "pinnedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "sentAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "deletedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "replyTo": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReplyToPreviewDto"
+              }
+            ]
+          },
+          "webhook": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WebhookInfoDto"
+              }
+            ]
+          },
+          "deletedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Who removed the message. Null unless the reader may see removed messages."
+          },
+          "deletedByReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why it was removed. Null unless the reader may see removed messages."
+          },
+          "clientNonce": {
+            "type": "string",
+            "nullable": true,
+            "description": "The id the sender gave this send, if any, to recognise its own message."
+          },
+          "id": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string",
+            "nullable": true
+          },
+          "directMessageGroupId": {
+            "type": "string",
+            "nullable": true
+          },
+          "authorId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null for a deleted user's messages and for webhook messages."
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpanDto"
+            }
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentDto"
+            }
+          },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReactionDto"
+            }
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "pinnedBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "parentMessageId": {
+            "type": "string",
+            "nullable": true
+          },
+          "replyToId": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "pendingAttachments",
+          "linkPreviews",
+          "replyCount",
+          "lastReplyAt",
+          "pinnedAt",
+          "sentAt",
+          "editedAt",
+          "deletedAt",
+          "replyTo",
+          "webhook",
+          "id",
+          "channelId",
+          "directMessageGroupId",
+          "authorId",
+          "spans",
+          "attachments",
+          "reactions",
+          "pinned",
+          "pinnedBy",
+          "parentMessageId",
+          "replyToId"
+        ]
+      },
+      "MessagePageDirection": {
+        "type": "string",
+        "enum": [
+          "older",
+          "newer"
+        ]
+      },
+      "PaginatedMessagesResponseDto": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageDto"
+            }
+          },
+          "continuationToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "messages"
+        ]
+      },
+      "AnchoredMessagesResponseDto": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageDto"
+            }
+          },
+          "olderContinuationToken": {
+            "type": "string"
+          },
+          "newerContinuationToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "messages"
+        ]
+      },
+      "CommunitySearchResultDto": {
+        "type": "object",
+        "properties": {
+          "pendingAttachments": {
+            "type": "integer",
+            "nullable": true
+          },
+          "linkPreviews": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkPreviewDto"
+            }
+          },
+          "replyCount": {
+            "type": "integer"
+          },
+          "lastReplyAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "pinnedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "sentAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "deletedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "replyTo": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReplyToPreviewDto"
+              }
+            ]
+          },
+          "webhook": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WebhookInfoDto"
+              }
+            ]
+          },
+          "deletedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Who removed the message. Null unless the reader may see removed messages."
+          },
+          "deletedByReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why it was removed. Null unless the reader may see removed messages."
+          },
+          "clientNonce": {
+            "type": "string",
+            "nullable": true,
+            "description": "The id the sender gave this send, if any, to recognise its own message."
+          },
+          "id": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string",
+            "nullable": true
+          },
+          "directMessageGroupId": {
+            "type": "string",
+            "nullable": true
+          },
+          "authorId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null for a deleted user's messages and for webhook messages."
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpanDto"
+            }
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentDto"
+            }
+          },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReactionDto"
+            }
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "pinnedBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "parentMessageId": {
+            "type": "string",
+            "nullable": true
+          },
+          "replyToId": {
+            "type": "string",
+            "nullable": true
+          },
+          "channelName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pendingAttachments",
+          "linkPreviews",
+          "replyCount",
+          "lastReplyAt",
+          "pinnedAt",
+          "sentAt",
+          "editedAt",
+          "deletedAt",
+          "replyTo",
+          "webhook",
+          "id",
+          "channelId",
+          "directMessageGroupId",
+          "authorId",
+          "spans",
+          "attachments",
+          "reactions",
+          "pinned",
+          "pinnedBy",
+          "parentMessageId",
+          "replyToId",
+          "channelName"
+        ]
+      },
+      "AddReactionDto": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "emoji": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "messageId",
+          "emoji"
+        ]
+      },
+      "MessageReactionsDto": {
+        "type": "object",
+        "properties": {
+          "deletedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string",
+            "nullable": true
+          },
+          "directMessageGroupId": {
+            "type": "string",
+            "nullable": true
+          },
+          "parentMessageId": {
+            "type": "string",
+            "nullable": true
+          },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReactionDto"
+            }
+          }
+        },
+        "required": [
+          "deletedAt",
+          "id",
+          "channelId",
+          "directMessageGroupId",
+          "parentMessageId",
+          "reactions"
+        ]
+      },
+      "RemoveReactionDto": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "emoji": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "messageId",
+          "emoji"
+        ]
+      },
+      "AddAttachmentDto": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "UpdateMessageDto": {
+        "type": "object",
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "directMessageGroupId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreateMessageSpanDto"
+            }
+          },
+          "pendingAttachments": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "replyToId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          }
+        }
       },
       "SignedUrlResponseDto": {
         "type": "object",
@@ -17366,149 +17755,6 @@
         },
         "required": [
           "userIds"
-        ]
-      },
-      "ResourceType": {
-        "type": "string",
-        "enum": [
-          "USER_AVATAR",
-          "USER_BANNER",
-          "COMMUNITY_BANNER",
-          "COMMUNITY_AVATAR",
-          "MESSAGE_ATTACHMENT",
-          "CUSTOM_EMOJI",
-          "REPLAY_CLIP",
-          "SOUNDBOARD_SOUND"
-        ]
-      },
-      "UploadFileBodyDto": {
-        "type": "object",
-        "properties": {
-          "resourceType": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ResourceType"
-              }
-            ]
-          },
-          "file": {
-            "type": "string",
-            "format": "binary"
-          },
-          "resourceId": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "resourceType",
-          "file"
-        ]
-      },
-      "StorageType": {
-        "type": "string",
-        "enum": [
-          "LOCAL",
-          "S3",
-          "AZURE_BLOB"
-        ]
-      },
-      "FileUploadResponseDto": {
-        "type": "object",
-        "properties": {
-          "fileType": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/FileType"
-              }
-            ]
-          },
-          "size": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "hasThumbnail": {
-            "type": "boolean",
-            "description": "Whether a thumbnail was generated for this file. Clients fetch it from\n`GET /file/:id/thumbnail`."
-          },
-          "width": {
-            "type": "integer",
-            "nullable": true,
-            "description": "Display width in pixels, for images and videos; null when unknown."
-          },
-          "height": {
-            "type": "integer",
-            "nullable": true,
-            "description": "Display height in pixels, for images and videos; null when unknown."
-          },
-          "resourceType": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ResourceType"
-              }
-            ]
-          },
-          "storageType": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/StorageType"
-              }
-            ]
-          },
-          "id": {
-            "type": "string"
-          },
-          "filename": {
-            "type": "string"
-          },
-          "mimeType": {
-            "type": "string"
-          },
-          "checksum": {
-            "type": "string"
-          },
-          "uploadedById": {
-            "type": "string",
-            "nullable": true
-          },
-          "uploadedAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "deletedAt": {
-            "format": "date-time",
-            "type": "string",
-            "nullable": true
-          },
-          "fileUserId": {
-            "type": "string",
-            "nullable": true
-          },
-          "fileCommunityId": {
-            "type": "string",
-            "nullable": true
-          },
-          "fileMessageId": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "fileType",
-          "size",
-          "hasThumbnail",
-          "resourceType",
-          "storageType",
-          "id",
-          "filename",
-          "mimeType",
-          "checksum",
-          "uploadedById",
-          "uploadedAt",
-          "deletedAt",
-          "fileUserId",
-          "fileCommunityId",
-          "fileMessageId"
         ]
       },
       "AppearanceSettingsResponseDto": {
@@ -20000,6 +20246,7 @@
           "OIDC_FLOW_EXPIRED",
           "OIDC_PROVIDER_FAILED",
           "OIDC_ALREADY_LINKED",
+          "OIDC_NOT_LINKED",
           "OIDC_NO_NEW_ACCOUNTS",
           "USERNAME_TAKEN"
         ]

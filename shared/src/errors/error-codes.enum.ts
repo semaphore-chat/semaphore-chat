@@ -91,6 +91,8 @@ export enum ErrorCode {
   OIDC_PROVIDER_FAILED = 'OIDC_PROVIDER_FAILED',
   /** This person at the provider is linked to another account. */
   OIDC_ALREADY_LINKED = 'OIDC_ALREADY_LINKED',
+  /** The person at the provider isn't linked to the signed-in account. */
+  OIDC_NOT_LINKED = 'OIDC_NOT_LINKED',
   /** The provider may only sign in accounts that exist already. */
   OIDC_NO_NEW_ACCOUNTS = 'OIDC_NO_NEW_ACCOUNTS',
   /** Another account has this username. */

@@ -276,6 +276,18 @@ describe('semaphore-admin', () => {
     });
   });
 
+  describe('a link removed while disabling passwords', () => {
+    it('keeps password sign-in on', async () => {
+      const { db, call } = setup();
+      // Linked when first looked, gone once the settings row is held
+      db.user.count.mockResolvedValueOnce(1).mockResolvedValue(0);
+      await expect(call('disable-password-login')).rejects.toThrow(
+        'no owner is linked',
+      );
+      expect(db.instanceSettings.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('move-issuer', () => {
     const NEW = 'https://login.example.com';
     const link = { issuer: ISSUER, userId: 'u1', subject: 's1' };
