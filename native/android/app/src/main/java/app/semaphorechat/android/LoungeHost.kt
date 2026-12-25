@@ -81,6 +81,7 @@ import app.semaphorechat.android.screens.isFirstLevelPage
 import app.semaphorechat.android.screens.loungeCentreLabel
 import app.semaphorechat.android.screens.phonePaneOf
 import app.semaphorechat.android.screens.LeavePhase
+import app.semaphorechat.android.screens.LocalSavingFiles
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.ParticipantActions
@@ -633,47 +634,9 @@ private fun ConversationChat(
     // The image and video viewer over a message's media, and its Save and Share.
     // Kept across a rotation: the viewer stays open, and a save picker's answer still has its item.
     val viewerState = rememberMediaViewerState()
-    var saving by remember { mutableStateOf(false) }
     val saver = remember(session) { MediaSaver(context.contentResolver, session.files.ranges) }
-    val savedOrNot: (Boolean, MediaItem, String?) -> Unit = { saved, item, why ->
-        val text = if (saved) "Saved" else why ?: "Couldn't save ${displayName(item.name)}"
-        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-    }
-    val saveTarget = rememberLauncherForActivityResult(SaveDocument()) { uri ->
-        val item = viewerState.pendingSave
-        viewerState.pendingSave = null
-        if (uri != null && item == null) {
-            // Nothing to write into it (should not happen now the item is kept): no empty file left.
-            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
-        }
-        if (uri != null && item != null) {
-            scope.launch(UiDispatcher) {
-                saving = true
-                var why: String? = null
-                val saved = try { saver.saveTo(uri, item.fileId, item.sizeBytes) { why = it } } finally { saving = false }
-                savedOrNot(saved, item, why)
-            }
-        }
-    }
-    val saveMedia: (MediaItem) -> Unit = { item ->
-        if (!saving) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                scope.launch(UiDispatcher) {
-                    saving = true
-                    var why: String? = null
-                    val saved = try {
-                        saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video, item.sizeBytes) { why = it }
-                    } finally {
-                        saving = false
-                    }
-                    savedOrNot(saved, item, why)
-                }
-            } else {
-                viewerState.pendingSave = item
-                saveTarget.launch(item.name to item.mimeType)
-            }
-        }
-    }
+    val saving by session.saves.saving.collectOnMain()
+    val saveActions = rememberSaveActions(session.saves, saver, viewerState)
     val shareMedia: (MediaItem) -> Unit = { item ->
         scope.launch(UiDispatcher) {
             var why: String? = null
@@ -687,7 +650,8 @@ private fun ConversationChat(
     // The chat's one audio player: its rows drive it, and the conversation leaving lets it go.
     val chatAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext, CHAT_AUDIO) }
     val audioEngines = remember(session) { AudioEngines { id -> MediaPlayerAudio(RangeDataSource(session.files.ranges, id)) } }
-    val audioPlayer = remember(audioEngines, chatAudio, scope) { AudioPlayer(audioEngines, chatAudio, scope) }
+    val speeds = remember { PlaybackSpeeds.core() }
+    val audioPlayer = remember(audioEngines, chatAudio, scope) { AudioPlayer(audioEngines, chatAudio, scope, speeds) }
     val audioState by audioPlayer.model.collectOnMain()
     DisposableEffect(audioPlayer) { onDispose { audioPlayer.stop() } }
     // Joining a call takes the sound: a row that plays would speak over the people in it.
@@ -759,6 +723,8 @@ private fun ConversationChat(
             onRecordVideo = camera.recordVideo,
             onRemoveFile = composer::removeFile,
             onCancelPreparing = composer::cancelPreparing,
+            onEditAgain = composer::editAgain,
+            onDiscardRefused = composer::discardRefused,
             onOpenAttachment = { file ->
                 scope.launch(UiDispatcher) {
                     var why: String? = null
@@ -769,6 +735,7 @@ private fun ConversationChat(
             },
             onOpenMedia = { media, index -> viewerState.open = media.map(::mediaItem) to index },
             onRetryUpload = chat::retryUpload,
+            uploadPicture = composer::sentPicture,
             onRemoveUpload = chat::removeUpload,
             onCall = { video -> latestCall?.onCall?.invoke(video) },
             onOpenCall = { latestCall?.onOpenCall?.invoke() },
@@ -802,6 +769,7 @@ private fun ConversationChat(
             onOpenThread = { message -> onOpenThread?.invoke(message) },
             onFollowThread = chat::toggleFollow,
             onFocusShown = chat::clearFocus,
+            onOpenQuote = chat::focus,
             onGifShown = { shown -> if (shown) gifStore.show() else gifStore.hide() },
             onGifQuery = gifStore::setQuery,
             onGifPick = { item -> gifStore.urlOf(item)?.let(composer::sendGif) },
@@ -810,6 +778,9 @@ private fun ConversationChat(
             onGifAllow = { session.model.remoteContent?.set(true) },
             onAudioPlayPause = audioPlayer::toggle,
             onAudioSeek = audioPlayer::seek,
+            onAudioSpeed = audioPlayer::nextSpeed,
+            onSaveAttachment = { file -> saveActions.file(mediaItem(file)) },
+            onTint = chat::tint,
         )
     }
     // The composer's GIF tab: offered while the server has GIF search; its notice's Allow follows
@@ -830,6 +801,7 @@ private fun ConversationChat(
         LocalAttachmentImages provides session.images,
         LocalRemotePictures provides remotePictures,
         LocalViewerPictures provides session.viewerPictures,
+        LocalSavingFiles provides saving,
     ) {
       Box(Modifier.fillMaxSize()) {
         if (thread != null) {
@@ -867,9 +839,10 @@ private fun ConversationChat(
                         onClose = { viewerState.open = null },
                         engines = engines,
                         onShare = shareMedia,
-                        onSave = saveMedia,
+                        onSave = saveActions.media,
                         saving = saving,
                         audio = playbackAudio,
+                        speeds = speeds,
                     )
                 }
             }

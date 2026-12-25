@@ -62,6 +62,7 @@ mod roles;
 /// W5-B: the channel preset port (`shared/src/permissions/channel-presets.ts`).
 pub use roles::presets;
 mod session;
+pub mod slowmode;
 pub mod social;
 mod soundboard;
 pub(crate) mod soundboard_events;
@@ -330,6 +331,7 @@ impl State {
             self.ended_sends.pop_front();
         }
         self.typing.clear();
+        self.slowmode.clear();
         self.mention_notifications.clear();
         // Dropping each upload's cancel sender stops a running upload too.
         self.uploads.clear();

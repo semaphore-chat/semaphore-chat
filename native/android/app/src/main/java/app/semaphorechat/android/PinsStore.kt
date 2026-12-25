@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.AttachmentLook
+import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.PinItem
 import app.semaphorechat.android.screens.previewLine
@@ -16,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.semaphore.AttachmentKind
+import uniffi.semaphore.AttachmentView
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.PinnedList
@@ -49,6 +53,16 @@ data class PinsState(
     val count: Int? get() = (pins as? Load.Ready)?.value?.size
 }
 
+/** The attachment a pin draws small. */
+private fun pinPreview(view: AttachmentView) = AttachmentModel(
+    view.fileId,
+    view.filename,
+    view.mimeType,
+    view.sizeBytes.toLong(),
+    if (view.kind == AttachmentKind.VIDEO) AttachmentLook.Video else AttachmentLook.Image,
+    thumbnail = view.hasThumbnail,
+)
+
 /** A pin as its row shows it, or null for one with no id (it can't be jumped to or unpinned). */
 fun pinItem(pin: PinnedRow, plainText: PlainText = NativePlainText): PinItem? {
     val row = pin.row
@@ -62,6 +76,10 @@ fun pinItem(pin: PinnedRow, plainText: PlainText = NativePlainText): PinItem? {
         sentAtMs = row.sentAtMs,
         text = if (row.removed) "" else previewLine(plainText(row.display, row.segs)),
         files = if (row.removed) 0 else row.attachments.size,
+        preview = row.attachments
+            .takeUnless { row.removed }
+            ?.firstOrNull { it.kind == AttachmentKind.IMAGE || it.kind == AttachmentKind.VIDEO }
+            ?.let(::pinPreview),
     )
 }
 

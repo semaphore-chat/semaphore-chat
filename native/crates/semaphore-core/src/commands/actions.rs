@@ -421,6 +421,14 @@ impl State {
             })
     }
 
+    /// Core heard that this message was deleted or removed. One that is only not loaded isn't.
+    pub(crate) fn knows_deleted(&self, id: &str) -> bool {
+        self.windows.values().any(|window| window.is_tombstoned(id))
+            || self
+                .find_message(id)
+                .is_some_and(|message| message.deleted_at.is_some())
+    }
+
     /// Changes a message wherever it's loaded, its channel's cached pins included.
     pub(crate) fn edit_everywhere(&mut self, id: &str, change: impl Fn(&mut MessageDto)) {
         for window in self.windows.values_mut() {
@@ -1006,6 +1014,12 @@ impl Core {
             }
             Some(draft)
         })
+    }
+
+    /// Whether the message is known to be deleted or removed. False for one that is only not
+    /// loaded.
+    pub fn message_deleted(&self, message_id: String) -> bool {
+        self.read(|state| state.knows_deleted(&message_id))
     }
 
     /// Replaces a message's text with `draft`'s, at once; the row shows `edit_pending` until the

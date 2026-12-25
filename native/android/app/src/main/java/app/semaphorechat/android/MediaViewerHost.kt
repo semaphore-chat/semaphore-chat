@@ -16,6 +16,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,9 +53,14 @@ fun MediaViewerHost(
     engines: VideoEngines,
     onShare: (MediaItem) -> Unit,
     onSave: (MediaItem) -> Unit,
-    saving: Boolean = false,
+    /** The files being saved: Save spins on theirs. */
+    saving: Set<String> = emptySet(),
     audio: PlaybackAudio,
+    /** Videos' speeds; null: no speed button. */
+    speeds: PlaybackSpeeds? = null,
 ) {
+    // Kept from one video to the next, and across a rotation.
+    var speed by rememberSaveable { mutableFloatStateOf(1f) }
     var index by rememberSaveable { mutableIntStateOf(start.coerceIn(0, (items.size - 1).coerceAtLeast(0))) }
     MediaViewer(
         items = items,
@@ -63,14 +69,27 @@ fun MediaViewerHost(
         onClose = onClose,
         onShare = { items.getOrNull(index)?.let(onShare) },
         onSave = { items.getOrNull(index)?.let(onSave) },
-        saving = saving,
-        video = { item, active, chrome -> PlayerPage(item, active, chrome, engines, audio) },
+        saving = items.getOrNull(index)?.fileId in saving,
+        video = { item, active, chrome ->
+            PlayerPage(item, active, chrome, engines, audio, speeds?.label?.invoke(speed).orEmpty(), speed) {
+                speeds?.let { speed = it.next(speed) }
+            }
+        },
     )
 }
 
 /** A video page: a live player while [active] and the app is started, else its still. */
 @Composable
-private fun BoxScope.PlayerPage(item: MediaItem, active: Boolean, chrome: Boolean, engines: VideoEngines, audio: PlaybackAudio) {
+private fun BoxScope.PlayerPage(
+    item: MediaItem,
+    active: Boolean,
+    chrome: Boolean,
+    engines: VideoEngines,
+    audio: PlaybackAudio,
+    speedLabel: String,
+    speed: Float,
+    onSpeed: () -> Unit,
+) {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val started = lifecycle.currentStateFlow.collectOnMain().value.isAtLeast(Lifecycle.State.STARTED)
     // Where it was when the app went to the background: it comes back there, paused.
@@ -78,7 +97,7 @@ private fun BoxScope.PlayerPage(item: MediaItem, active: Boolean, chrome: Boolea
     var autoplay by remember(item.fileId) { mutableStateOf(true) }
     if (active && started) {
         key(item.fileId) {
-            LivePlayer(item, chrome, engines, audio, resumeAt, autoplay) { position ->
+            LivePlayer(item, chrome, engines, audio, resumeAt, autoplay, speedLabel, speed, onSpeed) { position ->
                 resumeAt = position
                 autoplay = false
             }
@@ -97,11 +116,15 @@ private fun BoxScope.LivePlayer(
     audio: PlaybackAudio,
     resumeAt: Long,
     autoplay: Boolean,
+    speedLabel: String,
+    speed: Float,
+    onSpeed: () -> Unit,
     onLeave: (Long) -> Unit,
 ) {
     var face by remember { mutableStateOf(VideoFace(playing = autoplay, muted = audio.inCall(), positionMs = resumeAt)) }
     val engine = remember { engines.create(item.fileId) }
     val leave by rememberUpdatedState(onLeave)
+    LaunchedEffect(engine, speed) { engine.setSpeed(speed) }
     DisposableEffect(engine) {
         engine.open(
             object : PlayerListener {
@@ -162,8 +185,9 @@ private fun BoxScope.LivePlayer(
     }
     VideoView(
         item,
-        face,
+        face.copy(speedLabel = speedLabel),
         chrome,
+        onSpeed = onSpeed.takeIf { speedLabel.isNotEmpty() },
         onPlayPause = {
             if (face.playing) {
                 pause()

@@ -102,6 +102,7 @@ import app.semaphorechat.android.kit.chat.ReactionRow
 import app.semaphorechat.android.kit.chat.RowState
 import app.semaphorechat.android.kit.chat.TypingLine
 import app.semaphorechat.android.kit.chat.AudioPlayback
+import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.Sheet
 import kotlinx.coroutines.launch
@@ -254,6 +255,10 @@ class ChatActions(
     val onRemoveFile: (Int) -> Unit = {},
     /** Stop copying the picked files in. */
     val onCancelPreparing: () -> Unit = {},
+    /** Open a refused edit again with its words. */
+    val onEditAgain: () -> Unit = {},
+    /** Give a refused edit's words up. */
+    val onDiscardRefused: () -> Unit = {},
     /** Open a sent file in another app. */
     val onOpenAttachment: (AttachmentModel) -> Unit = {},
     /**
@@ -261,6 +266,8 @@ class ChatActions(
      * in order) at [index]. Without one, the tap opens the file like any other.
      */
     val onOpenMedia: ((media: List<AttachmentModel>, index: Int) -> Unit)? = null,
+    /** The picture on this phone of a file still on its way: the nonce, its name and size. */
+    val uploadPicture: (String, String, Long) -> String? = { _, _, _ -> null },
     /** Retry a failed upload: the send's client nonce and core's upload id. */
     val onRetryUpload: (String, ULong) -> Unit = { _, _ -> },
     /** Remove an upload from its message: the send's client nonce and core's upload id. */
@@ -304,8 +311,16 @@ class ChatActions(
     val onOpenThread: (ChatMessage) -> Unit = {},
     /** The thread header's Follow/Unfollow. */
     val onFollowThread: () -> Unit = {},
+    /** Save a sent file or sound where the reader chooses; null: not offered. */
+    val onSaveAttachment: ((AttachmentModel) -> Unit)? = null,
+    /** The audio row's speed button: the next speed, by the file id. Null: no button. */
+    val onAudioSpeed: ((String) -> Unit)? = null,
+    /** A reply's quote was tapped: go to the message it quotes, by its id. */
+    val onOpenQuote: (String) -> Unit = {},
     /** The list scrolled to the message [ChatModel.focusKey] named: it may be cleared. */
     val onFocusShown: () -> Unit = {},
+    /** A thread scrolled to its parent, which is not among its rows: tint it. */
+    val onTint: (String) -> Unit = {},
     /** The composer's GIF tab is shown (`true`) or not: only while it is are GIFs read. */
     val onGifShown: (Boolean) -> Unit = {},
     /** The GIF search's text changed. */
@@ -390,6 +405,7 @@ fun ChatScreen(
     var confirming by rememberSaveable { mutableStateOf(initialConfirming) }
     // The message the reaction picker is for, and whether the composer's emoji panel is open.
     var reactKey by rememberSaveable { mutableStateOf(initialReactFor) }
+    var selectKey by rememberSaveable { mutableStateOf<Long?>(null) }
     var emojiPanel by rememberSaveable { mutableStateOf(initialEmojiPanel) }
     val reactMessage = reactKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
     val actionMessage = actionKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
@@ -548,6 +564,11 @@ fun ChatScreen(
         onMoreReactions = emoji?.let { { key -> reactKey = key } },
         onReplyInThread = { message -> actions.onOpenThread(message) },
         emoji = emoji,
+        onSelectText = { selectKey = it.key },
+    )
+    SelectTextSheet(
+        selectKey?.let { key -> chat.messages.firstOrNull { it.key == key && !it.removed }?.copyText },
+        onClose = { selectKey = null },
     )
     ReactionPickerSheet(emoji, reactMessage, onClose = { reactKey = null }, actions)
     ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
@@ -846,6 +867,7 @@ private fun ChatList(
                         onMessageActions,
                         seen = chat.seen?.takeIf { it.messageKey == entry.message.key },
                         onShowSeen = showSeen,
+                        highlighted = entry.message.id != null && entry.message.id == chat.highlightedId,
                     )
                 }
             }
@@ -907,6 +929,8 @@ internal fun MessageItem(
     seen: SeenByModel? = null,
     /** A tap on "Seen by" in a group DM: everyone who has seen it. */
     onShowSeen: () -> Unit = {},
+    highlighted: Boolean = false,
+    onOpenQuote: (String) -> Unit = actions.onOpenQuote,
 ) {
     val message = entry.message
     // A GIF message draws the GIF instead of its link while pictures from other sites are on and
@@ -939,6 +963,12 @@ internal fun MessageItem(
             MessageQuoteItem(it.author, it.text, it.deleted, authorColour = authorColour(it.authorId.takeUnless { _ -> it.deleted }), mark = it.mark)
         },
         replyCount = if (inThread) 0 else message.replyCount,
+        highlighted = highlighted,
+        tag = ChatKitText.APP_TAG.takeIf { message.webhook },
+        pinned = message.pinned,
+        lastReply = message.lastReplyAtMs?.let(format::lastReply),
+        removedBy = message.removedBy,
+        onOpenQuote = message.replyTo?.messageId?.let { id -> { onOpenQuote(id) } },
         extras = message.extras,
         attachments = if (!hasFiles && !showGif && cards.isEmpty()) null else {
             {
@@ -953,7 +983,7 @@ internal fun MessageItem(
         },
         onLink = actions.onOpenLink,
         onMention = { target -> openMention(target, actions) },
-        onAuthor = message.authorId.takeIf { it.isNotBlank() }?.let { id -> { actions.onOpenProfile(id) } },
+        onAuthor = message.authorId.takeIf { it.isNotBlank() && !message.webhook }?.let { id -> { actions.onOpenProfile(id) } },
         onRetry = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onRetrySend(nonce) } },
         onDelete = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onDiscardSend(nonce) } },
         reactions = message.reactions.takeIf { it.isNotEmpty() && message.id != null }?.let { list ->

@@ -557,7 +557,7 @@ impl Window {
         true
     }
 
-    fn is_tombstoned(&self, id: &str) -> bool {
+    pub(crate) fn is_tombstoned(&self, id: &str) -> bool {
         self.tombstones.iter().any(|gone| gone == id)
     }
 

@@ -297,3 +297,22 @@ pub struct MessageDraft {
     /// how many, then each file uploads against it. Core holds the bytes only until each one has.
     pub files: Vec<OutgoingFile>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quote_of_a_deleted_account_is_named_as_its_message_would_be() {
+        assert_eq!(
+            quote_author_name(None, &UserView::default()),
+            super::super::DELETED_USER
+        );
+        // A profile not read yet has its id, and no name to show yet.
+        let unread = UserView {
+            id: "u1".into(),
+            ..UserView::default()
+        };
+        assert_eq!(quote_author_name(None, &unread), "");
+    }
+}

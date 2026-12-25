@@ -37,6 +37,9 @@ class ChatFormat(
     /** "8:19 PM", or "20:19" with the 24-hour clock. */
     fun time(ms: Long): String = zoned(ms).format(if (use24Hour) clock24 else clock12)
 
+    /** "Last reply 5 minutes ago", beside a thread's reply count. */
+    fun lastReply(ms: Long): String = "Last reply ${distanceAgo(nowMs(), ms)}"
+
     /** The calendar day, for comparing two rows. */
     fun day(ms: Long): LocalDate = zoned(ms).toLocalDate()
 

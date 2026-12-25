@@ -40,6 +40,7 @@ class ConversationStoreSeenTest {
     private val gracie = UserView("u-grace", "gracie", null, null)
 
     private object FakeRules : ChatRules {
+        override fun removedLine(by: String?, reason: String?) = listOfNotNull(by, reason).joinToString("|").ifEmpty { null }
         override fun pieces(display: String, segs: List<TextSeg>) = listOf(MessagePiece(display, SegKind.Text, TextStyle(false, false, false, false)))
         override fun plainText(display: String, segs: List<TextSeg>) = display
         override fun typing(names: List<String>) = names.joinToString()

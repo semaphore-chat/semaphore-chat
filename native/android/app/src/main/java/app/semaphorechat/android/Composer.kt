@@ -53,6 +53,7 @@ import uniffi.semaphore.MessageLink
 import uniffi.semaphore.MessageDraft
 import uniffi.semaphore.OutgoingFile
 import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.mentionSuggestionText
 
 /**
  * "Started typing" goes out at most this often while keys arrive: the web's `TYPING_DEBOUNCE_MS`
@@ -74,6 +75,9 @@ const val SAVE_QUIET_MS = 300L
 
 /** How many listed candidates a composer remembers for names typed out in full. */
 private const val SEEN_MAX = 500
+
+/** How many sent pictures a composer remembers the copies of. */
+private const val PICTURES_KEPT = 32
 
 /** At most this many suggestions are listed; the list shows [ComposerCaps.SUGGESTIONS_SHOWN] then scrolls. */
 const val SUGGESTIONS_MAX = 25
@@ -313,13 +317,19 @@ fun suggestionKind(kind: MentionKind): SuggestionKind = when (kind) {
     MentionKind.EMOJI -> SuggestionKind.Emoji
 }
 
-fun suggestionOf(candidate: MentionCandidate) = MentionSuggestion(
-    kind = suggestionKind(candidate.kind),
-    id = candidate.id,
-    label = candidate.label,
-    insertText = candidate.insertText,
-    avatarFileId = candidate.avatarFileId,
-)
+fun suggestionOf(candidate: MentionCandidate): MentionSuggestion {
+    val kind = suggestionKind(candidate.kind)
+    // Core's words for the row, as desktop's list reads. A channel is its name beside the `#` icon.
+    val text = if (kind == SuggestionKind.Channel) null else mentionSuggestionText(candidate)
+    return MentionSuggestion(
+        kind = kind,
+        id = candidate.id,
+        label = text?.name ?: candidate.label,
+        insertText = candidate.insertText,
+        avatarFileId = candidate.avatarFileId,
+        detail = text?.detail,
+    )
+}
 
 /** `formatTimeLeft`: "42 s", "12 min", "2 h 5 min". Rounded up, so it never reads "0". */
 fun timeLeftText(leftMs: Long): String {
@@ -409,6 +419,7 @@ class ComposerStore(
     private var channelName = ""
     private var query: String? = null
     private var access: ComposerAccess = ComposerAccess.Open
+    private var slowmode: String? = null
 
     /** A 1:1 DM's partner the reader blocked, as last read (#1259); null otherwise. Under [lock]. */
     private var blockedPartner: BlockedKind.BlockedUser? = null
@@ -429,6 +440,13 @@ class ComposerStore(
     private var mode: ComposerMode = ComposerMode.Normal
     /** The edited message's words as it was opened: saving them unchanged sends nothing. */
     private var editOriginal = ""
+    /**
+     * Edits the server refused while the composer held something else, by message, the latest
+     * last: each is offered back until it is saved again or discarded. Under [lock].
+     */
+    private val refused = LinkedHashMap<String, Refused>()
+    /** The pictures of files sent from here, for their tiles while they go up: the latest [PICTURES_KEPT]. */
+    private val sentPictures = LinkedHashMap<Triple<String, String, Long>, String>()
     /** What the composer held when the edit started, put back when it ends. */
     private var stash: Stash? = null
     /** Send ignores taps until then, just after an edit was saved. */
@@ -443,6 +461,16 @@ class ComposerStore(
      * short for real typing to land in it. Under [lock].
      */
     private var fieldStale = false
+
+    private class Refused(
+        val messageId: String,
+        /** The words as they were saved. */
+        val text: String,
+        val picked: List<MentionSuggestion>,
+        /** The message's words, which the edit was made to. */
+        val original: String,
+        val allowBlank: Boolean,
+    )
 
     private class Stash(
         val draft: TextFieldValue,
@@ -543,10 +571,22 @@ class ComposerStore(
         onDraftChange(TextFieldValue(text, TextRange(caret)))
     }
 
+    /**
+     * Core's candidates for [query] here: a DM's or group's people, those who can see the
+     * channel, or the community's. A thread in a direct message has none.
+     */
+    private fun candidates(query: String): List<MentionCandidate> {
+        val dm = conversation as? Conversation.DirectMessage
+        if (dm != null) return core.dmMentionCandidates(dm.id, query)
+        val community = communityId ?: return emptyList()
+        return if (channelId == null) core.mentionCandidates(community, query) else core.channelMentionCandidates(community, channelId, query)
+    }
+
     /** A token typed out in full (`@sam`, `#design`): what core or the list while typing knows it as. */
     private fun lookup(token: String): MentionSuggestion? {
-        val community = communityId ?: return synchronized(lock) { seen[token] }
-        return core.mentionCandidates(community, token).firstOrNull { it.insertText == token }?.let(::suggestionOf)
+        val known = candidates(token).firstOrNull { it.insertText == token }?.let(::suggestionOf)
+        val community = communityId ?: return known ?: synchronized(lock) { seen[token] }
+        return known
             ?: synchronized(lock) { seen[token] }
             // A #channel: the community's text channels are loaded already, mentionables or not.
             ?: token.takeIf { it.startsWith('#') }?.let { name ->
@@ -768,6 +808,8 @@ class ComposerStore(
             saveEdit(current)
             return
         }
+        // Slow mode: the words stay until the wait is over.
+        if (slowmodeWait() != null) return
         val raw = draft.text
         val text = wellFormed(raw).trim()
         val reply = current as? ComposerMode.Replying
@@ -788,28 +830,36 @@ class ComposerStore(
         val over = sends.composing(sending.size)
         scope.launch {
             var failure: UploadNotice? = null
-            try {
+            val nonce = try {
                 val mentions = draftMentions(text, picks, ::lookup)
                 // Core streams each copy from its path, and deletes it once it is attached or
                 // removed. A refused send leaves them, for the tray they come back to.
                 val drafts = withContext(Dispatchers.IO) { sending.map(::outgoingFile) }
                 if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
                 core.sendMessageWithRow(conversation, MessageDraft(text, mentions, reply?.messageId, drafts))
-                // Sent: the copies are core's now; anything read into the draft is done with.
-                discard(sending.filter { it.file == null })
             } catch (cancelled: CancellationException) {
                 restore(raw, picks, sending, null, reply = reply)
                 throw cancelled
             } catch (unreadable: UnreadableFile) {
                 failure = unsentNotice(sending)
                 restore(raw, picks, sending, "Couldn't read \"${unreadable.name}\"", reply = reply)
+                return@launch
             } catch (error: Exception) {
                 failure = unsentNotice(sending)
                 // Not only CoreException: nothing that goes wrong here may end the process or the text.
                 // A refusal (core's "Messages can be at most ...") says why under the field.
                 restore(raw, picks, sending, coreErrorText(error), reply = reply)
+                return@launch
             } finally {
                 over(failure)
+            }
+            // Sent: nothing from here on may bring the draft back, or it could be sent twice.
+            runCatching {
+                rememberPictures(nonce, sending)
+                // The copies are core's now; anything read into the draft is done with.
+                discard(sending.filter { it.file == null })
+                // The send starts a slow-mode wait.
+                readAccess()
             }
         }
     }
@@ -832,6 +882,11 @@ class ComposerStore(
      * text to put back, so it must not vanish without a word.
      */
     fun sendGif(url: String) {
+        // Slow mode: as for text, nothing goes yet; the reply stays and the countdown shows.
+        if (slowmodeWait() != null) {
+            readAccess()
+            return
+        }
         val reply = synchronized(lock) {
             val current = mode
             if (current is ComposerMode.Editing) return
@@ -854,6 +909,20 @@ class ComposerStore(
                 }
             }
         }
+    }
+
+    /** The app's copy of a picked picture, which the tiles draw. */
+    private fun pictureOf(pick: PickedFile): String? = pick.file?.takeIf { pick.mimeType.startsWith("image/") }?.absolutePath
+
+    /** The picture of the file [name] of [sizeBytes] in the send [clientNonce], while it goes up. */
+    fun sentPicture(clientNonce: String, name: String, sizeBytes: Long): String? =
+        synchronized(lock) { sentPictures[Triple(clientNonce, name, sizeBytes)] }
+
+    private fun rememberPictures(clientNonce: String, sent: List<PickedFile>): Unit = synchronized(lock) {
+        sent.forEach { pick ->
+            pictureOf(pick)?.let { sentPictures[Triple(clientNonce, pick.name, pick.sizeBytes ?: 0)] = it }
+        }
+        while (sentPictures.size > PICTURES_KEPT) sentPictures.remove(sentPictures.keys.first())
     }
 
     /** A picked file as core takes it. A copy the cache no longer has can't be sent. */
@@ -926,7 +995,12 @@ class ComposerStore(
      */
     fun startEdit(messageId: String, hasAttachments: Boolean): Boolean {
         val edit = core.editDraft(messageId) ?: return false
-        val text = edit.text
+        openEdit(messageId, hasAttachments, edit.text, editPicks(edit.text, edit.mentions), edit.text)
+        return true
+    }
+
+    /** Puts the draft aside and opens [text] as an edit of [messageId], whose words are [original]. */
+    private fun openEdit(messageId: String, allowBlank: Boolean, text: String, picks: List<MentionSuggestion>, original: String) {
         stopTyping()
         synchronized(lock) {
             // A second edit replaces the first; the draft put aside stays the one from before both.
@@ -934,14 +1008,13 @@ class ComposerStore(
                 stash = Stash(draft, picked.toList(), files.toList(), fileProblem, mode as? ComposerMode.Replying)
             }
             picked.clear()
-            picked += editPicks(text, edit.mentions)
+            picked += picks
             files.clear()
             fileProblem = null
-            editOriginal = text
-            mode = ComposerMode.Editing(messageId, hasAttachments)
+            editOriginal = original
+            mode = ComposerMode.Editing(messageId, allowBlank)
         }
         setField(TextFieldValue(text, TextRange(text.length)), signal = false, suggest = false)
-        return true
     }
 
     /** Ends a reply (the words stay) or an edit (its words go, the draft put aside comes back). */
@@ -998,6 +1071,8 @@ class ComposerStore(
         }
         setField(back, signal = false)
         if (text == wellFormed(original).trim()) return
+        // This save replaces what was offered back for the message.
+        synchronized(lock) { if (refused.remove(editing.messageId) != null) publish() }
         scope.launch {
             try {
                 val mentions = draftMentions(text, picks, ::lookup)
@@ -1007,8 +1082,18 @@ class ComposerStore(
             } catch (error: Exception) {
                 // Not only CoreException: a UniFFI internal failure mustn't end the process.
                 onEditFailed(coreErrorText(error))
+                // A deleted message has nothing left to edit: its words aren't offered back.
+                if ((error as? CoreException.Refused)?.code == "NOT_FOUND" || core.messageDeleted(editing.messageId)) {
+                    return@launch
+                }
                 val reopen = synchronized(lock) {
-                    val idle = mode == ComposerMode.Normal && files.isEmpty() && draft.text.isEmpty()
+                    // Not while the reader can't post: the edit would be closed again at once.
+                    val idle = access == ComposerAccess.Open && mode == ComposerMode.Normal &&
+                        files.isEmpty() && preparing.isEmpty() && draft.text.isEmpty()
+                    if (!idle) {
+                        keep(Refused(editing.messageId, raw, picks, original, editing.allowBlank))
+                        publish()
+                    }
                     if (idle) {
                         stash = Stash(TextFieldValue(), emptyList(), emptyList(), fileProblem, null)
                         picked.clear()
@@ -1022,6 +1107,27 @@ class ComposerStore(
                 if (reopen) setField(TextFieldValue(raw, TextRange(raw.length)), signal = false)
             }
         }
+    }
+
+    /** Under [lock]. */
+    private fun keep(edit: Refused) {
+        refused.remove(edit.messageId)
+        refused[edit.messageId] = edit
+    }
+
+    /** "Edit again": the latest refused words go back in an edit; the draft is put aside for it. */
+    fun editAgain() {
+        val edit = synchronized(lock) {
+            if (access != ComposerAccess.Open || mode is ComposerMode.Editing) return
+            refused.values.lastOrNull()
+        } ?: return
+        openEdit(edit.messageId, edit.allowBlank, edit.text, edit.picked, edit.original)
+    }
+
+    /** The latest refused edit's words are given up. */
+    fun discardRefused(): Unit = synchronized(lock) {
+        refused.keys.lastOrNull()?.let(refused::remove)
+        publish()
     }
 
     /** On screen with the app resumed, or not: a timeout's countdown runs only while shown. */
@@ -1067,8 +1173,20 @@ class ComposerStore(
      * reads again whether its partner is blocked.
      */
     fun refresh(blocks: Boolean = false) {
+        // Core is asked outside the lock.
+        val gone = synchronized(lock) { refused.keys.toList() }.filter(core::messageDeleted)
+        if (gone.isNotEmpty()) synchronized(lock) { if (refused.keys.removeAll(gone.toSet())) publish() }
         readAccess(blocks)
-        if (synchronized(lock) { access != ComposerAccess.Open && mode != ComposerMode.Normal }) cancelMode()
+        val closing = synchronized(lock) {
+            if (access == ComposerAccess.Open || mode == ComposerMode.Normal) return
+            // An edit closed under the reader (a timeout): changed words are kept for later.
+            val editing = mode as? ComposerMode.Editing
+            if (editing != null && wellFormed(draft.text).trim() != wellFormed(editOriginal).trim()) {
+                keep(Refused(editing.messageId, draft.text, picked.toList(), editOriginal, editing.allowBlank))
+            }
+            true
+        }
+        if (closing) cancelMode()
     }
 
     private fun readAccess(blocks: Boolean = false): Unit = synchronized(lock) {
@@ -1088,15 +1206,21 @@ class ComposerStore(
             ?: composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs())
         val attach = channel?.permissions?.attach != false
         channelName = channel?.name.orEmpty()
+        val wait = slowmodeWait()
         // Only a change re-reads the suggestions: reading them can itself make core send events.
         if (now != access || attach != canAttach || stateFlow.value.access != now) {
             access = now
             canAttach = attach
+            slowmode = wait
+            publish()
+        } else if (wait != slowmode || query != null) {
+            // While a mention is typed, a burst may have brought the people it is looking for.
+            slowmode = wait
             publish()
         }
-        // A timeout counts down while shown: read again each second until it is over.
+        // A timeout or a slow-mode wait counts down while shown: read again each second.
         val timedOut = (access as? ComposerAccess.Blocked)?.kind == BlockedKind.TimedOut
-        if (timedOut && shown && !closed && tick?.isActive != true) {
+        if ((timedOut || wait != null) && shown && !closed && tick?.isActive != true) {
             tick = scope.launch {
                 delay(1_000)
                 synchronized(lock) { tick = null }
@@ -1105,15 +1229,20 @@ class ComposerStore(
         }
     }
 
+    /** Core's slow-mode line for this channel, while the next message must wait. */
+    private fun slowmodeWait(): String? {
+        val community = communityId ?: return null
+        return channelId?.let { core.slowmodeWait(community, it) }
+    }
+
     /** Core's mention candidates for the community changed (members found, channels loaded). */
     fun mentionablesChanged(): Unit = synchronized(lock) { publish() }
 
     /** Under [lock]. */
     private fun publish() {
         val typed = query
-        val community = communityId
-        val suggestions = if (typed != null && access == ComposerAccess.Open && community != null) {
-            core.mentionCandidates(community, typed).take(SUGGESTIONS_MAX).map(::suggestionOf).onEach {
+        val suggestions = if (typed != null && access == ComposerAccess.Open) {
+            candidates(typed).take(SUGGESTIONS_MAX).map(::suggestionOf).onEach {
                 seen[it.insertText] = it
                 if (seen.size > SEEN_MAX) seen.remove(seen.keys.first())
             }
@@ -1128,13 +1257,15 @@ class ComposerStore(
         stateFlow.value = ComposerModel(
             access,
             suggestions,
-            files.map { PickedFileModel(it.name, it.sizeBytes ?: 0) },
+            files.map { PickedFileModel(it.name, it.sizeBytes ?: 0, pictureOf(it)) },
             canAttach,
             fileProblem,
             mode,
             counter = length?.takeIf { it.showCounter }?.remaining?.toInt(),
             overLimit = length?.over == true,
             preparing = preparingNow,
+            slowmode = slowmode,
+            refusedEdit = refused.values.lastOrNull()?.let { replyLine(it.text) },
         )
     }
 

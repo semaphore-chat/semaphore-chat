@@ -15,6 +15,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,8 @@ object SemaphoreHost {
         val avatars: AvatarLoaders,
         /** Opens sent files in other apps. */
         val files: FileOpener,
+        /** Saves to the device: they outlive the chat they were started in. */
+        val saves: MediaSaves,
         /** The call's state and controls, and the LiveKit room behind them. */
         val voice: VoiceStore,
         private val gateway: LiveKitRoomGateway,
@@ -488,6 +491,7 @@ object SemaphoreHost {
         val files = FileOpener(app, core).also { runCatching { it.clear() } }
         val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = { imageSide(app) })
         val viewerPictures = ViewerPictureLoader({ fileId -> core.file(fileId, false) }, modelScope, maxSide = { screenSide(app) })
+        val saves = MediaSaves(modelScope) { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
         val fetchAvatar: suspend (String, Boolean) -> ByteArray = { fileId, thumbnail -> core.file(fileId, thumbnail) }
         val avatars = AvatarLoaders(
             small = AttachmentLoader(fetchAvatar, modelScope, maxSide = { avatarSide(app, Tokens.Avatar.Md) }, budgetBytes = smallAvatarCacheBytes(), cover = true),
@@ -610,6 +614,7 @@ object SemaphoreHost {
             pictures.clear()
             images.clear()
             viewerPictures.clear()
+            saves.cancelAll()
             avatars.clear()
             runCatching { files.clear() }
             // Signed out: there is nothing to stay connected for. A tap is not dropped here: this
@@ -667,7 +672,7 @@ object SemaphoreHost {
         val accountNotices = AccountNoticeStore(store.notices, store.session, modelScope) {
             core.sessionStorage() == SessionStorage.UNAVAILABLE
         }
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues, telecom, uploads, accountNotices)
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, saves, voice, gateway, incoming, viewerPictures, cues, telecom, uploads, accountNotices)
         var tapped: NotificationTap? = null
         var friends: FriendsTap? = null
         var call: CallTap? = null

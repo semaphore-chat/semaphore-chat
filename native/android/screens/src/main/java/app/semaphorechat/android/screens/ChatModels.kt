@@ -45,6 +45,8 @@ data class QuoteItem(
     val authorId: String? = null,
     /** Core's `author_mark`: "(APP)" for a webhook's post, else blank. */
     val mark: String = "",
+    /** The message quoted, for a tap on it; null when there is nothing to go to. */
+    val messageId: String? = null,
 )
 
 data class ChatMessage(
@@ -86,6 +88,12 @@ data class ChatMessage(
     val authorAvatarFileId: String? = null,
     /** It continues the row before it in its list (core's `continuations`): no avatar or name of its own. */
     val continues: Boolean = false,
+    /** An integration's post: tagged "APP", and its name opens no profile. */
+    val webhook: Boolean = false,
+    /** When its thread was last answered. */
+    val lastReplyAtMs: Long? = null,
+    /** "Removed by Ada: spam" (core's `removed_line`): only moderators are sent who and why. */
+    val removedBy: String? = null,
 )
 
 /**
@@ -159,7 +167,12 @@ data class AttachmentModel(
 data class UploadModel(val id: ULong, val name: String, val sizeBytes: Long, val sentBytes: Long, val failed: String? = null)
 
 /** A file picked in the composer, not sent yet. */
-data class PickedFileModel(val name: String, val sizeBytes: Long)
+data class PickedFileModel(
+    val name: String,
+    val sizeBytes: Long,
+    /** The path of the app's copy, for a picture: the tray draws it small. */
+    val picture: String? = null,
+)
 
 /** The words and the accessible name of the "Jump to latest" control (the FFI's `jump_text`). */
 data class JumpLabel(val text: String, val name: String, val counted: Boolean)
@@ -237,6 +250,8 @@ data class ChatModel(
      * scrolls to it and then clears it ([focusShown]).
      */
     val focusKey: Long? = null,
+    /** The message a jump just went to, tinted for a moment. */
+    val highlightedId: String? = null,
     /** The unread divider and bar; null with nothing unread, in a thread, or once marked read. */
     val unread: UnreadModel? = null,
     /**
@@ -381,6 +396,8 @@ data class MentionSuggestion(
     val insertText: String,
     /** A member's avatar file id, for their row in the list. */
     val avatarFileId: String? = null,
+    /** The quieter line: a handle, who @here reaches, how many a group holds (core's words). */
+    val detail: String? = null,
 )
 
 /** What Send does: send a new message, send one as a reply, or save an edit. */
@@ -411,6 +428,10 @@ data class ComposerModel(
     val overLimit: Boolean = false,
     /** Picked files still being copied in; Send waits for them. */
     val preparing: PreparingModel? = null,
+    /** Core's slow-mode line while the next message must wait; Send stays off. */
+    val slowmode: String? = null,
+    /** The first line of an edit the server refused, offered back; null when there is none. */
+    val refusedEdit: String? = null,
 )
 
 /**

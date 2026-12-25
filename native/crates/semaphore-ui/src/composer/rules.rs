@@ -7,7 +7,6 @@
 use semaphore_core::model::{DraftMention, MentionCandidate};
 use semaphore_core::text::{self, MentionTarget, Trigger};
 use std::ops::Range;
-use std::time::Duration;
 
 /// Which character opened the mention under the caret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,21 +165,7 @@ pub fn marker_for_shortcut(key: &str) -> Option<&'static str> {
     }
 }
 
-/// `formatTimeLeft`: "12 min", "2 h 5 min", "42 s". Rounded up, so it never reads "0".
-pub fn format_time_left(left: Duration) -> String {
-    let seconds = left.as_millis().div_ceil(1000).max(1);
-    if seconds < 60 {
-        return format!("{seconds} s");
-    }
-    let minutes = seconds.div_ceil(60);
-    if minutes < 60 {
-        return format!("{minutes} min");
-    }
-    match (minutes / 60, minutes % 60) {
-        (hours, 0) => format!("{hours} h"),
-        (hours, minutes) => format!("{hours} h {minutes} min"),
-    }
-}
+pub use semaphore_core::wording::format_time_left;
 
 /// `formatRoleList`, for the read-only notice.
 pub fn format_role_list(roles: &[String]) -> String {
@@ -200,6 +185,7 @@ pub fn collapse_whitespace(text: &str) -> String {
 mod tests {
     use super::*;
     use semaphore_core::model::MentionKind;
+    use std::time::Duration;
 
     fn candidate(kind: MentionKind, id: &str, insert: &str) -> MentionCandidate {
         MentionCandidate {

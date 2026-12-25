@@ -164,6 +164,8 @@ class PinsStoreTest {
         assertEquals("av", named.authorAvatarFileId)
         assertEquals("two lines here", named.text)
         assertEquals(2, named.files)
+        assertEquals("the first picture or video, not the document", "i", named.preview?.fileId)
+        assertEquals(true, named.preview?.thumbnail)
         val deleted = pinItem(PinnedRow(row("m", author = UserView("", "", null, null), authorName = "[Deleted User]"), null), fakePlainText)!!
         assertEquals("the name is core's", "[Deleted User]", deleted.author)
         val hook = pinItem(PinnedRow(row("m", webhook = WebhookView("w", "Deploy bot", null)), null), fakePlainText)!!
@@ -173,6 +175,7 @@ class PinsStoreTest {
         val removed = pinItem(PinnedRow(row("m", attachments = files, removed = true), null), fakePlainText)!!
         assertEquals("", removed.text)
         assertEquals(0, removed.files)
+        assertNull(removed.preview)
         assertNull(pinItem(pin(null), fakePlainText))
     }
 

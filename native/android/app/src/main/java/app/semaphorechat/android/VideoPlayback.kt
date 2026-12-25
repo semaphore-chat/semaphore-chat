@@ -142,6 +142,8 @@ interface VideoEngine {
     fun pause()
     fun seekTo(ms: Long)
     fun setMuted(muted: Boolean)
+    /** Takes effect now if playing, else at the next [play]. */
+    fun setSpeed(speed: Float)
     val positionMs: Long
 
     /** Why it failed, when that can be worded. */
@@ -164,6 +166,7 @@ private val releaser = Executors.newSingleThreadExecutor { r -> Thread(r, "video
 class MediaPlayerEngine(private val source: MediaDataSource) : VideoEngine {
     private val player = MediaPlayer()
     private var released = false
+    private var speed = 1f
 
     init {
         alive.incrementAndGet()
@@ -195,7 +198,14 @@ class MediaPlayerEngine(private val source: MediaDataSource) : VideoEngine {
     }
 
     override fun play() {
-        if (!released) runCatching { player.start() }
+        if (released) return
+        runCatching { player.start() }
+        player.setSpeedWhilePlaying(speed)
+    }
+
+    override fun setSpeed(speed: Float) {
+        this.speed = speed
+        if (!released) player.setSpeedWhilePlaying(speed)
     }
 
     override fun pause() {

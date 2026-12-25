@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.chat.AudioPhase
@@ -20,6 +21,9 @@ import app.semaphorechat.android.kit.chat.FileTile
 import app.semaphorechat.android.kit.chat.MediaTile
 import app.semaphorechat.android.kit.chat.UploadTile
 import androidx.compose.ui.unit.dp
+
+/** The ids of the files being saved: their tiles say so. */
+val LocalSavingFiles = compositionLocalOf { emptySet<String>() }
 
 /** A message's files: what was sent, then what is still on its way, each with its own actions. */
 @Composable
@@ -33,6 +37,8 @@ internal fun Attachments(message: ChatMessage, actions: ChatActions, audio: Audi
                 if (viewer != null && at >= 0) viewer(media, at) else actions.onOpenAttachment(file)
             }
             val size = fileSizeText(file.sizeBytes)
+            val save = actions.onSaveAttachment?.let { save -> { save(file) } }
+            val saving = file.fileId in LocalSavingFiles.current
             when {
                 // A sound plays in the row (the app's one player); it is not handed to another app.
                 file.look == AttachmentLook.File && file.mimeType.startsWith("audio/") -> AudioTile(
@@ -41,8 +47,11 @@ internal fun Attachments(message: ChatMessage, actions: ChatActions, audio: Audi
                     state = if (audio.fileId == file.fileId) audio else AudioPlayback(fileId = file.fileId, phase = AudioPhase.Idle),
                     onPlayPause = { actions.onAudioPlayPause(file.fileId) },
                     onSeek = { actions.onAudioSeek(file.fileId, it) },
+                    onSpeed = actions.onAudioSpeed?.let { speed -> { speed(file.fileId) } },
+                    onSave = save,
+                    saving = saving,
                 )
-                file.look == AttachmentLook.File -> FileTile(file.name, size, Icons.Paperclip, open)
+                file.look == AttachmentLook.File -> FileTile(file.name, size, Icons.Paperclip, open, onSave = save, saving = saving)
                 else -> MediaTile(
                     file.fileId,
                     file.name,
@@ -66,6 +75,7 @@ internal fun Attachments(message: ChatMessage, actions: ChatActions, audio: Audi
                 failed = upload.failed,
                 onRetry = nonce?.let { { actions.onRetryUpload(it, upload.id) } },
                 onRemove = nonce?.let { { actions.onRemoveUpload(it, upload.id) } },
+                picture = nonce?.let { actions.uploadPicture(it, upload.name, upload.sizeBytes) },
             )
         }
     }

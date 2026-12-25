@@ -40,6 +40,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonSize
+import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Kit
@@ -76,6 +79,8 @@ data class AudioPlayback(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val error: String? = null,
+    /** The speed's label ("1.5x"), worded by core; empty: no speed button. */
+    val speedLabel: String = "",
 )
 
 /** The audio row's texts, shared with the tests. */
@@ -89,6 +94,7 @@ object AudioText {
     fun seek(name: String) = "Seek ${displayName(name)}"
     fun play(name: String) = "$PLAY ${displayName(name)}"
     fun pause(name: String) = "$PAUSE ${displayName(name)}"
+    fun speed(label: String) = "Playback speed $label"
 
     /** Line 2 of a row whose length is known: the file's size, then how long it plays. */
     fun sizeWithDuration(size: String, durationMs: Long) = "$size · ${playTime(durationMs)}"
@@ -110,6 +116,12 @@ fun AudioTile(
     onPlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    /** The next playback speed, offered while it plays or is paused. */
+    onSpeed: (() -> Unit)? = null,
+    /** A button that saves the file; null: none. */
+    onSave: (() -> Unit)? = null,
+    /** The file is being saved: the button spins and takes no second tap. */
+    saving: Boolean = false,
 ) {
     val loading = state.phase == AudioPhase.Loading
     val playing = state.phase == AudioPhase.Playing
@@ -203,6 +215,16 @@ fun AudioTile(
                 )
             }
         }
+        if (seeking && onSpeed != null && state.speedLabel.isNotEmpty()) {
+            Button(
+                state.speedLabel,
+                onClick = onSpeed,
+                variant = ButtonVariant.Text,
+                size = ButtonSize.Sm,
+                modifier = Modifier.semantics { contentDescription = AudioText.speed(state.speedLabel) },
+            )
+        }
+        onSave?.let { SaveButton(name, saving, it) }
     }
 }
 
