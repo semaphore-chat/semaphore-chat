@@ -1,5 +1,5 @@
 /** The kit's MediaLoading: the wait for a picture, over white and over a dark picture. */
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AttachmentTile, MediaLoading, Stack } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
 import { KitStage } from '../fixtures/kitStory';
@@ -37,6 +37,21 @@ const Pictures = () => (
 const never = () => URL.createObjectURL(new MediaSource());
 const noop = () => undefined;
 
+/**
+ * Keeps the players inside it "told to play, nothing yet", whatever the browser's autoplay rule: the screenshot
+ * browser refuses to play without a press, which would show the held-back controls instead of the wait.
+ */
+function Pending({ children }: { children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    root.current?.querySelectorAll('video').forEach((video) => {
+      video.play = () => new Promise<void>(() => undefined);
+      Object.defineProperty(video, 'paused', { get: () => false, configurable: true });
+    });
+  }, []);
+  return <div ref={root}>{children}</div>;
+}
+
 export const OverPictures = () => (
   <KitStage>
     <Pictures />
@@ -52,12 +67,14 @@ export const VideoAttachments = () => {
   const poster = svg('white');
   return (
     <KitStage>
-      <Stack gap="sm" align="start">
-        <AttachmentTile kind="video" name="wide.mp4" src={never()} poster={poster} width={1280} height={720} onOpen={noop} />
-        <AttachmentTile kind="video" name="tall.mp4" src={never()} poster={poster} width={720} height={1280} onOpen={noop} />
-        <AttachmentTile kind="video" name="small.mp4" src={never()} width={160} height={120} onOpen={noop} />
-        <AttachmentTile kind="video" name="asking.mp4" poster={poster} width={1280} height={720} onOpen={noop} busy />
-      </Stack>
+      <Pending>
+        <Stack gap="sm" align="start">
+          <AttachmentTile kind="video" name="wide.mp4" src={never()} poster={poster} width={1280} height={720} onOpen={noop} />
+          <AttachmentTile kind="video" name="tall.mp4" src={never()} poster={poster} width={720} height={1280} onOpen={noop} />
+          <AttachmentTile kind="video" name="small.mp4" src={never()} width={160} height={120} onOpen={noop} />
+          <AttachmentTile kind="video" name="asking.mp4" poster={poster} width={1280} height={720} onOpen={noop} busy />
+        </Stack>
+      </Pending>
     </KitStage>
   );
 };
