@@ -43,7 +43,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.foundation.gestures.scrollBy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -763,14 +762,14 @@ private fun ChatList(
         // A new row below one the reader was at: follow it. Scrolled up, the row they read stays
         // put, and so does the last row loaded while newer ones weren't: following a page of
         // history would pull the list on to the newest and read it all unseen.
-        if (pinned && chat.atLiveEdge) listState.scrollToItem(0)
+        if (pinned && chat.atLiveEdge) listState.goTo(0)
     }
     // A mention's or a thread parent's message: shown where it is.
     LaunchedEffect(chat.focusKey, entries) {
         val focus = chat.focusKey ?: return@LaunchedEffect
         val index = entries.indexOfFirst { it.key == "m-$focus" }
         if (index >= 0) {
-            listState.scrollToItem(index)
+            listState.goTo(index)
             actions.onFocusShown()
         }
     }
@@ -787,7 +786,7 @@ private fun ChatList(
         if (chat.focusKey == null) {
             when (chat.landingAt) {
                 LandingAt.Kept, LandingAt.Message -> Unit
-                LandingAt.Newest -> listState.scrollToItem(0)
+                LandingAt.Newest -> listState.goTo(0)
                 // Straight to the divider, never by way of the newest end: standing there even for a
                 // moment asks for the next page, which pulls a list in history along. With less
                 // below the divider than the screen holds, the scroll stops at that end by itself.
@@ -796,7 +795,7 @@ private fun ChatList(
                     snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > dividerIndex }
                     placeAtTop(listState, dividerIndex)
                 } else {
-                    listState.scrollToItem(0)
+                    listState.goTo(0)
                 }
             }
         }
@@ -903,17 +902,33 @@ private fun ChatList(
 }
 
 /**
+ * Scrolls to [index] and returns once the list is laid out there. `scrollToItem` measures the list
+ * at once, which Compose refuses while it is measuring: a Compose test rule starts effects right
+ * there (#1717). This leaves it to the list's next measure, before anything more is drawn. A list
+ * that is being scrolled still goes through `scrollToItem`, which gives way to a finger.
+ */
+private suspend fun LazyListState.goTo(index: Int, offset: Int = 0) {
+    if (isScrollInProgress) return scrollToItem(index, offset)
+    val before = layoutInfo
+    requestScrollToItem(index, offset)
+    snapshotFlow { layoutInfo }.first { it !== before }
+}
+
+/**
  * Brings the list's [index] to the top of the screen, the newer rows below it. The list is
- * reversed, so the item is first brought to the bottom, then the list scrolls toward the newest
- * by what is left above it. With less than a screen of older rows the first step stops short of
- * the bottom, so the distance is measured from where the item is.
+ * reversed and an item's offset counts from the bottom, so that is the item after it (an older row,
+ * or the list's top) standing just above the screen: no need to know how tall [index] is. With less
+ * than a screen of newer rows the list stops at their end by itself.
  */
 private suspend fun placeAtTop(listState: LazyListState, index: Int) {
-    listState.scrollToItem(index)
-    val info = listState.layoutInfo
-    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
-    val rest = info.viewportEndOffset - item.offset - item.size
-    if (rest > 0) listState.scrollBy(-rest.toFloat())
+    val height = listState.layoutInfo.viewportEndOffset
+    listState.goTo(index + 1, -height)
+    // Laid out at another height (the keyboard came in that measure): once more, from a frame, as
+    // the list drops a request made inside its own measure.
+    if (listState.layoutInfo.viewportEndOffset != height) {
+        withFrameNanos {}
+        listState.goTo(index + 1, -listState.layoutInfo.viewportEndOffset)
+    }
 }
 
 @Composable
