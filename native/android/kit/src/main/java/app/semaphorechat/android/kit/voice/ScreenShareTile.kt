@@ -17,21 +17,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.viewinterop.AndroidView
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Button
@@ -45,8 +41,6 @@ import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.focusRing
 import app.semaphorechat.android.kit.standOutFill
-import io.livekit.android.renderer.TextureViewRenderer
-import livekit.org.webrtc.RendererCommon
 
 /** Said for the press of a share tile: it opens the share large, or goes back to every tile. */
 fun shareTileAction(focused: Boolean): String = if (focused) "Back to all tiles" else "View large"
@@ -76,7 +70,6 @@ fun ScreenShareTile(
 ) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
-    val context = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
     // The store hands in frames only for a share we watch: before that the tile offers Watch stream.
     val video = person.screenVideo
@@ -147,24 +140,8 @@ fun ScreenShareTile(
                 }
             }
         }
-        if (video != null) {
-            // Keyed by the track, as VideoTile is: a new track gets a new renderer.
-            key(video) {
-                val renderer = remember { TextureViewRenderer(context) }
-                DisposableEffect(renderer) {
-                    video.attach(renderer)
-                    onDispose { video.detach(renderer) }
-                }
-                AndroidView(
-                    factory = { renderer },
-                    // The renderer crops to whatever exact size it is given, whatever its scaling
-                    // type, so it is left to size itself to the picture's shape within the tile.
-                    modifier = Modifier.align(Alignment.Center),
-                    // A screen is letterboxed, never cropped.
-                    update = { it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT) },
-                )
-            }
-        }
+        // A screen is letterboxed, never cropped.
+        if (video != null && !LocalPicturesOff.current) PictureView(video, fit = true)
         if (onClick != null && !compact && showActionIcon && !offersWatch) {
             Box(
                 modifier = Modifier

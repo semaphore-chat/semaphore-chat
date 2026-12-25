@@ -2,6 +2,10 @@
 
 package app.semaphorechat.android.voice
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.semaphorechat.android.kit.voice.PictureSize
 import app.semaphorechat.android.kit.voice.VideoSurface
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.Room
@@ -16,6 +20,13 @@ class LiveKitVideoSurface(
     private val room: Room,
     private val track: VideoTrack,
 ) : VideoSurface {
+    override var size: PictureSize? by mutableStateOf(null)
+        private set
+
+    override fun sized(size: PictureSize) {
+        this.size = size
+    }
+
     override fun attach(renderer: TextureViewRenderer) {
         room.initVideoRenderer(renderer)
         track.addRenderer(renderer)

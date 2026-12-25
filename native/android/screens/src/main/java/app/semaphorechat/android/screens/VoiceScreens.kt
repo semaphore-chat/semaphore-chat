@@ -21,11 +21,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -133,6 +138,8 @@ fun VoiceCallScreen(
     focusedCamera: String? = null,
     /** The stream shown large; the app hands in the call's own, so it outlives this page. */
     focus: CallFocus = rememberCallFocus(focusedShare, focusedCamera),
+    /** What of this page a small window of the call would show, on each change; null when it goes. */
+    onPage: (CallPage?) -> Unit = {},
 ) {
     var fullscreen by rememberSaveable { mutableStateOf(fullscreenOpen) }
     val toGrid = focus::toGrid
@@ -184,11 +191,20 @@ fun VoiceCallScreen(
     // Leaving the call view watches nothing: its tiles' cameras and shares (and share audio) stop
     // downloading until it is open again. Here, not in the grid, so switching between the grid and
     // the large share does not drop and resubscribe a stream.
+    // Where the large stream (or the fullscreen share) is. The same place again changes no state,
+    // so the page is reported only when it differs.
+    var largeBounds by remember { mutableStateOf<IntRect?>(null) }
+    val largeModifier = Modifier.onGloballyPositioned { largeBounds = it.boundsInWindow().roundToIntRect() }
+    val large = focus.large.takeIf { focused != null }
+    val page = CallPage(large, largeBounds.takeIf { large != null })
+    val report by rememberUpdatedState(onPage)
+    LaunchedEffect(page) { report(page) }
     val tiles by rememberUpdatedState(onVideoTiles)
     val sheetActions by rememberUpdatedState(participants)
     DisposableEffect(Unit) {
         onDispose {
             tiles(emptyList())
+            report(null)
             // Back from the call view takes someone's open options with it.
             sheetActions.close()
         }
@@ -213,7 +229,7 @@ fun VoiceCallScreen(
                 onDeafen = onDeafen,
                 onLeave = onLeave,
                 onResume = onResume,
-                modifier = modifier,
+                modifier = modifier.then(largeModifier),
                 onVideoTiles = onVideoTiles,
                 onStopWatching = stopWatching,
                 onMuteStream = muteStream,
@@ -254,6 +270,7 @@ fun VoiceCallScreen(
                         onOpenCamera = openCameraLarge,
                         onMuteStream = muteStream,
                         onlySharing = model.onlySharing,
+                        largeModifier = largeModifier,
                     )
                 } else {
                     ParticipantGrid(

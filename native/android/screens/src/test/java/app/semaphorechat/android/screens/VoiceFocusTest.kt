@@ -22,6 +22,10 @@ import app.semaphorechat.android.kit.voice.WatchText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.IntRect
+import app.semaphorechat.android.kit.voice.FocusedShareText
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -319,4 +323,58 @@ class VoiceFocusTest {
             .fetchSemanticsNode()
             .config[SemanticsActions.OnClick]
             .label
+
+    @Test
+    fun thePageIsReportedForTheGridTheLargeStreamsAndFullscreen() {
+        var shown by mutableStateOf(true)
+        var model by mutableStateOf(
+            VoiceCallModel(
+                "Lounge",
+                CallStatus.Connected,
+                listOf(me, bobSharing, bobCamera.copy(id = "cal", name = "Cal", cameraWatched = true)),
+            ),
+        )
+        val focus = CallFocus()
+        val pages = mutableListOf<CallPage?>()
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    if (shown) VoiceCallScreen(model, none, none, none, none, none, onResume = none, focus = focus, onPage = { pages += it })
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertEquals("the grid", listOf<CallPage?>(CallPage(null, null)), pages)
+
+        rule.runOnUiThread { focus.show(LargeStream("bob", StreamKind.Screen)) }
+        rule.waitForIdle()
+        val share = pages.last()!!
+        assertEquals(LargeStream("bob", StreamKind.Screen), share.large)
+        val root = rule.onRoot().fetchSemanticsNode().size
+        val shareBounds = share.bounds!!
+        assertTrue("the large box alone: $shareBounds in $root", shareBounds.width > 0 && shareBounds.height < root.height)
+
+        // Someone speaking redraws the page: the same page is not reported again.
+        val count = pages.size
+        rule.runOnUiThread { model = model.copy(participants = model.participants.map { it.copy(speaking = true) }) }
+        rule.waitForIdle()
+        assertEquals(count, pages.size)
+
+        rule.runOnUiThread { focus.show(LargeStream("cal", StreamKind.Camera)) }
+        rule.waitForIdle()
+        assertEquals(LargeStream("cal", StreamKind.Camera), pages.last()!!.large)
+        assertTrue(pages.last()!!.bounds!!.width > 0)
+
+        rule.runOnUiThread { focus.show(LargeStream("bob", StreamKind.Screen)) }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(FocusedShareText.FULLSCREEN).performClick()
+        rule.waitForIdle()
+        val full = pages.last()!!
+        assertEquals(LargeStream("bob", StreamKind.Screen), full.large)
+        assertEquals("the whole overlay", IntRect(0, 0, root.width, root.height), full.bounds)
+
+        rule.runOnUiThread { shown = false }
+        rule.waitForIdle()
+        assertNull(pages.last())
+    }
 }
