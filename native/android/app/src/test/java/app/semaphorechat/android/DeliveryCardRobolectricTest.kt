@@ -45,11 +45,14 @@ class DeliveryCardRobolectricTest {
             }
         }
         fun title() = (card as? Load.Ready)?.value?.title
-        rule.waitUntil { title() == PushHelpText.pushOn("A") }
+        rule.waitForIdle()
+        assertEquals(PushHelpText.pushOn("A"), title())
         rule.runOnUiThread { PushController.setPhoneNotifications(rule.activity, false) }
-        rule.waitUntil { title() == PushHelpText.PHONE_OFF_TITLE }
+        rule.waitForIdle()
+        assertEquals(PushHelpText.PHONE_OFF_TITLE, title())
         rule.runOnUiThread { PushController.setPhoneNotifications(rule.activity, true) }
-        rule.waitUntil { title() == PushHelpText.pushOn("A") }
+        rule.waitForIdle()
+        assertEquals(PushHelpText.pushOn("A"), title())
         assertEquals(false, PrefsPushStore(rule.activity).phoneOff)
     }
 }

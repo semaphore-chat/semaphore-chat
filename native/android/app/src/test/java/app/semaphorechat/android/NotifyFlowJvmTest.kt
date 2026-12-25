@@ -333,7 +333,10 @@ class NotifyFlowJvmTest {
             account(true)
             phone.set(false)
             core.setDeviceNotifications(false)
+            val unread = core.notifications().unreadCount
             mention(channelId, me, "the phone is off")
+            // Core has heard of it, so its decision is made.
+            until("the mention in core") { core.notifications().unreadCount > unread }
             phone.set(true)
             core.setDeviceNotifications(true)
             mention(channelId, me, "and on again")

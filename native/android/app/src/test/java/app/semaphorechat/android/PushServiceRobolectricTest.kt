@@ -135,8 +135,9 @@ class PushServiceRobolectricTest {
 
     @Test
     fun switchedOffAndOffScreenAFriendRequestShowsNothing() {
-        val request = """{"title":"Priya","body":"Sent you a friend request","tag":"friend-request:f-1",
-            "data":{"type":"FRIEND_REQUEST","friendshipId":"f-1"}}""".toByteArray()
+        val request = """{"title":"Priya","body":"Sent you a friend request","tag":"friend-request:$group",
+            "data":{"type":"FRIEND_REQUEST","v":1,"friendshipId":"$group","senderId":"$channel",
+                    "senderName":"Priya","sentAt":9}}""".toByteArray()
         assertTrue(parsePush(request) is PushPayload.FriendRequest)
         PrefsPushStore(app).phoneOff = true
         offScreen().onMessage(PushMessage(request, true), INSTANCE_DEFAULT)
