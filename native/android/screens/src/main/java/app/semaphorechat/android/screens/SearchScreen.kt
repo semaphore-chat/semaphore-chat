@@ -194,7 +194,7 @@ fun SearchScreen(
     val listState = place.list
     LaunchedEffect(searched) {
         if (place.searched == searched) return@LaunchedEffect
-        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) listState.scrollToItem(0)
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) listState.goTo(0)
         place.searched = searched
     }
     // In a pane (Compact and Wide) the template has drawn the safe area; a phone's search is bare.
