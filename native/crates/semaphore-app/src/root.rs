@@ -1267,6 +1267,8 @@ impl AppRoot {
         match &session {
             SessionState::SignedIn { .. } => {
                 self.auth = None;
+                // "Change server" was overtaken by the sign-in: not for a later sign-out.
+                self.startup.open_connect = false;
                 self.drop_onboarding_pages();
                 self.drop_connect_test();
                 self.remember_server(cx);

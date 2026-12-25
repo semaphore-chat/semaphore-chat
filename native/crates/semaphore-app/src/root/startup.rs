@@ -13,7 +13,7 @@ use gpui_kit::*;
 use semaphore_core::CoreError;
 use semaphore_core::auth_forms::retry_delay;
 use semaphore_core::backend::SessionStorage;
-use semaphore_core::model::{RestoreOutcome, SessionState};
+use semaphore_core::model::{ProbeOutcome, RestoreOutcome, SessionState};
 use semaphore_platform_desktop::lifecycle::OsEvent;
 use semaphore_ui::auth::{AuthScreen, restore_server_too_old, restore_unreachable};
 use semaphore_ui::kit::ToastRequest;
@@ -312,6 +312,32 @@ impl AppRoot {
             },
             cx,
         )
+    }
+
+    /// "Cancel" on the connect step over a server known to be too old: back to the screen that
+    /// says so, never to a sign-in form. Whether it was one.
+    pub(super) fn back_to_too_old(
+        &mut self,
+        auth: &Entity<AuthScreen>,
+        url: &str,
+        server_name: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(ProbeOutcome::TooOld { url, name }) =
+            self.core().and_then(|core| core.known_too_old(url))
+        else {
+            return false;
+        };
+        // What "Try again" shows if there is no stored session to resume.
+        let step = self.sign_in_step(url.clone(), server_name, None);
+        auth.update(cx, |auth, cx| {
+            auth.set_server_cancel(false, cx);
+            auth.set_step(step, cx);
+        });
+        self.restore = Restore::TooOld { url, name };
+        self.shown = None;
+        cx.notify();
+        true
     }
 
     /// The screen for a server older than this app works with.

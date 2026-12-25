@@ -8,7 +8,7 @@ use crate::client::{Core, user_view};
 use crate::compat::{server_is_too_old, server_too_old_error, server_too_old_text, too_old_name};
 use crate::links::{ServerScheme, canonical_server_url, split_server_input};
 use crate::model::{
-    ProbeOutcome, RestoreOutcome, ServerInfo, SessionState, SignOutReason, ViewKey,
+    ErrorView, ProbeOutcome, RestoreOutcome, ServerInfo, SessionState, SignOutReason, ViewKey,
 };
 use crate::platform::CoreError;
 use crate::resync::{failed, unavailable};
@@ -42,6 +42,10 @@ impl Core {
         let server_url = canonical_server(&server_url)?;
         // A password sign-in replaces a browser sign-in still waiting.
         self.cancel_browser_sign_in();
+        // The session says why, as for any refused sign-in.
+        if self.refuse_too_old_sign_in(&server_url).is_err() {
+            return Ok(());
+        }
         let attempt = self
             .supersede_sign_in(|state| {
                 state.sign_in_attempt += 1;
@@ -191,7 +195,8 @@ impl Core {
             state.view_changed(ViewKey::Session);
         });
         // Before the session is used at all: a server too old for this app keeps it as it is.
-        let probed = match self.probe(server_url.clone()).await? {
+        // The setup status is not asked: it decides nothing here, and must not hold this up.
+        let probed = match self.probe(server_url.clone(), false).await? {
             Ok(_) => true,
             Err(error) => match too_old_name(&error) {
                 Some(name) => {
@@ -207,6 +212,27 @@ impl Core {
                         RestoreOutcome::TooOld {
                             url: server_url,
                             name,
+                        }
+                    } else {
+                        RestoreOutcome::NoSession
+                    });
+                }
+                // No answer at all: the refresh would only wait for the same again.
+                None if matches!(
+                    &*error.code.as_str(),
+                    client_codes::CLIENT_UNREACHABLE | client_codes::CLIENT_TLS
+                ) =>
+                {
+                    let current = self.write(|state, _| {
+                        if state.sign_in_attempt != attempt {
+                            return false;
+                        }
+                        state.reset_signed_out();
+                        true
+                    });
+                    return Ok(if current {
+                        RestoreOutcome::Unreachable {
+                            error: error.view(),
                         }
                     } else {
                         RestoreOutcome::NoSession
@@ -359,7 +385,7 @@ impl Core {
     /// in use, is returned but writes and announces nothing.
     pub async fn probe_server(&self, server_url: String) -> Result<ServerInfo, CoreError> {
         let url = canonical_server(&server_url)?;
-        match self.probe(server_url).await? {
+        match self.probe(server_url, true).await? {
             Ok(info) => Ok(info),
             Err(error) => Err(match too_old_name(&error) {
                 Some(name) => CoreError::Failed {
@@ -370,20 +396,68 @@ impl Core {
         }
     }
 
+    fn note_too_old(&self, url: &str, name: Option<&str>) {
+        self.write(|state, _| match name {
+            Some(name) => {
+                state.auth.too_old.insert(url.to_owned(), name.to_owned());
+            }
+            None => {
+                state.auth.too_old.remove(url);
+            }
+        });
+    }
+
+    /// [`ProbeOutcome::TooOld`] for `server_url`, when the last answer about it said so. Asks
+    /// nothing: an address never asked about is not known, and `None`.
+    pub fn known_too_old(&self, server_url: &str) -> Option<ProbeOutcome> {
+        let url = canonical_server(server_url).ok()?;
+        let name = self.read(|state| state.auth.too_old.get(&url).cloned())?;
+        let name = (!name.is_empty()).then_some(name);
+        Some(ProbeOutcome::TooOld { url, name })
+    }
+
+    /// Refuses a sign-in of any kind to a server known to be too old, in the session and in the
+    /// error returned. Nothing while signed in: that session is not this one's to end.
+    pub(crate) fn refuse_too_old_sign_in(&self, server_url: &str) -> Result<(), CoreError> {
+        let Some(ProbeOutcome::TooOld { url, name }) = self.known_too_old(server_url) else {
+            return Ok(());
+        };
+        let message = server_too_old_text(&url, name.as_deref());
+        let _ = self.supersede_sign_in(|state| {
+            if matches!(state.session, SessionState::SignedIn { .. }) {
+                return None;
+            }
+            state.take_over_sign_in();
+            state.session = SessionState::SignInFailed {
+                error: ErrorView {
+                    code: client_codes::CLIENT_SERVER_TOO_OLD.into(),
+                    message: message.clone(),
+                    retryable: false,
+                    retry_after_ms: None,
+                },
+            };
+            state.view_changed(ViewKey::Session);
+            Some(())
+        });
+        Err(CoreError::Failed { message })
+    }
+
     /// [`Self::probe_server`], with the failure said the way a connect screen needs it: nothing
     /// there, a TLS failure, not a Semaphore server, or the server's own error. `Err` only when
     /// this core has no backend.
     pub async fn check_server(&self, server_url: String) -> Result<ProbeOutcome, CoreError> {
         let url = canonical_server(&server_url)?;
-        Ok(match self.probe(server_url).await? {
+        Ok(match self.probe(server_url, true).await? {
             Ok(info) => ProbeOutcome::Ok { info },
             Err(error) => probe_failure(url, &error),
         })
     }
 
+    /// `ask_setup` is off for a restore, which has no use for the answer.
     async fn probe(
         &self,
         server_url: String,
+        ask_setup: bool,
     ) -> Result<Result<ServerInfo, BackendError>, CoreError> {
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
         let url = canonical_server(&server_url)?;
@@ -400,20 +474,23 @@ impl Core {
             Ok(settings) => settings,
             Err(error) => return Ok(Err(error)),
         };
-        let asked = services.backend.role_styles_anonymously();
-        if server_is_too_old(settings.api_level, asked).await {
+        let asked = services.backend.role_styles_anonymously(url.clone());
+        let too_old = server_is_too_old(settings.api_level, asked).await;
+        self.note_too_old(&url, too_old.then_some(settings.name.as_str()));
+        if too_old {
             return Ok(Err(server_too_old_error(settings.name)));
         }
         // An instance with no users yet must be set up in a browser: the native app doesn't run
         // the wizard. A server that can't say (a failed read) is set up as far as this client can
         // tell, and the settings above still stand.
-        let needs_setup = match services.backend.onboarding_controller_get_status().await {
-            Ok(status) => status.needs_setup,
-            Err(error) => {
-                log::info!("the server's setup status: {error}");
-                false
-            }
-        };
+        let needs_setup = ask_setup
+            && match services.backend.onboarding_controller_get_status().await {
+                Ok(status) => status.needs_setup,
+                Err(error) => {
+                    log::info!("the server's setup status: {error}");
+                    false
+                }
+            };
         let info = ServerInfo::from_settings(url, &settings, needs_setup);
         self.write(|state, _| {
             if state.session_epoch != epoch || state.auth.server_url.as_deref() != Some(&info.url) {
@@ -435,8 +512,16 @@ impl Core {
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
         let url = canonical_server(&url)?;
         Ok(match services.backend.probe_other(url.clone()).await {
-            Ok(info) => ProbeOutcome::Ok { info },
-            Err(error) => probe_failure(url, &error),
+            Ok(info) => {
+                self.note_too_old(&url, None);
+                ProbeOutcome::Ok { info }
+            }
+            Err(error) => {
+                if let Some(name) = too_old_name(&error) {
+                    self.note_too_old(&url, Some(name));
+                }
+                probe_failure(url, &error)
+            }
         })
     }
 

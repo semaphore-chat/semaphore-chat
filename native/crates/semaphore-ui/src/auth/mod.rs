@@ -48,7 +48,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::SelectState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::auth_forms::{sign_in_problem, sign_in_problem_text};
+use semaphore_core::auth_forms::sign_in_failure_text;
 use semaphore_core::compat::{SERVER_TOO_OLD_TITLE, server_too_old_text};
 use semaphore_core::links::{
     ServerInput, ServerScheme, canonical_server_url, server_input_from_saved, split_server_input,
@@ -805,9 +805,7 @@ impl AuthScreen {
         let signing_in = matches!(self.session, SessionState::SigningIn);
         // By the error's code alone: the server's own words are never shown here.
         let failure = match &self.session {
-            SessionState::SignInFailed { error } => {
-                Some(sign_in_problem_text(sign_in_problem(error)))
-            }
+            SessionState::SignInFailed { error } => Some(sign_in_failure_text(error)),
             _ => None,
         };
         let failed = failure.is_some();

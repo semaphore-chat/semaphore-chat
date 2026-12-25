@@ -7,9 +7,10 @@ mod common;
 use std::sync::Arc;
 
 use common::*;
+use semaphore_core::auth_forms::sign_in_failure_text;
 use semaphore_core::backend::SessionBackend;
 use semaphore_core::compat::SERVER_TOO_OLD_TITLE;
-use semaphore_core::model::{ProbeOutcome, RestoreOutcome, SessionState};
+use semaphore_core::model::{ProbeOutcome, RegisterForm, RestoreOutcome, SessionState};
 use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink};
 use semaphore_core::{Core, Services};
 use semaphore_fake_server::{FakeServer, ScenarioSource};
@@ -128,9 +129,12 @@ async fn settings_too_old_to_decode_are_still_a_semaphore_server() {
     assert_too_old(&server.base_url(), "0.14.x").await;
 }
 
+/// Settings of a server that sends no level.
+const LEVELLESS: &str = r#"{"name":"Home","maxFileSizeBytes":2048,"appBrowserLogin":false,"attachmentTypeCaps":{"imageBytes":1000,"videoBytes":1000,"audioBytes":1000,"documentBytes":1000},"maxMessageLength":4000,"passwordResetEnabled":false,"registrationMode":"CLOSED","desktopBrowserLogin":false,"gifSearchEnabled":false}"#;
+const SET_UP: &str = r#"{"needsSetup":false,"hasUsers":true,"setupTokenRequired":true}"#;
+
 #[tokio::test]
 async fn what_cannot_be_told_never_blocks() {
-    const SETTINGS: &str = r#"{"name":"Home","maxFileSizeBytes":2048,"appBrowserLogin":false,"attachmentTypeCaps":{"imageBytes":1000,"videoBytes":1000,"audioBytes":1000,"documentBytes":1000},"maxMessageLength":4000,"passwordResetEnabled":false,"registrationMode":"CLOSED","desktopBrowserLogin":false,"gifSearchEnabled":false}"#;
     const PAGE: &str = "<html>Not here</html>";
     const FORBIDDEN: &str =
         r#"{"statusCode":403,"message":"no","errorCode":"FORBIDDEN","retryable":false}"#;
@@ -147,12 +151,9 @@ async fn what_cannot_be_told_never_blocks() {
     ] {
         let stub = Stub::start(move |request| {
             if request.is("get /api/instance/settings/public") {
-                (200, SETTINGS.to_owned())
+                (200, LEVELLESS.to_owned())
             } else if request.is("get /api/onboarding/status") {
-                (
-                    200,
-                    r#"{"needsSetup":false,"hasUsers":true,"setupTokenRequired":true}"#.to_owned(),
-                )
+                (200, SET_UP.to_owned())
             } else {
                 (status, body.to_owned())
             }
@@ -194,4 +195,75 @@ async fn the_stored_session_outlives_a_server_too_old_and_resumes_after_the_upda
     server.set_old_server(false);
     let outcome = core.restore_session(url.clone()).await.unwrap();
     assert_eq!(outcome, RestoreOutcome::SignedIn);
+}
+
+#[tokio::test]
+async fn nothing_is_sent_to_sign_in_to_a_server_known_to_be_too_old() {
+    let server = fake().await;
+    let url = server.base_url();
+    server.set_old_server(true);
+    let (core, _) = app(&Arc::new(Secrets::default()));
+    core.check_server(url.clone()).await.unwrap();
+    let said = |error: CoreError| match error {
+        CoreError::Failed { message } => assert!(message.contains("0.16"), "{message}"),
+        other => panic!("{other:?}"),
+    };
+
+    core.sign_in(url.clone(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    let SessionState::SignInFailed { error } = core.session() else {
+        panic!("{:?}", core.session());
+    };
+    assert!(sign_in_failure_text(&error).contains("needs to update it to 0.16"));
+    said(core.register(RegisterForm::default()).await.unwrap_err());
+    said(core.start_app_browser_sign_in().await.unwrap_err());
+
+    // An answer that no longer says so lets it through again.
+    server.set_old_server(false);
+    core.check_server(url.clone()).await.unwrap();
+    core.sign_in(url, "me".into(), "pw".into()).await.unwrap();
+    assert!(matches!(core.session(), SessionState::SignedIn { .. }));
+}
+
+/// The settings come from one server and, by the time the route is asked, another is set.
+#[tokio::test]
+async fn the_route_is_asked_of_the_server_the_settings_came_from() {
+    let answers = |refusal: (u16, &'static str)| {
+        move |request: &common::Request| {
+            if request.is("get /api/instance/settings/public") {
+                (200, LEVELLESS.to_owned())
+            } else if request.is("get /api/onboarding/status") {
+                (200, SET_UP.to_owned())
+            } else {
+                (refusal.0, refusal.1.to_owned())
+            }
+        }
+    };
+    let new = Stub::start(answers((
+        401,
+        r#"{"statusCode":401,"message":"no","errorCode":"UNAUTHORIZED","retryable":false}"#,
+    )))
+    .await;
+    let old = Stub::start(answers((
+        404,
+        r#"{"statusCode":404,"message":"no","errorCode":"NOT_FOUND","retryable":false}"#,
+    )))
+    .await;
+    new.hold("get /api/instance/settings/public");
+    let (core, backend) = app(&Arc::new(Secrets::default()));
+    let probe = core.check_server(new.url.clone());
+    let (outcome, ()) = tokio::join!(probe, async {
+        until("the settings to be asked", || !new.requests().is_empty()).await;
+        backend.set_server_url(old.url.clone());
+        new.release("get /api/instance/settings/public");
+    });
+    let outcome = outcome.unwrap();
+    assert!(matches!(outcome, ProbeOutcome::Ok { .. }), "{outcome:?}");
+    assert!(
+        !old.requests()
+            .iter()
+            .any(|asked| asked.head.contains("/styles")),
+        "the other server is not asked how old it is"
+    );
 }

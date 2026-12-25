@@ -7,9 +7,18 @@
 use crate::backend::{BackendError, BackendResult, client_codes};
 use semaphore_wire::enums::ErrorCode;
 use std::future::Future;
+use std::time::Duration;
 
-/// The lowest `apiLevel` this app works with.
+/// The lowest `apiLevel` this app works with: never above the server's own `API_LEVEL`
+/// (`native/scripts/check-api-level.sh`).
 pub const MIN_API_LEVEL: i64 = 1;
+/// The first server release with that level, as the screens name it: move it with the level.
+pub const MIN_SERVER_VERSION: &str = "0.16";
+/// A server that sends no level is 0.16.x or 0.17.x when it has the route, else older.
+const LEVEL_WITH_STYLES: i64 = 1;
+const LEVEL_WITHOUT_STYLES: i64 = 0;
+/// How long the route's answer is waited for before it counts as not known.
+pub const ASK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The screen's title.
 pub const SERVER_TOO_OLD_TITLE: &str = "This server needs an update";
@@ -22,27 +31,41 @@ pub fn server_too_old_text(url: &str, name: Option<&str>) -> String {
         .unwrap_or_else(|| host.split('/').next().unwrap_or(host));
     format!(
         "{server} runs an older version than this app works with. \
-         Whoever runs it needs to update it to 0.16 or newer."
+         Whoever runs it needs to update it to {MIN_SERVER_VERSION} or newer."
     )
 }
 
 /// Whether the server whose settings said `api_level` is too old. `ask` is the request for the
 /// 0.16.0 route with no token ([`SessionBackend::role_styles_anonymously`]), made only when there
-/// is no level: the server's own "no such route" is the one answer that says it is older.
+/// is no level, and given [`ASK_TIMEOUT`].
 ///
 /// [`SessionBackend::role_styles_anonymously`]: crate::backend::SessionBackend::role_styles_anonymously
 pub async fn server_is_too_old(
     api_level: Option<i64>,
     ask: impl Future<Output = BackendResult<()>>,
 ) -> bool {
-    match api_level {
-        Some(level) => level < MIN_API_LEVEL,
-        // A proxy's own 404 has no code of the server's.
-        None => matches!(
-            ask.await,
-            Err(error) if error.status == 404 && error.code.as_str() == "NOT_FOUND"
-        ),
-    }
+    is_below(MIN_API_LEVEL, api_level, ask).await
+}
+
+async fn is_below(
+    min: i64,
+    api_level: Option<i64>,
+    ask: impl Future<Output = BackendResult<()>>,
+) -> bool {
+    let level = match api_level {
+        Some(level) => level,
+        None => match tokio::time::timeout(ASK_TIMEOUT, ask).await {
+            Ok(Ok(())) => LEVEL_WITH_STYLES,
+            // The server's own refusals only: a proxy's page has no code of the server's.
+            Ok(Err(error)) if error.code.as_str() != "UNKNOWN" => match error.status {
+                401 | 403 => LEVEL_WITH_STYLES,
+                404 if error.code.as_str() == "NOT_FOUND" => LEVEL_WITHOUT_STYLES,
+                _ => return false,
+            },
+            _ => return false,
+        },
+    };
+    level < min
 }
 
 /// The server's name, when `body` is the public settings of a server too old for them to decode

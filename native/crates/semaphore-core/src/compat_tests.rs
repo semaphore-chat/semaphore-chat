@@ -43,6 +43,36 @@ async fn without_a_level_only_the_servers_own_no_such_route_is_too_old() {
     }
 }
 
+#[tokio::test]
+async fn without_a_level_a_higher_minimum_still_applies() {
+    for (status, code) in [(401, "UNAUTHORIZED"), (403, "FORBIDDEN")] {
+        assert!(
+            is_below(2, None, async { answer(status, code) }).await,
+            "{status}"
+        );
+    }
+    assert!(is_below(2, None, async { Ok(()) }).await);
+    assert!(is_below(2, Some(1), unasked()).await);
+    assert!(!is_below(2, Some(2), unasked()).await);
+    // What can't be told still never blocks.
+    for (status, code) in [(401, "UNKNOWN"), (500, "UNKNOWN"), (429, "RATE_LIMITED")] {
+        assert!(
+            !is_below(2, None, async { answer(status, code) }).await,
+            "{status}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_route_that_never_answers_is_given_up_on() {
+    let decided = tokio::time::timeout(
+        ASK_TIMEOUT * 2,
+        server_is_too_old(None, std::future::pending()),
+    )
+    .await;
+    assert_eq!(decided, Ok(false));
+}
+
 #[test]
 fn only_an_older_semaphore_servers_settings_are_recognised() {
     let older = br#"{"name":"Home","registrationMode":"OPEN","maxFileSizeBytes":1}"#;

@@ -232,8 +232,16 @@ impl SessionBackend for HttpBackend {
         public_settings(&client).await
     }
 
-    async fn role_styles_anonymously(&self) -> BackendResult<()> {
-        let (client, ..) = self.anon_client()?;
+    async fn role_styles_anonymously(&self, server_url: String) -> BackendResult<()> {
+        let (client, current, _) = self.anon_client()?;
+        // Changed since the settings were asked: a client of its own for the address asked about.
+        let client = if current.as_deref() == Some(server_url.as_str()) {
+            client
+        } else {
+            self.inner
+                .build(&server_url, None)
+                .ok_or_else(|| failure("cannot build the HTTP client"))?
+        };
         role_styles(&client).await
     }
 }

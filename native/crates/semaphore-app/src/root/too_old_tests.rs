@@ -185,6 +185,50 @@ fn change_server_opens_the_address_and_keeps_the_session(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn cancel_after_change_server_goes_back_to_the_update_screen(cx: &mut TestAppContext) {
+    let run = start(cx, true);
+    run.until(cx, "the too-old screen", too_old);
+
+    run.click(cx, "restore-change-server");
+    run.click(cx, "auth-server-cancel");
+    run.until(cx, "the too-old screen again", too_old);
+    // Try again is there, and works once the server is updated.
+    run.server.set_old_server(false);
+    run.click(cx, "restore-retry");
+    run.until(cx, "the sign-in", |root, _| root.restore == Restore::Idle);
+    assert!(matches!(run.core.session(), SessionState::SignedIn { .. }));
+}
+
+#[gpui_kit::test]
+fn a_sign_in_that_overtakes_change_server_leaves_nothing_behind(cx: &mut TestAppContext) {
+    let run = start(cx, true);
+    run.until(cx, "the too-old screen", too_old);
+    run.server.set_old_server(false);
+    // As when "Change server" is pressed after core signed in and before the result landed.
+    let url = run.server.base_url();
+    run.rig
+        .root
+        .update(cx, |root, _| root.startup.open_connect = true);
+    run._net
+        .block_on(run.core.check_server(url.clone()))
+        .expect("asked again");
+    run._net
+        .block_on(run.core.sign_in(url, "me".into(), "pw".into()))
+        .expect("signed in");
+    run.rig.root.update(cx, |root, cx| {
+        root.restore = Restore::Idle;
+        root.shown = None;
+        cx.notify();
+    });
+    run.until(cx, "the app", |root, _| root.shell.is_some());
+    assert!(
+        !run.rig
+            .root
+            .read_with(cx, |root, _| root.startup.open_connect)
+    );
+}
+
+#[gpui_kit::test]
 fn a_remembered_server_too_old_is_said_on_the_connect_step(cx: &mut TestAppContext) {
     let run = start(cx, false);
     run.draw(cx);

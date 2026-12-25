@@ -48,6 +48,12 @@ pub fn sign_out_notice(reason: SignOutReason) -> Option<String> {
     semaphore_core::auth_forms::sign_out_notice(reason).map(str::to_owned)
 }
 
+/// What a failed sign-in says on the form (`semaphore_core::auth_forms`).
+#[uniffi::export]
+pub fn sign_in_failure_text(error: ErrorView) -> String {
+    semaphore_core::auth_forms::sign_in_failure_text(&error)
+}
+
 /// The title said for a server older than this app works with (`semaphore_core::compat`).
 #[uniffi::export]
 pub fn server_too_old_title() -> String {

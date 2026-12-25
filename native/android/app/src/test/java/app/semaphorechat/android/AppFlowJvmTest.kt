@@ -777,6 +777,88 @@ class AppFlowJvmTest {
         }
     }
 
+    /** A start that finds the server too old, which is then updated: [wake] must lead into the app. */
+    private fun afterAnUpdate(
+        whileSignedIn: (AppModel) -> Unit = {},
+        whileTooOld: (AppModel) -> Unit = {},
+        wake: (AppModel, FakeNetwork) -> Unit,
+        then: (AppModel) -> Unit = {},
+    ) {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-wake").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        runBlocking { first.host.core().signIn(server!!, "me", "pw") }
+        until("the first session") { first.host.core().session() is SessionState.SignedIn }
+        whileSignedIn(first.model)
+        first.close()
+
+        control("old_server", """{"old":true}""")
+        val network = FakeNetwork()
+        val second = launch(dir, secrets, last, network)
+        try {
+            until("the too-old start") { second.model.start.value is StartState.TooOld }
+            whileTooOld(second.model)
+            control("old_server", """{"old":false}""")
+            wake(second.model, network)
+            until("the signed-in app") { second.core.session() is SessionState.SignedIn }
+            until("past the start") { second.model.navigator.top != Route.Start }
+            then(second.model)
+        } finally {
+            control("old_server", """{"old":false}""")
+            second.close()
+        }
+    }
+
+    @Test
+    fun aServerTooOldIsAskedAgainWhenTheNetworkReturns() =
+        afterAnUpdate(wake = { _, network ->
+            until("the network watch") { network.callbacks.size == 1 }
+            network.available()
+        })
+
+    @Test
+    fun aServerTooOldIsAskedAgainWhenTheAppComesBack() =
+        afterAnUpdate(wake = { model, _ -> model.appForegrounded() })
+
+    @Test
+    fun aServerTooOldIsAskedAgainForANotificationAction() =
+        afterAnUpdate(wake = { model, _ -> model.actionBegan() })
+
+    @Test
+    fun anAppLinkOpenedWhileTheServerIsTooOldOpensAfterTheRetry() = afterAnUpdate(
+        whileTooOld = { assertTrue(it.openAppLink("semaphore://direct-messages")) },
+        wake = { model, _ -> model.retryRestore() },
+        then = { model -> until("the linked inbox") { model.navigator.stack.value.contains(Route.Inbox) } },
+    )
+
+    @Test
+    fun aNotificationTappedWhileTheServerIsTooOldOpensAfterTheRetry() {
+        var tapped: MessageLink? = null
+        var channel = ""
+        afterAnUpdate(
+            whileSignedIn = { model ->
+                val store = model.store
+                until("Lumen Studio") {
+                    (store.communities.value as? Load.Ready)?.value?.any { it.name == "Lumen Studio" } == true
+                }
+                val lumen = (store.communities.value as Load.Ready).value.first { it.name == "Lumen Studio" }
+                val channels = store.watch(lumen.id)
+                until("design in Lumen's channels") {
+                    (channels.value as? Load.Ready)?.value?.text?.any { it.name == "design" } == true
+                }
+                channel = (channels.value as Load.Ready).value.text.first { it.name == "design" }.id
+                tapped = MessageLink(lumen.id, Conversation.Channel(channel), null)
+            },
+            whileTooOld = { it.openLink(tapped!!) },
+            wake = { model, _ -> model.retryRestore() },
+            then = { model ->
+                until("the tapped channel") { (model.navigator.top as? Route.Channel)?.channelId == channel }
+            },
+        )
+    }
+
     @Test
     fun retryRestoreByHandAndUseAnotherServerFromUnreachable() {
         assumeTrue("android.sh passes the fake server", server != null)

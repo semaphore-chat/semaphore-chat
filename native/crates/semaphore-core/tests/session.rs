@@ -481,6 +481,65 @@ async fn a_restore_probe_answering_after_sign_out_writes_nothing() {
     assert_eq!(session_views(&rig.events.take()), 0);
 }
 
+#[tokio::test]
+async fn a_restore_that_gets_no_answer_about_the_server_stops_there() {
+    for code in ["CLIENT_UNREACHABLE", "CLIENT_TLS"] {
+        let rig = Rig::new();
+        *rig.backend.stored_session.lock().unwrap() = true;
+        rig.backend.w3.fail_next("public_settings", error(0, code));
+        let outcome = rig
+            .core
+            .restore_session("http://server".into())
+            .await
+            .unwrap();
+        let RestoreOutcome::Unreachable { error } = outcome else {
+            panic!("{code}: {outcome:?}");
+        };
+        assert_eq!(error.code, code);
+        assert_eq!(rig.backend.refreshes.load(Ordering::SeqCst), 0, "{code}");
+        assert_eq!(rig.core.session(), SessionState::SignedOut);
+    }
+}
+
+#[tokio::test]
+async fn a_restore_does_not_wait_for_the_setup_status() {
+    let rig = Rig::new();
+    rig.backend
+        .w3
+        .answer("public_settings", public_settings("Couch Co-op", "OPEN"));
+    *rig.backend.stored_session.lock().unwrap() = true;
+    let _held = rig.backend.w3.hold("onboarding_status");
+    let restore = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        rig.core.restore_session("http://server".into()),
+    );
+    assert_eq!(
+        restore.await.expect("not held up").unwrap(),
+        RestoreOutcome::SignedIn
+    );
+}
+
+#[tokio::test]
+async fn a_restore_cancelled_while_the_server_answers_too_old_says_nothing_of_it() {
+    let rig = Rig::new();
+    let mut settings = public_settings("Couch Co-op", "OPEN");
+    settings["apiLevel"] = json!(0);
+    rig.backend.w3.answer("public_settings", settings);
+    *rig.backend.stored_session.lock().unwrap() = true;
+    let release = rig.backend.w3.hold("public_settings");
+    let restore = rig.core.restore_session("http://server".into());
+    let (outcome, ()) = tokio::join!(restore, async {
+        until_started(&rig, "public_settings").await;
+        rig.core.cancel_restore();
+        release.send(()).unwrap();
+    });
+    assert_eq!(outcome.unwrap(), RestoreOutcome::NoSession);
+    assert_eq!(rig.backend.refreshes.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.core.session(), SessionState::SignedOut);
+    assert_eq!(rig.core.last_sign_out(), None);
+    assert!(*rig.backend.stored_session.lock().unwrap());
+}
+
 // ---- why a session ended, and which attempt owns the session ----
 
 fn connect_calls(rig: &Rig) -> usize {

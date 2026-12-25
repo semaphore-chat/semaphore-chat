@@ -6175,8 +6175,7 @@ pub mod types {
     ///`PublicSettingsResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct PublicSettingsResponseDto {
-        /**What the apps may count on from this server: raised when one has to tell
-        that a server has something. Not the version. Missing on a server older than this field (below the contract's floor): None.*/
+        ///Raised when the server gains something apps must detect; not the version. Missing on a server older than this field (below the contract's floor): None.
         #[serde(
             rename = "apiLevel",
             skip_serializing_if = "::std::option::Option::is_none",

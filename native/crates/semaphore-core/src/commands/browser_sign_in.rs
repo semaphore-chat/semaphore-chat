@@ -45,6 +45,9 @@ pub struct AuthState {
     pub(crate) server_url: Option<String>,
     /// What the last probe of `server_url` said.
     pub(crate) server_info: Option<ServerInfo>,
+    /// The addresses last found too old for this app, with their names (maybe empty). No sign-in
+    /// or registration is sent to one. An answer that doesn't say so takes it out again.
+    pub(crate) too_old: HashMap<String, String>,
     pub(crate) loopback: Option<Arc<dyn Loopback>>,
     /// The number of the newest attempt. Anything carrying another is over.
     pub(crate) attempt: u64,
@@ -156,6 +159,9 @@ impl Core {
     async fn start_attempt(&self, via: Via) -> Result<String, CoreError> {
         self.services()
             .ok_or_else(|| unavailable("sign in with browser"))?;
+        if let Some(url) = self.read(|state| state.auth.server_url.clone()) {
+            self.refuse_too_old_sign_in(&url)?;
+        }
         let (loopback, server_url, info, number) = self.write(|state, _| {
             if matches!(state.session, SessionState::SignedIn { .. }) {
                 return Err(CoreError::Failed {

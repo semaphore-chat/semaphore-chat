@@ -63,7 +63,7 @@ import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.canonicalServerUrl
 import uniffi.semaphore.retryDelay
 import uniffi.semaphore.serverInputFromSaved
-import uniffi.semaphore.signInProblem
+import uniffi.semaphore.signInFailureText
 import uniffi.semaphore.signInProblemText
 import uniffi.semaphore.serverTooOldText
 import uniffi.semaphore.serverTooOldTitle
@@ -291,7 +291,8 @@ class AppModel(
     private val communityLeaveState = MutableStateFlow<CommunityLeave?>(null)
 
     init {
-        // While the restore can't reach the server, a returning network or foreground retries it.
+        // While the restore can't reach the server, or found it too old, a returning network or
+        // foreground retries it.
         scope.launch {
             startState.collect { watchNetwork() }
         }
@@ -417,7 +418,8 @@ class AppModel(
                     )
                     scheduleRetry(outcome.error.retryAfterMs)
                 } else if (outcome is RestoreOutcome.TooOld) {
-                    // Only "Try again" asks again: an update takes a while.
+                    // No timer: an update takes a while. "Try again", the app coming back, an
+                    // action and the network returning ask again.
                     startState.value = StartState.TooOld(
                         server,
                         serverTooOldTitle(),
@@ -496,9 +498,12 @@ class AppModel(
     /** Whether a failed restore may retry by itself now: someone is waiting for it. */
     private fun mayRetry() = inForeground() || actionRunning()
 
-    /** A notification action started: it needs the session, so an unreachable restore tries at once. */
+    /** The restore ended with the session still stored: another try may resume it. */
+    private fun waitingToRestore() = startState.value.let { it is StartState.Unreachable || it is StartState.TooOld }
+
+    /** A notification action started: it needs the session, so a restore that waits tries at once. */
     fun actionBegan() {
-        if (startState.value is StartState.Unreachable) retryRestore()
+        if (waitingToRestore()) retryRestore()
     }
 
     /** The server couldn't be reached: try again after core's delay, while [mayRetry]. */
@@ -520,15 +525,15 @@ class AppModel(
         restore(server, retry = true)
     }
 
-    /** The app came on screen: an unreachable restore tries again, as a returning network does. */
+    /** The app came on screen: a restore that waits tries again, as a returning network does. */
     fun appForegrounded() {
         if (!inForeground()) return
-        if (startState.value !is StartState.Unreachable) return
+        if (!waitingToRestore()) return
         synchronized(networkLock) {
             networkRetry?.cancel()
             networkRetry = scope.launch {
                 delay(networkDebounceMs)
-                if (inForeground() && startState.value is StartState.Unreachable) retryRestore()
+                if (inForeground() && waitingToRestore()) retryRestore()
             }
         }
     }
@@ -550,7 +555,8 @@ class AppModel(
      */
     private fun watchNetwork() = synchronized(networkLock) {
         when (startState.value) {
-            is StartState.Unreachable -> if (networkHandle == null) networkHandle = networks.watch(::onNetworkAvailable)
+            is StartState.Unreachable, is StartState.TooOld ->
+                if (networkHandle == null) networkHandle = networks.watch(::onNetworkAvailable)
             is StartState.Restoring -> Unit
             else -> {
                 networkHandle?.close()
@@ -566,7 +572,7 @@ class AppModel(
         networkRetry?.cancel()
         networkRetry = scope.launch {
             delay(networkDebounceMs)
-            if (mayRetry() && startState.value is StartState.Unreachable) retryRestore()
+            if (mayRetry() && waitingToRestore()) retryRestore()
         }
     }
 
@@ -709,7 +715,7 @@ class AppModel(
         scope.launch {
             val error = try {
                 core.signIn(state.server.url, state.username.trim(), state.password)
-                (core.session() as? SessionState.SignInFailed)?.error?.let { signInProblemText(signInProblem(it)) }
+                (core.session() as? SessionState.SignInFailed)?.error?.let { signInFailureText(it) }
             } catch (_: CoreException) {
                 signInProblemText(SignInProblem.SERVER)
             }
