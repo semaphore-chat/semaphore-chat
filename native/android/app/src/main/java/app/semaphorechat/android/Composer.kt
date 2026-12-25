@@ -96,11 +96,15 @@ const val ONLY_PICTURES = "Only pictures can be pasted here"
 /** The composer's problem line when a picture is pasted into an open edit, which takes no files. */
 const val NO_PICTURES_IN_EDIT = "Pictures can't be added to an edit"
 
+/** An address in a paste that may not be read, standing where its source would be. */
+val REFUSED_SOURCE = ShareSource("file", null, "application/octet-stream") { null }
+
 /**
- * How what is pasted or sent by the keyboard gets in: [sources] reads the content URIs that may be
- * read as picked files, and says how many it refused; the copies go into [dir].
+ * How what is pasted or sent by the keyboard gets in: [sources] has one reader for each content URI,
+ * run off the main thread, which answers [REFUSED_SOURCE] for one that may not be read; a sender
+ * that doesn't say a file's type gets the paste's. The copies go into [dir].
  */
-class ContentIntake(val dir: File, val sources: (List<Uri>) -> Pair<List<() -> ShareSource>, Int>)
+class ContentIntake(val dir: File, val sources: (List<Uri>, String?) -> List<() -> ShareSource>)
 
 /** The composer's problem line after a picked GIF couldn't be sent (no pending row to retry from). */
 const val GIF_NOT_SENT = "Couldn't send the GIF"
@@ -472,15 +476,16 @@ class ComposerStore(
     /** Send ignores taps until then, just after an edit was saved. */
     private var quietUntilMs = 0L
     /**
-     * Send (or Save) just took the words out of the field, and the field hasn't shown what replaced
-     * them yet ([fieldShows]; a restored draft ends it too). Compose's text field takes in a value set
-     * from here only when it next recomposes, and until then every change it reports is computed from
-     * its buffer of the text from before: the keyboard catching up with the last keystroke (a
-     * composing region, an autocorrection committed, several commands in one frame) would put the
-     * sent words back. Every change from the field is dropped meanwhile. It lasts one frame, too
-     * short for real typing to land in it. Under [lock].
+     * The store changed the words or the caret itself (a send, a pick, a draft coming back), and the
+     * field hasn't shown that yet ([fieldShows]). Compose takes in a value set from here only when it
+     * next recomposes, and until then every change the field reports is made to the text from before:
+     * the keyboard catching up with the last keystroke (a composing region, an autocorrection
+     * committed) would put sent words back, or lose a draft that just returned. Every change from the
+     * field is dropped meanwhile. It lasts one frame. Under [lock].
      */
     private var fieldStale = false
+    /** The words and caret the field holds, as far as it has said. Under [lock]. */
+    private var fieldHas = TextFieldValue()
 
     private class Refused(
         val messageId: String,
@@ -521,13 +526,28 @@ class ComposerStore(
 
     /** The field changed: the text (a typing signal), the caret (the mention typed at it), or both. */
     fun onDraftChange(value: TextFieldValue) {
-        if (synchronized(lock) { fieldStale }) return
-        setField(value, signal = true)
+        synchronized(lock) {
+            if (fieldStale) return
+            fieldHas = value
+        }
+        setField(value, signal = true, typedInField = true)
     }
 
     /** The field has drawn [value]: once that is the draft, what the keyboard sends is made to it. */
     fun fieldShows(value: TextFieldValue) {
-        if (value == draft) synchronized(lock) { fieldStale = false }
+        if (value != draft) return
+        synchronized(lock) {
+            fieldStale = false
+            fieldHas = value
+        }
+    }
+
+    /**
+     * The store is about to set [value]: what the field says is dropped until it has taken that in.
+     * Not when it holds it already, as it would then never say so.
+     */
+    private fun expectShown(value: TextFieldValue) = synchronized(lock) {
+        fieldStale = value.text != fieldHas.text || value.selection != fieldHas.selection
     }
 
     /**
@@ -535,7 +555,8 @@ class ComposerStore(
      * [suggest] false leaves nothing to suggest: an edit opens with its message's words (which may
      * end in a mention) and its own picks, and closing one puts the draft back.
      */
-    private fun setField(value: TextFieldValue, signal: Boolean, suggest: Boolean = true) {
+    private fun setField(value: TextFieldValue, signal: Boolean, suggest: Boolean = true, typedInField: Boolean = false) {
+        if (!typedInField) expectShown(value)
         val textChanged = value.text != draft.text
         draft = value
         if (signal && textChanged && synchronized(lock) { mode !is ComposerMode.Editing }) typed(value.text)
@@ -588,7 +609,7 @@ class ComposerStore(
         synchronized(lock) {
             if (picked.none { it == suggestion }) picked += suggestion
         }
-        onDraftChange(TextFieldValue(text, TextRange(caret)))
+        setField(TextFieldValue(text, TextRange(caret)), signal = true)
     }
 
     /**
@@ -730,15 +751,50 @@ class ComposerStore(
                 return
             }
         }
-        val (sources, refused) = intake.sources(content.uris)
-        prepare(sources, intake.dir, picturesOnly = true, hold = content.hold)
-        if (refused > 0) {
+        // Before anything is asked about any of them: a paste can hold hundreds.
+        if (content.uris.size > ComposerCaps.MAX_FILES) {
             synchronized(lock) {
-                if (sources.isEmpty()) newPick()
-                note(refusedText(refused))
+                newPick()
+                note(tooManyFiles())
                 publish()
             }
+            return
         }
+        prepare(intake.sources(content.uris, content.mimeType), intake.dir, picturesOnly = true, hold = content.hold)
+    }
+
+    /** A paste's pictures are still being copied, and its read permission held (for the tests). */
+    val holdingPaste: Boolean get() = synchronized(lock) { holds.isNotEmpty() }
+
+    /**
+     * The pictures among a paste's [sources]; the rest are said so on the problem line: an address
+     * that may not be read, a file that can't be, and one that isn't a picture.
+     */
+    private suspend fun picturesOf(sources: List<ShareSource>): List<ShareSource> {
+        val refused = sources.count { it === REFUSED_SOURCE }
+        val (pictures, others) = sources.filter { it !== REFUSED_SOURCE }.partition { it.mimeType.startsWith("image/") }
+        // A file nobody can name the type of may just be one that can't be read any more.
+        val unreadable = others.filter { it.mimeType == "application/octet-stream" && !opens(it) }
+        val problems = buildList {
+            if (refused > 0) add(refusedText(refused))
+            failureText(unreadable.map { it.name to ShareFailure.Unreadable }, 0)?.let(::add)
+            if (others.size > unreadable.size) add(ONLY_PICTURES)
+        }
+        if (problems.isNotEmpty()) {
+            val job = currentCoroutineContext().job
+            synchronized(lock) {
+                if (job.isActive) {
+                    problems.forEach(::note)
+                    publish()
+                }
+            }
+        }
+        return pictures
+    }
+
+    private suspend fun opens(source: ShareSource): Boolean {
+        val opened = readers.async { runCatching { source.open()?.use { true } }.getOrNull() == true }
+        return withTimeoutOrNull(SHARE_STALL_MS) { opened.await() } == true
     }
 
     /** Stops the copying: those picks' copies, finished or not, are deleted. */
@@ -754,16 +810,8 @@ class ComposerStore(
         val job = currentCoroutineContext().job
         var sources = picks.map { sourceOf(it) }
         if (picturesOnly) {
-            val pictures = sources.filter { it.mimeType.startsWith("image/") }
-            if (pictures.size < sources.size) {
-                synchronized(lock) {
-                    if (!job.isActive) return
-                    note(ONLY_PICTURES)
-                    publish()
-                }
-            }
-            if (pictures.isEmpty()) return
-            sources = pictures
+            sources = picturesOf(sources)
+            if (sources.isEmpty()) return
         }
         val limit = maxFileBytes ?: shareReceiveLimit(core)
         synchronized(lock) {
@@ -892,7 +940,6 @@ class ComposerStore(
             (picked.toList().also { picked.clear() }) to files.toList().also { files.clear() }
         }
         stopTyping()
-        synchronized(lock) { fieldStale = true }
         setField(TextFieldValue(), signal = true)
         // Before anything waits: leaving the app now must keep core connected.
         val over = sends.composing(sending.size)
@@ -1040,8 +1087,9 @@ class ComposerStore(
         // Snapshot state may be written from any thread; the field picks it up next frame.
         val now = draft.text
         val back = if (now.isEmpty()) text else "$text\n$now"
-        synchronized(lock) { fieldStale = false }
-        draft = TextFieldValue(back, TextRange(back.length))
+        val restored = TextFieldValue(back, TextRange(back.length))
+        expectShown(restored)
+        draft = restored
     }
 
     /**
@@ -1133,10 +1181,7 @@ class ComposerStore(
             quietUntilMs = nowMs() + SAVE_QUIET_MS
             taken
         }
-        val back = synchronized(lock) {
-            fieldStale = true
-            endEdit()
-        }
+        val back = synchronized(lock) { endEdit() }
         setField(back, signal = false)
         if (text == wellFormed(original).trim()) return
         // This save replaces what was offered back for the message.

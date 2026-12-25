@@ -111,12 +111,12 @@ fun pickSources(
 }
 
 /** The composer's pasted and keyboard pictures, read and refused as the system picker's files are. */
-fun contentIntake(context: Context): ContentIntake = ContentIntake(outgoingDir(context)) { uris ->
+fun contentIntake(context: Context): ContentIntake = ContentIntake(outgoingDir(context)) { uris, hint ->
     val owner = { authority: String ->
         runCatching { context.packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
     }
-    val accepted = uris.filter { shareableUri(it, context.packageName, owner) }
-    pickSources(accepted, context.packageName, owner, contentSource(context.contentResolver)) to uris.size - accepted.size
+    val resolve = contentSource(context.contentResolver)
+    uris.map { uri -> { if (shareableUri(uri, context.packageName, owner)) resolve(uri, hint) else REFUSED_SOURCE } }
 }
 
 /** The draft's text: [text], or [subject] when there is no text; trimmed, capped, null when empty. */

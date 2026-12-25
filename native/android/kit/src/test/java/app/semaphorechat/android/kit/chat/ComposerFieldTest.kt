@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -60,6 +61,7 @@ class ComposerFieldTest {
 
     private var value by mutableStateOf(TextFieldValue())
     private var sends = 0
+    private val sent = mutableListOf<String>()
     private val shown = mutableListOf<TextFieldValue>()
     private val focus = mutableListOf<Boolean>()
     private val requester = FocusRequester()
@@ -72,7 +74,10 @@ class ComposerFieldTest {
             SemaphoreTheme(STORY_THEMES.first().palette) {
                 KitRoot {
                     ComposerField(
-                        value, { value = it }, "Message #general", maxLines = maxLines, canSend = true, onSend = { sends++ },
+                        value, { value = it }, "Message #general", maxLines = maxLines, canSend = true, onSend = {
+                            sends++
+                            sent += value.text
+                        },
                         focusRequester = requester, onFocusChanged = { focus += it }, onShown = { shown += it },
                         onContent = if (pictures) { content -> received += content.uris } else null,
                     )
@@ -128,10 +133,9 @@ class ComposerFieldTest {
     @Test
     fun aKeptDraftIsThereWithItsCaret() {
         show(TextFieldValue("kept draft", TextRange(4)))
-        field().performClick()
+        rule.runOnUiThread { requester.requestFocus() }
         type("!")
-        // A click puts the caret where it lands, so only the words are checked.
-        assertEquals(11, value.text.length)
+        assertField("kept! draft", 5)
     }
 
     @Test
@@ -286,6 +290,40 @@ class ComposerFieldTest {
     private fun paste() {
         field().performSemanticsAction(SemanticsActions.PasteText)
         rule.waitForIdle()
+    }
+
+    @Test
+    fun theKeyboardsComposingWordsAreReportedAsTheyChange() {
+        show()
+        field().performClick()
+        rule.waitForIdle()
+        val keyboard = inputConnection().second
+        rule.runOnUiThread { keyboard.setComposingText("hel", 1) }
+        rule.waitForIdle()
+        assertField("hel")
+        rule.runOnUiThread { keyboard.setComposingText("hello", 1) }
+        rule.waitForIdle()
+        // The word is still the keyboard's after the caller has drawn it, so it is replaced, not added to.
+        assertField("hello")
+        rule.runOnUiThread {
+            keyboard.commitText("help", 1)
+        }
+        rule.waitForIdle()
+        assertField("help")
+    }
+
+    @Test
+    fun aKeystrokeTheCallerHasNotHeardOfGoesBeforeSend() {
+        show()
+        field().performClick()
+        rule.waitForIdle()
+        val keyboard = inputConnection().second
+        val send = checkNotNull(rule.onNodeWithContentDescription(ComposerText.SEND).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        rule.runOnUiThread {
+            keyboard.commitText("late", 1)
+            send()
+        }
+        assertEquals(listOf("late"), sent)
     }
 
     private fun clipboard(clip: ClipData) =

@@ -115,7 +115,30 @@ object ComposerText {
  * What was pasted, dropped or sent by the keyboard into the field that isn't words: the [uris] to
  * read, and what keeps them readable, to [hold] until they have been copied.
  */
-class ReceivedContent(val uris: List<Uri>, val hold: Any)
+class ReceivedContent(
+    val uris: List<Uri>,
+    val hold: Any,
+    /** The picture type the paste says it holds, for a sender that doesn't say each one's. */
+    val mimeType: String? = null,
+)
+
+/** Lets what sits beside the field (suggestions, the emoji panel) work on what is typed right now. */
+class ComposerFieldHandle {
+    internal var flushing: () -> Unit = {}
+    internal var editing: ((TextFieldValue) -> TextFieldValue) -> Unit = {}
+
+    /** Tells the field's caller of a keystroke it hasn't heard of yet. */
+    fun flush() = flushing()
+
+    /** Changes what the field holds at this moment, and tells the caller. */
+    fun edit(change: (TextFieldValue) -> TextFieldValue) = editing(change)
+}
+
+/** Puts [value] in the field. This empties the field's undo history: the public API has no undoable way. */
+private fun TextFieldState.put(value: TextFieldValue) = edit {
+    if (!asCharSequence().contentEquals(value.text)) replace(0, length, value.text)
+    selection = value.selection
+}
 
 /** What the field and its caller last agreed the field holds. */
 private class Agreed(var value: TextFieldValue)
@@ -163,6 +186,7 @@ fun ComposerField(
      */
     counter: Int? = null,
     onContent: ((ReceivedContent) -> Unit)? = null,
+    handle: ComposerFieldHandle? = null,
 ) {
     val state = remember { TextFieldState(value.text, value.selection) }
     val agreed = remember { Agreed(value) }
@@ -180,13 +204,15 @@ fun ComposerField(
     }
     LaunchedEffect(state) { snapshotFlow { state.text.toString() to state.selection }.collect { report() } }
     SideEffect {
+        handle?.flushing = report
+        handle?.editing = { change ->
+            state.put(change(TextFieldValue(state.text.toString(), state.selection)))
+            report()
+        }
         // The caller set something else (a picked mention, a sent draft, another conversation's).
         if (value.text != agreed.value.text || value.selection != agreed.value.selection) {
             agreed.value = value
-            state.edit {
-                if (!asCharSequence().contentEquals(value.text)) replace(0, length, value.text)
-                selection = value.selection
-            }
+            state.put(value)
         }
         onShown?.invoke(value)
     }
@@ -204,7 +230,12 @@ fun ComposerField(
                 }
                 uri != null
             }
-            if (uris.isNotEmpty()) receive?.invoke(ReceivedContent(uris, content))
+            if (uris.isNotEmpty()) {
+                val described = content.clipMetadata.clipDescription
+                val picture = (0 until described.mimeTypeCount).map(described::getMimeType)
+                    .firstOrNull { it.startsWith("image/") && '*' !in it }
+                receive?.invoke(ReceivedContent(uris, content, picture))
+            }
             if (words.isNotEmpty()) {
                 state.edit {
                     val at = selection.min
