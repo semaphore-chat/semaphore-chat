@@ -350,7 +350,7 @@ export interface ChannelPresetData {
   revision?: string;
   /** What this server accepts in an overwrite; undefined before it loads. */
   overridableActions?: readonly string[];
-  /** For a public channel: how many on its list would stay if it were made private; undefined before it loads. */
+  /** For a public channel: how many on its list would stay if it were made private; undefined before it loads and for a private channel. */
   keptOnListCount?: number;
   refetch(): void;
   /** Loads the stored set and the roles again; null when that fails. */

@@ -41,11 +41,11 @@ const CARDS: readonly { id: PresetCard; label: string; description: string }[] =
   { id: 'ANNOUNCEMENT', label: 'Announcement', description: 'Only chosen roles post. Everyone can react.' },
 ];
 
-/** What making a channel private keeps of its list. */
-function listKept(count: number): string {
+/** What making a channel private keeps of its list. No count: someone else made it private meanwhile. */
+function listKept(count: number | undefined): string {
   if (count === 0) return 'No one already on its list keeps seeing it.';
   if (count === 1) return '1 person already on its list keeps seeing it.';
-  return `${count} people already on its list keep seeing it.`;
+  return `${count === undefined ? 'People' : `${count} people`} already on its list keep seeing it.`;
 }
 
 export interface ChannelPermissionsPanelProps {
@@ -132,7 +132,7 @@ export function ChannelPermissionsPanel({
       <Alert severity="warning">
         <span style={{ overflowWrap: 'anywhere' }}>
           {`After you save: ${audience}`}
-          {privacyChanged && isPrivate && ` ${listKept(data.keptOnListCount ?? 0)} The instance owner always sees it.`}
+          {privacyChanged && isPrivate && ` ${listKept(data.keptOnListCount)} The instance owner always sees it.`}
           {history && ` ${history}`}
         </span>
       </Alert>

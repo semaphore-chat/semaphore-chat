@@ -142,7 +142,7 @@ export const loungeCommunityHandlers: HttpHandler[] = [
   ),
   loungeBulkPresence(),
   http.get(`/api/presence/community/${COMMUNITY}`, () =>
-    HttpResponse.json({ communityId: COMMUNITY, onlineUserIds: ONLINE, onlineCount: ONLINE.length, memberCount: Object.keys(PEOPLE).length }),
+    HttpResponse.json({ communityId: COMMUNITY, onlineUserIds: ONLINE, idleUserIds: [], onlineCount: ONLINE.length, memberCount: Object.keys(PEOPLE).length }),
   ),
 ];
 

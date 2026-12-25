@@ -253,6 +253,12 @@ describe('EditChannelDialog, who can see a private channel', () => {
     await permissions(none.user);
     await none.user.click(privacy());
     expect(screen.getByRole('alert')).toHaveTextContent('No one already on its list keeps seeing it.');
+    none.unmount();
+    // No count: someone else made it private meanwhile
+    const unknown = open();
+    await permissions(unknown.user);
+    await unknown.user.click(privacy());
+    expect(screen.getByRole('alert')).toHaveTextContent('People already on its list keep seeing it.');
   });
 
   it('keeps the View entries when a preset is chosen', async () => {
