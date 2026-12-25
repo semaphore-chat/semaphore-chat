@@ -46,22 +46,6 @@ describe('WsLoggingExceptionFilter', () => {
   });
 
   describe('catch', () => {
-    it('should log WsException with message and stack', () => {
-      const exception = new WsException('Test WebSocket exception');
-      const loggerSpy = jest
-        .spyOn(filter['logger'], 'error')
-        .mockImplementation();
-
-      filter.catch(exception, mockHost);
-
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(
-          'WebSocket WsException: Test WebSocket exception',
-        ),
-        expect.any(String),
-      );
-    });
-
     it('sends validation failures from the global pipe as a WsException with the class-validator errors', () => {
       const validationErrors = [
         {
@@ -86,8 +70,8 @@ describe('WsLoggingExceptionFilter', () => {
         validationErrors,
       );
       expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining('WebSocket WsException'),
-        expect.any(String),
+        expect.stringContaining('code=VALIDATION_FAILED'),
+        undefined,
       );
     });
 
@@ -227,159 +211,126 @@ describe('WsLoggingExceptionFilter', () => {
       );
     });
 
-    it('should log standard Error with message and stack', () => {
-      const exception = new Error('Standard error message');
-      const loggerSpy = jest
-        .spyOn(filter['logger'], 'error')
-        .mockImplementation();
+    describe('the log', () => {
+      const userId = '11111111-1111-4111-8111-111111111111';
+      const channelId = '22222222-2222-4222-8222-222222222222';
+      const parentMessageId = '33333333-3333-4333-8333-333333333333';
+      const secret = 'the words of the message';
+      const payload = {
+        channelId,
+        parentMessageId,
+        directMessageGroupId: secret,
+        messageId: null,
+        spans: [{ type: 'PLAINTEXT', text: secret }],
+        other: secret,
+      };
+      let logged: jest.SpyInstance;
 
-      filter.catch(exception, mockHost);
+      beforeEach(() => {
+        // Every Nest logger, BaseWsExceptionFilter's own included
+        logged = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+        const ws = mockHost.switchToWs() as unknown as {
+          getData: jest.Mock;
+          getPattern: jest.Mock;
+        };
+        ws.getData.mockReturnValue(payload);
+        ws.getPattern.mockReturnValue('sendMessage');
+        mockClient.handshake = { user: { id: userId }, auth: {} };
+      });
 
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining('WebSocket Error: Standard error message'),
-        exception.stack,
-      );
-    });
+      afterEach(() => logged.mockRestore());
 
-    it('should log unknown exception as JSON', () => {
-      const exception = { custom: 'exception', code: 500 };
-      const loggerSpy = jest
-        .spyOn(filter['logger'], 'error')
-        .mockImplementation();
+      const output = () => JSON.stringify(logged.mock.calls);
+      const context = `event=sendMessage user=${userId}`;
+      const ids = `channelId=${channelId} parentMessageId=${parentMessageId}`;
 
-      filter.catch(exception, mockHost);
-
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining('WebSocket Unknown Exception'),
-        undefined,
-      );
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(JSON.stringify(exception)),
-        undefined,
-      );
-    });
-
-    it('should include WebSocket data in log message for WsException', () => {
-      const exception = new WsException('Test exception');
-      const loggerSpy = jest
-        .spyOn(filter['logger'], 'error')
-        .mockImplementation();
-
-      filter.catch(exception, mockHost);
-
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Data: {"event":"test","data":{"foo":"bar"}}'),
-        expect.any(String),
-      );
-    });
-
-    it('should include WebSocket data in log message for Error', () => {
-      const exception = new Error('Test error');
-      const loggerSpy = jest
-        .spyOn(filter['logger'], 'error')
-        .mockImplementation();
-
-      filter.catch(exception, mockHost);
-
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Data: {"event":"test","data":{"foo":"bar"}}'),
-        exception.stack,
-      );
-    });
-
-    it('should include WebSocket data in log message for unknown exception', () => {
-      const exception = 'string exception';
-      const loggerSpy = jest
-        .spyOn(filter['logger'], 'error')
-        .mockImplementation();
-
-      filter.catch(exception, mockHost);
-
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Data: {"event":"test","data":{"foo":"bar"}}'),
-        undefined,
-      );
-    });
-
-    it('should handle null exception', () => {
-      const loggerSpy = jest
-        .spyOn(filter['logger'], 'error')
-        .mockImplementation();
-
-      filter.catch(null, mockHost);
-
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining('WebSocket Unknown Exception: null'),
-        undefined,
-      );
-    });
-
-    it('should handle undefined exception', () => {
-      const loggerSpy = jest
-        .spyOn(filter['logger'], 'error')
-        .mockImplementation();
-
-      filter.catch(undefined, mockHost);
-
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining('WebSocket Unknown Exception'),
-        undefined,
-      );
-    });
-
-    it('should handle different WebSocket data types', () => {
-      const testCases = [
-        { data: { array: [1, 2, 3] }, desc: 'array in data' },
-        { data: null, desc: 'null data' },
-        { data: undefined, desc: 'undefined data' },
-        { data: 'string data', desc: 'string data' },
-        { data: 123, desc: 'number data' },
-      ];
-
-      for (const testCase of testCases) {
-        mockHost.switchToWs = jest.fn().mockReturnValue({
-          getData: jest.fn().mockReturnValue(testCase.data),
-          getClient: jest.fn().mockReturnValue(mockClient),
-          getPattern: jest.fn(),
-        });
-
-        const exception = new Error(`Test with ${testCase.desc}`);
-        const loggerSpy = jest
-          .spyOn(filter['logger'], 'error')
-          .mockImplementation();
-
-        filter.catch(exception, mockHost);
-
-        expect(loggerSpy).toHaveBeenCalledWith(
-          expect.stringContaining('WebSocket Error'),
-          expect.any(String),
+      it('has the event, who, the status, code and ids of a refused send', () => {
+        filter.catch(
+          new ForbiddenException({
+            message: `No: ${secret}`,
+            errorCode: ErrorCode.SLOWMODE,
+          }),
+          mockHost,
         );
 
-        jest.clearAllMocks();
-      }
-    });
+        expect(logged.mock.calls).toEqual([
+          [
+            `WebSocket error: ${context} status=403 code=SLOWMODE ${ids}`,
+            undefined,
+          ],
+        ]);
+        // The sender still gets its own payload back
+        expect(mockClient.emit).toHaveBeenCalledWith(
+          'exception',
+          expect.objectContaining({
+            cause: { pattern: 'sendMessage', data: payload },
+          }),
+        );
+      });
 
-    it('should handle complex nested exception objects', () => {
-      const exception = {
-        message: 'Complex error',
-        nested: {
-          level: 1,
-          data: { level: 2, array: [1, 2, 3] },
+      it('leaves out what a validation failure quotes', () => {
+        filter.catch(
+          new ValidationFailedException(
+            [{ property: 'spans', value: secret, children: [] }],
+            [secret],
+          ),
+          mockHost,
+        );
+
+        expect(output()).not.toContain(secret);
+        expect(output()).toContain(
+          `${context} status=400 code=VALIDATION_FAILED ${ids}`,
+        );
+      });
+
+      it('has where an unexpected error was thrown, without its message', () => {
+        const error = Object.assign(new Error(`bad query:\n  ${secret}`), {
+          code: 'P2003',
+        });
+        filter.catch(error, mockHost);
+
+        expect(logged).toHaveBeenCalledTimes(1);
+        expect(output()).not.toContain(secret);
+        expect(output()).toContain(`${context} error=Error code=P2003 ${ids}`);
+        expect(logged.mock.calls[0]).toEqual([
+          expect.any(String),
+          expect.stringContaining('ws-exception.filter.spec.ts'),
+        ]);
+        expect(mockClient.emit).toHaveBeenCalledWith('exception', {
+          status: 'error',
+          message: 'Internal server error',
+          errorCode: ErrorCode.INTERNAL,
+          retryable: true,
+          cause: { pattern: 'sendMessage', data: payload },
+        });
+      });
+
+      it.each([
+        ['an object', { detail: secret }],
+        ['a string', secret],
+        ['null', null],
+        ['undefined', undefined],
+      ])('says nothing about %s that was thrown', (_name, thrown) => {
+        filter.catch(thrown, mockHost);
+
+        expect(logged.mock.calls).toEqual([
+          [`WebSocket error: ${context} error=unknown ${ids}`, undefined],
+        ]);
+      });
+
+      it.each([null, undefined, 'text', 123, [channelId]])(
+        'logs no ids from a payload that is %p',
+        (data) => {
+          (
+            mockHost.switchToWs() as unknown as { getData: jest.Mock }
+          ).getData.mockReturnValue(data);
+
+          filter.catch(new WsException(secret), mockHost);
+
+          expect(logged.mock.calls).toEqual([
+            [`WebSocket error: ${context} code=unknown`, undefined],
+          ]);
         },
-      };
-      const loggerSpy = jest
-        .spyOn(filter['logger'], 'error')
-        .mockImplementation();
-
-      filter.catch(exception, mockHost);
-
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining('WebSocket Unknown Exception'),
-        undefined,
-      );
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(JSON.stringify(exception)),
-        undefined,
       );
     });
   });
