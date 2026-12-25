@@ -813,6 +813,26 @@ class LiveKitMediaEngineTest {
         assertEquals(MediaStatus.Connected, core.reports.last().second.status)
     }
 
+    /** Rejoining an empty DM room would ring the other person, so there a closed room is the end. */
+    @Test
+    fun aClosedDmRoomEndsTheCall() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore().apply { dm = true }
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 1u)
+
+        val closed = DisconnectReason.ROOM_CLOSED
+        gateway.drop(closed.name, rejoinable = rejoinable(closed), serverEnded = serverMeantIt(closed))
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertEquals("no rejoin", 1, gateway.connects.size)
+        assertTrue("and asks core for no token", core.tokens.isEmpty())
+        assertEquals(MediaStatus.Disconnected("ROOM_CLOSED"), core.reports.last().second.status)
+    }
+
     @Test
     fun aDuplicateIdentityEndsTheCallInsteadOfRejoining() = runTest {
         val gateway = FakeRoomGateway()

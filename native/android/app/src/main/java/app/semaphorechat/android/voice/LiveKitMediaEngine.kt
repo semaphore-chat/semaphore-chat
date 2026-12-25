@@ -4,6 +4,7 @@ package app.semaphorechat.android.voice
 
 import app.semaphorechat.android.AppLog
 import app.semaphorechat.android.screens.CallSoundboardText
+import io.livekit.android.events.DisconnectReason
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -38,14 +39,19 @@ import uniffi.semaphore.MediaStatus
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.Reception
 import uniffi.semaphore.VideoDemand
+import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.MicStart
 import uniffi.semaphore.VideoTrackView
 import uniffi.semaphore.WatchedStream
 
-/** What the engine needs from core: the reports it reads, and the token a rejoin takes. */
+/**
+ * What the engine needs from core: the reports it reads, the token a rejoin takes, and whether
+ * the call is a DM's.
+ */
 interface MediaEngineCore {
     fun ingestMediaReport(call: ULong, report: MediaReport)
     suspend fun voiceToken(): String
+    fun inDmCall(): Boolean
 }
 
 /**
@@ -62,6 +68,8 @@ class SemaphoreMediaCore(private val core: SemaphoreCore) : MediaEngineCore {
         core.ingestMediaReport(call, report)
 
     override suspend fun voiceToken(): String = core.voiceToken()
+
+    override fun inDmCall(): Boolean = core.voice().room is VoiceRoom.Dm
 }
 
 /**
@@ -904,14 +912,17 @@ class LiveKitMediaEngine(
                 startSettle()
             }
             is RoomGateway.Event.Disconnected -> {
+                // A closed DM room is the call's end: rejoining an empty one would ring the other
+                // person.
+                val closedDm = event.reason == DisconnectReason.ROOM_CLOSED.name && core.inDmCall()
                 if (leaving) {
                     link = Link.Disconnected(event.reason)
-                } else if (event.rejoinable && canRejoin(event)) {
+                } else if (event.rejoinable && !closedDm && canRejoin(event)) {
                     endSound()
                     endSettle()
                     startRejoin()
                     return
-                } else if (event.serverEnded &&
+                } else if ((event.serverEnded || closedDm) &&
                     (link is Link.Connected || link is Link.Reconnecting)
                 ) {
                     // The server ended the call: stop a rejoin in progress and stand it down. The

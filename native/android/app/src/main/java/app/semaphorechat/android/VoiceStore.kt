@@ -81,6 +81,7 @@ import uniffi.semaphore.WatchKind
 import uniffi.semaphore.WatchedStream
 import uniffi.semaphore.JoinFailure
 import uniffi.semaphore.VoiceDiagnosticsView
+import uniffi.semaphore.VoiceEnded
 import app.semaphorechat.android.screens.CallDetailsModel
 import app.semaphorechat.android.screens.JoinFailureNotice
 import kotlinx.coroutines.CancellationException
@@ -564,6 +565,12 @@ class VoiceStore(
      */
     @Volatile
     private var askedRoom: Pair<String, String>? = null
+
+    /**
+     * Core's ending and the name it was first shown under: a later read keeps it, whatever room
+     * was asked for since, so a dismissed notice stays equal to itself.
+     */
+    private var endedName: Pair<VoiceEnded, String>? = null
     @Volatile
     private var lastMicAllowed = true
 
@@ -1765,9 +1772,13 @@ class VoiceStore(
                     ended.options
                 }
                 val endedRoom = voiceRoomRef(ended.room, communityId)
-                val name = askedRoom?.takeIf { it.first == endedRoom.id }?.second ?: callRoomName
+                val name = endedName?.takeIf { it.first == ended }?.second
+                    ?: askedRoom?.takeIf { it.first == endedRoom.id }?.second
+                    ?: callRoomName
+                endedName = ended to name
                 EndedCall(voiceEndedModel(ended, name), endedRoom, options)
             }
+            if (view.ended == null) endedName = null
             // A notice the user dismissed stays dismissed while core still holds the same ending.
             endedState.value = ended?.takeIf { it != dismissed && answering == null }
             currentRoom = null

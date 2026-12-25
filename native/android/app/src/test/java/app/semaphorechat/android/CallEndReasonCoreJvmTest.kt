@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import app.semaphorechat.android.voice.FakeRoomGateway
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.MediaEngineCore
+import app.semaphorechat.android.voice.SemaphoreMediaCore
 import app.semaphorechat.android.voice.VoiceLog
 import app.semaphorechat.android.voice.serverMeantIt
 import app.semaphorechat.android.voice.rejoinable
@@ -67,6 +68,7 @@ class CallEndReasonCoreJvmTest {
             core?.ingestMediaReport(call, report)
         }
         override suspend fun voiceToken(): String = core!!.voiceToken()
+        override fun inDmCall(): Boolean = SemaphoreMediaCore(core!!).inDmCall()
     }
 
     private fun until(what: String, condition: () -> Boolean) {

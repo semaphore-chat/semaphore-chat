@@ -970,6 +970,7 @@ class VoiceStoreTest {
             object : app.semaphorechat.android.voice.MediaEngineCore {
                 override fun ingestMediaReport(call: ULong, report: uniffi.semaphore.MediaReport) = Unit
                 override suspend fun voiceToken(): String = "token"
+                override fun inDmCall(): Boolean = false
             },
             backgroundScope,
             app.semaphorechat.android.voice.VoiceLog { _, _ -> },
@@ -1473,6 +1474,35 @@ class VoiceStoreTest {
         // And it stays so at a later read of the same view.
         voiceChanged(core, core.view)
         assertEquals("Squad Up", voice.ended.value!!.model.roomName)
+    }
+
+    /** The dismissed ending is still core's when another room is asked for and nothing is joined. */
+    @Test
+    fun aDismissedEndingStaysDismissedThroughAnAnswerThatJoinsNothing() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        core.view = disconnected(
+            ended = VoiceEnded(
+                VoiceRoom.Channel("vc-squad", "c-couch"), reason = VoiceEndReason.PARTICIPANT_REMOVED,
+                whileReconnecting = false, error = "PARTICIPANT_REMOVED", options = VoiceJoinOptions(muted = false, deafened = false),
+            ),
+        )
+        core.joinFails = "the call was left while joining"
+        voice.joinPrejoin(muted = false, micAllowed = true)
+        runCurrent()
+        assertEquals("Squad Up", voice.ended.value!!.model.roomName)
+        voice.dismissEnded()
+        runCurrent()
+
+        core.others = false
+        backgroundScope.launch { voice.joinAnsweredDm("dm-1", "Priya", video = false, micAllowed = true) }
+        runCurrent()
+        assertTrue("nothing was joined", core.dmJoins.isEmpty())
+        assertNull(voice.ended.value)
+        voiceChanged(core, core.view)
+        assertNull(voice.ended.value)
     }
 
     @Test
