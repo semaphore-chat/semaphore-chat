@@ -77,6 +77,8 @@ class DevicePictureInPictureTest {
             .edit().putBoolean(NotificationPermission.ASKED, true).commit()
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         context.getSystemService(NotificationManager::class.java).cancelAll()
+        // The fake server counts its ids afresh for each test; the app remembers the ones it alerted.
+        context.getSharedPreferences("friend-request-alerts", Context.MODE_PRIVATE).edit().clear().commit()
         runBlocking { SemaphoreHost.shutdownForTest() }
         listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
     }
