@@ -493,6 +493,19 @@ class MediaViewerJvmTest {
         assertFalse(tooBig.saveTo(Uri.fromFile(target), "f"))
     }
 
+    /** Saving streams to the picked place, so it has no size limit of its own. */
+    @Test
+    fun aFileTooBigToOpenIsStillSaved() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val target = File(app.cacheDir, "huge.bin")
+        // A server's size over the limit for opening, without the bytes to go with it.
+        val huge = FileRanges { _, start, _ ->
+            FileRange(ByteArray(if (start == 0L) 16 else 0), (MAX_OPEN_BYTES + 1).toULong())
+        }
+        assertTrue(MediaSaver(app.contentResolver, huge).saveTo(Uri.fromFile(target), "f"))
+        assertEquals(16L, target.length())
+    }
+
     @Test
     fun picturesAndVideosGoToTheirOwnGalleryFolders() {
         assertEquals("Pictures/Semaphore Chat", galleryFolder(video = false))

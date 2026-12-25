@@ -25,12 +25,13 @@ fun galleryFolder(video: Boolean): String = if (video) "Movies/Semaphore Chat" e
  * The viewer's Save: a sent picture or video copied through core's `file_range` straight into
  * the gallery ([saveToGallery], Android 10 and up, as Discord does), or into a file the system's
  * save picker gave ([saveTo], Android 8 and 9: no storage permission either way). The bytes
- * stream in [OPEN_CHUNK] pieces; a file over [maxBytes] or a failed read leaves nothing behind.
+ * stream in [OPEN_CHUNK] pieces, whatever the file's size; a failed read leaves nothing behind.
  */
 class MediaSaver(
     private val resolver: ContentResolver,
     private val ranges: FileRanges,
-    private val maxBytes: Long = MAX_OPEN_BYTES,
+    /** No limit: the bytes go to the place the reader picked, not to the cache. */
+    private val maxBytes: Long = Long.MAX_VALUE,
 ) {
     /** Saves to the gallery; says whether it did, and [why] not when that can be worded. */
     @RequiresApi(Build.VERSION_CODES.Q)
