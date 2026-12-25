@@ -134,7 +134,7 @@ private fun PermissionsFrame(
 @Composable
 private fun ConflictAlerts(model: ChannelPermissionsModel, info: ChannelPermissionsInfo, access: AccessModel, actions: ChannelPermissionsActions) {
     fun withStored(message: String) =
-        (listOf(message, ChannelPermissionsText.NOW_SAVED) + storedSetLines(info, access)).joinToString("\n")
+        (listOf(message, ChannelPermissionsText.NOW_SAVED) + access.storedLines).joinToString("\n")
     val useTheirs = AlertAction(ChannelPermissionsText.USE_THEIRS, actions.onUseTheirs)
     model.conflict?.let { message ->
         if (model.readingAgain) {
@@ -149,11 +149,11 @@ private fun ConflictAlerts(model: ChannelPermissionsModel, info: ChannelPermissi
 
 @Composable
 private fun Audience(access: AccessModel) {
-    val warning = audienceWarning(access)
+    val warning = access.audienceWarning
     if (warning != null) {
         Alert(AlertSeverity.Warning, warning)
     } else {
-        audienceNow(access)?.let { Text(it, tone = TextTone.Secondary) }
+        access.audienceNow?.let { Text(it, tone = TextTone.Secondary) }
     }
 }
 
@@ -176,13 +176,12 @@ private fun SimpleFields(model: ChannelPermissionsModel, info: ChannelPermission
         label = ChannelPermissionsText.PRESET,
         value = choice.card.name,
         onValueChange = { actions.onChoose(PresetCard.valueOf(it)) },
-        options = presetCards(access.storedCard, choice.card).map { card ->
-            val block = presetBlock(card, choice.card, info.missing[card].orEmpty())
+        options = access.cards.map { (card, block) ->
             RadioOption(
                 value = card.name,
                 label = card.title,
                 description = listOfNotNull(card.description, block?.takeIf { card != PresetCard.ModsOnly && card != choice.card }).joinToString("\n"),
-                enabled = block == null && (card.builds || card == choice.card),
+                enabled = block == null,
             )
         },
         enabled = editable,
@@ -190,7 +189,7 @@ private fun SimpleFields(model: ChannelPermissionsModel, info: ChannelPermission
     )
     when {
         choice.card == PresetCard.Normal -> {
-            val lockedOff = choice.membersCanAttach && !canTurnOffAttach(info)
+            val lockedOff = choice.membersCanAttach && !info.canTurnOffAttach
             Switch(
                 choice.membersCanAttach,
                 actions.onAttach,
@@ -200,7 +199,7 @@ private fun SimpleFields(model: ChannelPermissionsModel, info: ChannelPermission
                 modifier = Modifier.testTag(ChannelPermissionsTags.ATTACH),
             )
         }
-        choice.card.hasPosters -> Posters(model, info, access, actions)
+        choice.card == PresetCard.ReadOnly || choice.card == PresetCard.Announcement -> Posters(model, info, access, actions)
         choice.card == PresetCard.Custom -> CustomSummary(info, access)
     }
     ListRow(
@@ -266,7 +265,7 @@ private fun Posters(model: ChannelPermissionsModel, info: ChannelPermissionsInfo
 private fun CustomSummary(info: ChannelPermissionsInfo, access: AccessModel) {
     Card(modifier = Modifier.testTag(ChannelPermissionsTags.CUSTOM)) {
         Text(ChannelPermissionsText.CUSTOM_TITLE, variant = TextVariant.Name)
-        val lines = summarizeOverrides(access.overrides)
+        val lines = access.summary
         if (lines.isEmpty()) Text(ChannelPermissionsText.CUSTOM_NONE, tone = TextTone.Secondary)
         lines.forEach { Text(it) }
         if (info.editable) {
@@ -288,7 +287,6 @@ private fun AdvancedFields(
     actions: ChannelPermissionsActions,
 ) {
     val everyone = matrix.roleId == null
-    val roleName = info.roles.firstOrNull { it.id == matrix.roleId }?.name.orEmpty()
     fun target(id: String?, name: String) =
         SelectOption(id.orEmpty(), if (id in matrix.customTargets) "$name (custom)" else name)
     SelectField(
@@ -325,10 +323,10 @@ private fun AdvancedFields(
                             reason = row.reason,
                         )
                     }
-                    if (row.needsAllowFor.isNotEmpty()) {
+                    row.allowAboveWarning?.let {
                         Alert(
                             AlertSeverity.Warning,
-                            ChannelPermissionsText.allowAboveWarning(roleName, row.needsAllowFor),
+                            it,
                             action = AlertAction(ChannelPermissionsText.ALLOW_ABOVE) { actions.onAllowAbove(row.action) },
                         )
                     }
@@ -338,8 +336,7 @@ private fun AdvancedFields(
         if (group.id == "general") Audience(access)
     }
     if (matrix.hiddenSettings) Text(ChannelPermissionsText.hiddenSettings(everyone), tone = TextTone.Secondary)
-    val kept = info.roles.filter { it.id in access.keptRoleIds }.map { it.name }
-    if (kept.isNotEmpty()) Text(ChannelPermissionsText.keptFor(kept), tone = TextTone.Secondary)
+    access.keptNote?.let { Text(it, tone = TextTone.Secondary) }
     Button(
         if (everyone) ChannelPermissionsText.CLEAR_EVERYONE else ChannelPermissionsText.CLEAR_ROLE,
         onClick = actions.onClear,

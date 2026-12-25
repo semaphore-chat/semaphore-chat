@@ -4,9 +4,7 @@
 //! doesn't list stay in the rows. The draft and its Save are the editor's.
 
 use super::overrides::{ChannelOverrides, TargetSelect};
-use super::rules::{
-    action_group_label, channel_action_description, channel_action_label, lock_text, name_list,
-};
+use super::rules::action_group_label;
 use crate::kit::{
     Alert, Button, SelectField, Severity, TriState, TriStateValue, Variant, select_state, spacing,
     text,
@@ -16,17 +14,11 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::channel_presets::{
+    allow_above_warning, channel_action_description, channel_action_label, kept_for, lock_text,
+};
 use semaphore_core::commands::overwrites::{VIEW, target_of};
 use semaphore_core::model::{AccessPreview, MatrixRow, OverrideState};
-
-/// Who the save keeps allowed, for one role or several.
-pub(crate) fn kept_for(names: &[String]) -> String {
-    let rank = if names.len() == 1 { "ranks" } else { "rank" };
-    format!(
-        "Kept for {}, which {rank} at or above yours.",
-        names.join(", ")
-    )
-}
 
 fn tri(state: OverrideState) -> TriStateValue {
     match state {
@@ -187,11 +179,7 @@ impl ChannelOverrides {
             Alert::new(
                 SharedString::from(format!("matrix-above-{}", row.action)),
                 Severity::Warning,
-                format!(
-                    "People ranked at or above you who also have {} would lose this, so the save would be refused. It can be allowed for {} too.",
-                    role_name.unwrap_or_default(),
-                    name_list(&row.needs_allow_for)
-                ),
+                allow_above_warning(role_name.unwrap_or_default(), &row.needs_allow_for),
             )
             .action("Allow it for them", move |_, cx| {
                 entity

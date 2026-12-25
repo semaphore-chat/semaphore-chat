@@ -194,7 +194,7 @@ private fun InvitesHost(
     val ui = rememberCoroutineScope()
     val now = System.currentTimeMillis()
     val rows = when (val invites = state.invites) {
-        is Load.Ready -> Load.Ready(invites.value.map { inviteRow(it, store.link(it.code), now) })
+        is Load.Ready -> Load.Ready(invites.value.map { inviteRow(it, communityInviteStatus(it, now), store.link(it.code)) })
         is Load.Failed -> invites
         Load.Loading -> Load.Loading
     }

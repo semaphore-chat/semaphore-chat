@@ -52,14 +52,16 @@ private const val LONG_NAME = "Someone With A Display Name Long Enough To Never 
 private val TIMEOUT_PRESETS = listOf(60, 300, 600, 3_600, 86_400, 604_800)
 private val BAN_PRESETS = listOf(3_600, 86_400, 604_800, 2_592_000)
 
-private val ALL = ModerationTarget(canKick = true, canTimeout = true, canRemoveTimeout = true, canBan = true)
+private val ALL = ModerationTarget(kick = null, timeout = null, removeTimeout = null, ban = null)
+
+private val OUTRANKED = ModerationTarget(kick = Blocked.Rank, timeout = Blocked.Rank, ban = Blocked.Rank)
 
 private fun group(target: ModerationTarget) = memberModeration(Load.Ready(target), FORMAT)
 
 /** As someone with UPDATE_MEMBER sees it: Manage roles too (#1188). */
 private fun withRoles(target: ModerationTarget) = memberModeration(Load.Ready(target), FORMAT, assignRoles = true)
 
-private val ALL_ROLES = ALL.copy(canChangeRoles = true)
+private val ALL_ROLES = ALL.copy(changeRoles = null)
 
 @Composable
 private fun UnderChannel() = ChatScreen(
@@ -117,30 +119,30 @@ val MODERATION_STORIES: List<Story> = listOf(
     Story("moderation-profile") { Profile(group(ALL)) },
     Story("moderation-profile-timed-out") { Profile(group(ALL.copy(timedOutUntilMs = NOW + 60 * 60_000))) },
     Story("moderation-profile-timed-out-days") { Profile(group(ALL.copy(timedOutUntilMs = NOW + 3 * 86_400_000L))) },
-    Story("moderation-profile-outranked") { Profile(group(ModerationTarget(notAllowed = Blocked.Rank))) },
+    Story("moderation-profile-outranked") { Profile(group(OUTRANKED)) },
     Story("moderation-profile-timeout-only") {
-        Profile(group(ModerationTarget(canTimeout = true, kickNotAllowed = Blocked.Missing, banNotAllowed = Blocked.Missing)))
+        Profile(group(ModerationTarget(timeout = null)))
     },
     Story("moderation-profile-long-name") { Profile(group(ALL), KAI.copy(name = LONG_NAME)) },
     Story("moderation-group") { Group(group(ALL)) },
     Story("moderation-group-timed-out") { Group(group(ALL.copy(timedOutUntilMs = NOW + 3 * 86_400_000L))) },
-    Story("moderation-group-outranked") { Group(group(ModerationTarget(notAllowed = Blocked.Rank))) },
+    Story("moderation-group-outranked") { Group(group(OUTRANKED)) },
     Story("moderation-group-outranked-timed-out") {
-        Group(group(ModerationTarget(notAllowed = Blocked.Rank, canRemoveTimeout = true, timedOutUntilMs = NOW + 600_000)))
+        Group(group(OUTRANKED.copy(removeTimeout = null, timedOutUntilMs = NOW + 600_000)))
     },
     // Manage roles (#1188): with every action, alone, off for a higher rank, and on yourself.
     Story("moderation-profile-manage-roles") { Profile(withRoles(ALL_ROLES)) },
     Story("moderation-group-manage-roles") { Group(withRoles(ALL_ROLES)) },
-    Story("moderation-group-roles-only") { Group(withRoles(ModerationTarget(canChangeRoles = true, notAllowed = Blocked.Missing))) },
+    Story("moderation-group-roles-only") { Group(withRoles(ModerationTarget(changeRoles = null))) },
     Story("moderation-group-roles-outranked") {
-        Group(withRoles(ModerationTarget(notAllowed = Blocked.Rank, rolesNotAllowed = Blocked.Rank)))
+        Group(withRoles(OUTRANKED.copy(changeRoles = Blocked.Rank)))
     },
     Story("moderation-member-sheet-manage-roles") { Menu(withRoles(ALL_ROLES)) },
     Story("moderation-member-sheet-roles-outranked") {
-        Menu(withRoles(ModerationTarget(notAllowed = Blocked.Rank, rolesNotAllowed = Blocked.Rank)))
+        Menu(withRoles(OUTRANKED.copy(changeRoles = Blocked.Rank)))
     },
     Story("moderation-member-sheet-yourself") {
-        Menu(withRoles(ModerationTarget(notAllowed = Blocked.SelfTarget, rolesNotAllowed = Blocked.SelfTarget)), name = "Mira Chen")
+        Menu(withRoles(ModerationTarget(Blocked.SelfTarget, Blocked.SelfTarget, Blocked.SelfTarget, Blocked.SelfTarget, Blocked.SelfTarget)), name = "Mira Chen")
     },
     // The long press on a member row.
     Story("moderation-member-sheet") { Menu(group(ALL)) },

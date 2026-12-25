@@ -31,7 +31,7 @@ class ModerationStoreTest {
     private val bo = TargetKey("c1", "u-bo")
 
     private class Fake(private val scope: TestScope, private val start: Long) : ModerationBackend {
-        var target: Load<ModerationTarget> = Load.Ready(ModerationTarget(canKick = true, canTimeout = true, canBan = true))
+        var target: Load<ModerationTarget> = Load.Ready(ModerationTarget(kick = null, timeout = null, ban = null))
         var reads = 0
         val calls = mutableListOf<String>()
         var fails: String? = null
@@ -99,7 +99,7 @@ class ModerationStoreTest {
     @Test
     fun aTimeoutsEndAsksCoreToReadItAgainAtThatMoment() = runTest {
         val core = Fake(this, start)
-        core.target = Load.Ready(ModerationTarget(canRemoveTimeout = true, timedOutUntilMs = start + 10 * 60_000))
+        core.target = Load.Ready(ModerationTarget(removeTimeout = null, timedOutUntilMs = start + 10 * 60_000))
         val store = ModerationStore(core, backgroundScope)
         store.watch(bo)
         advanceTimeBy(10 * 60_000 - 1)
@@ -162,7 +162,7 @@ class ModerationStoreTest {
         val core = Fake(this, start)
         val end = start + 10 * 60_000
         // The server still reports the same end after this device's clock passes it.
-        core.target = Load.Ready(ModerationTarget(canRemoveTimeout = true, timedOutUntilMs = end))
+        core.target = Load.Ready(ModerationTarget(removeTimeout = null, timedOutUntilMs = end))
         val store = ModerationStore(core, backgroundScope)
         core.onElapsed = { store.refresh(setOf(ViewKey.ModerationTarget("c1", "u-bo")), requested = false, signedIn = true) }
         store.watch(bo)
@@ -172,7 +172,7 @@ class ModerationStoreTest {
         runCurrent()
         assertEquals(listOf("c1" to end, "c1" to end + 30_000), core.elapsed)
         // The server catches up: no timeout, no more asks.
-        core.target = Load.Ready(ModerationTarget(canTimeout = true))
+        core.target = Load.Ready(ModerationTarget(timeout = null))
         advanceTimeBy(60 * 60_000)
         runCurrent()
         assertEquals(listOf("c1" to end, "c1" to end + 30_000, "c1" to end + 150_000), core.elapsed)

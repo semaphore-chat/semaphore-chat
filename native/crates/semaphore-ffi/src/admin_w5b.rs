@@ -2,10 +2,12 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
+use semaphore_core::channel_presets::{self, PresetChoice};
 use semaphore_core::commands::overwrites::{
     ACCESS_CONFLICT_NOTHING_LEFT, ROLE_LOADING, SAVED_CHANNEL_NOT_PERMISSIONS,
     SAVED_PERMISSIONS_NOT_CHANNEL,
 };
+use semaphore_core::invites::{InviteFacts, InviteStatus};
 use semaphore_core::model::{
     AccessBase, AccessDraft, AccessMatrix, AccessPreview, AdminOp, BanDuration, BanListView,
     BanRequest, BanRow, ChannelOverwritesView, ChannelPreset, ColourChange, CommunityCaps,
@@ -16,6 +18,7 @@ use semaphore_core::model::{
     RoleMembersView, RolePatch, RoleRow, RolesView, TimeoutListView, TimeoutRequest, TimeoutRow,
     UserView, ViewRole,
 };
+use semaphore_core::moderation::{self, MemberAction};
 
 #[derive(uniffi::Record)]
 pub struct AccessTexts {
@@ -693,4 +696,139 @@ impl SemaphoreCore {
     pub fn ban_presets_seconds(&self) -> Vec<u32> {
         semaphore_core::model::BAN_PRESETS_SECONDS.to_vec()
     }
+}
+
+// ---- Rules the apps share (`channel_presets`, `moderation`, `invites`). ----
+
+#[uniffi::remote(Record)]
+pub struct PresetChoice {
+    pub preset: ChannelPreset,
+    pub post_role_ids: Vec<String>,
+    pub members_can_attach: bool,
+}
+
+#[uniffi::export]
+pub fn presets_offered(stored: ChannelPreset, chosen: ChannelPreset) -> Vec<ChannelPreset> {
+    channel_presets::presets_offered(stored, chosen)
+}
+
+#[uniffi::export]
+pub fn preset_block(
+    preset: ChannelPreset,
+    chosen: ChannelPreset,
+    missing: Vec<String>,
+) -> Option<String> {
+    channel_presets::preset_block(preset, chosen, &missing)
+}
+
+#[uniffi::export]
+pub fn preset_builds(preset: ChannelPreset) -> bool {
+    channel_presets::preset_builds(preset)
+}
+
+#[uniffi::export]
+pub fn preset_has_posters(preset: ChannelPreset) -> bool {
+    channel_presets::preset_has_posters(preset)
+}
+
+#[uniffi::export]
+pub fn can_turn_off_attach(access: Vec<PresetAccess>) -> bool {
+    channel_presets::can_turn_off_attach(&access)
+}
+
+#[uniffi::export]
+pub fn choose_preset(
+    choice: PresetChoice,
+    preset: ChannelPreset,
+    default_posters: Vec<String>,
+) -> PresetChoice {
+    channel_presets::choose_preset(&choice, preset, &default_posters)
+}
+
+#[uniffi::export]
+pub fn toggle_poster(choice: PresetChoice, role_id: String) -> PresetChoice {
+    channel_presets::toggle_poster(&choice, &role_id)
+}
+
+#[uniffi::export]
+pub fn lock_text(reason: LockReason, action: String) -> String {
+    channel_presets::lock_text(reason, &action)
+}
+
+#[uniffi::export]
+pub fn channel_action_label(action: String) -> String {
+    channel_presets::channel_action_label(&action)
+}
+
+#[uniffi::export]
+pub fn summarize_overwrites(overwrites: Vec<OverwriteRow>) -> Vec<String> {
+    channel_presets::summarize(&overwrites)
+}
+
+#[uniffi::export]
+pub fn stored_set_lines(
+    summary: Vec<String>,
+    preset_name: Option<String>,
+    private: bool,
+) -> Vec<String> {
+    channel_presets::stored_set_lines(summary, preset_name.as_deref(), private)
+}
+
+#[uniffi::export]
+pub fn audience_warning(preview: AccessPreview) -> Option<String> {
+    channel_presets::audience_warning(&preview)
+}
+
+#[uniffi::export]
+pub fn audience_now(preview: AccessPreview) -> Option<String> {
+    channel_presets::audience_now(&preview)
+}
+
+#[uniffi::export]
+pub fn kept_for(names: Vec<String>) -> String {
+    channel_presets::kept_for(&names)
+}
+
+#[uniffi::export]
+pub fn allow_above_warning(role: String, names: Vec<String>) -> String {
+    channel_presets::allow_above_warning(&role, &names)
+}
+
+#[uniffi::remote(Enum)]
+pub enum MemberAction {
+    Kick,
+    Timeout,
+    RemoveTimeout,
+    Ban,
+    ChangeRoles,
+}
+
+#[uniffi::export]
+pub fn member_blocked(target: ModerationTargetView, action: MemberAction) -> Option<NotAllowed> {
+    moderation::member_blocked(&target, action)
+}
+
+#[uniffi::remote(Enum)]
+pub enum InviteStatus {
+    Active,
+    Expired,
+    MaxedOut,
+    Disabled,
+}
+
+#[uniffi::export]
+pub fn invite_status(
+    uses: u32,
+    max_uses: Option<u32>,
+    valid_until_ms: Option<i64>,
+    disabled: bool,
+    now_ms: i64,
+) -> InviteStatus {
+    InviteFacts {
+        uses,
+        max_uses,
+        valid_until_ms,
+        disabled,
+    }
+    .status(now_ms)
 }
