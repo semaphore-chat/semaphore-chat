@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.ConfirmDialog
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
@@ -136,4 +137,17 @@ fun updateRowShown(state: UpdateState, dismissed: String?, inCall: Boolean): Boo
 object UpdateBannerTags {
     const val BANNER = "update-banner"
     const val ACTION = "update-banner-action"
+}
+
+/** Asked before an install ends the process while an upload is still running. */
+@Composable
+fun UpdateUploadDialog(open: Boolean, onInstall: () -> Unit, onCancel: () -> Unit) {
+    ConfirmDialog(
+        open = open,
+        title = UpdateText.INSTALL_TITLE,
+        description = UpdateText.UPLOAD_RUNNING,
+        confirmLabel = UpdateText.INSTALL,
+        onConfirm = onInstall,
+        onCancel = onCancel,
+    )
 }

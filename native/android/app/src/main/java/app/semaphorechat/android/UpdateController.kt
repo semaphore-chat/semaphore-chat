@@ -14,6 +14,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +27,7 @@ import app.semaphorechat.android.screens.UPDATE_CHECK_INTERVAL_MS
 import app.semaphorechat.android.screens.UpdateInfo
 import app.semaphorechat.android.screens.UpdateMachine
 import app.semaphorechat.android.screens.UpdateState
+import app.semaphorechat.android.screens.UpdateText
 import app.semaphorechat.android.screens.offered
 import app.semaphorechat.android.screens.updateCheckDue
 import uniffi.semaphore_mobile.checkForUpdate
@@ -50,6 +52,14 @@ class UpdateController(
     private val publicKey: String? = BuildConfig.UPDATE_PUBLIC_KEY.ifBlank { null },
     private val check: suspend (String, String?, String, String, String) -> UpdateInfo? = ::checkWithCore,
     private val downloader: UpdateDownloader = UpdateDownloader(context),
+    /** A running call, as the update row sees it: installing ends the process, and the call with it. */
+    private val inCall: () -> Boolean = { SemaphoreHost.current()?.voice?.call?.value != null },
+    private val uploading: () -> Boolean = { SemaphoreHost.current()?.uploads?.uploading() == true },
+    private val fetch: suspend (UpdateInfo, String, (Long, Long) -> Unit) -> File = downloader::download,
+    private val verify: (File, UpdateInfo) -> String? = UpdateFiles::problem,
+    private val handOver: suspend (UpdateInstaller, File) -> Unit = { installer, file ->
+        withContext(Dispatchers.IO) { installer.install(file) }
+    },
 ) {
     val machine = UpdateMachine()
 
@@ -63,6 +73,14 @@ class UpdateController(
 
     /** The version whose row was closed: Settings > Updates still offers it. */
     val dismissed: StateFlow<String?> = _dismissed.asStateFlow()
+
+    private val _uploadQuestion = MutableStateFlow(false)
+
+    /** An install waits for [confirmInstall] or [cancelInstall], because an upload is running. */
+    val uploadQuestion: StateFlow<Boolean> = _uploadQuestion.asStateFlow()
+
+    /** What the question holds: the release, and its checked APK if it is already downloaded. */
+    private var held: Pair<UpdateInfo, File?>? = null
 
     /** The row's close button. A failed check names no version, so it is just cleared. */
     fun dismiss() {
@@ -161,24 +179,63 @@ class UpdateController(
             openInstallPermission(activity)
             return
         }
-        downloadAndInstall(activity, update)
+        startInstall(activity, update)
     }
 
     /** Back from the "install unknown apps" page: carry on with the download that was waiting. */
     fun onPermissionResult(activity: Activity) {
         val waiting = machine.state as? UpdateState.NeedsPermission ?: return
         if (UpdateInstaller.canInstall(context)) {
-            downloadAndInstall(activity, waiting.update)
+            startInstall(activity, waiting.update)
         }
     }
 
-    private fun downloadAndInstall(activity: Activity, update: UpdateInfo) {
+    /** The question's Install: what the upload is worth was said, so only a call still stops it. */
+    fun confirmInstall(activity: Activity) {
+        val (update, file) = held ?: return
+        cancelInstall()
+        if (download?.isActive == true) return
+        when {
+            inCall() -> refuseInCall(update)
+            file == null -> downloadAndInstall(activity, update, confirmed = true)
+            else -> download = scope.launch { install(activity, update, file) }
+        }
+    }
+
+    fun cancelInstall() {
+        held = null
+        _uploadQuestion.value = false
+    }
+
+    private fun startInstall(activity: Activity, update: UpdateInfo) {
+        cancelInstall()
+        when {
+            inCall() -> refuseInCall(update)
+            uploading() -> ask(update, null)
+            else -> downloadAndInstall(activity, update, confirmed = false)
+        }
+    }
+
+    /** As the desktop's "Restart to update" during a call: a failure that says why, with Try again. */
+    private fun refuseInCall(update: UpdateInfo) {
+        machine.failed(update, UpdateText.LEAVE_CALL)
+        publish()
+    }
+
+    private fun ask(update: UpdateInfo, file: File?) {
+        held = update to file
+        machine.heldBack(update)
+        publish()
+        _uploadQuestion.value = true
+    }
+
+    private fun downloadAndInstall(activity: Activity, update: UpdateInfo, confirmed: Boolean) {
         download?.cancel()
         download = scope.launch {
             machine.downloadStarted(update)
             publish()
             val file = try {
-                downloader.download(update, userAgent) { received, total ->
+                fetch(update, userAgent) { received, total ->
                     machine.downloadProgress(update, received, total)
                     publish()
                 }
@@ -189,50 +246,59 @@ class UpdateController(
             }
             machine.downloaded(update)
             publish()
-            val problem = withContext(Dispatchers.IO) { UpdateFiles.problem(file, update) }
+            val problem = withContext(Dispatchers.IO) { verify(file, update) }
             if (problem != null) {
                 file.delete()
                 machine.failed(update, problem)
                 publish()
                 return@launch
             }
-            machine.verified(update)
+            // A call or an upload may have started during the download.
+            when {
+                inCall() -> refuseInCall(update)
+                !confirmed && uploading() -> ask(update, file)
+                else -> install(activity, update, file)
+            }
+        }
+    }
+
+    private suspend fun install(activity: Activity, update: UpdateInfo, file: File) {
+        machine.verified(update)
+        publish()
+        // The grant can be taken away between the check and now.
+        if (!UpdateInstaller.canInstall(context)) {
+            machine.needsPermission(update)
             publish()
-            // The grant can be taken away between the check and now.
-            if (!UpdateInstaller.canInstall(context)) {
-                machine.needsPermission(update)
-                publish()
-                openInstallPermission(activity)
-                return@launch
-            }
-            val installing = UpdateInstaller(
-                context = context,
-                launchConfirmation = { confirm ->
-                    runCatching { activity.startActivity(confirm) }
-                },
-                onResult = { result ->
-                    scope.launch {
-                        when (result) {
-                            InstallResult.Installed -> {
-                                machine.idle()
-                                installer = null
-                            }
-                            // Android's confirmation is open; the status broadcast resumes us.
-                            InstallResult.AwaitingUser -> Unit
-                            is InstallResult.Failed -> {
-                                machine.failed(update, result.message)
-                                installer = null
-                            }
+            openInstallPermission(activity)
+            return
+        }
+        val installing = UpdateInstaller(
+            context = context,
+            launchConfirmation = { confirm ->
+                runCatching { activity.startActivity(confirm) }
+            },
+            onResult = { result ->
+                scope.launch {
+                    when (result) {
+                        InstallResult.Installed -> {
+                            machine.idle()
+                            installer = null
                         }
-                        publish()
+                        // Android's confirmation is open; the status broadcast resumes us.
+                        InstallResult.AwaitingUser -> Unit
+                        is InstallResult.Failed -> {
+                            machine.failed(update, result.message)
+                            installer = null
+                        }
                     }
-                },
-            )
-            installer = installing
-            runCatching { withContext(Dispatchers.IO) { installing.install(file) } }.onFailure { failure ->
-                machine.failed(update, failure.message ?: "Android couldn't start the install.")
-                publish()
-            }
+                    publish()
+                }
+            },
+        )
+        installer = installing
+        runCatching { handOver(installing, file) }.onFailure { failure ->
+            machine.failed(update, failure.message ?: "Android couldn't start the install.")
+            publish()
         }
     }
 

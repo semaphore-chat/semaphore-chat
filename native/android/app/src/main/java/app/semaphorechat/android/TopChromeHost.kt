@@ -36,6 +36,7 @@ import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.UpdateBanner
 import app.semaphorechat.android.screens.UpdateState
+import app.semaphorechat.android.screens.UpdateUploadDialog
 import app.semaphorechat.android.screens.busy
 import app.semaphorechat.android.screens.callBarStatus
 import app.semaphorechat.android.screens.micOff
@@ -96,6 +97,7 @@ internal fun TopChromeHost(
     val micUnpublished by voice.micUnpublished.collectOnMain()
     val updateState by updates.state.collectOnMain()
     val dismissedUpdate by updates.dismissed.collectOnMain()
+    val uploadQuestion by updates.uploadQuestion.collectOnMain()
     val connection by model.store.connection.collectOnMain()
     val activity = LocalContext.current.findActivity()
     val updateRetry: () -> Unit = {
@@ -158,6 +160,11 @@ internal fun TopChromeHost(
         }
     }
     TopChromeLayout(chrome, urgent, over = sheets, content = content)
+    UpdateUploadDialog(
+        uploadQuestion,
+        onInstall = { activity?.let(updates::confirmInstall) },
+        onCancel = updates::cancelInstall,
+    )
 }
 
 @Composable
