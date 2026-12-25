@@ -53,6 +53,18 @@ export async function lockUserForLogin(
 }
 
 /**
+ * Lock the provider settings row, first in a transaction that reads who can
+ * sign in how and then removes a way in: a save or a command turning password
+ * sign-in off holds the row while it checks for a linked owner. Without a row
+ * there is nothing to lock, so upsert it before the transaction.
+ */
+export async function lockOidcSettings(
+  tx: Prisma.TransactionClient,
+): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "OidcSettings" WHERE "id" = 1 FOR UPDATE`;
+}
+
+/**
  * Lock a user's link to the provider (shared) for a sign-in through it, so it
  * can't be removed before the sign-in's tokens are stored. Take it after the
  * user lock. A removal that commits first leaves nothing to lock.

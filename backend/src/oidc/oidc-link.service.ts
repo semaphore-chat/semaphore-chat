@@ -7,7 +7,11 @@ import {
 import { ErrorCode } from '@semaphore-chat/shared';
 import { accountBannedException } from '@/auth/account-status.util';
 import { AuthService } from '@/auth/auth.service';
-import { lockSessionToken, lockUserForLogin } from '@/auth/session-lock.util';
+import {
+  lockOidcSettings,
+  lockSessionToken,
+  lockUserForLogin,
+} from '@/auth/session-lock.util';
 import { DatabaseService } from '@/database/database.service';
 import { InstanceService } from '@/instance/instance.service';
 import type { Prisma } from '@prisma/client';
@@ -45,9 +49,9 @@ const passwordSignInOff = () =>
 /**
  * Linking and unlinking from a signed-in account.
  *
- * Lock order, shared with the settings' save and the admin commands: the
- * OidcSettings row, then the User row, then the session's token, then the
- * link.
+ * Lock order, shared with sign-ins, the settings' save, password resets and
+ * the admin commands: the OidcSettings row, then the User row, then the
+ * session's token, then the link.
  */
 @Injectable()
 export class OidcLinkService {
@@ -142,9 +146,8 @@ export class OidcLinkService {
       update: {},
     });
     const removed = await this.db.$transaction(async (tx) => {
-      // Before reading the switch: a save or a command turning passwords off
-      // holds this row, and checks for a linked owner while it does
-      await tx.$queryRaw`SELECT 1 FROM "OidcSettings" WHERE "id" = 1 FOR UPDATE`;
+      // Before reading the switch
+      await lockOidcSettings(tx);
       const instance = await tx.instanceSettings.findFirst();
       if (instance?.passwordSignIn === false) throw passwordSignInOff();
       await this.lockAccount(tx, who);

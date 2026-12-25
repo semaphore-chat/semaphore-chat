@@ -60,6 +60,7 @@ import {
   clearRefreshTokenCookie,
   REFRESH_TOKEN_COOKIE_NAME,
 } from './cookie-helper';
+import { InstanceService } from '@/instance/instance.service';
 import {
   lockRefreshToken,
   lockUserForSessionRevocation,
@@ -68,6 +69,7 @@ import {
 import { databaseNow } from './db-clock.util';
 import {
   accountBannedException,
+  passwordSignInOffException,
   accountDeletedException,
 } from './account-status.util';
 
@@ -114,7 +116,6 @@ type RefreshOutcome =
     }
   /** A token of a revoked session, or issued before a password reset. */
   | { kind: 'revoked'; tokenId: string; familyId: string | null };
-
 @Controller('auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
@@ -129,6 +130,7 @@ export class AuthController {
     private readonly refreshTokenGraceService: RefreshTokenGraceService,
     private readonly deviceLoginGrantService: DeviceLoginGrantService,
     private readonly oidcApprovalService: OidcApprovalService,
+    private readonly instanceService: InstanceService,
   ) {}
 
   @Public()
@@ -199,10 +201,14 @@ export class AuthController {
         { userId: req.user.id, sessionId: claims.sid },
         dto.codeChallenge,
       );
-    } else if (
-      !(await this.authService.checkPassword(req.user.id, dto.password!))
-    ) {
-      throw new ForbiddenException('Wrong password');
+    } else {
+      // A password can't start a session then, on any device
+      if (!(await this.instanceService.getSettings()).passwordSignIn) {
+        throw passwordSignInOffException();
+      }
+      if (!(await this.authService.checkPassword(req.user.id, dto.password!))) {
+        throw new ForbiddenException('Wrong password');
+      }
     }
     const grant = await this.deviceLoginGrantService.createApproved(
       dto.codeChallenge,

@@ -6,6 +6,7 @@ import { UserService } from '@/user/user.service';
 import { MailerService } from '@/mailer/mailer.service';
 import { InstanceService } from '@/instance/instance.service';
 import { SessionRevocationService } from './session-revocation.service';
+import { lockOidcSettings } from './session-lock.util';
 import {
   AuthAttemptLimiter,
   PASSWORD_RESET_EMAIL_CEILING,
@@ -145,6 +146,13 @@ export class PasswordResetService {
     // database connection is held through it
     const hashedPassword = await this.userService.hashPassword(newPassword);
 
+    // So there is a row to lock
+    await this.databaseService.oidcSettings.upsert({
+      where: { id: 1 },
+      create: { id: 1 },
+      update: {},
+    });
+
     const user = await this.databaseService.$transaction(async (tx) => {
       // Atomically claim the token by conditioning the update on it still
       // being unused AND unexpired now (the check above was before bcrypt).
@@ -162,11 +170,21 @@ export class PasswordResetService {
         throw new BadRequestException('Invalid or expired reset token');
       }
 
-      return this.userService.resetPasswordAndRevokeSessions(
+      await lockOidcSettings(tx);
+      const instance = await tx.instanceSettings.findFirst();
+      const updated = await this.userService.resetPasswordAndRevokeSessions(
         resetToken.userId,
         hashedPassword,
         tx,
       );
+      // Whoever reads the account's email takes it back, so nobody else's
+      // link may stay. Not without passwords: nothing else would get them in.
+      if (instance?.passwordSignIn !== false) {
+        await tx.userIdentity.deleteMany({
+          where: { userId: resetToken.userId },
+        });
+      }
+      return updated;
     });
 
     // Committed: end the sessions the old password opened

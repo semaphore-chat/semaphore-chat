@@ -12,6 +12,7 @@ import {
 import { FakeOidcProvider } from './helpers/fake-oidc-provider';
 import { DatabaseService } from '@/database/database.service';
 import { SecretBox } from '@/oidc/secret-box';
+import { OidcClient, OidcProviderError } from '@/oidc/oidc-client';
 import { OidcSettingsService } from '@/oidc/oidc-settings.service';
 import { OidcSettingsResponseDto } from '@/oidc/dto/oidc-settings.dto';
 
@@ -387,6 +388,34 @@ describe('OIDC settings (e2e)', () => {
       ).toBe(200);
       await expect(passwordsOn()).resolves.toBe(true);
     });
+  });
+
+  it('keeps passwords on when the stored secret cannot be read', async () => {
+    await save({ ...complete(), enabled: true });
+    await link();
+    await db.oidcSettings.update({
+      where: { id: 1 },
+      data: { clientSecretEnc: new SecretBox('older').seal('old') },
+    });
+
+    const res = await save({ passwordSignIn: false });
+
+    expect(res.status).toBe(400);
+    expect((await publicSettings()).passwordSignIn).toBe(true);
+  });
+
+  it('keeps passwords on when the provider does not answer', async () => {
+    await save({ ...complete(), enabled: true });
+    await link();
+    jest
+      .spyOn(app.get(OidcClient), 'inspect')
+      .mockRejectedValueOnce(new OidcProviderError('down'));
+
+    const res = await save({ passwordSignIn: false });
+
+    expect(res.status).toBe(400);
+    expect(res.body.errorCode).toBe(ErrorCode.OIDC_PROVIDER_FAILED);
+    expect((await publicSettings()).passwordSignIn).toBe(true);
   });
 
   it('never puts the secret in an answer or a log', async () => {

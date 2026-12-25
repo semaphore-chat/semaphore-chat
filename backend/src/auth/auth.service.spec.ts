@@ -1362,7 +1362,8 @@ describe('AuthService', () => {
           .mockResolvedValueOnce([]);
 
         await expect(signIn()).rejects.toThrow(UnauthorizedException);
-        expect(service.generateRefreshToken).not.toHaveBeenCalled();
+        // The session's row is written first (lock order), and rolled back
+        expect(service.login).not.toHaveBeenCalled();
       });
 
       it('locks the link after the user', async () => {

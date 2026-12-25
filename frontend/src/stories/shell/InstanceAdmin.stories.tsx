@@ -76,6 +76,7 @@ const adminUser = (overrides: Partial<AdminUserEntity> = {}): AdminUserEntity =>
   storageQuotaBytes: 5 * GB,
   storageUsedBytes: 1 * GB,
   hasPassword: true,
+  linked: false,
   role: 'USER',
   ...overrides,
 });

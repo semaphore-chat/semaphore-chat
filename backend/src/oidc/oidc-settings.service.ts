@@ -15,6 +15,11 @@ import {
   UpdateOidcSettingsDto,
 } from './dto/oidc-settings.dto';
 import { OidcClient, OidcProvider, OidcProviderError } from './oidc-client';
+import {
+  isPlainWebAddress,
+  publicBaseUrl,
+  trimSlashes,
+} from './public-url.util';
 import { SecretBox } from './secret-box';
 
 const ROW_ID = 1;
@@ -46,21 +51,6 @@ const DEFAULTS: Omit<OidcSettings, 'updatedAt'> = {
   publicUrl: null,
   revision: 0,
 };
-
-const trimSlashes = (url: string) => url.replace(/\/+$/, '');
-
-/** An http(s) address with nothing in it but where it is. */
-function isPlainWebAddress(value: string): boolean {
-  if (!URL.canParse(value)) return false;
-  const url = new URL(value);
-  return (
-    (url.protocol === 'https:' || url.protocol === 'http:') &&
-    !url.username &&
-    !url.password &&
-    !url.search &&
-    !url.hash
-  );
-}
 
 /**
  * The one row of provider settings. The client secret goes in sealed and never
@@ -118,7 +108,7 @@ export class OidcSettingsService {
       autoLaunch: row.autoLaunch,
       adminClaim: row.adminClaim,
       publicUrl: row.publicUrl,
-      publicUrlFromEnvironment: Boolean(this.environmentUrl()),
+      publicUrlFromEnvironment: Boolean(this.baseUrl(null)),
       redirectUri: base ? `${base}${OIDC_CALLBACK_PATH}` : null,
       hasClientSecret: secret !== null,
       clientSecretUnreadable: row.clientSecretEnc !== null && secret === null,
@@ -186,7 +176,9 @@ export class OidcSettingsService {
           "Enter this server's public address (or set PUBLIC_APP_URL) first",
         );
       }
+      // Turning passwords off leaves only the provider: it has to work
       const touchesProvider =
+        (passwordsNow && dto.passwordSignIn === false) ||
         dto.enabled === true ||
         dto.issuerUrl !== undefined ||
         dto.clientId !== undefined ||
@@ -304,12 +296,7 @@ export class OidcSettingsService {
     return row.clientSecretEnc ? this.box.open(row.clientSecretEnc) : null;
   }
 
-  private environmentUrl(): string {
-    return trimSlashes(this.config.get<string>('PUBLIC_APP_URL')?.trim() ?? '');
-  }
-
-  /** Never from the Host header: a proxy may drop the port. */
   private baseUrl(publicUrl: string | null): string | null {
-    return this.environmentUrl() || publicUrl || null;
+    return publicBaseUrl(this.config.get<string>('PUBLIC_APP_URL'), publicUrl);
   }
 }

@@ -29,6 +29,8 @@ interface Options {
   user?: object | null;
   linkedOwners?: number;
   links?: { issuer: string; userId: string; subject: string }[];
+  /** Links of the named account. */
+  linked?: number;
 }
 
 function setup({
@@ -37,6 +39,7 @@ function setup({
   user = { id: 'u1', username: 'alice', banned: false },
   linkedOwners = 1,
   links = [],
+  linked = 0,
 }: Options = {}) {
   const db = {
     oidcSettings: {
@@ -57,6 +60,8 @@ function setup({
       findMany: jest.fn().mockResolvedValue(links),
       groupBy: jest.fn().mockResolvedValue([{ issuer: ISSUER }]),
       updateMany: jest.fn(),
+      count: jest.fn().mockResolvedValue(linked),
+      deleteMany: jest.fn(),
     },
     refreshToken: { deleteMany: jest.fn() },
     pushSubscription: { deleteMany: jest.fn() },
@@ -138,7 +143,13 @@ describe('semaphore-admin', () => {
       expect(db.pushSubscription.deleteMany).toHaveBeenCalledWith({
         where: { userId: 'u1' },
       });
-      expect(sessions.end).toHaveBeenCalledWith('u1', 'alice');
+      expect(sessions.end).toHaveBeenCalledWith(
+        'u1',
+        'alice',
+        'PASSWORD_CHANGED',
+      );
+      expect(db.userIdentity.deleteMany).not.toHaveBeenCalled();
+      expect(output()).not.toContain('unlink');
       expect(output()).toContain('signed out everywhere');
     });
 
@@ -179,6 +190,51 @@ describe('semaphore-admin', () => {
       await call('reset-password', 'alice');
       expect(output()).toContain('enable-password-login');
       expect(output()).toContain('banned');
+    });
+  });
+
+  it('reset-password says when a link remains', async () => {
+    const { call, output } = setup({ linked: 1 });
+    await call('reset-password', 'alice');
+    expect(output()).toContain('semaphore-admin unlink alice');
+  });
+
+  describe('unlink', () => {
+    it('removes the link and signs the account out', async () => {
+      const { db, sessions, call, output } = setup({ linked: 1 });
+
+      await call('unlink', 'Alice');
+
+      for (const table of [
+        db.userIdentity,
+        db.refreshToken,
+        db.pushSubscription,
+      ]) {
+        expect(table.deleteMany).toHaveBeenCalledWith({
+          where: { userId: 'u1' },
+        });
+      }
+      expect(db.user.update).not.toHaveBeenCalled();
+      expect(sessions.end).toHaveBeenCalledWith(
+        'u1',
+        'alice',
+        'SESSION_REVOKED',
+      );
+      expect(output()).toContain('no longer linked');
+    });
+
+    it('changes nothing when Redis cannot be reached', async () => {
+      const { db, sessions, call } = setup({ linked: 1 });
+      sessions.connect.mockRejectedValue(new Error('ECONNREFUSED'));
+      await expect(call('unlink', 'alice')).rejects.toThrow(
+        'Nothing was changed',
+      );
+      expect(db.userIdentity.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('wants one username', () => {
+      expect(usageError(['unlink']).exitCode).toBe(2);
+      expect(HELP).toContain('unlink <username>');
     });
   });
 

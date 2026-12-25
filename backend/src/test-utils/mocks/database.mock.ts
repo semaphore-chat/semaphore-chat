@@ -59,6 +59,7 @@ export type MockDatabaseService = {
   userIdentity: MockPrismaModel;
   instanceInvite: MockPrismaModel;
   instanceSettings: MockPrismaModel;
+  oidcSettings: MockPrismaModel;
   aliasGroup: MockPrismaModel;
   aliasGroupMember: MockPrismaModel;
   customEmoji: MockPrismaModel;
@@ -138,6 +139,7 @@ export function createMockDatabase(): MockDatabaseService {
     userIdentity: createMockPrismaModel(),
     instanceInvite: createMockPrismaModel(),
     instanceSettings: createMockPrismaModel(),
+    oidcSettings: createMockPrismaModel(),
     aliasGroup: createMockPrismaModel(),
     aliasGroupMember: createMockPrismaModel(),
     customEmoji: createMockPrismaModel(),

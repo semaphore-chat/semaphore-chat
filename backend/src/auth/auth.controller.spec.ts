@@ -8,6 +8,7 @@ import { PasswordResetService } from './password-reset.service';
 import { SessionRevocationService } from './session-revocation.service';
 import { RefreshTokenGraceService } from './refresh-token-grace.service';
 import { DeviceLoginGrantService } from './device-login-grant.service';
+import { InstanceService } from '@/instance/instance.service';
 import { DatabaseService } from '@/database/database.service';
 import { JwtService } from '@nestjs/jwt';
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
@@ -48,6 +49,9 @@ describe('AuthController', () => {
     sessionRevocationService = unitRef.get(SessionRevocationService);
     refreshTokenGraceService = unitRef.get(RefreshTokenGraceService);
     deviceLoginGrantService = unitRef.get(DeviceLoginGrantService);
+    unitRef
+      .get<InstanceService>(InstanceService)
+      .getSettings.mockResolvedValue({ passwordSignIn: true } as never);
   });
 
   afterEach(() => {
