@@ -14,6 +14,7 @@ import {
   type RegisterOutcome,
 } from '../../../data/auth';
 import { RegisterForm } from './RegisterForm';
+import { ProviderButton } from './ProviderButton';
 
 export function RegisterScreen(): JSX.Element {
   const { settings, pending: settingsPending } = usePublicSettingsState();
@@ -41,12 +42,16 @@ export function RegisterScreen(): JSX.Element {
     );
   }
 
+  const provider = settings?.oidc ?? null;
+  const passwordSignIn = settings?.passwordSignIn !== false;
+
   if (registrationMode === 'CLOSED') {
     return (
       <SingleColumn brand={settings?.name || undefined} title="Registration is closed" footer={backToSignIn}>
         <Alert severity="info" announce={false}>
           Registration is closed on this server. Ask an administrator for an account.
         </Alert>
+        {provider && <ProviderButton provider={provider} />}
       </SingleColumn>
     );
   }
@@ -64,10 +69,13 @@ export function RegisterScreen(): JSX.Element {
 
   return (
     <SingleColumn brand={settings?.name || undefined} title="Create an account" footer={backToSignIn}>
-      <RegisterForm
-        codeField={registrationMode === 'OPEN' ? 'optional' : 'required'}
-        onRegistered={handleRegistered}
-      />
+      {provider && <ProviderButton provider={provider} primary={!passwordSignIn} />}
+      {passwordSignIn && (
+        <RegisterForm
+          codeField={registrationMode === 'OPEN' ? 'optional' : 'required'}
+          onRegistered={handleRegistered}
+        />
+      )}
     </SingleColumn>
   );
 }

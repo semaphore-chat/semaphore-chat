@@ -13,6 +13,7 @@ import {
   markServerSignOutOwed,
 } from "./tokenService";
 import { endLocalSession } from "./endLocalSession";
+import { blockAutoLaunch } from "./autoLaunch";
 import { requestServerLogout } from "./serverSignOut";
 import type { LoginLocationState } from "../data/auth";
 
@@ -91,6 +92,8 @@ async function run({
     if (confirmed) clearServerSignOutOwed();
     else markServerSignOutOwed();
     endLocalSession(queryClient, { signedOut: true, userId });
+    // The sign-in page must not sign straight back in through the provider.
+    blockAutoLaunch();
     if (loginState) navigate("/login", { state: loginState });
     else navigate("/login");
   }

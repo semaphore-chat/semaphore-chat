@@ -38,6 +38,7 @@ import {
   type SignOutReason,
 } from '../utils/tokenService';
 import { isAppRoutePath } from './appRoutes';
+import { allowAutoLaunch } from '../utils/autoLaunch';
 
 /** Router state AuthGate passes when the server signed the user out. */
 export interface LoginLocationState {
@@ -63,6 +64,7 @@ const AUTH_PATHS: readonly string[] = [
   '/reset-password',
   '/onboarding',
   '/desktop-login',
+  '/oidc',
 ];
 
 /** C0 controls and DEL: rejected outright, and invisible to a reader of the URL. */
@@ -117,7 +119,7 @@ export const SIGN_OUT_MESSAGES: Partial<Record<SignOutReason, string>> = {
 };
 
 /** What a failed sign-in was, as far as the screen needs to say it. */
-export type AuthErrorKind = 'credentials' | 'rateLimited' | 'network' | 'server';
+export type AuthErrorKind = 'credentials' | 'passwordOff' | 'rateLimited' | 'network' | 'server';
 
 /**
  * The kind of a failed sign-in. The server's refusals carry their status; an error with no status at
@@ -127,6 +129,9 @@ export function authErrorKind(error: unknown): AuthErrorKind {
   const status = getHttpStatus(error);
   if (status === undefined) {
     return 'network';
+  }
+  if ((error as { errorCode?: unknown }).errorCode === ErrorCode.PASSWORD_SIGN_IN_OFF) {
+    return 'passwordOff';
   }
   if (status === 401) {
     return 'credentials';
@@ -153,6 +158,7 @@ export function useSignIn(): SignIn {
       try {
         const response = await mutateAsync({ body: { username, password } });
         setAccessToken(response.accessToken);
+        allowAutoLaunch();
         return true;
       } catch (err) {
         // Never the credentials: the kind is all the screen and the logs need.

@@ -10,7 +10,7 @@ import {
 import { whenServerSignOutSettled } from './utils/serverSignOut';
 import { DEVICE_ID_HEADER, getDeviceId } from './utils/deviceId';
 
-const PUBLIC_ROUTE_PREFIXES = ['/login', '/register', '/join', '/onboarding'];
+const PUBLIC_ROUTE_PREFIXES = ['/login', '/register', '/join', '/onboarding', '/oidc'];
 
 /** Whether the app is showing a page that works signed out. */
 function isOnPublicRoute(): boolean {

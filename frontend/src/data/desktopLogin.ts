@@ -9,10 +9,27 @@
  * The page's own `utils/desktopLogin` stays where it is: it validates the link's parameters and builds the
  * callback URLs, and the screens import it for their return-to check.
  */
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { ErrorCode } from '@semaphore-chat/shared';
 import { useSearchParams } from 'react-router-dom';
-import { authControllerAuthorizeDesktopLoginMutation } from '../api-client/@tanstack/react-query.gen';
+import {
+  authControllerAuthorizeDesktopLoginMutation,
+  authMethodsControllerMethodsOptions,
+  oidcControllerStartLinkedMutation,
+} from '../api-client/@tanstack/react-query.gen';
+import { usePublicSettings } from './auth';
+import {
+  appAsked,
+  clearApproval,
+  errorCodeOf,
+  goToServer,
+  markAppAsked,
+  oidcErrorMessage,
+  readApproval,
+  rememberAttempt,
+} from './oidc';
+import { leavePage } from '../utils/leavePage';
 import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useLogout } from '../hooks/useLogout';
 import { getHttpStatus } from '../utils/httpError';
@@ -21,6 +38,7 @@ import {
   DESKTOP_LOGIN_PATH,
   desktopCallbackUrl,
   desktopCancelUrl,
+  isViaProvider,
   parseDesktopLoginParams,
   type DesktopLoginParams,
 } from '../utils/desktopLogin';
@@ -52,6 +70,12 @@ export type DesktopLoginErrorKind =
   | 'rateLimited'
   | 'sessionEnded'
   | 'network'
+  | 'providerExpired'
+  | 'providerNotLinked'
+  | 'providerNotFresh'
+  | 'providerOff'
+  | 'noPassword'
+  | 'passwordOff'
   | 'failed';
 
 /** The signed-in account, as the confirm screen names it. */
@@ -93,11 +117,45 @@ export interface DesktopLogin {
   /** Hands the approved code to the Android app again. Nothing before approval, or for the desktop app. */
   returnToApp(): void;
   logoutLoading: boolean;
+  /** How this account can prove itself; with the provider off it is the password, as before. */
+  proof: DesktopLoginProof;
+}
+
+export interface DesktopLoginProof {
+  /** Still asking the server which ways this account has. */
+  loading: boolean;
+  /** Offer the password field. */
+  password: boolean;
+  /** Password sign-in is off on this server. */
+  passwordOff: boolean;
+  /** The provider's button text, when this account can prove itself there. */
+  providerButton: string | null;
+  /** Already proved at the provider: one click approves. */
+  confirmed: boolean;
+  /** Going to the provider. */
+  leaving: boolean;
+  /** Why the provider could not be started. */
+  error: string | null;
+  confirmAtProvider(): Promise<void>;
 }
 
 /** Classify the failure by HTTP status; an error with no status is a fetch that never reached the server. */
 function kindOf(error: unknown): DesktopLoginErrorKind | null {
   if (!error) return null;
+  switch (errorCodeOf(error)) {
+    case ErrorCode.OIDC_FLOW_EXPIRED:
+      return 'providerExpired';
+    case ErrorCode.OIDC_NOT_LINKED:
+      return 'providerNotLinked';
+    case ErrorCode.OIDC_PROVIDER_FAILED:
+      return 'providerNotFresh';
+    case ErrorCode.OIDC_OFF:
+      return 'providerOff';
+    case ErrorCode.NO_PASSWORD:
+      return 'noPassword';
+    case ErrorCode.PASSWORD_SIGN_IN_OFF:
+      return 'passwordOff';
+  }
   const status = getHttpStatus(error);
   if (status === undefined) return 'network';
   switch (status) {
@@ -136,14 +194,74 @@ export function useDesktopLogin({
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
 
+  // Provider off, or a server that doesn't know about providers: the password, as before.
+  const settings = usePublicSettings();
+  const provider = settings?.oidc ?? null;
+  // Off, the server refuses a password here too.
+  const passwordSignIn = settings?.passwordSignIn !== false;
+  const methods = useQuery({
+    ...authMethodsControllerMethodsOptions(),
+    enabled: provider !== null && Boolean(user),
+  });
+  const [approved, setApproved] = useState(() => (params ? readApproval(params.challenge) : null));
+  const startLinked = useMutation(oidcControllerStartLinkedMutation());
+  const [leaving, setLeaving] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const linked = provider !== null && methods.data?.provider?.linked === true;
+  const search = searchParams.toString();
+
+  const { mutateAsync: startConfirm } = startLinked;
+  const confirmAtProvider = useCallback(async () => {
+    if (!params || !provider) return;
+    setStartError(null);
+    setLeaving(true);
+    const returnTo = `${DESKTOP_LOGIN_PATH}?${search}`;
+    try {
+      if (goToServer(provider.startUrl, returnTo)) return;
+      markAppAsked(params.challenge);
+      const { url, flow } = await startConfirm({
+        body: { purpose: 'confirm', codeChallenge: params.challenge },
+      });
+      rememberAttempt(flow, { purpose: 'confirm', returnTo, challenge: params.challenge });
+      leavePage(url);
+    } catch (err) {
+      logger.error('[DesktopLogin] starting the provider check failed:', getHttpStatus(err) ?? 'no status');
+      setLeaving(false);
+      setStartError(oidcErrorMessage(errorCodeOf(err), getHttpStatus(err)));
+    }
+  }, [params, provider, search, startConfirm]);
+
+  // The app's button named the provider: go there without a click, once per app sign-in.
+  const autoConfirm =
+    linked &&
+    !approved &&
+    phase === 'confirm' &&
+    params !== null &&
+    isViaProvider(searchParams) &&
+    !appAsked(params.challenge);
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoConfirm || autoStarted.current) return;
+    autoStarted.current = true;
+    void confirmAtProvider();
+  }, [autoConfirm, confirmAtProvider]);
+
+  const passwordOffered =
+    passwordSignIn && !approved && (provider === null || methods.data?.hasPassword !== false);
+
   const approve = useCallback(async () => {
     // A link with no parameters has nothing to approve, and the form can't be shown for it.
-    if (!params || !password || !user || inFlight.current || phase !== 'confirm') return;
+    if (!params || !(approved || password) || !user || inFlight.current || phase !== 'confirm') return;
     inFlight.current = true;
     try {
       const { code } = await authorize.mutateAsync({
-        body: { codeChallenge: params.challenge, codeChallengeMethod: 'S256', password },
+        body: {
+          codeChallenge: params.challenge,
+          codeChallengeMethod: 'S256',
+          ...(approved ? { oidcFlow: approved } : { password }),
+        },
       });
+      clearApproval();
       setPhase('handing-over');
       const url = desktopCallbackUrl(params, code);
       if (params.app === 'android') {
@@ -154,10 +272,15 @@ export function useDesktopLogin({
     } catch (err) {
       // Never the password or the code: only the failure itself.
       logger.error('[DesktopLogin] approving the desktop sign-in failed:', err);
+      // The server won't take this provider sign-in again: back to proving it anew.
+      if (approved && errorCodeOf(err)) {
+        clearApproval();
+        setApproved(null);
+      }
     } finally {
       if (phaseRef.current === 'confirm') inFlight.current = false;
     }
-  }, [params, password, user, authorize, phase, redirect]);
+  }, [params, password, approved, user, authorize, phase, redirect]);
 
   const cancel = useCallback(() => {
     if (!params || authorize.isPending || inFlight.current || phase !== 'confirm') return;
@@ -186,11 +309,21 @@ export function useDesktopLogin({
     error,
     wrongPassword: getHttpStatus(error) === 403,
     errorKind: kindOf(error),
-    canApprove: Boolean(password) && !authorize.isPending && !userLoading && Boolean(user),
+    canApprove: Boolean(approved || password) && !authorize.isPending && !userLoading && Boolean(user),
     approve,
     cancel,
     notMe,
     logoutLoading,
+    proof: {
+      loading: provider !== null && !approved && methods.isLoading,
+      password: passwordOffered,
+      passwordOff: !passwordSignIn,
+      providerButton: linked && !approved ? provider.buttonText : null,
+      confirmed: approved !== null,
+      leaving: leaving || autoConfirm,
+      error: startError,
+      confirmAtProvider,
+    },
     canReturnToApp: phase === 'handing-over' && handedOver,
     returnToApp,
   };

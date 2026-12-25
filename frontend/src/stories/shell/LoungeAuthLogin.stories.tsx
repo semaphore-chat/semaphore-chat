@@ -21,6 +21,8 @@ import { PublicShell } from '../fixtures/PublicShell';
 import { KitFrameStage } from '../fixtures/kitStory';
 import { makeHandlers } from '../fixtures/handlers';
 import { bigCommunityScenario } from '../fixtures/scenarios';
+import { withHangingEndpoint } from '../fixtures/edge/states';
+import { CleanTab, oidcSettings } from '../fixtures/oidc';
 
 const SETTINGS: PublicSettingsResponseDto = {
   name: bigCommunityScenario.instanceName,
@@ -169,3 +171,40 @@ export const UpdateAvailable = story({ banner: 'update' });
 
 /** A phone browser that can install the app (the offer shows at any width in this story). */
 export const InstallOffer = story({ banner: 'install' });
+
+/** A story of the screen with a sign-in provider set up. */
+function providerStory(msw: HttpHandler[], state?: LoginLocationState): LadleStoryComponent {
+  const Screen: LadleStoryComponent = () => (
+    <CleanTab>
+      <PublicShell path="/login" state={state}>
+        <KitFrameStage mode="dark">
+          <LoginScreen />
+        </KitFrameStage>
+      </PublicShell>
+    </CleanTab>
+  );
+  Screen.msw = [...msw, ...makeHandlers(bigCommunityScenario)];
+  return Screen;
+}
+
+/** Password form and the provider's button. */
+export const PasswordAndProvider = providerStory([oidcSettings()]);
+
+/** Password sign-in off: only the provider's button. */
+export const ProviderOnly = providerStory([oidcSettings({ passwordSignIn: false })]);
+
+/** A long button text wraps inside the card. */
+export const ProviderLongButtonText = providerStory([
+  oidcSettings({ buttonText: 'Sign in with the Example Cooperative Society single sign-on service' }),
+]);
+
+/** Auto launch, on the way to the provider. */
+export const ProviderAutoLaunch = providerStory([
+  oidcSettings({ autoLaunch: true }),
+  withHangingEndpoint('post', '/api/auth/oidc/start'),
+]);
+
+/** Signed out for a reason: auto launch holds back. */
+export const ProviderAutoLaunchHeldBack = providerStory([oidcSettings({ autoLaunch: true })], {
+  signOutReason: 'PASSWORD_CHANGED',
+});

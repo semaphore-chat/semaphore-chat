@@ -28,7 +28,11 @@ vi.mock('../../utils/tokenService', async (importOriginal) => {
 });
 
 import { configureApiClient } from '../../api-client-config';
-import { authControllerLogin } from '../../api-client/sdk.gen';
+import {
+  authControllerLogin,
+  oidcControllerLinkExisting,
+  oidcControllerResolve,
+} from '../../api-client/sdk.gen';
 import { getDeviceId } from '../../utils/deviceId';
 import { client } from '../../api-client/client.gen';
 import * as tokenService from '../../utils/tokenService';
@@ -84,6 +88,21 @@ describe('REST 401 interceptor (configureApiClient)', () => {
   afterEach(() => {
     unsubscribe();
     window.location.hash = '';
+  });
+
+  it.each([401, 403])('leaves a %i from the provider sign-in routes alone', async (status) => {
+    const refused = () => HttpResponse.json({ statusCode: status }, { status });
+    server.use(
+      http.post(`${API}/api/auth/oidc/resolve`, refused),
+      http.post(`${API}/api/auth/oidc/link-existing`, refused),
+    );
+    window.location.hash = '#/oidc';
+
+    await oidcControllerResolve({ body: { flow: 'f' } });
+    await oidcControllerLinkExisting({ body: { flow: 'f', username: 'a', password: 'b' } });
+
+    expect(mockRefreshSessionWithRetry).not.toHaveBeenCalled();
+    expect(authFailure).not.toHaveBeenCalled();
   });
 
   it('retries once with the refreshed token and returns the retry response', async () => {
