@@ -293,11 +293,11 @@ dependencies {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The LiveKit patch (README.md, "LiveKit patch"): livekit-android's PeerConnectionTransport and
-// LocalParticipant, from ../livekit-patch, swapped into the SDK's AAR by an artifact transform on
+// The LiveKit patch (README.md, "LiveKit patch"): livekit-android's PeerConnectionTransport,
+// LocalParticipant and RemoteTrackPublication, from ../livekit-patch, swapped into the SDK's AAR by an artifact transform on
 // every configuration this module resolves, so the APK, the unit tests and the instrumented tests
 // all run it. `-Psemaphore.livekitPatch=off` turns the swap off for debug, unit-test and
-// instrumented-test builds only, to show LiveKitPatchTest and LocalParticipantPatchTest failing
+// instrumented-test builds only, to show the patch's tests failing
 // without it: a release build always has the patch,
 // and one asked for with the switch off fails.
 
@@ -587,6 +587,10 @@ abstract class LiveKitPatch : TransformAction<LiveKitPatch.Parameters> {
                 "io/livekit/android/room/participant/LocalParticipant",
                 "semaphore.livekitPatchedLocalParticipantSha256",
             ),
+            PatchedFile(
+                "io/livekit/android/room/track/RemoteTrackPublication",
+                "semaphore.livekitPatchedRemoteTrackPublicationSha256",
+            ),
         )
 
         /** Why a livekit-android of [version] cannot take the patch, or null if it can. */
@@ -596,7 +600,7 @@ abstract class LiveKitPatch : TransformAction<LiveKitPatch.Parameters> {
             } else {
                 "livekit-android is $version, but native/android/livekit-patch patches $patched. " +
                     "Port the patch to $version, or drop each patched file whose fix $version has " +
-                    "(livekit/client-sdk-android#1091 and #1097, #1296): native/android/README.md, \"LiveKit patch\"."
+                    "(livekit/client-sdk-android#1091 and #1097, #1296, a paused video left blank): native/android/README.md, \"LiveKit patch\"."
             }
     }
 }
