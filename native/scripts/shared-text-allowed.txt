@@ -60,7 +60,6 @@ Everyone reads. Only chosen roles post or react.
 Failed to load communities
 Failed to load invites
 Failed to reset password. Please try again.
-File "{}" exceeds the {} size limit
 For instruments and music: highest bitrate, never gates silence.
 GIFs load from Giphy, which sees your address.
 Get notified for every direct message.
