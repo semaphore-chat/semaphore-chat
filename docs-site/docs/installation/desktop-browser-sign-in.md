@@ -23,6 +23,21 @@ server the app uses, with **Change server** to pick another one.
 
 The password form stays on the login screen below the button, and is the only
 option for servers older than this feature (the app hides the button for them).
+It is gone when the server has password sign-in off.
+
+## With your own sign-in provider
+
+When the server has [its own provider](sign-in-provider.md), the app's browser
+button carries the provider's button text.
+
+- **Signed out in the browser:** the page goes straight to the provider.
+- **Signed in, with a connected account:** the provider asks you to sign in
+  again. An account with a password can type it instead.
+- Back on the page, choose **Sign in to the desktop app**.
+
+The approval works once, for 5 minutes, and only for the app that asked.
+
+If password sign-in is off, the app shows no username or password fields.
 
 ## The Android app
 
@@ -39,7 +54,7 @@ back by itself, choose **Return to the app** on the page.
   app and the API must be served from the same base URL, as the Docker Compose
   and Helm setups do.
 - **Nothing to configure.** No new environment variables, ports or redirect
-  URLs. The browser hands the sign-in back to the app on
+  URLs, also with your own provider: it has the one redirect URI. The browser hands the sign-in back to the app on
   `http://127.0.0.1:<random port>` (the loopback address of the user's own
   computer), so it doesn't depend on the `semaphore://` link handler being
   registered with the operating system.
@@ -58,7 +73,8 @@ between the app and its own server:
    starts a one-shot listener on `127.0.0.1`, and opens
    `<server URL>/#/desktop-login?challenge=<SHA-256 of the verifier>&state=…&port=…`.
 2. After the user confirms, the page calls `POST /api/auth/desktop/authorize`
-   with the challenge. The server stores a single-use grant in Redis, bound to
+   with the challenge and either the password or the provider sign-in just
+   made for this challenge. The server stores a single-use grant in Redis, bound to
    the challenge, the user and the browser session that approved it, for 60
    seconds, and returns its code.
 3. The page sends the browser to `http://127.0.0.1:<port>/callback?code=…&state=…`.

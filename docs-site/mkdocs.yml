@@ -46,6 +46,7 @@ nav:
       - Kubernetes: installation/kubernetes.md
       - Desktop and Android Apps: installation/desktop-app.md
       - Sign in with Browser: installation/desktop-browser-sign-in.md
+      - Sign in with your own Provider: installation/sign-in-provider.md
       - Configuration: installation/configuration.md
       - TURN behind a reverse proxy: installation/livekit-turn.md
       - Push Notifications: installation/push-notifications.md
