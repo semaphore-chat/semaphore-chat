@@ -73,6 +73,14 @@ val CALL_SHARE_STORIES: List<Story> = listOf(
         }
         Call(call(people = people))
     },
+    // The same with a share too: the camera's owner is muted by a moderator, deafened and muted for
+    // you, and the Live mark keeps its room beside the three marks.
+    Story("screen-voice-every-mark-share-crowd") {
+        val people = cameras(voiceRoom(12), setOf(1)).mapIndexed { i, p ->
+            if (i == 1) p.copy(serverMuted = true, deafened = true, muted = true, volumePercent = 0) else p
+        }
+        Call(call(people = sharing(people, 1)))
+    },
     Story("screen-voice-share-focused") {
         Call(call(people = sharing(CLEAN(3), 1)), focused = "u-1")
     },

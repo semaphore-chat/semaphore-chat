@@ -489,6 +489,7 @@ internal fun LoungeDetail(
                 onFlipCamera = calls.voice::switchCamera,
                 fullscreenWindow = calls.fullscreenWindow,
                 onResume = calls.voice::resumeHeld,
+                focus = calls.voice.focus,
                 openShare = calls.openShare,
                 onShareOpened = calls.onShareOpened,
             )
@@ -582,6 +583,7 @@ internal fun LoungeDetail(
                 onFlipCamera = calls.voice::switchCamera,
                 fullscreenWindow = calls.fullscreenWindow,
                 onResume = calls.voice::resumeHeld,
+                focus = calls.voice.focus,
                 openShare = calls.openShare,
                 onShareOpened = calls.onShareOpened,
             )

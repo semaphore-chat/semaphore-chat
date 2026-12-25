@@ -123,41 +123,25 @@ fun VoiceCallScreen(
     onResume: () -> Unit,
     /** A story opens on someone's camera shown large. */
     focusedCamera: String? = null,
+    /** The stream shown large; the app hands in the call's own, so it outlives this page. */
+    focus: CallFocus = rememberCallFocus(focusedShare, focusedCamera),
 ) {
-    var focusedId by rememberSaveable { mutableStateOf(focusedCamera ?: focusedShare) }
-    var focusedKind by rememberSaveable { mutableStateOf(if (focusedCamera != null) StreamKind.Camera else StreamKind.Screen) }
-    // A camera whose Watch was just asked for: not ended, only not watched yet.
-    var awaiting by rememberSaveable { mutableStateOf(false) }
-    // The share last shown large, until the grid is back: a camera in between doesn't forget it.
-    var lastShare by rememberSaveable { mutableStateOf(focusedShare.takeIf { focusedCamera == null }) }
-    val toGrid = {
-        focusedId = null
-        lastShare = null
-    }
     var fullscreen by rememberSaveable { mutableStateOf(fullscreenOpen) }
+    val toGrid = focus::toGrid
     // A camera or share that ended (or someone who left) takes its large view with it, fullscreen
     // included; so does Stop watching on a camera.
-    val focused = model.participants.firstOrNull { it.id == focusedId }?.let { person ->
-        when (focusedKind) {
-            StreamKind.Screen -> CallTile.Screen(person).takeIf { person.live }
-            StreamKind.Camera -> CallTile.Person(person)
-                .takeIf { person.cameraTrack != null && (person.self || person.cameraWatched || awaiting) }
-        }
-    }
+    val focused = focus.tile(model)
     val sharer = (focused as? CallTile.Screen)?.person
-    // Forget the focus once its stream is gone: the same person sharing again opens in the grid,
-    // not large by itself. A call that ends lets go of it too.
-    // Only while connected: a full rejoin lists nobody for a moment, and the watch outlives it.
     LaunchedEffect(focused == null, model.status) {
+        focus.forgetIfGone(model)
         if (model.status == CallStatus.Disconnected || (focused == null && model.status == CallStatus.Connected)) {
-            toGrid()
             fullscreen = false
         }
     }
     // Keyed by the stream too: the next camera may already be watched by the time it is drawn.
     val cameraWatched = (focused as? CallTile.Person)?.person?.cameraWatched == true
-    LaunchedEffect(focusedId, focusedKind, cameraWatched) {
-        if (cameraWatched) awaiting = false
+    LaunchedEffect(focus.large, cameraWatched) {
+        if (cameraWatched) focus.awaiting = false
     }
     // Watch and view large are one press, as Discord's tap on a stream.
     // Going to another share from a large one, directly or through a camera, stops watching the one
@@ -166,18 +150,17 @@ fun VoiceCallScreen(
     val openLarge = { id: String, kind: StreamKind ->
         val person = model.participants.firstOrNull { it.id == id }
         if (kind == StreamKind.Screen) {
-            lastShare?.takeIf { last -> last != id && model.participants.any { it.id == last && it.live } }
+            focus.lastShare?.takeIf { last -> last != id && model.participants.any { it.id == last && it.live } }
                 ?.let { participants.watch(it, StreamKind.Screen, false) }
-            lastShare = id
+            focus.lastShare = id
             if (person != null && !person.screenWatched) participants.watch(id, StreamKind.Screen, true)
-            awaiting = false
+            focus.awaiting = false
         } else {
             val watch = person != null && person.offersCameraWatch()
-            awaiting = watch
+            focus.awaiting = watch
             if (watch) participants.watch(id, StreamKind.Camera, true)
         }
-        focusedId = id
-        focusedKind = kind
+        focus.large = LargeStream(id, kind)
         fullscreen = false
     }
     val openShareLarge = { id: String -> openLarge(id, StreamKind.Screen) }
@@ -206,7 +189,7 @@ fun VoiceCallScreen(
     // Stop watching the share shown large: it stops downloading, and the call view goes back to
     // every tile, where the share says Watch stream again.
     val stopWatching = {
-        focusedId?.let { participants.watch(it, StreamKind.Screen, false) }
+        focus.large?.let { participants.watch(it.personId, StreamKind.Screen, false) }
         toGrid()
         fullscreen = false
     }
