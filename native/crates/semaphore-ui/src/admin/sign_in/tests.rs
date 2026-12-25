@@ -1,7 +1,7 @@
 use super::{SignInEvent, SignInPage};
 use crate::dms::rig::{Rig, rig};
 use gpui_kit::TestAppContext;
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::test::TestQueryExt as _;
 use semaphore_core::model::{InstanceAdminCaps, LoadState, SignInSettingsRow, SignInSettingsView};
 
 const URL: &str = "https://chat.example.com/#/admin/sign-in";
