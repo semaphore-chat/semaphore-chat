@@ -13,6 +13,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.MemberActionsSheet
 import app.semaphorechat.android.screens.ModerationDialog
@@ -66,6 +67,21 @@ fun profileModerationSlot(
             },
         )
     }
+}
+
+/**
+ * The community moderation group at the end of someone's sheet in the call [room]: always the
+ * call's community, never the one whose list is open. Null in a DM call. Manage roles closes the
+ * sheet ([onClose]).
+ */
+fun callModerationExtras(
+    model: AppModel,
+    room: CallRoomRef?,
+    format: ChatFormat,
+    onClose: () -> Unit,
+): (@Composable ColumnScope.(VoiceParticipant) -> Unit)? {
+    val communityId = (room as? VoiceRoomRef)?.communityId ?: return null
+    return { person -> profileModerationSlot(model, communityId, person.id, person.name, format, onClose)?.invoke(this) }
 }
 
 /**
