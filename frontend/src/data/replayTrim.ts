@@ -266,6 +266,8 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
           isInitializedRef.current = false;
           return;
         }
+        // With the snapshot, not only in the effect that plays it: after an error nothing else keeps the box waiting
+        setIsLoading(true);
         setSnapshot(data);
         onSnapshotChange?.(data.snapshotId);
         setMaxDuration(newMax);
