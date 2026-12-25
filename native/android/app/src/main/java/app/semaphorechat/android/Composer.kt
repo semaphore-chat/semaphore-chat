@@ -261,11 +261,13 @@ fun suggestionOf(candidate: MentionCandidate): MentionSuggestion {
 
 /**
  * Whether the reader may post here, by core's `post_refusal`: a timeout still running wins, then no
- * post permission (read-only when some roles can post). Permissions not known yet leave it open.
+ * post permission (read-only when some roles can post). A [thread]'s box goes by the permission to
+ * reply in threads instead. Permissions not known yet leave it open.
  */
-fun composerAccess(permissions: ChannelPermissions?, channelName: String, nowMs: Long): ComposerAccess {
+fun composerAccess(permissions: ChannelPermissions?, channelName: String, nowMs: Long, thread: Boolean = false): ComposerAccess {
     permissions ?: return ComposerAccess.Open
-    val block = postBlock(permissions, permissions.post, channelName, nowMs) ?: return ComposerAccess.Open
+    val mayPost = if (thread) permissions.threadReply else permissions.post
+    val block = postBlock(permissions, mayPost, channelName, nowMs) ?: return ComposerAccess.Open
     val kind = when (block.kind) {
         PostBlockKind.TIMED_OUT -> BlockedKind.TimedOut
         PostBlockKind.NO_PERMISSION -> BlockedKind.NoPermission
@@ -1270,7 +1272,7 @@ class ComposerStore(
         // A direct message: open, attachments allowed (the server has no per-conversation rules).
         val channel = if (communityId == null || channelId == null) null else core.channels(communityId).firstOrNull { it.id == channelId }
         val now = blockedPartner?.let { ComposerAccess.Blocked(BlockedDmText.NOTICE, it) }
-            ?: composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs())
+            ?: composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs(), thread = conversation is Conversation.Thread)
         val attach = channel?.permissions?.attach != false
         channelName = channel?.name.orEmpty()
         val wait = slowmodeWait()

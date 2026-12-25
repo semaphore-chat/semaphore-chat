@@ -311,7 +311,7 @@ class ThreadFlowJvmTest {
             val gated = object : SemaphoreCoreInterface by core {
                 override fun channels(communityId: String): List<ChannelRow> = core.channels(communityId).map { row ->
                     if (readOnly && row.id == general.id) {
-                        row.copy(permissions = row.permissions?.copy(post = false, postingRoleNames = listOf("Moderator")))
+                        row.copy(permissions = row.permissions?.copy(threadReply = false, postingRoleNames = listOf("Moderator")))
                     } else {
                         row
                     }
@@ -338,7 +338,7 @@ class ThreadFlowJvmTest {
             composer.refresh()
             assertEquals("the composer is back", ComposerAccess.Open, composer.state.value.access)
 
-            // A channel the reader may read but not post in gates it too.
+            // A channel whose threads the reader may not reply in gates it too.
             readOnly = true
             composer.refresh()
             val readOnlyAccess = composer.state.value.access as? ComposerAccess.Blocked
