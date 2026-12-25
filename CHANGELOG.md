@@ -39,9 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 #### Android app
 
-<!-- TODO (#____): Android moderation in a call -->
-<!-- TODO (#____): Android call options: mute one stream, "muted for you", only show people sharing, shared screens no longer cropped -->
-<!-- TODO (#____): Android call buttons that say why, push to talk in fullscreen -->
+- **Moderate from a call:** open someone's sheet to change their roles, time them out, kick or ban them, as far as your role allows. (#1714)
+- **Call options:** mute one stream without muting the person, see who you muted for yourself, and show only people who share a camera or screen. (#1716)
+- **Call buttons say why they can't be used,** and push to talk works while you watch a shared screen in fullscreen. (#1715)
 <!-- TODO (#____): Android floating window (picture in picture) -->
 - **Reading messages:** tap a quote to go to the original. Messages show when they are pinned, come from an app or were removed by someone, and threads show when the last reply was. Select part of a message, save files and sounds, see pictures in pinned messages and change playback speed. (#1691)
 - **Writing messages:** mention suggestions show the right people in direct messages and private channels, slow mode counts down, an edit that couldn't be saved is offered back, and pictures show small before and while they are sent. (#1691)
@@ -77,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Android: app-wide notices sit above the page** instead of covering it, and the new sign-in warning no longer says it was a desktop app. (#1689)
 - **Desktop and Android: errors say what went wrong,** in the same words, and never show a web server's error page. (#1675)
 - **Desktop and Android: each server has its own device id.** (#1712)
+- **Desktop and Android: pressing Unmute while deafened also undeafens you.** (#1715)
 - **Web:** error messages are easier to spot, small buttons are easier to hit on phones and tablets, long device names are readable, and Settings no longer stretches across a wide window. (#1637)
 - **The Android app can be updated without a desktop release,** and the other way round: patch releases can ship only the parts that changed. (#1670, #1681, #1686)
 
@@ -106,6 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Open message menus and questions stay with their message after the app is restored. (#1701)
 - Installing an update no longer cuts off a call, and asks first while an upload is running. (#1701)
 - Push to talk keeps holding when your finger slides. (#1671)
+- A shared screen is shown whole instead of cropped, and unmuting someone or their stream brings back the volume you had set. (#1716)
 - Answering from a headset or car right after the ring no longer takes 5 seconds or leaves its buttons without effect. (#1642)
 - The call notification keeps Resume while on hold, and leaving a call can no longer leave you shown in the room. (#1636)
 - A call that drops while you are still joining says "Couldn't join voice". (#1696)
@@ -118,7 +120,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Changelogs for 0.16.0 and 0.16.1, and a design guide fix. (#1647, #1652, #1663)
 - Faster CI. (#1648, #1658, #1665, #1679)
 - Internal clean-up. (#1633, #1651, #1653, #1662, #1688, #1704, #1705)
-- Tests. (#1643, #1649, #1655, #1664, #1677, #1695, #1698, #1700)
+- Tests. (#1643, #1649, #1655, #1664, #1677, #1695, #1698, #1700, #1718)
 
 ### Upgrade notes
 
