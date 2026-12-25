@@ -314,7 +314,12 @@ impl AppRoot {
     }
 
     /// The server in use keeps its address and gets this name, or none.
-    pub(super) fn rename_server(&mut self, url: String, name: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn rename_server(
+        &mut self,
+        url: String,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let saved = name.clone().map(|name| SavedServerName {
             url: url.clone(),
             name,
