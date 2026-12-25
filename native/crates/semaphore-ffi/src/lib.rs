@@ -64,6 +64,8 @@ mod admin_w5b;
 mod admin_w6;
 mod call_words;
 mod chat;
+mod composer;
+pub use composer::*;
 mod design;
 mod dms;
 mod emoji;

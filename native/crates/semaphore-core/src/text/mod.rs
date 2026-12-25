@@ -22,8 +22,8 @@ pub use compose::{
 pub use length::{SPECIAL_MENTION_KINDS, draft_length, message_text_length};
 pub use link::{LinkPart, MAX_URLS_PER_MESSAGE, extract_urls, link_parts, link_ranges};
 pub use mention::{
-    CurrentMention, MentionTarget, Trigger, get_current_mention, insert_mention,
-    resolve_mention_text,
+    CurrentMention, MentionTarget, Trigger, get_current_mention, insert_mention, mention_edit,
+    resolve_mention_text, resolve_mentions,
 };
 pub use shortcuts::{WrapResult, marker_for_shortcut, wrap_selection};
 
