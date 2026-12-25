@@ -930,11 +930,7 @@ class VoiceStoreTest {
         val core = FakeVoiceCore(view = disconnected())
         val voice = voice(core, FakePlatform())
         joinSquad(voice)
-        core.view = samCall()
-        voice.openParticipant("u-sam")
-        runCurrent()
-        voice.refresh()
-        runCurrent()
+        voiceChanged(core, samCall())
         assertEquals("c-couch", voice.call.value!!.communityId)
     }
 
