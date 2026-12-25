@@ -53,6 +53,9 @@ import app.semaphorechat.android.design.Tokens
  */
 enum class ListRowSize { Sm, Md, Lg }
 
+/** The test tag on a [ListRow]'s suffix that is spoken as part of its name. */
+const val LIST_ROW_SUFFIX_TAG = "ListRowSuffix"
+
 /**
  * One row of a list (the web kit's `ListRow`): [primary] text, an optional [secondary] line, a
  * [leading] avatar or icon and a [trailing] badge, pill or icon button. [selected] paints it
@@ -64,9 +67,6 @@ enum class ListRowSize { Sm, Md, Lg }
  * [leading], cut with an ellipsis, so the primary text keeps most of the row.
  */
 @OptIn(ExperimentalFoundationApi::class)
-/** The test tag on a [ListRow]'s suffix that is spoken as part of its name. */
-const val LIST_ROW_SUFFIX_TAG = "ListRowSuffix"
-
 @Composable
 fun ListRow(
     primary: String,
