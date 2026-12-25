@@ -379,31 +379,39 @@ ok "release.yml uses it"
 
 echo "== release-needs-build.sh"
 needs() {
-  local want="$1"; shift
-  [ "$(printf '%s\n' "$@" | "$SCRIPTS/release-needs-build.sh")" = "$want" ] || fail "needs-build $*: not $want"
+  local want="$1" got; shift
+  got="$(printf '%s\n' "$@" | "$SCRIPTS/release-needs-build.sh")"
+  [ "$got" = "$want" ] || fail "needs-build $*: got $got, not $want"
 }
-needs false .github/scripts/release-notes.sh native/scripts/release-notes.sh backend/a
-needs false .github/scripts/release-parts.sh native/scripts/update-feed.sh
-needs true .github/scripts/combine-release.py
-needs true .github/scripts/release-notes.sh .github/workflows/release.yml
-needs true native/packaging/windows/a
-needs true native/scripts/assemble-release.py
-needs true ""
-ok "script-only changes skip the build; anything else builds"
+needs none .github/scripts/release-notes.sh native/scripts/release-notes.sh backend/a
+needs none .github/scripts/release-parts.sh native/scripts/update-feed.sh
+needs all .github/scripts/combine-release.py
+needs all .github/scripts/release-notes.sh .github/workflows/release.yml
+needs all native/scripts/assemble-release.py
+needs all native/packaging/update-signing-key.pub.pem
+needs all ""
+needs desktop native/packaging/windows/a .github/scripts/release-notes.sh backend/a
+needs desktop .github/workflows/native-package.yml native/packaging/linux/a native/packaging/openh264/a
+needs android native/scripts/android.sh native/scripts/android-version-code.sh
+needs android native/packaging/android-release-cert.sha256 native/scripts/update-feed.sh
+needs all native/scripts/android.sh .github/workflows/native-package.yml
+needs all native/scripts/android.sh .github/workflows/native-build-release.yml
+ok "script-only changes build nothing, one app's build that app, anything else both"
 listed="$(sed -n "/^  pull_request:/,/^concurrency:/s/^      - '\(.*\)'\$/\1/p" "$ROOT/.github/workflows/release.yml")"
 [ -n "$listed" ] || fail "no paths read from release.yml"
 while IFS= read -r path; do
   path="${path/\*\*/a}"
-  # A listed path is either built or a script the fixture tests cover: it builds alone, and it
-  # still builds (or not) when a covered script changed too.
+  # A listed path is either built or a script the fixture tests cover: alone, and next to a
+  # covered script, it builds (or not) the same.
   alone="$(echo "$path" | "$SCRIPTS/release-needs-build.sh")"
   both="$(printf '%s\n' "$path" .github/scripts/x | "$SCRIPTS/release-needs-build.sh")"
   case "$path" in
     .github/scripts/combine-release.py)
-      [ "$alone$both" = truetrue ] || fail "$path: it shapes the built release" ;;
+      [ "$alone $both" = "all all" ] || fail "$path: it shapes the built release" ;;
     .github/scripts/* | native/scripts/release-notes.sh | native/scripts/update-feed.sh)
-      [ "$alone$both" = falsefalse ] || fail "$path: a covered script builds" ;;
-    *) [ "$alone$both" = truetrue ] || fail "$path is on neither list of release-needs-build.sh" ;;
+      [ "$alone $both" = "none none" ] || fail "$path: a covered script builds" ;;
+    *) [ "$alone" != none ] && [ "$alone" = "$both" ] \
+      || fail "$path is on no list of release-needs-build.sh" ;;
   esac
 done <<<"$listed"
 ok "every path release.yml starts on is classified"

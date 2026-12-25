@@ -9,6 +9,9 @@ name: Native release build
 # one's entries over from previous_tag's release, whose manifest is verified first
 # (native/scripts/previous-manifest.sh).
 #
+# With assemble=false (a dry run of one app's build) the apps are only built: no previous_tag is
+# needed, and there is no `native-release-<version>` artifact.
+#
 # Callers:
 #   - release.yml, for a `vX.Y.Z` tag (the server and native release), or its dry runs.
 #     The native-only `native-vX.Y.Z` path is retired: no other tag is accepted.
@@ -49,6 +52,11 @@ on:
         type: string
         required: false
         default: ''
+      assemble:
+        description: 'Assemble, validate and sign the release; false only builds the apps (dry runs)'
+        type: boolean
+        required: false
+        default: true
     secrets:
       NATIVE_UPDATE_SIGNING_KEY:
         required: false
@@ -84,6 +92,8 @@ jobs:
           DESKTOP: ${{ inputs.desktop }}
           ANDROID: ${{ inputs.android }}
           PREVIOUS_TAG: ${{ inputs.previous_tag }}
+          SIGN: ${{ inputs.sign }}
+          ASSEMBLE: ${{ inputs.assemble }}
         run: |
           set -euo pipefail
           if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
@@ -91,12 +101,15 @@ jobs:
           fi
           [ "$TAG" = "v$VERSION" ] \
             || { echo "::error::tag '$TAG' does not name version $VERSION"; exit 1; }
+          if [ "$ASSEMBLE" != true ] && [ "$SIGN" != false ]; then
+            echo "::error::a signing run assembles its release"; exit 1
+          fi
           case "$DESKTOP $ANDROID" in
             "true true")
               [ -z "$PREVIOUS_TAG" ] || { echo "::error::previous_tag is for a release of one app"; exit 1; }
               ;;
             "true false" | "false true")
-              [[ "$PREVIOUS_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+              [ "$ASSEMBLE" != true ] || [[ "$PREVIOUS_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
                 || { echo "::error::a release of one app needs previous_tag, vX.Y.Z"; exit 1; }
               ;;
             *) echo "::error::nothing to build"; exit 1 ;;
@@ -164,7 +177,7 @@ jobs:
     needs: [feed, packages, android]
     # Every wanted build succeeded and every other one was skipped.
     if: >-
-      !cancelled() && needs.feed.result == 'success' &&
+      !cancelled() && inputs.assemble && needs.feed.result == 'success' &&
       needs.packages.result == (inputs.desktop && 'success' || 'skipped') &&
       needs.android.result == (inputs.android && 'success' || 'skipped')
     runs-on: ubuntu-latest
