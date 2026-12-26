@@ -12661,6 +12661,10 @@
           "name": {
             "type": "string"
           },
+          "apiLevel": {
+            "type": "integer",
+            "description": "Raised when the server gains something apps must detect; not the version."
+          },
           "registrationMode": {
             "allOf": [
               {
@@ -12717,6 +12721,7 @@
         },
         "required": [
           "name",
+          "apiLevel",
           "registrationMode",
           "maxFileSizeBytes",
           "attachmentTypeCaps",

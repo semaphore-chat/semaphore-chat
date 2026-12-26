@@ -34,6 +34,7 @@ export const oidcSettings = ({
       passwordResetEnabled: true,
       desktopBrowserLogin: true,
       appBrowserLogin: true,
+      apiLevel: 1,
       passwordSignIn,
       // The page's own address: another one would send the browser away.
       oidc: { buttonText, autoLaunch, startUrl: `${window.location.origin}/#/login` },

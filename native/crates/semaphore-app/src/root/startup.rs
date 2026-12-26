@@ -13,9 +13,9 @@ use gpui_kit::*;
 use semaphore_core::CoreError;
 use semaphore_core::auth_forms::retry_delay;
 use semaphore_core::backend::SessionStorage;
-use semaphore_core::model::{RestoreOutcome, SessionState};
+use semaphore_core::model::{ProbeOutcome, RestoreOutcome, SessionState};
 use semaphore_platform_desktop::lifecycle::OsEvent;
-use semaphore_ui::auth::{AuthScreen, restore_unreachable};
+use semaphore_ui::auth::{AuthScreen, restore_server_too_old, restore_unreachable};
 use semaphore_ui::kit::ToastRequest;
 use std::time::Duration;
 
@@ -151,6 +151,8 @@ pub(super) struct Startup {
     pub(super) retry: RestoreRetry,
     /// The password-store toast has been shown in this run.
     store_warned: bool,
+    /// "Change server" on the too-old screen: the sign-in screen opens on its connect step.
+    pub(super) open_connect: bool,
     /// OS events for the retry, from the watcher's thread.
     os_events: Option<async_channel::Sender<OsEvent>>,
 }
@@ -176,7 +178,10 @@ impl AppRoot {
         let Some(attempt) = self.startup.retry.begin() else {
             return;
         };
-        if !matches!(self.restore, Restore::Unreachable { .. }) {
+        if !matches!(
+            self.restore,
+            Restore::Unreachable { .. } | Restore::TooOld { .. }
+        ) {
             self.restore = Restore::Running;
         }
         let core = services.core.clone();
@@ -210,6 +215,11 @@ impl AppRoot {
                     .failed(error.retry_after_ms, window, cx, Self::retry_restore);
                 Restore::Unreachable { url, error }
             }
+            Ok(RestoreOutcome::TooOld { url, name }) => {
+                // Only "Try again" or the OS coming back asks again: an update takes a while.
+                self.startup.retry.settled();
+                Restore::TooOld { url, name }
+            }
             Ok(outcome) => {
                 log::info!("restoring the session: {outcome:?}");
                 self.startup.retry.settled();
@@ -229,7 +239,7 @@ impl AppRoot {
     /// Tries to resume the session again, from the timer, the OS or "Try again". Only from the
     /// retry screen, and not while an attempt runs.
     pub(super) fn retry_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Restore::Unreachable { url, .. } = &self.restore else {
+        let (Restore::Unreachable { url, .. } | Restore::TooOld { url, .. }) = &self.restore else {
             return;
         };
         let url = url.clone();
@@ -304,6 +314,62 @@ impl AppRoot {
         )
     }
 
+    /// "Cancel" on the connect step over a server known to be too old: back to the screen that
+    /// says so, never to a sign-in form. Whether it was one.
+    pub(super) fn back_to_too_old(
+        &mut self,
+        auth: &Entity<AuthScreen>,
+        url: &str,
+        server_name: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(ProbeOutcome::TooOld { url, name }) =
+            self.core().and_then(|core| core.known_too_old(url))
+        else {
+            return false;
+        };
+        // What "Try again" shows if there is no stored session to resume.
+        let step = self.sign_in_step(url.clone(), server_name, None);
+        auth.update(cx, |auth, cx| {
+            auth.set_server_cancel(false, cx);
+            auth.set_step(step, cx);
+        });
+        self.restore = Restore::TooOld { url, name };
+        self.shown = None;
+        cx.notify();
+        true
+    }
+
+    /// The screen for a server older than this app works with.
+    pub(super) fn too_old_screen(
+        &self,
+        url: &str,
+        name: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let change_server = cx.entity().downgrade();
+        let try_again = change_server.clone();
+        restore_server_too_old(
+            url,
+            name,
+            self.startup.retry.running(),
+            move |_, cx| {
+                change_server
+                    .update(cx, |this, cx| {
+                        this.cancel_restore(cx);
+                        this.startup.open_connect = true;
+                    })
+                    .ok();
+            },
+            move |window, cx| {
+                try_again
+                    .update(cx, |this, cx| this.retry_restore(window, cx))
+                    .ok();
+            },
+            cx,
+        )
+    }
+
     /// Whether this computer's password store works, as the screens say it: on the sign-in screen
     /// when it failed to load the session, and as one toast per run when it failed to save it.
     pub(super) fn show_password_store(&mut self, session: &SessionState, cx: &mut Context<Self>) {
@@ -334,3 +400,7 @@ impl AppRoot {
 #[cfg(test)]
 #[path = "startup_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "too_old_tests.rs"]
+mod too_old_tests;

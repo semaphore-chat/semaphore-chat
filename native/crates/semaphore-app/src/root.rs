@@ -83,6 +83,11 @@ enum Restore {
         url: String,
         error: ErrorView,
     },
+    /// The server is older than this app works with. The stored session is kept.
+    TooOld {
+        url: String,
+        name: Option<String>,
+    },
 }
 
 /// What the sign-in screen calls a server it hasn't asked the name of: its host.
@@ -1262,6 +1267,8 @@ impl AppRoot {
         match &session {
             SessionState::SignedIn { .. } => {
                 self.auth = None;
+                // "Change server" was overtaken by the sign-in: not for a later sign-out.
+                self.startup.open_connect = false;
                 self.drop_onboarding_pages();
                 self.drop_connect_test();
                 self.remember_server(cx);
@@ -1336,7 +1343,10 @@ impl AppRoot {
                     auth.update(cx, |auth, cx| auth.set_step(step, cx));
                 }
                 auth.update(cx, |auth, cx| auth.set_session(session.clone(), cx));
-                self.auth = Some(auth);
+                self.auth = Some(auth.clone());
+                if std::mem::take(&mut self.startup.open_connect) {
+                    self.open_connect_step(&auth, window, cx);
+                }
                 self.show_password_store(&session, cx);
                 self.probe_for_sign_in(window, cx);
             }
@@ -2334,6 +2344,11 @@ impl AppRoot {
         if let Restore::Unreachable { url, error } = self.restore.clone() {
             return root
                 .child(self.restore_screen(&url, &error, cx))
+                .when_some(self.about.clone(), |root, about| root.child(about));
+        }
+        if let Restore::TooOld { url, name } = self.restore.clone() {
+            return root
+                .child(self.too_old_screen(&url, name.as_deref(), cx))
                 .when_some(self.about.clone(), |root, about| root.child(about));
         }
         if self.restore == Restore::Running {

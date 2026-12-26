@@ -11,6 +11,7 @@ import { ApiOkResponse } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
 import { InstanceService } from './instance.service';
+import { API_LEVEL } from './api-level.constant';
 import { RbacActions } from '@prisma/client';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { RbacGuard } from '@/auth/rbac.guard';
@@ -53,6 +54,7 @@ export class InstanceController {
     const provider = await this.oidcSettings.getProvider();
     return {
       name: settings.name,
+      apiLevel: API_LEVEL,
       registrationMode: settings.registrationMode,
       maxFileSizeBytes: Number(settings.maxFileSizeBytes),
       attachmentTypeCaps: {

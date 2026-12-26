@@ -3130,7 +3130,7 @@
         ]
       },
       "sameRef": false,
-      "test": "prependOrReconcileOptimistic > an echo without a nonce (an older server) never matches by content"
+      "test": "prependOrReconcileOptimistic > an echo without a nonce never matches by content"
     },
     {
       "args": [

@@ -6175,6 +6175,13 @@ pub mod types {
     ///`PublicSettingsResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct PublicSettingsResponseDto {
+        ///Raised when the server gains something apps must detect; not the version. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "apiLevel",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub api_level: ::std::option::Option<i64>,
         /**The Android app can sign in through the browser: the web page's
         `/#/desktop-login?return=android` hands the code back to the app with an
         intent for its package instead of a loopback redirect. Older servers

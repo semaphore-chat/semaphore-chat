@@ -471,6 +471,9 @@ impl AppRoot {
         let Some((url, name)) = self.server.clone() else {
             return;
         };
+        if self.back_to_too_old(auth, &url, name.clone(), cx) {
+            return;
+        }
         let step = self.sign_in_step(url, name, None);
         auth.update(cx, |auth, cx| {
             auth.set_server_cancel(false, cx);

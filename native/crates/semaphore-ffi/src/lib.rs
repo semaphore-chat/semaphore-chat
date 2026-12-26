@@ -890,6 +890,7 @@ pub enum RestoreOutcome {
     NoSession,
     Refused,
     Unreachable { error: ErrorView },
+    TooOld { url: String, name: Option<String> },
 }
 
 #[uniffi::remote(Enum)]

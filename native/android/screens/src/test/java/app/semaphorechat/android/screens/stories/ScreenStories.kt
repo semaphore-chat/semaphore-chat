@@ -159,6 +159,12 @@ private const val OWNER_CANT_LEAVE = "The owner can't leave the community. Trans
 
 private const val LONG = "The Extremely Long Community Name That Never Ends, Really"
 
+/** Core's words (`semaphore_core::compat`), which this module can't ask for. */
+private const val TOO_OLD_TITLE = "This server needs an update"
+
+private fun tooOldText(server: String) =
+    "$server runs an older version than this app works with. Whoever runs it needs to update it to 0.16 or newer."
+
 /** Every screen state: `screen-<screen>-<state>`. */
 val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-connect") { Connect(ConnectState()) },
@@ -172,6 +178,9 @@ val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-connect-tls") { Connect(ConnectState(url = "192.168.1.20", failure = ConnectFailure.TlsRefused)) },
     Story("screen-connect-not-semaphore") {
         Connect(ConnectState(url = "example.com", failure = ConnectFailure.NotSemaphore))
+    },
+    Story("screen-connect-server-too-old") {
+        Connect(ConnectState(url = "chat.lumen.studio", failure = ConnectFailure.ServerTooOld(TOO_OLD_TITLE, tooOldText("Lumen"))))
     },
     Story("screen-connect-needs-setup") {
         Connect(ConnectState(url = "new.lumen.studio", failure = ConnectFailure.NeedsSetup("https://new.lumen.studio")))
@@ -255,6 +264,12 @@ val SCREEN_STORIES: List<Story> = listOf(
     },
     Story("screen-start-store-unreadable") {
         StartScreen(StartState.Unreachable("https://chat.lumen.studio", StartState.STORE_UNREADABLE, ""), none, none)
+    },
+    Story("screen-start-server-too-old") {
+        StartScreen(StartState.TooOld("https://chat.lumen.studio", TOO_OLD_TITLE, tooOldText("Lumen")), none, none)
+    },
+    Story("screen-start-server-too-old-long-name") {
+        StartScreen(StartState.TooOld("https://chat.lumen.studio", TOO_OLD_TITLE, tooOldText(LONG)), none, none)
     },
     Story("screen-start-failed") { StartScreen(StartState.StartFailed("the secret store could not be read"), none, none) },
     Story("screen-lounge") { Lounge() },

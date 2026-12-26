@@ -63,8 +63,10 @@ import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.canonicalServerUrl
 import uniffi.semaphore.retryDelay
 import uniffi.semaphore.serverInputFromSaved
-import uniffi.semaphore.signInProblem
+import uniffi.semaphore.signInFailureText
 import uniffi.semaphore.signInProblemText
+import uniffi.semaphore.serverTooOldText
+import uniffi.semaphore.serverTooOldTitle
 import uniffi.semaphore.signOutNotice
 import uniffi.semaphore.splitServerInput
 
@@ -289,7 +291,8 @@ class AppModel(
     private val communityLeaveState = MutableStateFlow<CommunityLeave?>(null)
 
     init {
-        // While the restore can't reach the server, a returning network or foreground retries it.
+        // While the restore can't reach the server, or found it too old, a returning network or
+        // foreground retries it.
         scope.launch {
             startState.collect { watchNetwork() }
         }
@@ -377,7 +380,8 @@ class AppModel(
         var ticket = 0uL
         val attempt = synchronized(retryLock) {
             if (restoreRunning) return
-            if (retry && startState.value !is StartState.Unreachable) return
+            val waiting = startState.value is StartState.Unreachable || startState.value is StartState.TooOld
+            if (retry && !waiting) return
             restoreRunning = true
             retryTimer?.cancel()
             retryTimer = null
@@ -413,6 +417,14 @@ class AppModel(
                         viewErrorText(outcome.error),
                     )
                     scheduleRetry(outcome.error.retryAfterMs)
+                } else if (outcome is RestoreOutcome.TooOld) {
+                    // No timer: an update takes a while. "Try again", the app coming back, an
+                    // action and the network returning ask again.
+                    startState.value = StartState.TooOld(
+                        server,
+                        serverTooOldTitle(),
+                        serverTooOldText(outcome.url, outcome.name),
+                    )
                 } else if (unreadable) {
                     startState.value = StartState.Unreachable(server, StartState.STORE_UNREADABLE, "")
                     scheduleRetry(null)
@@ -444,6 +456,9 @@ class AppModel(
                     refused(server, noticeForLastSignOut())
                 }
                 is RestoreOutcome.Unreachable -> Unit // Shown above.
+                is RestoreOutcome.TooOld -> {
+                    stopAutomaticRetry(resetFailures = true)
+                }
             }
         }
     }
@@ -453,9 +468,11 @@ class AppModel(
      * deliberate sign-out).
      */
     private suspend fun refused(server: String, notice: String?) {
-        val info = (runCatching { core.probeServer(server) }.getOrNull() as? ProbeOutcome.Ok)?.info
+        val outcome = runCatching { core.probeServer(server) }.getOrNull()
+        val info = (outcome as? ProbeOutcome.Ok)?.info
         if (info == null || info.needsSetup) {
             toConnect(server, notice)
+            if (outcome is ProbeOutcome.TooOld) fail(tooOld(outcome))
         } else {
             toSignIn(summaryOf(info), notice)
         }
@@ -481,9 +498,12 @@ class AppModel(
     /** Whether a failed restore may retry by itself now: someone is waiting for it. */
     private fun mayRetry() = inForeground() || actionRunning()
 
-    /** A notification action started: it needs the session, so an unreachable restore tries at once. */
+    /** The restore ended with the session still stored: another try may resume it. */
+    private fun waitingToRestore() = startState.value.let { it is StartState.Unreachable || it is StartState.TooOld }
+
+    /** A notification action started: it needs the session, so a restore that waits tries at once. */
     fun actionBegan() {
-        if (startState.value is StartState.Unreachable) retryRestore()
+        if (waitingToRestore()) retryRestore()
     }
 
     /** The server couldn't be reached: try again after core's delay, while [mayRetry]. */
@@ -505,15 +525,15 @@ class AppModel(
         restore(server, retry = true)
     }
 
-    /** The app came on screen: an unreachable restore tries again, as a returning network does. */
+    /** The app came on screen: a restore that waits tries again, as a returning network does. */
     fun appForegrounded() {
         if (!inForeground()) return
-        if (startState.value !is StartState.Unreachable) return
+        if (!waitingToRestore()) return
         synchronized(networkLock) {
             networkRetry?.cancel()
             networkRetry = scope.launch {
                 delay(networkDebounceMs)
-                if (inForeground() && startState.value is StartState.Unreachable) retryRestore()
+                if (inForeground() && waitingToRestore()) retryRestore()
             }
         }
     }
@@ -535,7 +555,8 @@ class AppModel(
      */
     private fun watchNetwork() = synchronized(networkLock) {
         when (startState.value) {
-            is StartState.Unreachable -> if (networkHandle == null) networkHandle = networks.watch(::onNetworkAvailable)
+            is StartState.Unreachable, is StartState.TooOld ->
+                if (networkHandle == null) networkHandle = networks.watch(::onNetworkAvailable)
             is StartState.Restoring -> Unit
             else -> {
                 networkHandle?.close()
@@ -551,7 +572,7 @@ class AppModel(
         networkRetry?.cancel()
         networkRetry = scope.launch {
             delay(networkDebounceMs)
-            if (mayRetry() && startState.value is StartState.Unreachable) retryRestore()
+            if (mayRetry() && waitingToRestore()) retryRestore()
         }
     }
 
@@ -648,10 +669,14 @@ class AppModel(
                 is ProbeOutcome.Unreachable -> fail(ConnectFailure.Unreachable)
                 is ProbeOutcome.TlsRefused -> fail(ConnectFailure.TlsRefused)
                 ProbeOutcome.NotSemaphore -> fail(ConnectFailure.NotSemaphore)
+                is ProbeOutcome.TooOld -> fail(tooOld(outcome))
                 is ProbeOutcome.Failed -> fail(ConnectFailure.Failed(viewErrorText(outcome.error)))
             }
         }
     }
+
+    private fun tooOld(outcome: ProbeOutcome.TooOld): ConnectFailure =
+        ConnectFailure.ServerTooOld(serverTooOldTitle(), serverTooOldText(outcome.url, outcome.name))
 
     private fun fail(failure: ConnectFailure) {
         connectState.update { it.copy(probing = false, failure = failure) }
@@ -690,7 +715,7 @@ class AppModel(
         scope.launch {
             val error = try {
                 core.signIn(state.server.url, state.username.trim(), state.password)
-                (core.session() as? SessionState.SignInFailed)?.error?.let { signInProblemText(signInProblem(it)) }
+                (core.session() as? SessionState.SignInFailed)?.error?.let { signInFailureText(it) }
             } catch (_: CoreException) {
                 signInProblemText(SignInProblem.SERVER)
             }
@@ -1593,7 +1618,7 @@ class AppModel(
      * with the Lounge on its way (onSession hasn't marked it yet, #1052).
      */
     private fun sessionOnItsWay(): Boolean = when (startState.value) {
-        is StartState.Restoring, is StartState.Unreachable -> true
+        is StartState.Restoring, is StartState.Unreachable, is StartState.TooOld -> true
         else -> store.session.value is SessionState.SignedIn
     }
 

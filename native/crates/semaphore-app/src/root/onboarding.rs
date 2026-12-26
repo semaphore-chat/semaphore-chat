@@ -16,11 +16,11 @@
 use super::AppRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::model::{SessionState, ViewKey};
+use semaphore_core::model::{ProbeOutcome, SessionState, ViewKey};
 use semaphore_core::platform::CoreError;
 use semaphore_ui::auth::{
     AuthStep, BrowserLogin, ForgotEvent, ForgotPasswordScreen, InviteEvent, InviteScreen,
-    RegisterEvent, RegisterScreen, ResetEvent, ResetPasswordScreen,
+    RegisterEvent, RegisterScreen, ResetEvent, ResetPasswordScreen, probe_problem_text,
 };
 use semaphore_ui::nav::Route;
 
@@ -129,17 +129,61 @@ impl AppRoot {
         services.exec.run(
             window,
             cx,
-            async move { core.probe_server(url).await },
-            |this, result, _, cx| match result {
+            async move { core.check_server(url).await },
+            |this, result, window, cx| match result {
                 // A slow answer from a server that was changed since says nothing about this one.
-                Ok(info) if this.server.as_ref().is_none_or(|(url, _)| *url == info.url) => {
-                    this.server_info = Some(info);
-                    this.refresh_sign_in_step(cx);
+                Ok(ProbeOutcome::Ok { info }) => {
+                    if this.server.as_ref().is_none_or(|(url, _)| *url == info.url) {
+                        this.server_info = Some(info);
+                        this.refresh_sign_in_step(cx);
+                    }
                 }
-                Ok(_) => {}
+                Ok(outcome @ ProbeOutcome::TooOld { .. }) => {
+                    this.refuse_too_old_server(&outcome, window, cx)
+                }
+                Ok(outcome) => log::info!("asking the server what it offers: {outcome:?}"),
                 Err(error) => log::info!("asking the server what it offers: {error}"),
             },
         );
+    }
+
+    /// The remembered server is older than this app works with: the sign-in form gives way to
+    /// the connect step, which says so, with the address there to change.
+    fn refuse_too_old_server(
+        &mut self,
+        outcome: &ProbeOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ProbeOutcome::TooOld { url, .. } = outcome else {
+            return;
+        };
+        if self
+            .server
+            .as_ref()
+            .is_some_and(|(current, _)| current != url)
+        {
+            return;
+        }
+        let Some(auth) = self.auth.clone() else {
+            return;
+        };
+        // Already on the connect step: what is typed there stays.
+        if !matches!(auth.read(cx).step(), AuthStep::SignIn { .. }) {
+            return;
+        }
+        self.open_connect_step(&auth, window, cx);
+        let error = probe_problem_text(outcome);
+        auth.update(cx, |auth, cx| {
+            auth.set_server_cancel(false, cx);
+            auth.set_step(
+                AuthStep::ServerUrl {
+                    testing: false,
+                    error,
+                },
+                cx,
+            );
+        });
     }
 
     pub(super) fn onboarding_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {

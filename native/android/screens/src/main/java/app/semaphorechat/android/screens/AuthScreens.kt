@@ -100,6 +100,7 @@ object StartText {
     const val TRY_AGAIN = "Try again"
     const val OTHER_SERVER = "Use another server"
     const val SIGN_IN_AGAIN = "Sign in again"
+    const val CHANGE_SERVER = "Change server"
 
     fun signingIn(server: String) = "Signing in to $server"
 }
@@ -135,6 +136,7 @@ internal fun connectFailureText(failure: ConnectFailure): Pair<String, String>? 
             "This device doesn't trust the server's certificate, or the server doesn't use HTTPS at that address."
     ConnectFailure.NotSemaphore ->
         "That isn't a Semaphore Chat server" to "Something answered at that address, but not Semaphore Chat. Check the address."
+    is ConnectFailure.ServerTooOld -> failure.title to failure.message
     is ConnectFailure.NeedsSetup ->
         "This server isn't set up yet" to "Finish setting it up in a web browser, then come back here to sign in."
     is ConnectFailure.Failed -> "The server answered with an error" to failure.message
@@ -717,6 +719,16 @@ fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Uni
                     )
                     val leave = if (state.code == StartState.STORE_UNREADABLE) StartText.SIGN_IN_AGAIN else StartText.OTHER_SERVER
                     Row { Button(leave, onClick = onOtherServer, variant = ButtonVariant.Text) }
+                }
+                is StartState.TooOld -> {
+                    Alert(
+                        AlertSeverity.Warning,
+                        title = state.title,
+                        message = state.message,
+                        action = AlertAction(StartText.TRY_AGAIN, onRetry),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row { Button(StartText.CHANGE_SERVER, onClick = onOtherServer, variant = ButtonVariant.Text) }
                 }
             }
         }

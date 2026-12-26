@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use semaphore_api::{Client, ResponseValue};
 use semaphore_core::backend::{BackendResult, SessionBackend, SessionStorage};
+use semaphore_core::compat::{older_server_name, server_is_too_old, server_too_old_error};
 use semaphore_core::model::ServerInfo;
 use semaphore_wire::types as wire;
 
@@ -99,10 +100,10 @@ impl SessionBackend for HttpBackend {
             .inner
             .build(&url, None)
             .ok_or_else(|| failure("cannot build the HTTP client"))?;
-        let settings = match client.instance_controller_get_public_settings().await {
-            Ok(response) => response.into_inner(),
-            Err(error) => return Err(convert(error).await),
-        };
+        let settings = public_settings(&client).await?;
+        if server_is_too_old(settings.api_level, role_styles(&client)).await {
+            return Err(server_too_old_error(settings.name));
+        }
         // As `Core::probe`: a server that can't say is set up as far as this client can tell.
         let needs_setup = match client.onboarding_controller_get_status().await {
             Ok(status) => status.into_inner().needs_setup,
@@ -228,10 +229,46 @@ impl SessionBackend for HttpBackend {
             .anon
             .clone()
             .ok_or_else(|| failure("no server URL is set"))?;
-        match client.instance_controller_get_public_settings().await {
-            Ok(response) => Ok(response.into_inner()),
-            Err(error) => Err(convert(error).await),
+        public_settings(&client).await
+    }
+
+    async fn role_styles_anonymously(&self, server_url: String) -> BackendResult<()> {
+        let (client, current, _) = self.anon_client()?;
+        // Changed since the settings were asked: a client of its own for the address asked about.
+        let client = if current.as_deref() == Some(server_url.as_str()) {
+            client
+        } else {
+            self.inner
+                .build(&server_url, None)
+                .ok_or_else(|| failure("cannot build the HTTP client"))?
+        };
+        role_styles(&client).await
+    }
+}
+
+/// The public settings; a body only an older server sends is [`server_too_old_error`].
+async fn public_settings(client: &Client) -> BackendResult<wire::PublicSettingsResponseDto> {
+    match client.instance_controller_get_public_settings().await {
+        Ok(response) => Ok(response.into_inner()),
+        Err(error) => {
+            if let semaphore_api::Error::InvalidResponsePayload(body, _) = &error
+                && let Some(name) = older_server_name(body)
+            {
+                return Err(server_too_old_error(name));
+            }
+            Err(convert(error).await)
         }
+    }
+}
+
+/// Any well-formed id: a client with no token is refused before it is looked at.
+async fn role_styles(client: &Client) -> BackendResult<()> {
+    match client
+        .roles_controller_get_role_styles("00000000-0000-0000-0000-000000000000")
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(error) => Err(convert(error).await),
     }
 }
 

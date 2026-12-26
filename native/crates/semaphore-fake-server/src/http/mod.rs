@@ -183,6 +183,18 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
         return response;
     }
 
+    // A server older than 0.16.0 has no role styles route: not found, token or not.
+    if operation == Some("RolesController_getRoleStyles") && lock(&inner.accounts).old_server {
+        let response = inner.error(404, "NOT_FOUND", format!("Cannot GET {path}"), false);
+        inner.record_http(
+            method.as_str(),
+            &path,
+            operation,
+            response.status().as_u16(),
+        );
+        return response;
+    }
+
     if operation.is_some() && !is_public(operation) && !has_bearer(request.headers()) {
         let response = inner.error(401, "UNAUTHENTICATED", "Missing bearer token", false);
         inner.record_http(
@@ -678,6 +690,10 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
                 })
                 .collect();
             return json_response(StatusCode::OK, json!({ "uploads": digests }));
+        }
+        "old_server" => {
+            lock(&inner.accounts).old_server =
+                request.get("old").and_then(Value::as_bool).unwrap_or(true);
         }
         "public_settings" => {
             let Some(fields) = request.as_object() else {

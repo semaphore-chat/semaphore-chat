@@ -138,6 +138,7 @@ impl Core {
                     message: "no server is set".into(),
                 })
         })?;
+        self.refuse_too_old_sign_in(&server_url)?;
         let invite = form.invite_code.trim().to_owned();
         // As the server would answer, before asking it: a closed instance takes nobody, and an
         // invite-only one needs a usable code. An open one registers without a code.

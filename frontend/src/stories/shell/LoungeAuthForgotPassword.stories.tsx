@@ -30,6 +30,7 @@ const SETTINGS: PublicSettingsResponseDto = {
   passwordResetEnabled: true,
   desktopBrowserLogin: true,
   appBrowserLogin: true,
+  apiLevel: 1,
   passwordSignIn: true,
   oidc: null,
 };

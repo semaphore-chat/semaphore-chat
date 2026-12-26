@@ -70,6 +70,7 @@ const settings = (over: Partial<PublicSettingsResponseDto> = {}): PublicSettings
   passwordResetEnabled: true,
   desktopBrowserLogin: true,
   appBrowserLogin: true,
+  apiLevel: 1,
   passwordSignIn: true,
   oidc: PROVIDER,
   ...over,

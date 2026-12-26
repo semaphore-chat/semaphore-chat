@@ -106,7 +106,7 @@ rather than the `token` query parameter, which ends up in access logs.
 
 ## Older servers and clients
 
-The desktop and Android apps need a server on 0.16.0 or newer.
+The desktop and Android apps need a server on 0.16.0 or newer. With an older one they say that the server needs an update: on the connect screen, or in place of the app for someone already signed in, who stays signed in and can try again after the update. A server tells the apps how old it is with `apiLevel` in its public settings; for one that doesn't send it (0.16 and 0.17), they ask for a route that 0.16.0 added.
 
 - **A native client on a server from before this contract** gets no
   `refreshToken` from a sign-in. It should tell the user that the server is too

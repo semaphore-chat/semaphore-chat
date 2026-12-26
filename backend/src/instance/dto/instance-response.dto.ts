@@ -32,6 +32,12 @@ export class PublicSettingsResponseDto {
   @ApiProperty()
   name: string;
 
+  /**
+   * Raised when the server gains something apps must detect; not the version.
+   */
+  @ApiProperty({ type: 'integer' })
+  apiLevel: number;
+
   @ApiProperty({ enum: RegistrationModeValues, enumName: 'RegistrationMode' })
   registrationMode: string;
 

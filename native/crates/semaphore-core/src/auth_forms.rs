@@ -422,6 +422,15 @@ pub fn sign_in_problem(error: &ErrorView) -> SignInProblem {
     }
 }
 
+/// What a failed sign-in (`SessionState::SignInFailed`) says on the form. The server's own words
+/// are never shown; a server too old for this app is said in core's.
+pub fn sign_in_failure_text(error: &ErrorView) -> String {
+    if error.code == client_codes::CLIENT_SERVER_TOO_OLD {
+        return error.message.clone();
+    }
+    sign_in_problem_text(sign_in_problem(error)).to_owned()
+}
+
 pub fn sign_in_problem_text(problem: SignInProblem) -> &'static str {
     match problem {
         SignInProblem::WrongCredentials => "Wrong username or password.",
