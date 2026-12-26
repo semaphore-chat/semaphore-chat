@@ -6,8 +6,9 @@
  */
 import { useEffect, useState, type JSX } from 'react';
 import { MediaViewer } from '../../../../kit';
-import { viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
+import { isLargeFile, viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
 import { useAuthenticatedFile } from '../../../../hooks/useAuthenticatedFile';
+import { useVideoUrl } from '../../../../hooks/useVideoUrl';
 import { downloadBlob } from '../../../../utils/format';
 import type { Message } from '../../../../types/message.type';
 
@@ -38,10 +39,13 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
   useEffect(() => {
     if (!open) onDone();
   }, [open, onDone]);
-  const { blobUrl, error } = useAuthenticatedFile(current?.id ?? null, { fetchBlob: true, fetchMetadata: false });
+  // A large picture is drawn from its own address, not copied into memory first.
+  const large = !!current && isLargeFile(current.size);
+  const address = useVideoUrl(large ? current.id : null);
+  const { blobUrl, error } = useAuthenticatedFile(large ? null : (current?.id ?? null), { fetchBlob: true, fetchMetadata: false });
   const items = images.map((file, i) => ({
     name: file.filename,
-    ...(i === index ? { src: blobUrl ?? undefined, failed: !!error } : {}),
+    ...(i === index ? { src: address ?? blobUrl ?? undefined, failed: !!error } : {}),
   }));
   return (
     <MediaViewer
@@ -54,9 +58,9 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
       onDownload={() => {
         if (!current) return;
         if (blobUrl) downloadBlob(blobUrl, current.filename);
-        else if (error) opener.open({ id: current.id, name: current.filename, mimeType: current.mimeType ?? '' });
+        else if (large || error) opener.download({ id: current.id, name: current.filename, mimeType: current.mimeType ?? '' });
       }}
-      downloading={!blobUrl && !error}
+      downloading={!large && !blobUrl && !error}
     />
   );
 }

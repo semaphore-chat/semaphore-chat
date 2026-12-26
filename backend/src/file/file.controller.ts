@@ -155,9 +155,11 @@ export class FileController {
     const provider = this.storageService.getProvider(file.storageType);
 
     // Stored types are client-declared: normalise, and force download for
-    // anything that can run script.
+    // anything that can run script. `?download=1` (the web client's download
+    // link) forces it for any type: it can only make a response stricter.
     const contentType = normaliseMimeType(file.mimeType);
-    const disposition = dispositionFor(contentType);
+    const disposition =
+      req.query?.download === '1' ? 'attachment' : dispositionFor(contentType);
 
     const fileSize = file.size;
     const rangeHeader = req.headers.range;

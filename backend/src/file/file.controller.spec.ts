@@ -554,6 +554,36 @@ describe('FileController', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
+    it('should force attachment disposition for ?download=1 on an inline type', async () => {
+      service.findOne.mockResolvedValue({
+        id: 'file-dl',
+        filename: 'clip.mp4',
+        mimeType: 'video/mp4',
+        storagePath: '/uploads/clip.mp4',
+        storageType: 'LOCAL',
+        size: 10,
+      } as never);
+      mockProvider.getReadStream.mockResolvedValue(Readable.from([]));
+
+      for (const [query, expected] of [
+        [{ download: '1' }, /^attachment; filename="clip.mp4"/],
+        [{}, /^inline;/],
+        [{ download: ['1', '1'] }, /^inline;/],
+      ] as const) {
+        (mockResponse.set as jest.Mock).mockClear();
+        await controller.getFile(
+          'file-dl',
+          { headers: {}, query } as never,
+          mockResponse,
+        );
+        expect(mockResponse.set).toHaveBeenCalledWith(
+          expect.objectContaining({
+            'Content-Disposition': expect.stringMatching(expected),
+          }),
+        );
+      }
+    });
+
     it('should force attachment disposition for SVG files', async () => {
       const mockFile = {
         id: 'file-svg',

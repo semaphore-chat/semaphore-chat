@@ -141,12 +141,17 @@ vi.mock('../../../contexts/AvatarCacheContext', async (importOriginal) => {
   };
   return { ...actual, useFileCache: () => fake };
 });
+// Whether a file can be read by its address (fails for `files.fail`).
+vi.mock('../../../utils/fileDownload', () => ({
+  ensureFileReachable: (id: string) => (files.fail.has(id) ? Promise.reject(new Error('nope')) : Promise.resolve()),
+}));
 // The opener: what a press downloads or opens is recorded (its own rules are tested in useAttachmentOpener.test.ts).
 const opened = vi.hoisted(() => ({ files: [] as Array<{ id: string; mimeType?: string }> }));
 vi.mock('../../../data/chat/useAttachmentOpener', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../data/chat/useAttachmentOpener')>();
   const opener = {
     open: (f: { id: string; mimeType?: string }) => void opened.files.push(f),
+    download: (f: { id: string; mimeType?: string }) => void opened.files.push(f),
     isBusy: () => false,
     subscribe: () => () => undefined,
   };
@@ -360,7 +365,10 @@ describe('ChannelChat rich rows', () => {
     await user.click(play);
     expect(document.querySelector('video')?.getAttribute('src')).toMatch(/\/file\/f-v$/);
     await user.click(screen.getByRole('button', { name: 'Play audio song.ogg, 2 KB' }));
-    expect(document.querySelector('audio')).toHaveAttribute('src', 'blob:f-a');
+    // Streamed from its own address, never fetched whole.
+    await waitFor(() => expect(document.querySelector('audio')?.getAttribute('src')).toMatch(/\/file\/f-a$/));
+    expect(files.asked).not.toContain('f-a');
+    expect(cache.whole).not.toContain('f-a');
   });
 
   it('a video whose still fails never fetches the video before Play (no fallback to the whole file)', async () => {
@@ -435,7 +443,7 @@ describe('ChannelChat rich rows', () => {
     ]);
     const play = screen.getByRole('button', { name: 'Play audio bad.ogg, 2 KB' });
     await user.click(play);
-    const download = screen.getByRole('button', { name: 'Download bad.ogg, 2 KB' });
+    const download = await screen.findByRole('button', { name: 'Download bad.ogg, 2 KB' });
     expect(download).toBe(play);
     expect(document.activeElement).toBe(download);
     files.fail.delete('f-bad2');
@@ -462,7 +470,7 @@ describe('ChannelChat rich rows', () => {
       createMessage({ id: 'm-bad', authorId: 'u-aiko', spans: words('bad'), attachments: [file('f-bad', 'bad.ogg', 'audio/ogg')] as never }),
     ]);
     await user.click(screen.getByRole('button', { name: 'Play audio bad.ogg, 2 KB' }));
-    expect(screen.getByRole('button', { name: 'Download bad.ogg, 2 KB' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Download bad.ogg, 2 KB' })).toBeInTheDocument();
     files.fail.delete('f-bad');
   });
 
