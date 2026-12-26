@@ -344,6 +344,12 @@ pub struct FakeBackend {
     pub asked_replay_notice: Mutex<Vec<Option<bool>>>,
     /// What each voice presence call was, in order: `join`, `refresh`, `leave`, `deafen`.
     pub voice_calls: Mutex<Vec<String>>,
+    /// What the server was told about keeping voices: the room and `recording`, in order.
+    pub replay_voices: Mutex<Vec<(String, bool)>>,
+    /// The next such requests fail with these, in order.
+    pub replay_voice_errors: Mutex<std::collections::VecDeque<BackendError>>,
+    /// The next such request waits for this before it answers.
+    pub hold_replay_voices: Mutex<Option<oneshot::Receiver<()>>>,
     pub emojis: Mutex<Vec<Value>>,
     /// How many emoji-list reads were served.
     pub emoji_requests: AtomicU64,
@@ -391,6 +397,23 @@ pub struct FakeBackend {
 impl FakeBackend {
     pub fn set_messages(&self, rows: Vec<MessageDto>) {
         self.messages.lock().unwrap().insert(CHANNEL.into(), rows);
+    }
+
+    async fn replay_voices_told(&self, room: &str, recording: bool) -> BackendResult<()> {
+        self.replay_voices
+            .lock()
+            .unwrap()
+            .push((room.to_owned(), recording));
+        // Decided as it arrives, so a held answer is its own.
+        let error = self.replay_voice_errors.lock().unwrap().pop_front();
+        let hold = self.hold_replay_voices.lock().unwrap().take();
+        if let Some(hold) = hold {
+            let _ = hold.await;
+        }
+        match error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     fn voice_call(
@@ -1025,6 +1048,25 @@ impl MessagesBackend for FakeBackend {
 
 #[async_trait]
 impl VoiceBackend for FakeBackend {
+    async fn voice_presence_controller_update_replay_voices(
+        &self,
+        channel: String,
+        body: wire::UpdateReplayVoicesDto,
+    ) -> BackendResult<wire::RefreshPresenceResponseDto> {
+        self.replay_voices_told(&channel, body.recording).await?;
+        decoded(json!({ "channelId": channel, "message": "ok", "success": true }))
+    }
+
+    async fn dm_voice_presence_controller_update_dm_replay_voices(
+        &self,
+        dm_group_id: String,
+        body: wire::UpdateReplayVoicesDto,
+    ) -> BackendResult<wire::RefreshDmPresenceResponseDto> {
+        self.replay_voices_told(&dm_group_id, body.recording)
+            .await?;
+        decoded(json!({ "dmGroupId": dm_group_id, "message": "ok", "success": true }))
+    }
+
     async fn livekit_controller_get_connection_info(
         &self,
     ) -> BackendResult<wire::ConnectionInfoResponseDto> {
@@ -1450,6 +1492,8 @@ impl Realtime for FakeRealtime {
 /// A media engine that records what it's asked. A test plays its reports with `Core::ingest_media`.
 #[derive(Default)]
 pub struct FakeMedia {
+    /// Every `set_replay_rules`, in order.
+    pub replay_rules: Mutex<Vec<semaphore_core::model::ReplayVoiceRules>>,
     /// Everything asked of it, in order, for example `connect token-1`, `muted true`.
     pub calls: Mutex<Vec<String>>,
     pub demands: Mutex<Vec<VideoDemand>>,
@@ -1505,6 +1549,10 @@ pub struct FakeMedia {
 
 #[async_trait]
 impl MediaEngine for FakeMedia {
+    fn set_replay_rules(&self, rules: &semaphore_core::model::ReplayVoiceRules) {
+        self.replay_rules.lock().unwrap().push(rules.clone());
+    }
+
     async fn connect(&self, url: String, token: String, call: u64) -> Result<(), CoreError> {
         self.calls
             .lock()

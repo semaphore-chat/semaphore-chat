@@ -25,8 +25,10 @@ pub(crate) enum Msg {
     Sound(Sound),
     /// Delete one person's voice.
     Forget(String, SyncSender<()>),
-    /// Voices were switched off: delete every other person's.
-    VoicesOff(SyncSender<()>),
+    /// The mic was switched off: delete it.
+    MicOff(SyncSender<()>),
+    /// Other people were switched off: delete every one of theirs.
+    PeopleOff(SyncSender<()>),
     /// Write the whole packets that wait, and hand out the files with the recorder that holds
     /// them.
     Snapshot(SyncSender<Option<(Snapshot, Arc<Recorder>)>>),
@@ -131,7 +133,8 @@ impl Session {
         taps: Arc<Taps>,
         folder: PathBuf,
         limits: Limits,
-        voices: bool,
+        mic: bool,
+        others: bool,
         on_end: Box<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
         let tap = EncoderTap::new();
@@ -152,8 +155,11 @@ impl Session {
         let worker = shared.clone();
         // Before the worker runs: a recording that ends at once must find them to take out.
         taps.install_share(id, queue.clone());
-        if voices {
-            taps.install_voices(id, queue.clone());
+        if mic {
+            taps.install_mic(id, queue.clone());
+        }
+        if others {
+            taps.install_people(id, queue.clone());
         }
         let thread = std::thread::Builder::new()
             .name("replay-sound".into())
@@ -206,17 +212,30 @@ impl Session {
         self.queue.clone()
     }
 
-    /// Installs or takes out the voice taps. Never waits.
-    pub(crate) fn set_voices(&self, on: bool) {
-        let shared = &self.shared;
+    /// Installs or takes out the mic's tap. Never waits.
+    pub(crate) fn set_mic(&self, on: bool) {
         if on {
-            // Held over the install, so an ending can't come between and leave them in.
-            let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
-            if *state == ReplayState::Recording {
-                shared.taps.install_voices(shared.id, self.queue.clone());
-            }
+            self.install(|taps, id, queue| taps.install_mic(id, queue));
         } else {
-            shared.taps.remove_voices(shared.id);
+            self.shared.taps.remove_mic(self.shared.id);
+        }
+    }
+
+    /// The same for other people's.
+    pub(crate) fn set_others(&self, on: bool) {
+        if on {
+            self.install(|taps, id, queue| taps.install_people(id, queue));
+        } else {
+            self.shared.taps.remove_people(self.shared.id);
+        }
+    }
+
+    fn install(&self, tap: impl FnOnce(&Taps, u64, SyncSender<Msg>)) {
+        let shared = &self.shared;
+        // Held over the install, so an ending can't come between and leave it in.
+        let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        if *state == ReplayState::Recording {
+            tap(&shared.taps, shared.id, self.queue.clone());
         }
     }
 
@@ -285,7 +304,11 @@ fn work(
                 voices.forget(&person);
                 let _ = done.send(());
             }
-            Ok(Msg::VoicesOff(done)) => {
+            Ok(Msg::MicOff(done)) => {
+                voices.forget_mic();
+                let _ = done.send(());
+            }
+            Ok(Msg::PeopleOff(done)) => {
                 voices.forget_all();
                 let _ = done.send(());
             }
@@ -366,6 +389,10 @@ impl<'a> Voices<'a> {
             Voice::Share => (2, 128_000),
             _ => (1, 48_000),
         };
+        if sound.voice == Voice::Mic && !self.lines.contains_key(&Voice::Mic) {
+            // A sound from after a `forget_mic` means it is switched on again.
+            self.recorder.allow_mic();
+        }
         if let Voice::Person(person) = &sound.voice
             && self.people.insert(person.clone())
         {
@@ -431,6 +458,11 @@ impl<'a> Voices<'a> {
         self.recorder.forget(person);
     }
 
+    fn forget_mic(&mut self) {
+        self.lines.remove(&Voice::Mic);
+        self.recorder.forget_mic();
+    }
+
     fn forget_all(&mut self) {
         for person in std::mem::take(&mut self.people) {
             self.forget(&person);
@@ -478,6 +510,7 @@ mod tests {
             Arc::default(),
             folder.clone(),
             limits,
+            false,
             false,
             Box::new(|| {}),
         )

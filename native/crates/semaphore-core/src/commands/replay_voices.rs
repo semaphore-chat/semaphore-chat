@@ -1,16 +1,65 @@
 //! Voices in replays: who keeps them in a call, the notice for each, and the setting that keeps
 //! this account's voice out. The server can't enforce any of it: these are our apps' rules.
 
+use crate::backend::BackendError;
 use crate::cache::{CacheValue, keys};
-use crate::client::{Core, State};
+use crate::client::{Core, Effect, State};
 use crate::commands::calls::{PresenceUser, PresenceUsers};
+use crate::lifecycle::ConnectionState;
 use crate::model::{
-    LoadState, ParticipantView, ReplayNotice, ReplayVoiceSetting, ViewKey, VoiceRoom, VoiceStatus,
+    LoadState, ParticipantView, ReplayNotice, ReplayVoiceRules, ReplayVoiceSetting, ViewKey,
+    VoiceRoom, VoiceStatus,
 };
 use crate::platform::CoreError;
 use crate::wording;
 use semaphore_wire::types as wire;
+use std::collections::BTreeSet;
 use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Notify;
+
+/// The longest wait between two tries at telling the server.
+const RETRY_CAP: Duration = Duration::from_secs(30);
+
+/// This app keeping voices, as core tracks it. Who may be recorded follows from it
+/// ([`State::w4_replay_voices`]); everything unknown means nobody.
+#[derive(Default)]
+pub(crate) struct ReplayKeeping {
+    /// The host records other people's voices (`Core::set_keeps_voices`).
+    wanted: bool,
+    /// The room whose server may have "recording" from us.
+    told: Option<VoiceRoom>,
+    /// The server took it for the call as it is now.
+    confirmed: bool,
+    /// My own presence showed it since it was confirmed.
+    shown: bool,
+    sending: bool,
+    /// Raised whenever what was confirmed no longer counts, so an answer on its way doesn't.
+    change: u64,
+    /// The call was up and in sync, and then wasn't: its people are read again once it is.
+    lost: bool,
+    live: bool,
+    /// The room `rules` is about.
+    room: String,
+    next_refusal: u64,
+    rules: ReplayVoiceRules,
+    /// Ends the sender's wait between tries.
+    wake: Arc<Notify>,
+}
+
+impl ReplayKeeping {
+    pub(crate) fn take_told(&mut self) -> Option<VoiceRoom> {
+        self.told.take()
+    }
+
+    fn changed(&mut self) {
+        self.confirmed = false;
+        self.shown = false;
+        self.change += 1;
+        self.wake.notify_one();
+    }
+}
 
 impl State {
     /// The sentence for someone in a call whose app keeps its voices; `None` for anyone else.
@@ -82,6 +131,143 @@ impl State {
         }
     }
 
+    /// The room to say "recording" in: none unless wanted and in a call.
+    fn replay_voices_target(&self) -> Option<&VoiceRoom> {
+        let in_call = matches!(
+            self.voice.status,
+            VoiceStatus::Connected | VoiceStatus::Reconnecting
+        );
+        self.voice
+            .room
+            .as_ref()
+            .filter(|_| in_call && self.w4_platform.voices.wanted && self.me.is_some())
+    }
+
+    /// Connected to the call and to the server's events: only then is anything current.
+    fn replay_voices_live(&self) -> bool {
+        self.voice.status == VoiceStatus::Connected
+            && self.connection == ConnectionState::Connected
+            && self.me.is_some()
+    }
+
+    /// What the server should hear next, if anything. A room it may still have us as recording in
+    /// is taken back first.
+    fn replay_voices_next(&self) -> Option<(VoiceRoom, bool)> {
+        let keeping = &self.w4_platform.voices;
+        let target = self.replay_voices_target();
+        if let Some(told) = &keeping.told
+            && target.map(VoiceRoom::id) != Some(told.id())
+        {
+            return Some((told.clone(), false));
+        }
+        let target = target.filter(|_| !keeping.confirmed && self.replay_voices_live())?;
+        Some((target.clone(), true))
+    }
+
+    /// Works out who may be recorded, after every change.
+    pub(crate) fn w4_replay_voices(&mut self) {
+        if self.me.is_none() {
+            // No session to take anything back with: the server drops it as we leave the call.
+            self.w4_platform.voices.told = None;
+        }
+        let room = self
+            .voice
+            .room
+            .clone()
+            .filter(|_| self.voice.status != VoiceStatus::Disconnected);
+        let live = room.is_some() && self.replay_voices_live();
+        let target = self.replay_voices_target().is_some();
+        let keeping = &mut self.w4_platform.voices;
+        if let Some(room) = &room
+            && keeping.room != room.id()
+        {
+            keeping.room = room.id().to_owned();
+            keeping.rules = ReplayVoiceRules::default();
+            keeping.lost = false;
+            keeping.live = false;
+            keeping.changed();
+        }
+        if keeping.live && !live {
+            keeping.lost = room.is_some();
+            keeping.changed();
+        }
+        let back = live && !keeping.live && keeping.lost;
+        keeping.live = live;
+        if !target && keeping.confirmed {
+            keeping.changed();
+        }
+        if back {
+            keeping.lost = false;
+            keeping.changed();
+        }
+        // Events were missed while away, so the list is read again before anyone is recorded.
+        if back && let Some(room) = &room {
+            self.invalidate(&State::room_presence_key(room));
+        }
+        self.apply_replay_presence(room, live);
+        if !self.w4_platform.voices.sending && self.replay_voices_next().is_some() {
+            self.w4_platform.voices.sending = true;
+            self.push_effect(Effect::SendReplayVoices);
+        }
+    }
+
+    /// Takes the room's list of people into the rules. A refusal counts however old the list
+    /// is; a yes only from a current one, with the call up (`live`).
+    fn apply_replay_presence(&mut self, room: Option<VoiceRoom>, live: bool) {
+        let me = self.me_id().to_owned();
+        let mut rules = self.w4_platform.voices.rules.clone();
+        rules.accepted = false;
+        rules.people.clear();
+        if let Some(room) = room {
+            let key = State::room_presence_key(&room);
+            let current = live && self.cache.get(&key).is_some_and(|entry| !entry.stale);
+            let mut allowing = BTreeSet::new();
+            let mut others = Vec::new();
+            let mut my_mark = None;
+            for user in self.room_presence(&room).into_iter().flatten() {
+                if user.id == me {
+                    my_mark = Some(user.records_voices);
+                } else {
+                    let name = shown_name(&user).to_owned();
+                    others.push((user.id.to_owned(), name, user.voice_in_replays));
+                }
+            }
+            let keeping = &mut self.w4_platform.voices;
+            for (id, name, allows) in others {
+                rules.names.insert(id.clone(), name);
+                if !allows {
+                    rules.refused.entry(id).or_insert_with(|| {
+                        keeping.next_refusal += 1;
+                        keeping.next_refusal
+                    });
+                } else if current {
+                    rules.refused.remove(&id);
+                    allowing.insert(id);
+                }
+            }
+            if current {
+                if keeping.confirmed && my_mark == Some(true) {
+                    keeping.shown = true;
+                } else if keeping.shown && my_mark == Some(false) {
+                    // The server dropped it, so the call was no longer told: say it again.
+                    keeping.changed();
+                }
+            } else if live && keeping.wanted {
+                self.ensure_query(key);
+            }
+            rules.accepted =
+                self.w4_platform.voices.confirmed && self.replay_voices_target().is_some();
+            if rules.accepted && current {
+                rules.people = allowing;
+            }
+        }
+        if rules != self.w4_platform.voices.rules {
+            self.w4_platform.voices.rules = rules;
+            self.push_effect(Effect::ReplayRules);
+            self.view_changed(ViewKey::Voice);
+        }
+    }
+
     fn set_cached_keep_voice_out(&mut self, on: bool, now: u64) {
         let key = keys::op(keys::APPEARANCE);
         if let Some(mut cached) = self.cache.appearance(&key).cloned() {
@@ -110,6 +296,130 @@ impl Core {
     /// doesn't show `VoiceView::replay_notices`.
     pub fn set_shows_replay_notice(&self, shows: bool) {
         self.write(|state, _| state.w4_platform.shows_replay_notice = shows);
+    }
+
+    /// Whether this app records other people's voices now. While it does, the server is told in
+    /// the call it is in, again after every reconnect, and told otherwise when this turns off, the
+    /// call ends or the server is left. [`Core::replay_voice_rules`] says who may be recorded. The
+    /// user's own microphone needs none of this.
+    pub fn set_keeps_voices(&self, on: bool) {
+        self.write(|state, _| {
+            let keeping = &mut state.w4_platform.voices;
+            if keeping.wanted != on {
+                keeping.wanted = on;
+                keeping.changed();
+            }
+        });
+    }
+
+    /// Who may be recorded now. The engine is handed the same at every change
+    /// (`MediaEngine::set_replay_rules`); `ViewKey::Voice` says when to read again.
+    pub fn replay_voice_rules(&self) -> ReplayVoiceRules {
+        self.read(|state| state.w4_platform.voices.rules.clone())
+    }
+
+    pub(crate) fn hand_replay_rules(&self) {
+        if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
+            media.set_replay_rules(&self.replay_voice_rules());
+        }
+    }
+
+    pub(crate) async fn tell_replay_voices(
+        &self,
+        room: &VoiceRoom,
+        recording: bool,
+    ) -> Result<(), BackendError> {
+        let Some(services) = self.services() else {
+            return Ok(());
+        };
+        let body = wire::UpdateReplayVoicesDto { recording };
+        match room {
+            VoiceRoom::Channel { channel_id, .. } => services
+                .backend
+                .voice_presence_controller_update_replay_voices(channel_id.clone(), body)
+                .await
+                .map(|_| ()),
+            VoiceRoom::Dm { dm_group_id } => services
+                .backend
+                .dm_voice_presence_controller_update_dm_replay_voices(dm_group_id.clone(), body)
+                .await
+                .map(|_| ()),
+        }
+    }
+
+    /// Tells the server, one request at a time and always as things are when it is made, until it
+    /// has the latest. A refusal (409: it doesn't have us in the call yet) or a failure is tried
+    /// again, less and less often.
+    pub(crate) async fn send_replay_voices(&self) {
+        let mut failures = 0u32;
+        let mut last = None;
+        loop {
+            let next = self.write(|state, _| {
+                let next = state.replay_voices_next();
+                let keeping = &mut state.w4_platform.voices;
+                match next {
+                    Some((room, recording)) => {
+                        if recording {
+                            keeping.told = Some(room.clone());
+                        }
+                        Some((room, recording, keeping.change, keeping.wake.clone()))
+                    }
+                    None => {
+                        keeping.sending = false;
+                        None
+                    }
+                }
+            });
+            let Some((room, recording, change, wake)) = next else {
+                return;
+            };
+            if last != Some(change) {
+                last = Some(change);
+                failures = 0;
+            }
+            let sent = self.tell_replay_voices(&room, recording).await;
+            // Gone with the call or its channel: there is nothing to take back from.
+            let gone =
+                !recording && matches!(&sent, Err(error) if matches!(error.status, 403 | 404));
+            self.write(|state, _| {
+                let same_room = state.replay_voices_target().map(VoiceRoom::id) == Some(room.id());
+                let keeping = &mut state.w4_platform.voices;
+                if recording {
+                    // It may have been saved whatever the answer said, also if the call has
+                    // ended meanwhile: it stays to be taken back.
+                    keeping.told = Some(room.clone());
+                    if sent.is_ok() && keeping.change == change && same_room {
+                        keeping.confirmed = true;
+                    }
+                } else if (sent.is_ok() || gone)
+                    && keeping.told.as_ref().map(VoiceRoom::id) == Some(room.id())
+                {
+                    keeping.told = None;
+                }
+            });
+            if let Err(error) = sent
+                && !gone
+            {
+                log::warn!("telling the server about voices in replays failed: {error}");
+                let _ = self.backend_failed(error);
+                failures = failures.saturating_add(1);
+                let wait = Duration::from_secs(1 << (failures - 1).min(5)).min(RETRY_CAP);
+                let sleep = tokio::time::sleep(wait);
+                tokio::pin!(sleep);
+                // Cut short when there is something new to say. A wake left over from a change
+                // already in hand is not.
+                loop {
+                    tokio::select! {
+                        () = &mut sleep => break,
+                        () = wake.notified() => {
+                            if self.read(|state| state.w4_platform.voices.change != change) {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Closes these people's notices for this call (the ones on screen, so nobody is dismissed

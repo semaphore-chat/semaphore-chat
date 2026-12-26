@@ -28,7 +28,9 @@ use async_trait::async_trait;
 
 use crate::Core;
 use crate::client::WeakCore;
-use crate::model::{MediaDiagnostics, ScreenShareRequest, VideoDemand, VoiceView, WatchedStream};
+use crate::model::{
+    MediaDiagnostics, ReplayVoiceRules, ScreenShareRequest, VideoDemand, VoiceView, WatchedStream,
+};
 use crate::platform::{CoreError, MediaEngine, MicStart, ScreenShareStarted};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -499,6 +501,11 @@ impl MediaEngine for CallHandle {
             },
             |engine| engine.set_muted(muted),
         );
+    }
+
+    fn set_replay_rules(&self, rules: &ReplayVoiceRules) {
+        // Only the core whose call the engine is in may say who is recorded.
+        self.order(|_| {}, |engine| engine.set_replay_rules(rules));
     }
 
     fn set_deafened(&self, deafened: bool) {

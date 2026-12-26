@@ -45,6 +45,8 @@ struct QueueState {
     forbidden: HashSet<String>,
     /// Set by [`Recorder::forget_everyone`]: nothing more of other people is taken.
     no_people: bool,
+    /// Set while the mic is switched off ([`Recorder::forget_mic`]).
+    no_mic: bool,
     closed: bool,
 }
 
@@ -53,6 +55,7 @@ enum Event {
     Flush(SyncSender<()>),
     Forget(String, SyncSender<()>),
     ForgetEveryone(SyncSender<()>),
+    ForgetMic(SyncSender<()>),
     Stop(SyncSender<()>),
 }
 
@@ -130,6 +133,7 @@ impl Recorder {
                 video_dropping: false,
                 forbidden: HashSet::new(),
                 no_people: false,
+                no_mic: false,
                 closed: false,
             }),
             cv: Condvar::new(),
@@ -276,6 +280,35 @@ impl Recorder {
         }
     }
 
+    /// [`Recorder::forget`] for the user's own microphone, until [`Recorder::allow_mic`].
+    pub fn forget_mic(&self) {
+        let mut queue = match self.shared.queue.lock() {
+            Ok(queue) => queue,
+            Err(_) => return,
+        };
+        queue.no_mic = true;
+        drain(&mut queue, |track| *track == Track::Mic);
+        if queue.closed {
+            drop(queue);
+        } else {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            queue.events.push_front(Event::ForgetMic(sender));
+            self.shared.cv.notify_one();
+            drop(queue);
+            let _ = receiver.recv();
+        }
+        if let Ok(mut store) = self.shared.store.lock() {
+            store.forget_mic();
+        }
+    }
+
+    /// Start recording the microphone again after [`Recorder::forget_mic`].
+    pub fn allow_mic(&self) {
+        if let Ok(mut queue) = self.shared.queue.lock() {
+            queue.no_mic = false;
+        }
+    }
+
     /// Start recording a person again after [`Recorder::forget`].
     pub fn allow(&self, person: &str) {
         if let Ok(mut queue) = self.shared.queue.lock() {
@@ -400,6 +433,9 @@ fn offer(
     if queue.closed {
         return;
     }
+    if track == Track::Mic && queue.no_mic {
+        return;
+    }
     if let Track::Person(id) = &track
         && (queue.no_people || queue.forbidden.contains(id))
     {
@@ -499,6 +535,10 @@ fn run_writer(shared: Arc<Shared>) {
             }
             Event::ForgetEveryone(reply) => {
                 writer.forget_everyone();
+                let _ = reply.send(());
+            }
+            Event::ForgetMic(reply) => {
+                writer.forget_mic();
                 let _ = reply.send(());
             }
             Event::Stop(reply) => {
@@ -723,6 +763,18 @@ impl Writer {
         }
     }
 
+    fn forget_mic(&mut self) {
+        if let Some(open) = self.open.remove(&Track::Mic) {
+            if let Ok(mut store) = self.shared.store.lock() {
+                store.close(open.id);
+                store.forget_mic();
+            }
+            drop(open);
+        } else if let Ok(mut store) = self.shared.store.lock() {
+            store.forget_mic();
+        }
+    }
+
     fn forget_everyone(&mut self) {
         let people: Vec<String> = self
             .open
@@ -924,6 +976,7 @@ mod tests {
                 video_dropping: false,
                 forbidden: HashSet::new(),
                 no_people: false,
+                no_mic: false,
                 closed: false,
             }),
             cv: Condvar::new(),

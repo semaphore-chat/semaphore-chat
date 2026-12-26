@@ -1,6 +1,7 @@
 //! Core's `MediaEngine` over [`LiveKitEngine`].
 
 use super::*;
+use semaphore_core::model::ReplayVoiceRules;
 
 #[async_trait]
 impl MediaEngine for LiveKitEngine {
@@ -39,6 +40,10 @@ impl MediaEngine for LiveKitEngine {
 
     fn start_with(&self, call: u64, start: MicStart) {
         LiveKitEngine::start_with(self, call, start);
+    }
+
+    fn set_replay_rules(&self, rules: &ReplayVoiceRules) {
+        self.apply_replay_rules(rules);
     }
 
     fn set_deafened(&self, deafened: bool) {

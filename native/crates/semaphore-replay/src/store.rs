@@ -253,6 +253,11 @@ impl Store {
         self.forget_where(|track| *track == person);
     }
 
+    /// Remove every file of the user's microphone, held or not.
+    pub fn forget_mic(&mut self) {
+        self.forget_where(|track| *track == Track::Mic);
+    }
+
     /// Remove every file of every other person, held or not.
     pub fn forget_people(&mut self) {
         self.forget_where(|track| matches!(track, Track::Person(_)));
@@ -294,6 +299,14 @@ pub(crate) struct NewEntry {
     pub bytes: u64,
 }
 
+/// Whose sound a range of a recording holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sounds {
+    pub share: bool,
+    pub mic: bool,
+    pub people: Vec<String>,
+}
+
 /// A handle to the latest part's files as they were when [`crate::Recorder::snapshot`] was called.
 ///
 /// Files stay on disk while a snapshot lives, through rolling and stop. Dropping the snapshot
@@ -315,6 +328,31 @@ impl Snapshot {
             folder,
             held,
         }
+    }
+
+    /// Whose sound there is from `start_us` to `end_us`: the share's, the microphone's and which
+    /// people's, by id.
+    pub fn sounds_in(&self, start_us: u64, end_us: u64) -> Sounds {
+        let heard = |track: &Track| {
+            self.records(track, start_us)
+                .next()
+                .is_some_and(|record| record.time < end_us)
+        };
+        let mut sounds = Sounds::default();
+        for files in self.tracks() {
+            match &files.track {
+                Track::Video => {}
+                Track::ShareSound => sounds.share = heard(&files.track),
+                Track::Mic => sounds.mic = heard(&files.track),
+                Track::Person(id) => {
+                    if heard(&files.track) {
+                        sounds.people.push(id.clone());
+                    }
+                }
+            }
+        }
+        sounds.people.sort();
+        sounds
     }
 
     /// The files of one track, oldest first. Empty when the track has no files or a person was

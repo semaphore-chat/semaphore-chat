@@ -1,6 +1,7 @@
 //! Voice calls: participants, video tracks and tiles.
 
 use super::{LoadState, ReplayState, UserView};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The track id the media engine's camera test sends preview frames under. It names no
 /// publication: it only says which surface the settings page's preview paints, through the same
@@ -182,6 +183,23 @@ pub struct ParticipantView {
     pub voice_in_replays: bool,
     /// While their app keeps the call's voices for a replay: the sentence saying so.
     pub replay_label: Option<String>,
+}
+
+/// Who a replay recording may hold besides this user, as core has it for the call
+/// (`Core::replay_voice_rules`). This user's own microphone is not part of it: that follows their
+/// own switch only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplayVoiceRules {
+    /// The server took "this app keeps voices" for the call as it is now.
+    pub accepted: bool,
+    /// The only other people whose voices may be recorded. Empty unless `accepted` and the list of
+    /// the call's people is current.
+    pub people: BTreeSet<String>,
+    /// People seen in the call not allowing it, to be left out and what is stored of them deleted.
+    /// The number changes each time they stop allowing it. Kept after the call, until another.
+    pub refused: BTreeMap<String, u64>,
+    /// The names of everyone seen in the call, also those who have left.
+    pub names: BTreeMap<String, String>,
 }
 
 /// Someone whose replay includes voices, with the sentence saying so.

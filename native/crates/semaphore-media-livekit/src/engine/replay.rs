@@ -1,16 +1,18 @@
 //! Local replay recording of our own screen share, as the engine runs it: when it starts and ends
-//! with the share, the two switches (the recording, and voices in it), and what the app reads back.
+//! with the share, its switches (the recording, our mic in it, other people in it), and what the app
+//! reads back.
 //!
 //! Off by default: then no encoder is tapped, no layer is kept on and no sound is copied.
 
 use super::*;
 use crate::replay::{KeepSlot, Msg, ReplayState, Session};
 use livekit::webrtc::native::encoder_tap::EncoderTap;
-use semaphore_replay::{Limits, Recorder, Snapshot, Track};
-use std::collections::HashSet;
+use semaphore_core::model::ReplayVoiceRules;
+use semaphore_replay::{ClipOptions, ClipSound, Limits, Recorder, Snapshot, Sounds, Track};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::Duration;
 
 /// Where recordings go and how much they keep.
@@ -25,8 +27,10 @@ pub struct ReplayOptions {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReplayStatus {
     pub state: ReplayState,
-    /// Whether voices are switched on.
-    pub voices: bool,
+    /// Whether our mic is switched on.
+    pub mic: bool,
+    /// Whether other people's voices are switched on.
+    pub others: bool,
     /// Times this recording's video lost frames because the disk was behind.
     pub video_gaps: u64,
     /// Sounds dropped because the recording was behind, since the engine began.
@@ -47,6 +51,7 @@ pub struct ReplaySnapshot {
     pub files: Arc<Snapshot>,
     /// The volume each recorded person was played at when this was taken, in percent.
     pub volumes: HashMap<String, u32>,
+    left_out: Arc<Mutex<BTreeSet<String>>>,
     _recorder: Arc<Recorder>,
 }
 
@@ -55,6 +60,7 @@ pub struct ReplayKeep {
     recording: u64,
     slot: Arc<KeepSlot>,
     mixer: Arc<Mixer>,
+    left_out: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl ReplayKeep {
@@ -67,12 +73,48 @@ impl ReplayKeep {
             files,
             recorder,
             &self.mixer,
+            self.left_out.clone(),
         ))
     }
 }
 
 impl ReplaySnapshot {
-    fn new(recording: u64, files: Snapshot, recorder: Arc<Recorder>, mixer: &Mixer) -> Self {
+    /// Whose sound the range from `start_us` to `end_us` holds, and who was left out, as things
+    /// are now. A clip may start a few seconds earlier, at the keyframe: pass the start it says.
+    pub fn recorded(&self, start_us: u64, end_us: u64) -> ReplayRecorded {
+        let mut sounds = self.files.sounds_in(start_us, end_us);
+        sounds
+            .people
+            .retain(|person| self.volumes.get(person) != Some(&0));
+        let left_out = lock(&self.left_out)
+            .iter()
+            .filter(|person| !sounds.people.contains(person))
+            .cloned()
+            .collect();
+        ReplayRecorded { sounds, left_out }
+    }
+
+    /// The range as a clip, with each person at the volume they were played at.
+    pub fn clip_options(&self, start_us: u64, end_us: u64, sound: ClipSound) -> ClipOptions {
+        ClipOptions {
+            start_us,
+            end_us,
+            sound,
+            volumes: self
+                .volumes
+                .iter()
+                .map(|(person, percent)| (person.clone(), *percent as f32 / 100.0))
+                .collect(),
+        }
+    }
+
+    fn new(
+        recording: u64,
+        files: Snapshot,
+        recorder: Arc<Recorder>,
+        mixer: &Mixer,
+        left_out: Arc<Mutex<BTreeSet<String>>>,
+    ) -> Self {
         let volumes = files
             .tracks()
             .into_iter()
@@ -88,15 +130,30 @@ impl ReplaySnapshot {
             recording,
             files: Arc::new(files),
             volumes,
+            left_out,
             _recorder: recorder,
         }
     }
 }
 
+/// What a range of a recording holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplayRecorded {
+    /// The share's sound, our mic, and the people by id.
+    pub sounds: Sounds,
+    /// The ids of people in the call who don't allow being recorded.
+    pub left_out: Vec<String>,
+}
+
 #[derive(Default)]
 pub(super) struct ReplayControl {
     options: Option<ReplayOptions>,
-    voices: bool,
+    mic: bool,
+    others: bool,
+    /// The refusals already acted on, by person ([`ReplayVoiceRules::refused`]).
+    refused: BTreeMap<String, u64>,
+    /// Who the snapshots say was left out.
+    left_out: Arc<Mutex<BTreeSet<String>>>,
     session: Option<Session>,
     /// Why the share that runs has no recording, or how the last one ended.
     last: ReplayState,
@@ -136,44 +193,120 @@ impl LiveKitEngine {
         }
     }
 
-    /// Whether recordings keep voices: our mic and other people's. Off by default, and separate
-    /// from the recording itself. Switching it off deletes the other people's voices recorded so
-    /// far, also from recordings that ended and snapshots still held. Other people are kept only
-    /// if [`Self::set_replay_people`] names them. Switching off waits for the disk: not for a UI
-    /// thread.
-    pub fn set_replay_voices(&self, on: bool) {
+    /// Whether recordings keep our own mic. Off by default, and separate from the recording
+    /// itself and from [`Self::set_replay_others`]. Muted, or with the push-to-talk key up, it is
+    /// silence. Switching it off deletes what was recorded of it, also from recordings that ended
+    /// and snapshots still held. Switching off waits for the disk: not for a UI thread.
+    pub fn set_replay_mic(&self, on: bool) {
+        self.replay_switch(
+            on,
+            |replay, taps| {
+                replay.mic = on;
+                taps.set_mic_on(on);
+                if let Some(session) = &replay.session {
+                    session.set_mic(on);
+                }
+            },
+            Msg::MicOff,
+            Recorder::forget_mic,
+        );
+    }
+
+    /// Whether recordings keep other people's voices: those [`Self::set_replay_people`] names, and
+    /// nobody else. Off by default. Switching it off deletes theirs, as [`Self::set_replay_mic`]
+    /// does ours.
+    pub fn set_replay_others(&self, on: bool) {
+        self.replay_switch(
+            on,
+            |replay, taps| {
+                replay.others = on;
+                taps.set_others_on(on);
+                if let Some(session) = &replay.session {
+                    session.set_others(on);
+                }
+            },
+            Msg::PeopleOff,
+            Recorder::forget_everyone,
+        );
+    }
+
+    /// Sets a switch. Off, what it had let through goes: from the running recording through its
+    /// worker, which holds the unwritten sound, and from those that ended.
+    fn replay_switch(
+        &self,
+        on: bool,
+        set: impl FnOnce(&mut ReplayControl, &crate::replay::Taps),
+        off: fn(SyncSender<()>) -> Msg,
+        forget_ended: fn(&Recorder),
+    ) {
         // Only the queue is taken under the lock: the worker takes the lock too.
         let (queue, current) = {
             let mut replay = lock(&self.inner.replay);
-            replay.voices = on;
-            self.inner.replay_taps.set_voices(on);
-            let session = replay.session.as_ref();
-            if let Some(session) = session {
-                session.set_voices(on);
-            }
+            set(&mut replay, &self.inner.replay_taps);
             if on {
                 return;
             }
+            let session = replay.session.as_ref();
             (
                 session.map(Session::queue),
                 session.and_then(Session::recorder),
             )
         };
-        // The running recording's worker holds their unwritten sound.
         if let Some(queue) = queue {
             let (done, answer) = sync_channel(1);
-            if queue.send(Msg::VoicesOff(done)).is_ok() {
+            if queue.send(off(done)).is_ok() {
                 let _ = answer.recv();
             }
         }
-        // The rest are over: nothing more of other people goes to them.
         for recorder in self.inner.replay_taps.recorders() {
             if !current
                 .as_ref()
                 .is_some_and(|current| Arc::ptr_eq(current, &recorder))
             {
-                recorder.forget_everyone();
+                forget_ended(&recorder);
             }
+        }
+    }
+
+    /// Core's word on who may be recorded. Anyone not named stops being recorded as this returns;
+    /// what is stored of someone who refuses is deleted on a thread of its own.
+    pub(super) fn apply_replay_rules(&self, rules: &ReplayVoiceRules) {
+        self.set_replay_people(rules.people.iter().cloned().collect());
+        let newly: Vec<String> = {
+            let mut replay = lock(&self.inner.replay);
+            *lock(&replay.left_out) = rules.refused.keys().cloned().collect();
+            let newly = rules
+                .refused
+                .iter()
+                .filter(|(person, n)| replay.refused.get(*person) != Some(n))
+                .map(|(person, _)| person.clone())
+                .collect();
+            replay.refused = rules.refused.clone();
+            newly
+        };
+        if newly.is_empty() {
+            return;
+        }
+        let taps = &self.inner.replay_taps;
+        let (queue, recorders) = (
+            lock(&self.inner.replay)
+                .session
+                .as_ref()
+                .map(Session::queue),
+            taps.recorders(),
+        );
+        if queue.is_none() && recorders.is_empty() {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("replay-forget".into())
+            .spawn(move || {
+                for person in newly {
+                    forget_person(queue.as_ref(), &recorders, &person);
+                }
+            });
+        if let Err(error) = spawned {
+            log::warn!(target: "voice", "replay: couldn't delete a voice: {error}");
         }
     }
 
@@ -193,16 +326,7 @@ impl LiveKitEngine {
             .session
             .as_ref()
             .map(Session::queue);
-        // Through the worker first, which holds their unwritten sound.
-        if let Some(queue) = queue {
-            let (done, answer) = sync_channel(1);
-            if queue.send(Msg::Forget(person.to_owned(), done)).is_ok() {
-                let _ = answer.recv();
-            }
-        }
-        for recorder in self.inner.replay_taps.recorders() {
-            recorder.forget(person);
-        }
+        forget_person(queue.as_ref(), &self.inner.replay_taps.recorders(), person);
     }
 
     /// The running recording's files as they are now, `None` when nothing is recorded. What is
@@ -222,6 +346,7 @@ impl LiveKitEngine {
             files,
             recorder,
             &self.inner.mixer,
+            lock(&self.inner.replay).left_out.clone(),
         ))
     }
 
@@ -234,6 +359,7 @@ impl LiveKitEngine {
             recording,
             slot: session.keep(),
             mixer: self.inner.mixer.clone(),
+            left_out: replay.left_out.clone(),
         })
     }
 
@@ -250,7 +376,8 @@ impl LiveKitEngine {
         };
         ReplayStatus {
             state,
-            voices: replay.voices,
+            mic: replay.mic,
+            others: replay.others,
             video_gaps: session.map_or(0, Session::video_gaps),
             sound_dropped: self.inner.replay_taps.dropped(),
             write_dropped: session
@@ -299,7 +426,8 @@ impl Inner {
             self.replay_taps.clone(),
             options.folder,
             options.limits,
-            replay.voices,
+            replay.mic,
+            replay.others,
             on_end,
         ) {
             Ok(session) => {
@@ -384,6 +512,20 @@ impl Inner {
                  not waiting for them. The next recording clears what is left"
             );
         }
+    }
+}
+
+/// Deletes what is stored of `person`: through the running recording's worker first, which holds
+/// their unwritten sound.
+fn forget_person(queue: Option<&SyncSender<Msg>>, recorders: &[Arc<Recorder>], person: &str) {
+    if let Some(queue) = queue {
+        let (done, answer) = sync_channel(1);
+        if queue.send(Msg::Forget(person.to_owned(), done)).is_ok() {
+            let _ = answer.recv();
+        }
+    }
+    for recorder in recorders {
+        recorder.forget(person);
     }
 }
 
@@ -474,6 +616,12 @@ mod tests {
         engine.inner.start_audio(mic_tx);
         engine.inner.apply_mic_state();
         engine
+    }
+
+    /// Both voice switches.
+    fn voices(engine: &LiveKitEngine, on: bool) {
+        engine.set_replay_mic(on);
+        engine.set_replay_others(on);
     }
 
     fn start_share_sound(engine: &LiveKitEngine) {
@@ -636,8 +784,126 @@ mod tests {
         assert_eq!(tracks(&snapshot), [Track::ShareSound]);
         assert_eq!(engine.inner.replay_taps.mic_start(480, 0), None);
 
-        engine.set_replay_voices(true);
+        voices(&engine, true);
         has(&engine, Track::Mic);
+    }
+
+    /// The record files in the recording's folders that hold a voice: the mic's or a person's.
+    fn voice_files(folder: &Folder) -> Vec<String> {
+        std::fs::read_dir(&folder.0)
+            .unwrap()
+            .flatten()
+            .flat_map(|session| std::fs::read_dir(session.path()).unwrap().flatten())
+            .map(|file| file.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("m-") || name.starts_with("p-"))
+            .collect()
+    }
+
+    fn rules(people: &[&str], refused: &[(&str, u64)]) -> ReplayVoiceRules {
+        ReplayVoiceRules {
+            accepted: true,
+            people: people.iter().map(|p| (*p).to_owned()).collect(),
+            refused: refused.iter().map(|(p, n)| ((*p).to_owned(), *n)).collect(),
+            ..ReplayVoiceRules::default()
+        }
+    }
+
+    #[test]
+    fn with_both_switches_off_no_file_holds_a_voice() {
+        let folder = Folder::new("none");
+        let engine = sharing();
+        engine.set_replay_recording(Some(folder.options()));
+        record(&engine);
+        start_share_sound(&engine);
+        engine.apply_replay_rules(&rules(&["ana"], &[]));
+        speak(&person(&engine, "ana"));
+        drop(half_a_second_more(&engine));
+        assert_eq!(voice_files(&folder), Vec::<String>::new());
+    }
+
+    #[test]
+    fn each_switch_works_alone_and_deletes_only_its_own() {
+        let folder = Folder::new("switches");
+        let engine = sharing();
+        engine.set_replay_recording(Some(folder.options()));
+        record(&engine);
+        start_share_sound(&engine);
+        engine.set_replay_people(["ana".to_owned()].into());
+        let ana = Track::Person("ana".into());
+
+        engine.set_replay_mic(true);
+        speak(&person(&engine, "ana"));
+        has(&engine, Track::Mic);
+        assert!(!tracks(&half_a_second_more(&engine)).contains(&ana));
+        assert!(engine.replay_status().mic && !engine.replay_status().others);
+
+        engine.set_replay_others(true);
+        speak(&person(&engine, "ana"));
+        let held = has(&engine, ana.clone());
+        engine.set_replay_mic(false);
+        assert_eq!(last(&held, &Track::Mic), None, "the mic goes");
+        assert!(last(&held, &ana).is_some(), "they stay");
+        assert_eq!(engine.inner.replay_taps.mic_start(480, 0), None);
+        drop(half_a_second_more(&engine));
+        assert!(
+            voice_files(&folder)
+                .iter()
+                .all(|name| name.starts_with("p-"))
+        );
+
+        // On again during the same call.
+        engine.set_replay_mic(true);
+        let held = has(&engine, Track::Mic);
+        engine.set_replay_others(false);
+        assert_eq!(last(&held, &ana), None, "they go");
+        assert!(last(&held, &Track::Mic).is_some(), "the mic stays");
+        speak(&person(&engine, "ana"));
+        let now = half_a_second_more(&engine);
+        assert!(!tracks(&now).contains(&ana));
+    }
+
+    #[test]
+    fn two_people_at_once_are_both_named_and_one_who_opts_out_goes() {
+        let folder = Folder::new("two");
+        let engine = sharing();
+        engine.set_replay_recording(Some(folder.options()));
+        voices(&engine, true);
+        record(&engine);
+        start_share_sound(&engine);
+        engine.apply_replay_rules(&rules(&["ana", "ben"], &[("cam", 1)]));
+        engine.set_participant_volume("ana", 40);
+        let (ana, ben) = (person(&engine, "ana"), person(&engine, "ben"));
+        let from = crate::replay::now_us() as u64;
+        for _ in 0..50 {
+            ana.frame(&[1_000; 480]);
+            ben.frame(&[2_000; 480]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let held = snapshot_with(&engine, "both voices and the mic", |s| {
+            let sounds = s.recorded(from, u64::MAX).sounds;
+            sounds.people == ["ana", "ben"] && sounds.mic && sounds.share
+        });
+        assert_eq!(held.recorded(from, u64::MAX).left_out, ["cam"]);
+        let before = held.recorded(0, from.saturating_sub(5_000_000)).sounds;
+        assert_eq!(before, Sounds::default(), "nothing in an earlier range");
+        let options = held.clip_options(from, u64::MAX, ClipSound::default());
+        assert_eq!(options.volumes["ana"], 0.4);
+        assert_eq!(options.volumes["ben"], 1.0);
+
+        // Not on the list any more, without having refused: what they said stays.
+        engine.apply_replay_rules(&rules(&["ben"], &[("cam", 1)]));
+        ana.frame(&[1_000; 480]);
+        assert_eq!(held.recorded(from, u64::MAX).sounds.people, ["ana", "ben"]);
+
+        // Refusing: gone, also from the snapshot an open dialog holds.
+        engine.apply_replay_rules(&rules(&[], &[("ana", 2), ("cam", 1)]));
+        ben.frame(&[2_000; 480]);
+        let deadline = Instant::now() + WAIT;
+        while held.recorded(from, u64::MAX).sounds.people != ["ben"] {
+            assert!(Instant::now() < deadline, "ana stays");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(held.recorded(from, u64::MAX).left_out, ["ana", "cam"]);
     }
 
     #[test]
@@ -645,7 +911,7 @@ mod tests {
         let folder = Folder::new("mute");
         let engine = sharing();
         engine.set_replay_recording(Some(folder.options()));
-        engine.set_replay_voices(true);
+        voices(&engine, true);
         record(&engine);
         start_share_sound(&engine);
         for mute in [true, false] {
@@ -672,7 +938,7 @@ mod tests {
         let folder = Folder::new("forget");
         let engine = sharing();
         engine.set_replay_recording(Some(folder.options()));
-        engine.set_replay_voices(true);
+        voices(&engine, true);
         record(&engine);
         engine.set_replay_people(["ana".to_owned()].into());
         engine.set_participant_volume("ana", 40);
@@ -702,13 +968,13 @@ mod tests {
         let folder = Folder::new("off");
         let engine = sharing();
         engine.set_replay_recording(Some(folder.options()));
-        engine.set_replay_voices(true);
+        voices(&engine, true);
         record(&engine);
         engine.set_replay_people(["ana".to_owned()].into());
         let track = Track::Person("ana".into());
         speak(&person(&engine, "ana"));
         let held = has(&engine, track.clone());
-        engine.set_replay_voices(false);
+        voices(&engine, false);
         assert_eq!(last(&held, &track), None);
         assert_eq!(engine.inner.replay_taps.mic_start(480, 0), None);
     }
@@ -815,7 +1081,7 @@ mod tests {
         let (done, returned) = std::sync::mpsc::channel();
         let other = engine.clone();
         std::thread::spawn(move || {
-            other.set_replay_voices(false);
+            voices(&other, false);
             let _ = done.send(());
         });
         if returned.recv_timeout(WAIT).is_err() {
@@ -829,7 +1095,7 @@ mod tests {
     fn the_list_of_people_lasts_one_call_and_ends_with_recording_off() {
         let folder = Folder::new("list");
         let engine = sharing();
-        engine.set_replay_voices(true);
+        voices(&engine, true);
         for call_ended in [true, false] {
             engine.set_replay_recording(Some(folder.options()));
             engine.set_replay_people(["ana".to_owned()].into());
@@ -858,7 +1124,7 @@ mod tests {
         let folder = Folder::new("ended");
         let engine = sharing();
         engine.set_replay_recording(Some(folder.options()));
-        engine.set_replay_voices(true);
+        voices(&engine, true);
         engine.set_replay_people(["ana".to_owned()].into());
         let track = Track::Person("ana".into());
         let mut held = Vec::new();
@@ -868,7 +1134,7 @@ mod tests {
             held.push(has(&engine, track.clone()));
         }
         engine.inner.replay_stop();
-        engine.set_replay_voices(false);
+        voices(&engine, false);
         for snapshot in &held {
             assert_eq!(last(snapshot, &track), None);
         }
@@ -879,7 +1145,7 @@ mod tests {
         let folder = Folder::new("queued");
         let engine = sharing();
         engine.set_replay_recording(Some(folder.options()));
-        engine.set_replay_voices(true);
+        voices(&engine, true);
         record(&engine);
         start_share_sound(&engine);
         // As queued before they were taken off the list.
@@ -918,7 +1184,7 @@ mod tests {
         let engine = sharing();
         engine.set_vad_threshold(100);
         engine.set_replay_recording(Some(folder.options()));
-        engine.set_replay_voices(true);
+        voices(&engine, true);
         record(&engine);
         start_share_sound(&engine);
         // The gate holds open for a moment before it shuts.

@@ -7,8 +7,8 @@ use crate::cache::QueryKey;
 use crate::lifecycle::ConnectionState;
 use crate::model::{
     Conversation, ErrorView, FriendRequestAlert, Landing, ListOp, MediaDiagnostics, NotifySound,
-    OsNotification, RemovalCause, ScreenShareRequest, ShareVideoCodec, ShareVp8Reason, SoundCue,
-    VideoDemand, ViewKey, WatchedStream,
+    OsNotification, RemovalCause, ReplayVoiceRules, ScreenShareRequest, ShareVideoCodec,
+    ShareVp8Reason, SoundCue, VideoDemand, ViewKey, WatchedStream,
 };
 use async_trait::async_trait;
 
@@ -389,6 +389,10 @@ pub trait MediaEngine: Send + Sync {
     /// Replaces what's on screen. An implementation whose SDK chooses layers by itself can use this
     /// for pausing alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>);
+    /// Who a replay recording made here may hold, replacing what was said before. Core says it at
+    /// every change. An engine that records no replays ignores it. Must not block or call back into
+    /// core.
+    fn set_replay_rules(&self, _rules: &ReplayVoiceRules) {}
     /// Replaces the streams the user watches. Only a watched stream is received (its video, and a
     /// screen's audio with it); stopping a watch stops receiving it. See [`crate::reception`].
     fn set_watched_streams(&self, watched: Vec<WatchedStream>);
