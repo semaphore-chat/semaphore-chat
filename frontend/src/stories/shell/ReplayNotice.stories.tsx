@@ -19,9 +19,9 @@ const MIKE = [{ id: 'u-1', name: 'Mike' }];
 const TWO = [...MIKE, { id: 'u-2', name: 'Ana' }];
 const LONG = [{ id: 'u-3', name: 'Bartholomew Featherstonehaugh-Worthington the Third' }];
 
-function Bar({ people, mode = 'dark' }: { people: typeof MIKE; mode?: ModeName }) {
+function Bar({ people, mode = 'dark', keyboard }: { people: typeof MIKE; mode?: ModeName; keyboard?: boolean }) {
   return (
-    <CallSlotFrame mode={mode}>
+    <CallSlotFrame mode={mode} keyboard={keyboard}>
       {() => (
         <Stack gap="sm">
           <ReplayNoticeView people={people} onSettings={noop} onDismiss={noop} />
@@ -36,6 +36,8 @@ export const OnePerson = () => <Bar people={MIKE} />;
 export const OnePersonLight = () => <Bar mode="light" people={MIKE} />;
 export const TwoPeople = () => <Bar people={TWO} />;
 export const LongName = () => <Bar people={LONG} />;
+/** The on-screen keyboard is up: one line, so the conversation keeps its room. */
+export const KeyboardUp = () => <Bar people={TWO} keyboard />;
 
 /** The card reads people's pictures through a query (none here: no file ids). */
 function Queries({ children }: { children: JSX.Element }): JSX.Element {

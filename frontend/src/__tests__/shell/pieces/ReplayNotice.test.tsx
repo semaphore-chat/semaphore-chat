@@ -66,7 +66,9 @@ function setup(initial: VoiceState) {
         <VoiceStateContext.Provider value={state}>
           <ReplayNoticeHost />
           {shown && <ReplayNotice />}
-          <button>elsewhere</button>
+          <div>
+            <button>elsewhere</button>
+          </div>
           <Probe />
         </VoiceStateContext.Provider>
       </MemoryRouter>
@@ -183,6 +185,22 @@ describe('the replay notice', () => {
       handleDmVoiceUserUpdated({ dmGroupId: 'd1', userId: 'u1', user: person('u1', 'Mike', true) } as never, queryClient);
     });
     expect(await screen.findByText("Mike's replay includes voices")).toBeInTheDocument();
+  });
+
+  it('after Dismiss, focus goes to the control after the notice, only when it was in the notice', async () => {
+    users.c1 = [person('u1', 'Mike', true)];
+    const { user } = setup(inChannel('c1'));
+    await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(screen.getByRole('button', { name: 'elsewhere' })).toHaveFocus();
+  });
+
+  it('leaves the focus alone when it was not in the notice', async () => {
+    users.c1 = [person('u1', 'Mike', true)];
+    setup(inChannel('c1'));
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss' });
+    act(() => dismiss.click());
+    expect(notice()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('its Settings link opens Privacy', async () => {

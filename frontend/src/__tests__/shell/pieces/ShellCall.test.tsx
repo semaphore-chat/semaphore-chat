@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
   touch: false,
   width: 'phone' as 'phone' | 'compact' | 'wide',
   surfaceLoads: 0,
+  replay: [] as { id: string; name: string }[],
 }));
 
 const mockNavigate = vi.fn();
@@ -59,6 +60,10 @@ vi.mock('../../../contexts/VoiceContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../contexts/VoiceContext')>()),
   useVoiceDispatch: () => ({ dispatch }),
   useVoice: () => m.state,
+}));
+vi.mock('../../../data/replayNotice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../data/replayNotice')>()),
+  useReplayNotice: () => ({ people: m.replay, dismiss: () => undefined }),
 }));
 vi.mock('../../../data/touchFirst', () => ({ useTouchFirst: () => m.touch }));
 vi.mock('../../../kit', async (importOriginal) => ({
@@ -144,6 +149,7 @@ beforeEach(() => {
   m.speaking = new Map();
   m.touch = false;
   m.width = 'phone';
+  m.replay = [];
 });
 afterEach(() => {
   expect(consoleError).not.toHaveBeenCalled();
@@ -488,5 +494,13 @@ describe('useCallSlotShown agrees with what the slot renders', () => {
     expect(renderHook(() => useCallSlotShown()).result.current).toBe(shown);
     const { container } = renderWithKit(<ShellCall />);
     expect(container.textContent !== '').toBe(shown);
+  });
+});
+
+describe('ShellCall: the replay notice', () => {
+  it('sits over the call bar', () => {
+    m.replay = [{ id: 'u-1', name: 'Mike' }];
+    renderWithKit(<ShellCall />);
+    expect(screen.getByTestId('lounge-replay-notice')).toHaveTextContent("Mike's replay includes voices");
   });
 });

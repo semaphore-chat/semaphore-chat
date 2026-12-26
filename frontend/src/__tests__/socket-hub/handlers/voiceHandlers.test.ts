@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import type {
   ChannelVoicePresenceResponseDto,
   DmVoicePresenceResponseDto,
@@ -343,5 +343,82 @@ describe('the replay fields', () => {
     const spy = vi.spyOn(queryClient, 'invalidateQueries');
     handleVoiceUserUpdated({ channelId, userId: 'user-1', user: marked() } as never, queryClient);
     expect(spy).toHaveBeenCalledWith({ queryKey: channelKey, exact: true });
+  });
+});
+
+describe('events and reads that cross', () => {
+  const channelKey = voicePresenceControllerGetChannelPresenceQueryKey({ path: { channelId: 'ch-1' } });
+  const dmKey = dmVoicePresenceControllerGetDmPresenceQueryKey({ path: { dmGroupId: 'dm-1' } });
+  const list = (...users: VoicePresenceUserDto[]) => ({ users, count: users.length });
+  const marked = () => ({ ...makeVoiceUser(), recordsVoices: true });
+
+  /** A query over `key` whose reads are answered by hand, in order. */
+  function watch(queryClient: QueryClient, key: readonly unknown[]) {
+    const reads: ((value: unknown) => void)[] = [];
+    const observer = new QueryObserver(queryClient, {
+      queryKey: key,
+      queryFn: () => new Promise((resolve) => reads.push(resolve)),
+    });
+    const stop = observer.subscribe(() => {});
+    const cached = () => queryClient.getQueryData<{ users: VoicePresenceUserDto[] }>(key)?.users;
+    return { reads, stop, cached };
+  }
+
+  it.each([
+    ['updated', handleVoiceUserUpdated, channelKey],
+    ['joined', handleVoiceUserJoined, channelKey],
+    ['DM updated', handleDmVoiceUserUpdated, dmKey],
+    ['DM joined', handleDmVoiceUserJoined, dmKey],
+  ] as const)('%s during the first read: its answer is dropped and it is read again', async (_name, handle, key) => {
+    const queryClient = new QueryClient();
+    const { reads, stop, cached } = watch(queryClient, key);
+    handle({ channelId: 'ch-1', dmGroupId: 'dm-1', userId: 'user-1', user: marked() } as never, queryClient);
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1](list(marked()));
+    reads[0](list(makeVoiceUser()));
+    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(cached()).toEqual([expect.objectContaining({ recordsVoices: true })]);
+    stop();
+  });
+
+  it.each([
+    ['channel', handleVoiceUserLeft, channelKey],
+    ['DM', handleDmVoiceUserLeft, dmKey],
+  ] as const)('%s left during a read: the read cannot bring them back', async (_name, handle, key) => {
+    const queryClient = new QueryClient();
+    const { reads, stop, cached } = watch(queryClient, key);
+    reads[0](list(marked()));
+    await vi.waitFor(() => expect(cached()).toHaveLength(1));
+    void queryClient.invalidateQueries({ queryKey: key });
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    handle({ channelId: 'ch-1', dmGroupId: 'dm-1', userId: 'user-1' } as never, queryClient);
+    await vi.waitFor(() => expect(reads).toHaveLength(3));
+    reads[2](list());
+    reads[1](list(marked()));
+    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(cached()).toEqual([]);
+    stop();
+  });
+
+  it.each([
+    ['channel', handleVoiceUserUpdated, channelKey],
+    ['DM', handleDmVoiceUserUpdated, dmKey],
+  ] as const)('%s: updates about somebody not listed give one read, which lists them', async (_name, handle, key) => {
+    const queryClient = new QueryClient();
+    const { reads, stop, cached } = watch(queryClient, key);
+    reads[0](list());
+    await vi.waitFor(() => expect(cached()).toEqual([]));
+    for (let i = 0; i < 20; i += 1) {
+      handle({ channelId: 'ch-1', dmGroupId: 'dm-1', userId: 'user-1', user: marked() } as never, queryClient);
+      await Promise.resolve();
+    }
+    // Not added from the event.
+    expect(cached()).toEqual([]);
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1](list(marked()));
+    await vi.waitFor(() => expect(cached()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(reads).toHaveLength(2);
+    stop();
   });
 });

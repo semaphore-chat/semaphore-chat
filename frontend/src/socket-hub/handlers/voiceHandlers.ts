@@ -22,13 +22,33 @@ function mergePresenceUser(cached: VoicePresenceUserDto, user: VoicePresenceUser
   return { ...cached, ...user, voiceInReplays: user.voiceInReplays, recordsVoices: user.recordsVoices };
 }
 
+/** How long an "updated" about somebody not listed waits, so a run of them gives one read. */
+const REREAD_SOON_MS = 250;
+const scheduled = new WeakMap<QueryClient, Set<string>>();
+
 /**
- * A read still in flight may have been answered before this event and would write over it: read again.
+ * A read still in flight may have been answered before this event and would write over it: read again. A first
+ * read has no data yet, and TanStack would reuse it instead of starting over, so it is cancelled first.
  */
 function rereadIfFetching(queryClient: QueryClient, queryKey: QueryKey) {
-  if (queryClient.getQueryState(queryKey)?.fetchStatus === 'fetching') {
+  const state = queryClient.getQueryState(queryKey);
+  if (state?.fetchStatus !== 'fetching') return;
+  // The cancel takes effect at once, so the invalidation below starts a new request.
+  if (state.data === undefined) void queryClient.cancelQueries({ queryKey, exact: true });
+  void queryClient.invalidateQueries({ queryKey, exact: true });
+}
+
+/** Reads one call's presence again shortly, once however often it is asked for meanwhile. */
+function rereadSoon(queryClient: QueryClient, queryKey: QueryKey) {
+  const id = JSON.stringify(queryKey);
+  const pending = scheduled.get(queryClient) ?? new Set<string>();
+  scheduled.set(queryClient, pending);
+  if (pending.has(id)) return;
+  pending.add(id);
+  setTimeout(() => {
+    pending.delete(id);
     void queryClient.invalidateQueries({ queryKey, exact: true });
-  }
+  }, REREAD_SOON_MS);
 }
 
 /**
@@ -67,6 +87,7 @@ export const handleVoiceUserJoined: SocketEventHandler<typeof ServerEvents.VOICE
     });
     rereadIfFetching(queryClient, queryKey);
   } else {
+    rereadIfFetching(queryClient, queryKey);
     invalidateVoiceQueries(queryClient);
   }
 };
@@ -84,7 +105,9 @@ export const handleVoiceUserLeft: SocketEventHandler<typeof ServerEvents.VOICE_C
       const newUsers = draft.users.filter((u) => u.id !== data.userId);
       return { ...draft, users: newUsers, count: newUsers.length };
     });
+    rereadIfFetching(queryClient, queryKey);
   } else {
+    rereadIfFetching(queryClient, queryKey);
     invalidateVoiceQueries(queryClient);
   }
 };
@@ -108,8 +131,11 @@ export const handleVoiceUserUpdated: SocketEventHandler<typeof ServerEvents.VOIC
       }
       return draft;
     });
-    rereadIfFetching(queryClient, queryKey);
+    // Not added from the event: it may arrive after they left. The server's list says who is there.
+    if (existing.users.some((u) => u.id === user.id)) rereadIfFetching(queryClient, queryKey);
+    else rereadSoon(queryClient, queryKey);
   } else {
+    rereadIfFetching(queryClient, queryKey);
     invalidateVoiceQueries(queryClient);
   }
 };
@@ -147,6 +173,7 @@ export const handleDmVoiceUserJoined: SocketEventHandler<typeof ServerEvents.DM_
     });
     rereadIfFetching(queryClient, queryKey);
   } else {
+    rereadIfFetching(queryClient, queryKey);
     invalidateVoiceQueries(queryClient);
   }
 };
@@ -164,8 +191,10 @@ export const handleDmVoiceUserUpdated: SocketEventHandler<typeof ServerEvents.DM
       if (!draft) return draft;
       return { ...draft, users: draft.users.map((u) => (u.id === user.id ? mergePresenceUser(u, user) : u)) };
     });
-    rereadIfFetching(queryClient, queryKey);
+    if (existing.users.some((u) => u.id === user.id)) rereadIfFetching(queryClient, queryKey);
+    else rereadSoon(queryClient, queryKey);
   } else {
+    rereadIfFetching(queryClient, queryKey);
     invalidateVoiceQueries(queryClient);
   }
 };
@@ -183,7 +212,9 @@ export const handleDmVoiceUserLeft: SocketEventHandler<typeof ServerEvents.DM_VO
       const newUsers = draft.users.filter((u) => u.id !== data.userId);
       return { ...draft, users: newUsers, count: newUsers.length };
     });
+    rereadIfFetching(queryClient, queryKey);
   } else {
+    rereadIfFetching(queryClient, queryKey);
     invalidateVoiceQueries(queryClient);
   }
 };

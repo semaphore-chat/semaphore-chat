@@ -6,7 +6,7 @@
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   appearanceSettingsControllerGetSettingsOptions,
@@ -14,6 +14,7 @@ import {
   appearanceSettingsControllerUpdateSettingsMutation,
 } from '../api-client/@tanstack/react-query.gen';
 import type { AppearanceSettingsResponseDto } from '../api-client/types.gen';
+import { showNotice } from '../contexts/noticeChannel';
 
 export interface PrivacySettings {
   /** The current value; undefined while loading or on an error. */
@@ -45,7 +46,13 @@ export function usePrivacySettings(): PrivacySettings {
       return { previous };
     },
     onError: (_error, _variables, context) => {
-      if (context?.previous) queryClient.setQueryData(queryKey, context.previous);
+      const previous = context?.previous;
+      if (!previous) return;
+      // Only this switch goes back: the other one may have been saved meanwhile.
+      queryClient.setQueryData<AppearanceSettingsResponseDto>(
+        queryKey,
+        (old) => old && { ...old, loadRemoteContent: previous.loadRemoteContent },
+      );
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
   });
@@ -64,6 +71,8 @@ export function usePrivacySettings(): PrivacySettings {
 }
 
 export const KEEP_VOICE_SAVE_SCOPE = 'keep-voice-out-of-replays';
+
+export const KEEP_VOICE_NOT_SAVED = "Couldn't save \"Keep my voice out of replays\". Try again.";
 
 export interface ReplayVoiceSetting {
   /** The choice on screen: the one being saved, else the server's. */
@@ -87,11 +96,25 @@ export function useReplayVoiceSetting(): ReplayVoiceSetting {
   const { data } = useQuery(appearanceSettingsControllerGetSettingsOptions());
   const [choice, setChoice] = useState<boolean | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
-  // `mutate`'s own callbacks run for the last press only; these run for every save.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // With Settings left there is no switch to say it: a toast does, for the last save only (the failing one still
+  // counts as running here).
+  const reportIfGone = () => {
+    const running = queryClient.isMutating({ predicate: (m) => m.options.scope?.id === KEEP_VOICE_SAVE_SCOPE });
+    if (!mounted.current && running <= 1) showNotice(KEEP_VOICE_NOT_SAVED, 'error');
+  };
+  // `mutate`'s own callbacks run for the last press only, and not after unmount; these run for every save.
   const { mutate } = useMutation({
     ...appearanceSettingsControllerUpdateSettingsMutation(),
     scope: { id: KEEP_VOICE_SAVE_SCOPE },
     onSuccess: async (answer, { body }) => {
+      if (answer.keepVoiceOutOfReplays !== body?.keepVoiceOutOfReplays) reportIfGone();
       // A read from before the save must not write over its answer.
       await queryClient.cancelQueries({ queryKey });
       const saved = answer.keepVoiceOutOfReplays;
@@ -102,6 +125,7 @@ export function useReplayVoiceSetting(): ReplayVoiceSetting {
         );
       }
     },
+    onError: reportIfGone,
     onSettled: () => void queryClient.invalidateQueries({ queryKey }),
   });
 

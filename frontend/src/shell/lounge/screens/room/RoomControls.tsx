@@ -286,8 +286,8 @@ function RoomReplayNotice(): JSX.Element | null {
 /** A full row over the call controls, centred (stories use it too). */
 export function RoomNoticeRow({ children }: { children: ReactNode }): JSX.Element {
   return (
-    <div style={{ flexBasis: '100%', display: 'flex', justifyContent: 'center' }}>
-      <div style={{ width: '100%', maxWidth: NOTICE_WIDTH }}>{children}</div>
+    <div style={{ flexBasis: '100%', minWidth: 0, display: 'flex', justifyContent: 'center' }}>
+      <div style={{ width: '100%', minWidth: 0, maxWidth: NOTICE_WIDTH }}>{children}</div>
     </div>
   );
 }

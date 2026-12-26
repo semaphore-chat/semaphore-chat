@@ -2403,6 +2403,10 @@ reader cannot see. A screen never positions these itself.
 **Use it when** you build a channel, DM or thread conversation. **Do not use it**
 for a list that is not messages.
 
+A split call never gets less height than its content needs (its header and
+controls), however short the window: the list gives up room first (web only so
+far).
+
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`header`|kit pieces|none|The conversation's header (Back, its name, buttons).|

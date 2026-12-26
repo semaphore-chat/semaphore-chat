@@ -13,7 +13,8 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
   };
 });
 
-import { useReplayVoiceSetting } from '../../data/privacySettings';
+import { KEEP_VOICE_NOT_SAVED, usePrivacySettings, useReplayVoiceSetting } from '../../data/privacySettings';
+import { registerNoticeRequester } from '../../contexts/noticeChannel';
 
 const URL = 'http://localhost:3000/api/appearance-settings';
 
@@ -39,13 +40,15 @@ function serve(initial: Record<string, unknown>, writes: ('save' | 'fail' | 'ign
   } };
 }
 
-async function render(expected = true) {
+async function mount(expected = true) {
   const view = renderHook(() => useReplayVoiceSetting(), {
     wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
   });
   if (expected) await waitFor(() => expect(view.result.current.supported).toBe(true));
-  return view.result;
+  return view;
 }
+
+const render = async (expected = true) => (await mount(expected)).result;
 
 const off = () => ({ ...createAppearanceSettings(), keepVoiceOutOfReplays: false });
 
@@ -103,5 +106,60 @@ describe('useReplayVoiceSetting', () => {
     await release();
     await waitFor(() => expect(result.current.saveFailed).toBe(true));
     expect(result.current.keepOut).toBe(true);
+  });
+});
+
+describe('a failed save', () => {
+  it('after leaving Settings is said in a toast', async () => {
+    const said = vi.fn();
+    const stop = registerNoticeRequester(said);
+    const { release } = serve(off(), ['fail']);
+    const view = await mount();
+    act(() => view.result.current.setKeepOut(true));
+    view.unmount();
+    await release();
+    await waitFor(() => expect(said).toHaveBeenCalledWith(KEEP_VOICE_NOT_SAVED, 'error'));
+    stop();
+  });
+
+  it('is not also a toast while the switch is there to say it', async () => {
+    const said = vi.fn();
+    const stop = registerNoticeRequester(said);
+    const { release } = serve(off(), ['ignore']);
+    const view = await mount();
+    act(() => view.result.current.setKeepOut(true));
+    await release();
+    await waitFor(() => expect(view.result.current.saveFailed).toBe(true));
+    expect(said).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('of the pictures switch leaves a replay choice saved meanwhile', async () => {
+    let failPictures: () => void = () => {};
+    let stored: Record<string, unknown> = { ...off(), loadRemoteContent: true };
+    server.use(
+      // The re-read after the failure never answers: only what the failure itself puts back shows.
+      http.get(URL, () => HttpResponse.json(stored), { once: true }),
+      http.get(URL, () => new Promise<never>(() => {})),
+      http.patch(URL, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        if ('loadRemoteContent' in body) {
+          await new Promise<void>((resolve) => (failPictures = resolve));
+          return HttpResponse.json({ message: 'nope' }, { status: 500 });
+        }
+        stored = { ...stored, ...body };
+        return HttpResponse.json(stored);
+      }),
+    );
+    const view = renderHook(() => ({ privacy: usePrivacySettings(), replay: useReplayVoiceSetting() }), {
+      wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
+    });
+    await waitFor(() => expect(view.result.current.replay.supported).toBe(true));
+    act(() => view.result.current.privacy.setLoadRemoteContent(false));
+    act(() => view.result.current.replay.setKeepOut(true));
+    await waitFor(() => expect(view.result.current.replay.saving).toBe(false));
+    act(() => failPictures());
+    await waitFor(() => expect(view.result.current.privacy.loadRemoteContent).toBe(true));
+    expect(view.result.current.replay.keepOut).toBe(true);
   });
 });
