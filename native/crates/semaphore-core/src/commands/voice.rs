@@ -184,6 +184,8 @@ fn voice_token_request(me: &UserView, channel_id: &str, sounds: bool) -> wire::C
         room_id: channel_id.to_owned(),
         // Left out unless the engine plays them, so the server keeps the old way for this client.
         sound_events: sounds.then_some(true),
+        // This app doesn't show the replay notice yet, so its voice stays out of replays.
+        replay_notice: None,
         ttl: None,
     }
 }

@@ -679,6 +679,22 @@ columns, and tiles of 132 px or more where there is room. The picked tile has a
 2 px ring in `text` with a gap, a check and a heavier name: never color alone.
 Stories: `kit-theme-grid--dark`, `--light`, `--none-picked`.
 
+## ThemeGrid
+
+The named themes and the custom look as tiles, one radio group named "Dark themes" or "Light
+themes". A tile is a small drawing of the app in that theme's colors (frame, two islands, accent
+bar, text lines, composer) with the name under it; it reads name, then the theme's line, then
+"High contrast" where it applies. The chosen tile has a 2 px ring in `text` with a gap, and a
+check on its drawing: never color alone. Tiles wrap; arrows move and choose.
+
+**Desktop.** `kit::ThemeGrid` with a `ThemeTile` for each choice. Stories:
+`settings-appearance-themes*`.
+
+**Android.** `ThemeGrid` with a `ThemeOption` for each choice: equal-width tiles,
+three in a row on a phone (two with a large font), more on a tablet or an
+unfolded phone. The whole tile is the touch target. Stories: `kit-theme-grid-*`,
+`settings-appearance-themes*`.
+
 ## PictureField
 
 A profile's or a community's picture or banner: how it looks now, Upload (or
@@ -1001,6 +1017,11 @@ touch they always show. Mark a control that must stay (a muted share's speaker) 
 keeps clear of the foot action. A pressable tile takes neither. Stories: `kit-media-tile--corner-actions`,
 `kit-media-tile--corner-actions-focused`. In the native kit these are `.controls(..)` (top left) and the screen's
 own speaker at the bottom right.
+
+**Full screen.** `fullScreen` adds a button in the top corner, before `cornerAction`, that puts the tile's video
+full screen. It belongs to the kit because the kit owns the `<video>`: an iPhone can only show the video element's
+own player full screen. Used for a watched shared screen; not on a pressable tile. Web only: the native clients
+have their own screen viewing. Story: `kit-media-tile--full-screen-button`.
 
 **Small tiles.** The tile measures its own width (a container query, widths
 from the avatar, spacing and text tokens). An avatar tile below about 203 px steps

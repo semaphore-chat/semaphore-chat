@@ -1,4 +1,4 @@
-import type { JSX, MouseEvent, ReactNode } from 'react';
+import { useCallback, useRef, type JSX, type MouseEvent, type ReactNode } from 'react';
 import { keyframes, styled, type CSSObject } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
@@ -6,6 +6,8 @@ import { SurfaceContext, standOutFill, tintBase, useSurface, type Surface } from
 import { transientProps } from '../theme/transientProps';
 import { Avatar, type AvatarSize } from './Avatar';
 import { Icon, type IconProps } from './Icon';
+import { IconButton } from '../controls/IconButton';
+import { enterFullScreen } from './fullScreen';
 import { focusRing } from '../theme/states';
 import { UNNAMED } from './unnamed';
 import { NOTE_PULSE_MIN } from './absentNote';
@@ -48,6 +50,11 @@ interface MediaTileBaseProps {
    * in the callback, detach on `null`. (A ref object would not be told about the new element.)
    */
   videoRef?: (element: HTMLVideoElement | null) => void;
+  /**
+   * A button in the top corner that shows the video full screen, in the browser's own player on an iPhone (where
+   * only a video element can go full screen). Only on a tile with video that is not itself a button.
+   */
+  fullScreen?: boolean;
   /** The person's picture, shown on an `avatar` tile (no video) in place of the initials. */
   avatarSrc?: string;
   /** Small marks in the top corner (deafened, server muted), each with an accessible label. */
@@ -353,6 +360,7 @@ export function MediaTile({
   sound,
   detail,
   videoRef,
+  fullScreen = false,
   avatarSrc,
   status = [],
   mirrored = false,
@@ -373,6 +381,15 @@ export function MediaTile({
   const hasFoot = kind !== 'avatar' && footAction !== undefined;
   const name = label.trim() === '' ? UNNAMED : label;
   const pressable = onPress !== undefined;
+  const video = useRef<HTMLVideoElement | null>(null);
+  const attach = useCallback(
+    (element: HTMLVideoElement | null) => {
+      video.current = element;
+      videoRef?.(element);
+    },
+    [videoRef],
+  );
+  const hasFullScreen = fullScreen && hasVideo && !pressable;
   const pressName = pressable && pressLabel?.trim() ? pressLabel : name;
   // A button's children are presentational and its own label wins, so a pressable tile says its marks in its name.
   const accessibleName = pressable && status.length > 0
@@ -410,7 +427,7 @@ export function MediaTile({
           {captioned ? (
             <>
               {hasVideo && (
-                <Video ref={videoRef} autoPlay muted playsInline aria-hidden="true" $contain={kind === 'screen'} $mirrored={mirrored} />
+                <Video ref={attach} autoPlay muted playsInline aria-hidden="true" $contain={kind === 'screen'} $mirrored={mirrored} />
               )}
               <Caption aria-hidden="true" $beside={hasFoot}>
                 {label}
@@ -449,8 +466,19 @@ export function MediaTile({
         )}
         {detail && !sound && <DetailChip data-testid="media-tile-detail">{detail}</DetailChip>}
       </Frame>
-      {(hasCorner || status.length > 0) && (
+      {(hasFullScreen || hasCorner || status.length > 0) && (
         <TopEnd>
+          {hasFullScreen && (
+            <Reveal data-kit-reveal>
+              <IconButton
+                icon="Maximize"
+                label="Full screen"
+                size="sm"
+                variant="soft"
+                onClick={() => video.current && enterFullScreen(video.current)}
+              />
+            </Reveal>
+          )}
           {hasCorner && <Reveal data-kit-reveal>{cornerAction}</Reveal>}
           {status.length > 0 && (
             <StatusChip>

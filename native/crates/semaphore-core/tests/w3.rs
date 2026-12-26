@@ -12,7 +12,7 @@ use semaphore_core::backend::BackendError;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, BrowserSignInFailure, BrowserSignInView, DraftFile,
     ImageChange, LoadState, NewCommunity, ProfileImage, ProfilePatch, RegisterForm,
-    RegistrationMode, RestoreOutcome, Rgb, SessionState, ThemeIntensity, ThemeMode, ViewKey,
+    RegistrationMode, RestoreOutcome, Rgb, SessionState, ThemeMode, ViewKey,
 };
 use semaphore_core::platform::{CoreError, CoreEvent, LoopbackPage};
 use semaphore_wire::enums::ErrorCode;
@@ -1248,7 +1248,7 @@ async fn sessions_older_than_the_stale_limit_are_read_again_when_shown() {
 // --- Appearance ---
 
 #[tokio::test]
-async fn appearance_is_read_at_sign_in_and_a_refused_change_goes_back_alone() {
+async fn appearance_is_read_at_sign_in_and_a_refused_change_stays_as_picked() {
     let rig = Rig::new().signed_in().await;
     assert_eq!(rig.backend.w3.count("appearance"), 1);
     let view = rig.core.appearance();
@@ -1256,41 +1256,22 @@ async fn appearance_is_read_at_sign_in_and_a_refused_change_goes_back_alone() {
     assert_eq!(view.appearance.mode, ThemeMode::Dark);
 
     let hold = rig.backend.w3.hold("update_appearance");
-    let first = rig.core.update_appearance(AppearancePatch {
+    let pick = rig.core.update_appearance(AppearancePatch {
         mode: Some(ThemeMode::Light),
         ..AppearancePatch::default()
     });
-    let (first_result, ()) = tokio::join!(first, async {
+    let (result, ()) = tokio::join!(pick, async {
         tokio::task::yield_now().await;
         assert_eq!(rig.core.appearance().appearance.mode, ThemeMode::Light);
-        rig.backend.w3.answer(
-            "update_appearance",
-            appearance_json("dark", "rose", "vibrant"),
-        );
-        let second = rig.core.update_appearance(AppearancePatch {
-            accent: Some(AccentColor::Rose),
-            intensity: Some(ThemeIntensity::Vibrant),
-            ..AppearancePatch::default()
-        });
-        let (second_result, ()) = tokio::join!(second, async {
-            tokio::task::yield_now().await;
-            let shown = rig.core.appearance().appearance;
-            assert_eq!(
-                (shown.mode, shown.accent),
-                (ThemeMode::Light, AccentColor::Rose)
-            );
-            rig.backend
-                .w3
-                .fail_next("update_appearance", error(400, "VALIDATION"));
-            hold.send(()).unwrap();
-        });
-        second_result.unwrap();
+        rig.backend
+            .w3
+            .fail_next("update_appearance", error(400, "VALIDATION"));
+        hold.send(()).unwrap();
     });
-    assert!(first_result.is_err());
-    let shown = rig.core.appearance().appearance;
-    assert_eq!(shown.mode, ThemeMode::Dark);
-    assert_eq!(shown.accent, AccentColor::Rose);
-    assert_eq!(shown.intensity, ThemeIntensity::Vibrant);
+    assert!(result.is_err());
+    let view = rig.core.appearance();
+    assert_eq!(view.appearance.mode, ThemeMode::Light);
+    assert!(view.save_failed);
     let sent: Vec<String> = rig.backend.w3.calls();
     assert!(
         sent.iter()

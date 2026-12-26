@@ -61,6 +61,8 @@ pub enum ServerEvent {
     DmVoiceUserJoined(types::DmVoiceUserJoinedPayloadDto),
     /// `dmVoiceUserLeft`
     DmVoiceUserLeft(types::DmVoiceUserLeftPayloadDto),
+    /// `dmVoiceUserUpdated`
+    DmVoiceUserUpdated(types::DmVoiceUserUpdatedPayloadDto),
     /// `egressSegmentsReady`
     EgressSegmentsReady(types::EgressSegmentsReadyPayloadDto),
     /// `friendRemoved`
@@ -223,6 +225,7 @@ impl ServerEvent {
             "dmVoiceCallStarted" => decode_payload(name, payload, ServerEvent::DmVoiceCallStarted),
             "dmVoiceUserJoined" => decode_payload(name, payload, ServerEvent::DmVoiceUserJoined),
             "dmVoiceUserLeft" => decode_payload(name, payload, ServerEvent::DmVoiceUserLeft),
+            "dmVoiceUserUpdated" => decode_payload(name, payload, ServerEvent::DmVoiceUserUpdated),
             "egressSegmentsReady" => {
                 decode_payload(name, payload, ServerEvent::EgressSegmentsReady)
             }

@@ -79,6 +79,7 @@ mod reading;
 mod reception;
 mod servers;
 mod social;
+mod themes;
 mod voice_w4;
 mod wording;
 
@@ -1687,6 +1688,7 @@ mod tests {
             ("reception.rs", include_str!("reception.rs")),
             ("servers.rs", include_str!("servers.rs")),
             ("social.rs", include_str!("social.rs")),
+            ("themes.rs", include_str!("themes.rs")),
             ("voice_w4.rs", include_str!("voice_w4.rs")),
             ("wording.rs", include_str!("wording.rs")),
         ];

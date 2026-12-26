@@ -1,4 +1,6 @@
 import { TestBed } from '@suites/unit';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { REPLAY_VOICE_SETTING_CHANGED } from '@/common/events/replay-voice.events';
 import type { Mocked } from '@suites/doubles.jest';
 import { Prisma, type UserAppearanceSettings } from '@prisma/client';
 import { namedThemes, nearestAccent } from '@semaphore-chat/shared';
@@ -24,6 +26,7 @@ type TransactionClient = {
 describe('AppearanceSettingsService', () => {
   let service: AppearanceSettingsService;
   let databaseService: Mocked<DatabaseService>;
+  let eventEmitter: Mocked<EventEmitter2>;
   let upsert: jest.Mock<Promise<UserAppearanceSettings>, [UpsertArgs]>;
   let findUnique: jest.Mock;
   let transactionClient: TransactionClient;
@@ -37,6 +40,7 @@ describe('AppearanceSettingsService', () => {
     baseColor: '#3b82f6',
     matchSystem: false,
     loadRemoteContent: true,
+    keepVoiceOutOfReplays: false,
     darkTheme: null,
     lightTheme: null,
     customDark: null,
@@ -60,6 +64,7 @@ describe('AppearanceSettingsService', () => {
 
     service = unit;
     databaseService = unitRef.get(DatabaseService);
+    eventEmitter = unitRef.get(EventEmitter2);
 
     upsert = jest.fn();
     findUnique = jest.fn().mockResolvedValue(null);
@@ -278,6 +283,34 @@ describe('AppearanceSettingsService', () => {
         },
         update: { themeMode: 'dark', intensity: 'vibrant' },
       });
+    });
+  });
+
+  describe('keep my voice out of replays', () => {
+    it.each([true, false])(
+      'stores %s and says it changed',
+      async (keepVoiceOutOfReplays) => {
+        upsert.mockResolvedValue({ ...mockSettings, keepVoiceOutOfReplays });
+
+        const result = await service.updateUserSettings('user-1', {
+          keepVoiceOutOfReplays,
+        });
+
+        expect(result.keepVoiceOutOfReplays).toBe(keepVoiceOutOfReplays);
+        expect(upsert.mock.calls[0][0].update).toEqual({
+          keepVoiceOutOfReplays,
+        });
+        expect(eventEmitter.emit).toHaveBeenCalledWith(
+          REPLAY_VOICE_SETTING_CHANGED,
+          { userId: 'user-1' },
+        );
+      },
+    );
+
+    it('says nothing when other settings are saved', async () => {
+      upsert.mockResolvedValue(mockSettings);
+      await service.updateUserSettings('user-1', { themeMode: 'light' });
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
     });
   });
 

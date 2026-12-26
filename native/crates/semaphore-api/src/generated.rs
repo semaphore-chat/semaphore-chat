@@ -4596,6 +4596,47 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Sends a `POST` request to `/api/channels/{channelId}/voice-presence/replay-voices`
+
+    */
+    pub async fn voice_presence_controller_update_replay_voices<'a>(
+        &'a self,
+        channel_id: &'a str,
+        body: &'a types::UpdateReplayVoicesDto,
+    ) -> Result<ResponseValue<types::RefreshPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/channels/{}/voice-presence/replay-voices",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "voice_presence_controller_update_replay_voices",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Sends a `GET` request to `/api/voice-presence/me`
 
     */
@@ -4739,6 +4780,47 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "dm_voice_presence_controller_update_dm_deafen_state",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/dm-groups/{dmGroupId}/voice-presence/replay-voices`
+
+    */
+    pub async fn dm_voice_presence_controller_update_dm_replay_voices<'a>(
+        &'a self,
+        dm_group_id: &'a str,
+        body: &'a types::UpdateReplayVoicesDto,
+    ) -> Result<ResponseValue<types::RefreshDmPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/dm-groups/{}/voice-presence/replay-voices",
+            self.baseurl,
+            encode_path(&dm_group_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "dm_voice_presence_controller_update_dm_replay_voices",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;

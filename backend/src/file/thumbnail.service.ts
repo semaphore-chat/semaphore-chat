@@ -1,11 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as path from 'path';
+import { rm } from 'fs/promises';
 import { StorageService, StorageType } from '@/storage/storage.service';
-import {
-  FfmpegCommand,
-  FfmpegProvider,
-} from '@/livekit/providers/ffmpeg.provider';
+import { FfmpegProvider } from '@/livekit/providers/ffmpeg.provider';
 import { MEDIA_MAX_PIXELS } from '@/common/constants/media-limits.constant';
 import {
   exceedsMediaPixelCap,
@@ -76,26 +74,24 @@ export class ThumbnailService {
       fileId,
       storageType,
       (inputPath, outputPath) =>
-        this.runThumbnailExtraction(inputPath, outputPath, (command) =>
-          command
-            .input(inputPath)
-            .inputOptions(
-              '-ss',
-              '1', // Seek to 1 second (fast, before decoding)
-              '-max_pixels',
-              String(MEDIA_MAX_PIXELS), // Refuse frames over the pixel cap
-            )
-            .outputOptions(
-              '-vframes',
-              '1', // Extract single frame
-              '-vf',
-              'scale=480:-1', // Scale to 480px wide, preserve aspect ratio
-              '-f',
-              'image2', // Output as image
-              '-q:v',
-              '5', // JPEG quality (2=best, 31=worst)
-            ),
-        ),
+        this.runThumbnailExtraction([
+          '-ss',
+          '1', // Seek to 1 second (fast, before decoding)
+          '-max_pixels',
+          String(MEDIA_MAX_PIXELS), // Refuse frames over the pixel cap
+          '-i',
+          inputPath,
+          '-y',
+          '-vframes',
+          '1', // Extract single frame
+          '-vf',
+          'scale=480:-1', // Scale to 480px wide, preserve aspect ratio
+          '-f',
+          'image2', // Output as image
+          '-q:v',
+          '5', // JPEG quality (2=best, 31=worst)
+          outputPath,
+        ]),
     );
   }
 
@@ -154,25 +150,26 @@ export class ThumbnailService {
       fileId,
       storageType,
       (inputPath, outputPath) =>
-        this.runThumbnailExtraction(inputPath, outputPath, (command) =>
-          // ffmpeg's default autorotate applies the EXIF orientation; it is
-          // not disabled here, so rotated phone photos come out upright.
-          command
-            .input(inputPath)
-            .inputOptions('-max_pixels', String(MEDIA_MAX_PIXELS))
-            .outputOptions(
-              '-frames:v',
-              '1',
-              '-vf',
-              IMAGE_THUMBNAIL_SCALE,
-              '-map_metadata',
-              '-1', // No EXIF (orientation) in the thumbnail
-              '-f',
-              'image2',
-              '-q:v',
-              '5',
-            ),
-        ),
+        // ffmpeg's default autorotate applies the EXIF orientation; it is
+        // not disabled here, so rotated phone photos come out upright.
+        this.runThumbnailExtraction([
+          '-max_pixels',
+          String(MEDIA_MAX_PIXELS),
+          '-i',
+          inputPath,
+          '-y',
+          '-frames:v',
+          '1',
+          '-vf',
+          IMAGE_THUMBNAIL_SCALE,
+          '-map_metadata',
+          '-1', // No EXIF (orientation) in the thumbnail
+          '-f',
+          'image2',
+          '-q:v',
+          '5',
+          outputPath,
+        ]),
     );
   }
 
@@ -226,6 +223,9 @@ export class ThumbnailService {
       this.logger.log(`Generated thumbnail for file ${fileId}`);
       return thumbnailPath;
     } catch (error) {
+      // A run that failed part-way leaves nothing behind
+      // `force`: a run that wrote nothing is not an error of its own
+      await rm(thumbnailPath, { force: true }).catch(() => undefined);
       this.logger.warn(
         `Failed to generate thumbnail for file ${fileId}: ${error instanceof Error ? error.message : String(error)}`,
       );
@@ -268,54 +268,15 @@ export class ThumbnailService {
     } finally {
       // Best-effort scratch-file cleanup — non-fatal even if extraction
       // never produced the file.
-      await this.storageService.deleteFile(scratchPath).catch(() => undefined);
+      await rm(scratchPath, { force: true }).catch(() => undefined);
     }
   }
 
-  private runThumbnailExtraction(
-    inputPath: string,
-    outputPath: string,
-    configure: (command: FfmpegCommand) => FfmpegCommand,
-  ): Promise<void> {
+  private runThumbnailExtraction(args: string[]): Promise<void> {
     // One slot bounds how many decodes run at once; it is released when
     // ffmpeg ends, fails or is killed at the timeout.
     return mediaProcessSlots.run(() =>
-      this.extractThumbnail(inputPath, outputPath, configure),
+      this.ffmpegProvider.run(args, THUMBNAIL_TIMEOUT_MS),
     );
-  }
-
-  private extractThumbnail(
-    inputPath: string,
-    outputPath: string,
-    configure: (command: FfmpegCommand) => FfmpegCommand,
-  ): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const command = configure(this.ffmpegProvider.createCommand())
-        .output(outputPath)
-        .on('end', () => resolve())
-        .on('error', (err) => {
-          reject(
-            new Error(
-              `FFmpeg thumbnail extraction failed: ${err instanceof Error ? err.message : String(err)}`,
-            ),
-          );
-        });
-
-      // Timeout: 30 seconds should be more than enough for a single frame,
-      // and the process is killed rather than left running behind the upload.
-      const timeout = setTimeout(() => {
-        command.kill('SIGKILL');
-        reject(
-          new Error(
-            `Thumbnail generation timed out after ${THUMBNAIL_TIMEOUT_MS / 1000} seconds`,
-          ),
-        );
-      }, THUMBNAIL_TIMEOUT_MS);
-
-      command.on('end', () => clearTimeout(timeout));
-      command.on('error', () => clearTimeout(timeout));
-
-      command.run();
-    });
   }
 }

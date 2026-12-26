@@ -192,7 +192,17 @@ impl AppRoot {
             server.account_navigated(route, max_file_bytes, window, cx)
         });
         if let Some(opened) = opened {
-            self.replay_profile_opened(&opened.page, &opened.user_id, opened.own, window, cx);
+            let players = self.players.clone();
+            self.server_root.update(cx, |server, cx| {
+                server.replay_profile_opened(
+                    &opened.page,
+                    &opened.user_id,
+                    opened.own,
+                    players,
+                    window,
+                    cx,
+                )
+            });
         }
         match route {
             Route::Settings { .. } => {
@@ -616,7 +626,12 @@ impl AppRoot {
         }
         self.media_settle_pending_off(cx);
         let system = semaphore_ui::theme::system_mode(cx);
-        let choice = semaphore_ui::settings::theme_input(view.appearance, system);
+        let choice = semaphore_ui::settings::theme_input(&view.appearance, system);
+        let picked = semaphore_ui::settings::picked_themes(&view.appearance);
+        if cx.try_global::<semaphore_ui::theme::PickedThemes>() != Some(&picked) {
+            cx.set_global(picked);
+            cx.refresh_windows();
+        }
         let current = cx
             .try_global::<semaphore_ui::theme::Sem>()
             .map(|sem| sem.input);
@@ -704,9 +719,17 @@ impl AppRoot {
         ) else {
             return;
         };
-        match *event {
-            AppearanceEvent::Update(patch) => exec.fire(async move {
-                if let Err(error) = core.update_appearance(patch).await {
+        match event {
+            AppearanceEvent::Update(patch) => {
+                let patch = patch.clone();
+                exec.fire(async move {
+                    if let Err(error) = core.update_appearance(patch).await {
+                        log::warn!("saving the appearance failed: {error}");
+                    }
+                })
+            }
+            AppearanceEvent::RetrySave => exec.fire(async move {
+                if let Err(error) = core.retry_appearance_save().await {
                     log::warn!("saving the appearance failed: {error}");
                 }
             }),

@@ -428,6 +428,13 @@ describe('Socket event contract (e2e)', () => {
     await seen(ServerEvents.DM_VOICE_USER_JOINED);
     await decline().expect(409);
 
+    await http()
+      .post(`/api/dm-groups/${dmId}/voice-presence/replay-voices`)
+      .set('Authorization', auth('member'))
+      .send({ recording: true })
+      .expect(201);
+    await seen(ServerEvents.DM_VOICE_USER_UPDATED);
+
     await voice.leaveDmVoice(dmId, account.target.id);
     await seen(ServerEvents.DM_VOICE_USER_LEFT);
     await voice.leaveDmVoice(dmId, account.member.id);

@@ -939,6 +939,13 @@ pub mod types {
         pub dark_theme: ::std::option::Option<::std::string::String>,
         pub id: ::std::string::String,
         pub intensity: ::std::string::String,
+        ///Keep my voice out of other people's replays. Absent from older servers.
+        #[serde(
+            rename = "keepVoiceOutOfReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub keep_voice_out_of_replays: ::std::option::Option<bool>,
         #[serde(
             rename = "lightTheme",
             deserialize_with = "::std::option::Option::deserialize",
@@ -1939,7 +1946,23 @@ pub mod types {
         ///ISO-8601 timestamp, as sent on the socket.
         #[serde(rename = "joinedAt")]
         pub joined_at: ::jiff::Timestamp,
+        /**Their app is keeping other people's voices for a replay now. Not sent on
+        leave events.*/
+        #[serde(
+            rename = "recordsVoices",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub records_voices: ::std::option::Option<bool>,
         pub username: ::std::string::String,
+        /**Their voice may be in a replay: they allow it and their app shows the
+        notice. Absent means no. Not sent on leave events.*/
+        #[serde(
+            rename = "voiceInReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub voice_in_replays: ::std::option::Option<bool>,
     }
     ///`ChannelWebhookPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -2672,11 +2695,12 @@ pub mod types {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct CreateCommunityDto {
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub avatar: ::std::option::Option<::std::string::String>,
+        pub avatar: ::std::option::Option<::std::option::Option<::std::string::String>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub banner: ::std::option::Option<::std::string::String>,
+        pub banner: ::std::option::Option<::std::option::Option<::std::string::String>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub description: ::std::option::Option<CreateCommunityDtoDescription>,
+        pub description:
+            ::std::option::Option<::std::option::Option<CreateCommunityDtoDescription>>,
         pub name: CreateCommunityDtoName,
     }
     ///`CreateCommunityDtoDescription`
@@ -2888,7 +2912,7 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub channel_id: ::std::option::Option<::uuid::Uuid>,
+        pub channel_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         /**The sender's id for this send (a UUID). Retrying with the same one returns
         the same message instead of creating another.*/
         #[serde(
@@ -2896,25 +2920,25 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub client_nonce: ::std::option::Option<::uuid::Uuid>,
+        pub client_nonce: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(
             rename = "directMessageGroupId",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub direct_message_group_id: ::std::option::Option<::uuid::Uuid>,
+        pub direct_message_group_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(
             rename = "pendingAttachments",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub pending_attachments: ::std::option::Option<u64>,
+        pub pending_attachments: ::std::option::Option<::std::option::Option<u64>>,
         #[serde(
             rename = "replyToId",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub reply_to_id: ::std::option::Option<::uuid::Uuid>,
+        pub reply_to_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         pub spans: ::std::vec::Vec<CreateMessageSpanDto>,
     }
     ///`CreateMessageSpanDto`
@@ -2925,43 +2949,44 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub alias_id: ::std::option::Option<::uuid::Uuid>,
+        pub alias_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub bold: ::std::option::Option<bool>,
+        pub bold: ::std::option::Option<::std::option::Option<bool>>,
         ///For CHANNEL_MENTION (text is ignored and stored as null).
         #[serde(
             rename = "channelId",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub channel_id: ::std::option::Option<::uuid::Uuid>,
+        pub channel_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub code: ::std::option::Option<bool>,
+        pub code: ::std::option::Option<::std::option::Option<bool>>,
         #[serde(
             rename = "communityId",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub community_id: ::std::option::Option<::uuid::Uuid>,
+        pub community_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(
             rename = "emojiId",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub emoji_id: ::std::option::Option<::uuid::Uuid>,
+        pub emoji_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub italic: ::std::option::Option<bool>,
+        pub italic: ::std::option::Option<::std::option::Option<bool>>,
         ///For SPECIAL_MENTION: the known @here / @channel kinds only.
         #[serde(
             rename = "specialKind",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub special_kind: ::std::option::Option<CreateMessageSpanDtoSpecialKind>,
+        pub special_kind:
+            ::std::option::Option<::std::option::Option<CreateMessageSpanDtoSpecialKind>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub strikethrough: ::std::option::Option<bool>,
+        pub strikethrough: ::std::option::Option<::std::option::Option<bool>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub text: ::std::option::Option<::std::string::String>,
+        pub text: ::std::option::Option<::std::option::Option<::std::string::String>>,
         #[serde(rename = "type")]
         pub type_: semaphore_wire::enums::SpanType,
         #[serde(
@@ -2969,7 +2994,7 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub user_id: ::std::option::Option<::uuid::Uuid>,
+        pub user_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
     }
     ///For SPECIAL_MENTION: the known @here / @channel kinds only.
     #[derive(
@@ -3028,7 +3053,7 @@ pub mod types {
         pub actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
         ///Name colour; null or missing for none. Community roles only.
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub colour: ::std::option::Option<CreateRoleDtoColour>,
+        pub colour: ::std::option::Option<::std::option::Option<CreateRoleDtoColour>>,
         ///Show the role's online members as their own group. Community roles only.
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub hoist: ::std::option::Option<bool>,
@@ -3267,6 +3292,14 @@ pub mod types {
         clients send it, and the whitelist would otherwise only strip it.*/
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub name: ::std::option::Option<::std::string::String>,
+        /**This client shows everyone in the call when a replay keeps voices. Send
+        true only then: voices of people whose app doesn't are left out.*/
+        #[serde(
+            rename = "replayNotice",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub replay_notice: ::std::option::Option<bool>,
         #[serde(rename = "roomId")]
         pub room_id: ::std::string::String,
         /**This client plays soundboard sounds from the `soundboardSoundPlayed`
@@ -4196,6 +4229,15 @@ pub mod types {
     ///`DmVoiceUserLeftPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct DmVoiceUserLeftPayloadDto {
+        #[serde(rename = "dmGroupId")]
+        pub dm_group_id: ::std::string::String,
+        pub user: VoicePresenceUserDto,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`DmVoiceUserUpdatedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct DmVoiceUserUpdatedPayloadDto {
         #[serde(rename = "dmGroupId")]
         pub dm_group_id: ::std::string::String,
         pub user: VoicePresenceUserDto,
@@ -7199,7 +7241,7 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub role_id: ::std::option::Option<::uuid::Uuid>,
+        pub role_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         ///EVERYONE or ROLE. MEMBER overwrites exist in the data model only.
         #[serde(rename = "targetType")]
         pub target_type: semaphore_wire::enums::OverwriteTarget,
@@ -9070,7 +9112,7 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub custom_dark: ::std::option::Option<CustomLookDto>,
+        pub custom_dark: ::std::option::Option<::std::option::Option<CustomLookDto>>,
         #[serde(
             rename = "customIntensity",
             skip_serializing_if = "::std::option::Option::is_none",
@@ -9082,23 +9124,32 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub custom_light: ::std::option::Option<CustomLookDto>,
+        pub custom_light: ::std::option::Option<::std::option::Option<CustomLookDto>>,
         ///Named theme for dark mode; null = the custom look
         #[serde(
             rename = "darkTheme",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub dark_theme: ::std::option::Option<UpdateAppearanceSettingsDtoDarkTheme>,
+        pub dark_theme:
+            ::std::option::Option<::std::option::Option<UpdateAppearanceSettingsDtoDarkTheme>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub intensity: ::std::option::Option<semaphore_wire::enums::ThemeIntensity>,
+        ///Keep my voice out of other people's replays (our apps obey it; the server can't enforce it)
+        #[serde(
+            rename = "keepVoiceOutOfReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub keep_voice_out_of_replays: ::std::option::Option<bool>,
         ///Named theme for light mode; null = the custom look
         #[serde(
             rename = "lightTheme",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub light_theme: ::std::option::Option<UpdateAppearanceSettingsDtoLightTheme>,
+        pub light_theme:
+            ::std::option::Option<::std::option::Option<UpdateAppearanceSettingsDtoLightTheme>>,
         ///Load pictures, site icons, GIFs and webhook avatars from other sites automatically (false: text only)
         #[serde(
             rename = "loadRemoteContent",
@@ -9477,11 +9528,12 @@ pub mod types {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
     pub struct UpdateCommunityDto {
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub avatar: ::std::option::Option<::std::string::String>,
+        pub avatar: ::std::option::Option<::std::option::Option<::std::string::String>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub banner: ::std::option::Option<::std::string::String>,
+        pub banner: ::std::option::Option<::std::option::Option<::std::string::String>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub description: ::std::option::Option<UpdateCommunityDtoDescription>,
+        pub description:
+            ::std::option::Option<::std::option::Option<UpdateCommunityDtoDescription>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub name: ::std::option::Option<UpdateCommunityDtoName>,
     }
@@ -9769,21 +9821,24 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub dnd_end_time: ::std::option::Option<UpdateNotificationSettingsDtoDndEndTime>,
+        pub dnd_end_time:
+            ::std::option::Option<::std::option::Option<UpdateNotificationSettingsDtoDndEndTime>>,
         ///Start of the DND window, HH:mm (24-hour). null or an empty string clears it.
         #[serde(
             rename = "dndStartTime",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub dnd_start_time: ::std::option::Option<UpdateNotificationSettingsDtoDndStartTime>,
+        pub dnd_start_time:
+            ::std::option::Option<::std::option::Option<UpdateNotificationSettingsDtoDndStartTime>>,
         ///IANA timezone for the DND window. null or an empty string clears it.
         #[serde(
             rename = "dndTimezone",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub dnd_timezone: ::std::option::Option<UpdateNotificationSettingsDtoDndTimezone>,
+        pub dnd_timezone:
+            ::std::option::Option<::std::option::Option<UpdateNotificationSettingsDtoDndTimezone>>,
         #[serde(
             rename = "doNotDisturb",
             skip_serializing_if = "::std::option::Option::is_none",
@@ -9980,7 +10035,8 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub admin_claim: ::std::option::Option<UpdateOidcSettingsDtoAdminClaim>,
+        pub admin_claim:
+            ::std::option::Option<::std::option::Option<UpdateOidcSettingsDtoAdminClaim>>,
         #[serde(
             rename = "autoLaunch",
             skip_serializing_if = "::std::option::Option::is_none",
@@ -10042,7 +10098,8 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub public_url: ::std::option::Option<UpdateOidcSettingsDtoPublicUrl>,
+        pub public_url:
+            ::std::option::Option<::std::option::Option<UpdateOidcSettingsDtoPublicUrl>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub scopes: ::std::option::Option<UpdateOidcSettingsDtoScopes>,
     }
@@ -10574,6 +10631,12 @@ pub mod types {
                 })
         }
     }
+    ///`UpdateReplayVoicesDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct UpdateReplayVoicesDto {
+        ///The app is keeping other people's voices for a replay.
+        pub recording: bool,
+    }
     ///`UpdateUserQuotaDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct UpdateUserQuotaDto {
@@ -10949,7 +11012,23 @@ pub mod types {
         ///ISO-8601 timestamp, as sent on the socket.
         #[serde(rename = "joinedAt")]
         pub joined_at: ::jiff::Timestamp,
+        /**Their app is keeping other people's voices for a replay now. Not sent on
+        leave events.*/
+        #[serde(
+            rename = "recordsVoices",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub records_voices: ::std::option::Option<bool>,
         pub username: ::std::string::String,
+        /**Their voice may be in a replay: they allow it and their app shows the
+        notice. Absent means no. Not sent on leave events.*/
+        #[serde(
+            rename = "voiceInReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub voice_in_replays: ::std::option::Option<bool>,
     }
     ///`WebhookDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]

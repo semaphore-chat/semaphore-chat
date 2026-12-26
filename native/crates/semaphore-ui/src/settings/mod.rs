@@ -19,7 +19,7 @@
 //!
 //! Like every view here they emit what the user asked for; the owner calls core.
 
-mod appearance;
+pub(crate) mod appearance;
 mod camera_test;
 mod change_server;
 #[cfg(test)]
@@ -37,7 +37,7 @@ pub(crate) mod stories;
 mod tests;
 mod voice;
 
-pub use appearance::{accent_name, base_presets, theme_input};
+pub use appearance::{accent_name, base_presets, input_of, picked_themes, theme_input};
 pub use camera_test::{CameraTestEvent, CameraTestState};
 pub use change_server::{ChangeServerDialog, ChangeServerEvent, ChangeServerPhase};
 pub use key_capture::{Capture, ptt_key_from, ptt_key_label};
@@ -57,7 +57,7 @@ use gpui_kit::component::slider::SliderState;
 use gpui_kit::*;
 use semaphore_core::model::{
     AppearancePatch, AppearanceView, LoadState, PrivacyView, SessionsView, ShareResolution,
-    SignInMethodsView,
+    SignInMethodsView, ThemeMode,
 };
 use std::sync::Arc;
 
@@ -172,6 +172,9 @@ impl SettingsScreen {
 
     /// The route's tab. On a phone this opens it, rather than showing the list.
     pub fn set_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        if tab == SettingsTab::Appearance && self.tab != tab {
+            self.appearance.update(cx, |page, cx| page.reopened(cx));
+        }
         self.tab = tab;
         self.phone_open = true;
         cx.notify();
@@ -459,12 +462,14 @@ impl VoiceVideoSettings {
 
 // ---- Appearance. ----
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppearanceEvent {
     /// One pick: `Core::update_appearance(patch)`, which shows it at once.
     Update(AppearancePatch),
     /// The settings failed to load and the user asked again: `Core::retry_failed`.
     Retry,
+    /// A refused change: `Core::retry_appearance_save`.
+    RetrySave,
     /// A step picked in "Zoom", in percent. This device's own: it needs no server.
     SetZoom(u16),
 }
@@ -474,6 +479,13 @@ pub struct AppearanceSettings {
     zoom_percent: u16,
     zoom: Entity<SelectState<Vec<SharedString>>>,
     _zoom_changes: Subscription,
+    /// The custom color fields, dark then light.
+    custom: [appearance::CustomFields; 2],
+    /// The grid on top while the system isn't followed; `None` until the page is next drawn,
+    /// then the mode in use. A tile that switches the mode leaves it, so nothing moves under
+    /// the pointer.
+    grid_top: Option<ThemeMode>,
+    _custom_changes: Vec<Subscription>,
 }
 
 impl EventEmitter<AppearanceEvent> for AppearanceSettings {}
@@ -490,7 +502,12 @@ impl AppearanceSettings {
             cx,
         );
         let changes = cx.subscribe_in(&zoom, window, Self::on_zoom);
+        let (dark, dark_changes) = appearance::CustomFields::new(ThemeMode::Dark, window, cx);
+        let (light, light_changes) = appearance::CustomFields::new(ThemeMode::Light, window, cx);
         Self {
+            custom: [dark, light],
+            grid_top: None,
+            _custom_changes: dark_changes.into_iter().chain(light_changes).collect(),
             view: AppearanceView::default(),
             zoom_percent: crate::zoom::DEFAULT_ZOOM,
             zoom,
@@ -509,6 +526,12 @@ impl AppearanceSettings {
                 cx,
             )
         });
+        cx.notify();
+    }
+
+    /// The page was opened again: the grid of the mode in use goes on top.
+    fn reopened(&mut self, cx: &mut Context<Self>) {
+        self.grid_top = None;
         cx.notify();
     }
 

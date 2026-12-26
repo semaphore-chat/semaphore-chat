@@ -5,7 +5,8 @@
 //!
 //! - **The ring's timer.** Core has no timers: a ring carries `expires_at_ms`, and this arms a
 //!   GPUI timer for it (by core's clock), calling `Core::expire_incoming_call` when it's due. A
-//!   newer ring replaces the timer; no ring drops it. Signing out drops it with `Calls`.
+//!   newer ring replaces the timer; no ring drops it. Signing out drops it with `ServerCalls`
+//!   (`server_calls.rs`).
 //! - **Sounds.** Core decides the cues (`CoreEvent::Sound`); `Sounds` plays them, the ring on a
 //!   loop until core stops it.
 //! - **The call slot.** Away from the call view, the call bar, with the call surface above it while
@@ -29,13 +30,12 @@ use gpui_kit::*;
 use semaphore_core::deep_links::channel_link_url;
 use semaphore_core::model::{
     CallNotice, ChannelRow, IncomingCallView, JoinFailure, JoinFailureClass, ParticipantView,
-    SessionState, TimeoutRequest, UserView, ViewKey, VoiceJoinOptions, VoiceModerationCaps,
-    VoiceRoom, VoiceStatus, VoiceView, call_ended_notice, join_failed_notice,
+    SessionState, ViewKey, VoiceJoinOptions, VoiceModerationCaps, VoiceRoom, VoiceStatus,
+    VoiceView, call_ended_notice, join_failed_notice,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::kit::{CallSlot, CallStack, SplitHandle, ToastRequest};
-use semaphore_ui::moderation::format::duration_label;
 use semaphore_ui::nav::Route;
 use semaphore_ui::shell::lounge::call::{
     CallBar, CallBarModel, CallPhase, CallSurface, SurfaceActions, VoiceNoticeBar, WatchAct,
@@ -43,18 +43,15 @@ use semaphore_ui::shell::lounge::call::{
 };
 use semaphore_ui::voice::{
     DebugActions, DemandKeeper, IncomingActions, IncomingProps, ParticipantMenu,
-    ParticipantMenuEvent, ParticipantMenuModel, RemoveDialogClosed, RemoveFromCallDialog,
-    RemoveRun, SoundboardBar, TileDemand, VoiceController, VoiceMenuModeration, Watch, WatchSet,
-    demands, drop_unpublished, incoming_call_banner, published, remove_error, voice_debug_panel,
+    ParticipantMenuEvent, ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController,
+    VoiceMenuModeration, Watch, WatchSet, demands, drop_unpublished, incoming_call_banner,
+    published, voice_debug_panel,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-
-/// The voice menu's Timeout toast (with Undo) and what follows it, under one id.
-const VOICE_MODERATION_TOAST: &str = "voice-moderation";
 
 actions!(semaphore_app, [ToggleVoiceDebug]);
 
@@ -63,7 +60,7 @@ const DEBUG_REFRESH: Duration = Duration::from_secs(1);
 /// How often the bars' numbers (round trip, loss, jitter) are measured while connected.
 const STATS_REFRESH: Duration = Duration::from_secs(2);
 /// A due timer core still thinks early (clock skew) tries again this soon.
-const RETRY_EARLY: Duration = Duration::from_millis(50);
+pub(super) const RETRY_EARLY: Duration = Duration::from_millis(50);
 /// The DM stage's share of the column when none is saved, and the bounds a drag keeps to.
 pub const DM_STAGE_DEFAULT: f32 = 0.5;
 const DM_STAGE_MIN: f32 = 0.2;
@@ -71,14 +68,6 @@ const DM_STAGE_MAX: f32 = 0.8;
 
 /// The window whose debug panel Ctrl+Shift+D toggles.
 struct DebugTarget(WeakEntity<AppRoot>);
-
-/// `what`, and after it the line the user may see about `error`, if there is one.
-fn after(what: String, error: &CoreError) -> String {
-    match error.line_or("") {
-        line if line.is_empty() => what,
-        line => format!("{what}: {line}"),
-    }
-}
 
 impl Global for DebugTarget {}
 
@@ -115,7 +104,7 @@ fn measures_stats(status: VoiceStatus) -> bool {
 
 /// The room a channel-list participant menu is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct MenuRoom {
+pub(super) struct MenuRoom {
     community_id: String,
     channel_id: String,
 }
@@ -136,19 +125,12 @@ impl MenuRoom {
     }
 }
 
-/// This session's call UI. Rebuilt empty on sign-out (`drop_calls`).
+/// This session's call UI: what is the window's and the engine's (the call slot, the card, the
+/// stage). The ring and the participant menu are the server's (`ServerCalls`). Rebuilt empty on
+/// sign-out (`drop_calls`).
 #[derive(Default)]
 pub(super) struct Calls {
-    /// The ring's expiry this timer is for, and the timer.
-    ring_timer: Option<(u64, Task<()>)>,
-    /// Accept was pressed and the join hasn't finished.
-    accepting: bool,
-    pub(super) menu: Option<(Entity<ParticipantMenu>, Subscription)>,
-    /// The room a channel-list menu is for; `None` for a call tile's.
-    menu_room: Option<MenuRoom>,
     soundboard_open: bool,
-    /// The "Remove from call" confirm, on whom.
-    pub(super) removal: Option<Removal>,
     /// The streams watched, here and in the call view (the web's `watchingCameras` and
     /// `watchingScreenShares`). Cleared when the call ends.
     watched: WatchSet,
@@ -397,13 +379,13 @@ impl Calls {
     }
 }
 
-/// The open "Remove from call" confirm.
-pub(super) struct Removal {
-    identity: String,
-    /// The room it was asked in.
-    channel_id: String,
-    pub(super) view: Entity<RemoveFromCallDialog>,
-    _closed: Subscription,
+/// The call's community (for "Share to channel", the voice menu's Timeout and Ban); `None` in a
+/// DM call or out of one.
+pub(super) fn call_community(core: &Core) -> Option<String> {
+    match core.voice().room {
+        Some(VoiceRoom::Channel { community_id, .. }) => community_id,
+        _ => None,
+    }
 }
 
 /// A tile's menu: its participant from the current call.
@@ -537,7 +519,8 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::IncomingCall,
             } => {
-                self.arm_ring_timer(cx);
+                self.server_root
+                    .update(cx, |server, cx| server.arm_ring_timer(cx));
                 cx.notify();
             }
             CoreEvent::ViewChanged {
@@ -547,7 +530,8 @@ impl AppRoot {
                 view: ViewKey::Voice,
             } => {
                 self.call_slot_on_voice(cx);
-                self.check_removal(cx);
+                self.server_root
+                    .update(cx, |server, cx| server.check_removal(cx));
             }
             // A room's listed people changed: an open menu follows them or closes.
             CoreEvent::ViewChanged {
@@ -559,13 +543,14 @@ impl AppRoot {
                 view: ViewKey::ModerationTarget { .. } | ViewKey::ChannelModeration { .. },
             } => {
                 self.refresh_participant_menu(cx);
-                self.check_removal(cx);
+                self.server_root
+                    .update(cx, |server, cx| server.check_removal(cx));
             }
             _ => {}
         }
     }
 
-    /// Signed out: no ring timer, menu, card or panel of this session stays, and no ring sounds.
+    /// Signed out: no card or panel of this session stays, and no ring sounds.
     pub(super) fn drop_calls(&mut self) {
         self.calls = Calls::default();
         self.call_live
@@ -589,64 +574,17 @@ impl AppRoot {
         if let Some(call) = core.incoming_call() {
             overlays.push(self.incoming_banner(&call, narrow, cx));
         }
-        if let Some((menu, _)) = &self.calls.menu {
+        let server = &self.server_root.read(cx).calls;
+        if let Some((menu, _)) = &server.menu {
             overlays.push(menu.clone().into_any_element());
         }
-        if let Some(removal) = &self.calls.removal {
+        if let Some(removal) = &server.removal {
             overlays.push(removal.view.clone().into_any_element());
         }
         if self.calls.debug.is_some() {
             overlays.push(self.debug_panel(narrow, cx));
         }
         overlays
-    }
-
-    // ---- The ring. ----
-
-    /// One timer for the ring's expiry, by core's clock. See the module docs.
-    fn arm_ring_timer(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
-            return;
-        };
-        let Some(call) = core.incoming_call() else {
-            self.calls.ring_timer = None;
-            self.calls.accepting = false;
-            return;
-        };
-        if self
-            .calls
-            .ring_timer
-            .as_ref()
-            .is_some_and(|(at, _)| *at == call.expires_at_ms)
-        {
-            return;
-        }
-        let now = self.config.clock.now_ms();
-        let delay = Duration::from_millis(call.expires_at_ms.saturating_sub(now));
-        let expires = call.expires_at_ms;
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            this.update(cx, |this, cx| this.ring_due(expires, cx)).ok();
-        });
-        self.calls.ring_timer = Some((expires, task));
-    }
-
-    fn ring_due(&mut self, expires: u64, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
-            return;
-        };
-        core.expire_incoming_call();
-        // Still ringing with this expiry: core's clock says it's early. Again shortly.
-        if core
-            .incoming_call()
-            .is_some_and(|call| call.expires_at_ms == expires)
-        {
-            let task = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(RETRY_EARLY).await;
-                this.update(cx, |this, cx| this.ring_due(expires, cx)).ok();
-            });
-            self.calls.ring_timer = Some((expires, task));
-        }
     }
 
     /// `touch`: a phone-width window, with the larger buttons.
@@ -660,7 +598,7 @@ impl AppRoot {
         let decline = root.clone();
         let props = IncomingProps {
             is_group: call.is_group,
-            accepting: self.calls.accepting,
+            accepting: self.server_root.read(cx).calls.accepting,
             touch,
         };
         let banner = incoming_call_banner(
@@ -700,10 +638,10 @@ impl AppRoot {
         else {
             return;
         };
-        if self.calls.accepting {
+        if self.server_root.read(cx).calls.accepting {
             return;
         }
-        self.calls.accepting = true;
+        self.set_accepting(true, cx);
         let mark = join_failure_mark(&core);
         let failed_dm = call.dm_group_id.clone();
         let options = self.join_options(&core);
@@ -722,7 +660,7 @@ impl AppRoot {
         cx.spawn(async move |this, cx| {
             let result = joined.await;
             this.update(cx, |this, cx| {
-                this.calls.accepting = false;
+                this.set_accepting(false, cx);
                 if let Err(error) = result {
                     log::warn!("answering the call: {error}");
                     // Core rings again when the caller is still calling; the notice says why it
@@ -752,6 +690,19 @@ impl AppRoot {
         cx.notify();
     }
 
+    fn set_accepting(&mut self, accepting: bool, cx: &mut Context<Self>) {
+        self.server_root
+            .update(cx, |server, _| server.calls.accepting = accepting);
+    }
+
+    /// The participant menu goes.
+    fn close_participant_menu(&mut self, cx: &mut Context<Self>) {
+        self.server_root.update(cx, |server, _| {
+            server.calls.menu = None;
+            server.calls.menu_room = None;
+        });
+    }
+
     /// Runs `work` on the core runtime and hands back its error as text.
     fn fire_and_report(
         &self,
@@ -776,8 +727,9 @@ impl AppRoot {
     // ---- Joining. ----
 
     /// Before any join: the voice settings and the volumes kept per user.
-    pub(super) fn prepare_join(&mut self, cx: &App) {
-        self.call_memory.user_joined();
+    pub(super) fn prepare_join(&mut self, cx: &mut Context<Self>) {
+        self.server_root
+            .update(cx, |server, _| server.call_memory.user_joined());
         if let Some(voice) = &self.voice {
             voice.apply_settings(&self.settings.get().voice);
         }
@@ -818,8 +770,7 @@ impl AppRoot {
         let (core, exec) = (services.core.clone(), services.exec.clone());
         let options = options.unwrap_or_else(|| self.join_options(&core));
         self.prepare_join(cx);
-        self.prejoin.joins += 1;
-        let join = self.prejoin.joins;
+        let join = self.next_join(cx);
         let joining = core;
         let failed_dm = dm_group_id.clone();
         let mark = join_failure_mark(&joining);
@@ -844,7 +795,7 @@ impl AppRoot {
                 let idle = this
                     .core(cx)
                     .is_none_or(|core| core.voice().status == VoiceStatus::Disconnected);
-                if this.prejoin.joins != join || was_left(&error) || !idle {
+                if this.joins(cx) != join || was_left(&error) || !idle {
                     return;
                 }
                 let class = join_failure_class(&judge, mark);
@@ -874,7 +825,8 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.calls.menu_room = None;
+        self.server_root
+            .update(cx, |server, _| server.calls.menu_room = None);
         // Who joined since presence was last read has no `canModerate` yet.
         if let Some(core) = self.core(cx)
             && let Some(VoiceRoom::Channel { channel_id, .. }) = core.voice().room
@@ -882,12 +834,15 @@ impl AppRoot {
             core.reread_voice_presence(channel_id);
         }
         let Some(model) = self.participant_menu_model(&identity, cx) else {
-            self.calls.menu = None;
+            self.server_root
+                .update(cx, |server, _| server.calls.menu = None);
             return;
         };
         let menu = cx.new(|cx| ParticipantMenu::new(model, position, window, cx));
         let subscription = cx.subscribe_in(&menu, window, Self::on_participant_menu);
-        self.calls.menu = Some((menu, subscription));
+        self.server_root.update(cx, |server, _| {
+            server.calls.menu = Some((menu, subscription))
+        });
         cx.notify();
     }
 
@@ -905,18 +860,21 @@ impl AppRoot {
         if let Some(core) = self.core(cx) {
             core.reread_voice_presence(channel_id.clone());
         }
-        self.calls.menu_room = Some(MenuRoom {
+        let room = MenuRoom {
             community_id,
             channel_id,
-        });
+        };
+        self.server_root
+            .update(cx, |server, _| server.calls.menu_room = Some(room));
         let Some(model) = self.participant_menu_model(&user_id, cx) else {
-            self.calls.menu_room = None;
-            self.calls.menu = None;
+            self.close_participant_menu(cx);
             return;
         };
         let menu = cx.new(|cx| ParticipantMenu::new(model, position, window, cx));
         let subscription = cx.subscribe_in(&menu, window, Self::on_participant_menu);
-        self.calls.menu = Some((menu, subscription));
+        self.server_root.update(cx, |server, _| {
+            server.calls.menu = Some((menu, subscription))
+        });
         cx.notify();
     }
 
@@ -938,7 +896,7 @@ impl AppRoot {
             model.soundboard_muted = muted.contains(&model.participant.user.id);
             model
         };
-        let Some(room) = self.calls.menu_room.clone() else {
+        let Some(room) = self.server_root.read(cx).calls.menu_room.clone() else {
             return call_menu_model(&core, &voice, identity, now_ms).map(with_sounds);
         };
         let in_call = room.is_connected(&voice);
@@ -980,13 +938,15 @@ impl AppRoot {
     /// comes and goes with the share; joining the room switches to the call source), and it closes
     /// once they left.
     pub(super) fn refresh_participant_menu(&mut self, cx: &mut Context<Self>) {
-        let Some((menu, _)) = &self.calls.menu else {
+        let server = &self.server_root.read(cx).calls;
+        let Some(menu) = server.menu.as_ref().map(|(menu, _)| menu.clone()) else {
             return;
         };
+        let by_person = server.menu_room.is_some();
         // A tile's menu follows that tile; a room's follows the person, whose call identity is only
         // known once you are in the room.
         let participant = &menu.read(cx).model().participant;
-        let target = if self.calls.menu_room.is_some() {
+        let target = if by_person {
             participant.user.id.clone()
         } else {
             participant.identity.clone()
@@ -998,8 +958,7 @@ impl AppRoot {
                 }
             }
             None => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 cx.notify();
             }
         }
@@ -1016,11 +975,13 @@ impl AppRoot {
             return;
         };
         // Read before the menu closes: a channel-list menu moderates in its own room's community.
-        let community = menu_community(self.calls.menu_room.as_ref(), Self::call_community(&core));
+        let community = menu_community(
+            self.server_root.read(cx).calls.menu_room.as_ref(),
+            call_community(&core),
+        );
         match event {
             ParticipantMenuEvent::ViewProfile { user_id } => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 let from = ProfileFrom::call(community);
                 self.open_profile(user_id.clone(), from, window, cx);
             }
@@ -1056,20 +1017,22 @@ impl AppRoot {
                 }
             }
             ParticipantMenuEvent::ServerMute { identity, mute } => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 let (identity, mute) = (identity.clone(), *mute);
-                self.voice_menu_server_mute(identity, mute, window, cx);
+                self.server_root.update(cx, |server, cx| {
+                    server.voice_menu_server_mute(identity, mute, window, cx)
+                });
             }
             ParticipantMenuEvent::RemoveFromCall { identity, name } => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
-                self.ask_remove_from_call(identity.clone(), name.clone(), cx);
+                self.close_participant_menu(cx);
+                let (identity, name) = (identity.clone(), name.clone());
+                self.server_root.update(cx, |server, cx| {
+                    server.ask_remove_from_call(identity, name, cx)
+                });
             }
             ParticipantMenuEvent::Kick { user } => {
                 // W5: the moderation kick dialog asks first; the menu closes with it.
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 let Some(community_id) = community else {
                     return;
                 };
@@ -1078,25 +1041,28 @@ impl AppRoot {
                 });
             }
             ParticipantMenuEvent::Timeout { user, seconds } => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 if let Some(community_id) = community {
-                    self.voice_menu_timeout(community_id, user.clone(), *seconds, window, cx);
+                    let (user, seconds) = (user.clone(), *seconds);
+                    self.server_root.update(cx, |server, cx| {
+                        server.voice_menu_timeout(community_id, user, seconds, window, cx)
+                    });
                 }
                 cx.notify();
             }
             ParticipantMenuEvent::RemoveTimeout { user } => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 if let Some(community_id) = community {
-                    self.voice_menu_lift_timeout(community_id, user.clone(), window, cx);
+                    let user = user.clone();
+                    self.server_root.update(cx, |server, cx| {
+                        server.voice_menu_lift_timeout(community_id, user, window, cx)
+                    });
                 }
                 cx.notify();
             }
             ParticipantMenuEvent::Ban { user } => {
                 // W5's ban dialog (length and reason), as the member list's Ban opens it.
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 if let Some(community_id) = community {
                     self.server_root.update(cx, |server, cx| {
                         server.open_ban(community_id, user.clone(), window, cx)
@@ -1104,202 +1070,10 @@ impl AppRoot {
                 }
             }
             ParticipantMenuEvent::Close => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 cx.notify();
             }
         }
-    }
-
-    /// The menu's Server Mute or Unmute. The menu has closed, so a refusal is a toast.
-    fn voice_menu_server_mute(
-        &mut self,
-        identity: String,
-        mute: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let name = core
-            .voice()
-            .participants
-            .iter()
-            .find(|p| p.identity == identity)
-            .map_or_else(
-                || "them".to_owned(),
-                |p| semaphore_ui::dms::names::user_name(&p.user),
-            );
-        let work = async move { core.server_mute(identity, mute).await };
-        exec.run(window, cx, work, move |this, result, _, cx| {
-            let Err(error) = result else {
-                return;
-            };
-            log::warn!("server mute: {error}");
-            let verb = if mute { "mute" } else { "unmute" };
-            let message = match error {
-                CoreError::Refused { message, .. } => message,
-                _ => format!("Couldn't {verb} {name}"),
-            };
-            let request = ToastRequest::new(message)
-                .id(VOICE_MODERATION_TOAST)
-                .danger();
-            this.toasts().show(request, cx);
-        });
-    }
-
-    /// The menu's "Remove from call": the confirm comes up.
-    fn ask_remove_from_call(&mut self, identity: String, name: String, cx: &mut Context<Self>) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let Some(VoiceRoom::Channel { channel_id, .. }) = core.voice().room else {
-            return;
-        };
-        let (who, fallback) = (identity.clone(), remove_error(&name));
-        let run: RemoveRun = Rc::new(move |_, cx| {
-            let (core, who, fallback) = (core.clone(), who.clone(), fallback.clone());
-            exec.task(cx, async move {
-                core.remove_from_call(who)
-                    .await
-                    .map_err(|error| match error {
-                        CoreError::Refused { message, .. } => message,
-                        error => {
-                            log::warn!("remove from call: {error}");
-                            fallback
-                        }
-                    })
-            })
-        });
-        let view = cx.new(|_| RemoveFromCallDialog::new(name, run));
-        let closed = cx.subscribe(&view, |this, _, _: &RemoveDialogClosed, cx| {
-            this.calls.removal = None;
-            cx.notify();
-        });
-        self.calls.removal = Some(Removal {
-            identity,
-            channel_id,
-            view,
-            _closed: closed,
-        });
-        cx.notify();
-    }
-
-    /// The confirm goes once the call leaves the room it was asked in; unanswered, also once they
-    /// left the call or you may no longer remove them. A refusal stays to be read.
-    fn check_removal(&mut self, cx: &mut Context<Self>) {
-        let (Some(removal), Some(core)) = (&self.calls.removal, self.core(cx)) else {
-            return;
-        };
-        if removal.view.read(cx).working() {
-            return;
-        }
-        let voice = core.voice();
-        let same_room = matches!(&voice.room,
-            Some(VoiceRoom::Channel { channel_id, .. }) if *channel_id == removal.channel_id);
-        let allowed = same_room
-            && (removal.view.read(cx).refused()
-                || core
-                    .voice_moderation_caps(removal.channel_id.clone())
-                    .can_server_mute
-                    && voice
-                        .participants
-                        .iter()
-                        .any(|p| p.identity == removal.identity && p.may_moderate()));
-        if !allowed {
-            self.calls.removal = None;
-            cx.notify();
-        }
-    }
-
-    /// The menu's Timeout: applied at once, then a toast whose Undo lifts it again.
-    fn voice_menu_timeout(
-        &mut self,
-        community_id: String,
-        user: UserView,
-        seconds: u32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let request = TimeoutRequest {
-            seconds,
-            reason: None,
-        };
-        let (c, id) = (community_id.clone(), user.id.clone());
-        let work = async move { core.timeout_member(c, id, request).await };
-        exec.run(window, cx, work, move |this, result, _, cx| {
-            let name = semaphore_ui::dms::names::user_name(&user);
-            match result {
-                Ok(()) => {
-                    let message = format!("Timed out {name} for {}", duration_label(seconds));
-                    let this_handle = cx.entity().downgrade();
-                    let (c, user) = (community_id.clone(), user.clone());
-                    let request = ToastRequest::new(message)
-                        .id(VOICE_MODERATION_TOAST)
-                        .action("Undo", move |window, cx| {
-                            let (c, user) = (c.clone(), user.clone());
-                            let _ = this_handle.update(cx, |this, cx| {
-                                this.voice_menu_lift_timeout(c, user, window, cx)
-                            });
-                        });
-                    this.toasts().show(request, cx);
-                }
-                Err(error) => {
-                    log::warn!("timing out from the call: {error}");
-                    let request =
-                        ToastRequest::new(after(format!("Couldn't time out {name}"), &error))
-                            .id(VOICE_MODERATION_TOAST)
-                            .danger();
-                    this.toasts().show(request, cx);
-                }
-            }
-        });
-    }
-
-    /// Lifts a timeout: the menu's Remove Timeout and the Timeout toast's Undo.
-    fn voice_menu_lift_timeout(
-        &mut self,
-        community_id: String,
-        user: UserView,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let id = user.id.clone();
-        let work = async move { core.remove_timeout(community_id, id, None).await };
-        exec.run(window, cx, work, move |this, result, _, cx| {
-            let name = semaphore_ui::dms::names::user_name(&user);
-            let request = match result {
-                Ok(()) => {
-                    ToastRequest::new(format!("Lifted {name}'s timeout")).id(VOICE_MODERATION_TOAST)
-                }
-                Err(error) => {
-                    log::warn!("lifting a timeout from the call: {error}");
-                    ToastRequest::new(after(format!("Couldn't lift {name}'s timeout"), &error))
-                        .id(VOICE_MODERATION_TOAST)
-                        .danger()
-                }
-            };
-            this.toasts().show(request, cx);
-        });
     }
 
     // ---- The soundboard. ----
@@ -1342,11 +1116,13 @@ impl AppRoot {
     /// The call ended: the popover and a tile's menu go with it. Runs on every voice change while
     /// there is no call, so a channel-list menu stays: `refresh_participant_menu` closes it once
     /// its person left the room.
-    pub(super) fn call_ended(&mut self, cx: &App) {
+    pub(super) fn call_ended(&mut self, cx: &mut Context<Self>) {
         self.calls.soundboard_open = false;
-        if self.calls.menu_room.is_none() {
-            self.calls.menu = None;
-        }
+        self.server_root.update(cx, |server, _| {
+            if server.calls.menu_room.is_none() {
+                server.calls.menu = None;
+            }
+        });
         // Once per call: what the call held (decoders, buffers, the SDK's tasks) is freed by now
         // or in a moment, and glibc would keep it in the arenas of the threads that used it.
         self.call_live

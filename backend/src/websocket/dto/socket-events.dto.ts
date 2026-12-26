@@ -284,6 +284,12 @@ export class DmVoiceUserJoinedPayloadDto {
   user: VoicePresenceUserDto;
 }
 
+export class DmVoiceUserUpdatedPayloadDto {
+  dmGroupId: string;
+  userId: string;
+  user: VoicePresenceUserDto;
+}
+
 export class DmVoiceUserLeftPayloadDto {
   dmGroupId: string;
   userId: string;

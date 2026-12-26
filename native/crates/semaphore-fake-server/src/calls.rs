@@ -160,6 +160,8 @@ pub(crate) fn voice_user(inner: &Inner, user_id: &str) -> VoicePresenceUserDto {
         is_deafened: false,
         is_server_muted: false,
         joined_at: inner.now(),
+        records_voices: Some(false),
+        voice_in_replays: Some(false),
         username: user.map_or_else(|| user_id.to_owned(), |user| user.username.clone()),
     }
 }

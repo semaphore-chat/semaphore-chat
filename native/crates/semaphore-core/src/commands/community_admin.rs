@@ -1164,9 +1164,9 @@ impl Core {
                     .community_controller_update(
                         community_id.clone(),
                         wire::UpdateCommunityDto {
-                            avatar,
-                            banner,
-                            description,
+                            avatar: avatar.map(Some),
+                            banner: banner.map(Some),
+                            description: description.map(Some),
                             name,
                         },
                     )

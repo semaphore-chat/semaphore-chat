@@ -11,3 +11,10 @@ export const Default = defineComponent(
   () => <SessionUnavailable onRetry={() => {}} onSignIn={() => {}} />,
   { maxWidth: false },
 );
+
+/** The device has no network. */
+export const Offline = defineComponent(
+  bigCommunityScenario,
+  () => <SessionUnavailable offline onRetry={() => {}} onSignIn={() => {}} />,
+  { maxWidth: false },
+);

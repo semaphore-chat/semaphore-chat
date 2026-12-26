@@ -10,6 +10,18 @@ export class VoicePresenceUserDto {
   joinedAt: string;
   isDeafened: boolean;
   isServerMuted: boolean;
+  /**
+   * Their voice may be in a replay: they allow it and their app shows the
+   * notice. Absent means no. Not sent on leave events.
+   */
+  @ApiPropertyOptional()
+  voiceInReplays?: boolean;
+  /**
+   * Their app is keeping other people's voices for a replay now. Not sent on
+   * leave events.
+   */
+  @ApiPropertyOptional()
+  recordsVoices?: boolean;
 }
 
 /**

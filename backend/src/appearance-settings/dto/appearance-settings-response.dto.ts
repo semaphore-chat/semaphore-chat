@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CustomLookDto } from './custom-look.dto';
 
 export class AppearanceSettingsResponseDto {
@@ -25,6 +25,9 @@ export class AppearanceSettingsResponseDto {
   matchSystem: boolean;
   /** Load pictures, site icons, GIFs and webhook avatars from other sites automatically. */
   loadRemoteContent: boolean;
+  /** Keep my voice out of other people's replays. Absent from older servers. */
+  @ApiPropertyOptional({ type: Boolean })
+  keepVoiceOutOfReplays?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }

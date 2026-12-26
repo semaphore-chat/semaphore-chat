@@ -1005,6 +1005,8 @@ pub(crate) fn voice_join_as(
                     is_deafened: false,
                     is_server_muted: server_muted,
                     joined_at: now,
+                    records_voices: Some(false),
+                    voice_in_replays: Some(false),
                     username: me.username.clone(),
                 };
                 users.push(user.clone());

@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   Inject,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ChannelType } from '@prisma/client';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -35,6 +36,18 @@ import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { randomUUID } from 'node:crypto';
 import { RoomName } from '@/common/utils/room-name.util';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { OnEvent } from '@nestjs/event-emitter';
+import {
+  REPLAY_VOICE_SETTING_CHANGED,
+  ReplayVoiceSettingChangedEvent,
+} from '@/common/events/replay-voice.events';
+import {
+  FORGET_LEFT_RECORDING_SCRIPT,
+  ReplayFlags,
+  replayFlagsOf,
+  ReplayState,
+  ReplayVoiceMarks,
+} from './replay-voice-marks';
 
 /**
  * Voice presence user data
@@ -71,16 +84,23 @@ export interface VoicePresenceUser {
   unsure?: boolean;
 }
 
+/** Which kind of call a room id names. */
+type CallKind = 'channel' | 'dm';
+
 /**
  * Take an expired presence out of its sets, unless the user has rejoined since
  * it was read (their data key is back). Of two replicas only one is told 1.
+ * The recording mark stays unless it is the leaving session's.
  *
- * KEYS: user data, room members, user's rooms
- * ARGV: userId, roomId
+ * KEYS: user data, room members, user's rooms, replay recording, notice, told
+ * ARGV: userId, roomId, the leaving session id ('' when unknown)
  */
 const REMOVE_EXPIRED_SCRIPT = `
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 redis.call('SREM', KEYS[3], ARGV[2])
+local mark = redis.call('GET', KEYS[4])
+if mark and mark ~= '' and mark == ARGV[3] then redis.call('DEL', KEYS[4]) end
+redis.call('DEL', KEYS[5], KEYS[6])
 return redis.call('SREM', KEYS[2], ARGV[1])
 `;
 
@@ -88,10 +108,13 @@ return redis.call('SREM', KEYS[2], ARGV[1])
  * Take a user out of a DM call, and when they were the last, end it: its id,
  * start and declines go in the same step, so a call that starts right after
  * keeps its own. Only while their data is what the caller read (ARGV 3, '' for
- * expired), so a session that began since stays.
+ * expired), so a session that began since stays. A rejoin keeps the replay
+ * keys; a leave takes only the leaving session's recording mark.
  *
- * KEYS: user data, call members, user's DMs, call id, call start, declines
- * ARGV: userId, dmGroupId, the data read
+ * KEYS: user data, call members, user's DMs, call id, call start, declines,
+ * replay recording, notice, told
+ * ARGV: userId, dmGroupId, the data read, '1' when rejoining, the leaving
+ * session id ('' when unknown)
  * Returns: removed, ended, the ended call's id, its start
  */
 const REMOVE_FROM_DM_SCRIPT = `
@@ -99,6 +122,11 @@ if (redis.call('GET', KEYS[1]) or '') ~= ARGV[3] then return {0, 0} end
 local present = redis.call('DEL', KEYS[1])
 local listed = redis.call('SREM', KEYS[2], ARGV[1])
 redis.call('SREM', KEYS[3], ARGV[2])
+if ARGV[4] ~= '1' then
+  local mark = redis.call('GET', KEYS[7])
+  if mark and mark ~= '' and mark == ARGV[5] then redis.call('DEL', KEYS[7]) end
+  redis.call('DEL', KEYS[8], KEYS[9])
+end
 if listed == 0 or redis.call('SCARD', KEYS[2]) > 0 then
   return {math.max(present, listed), 0}
 end
@@ -136,9 +164,13 @@ function toWireVoiceUser(user: VoicePresenceUser): VoicePresenceUserDto {
   };
 }
 
+/** The waits before telling a call about a changed setting again. */
+const ANNOUNCE_RETRY_DELAYS_MS = [100, 500];
+
 @Injectable()
 export class VoicePresenceService {
   private readonly logger = new Logger(VoicePresenceService.name);
+  private readonly marks: ReplayVoiceMarks;
   // Channel voice keys
   private readonly VOICE_PRESENCE_USER_DATA_PREFIX = 'voice_presence:user';
   private readonly VOICE_PRESENCE_CHANNEL_MEMBERS_PREFIX =
@@ -184,7 +216,9 @@ export class VoicePresenceService {
     private readonly eventEmitter: EventEmitter2,
     private readonly channelAccessService: ChannelAccessService,
     private readonly livekitService: LivekitService,
-  ) {}
+  ) {
+    this.marks = new ReplayVoiceMarks(redis, databaseService, this.logger);
+  }
 
   /** Remember (or lift) a moderator's server mute of a user in a channel. */
   async setServerMuted(
@@ -216,6 +250,299 @@ export class VoicePresenceService {
         error,
       );
       return false;
+    }
+  }
+
+  private async toWireUsers(
+    roomId: string,
+    users: VoicePresenceUser[],
+  ): Promise<VoicePresenceUserDto[]> {
+    const states = await this.marks.read(
+      roomId,
+      users.map((user) => user.id),
+    );
+    return users.map((user, i) => this.toWireWithReplay(user, states[i]));
+  }
+
+  private toWireWithReplay(
+    user: VoicePresenceUser,
+    state: ReplayState,
+  ): VoicePresenceUserDto & ReplayFlags {
+    return { ...toWireVoiceUser(user), ...replayFlagsOf(state, user) };
+  }
+
+  private async readReplayState(
+    roomId: string,
+    userId: string,
+  ): Promise<ReplayState> {
+    const [state] = await this.marks.read(roomId, [userId]);
+    return state;
+  }
+
+  private sendUpdated(
+    kind: CallKind,
+    roomId: string,
+    user: VoicePresenceUserDto,
+  ): boolean {
+    return kind === 'channel'
+      ? this.websocketService.sendToRoom(
+          roomId,
+          ServerEvents.VOICE_CHANNEL_USER_UPDATED,
+          { channelId: roomId, userId: user.id, user },
+        )
+      : this.websocketService.sendToRoom(
+          RoomName.dmGroup(roomId),
+          ServerEvents.DM_VOICE_USER_UPDATED,
+          { dmGroupId: roomId, userId: user.id, user },
+        );
+  }
+
+  /** The stored presence entry of one user of a call. */
+  private async storedUser(
+    kind: CallKind,
+    roomId: string,
+    userId: string,
+  ): Promise<VoicePresenceUser | null> {
+    const prefix =
+      kind === 'channel'
+        ? this.VOICE_PRESENCE_USER_DATA_PREFIX
+        : this.DM_VOICE_PRESENCE_USER_DATA_PREFIX;
+    const data = await this.redis.get(`${prefix}:${roomId}:${userId}`);
+    return data ? (JSON.parse(data) as VoicePresenceUser) : null;
+  }
+
+  /**
+   * Who a call lists: the stored entry, or, for a member whose entry has
+   * lapsed, one made from the database. Null when the call doesn't have them.
+   */
+  private async listedUser(
+    kind: CallKind,
+    roomId: string,
+    userId: string,
+  ): Promise<VoicePresenceUser | null> {
+    const stored = await this.storedUser(kind, roomId, userId);
+    if (stored) return stored;
+    const prefix =
+      kind === 'channel'
+        ? this.VOICE_PRESENCE_CHANNEL_MEMBERS_PREFIX
+        : this.DM_VOICE_PRESENCE_MEMBERS_PREFIX;
+    const listed = await this.redis.sismember(
+      `${prefix}:${roomId}:members`,
+      userId,
+    );
+    if (listed !== 1) return null;
+    return {
+      ...(await this.bareUser(userId)),
+      isServerMuted:
+        kind === 'channel' && (await this.isServerMuted(roomId, userId)),
+    };
+  }
+
+  /** A presence user for someone whose entry is gone. */
+  private async bareUser(userId: string): Promise<VoicePresenceUser> {
+    const user = await this.databaseService.user.findUnique({
+      where: { id: userId },
+      select: PUBLIC_USER_SELECT,
+    });
+    return {
+      id: userId,
+      username: user?.username ?? '',
+      displayName: user?.displayName ?? undefined,
+      avatarUrl: user?.avatarUrl ?? undefined,
+      joinedAt: new Date(),
+      isDeafened: false,
+      isServerMuted: false,
+    };
+  }
+
+  /**
+   * Send a call the current state of one of its users. The marks are read
+   * first and the user after them, so nothing waits between reading the user
+   * and sending: events keep the order of the changes. False when the call
+   * doesn't list them. With `strict`, throws unless the call was really told.
+   */
+  private async tellUpdated(
+    kind: CallKind,
+    roomId: string,
+    userId: string,
+    { strict = false, mustRecord = false } = {},
+  ): Promise<boolean> {
+    const state = await this.readReplayState(roomId, userId);
+    if (strict && !state.complete) {
+      throw new ServiceUnavailableException('Could not tell the call');
+    }
+    const user = await this.listedUser(kind, roomId, userId);
+    if (!user) return false;
+    // The mark this request set is gone again: a "not recording" must not
+    // count as the notice
+    if (mustRecord && !state.recording) {
+      throw new ServiceUnavailableException('Could not tell the call');
+    }
+    const wireUser = this.toWireWithReplay(user, state);
+    if (!this.sendUpdated(kind, roomId, wireUser) && strict) {
+      throw new ServiceUnavailableException('Could not tell the call');
+    }
+    await this.confirmSent(
+      kind,
+      roomId,
+      userId,
+      state.complete ? wireUser : null,
+    );
+    return true;
+  }
+
+  /**
+   * After an event went out: note what it said, then read again and send a
+   * correction if the replay fields changed meanwhile. A change is sent by
+   * whoever made it only after it is stored, so this way an older value never
+   * arrives last, whichever backend copy sends it. `sent` is null when the
+   * event's fields were guesses. Never throws: the event is already out.
+   */
+  private async confirmSent(
+    kind: CallKind,
+    roomId: string,
+    userId: string,
+    sent: ReplayFlags | null,
+  ): Promise<void> {
+    try {
+      if (sent) await this.marks.setTold(roomId, userId, sent);
+      const state = await this.readReplayState(roomId, userId);
+      if (!state.complete) return;
+      const user = await this.storedUser(kind, roomId, userId);
+      if (!user) return;
+      const now = this.toWireWithReplay(user, state);
+      if (
+        sent &&
+        sent.voiceInReplays === now.voiceInReplays &&
+        sent.recordsVoices === now.recordsVoices
+      ) {
+        return;
+      }
+      if (this.sendUpdated(kind, roomId, now)) {
+        await this.marks.setTold(roomId, userId, now);
+      }
+    } catch (error) {
+      this.logger.error(
+        `Could not check what room ${roomId} was told about ${userId}`,
+        error,
+      );
+    }
+  }
+
+  /** Best effort: the heartbeat sends what this could not. */
+  private async tryTellUpdated(
+    kind: CallKind,
+    roomId: string,
+    userId: string,
+  ): Promise<void> {
+    try {
+      await this.tellUpdated(kind, roomId, userId);
+    } catch (error) {
+      this.logger.error(`Could not update ${userId} in room ${roomId}`, error);
+    }
+  }
+
+  /** On a heartbeat: tell the call what it was not told. */
+  private async repairReplayState(
+    kind: CallKind,
+    roomId: string,
+    userId: string,
+  ): Promise<void> {
+    try {
+      const state = await this.readReplayState(roomId, userId);
+      const user = await this.storedUser(kind, roomId, userId);
+      if (!state.complete || !user) return;
+      const flags = replayFlagsOf(state, user);
+      if (await this.marks.wasTold(roomId, userId, flags)) return;
+      await this.tellUpdated(kind, roomId, userId, { strict: true });
+    } catch (error) {
+      this.logger.error(
+        `Could not repair the replay state of ${userId} in room ${roomId}`,
+        error,
+      );
+    }
+  }
+
+  private async retry<T>(action: () => Promise<T>): Promise<T> {
+    for (const delay of ANNOUNCE_RETRY_DELAYS_MS) {
+      try {
+        return await action();
+      } catch (error) {
+        this.logger.warn(`Retrying in ${delay} ms`, error);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+    return action();
+  }
+
+  /**
+   * The notice: the user's app starts or stops keeping voices for a replay.
+   * Succeeds only when the call was told. Starting is refused unless they are
+   * in the call.
+   */
+  async setRecordsVoices(
+    kind: CallKind,
+    roomId: string,
+    userId: string,
+    recording: boolean,
+  ): Promise<void> {
+    if (!recording) {
+      await this.marks.stopRecording(roomId, userId);
+    } else {
+      const user = await this.storedUser(kind, roomId, userId);
+      const sessions = user
+        ? await this.livekitService.roomSessions(roomId)
+        : null;
+      if (!user || (sessions && !sessions.has(userId))) {
+        throw new ConflictException('You are not connected to this call');
+      }
+      // No session when LiveKit can't be asked: the stored one may be the
+      // session before a reconnect
+      await this.marks.startRecording(
+        roomId,
+        userId,
+        sessions?.get(userId)?.sid,
+      );
+    }
+    await this.tellUpdated(kind, roomId, userId, {
+      strict: true,
+      mustRecord: recording,
+    });
+  }
+
+  /** "Keep my voice out of replays" changed: tell every call they are in. */
+  @OnEvent(REPLAY_VOICE_SETTING_CHANGED)
+  async onReplayVoiceSettingChanged({
+    userId,
+  }: ReplayVoiceSettingChangedEvent): Promise<void> {
+    const lists: [CallKind, string][] = [
+      ['channel', this.VOICE_PRESENCE_USER_CHANNELS_PREFIX],
+      ['dm', this.DM_VOICE_PRESENCE_USER_DMS_PREFIX],
+    ];
+    for (const [kind, prefix] of lists) {
+      try {
+        // Not getUserVoiceChannels, which answers [] when Redis fails
+        const roomIds = await this.retry(() =>
+          this.redis.smembers(`${prefix}:${userId}`),
+        );
+        for (const roomId of roomIds) {
+          try {
+            await this.retry(() =>
+              this.tellUpdated(kind, roomId, userId, { strict: true }),
+            );
+          } catch (error) {
+            this.logger.error(
+              `Could not tell room ${roomId} about the replay voice setting of ${userId}`,
+              error,
+            );
+          }
+        }
+      } catch (error) {
+        this.logger.error(
+          `Could not list the calls of ${userId} for their replay voice setting`,
+          error,
+        );
+      }
     }
   }
 
@@ -260,6 +587,8 @@ export class VoicePresenceService {
       userId,
       undefined,
       undefined,
+      sessions ? !!sessions.get(userId)?.replayNotice : undefined,
+      sessions?.get(userId)?.sid,
     );
   }
 
@@ -292,7 +621,7 @@ export class VoicePresenceService {
       if (userDataStr === undefined) return;
       if (userDataStr === null) {
         // The data may only have expired, with the member still listed
-        await this.removeExpiredFromChannel(channelId, userId);
+        await this.removeExpiredFromChannel(channelId, userId, sid);
         return;
       }
 
@@ -309,6 +638,16 @@ export class VoicePresenceService {
 
       // Remove channel from user's channels set
       pipeline.srem(userChannelsKey, channelId);
+      pipeline.del(
+        this.marks.noticeKey(channelId, userId),
+        this.marks.toldKey(channelId, userId),
+      );
+      pipeline.eval(
+        FORGET_LEFT_RECORDING_SCRIPT,
+        1,
+        this.marks.recordingKey(channelId, userId),
+        sid ?? userData.sid ?? '',
+      );
 
       await pipeline.exec();
 
@@ -434,29 +773,14 @@ export class VoicePresenceService {
       );
     }
     // Looked up before the removal, so the leave goes out right behind it
-    return Promise.all(
-      departed.map(async (userId) => {
-        const user = await this.databaseService.user.findUnique({
-          where: { id: userId },
-          select: PUBLIC_USER_SELECT,
-        });
-        return {
-          id: userId,
-          username: user?.username ?? '',
-          displayName: user?.displayName ?? undefined,
-          avatarUrl: user?.avatarUrl ?? undefined,
-          joinedAt: new Date(),
-          isDeafened: false,
-          isServerMuted: false,
-        };
-      }),
-    );
+    return Promise.all(departed.map((userId) => this.bareUser(userId)));
   }
 
   /** Remove and announce the channel members who expired and are gone. */
   private async removeExpiredFromChannel(
     channelId: string,
     gone?: string,
+    goneSid?: string,
   ): Promise<void> {
     const membersKey = `${this.VOICE_PRESENCE_CHANNEL_MEMBERS_PREFIX}:${channelId}:members`;
     const dataPrefix = `${this.VOICE_PRESENCE_USER_DATA_PREFIX}:${channelId}`;
@@ -465,12 +789,16 @@ export class VoicePresenceService {
     for (const user of await this.departedUsers(channelId, expired, gone)) {
       const removed = await this.redis.eval(
         REMOVE_EXPIRED_SCRIPT,
-        3,
+        6,
         `${dataPrefix}:${user.id}`,
         membersKey,
         `${this.VOICE_PRESENCE_USER_CHANNELS_PREFIX}:${user.id}`,
+        this.marks.recordingKey(channelId, user.id),
+        this.marks.noticeKey(channelId, user.id),
+        this.marks.toldKey(channelId, user.id),
         user.id,
         channelId,
+        (user.id === gone && goneSid) || '',
       );
       if (removed !== 1) continue;
       this.logger.log(
@@ -487,6 +815,8 @@ export class VoicePresenceService {
   private async removeExpiredFromDm(
     dmGroupId: string,
     gone?: string,
+    rejoining = false,
+    goneSid?: string,
   ): Promise<EndedDmCall | undefined> {
     const { expired } = await this.readMembers(
       `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`,
@@ -494,7 +824,14 @@ export class VoicePresenceService {
     );
     let ended: EndedDmCall | undefined;
     for (const user of await this.departedUsers(dmGroupId, expired, gone)) {
-      ended = (await this.removeFromDm(dmGroupId, user, '')) ?? ended;
+      ended =
+        (await this.removeFromDm(
+          dmGroupId,
+          user,
+          '',
+          rejoining && user.id === gone,
+          (user.id === gone && goneSid) || '',
+        )) ?? ended;
     }
     return ended;
   }
@@ -560,12 +897,11 @@ export class VoicePresenceService {
 
       // Sort by join time, then drop internal fields (sid) and normalise
       // joinedAt the same way the socket payload does.
-      return users
-        .sort(
-          (a, b) =>
-            new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime(),
-        )
-        .map(toWireVoiceUser);
+      users.sort(
+        (a, b) =>
+          new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime(),
+      );
+      return await this.toWireUsers(channelId, users);
     } catch (error) {
       this.logger.error(
         `Failed to get presence for voice channel ${channelId}`,
@@ -610,8 +946,11 @@ export class VoicePresenceService {
         userDataKey,
         this.VOICE_PRESENCE_TTL,
       );
+      await this.marks.refresh(channelId, userId);
 
-      if (result === 0) {
+      if (result !== 0) {
+        await this.repairReplayState('channel', channelId, userId);
+      } else {
         // A heartbeat can outlive the call (a laptop waking from sleep): no
         // leave would ever come for someone re-registered then. Fails open.
         const sessions = await this.livekitService.roomSessions(channelId);
@@ -628,6 +967,7 @@ export class VoicePresenceService {
           userId,
           undefined,
           sessions?.get(userId)?.sid,
+          sessions ? !!sessions.get(userId)?.replayNotice : undefined,
         );
       }
     } catch (error) {
@@ -652,6 +992,7 @@ export class VoicePresenceService {
         userDataKey,
         this.VOICE_PRESENCE_TTL,
       );
+      await this.marks.refresh(dmGroupId, userId);
 
       if (result !== 0) {
         // A heartbeat means the call is still alive, so this call's declines
@@ -660,6 +1001,7 @@ export class VoicePresenceService {
           this.dmDeclinesKey(dmGroupId),
           this.VOICE_PRESENCE_TTL,
         );
+        await this.repairReplayState('dm', dmGroupId, userId);
         return;
       }
 
@@ -700,6 +1042,7 @@ export class VoicePresenceService {
         undefined,
         session?.sid,
         { kind, heartbeat: true },
+        session ? !!session.replayNotice : undefined,
       );
     } catch (error) {
       // A non-member, a block or no connection is an expected refusal
@@ -728,6 +1071,7 @@ export class VoicePresenceService {
     userId: string,
     metadata?: string,
     sid?: string,
+    replayNotice?: boolean,
   ): Promise<void> {
     try {
       // Determine if this is a channel or DM based on the room name
@@ -745,6 +1089,8 @@ export class VoicePresenceService {
           userId,
           metadata,
           sid,
+          undefined,
+          replayNotice,
         );
       } else {
         // This is a channel voice call
@@ -753,6 +1099,7 @@ export class VoicePresenceService {
           userId,
           metadata,
           sid,
+          replayNotice,
         );
       }
     } catch (error) {
@@ -804,7 +1151,15 @@ export class VoicePresenceService {
     userId: string,
     metadata?: string,
     sid?: string,
+    replayNotice?: boolean,
+    noticeSid = sid,
   ): Promise<void> {
+    const forgotRecording = await this.marks.forgetOldRecording(
+      channelId,
+      userId,
+      sid,
+    );
+
     // Check if user is already in the channel (duplicate webhook or reconnection)
     const userDataKey = `${this.VOICE_PRESENCE_USER_DATA_PREFIX}:${channelId}:${userId}`;
     const existingData = await this.redis.get(userDataKey);
@@ -817,6 +1172,8 @@ export class VoicePresenceService {
       // REST join path also lands here without a sid, and must not clear the
       // sid a webhook already stored.
       const userData = JSON.parse(existingData) as VoicePresenceUser;
+      const before = await this.readReplayState(channelId, userId);
+      const flagsBefore = replayFlagsOf(before, userData);
       let changed = false;
 
       if (sid && userData.sid !== sid) {
@@ -853,6 +1210,17 @@ export class VoicePresenceService {
         );
       } else {
         await this.redis.expire(userDataKey, this.VOICE_PRESENCE_TTL);
+      }
+      await this.marks.setNotice(channelId, userId, replayNotice, noticeSid);
+      const flags = replayFlagsOf(
+        await this.readReplayState(channelId, userId),
+        userData,
+      );
+      if (
+        forgotRecording ||
+        flags.voiceInReplays !== flagsBefore.voiceInReplays
+      ) {
+        await this.tryTellUpdated('channel', channelId, userId);
       }
       return;
     }
@@ -893,6 +1261,9 @@ export class VoicePresenceService {
       isServerMuted,
       ...(sid ? { sid } : {}),
     };
+    // Read before the write, so nothing waits between it and the event
+    await this.marks.setNotice(channelId, userId, replayNotice, noticeSid);
+    const state = await this.readReplayState(channelId, userId);
 
     // Keys for Redis SET architecture
     const channelMembersKey = `${this.VOICE_PRESENCE_CHANNEL_MEMBERS_PREFIX}:${channelId}:members`;
@@ -915,31 +1286,29 @@ export class VoicePresenceService {
     // Add channel to user's channels set
     pipeline.sadd(userChannelsKey, channelId);
 
-    await pipeline.exec();
+    const results = await pipeline.exec();
+    // Still listed though the entry had lapsed: clients that list them ignore
+    // "joined", so they also get "updated"
+    const wasListed = results?.[1]?.[1] === 0;
 
     // Notify other users in the channel
+    const wireUser = this.toWireWithReplay(voiceUser, state);
     this.websocketService.sendToRoom(
       channelId,
       ServerEvents.VOICE_CHANNEL_USER_JOINED,
-      {
-        channelId,
-        user: toWireVoiceUser(voiceUser),
-      },
+      { channelId, user: wireUser },
     );
-
     // The client learns its own server mute from this event (rejoining a
     // channel where a mute still stands)
-    if (isServerMuted) {
-      this.websocketService.sendToRoom(
-        channelId,
-        ServerEvents.VOICE_CHANNEL_USER_UPDATED,
-        {
-          channelId,
-          userId,
-          user: toWireVoiceUser(voiceUser),
-        },
-      );
+    if (isServerMuted || wasListed) {
+      this.sendUpdated('channel', channelId, wireUser);
     }
+    await this.confirmSent(
+      'channel',
+      channelId,
+      userId,
+      state.complete ? wireUser : null,
+    );
 
     this.logger.log(
       `[Webhook] User ${userId} joined voice channel ${channelId}`,
@@ -958,7 +1327,14 @@ export class VoicePresenceService {
       kind: 'new',
       heartbeat: false,
     },
+    replayNotice?: boolean,
   ): Promise<void> {
+    const forgotRecording = await this.marks.forgetOldRecording(
+      dmGroupId,
+      userId,
+      sid,
+    );
+
     // Check if user is already in the DM call
     const userDataKey = `${this.DM_VOICE_PRESENCE_USER_DATA_PREFIX}:${dmGroupId}:${userId}`;
     const existingData = await this.redis.get(userDataKey);
@@ -978,7 +1354,12 @@ export class VoicePresenceService {
       // User already in DM call - refresh TTL and store a new session's sid
       // (so a stale participant_left from the old session is ignored). Never
       // clear a stored sid: the REST/refresh path lands here without one.
-      if (sid && userData.sid !== sid) {
+      const newSession = !!sid && userData.sid !== sid;
+      const flagsBefore = replayFlagsOf(
+        await this.readReplayState(dmGroupId, userId),
+        userData,
+      );
+      if (newSession) {
         this.logger.debug(
           `User ${userId} rejoined DM ${dmGroupId} with new session ${sid}, refreshing presence`,
         );
@@ -994,6 +1375,17 @@ export class VoicePresenceService {
           `User ${userId} already in DM ${dmGroupId}, refreshing presence`,
         );
         await this.redis.expire(userDataKey, this.VOICE_PRESENCE_TTL);
+      }
+      await this.marks.setNotice(dmGroupId, userId, replayNotice, sid);
+      const flags = replayFlagsOf(
+        await this.readReplayState(dmGroupId, userId),
+        userData,
+      );
+      if (
+        forgotRecording ||
+        flags.voiceInReplays !== flagsBefore.voiceInReplays
+      ) {
+        await this.tryTellUpdated('dm', dmGroupId, userId);
       }
       return;
     }
@@ -1041,10 +1433,15 @@ export class VoicePresenceService {
     if (kind === 'new') {
       try {
         if (userData && existingData) {
-          replaced = await this.removeFromDm(dmGroupId, userData, existingData);
+          replaced = await this.removeFromDm(
+            dmGroupId,
+            userData,
+            existingData,
+            true,
+          );
         }
         replaced =
-          (await this.removeExpiredFromDm(dmGroupId, userId)) ?? replaced;
+          (await this.removeExpiredFromDm(dmGroupId, userId, true)) ?? replaced;
       } catch (error) {
         // The join itself must still register
         this.logger.error(
@@ -1053,6 +1450,11 @@ export class VoicePresenceService {
         );
       }
     }
+
+    // Read before the write, so that a leave can't get in between the write
+    // and the event. A rejoin's removal above keeps the replay keys.
+    await this.marks.setNotice(dmGroupId, userId, replayNotice, sid);
+    const state = await this.readReplayState(dmGroupId, userId);
 
     // Keys for Redis SET architecture (DM-specific)
     const dmMembersKey = `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`;
@@ -1147,14 +1549,23 @@ export class VoicePresenceService {
       );
     } else {
       // Not first user - just notify that someone joined
+      const wireUser = this.toWireWithReplay(voiceUser, state);
       this.websocketService.sendToRoom(
         RoomName.dmGroup(dmGroupId),
         ServerEvents.DM_VOICE_USER_JOINED,
-        {
-          dmGroupId,
-          user: toWireVoiceUser(voiceUser),
-        },
+        { dmGroupId, user: wireUser },
       );
+      if (addedToCall) {
+        await this.confirmSent(
+          'dm',
+          dmGroupId,
+          userId,
+          state.complete ? wireUser : null,
+        );
+      } else {
+        // Listed already (their entry had lapsed): clients ignore "joined"
+        await this.tryTellUpdated('dm', dmGroupId, userId);
+      }
       if (addedToCall) {
         this.eventEmitter.emit(DM_CALL_ANSWERED, {
           dmGroupId,
@@ -1217,15 +1628,7 @@ export class VoicePresenceService {
       this.VOICE_PRESENCE_TTL,
     );
 
-    this.websocketService.sendToRoom(
-      channelId,
-      ServerEvents.VOICE_CHANNEL_USER_UPDATED,
-      {
-        channelId,
-        userId,
-        user: toWireVoiceUser(userData),
-      },
-    );
+    await this.tellUpdated('channel', channelId, userId);
 
     this.logger.debug(
       `User ${userId} deafen state updated to ${isDeafened} in channel ${channelId}`,
@@ -1261,15 +1664,7 @@ export class VoicePresenceService {
       this.VOICE_PRESENCE_TTL,
     );
 
-    this.websocketService.sendToRoom(
-      channelId,
-      ServerEvents.VOICE_CHANNEL_USER_UPDATED,
-      {
-        channelId,
-        userId,
-        user: toWireVoiceUser(userData),
-      },
-    );
+    await this.tellUpdated('channel', channelId, userId);
 
     this.logger.debug(
       `User ${userId} server mute state updated to ${isServerMuted} in channel ${channelId}`,
@@ -1339,9 +1734,11 @@ export class VoicePresenceService {
             dmGroupId,
             JSON.parse(userDataStr) as VoicePresenceUser,
             userDataStr,
+            false,
+            sid ?? (JSON.parse(userDataStr) as VoicePresenceUser).sid ?? '',
           )
         : // The data may only have expired, with the member still listed
-          await this.removeExpiredFromDm(dmGroupId, userId);
+          await this.removeExpiredFromDm(dmGroupId, userId, false, sid);
       if (ended) this.emitDmCallEnded(dmGroupId, ended);
 
       this.logger.log(`User ${userId} left DM voice call ${dmGroupId}`);
@@ -1364,18 +1761,25 @@ export class VoicePresenceService {
     dmGroupId: string,
     user: VoicePresenceUser,
     data: string,
+    rejoining = false,
+    leavingSid = '',
   ): Promise<EndedDmCall | undefined> {
     const [removed, ended, ...storedStart] = (await this.redis.eval(
       REMOVE_FROM_DM_SCRIPT,
-      6,
+      9,
       `${this.DM_VOICE_PRESENCE_USER_DATA_PREFIX}:${dmGroupId}:${user.id}`,
       `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`,
       `${this.DM_VOICE_PRESENCE_USER_DMS_PREFIX}:${user.id}`,
       ...this.dmCallStartKeys(dmGroupId),
       this.dmDeclinesKey(dmGroupId),
+      this.marks.recordingKey(dmGroupId, user.id),
+      this.marks.noticeKey(dmGroupId, user.id),
+      this.marks.toldKey(dmGroupId, user.id),
       user.id,
       dmGroupId,
       data,
+      rejoining ? '1' : '0',
+      leavingSid,
     )) as [number, number, ...(string | null)[]];
     if (!removed) return undefined;
 
@@ -1517,12 +1921,11 @@ export class VoicePresenceService {
 
       // Sort by join time, then drop internal fields (sid) and normalise
       // joinedAt the same way the socket payload does.
-      return users
-        .sort(
-          (a, b) =>
-            new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime(),
-        )
-        .map(toWireVoiceUser);
+      users.sort(
+        (a, b) =>
+          new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime(),
+      );
+      return await this.toWireUsers(dmGroupId, users);
     } catch (error) {
       this.logger.error(
         `Failed to get presence for DM voice call ${dmGroupId}`,

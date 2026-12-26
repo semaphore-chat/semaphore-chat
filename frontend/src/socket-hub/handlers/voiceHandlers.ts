@@ -128,6 +128,24 @@ export const handleDmVoiceUserJoined: SocketEventHandler<typeof ServerEvents.DM_
   }
 };
 
+export const handleDmVoiceUserUpdated: SocketEventHandler<typeof ServerEvents.DM_VOICE_USER_UPDATED> = (
+  data,
+  queryClient: QueryClient,
+) => {
+  const queryKey = dmVoicePresenceControllerGetDmPresenceQueryKey({ path: { dmGroupId: data.dmGroupId } });
+  const existing = queryClient.getQueryData<DmVoicePresenceResponseDto>(queryKey);
+
+  if (existing) {
+    const user = toPresenceUserDto(data.user);
+    queryClient.setQueryData<DmVoicePresenceResponseDto>(queryKey, (draft) => {
+      if (!draft) return draft;
+      return { ...draft, users: draft.users.map((u) => (u.id === user.id ? user : u)) };
+    });
+  } else {
+    invalidateVoiceQueries(queryClient);
+  }
+};
+
 export const handleDmVoiceUserLeft: SocketEventHandler<typeof ServerEvents.DM_VOICE_USER_LEFT> = (
   data: { dmGroupId: string; userId: string },
   queryClient: QueryClient,

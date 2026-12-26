@@ -27,6 +27,7 @@ import { RoomCall } from './RoomCall';
 import { RoomConnection } from './RoomConnection';
 import { RoomControls } from './RoomControls';
 import { RoomPreJoin } from './RoomPreJoin';
+import { useCommunityBack } from '../../useCommunityBack';
 
 function ConnectedCall({ channel, communityId, joining }: { channel: Channel; communityId: string; joining: boolean }): JSX.Element {
   const stage = useVoiceStage(channel);
@@ -51,6 +52,7 @@ function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channe
   const people = useVoiceRoomPeople(channel);
   const { can } = useChannelPermissions(communityId, channel.id);
   const join = useJoinVoiceRoom();
+  const { onBack } = useCommunityBack(communityId);
   // The shared join's pending state: while any join runs, this pre-join is locked, so there is never an enabled
   // Join during it (a join for another room locks this one too).
   const pendingJoin = usePendingVoiceJoin();
@@ -77,6 +79,7 @@ function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channe
       joining={joining}
       locked={pendingJoin !== null}
       onJoin={onJoin}
+      onBack={onBack}
     />
   );
 }

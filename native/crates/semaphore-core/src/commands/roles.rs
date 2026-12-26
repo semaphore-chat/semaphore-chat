@@ -71,7 +71,7 @@ pub(crate) fn wire_rows(
             Ok(wire::ReplaceOverwriteInputDto {
                 allow: row.allow.iter().map(|name| wire_action(name)).collect(),
                 deny: row.deny.iter().map(|name| wire_action(name)).collect(),
-                role_id,
+                role_id: role_id.map(Some),
                 target_type,
             })
         })
@@ -403,7 +403,12 @@ impl Core {
                     message: "A role needs a name of 1 to 50 characters".into(),
                 })?,
                 position: None,
-                colour: draft.colour.as_deref().map(wire_colour).transpose()?,
+                colour: draft
+                    .colour
+                    .as_deref()
+                    .map(wire_colour)
+                    .transpose()?
+                    .map(Some),
                 // Left out when off, which is the server's default, as before the field.
                 hoist: draft.hoist.then_some(true),
             })

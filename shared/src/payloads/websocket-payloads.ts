@@ -27,6 +27,7 @@ import type {
   DmVoiceCallEndedPayloadDto,
   DmVoiceUserJoinedPayloadDto,
   DmVoiceUserLeftPayloadDto,
+  DmVoiceUserUpdatedPayloadDto,
   EgressSegmentsReadyPayloadDto,
   ReplayClipFailedPayloadDto,
   ReplayClipReadyPayloadDto,
@@ -171,6 +172,8 @@ export type DmVoiceCallStartedPayload = DmVoiceCallStartedPayloadDto;
 export type DmVoiceUserJoinedPayload = DmVoiceUserJoinedPayloadDto;
 
 export type DmVoiceUserLeftPayload = DmVoiceUserLeftPayloadDto;
+
+export type DmVoiceUserUpdatedPayload = DmVoiceUserUpdatedPayloadDto;
 
 export type DmVoiceCallDeclinedPayload = DmVoiceCallDeclinedPayloadDto;
 
@@ -384,6 +387,7 @@ export type ServerEventPayloads = {
   [ServerEvents.DM_VOICE_CALL_STARTED]: DmVoiceCallStartedPayload;
   [ServerEvents.DM_VOICE_USER_JOINED]: DmVoiceUserJoinedPayload;
   [ServerEvents.DM_VOICE_USER_LEFT]: DmVoiceUserLeftPayload;
+  [ServerEvents.DM_VOICE_USER_UPDATED]: DmVoiceUserUpdatedPayload;
   [ServerEvents.DM_VOICE_CALL_DECLINED]: DmVoiceCallDeclinedPayload;
   [ServerEvents.DM_VOICE_CALL_ENDED]: DmVoiceCallEndedPayload;
 

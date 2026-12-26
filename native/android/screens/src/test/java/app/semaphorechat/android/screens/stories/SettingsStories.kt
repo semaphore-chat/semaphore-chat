@@ -2,6 +2,15 @@
 
 package app.semaphorechat.android.screens.stories
 
+import app.semaphorechat.android.screens.ThemesModel
+import app.semaphorechat.android.screens.ThemeGridModel
+import app.semaphorechat.android.screens.ThemeCustomModel
+import app.semaphorechat.android.screens.SharedWords
+import app.semaphorechat.android.screens.AppearanceLoad
+import app.semaphorechat.android.kit.stories.themeOptions
+import app.semaphorechat.android.kit.stories.LargeText
+import app.semaphorechat.android.kit.SelectOption
+import app.semaphorechat.android.kit.RadioOption
 import app.semaphorechat.android.screens.SignInMethodsModel
 import app.semaphorechat.android.screens.SignInMethodsContent
 import androidx.compose.runtime.Composable
@@ -97,6 +106,42 @@ private val DIRTY = NotificationsForm(
 
 @Composable
 private fun Appearance(model: AppearanceModel) = AppearanceScreen(model, AppearanceActions(), none)
+
+private fun grid(
+    dark: Boolean,
+    selected: String? = null,
+    canStart: Boolean = false,
+    copyNote: String? = null,
+    custom: ThemeCustomModel? = null,
+    tiles: Int = Int.MAX_VALUE,
+) = ThemeGridModel(
+    mode = if (dark) ModeChoice.Dark else ModeChoice.Light,
+    // A short grid keeps the marked tile.
+    tiles = themeOptions(dark).let { all -> all.take(tiles) + all.drop(tiles).filter { it.key == selected } },
+    selected = selected,
+    canStart = canStart,
+    copyNote = copyNote,
+    custom = custom,
+)
+
+private fun themed(vararg grids: ThemeGridModel) = ThemesModel(
+    grids.toList(),
+    listOf(RadioOption("100", "Soft"), RadioOption("250", "Medium"), RadioOption("500", "Strong")),
+)
+
+private fun custom(stored: Boolean = false, note: String? = null) = ThemeCustomModel(
+    background = "#8b5cf6",
+    accent = "#0d9488",
+    strength = "250",
+    shade = "normal",
+    shades = listOf(SelectOption("normal", "Normal"), SelectOption("deep", "Deep")),
+    stored = stored,
+    accentNote = note,
+)
+
+@Composable
+private fun Themed(themes: ThemesModel, mode: ModeChoice = ModeChoice.Dark, matchSystem: Boolean = false) =
+    Appearance(AppearanceModel(mode, matchSystem = matchSystem, themes = themes))
 
 @Composable
 private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(model, VoiceSettingsActions(), none)
@@ -321,6 +366,39 @@ val SETTINGS_STORIES: List<Story> = listOf(
     },
     Story("settings-appearance-match-system") { Appearance(AppearanceModel(ModeChoice.Light, matchSystem = true)) },
     Story("settings-appearance-custom-colour") { Appearance(AppearanceModel(colourHex = "#8e75ff")) },
+
+    // A server with themes. Dark mode, a named theme: the light grid marks nothing.
+    Story("settings-appearance-themes", ALL_STORY_SIZES) { Themed(themed(grid(dark = true, selected = "midnight", canStart = true), grid(dark = false))) },
+    Story("settings-appearance-themes-match-system") {
+        Themed(
+            themed(grid(dark = false, selected = "taxi", canStart = true, tiles = 16), grid(dark = true, selected = "custom", tiles = 3)),
+            ModeChoice.Light,
+            matchSystem = true,
+        )
+    },
+    // A copy of a framed theme says what it leaves out.
+    Story("settings-appearance-themes-copy-note") {
+        Themed(themed(grid(dark = true, selected = "northern-lights", canStart = true, copyNote = SharedWords.WITHOUT_FRAME, tiles = 3)))
+    },
+    Story("settings-appearance-themes-high-contrast") {
+        Themed(themed(grid(dark = true, selected = "chalkboard", canStart = true, copyNote = SharedWords.WITHOUT_CONTRAST, tiles = 3)))
+    },
+    Story("settings-appearance-themes-custom", ALL_STORY_SIZES) {
+        Themed(themed(grid(dark = true, selected = "custom", custom = custom(stored = true, note = SharedWords.MADE_LIGHTER), tiles = 3)))
+    },
+    Story("settings-appearance-themes-custom-unstored") {
+        Themed(themed(grid(dark = false, selected = "custom", custom = custom(), tiles = 3)), ModeChoice.Light)
+    },
+    // The pick is a theme this app doesn't have: no tile is marked.
+    Story("settings-appearance-themes-unknown") { Themed(themed(grid(dark = true), grid(dark = false))) },
+    Story("settings-appearance-themes-large-text") {
+        LargeText { Themed(themed(grid(dark = true, selected = "permanent-marker", tiles = 8), grid(dark = false, selected = "permanent-marker", canStart = true))) }
+    },
+    Story("settings-appearance-themes-save-failed") {
+        Appearance(AppearanceModel(saveFailed = true, themes = themed(grid(dark = true, selected = "ember", canStart = true))))
+    },
+    Story("settings-appearance-themes-loading") { Appearance(AppearanceModel(load = AppearanceLoad.Loading)) },
+    Story("settings-appearance-themes-load-failed") { Appearance(AppearanceModel(load = AppearanceLoad.Failed)) },
 
     Story("settings-privacy") { Privacy(PrivacyModel(ready = true, on = true)) },
     Story("settings-privacy-off") { Privacy(PrivacyModel(ready = true, on = false)) },

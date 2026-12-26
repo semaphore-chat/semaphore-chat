@@ -7,6 +7,7 @@
 //! ([`super::surface`]).
 
 use super::behaviour::list_focus::{ListFocusHost, ListKeys, ListOrientation, list_key};
+use super::layout::framed;
 use super::overlays::{ShadowKind, shadow, state_over};
 use super::surface::stand_out_token;
 use super::{
@@ -190,6 +191,10 @@ impl RenderOnce for Island {
             .bg(sem.role.surface)
             .text_color(sem.role.text)
             .rounded(px(RADIUS_ISLAND))
+            // Only a high-contrast theme's edge differs from the surface.
+            .when(sem.role.edge != sem.role.surface, |root| {
+                root.border(px(BORDER_HAIRLINE)).border_color(sem.role.edge)
+            })
             .shadow(shadow(sem, ShadowKind::Island));
         let root = match self.footer {
             None => root
@@ -271,6 +276,7 @@ pub struct Card {
     children: Vec<AnyElement>,
     backdrop: Option<String>,
     preview: Option<ImageSource>,
+    in_call_slot: bool,
 }
 
 /// How much of the card's fill lies over its backdrop picture: enough for the card's own text to
@@ -289,7 +295,15 @@ impl Card {
             children: Vec::new(),
             backdrop: None,
             preview: None,
+            in_call_slot: false,
         }
+    }
+
+    /// For the card a `CallStack` surface holds: on a colored frame the slot draws the fill, with
+    /// its rounded corners, and the card draws none.
+    pub fn fill_from_call_slot(mut self) -> Self {
+        self.in_call_slot = true;
+        self
     }
 
     /// A picture (by file id) behind the card's content, veiled with the card's fill. A plain card
@@ -365,7 +379,11 @@ impl RenderOnce for Card {
         let look = CardLook {
             padding,
             border,
-            fill: hsla_of(fill),
+            fill: if self.in_call_slot && framed(&sem) {
+                transparent_black()
+            } else {
+                hsla_of(fill)
+            },
             ink: sem.role.text,
         };
         let content = SurfaceScope::new(
