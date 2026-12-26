@@ -24,12 +24,31 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+/** Where a long download shows how far it is (and offers Cancel). */
+interface DownloadNotices {
+    fun progress(fileId: String, name: String, percent: Int)
+
+    fun end(fileId: String)
+
+    companion object {
+        val None = object : DownloadNotices {
+            override fun progress(fileId: String, name: String, percent: Int) = Unit
+
+            override fun end(fileId: String) = Unit
+        }
+    }
+}
+
 /**
- * The saves running now, by file. They are the session's, so leaving a chat doesn't stop one;
- * signing out does ([cancelAll]), and [MediaSaver] then deletes what it had written. [say] shows
- * how one ended.
+ * The downloads running now (saves, and files being opened or shared), by file. They are the
+ * session's, so leaving a chat doesn't stop one; Cancel ([cancel]) and signing out ([cancelAll])
+ * do, and what had been written is then deleted. [say] shows how one ended.
  */
-class MediaSaves(private val scope: CoroutineScope, private val say: (String) -> Unit) {
+class MediaSaves(
+    private val scope: CoroutineScope,
+    private val notices: DownloadNotices = DownloadNotices.None,
+    private val say: (String) -> Unit,
+) {
     private val lock = Any()
     private val jobs = HashMap<String, Job>()
     private val running = MutableStateFlow<Set<String>>(emptySet())
@@ -37,24 +56,55 @@ class MediaSaves(private val scope: CoroutineScope, private val say: (String) ->
     /** The ids of the files being saved. */
     val saving: StateFlow<Set<String>> = running.asStateFlow()
 
-    /** Runs [write] for [item], unless that file is being saved already (false). */
-    fun start(item: MediaItem, write: suspend (why: (String) -> Unit) -> Boolean): Boolean = synchronized(lock) {
+    /** The percent each notice shows. */
+    private val shown = HashMap<String, Int>()
+
+    /** What a download of [item] reports its bytes to: a notice for a file over [PROGRESS_MIN]. */
+    fun progress(item: MediaItem): (Long, Long?) -> Unit = { done, total ->
+        if (total != null && total > PROGRESS_MIN) {
+            val percent = (done * 100 / total).toInt().coerceIn(0, 100)
+            synchronized(lock) {
+                if (item.fileId in jobs && shown.put(item.fileId, percent) != percent) {
+                    notices.progress(item.fileId, displayName(item.name), percent)
+                }
+            }
+        }
+    }
+
+    /** A save: says "Saved", or why it wasn't. */
+    fun start(item: MediaItem, write: suspend (why: (String) -> Unit) -> Boolean): Boolean =
+        start(item, "Saved", "Couldn't save ${displayName(item.name)}", write)
+
+    /**
+     * Runs [write] for [item], unless that file is being downloaded already (false). Says [done]
+     * (nothing when null) or, when [write] gave no reason of its own, [failed].
+     */
+    fun start(
+        item: MediaItem,
+        done: String?,
+        failed: String,
+        write: suspend (why: (String) -> Unit) -> Boolean,
+    ): Boolean = synchronized(lock) {
         if (item.fileId in jobs) return false
         val job = scope.launch(UiDispatcher, CoroutineStart.LAZY) {
             var why: String? = null
-            val saved = write { why = it }
-            say(if (saved) "Saved" else why ?: "Couldn't save ${displayName(item.name)}")
+            val whole = write { why = it }
+            (if (whole) done else why ?: failed)?.let(say)
         }
         jobs[item.fileId] = job
         running.value = jobs.keys.toSet()
         job.invokeOnCompletion {
             synchronized(lock) {
-                jobs.remove(item.fileId, job)
+                if (jobs.remove(item.fileId, job) && shown.remove(item.fileId) != null) notices.end(item.fileId)
                 running.value = jobs.keys.toSet()
             }
         }
         job.start()
         true
+    }
+
+    fun cancel(fileId: String) {
+        synchronized(lock) { jobs[fileId] }?.cancel()
     }
 
     fun cancelAll() {
@@ -76,7 +126,7 @@ fun rememberSaveActions(saves: MediaSaves, saver: MediaSaver, viewer: MediaViewe
         val item = viewer.pendingSave
         viewer.pendingSave = null
         if (uri == null) return@rememberLauncherForActivityResult
-        val started = item != null && saves.start(item) { why -> saver.saveTo(uri, item.fileId, item.sizeBytes, why) }
+        val started = item != null && saves.start(item) { why -> saver.saveTo(uri, item.fileId, item.sizeBytes, item.name, saves.progress(item), why) }
         // Nothing will be written into it: no empty file left.
         if (!started) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
     }
@@ -90,7 +140,7 @@ fun rememberSaveActions(saves: MediaSaves, saver: MediaSaver, viewer: MediaViewe
         val media: (MediaItem) -> Unit = { item ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 saves.start(item) { why ->
-                    saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video, item.sizeBytes, why)
+                    saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video, item.sizeBytes, saves.progress(item), why)
                 }
             } else {
                 file(item)

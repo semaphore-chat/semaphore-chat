@@ -664,14 +664,26 @@ private fun ConversationChat(
     val saver = remember(session) { MediaSaver(context.contentResolver, session.files.ranges) }
     val saving by session.saves.saving.collectOnMain()
     val saveActions = rememberSaveActions(session.saves, saver, viewerState)
-    val shareMedia: (MediaItem) -> Unit = { item ->
-        scope.launch(UiDispatcher) {
-            var why: String? = null
-            if (!session.files.share(item.fileId, item.name, item.mimeType, item.sizeBytes) { why = it }) {
-                Toast.makeText(context, why ?: "Couldn't share ${displayName(item.name)}", Toast.LENGTH_SHORT).show()
+    // Opening and sharing fetch the file first: a download like a save, the session's, with its
+    // progress and Cancel. One too large to open here is offered to Save instead.
+    val handOut: (MediaItem, Boolean) -> Unit = { item, share ->
+        if (!session.files.fits(item.sizeBytes)) {
+            Toast.makeText(context, "Too large to open here. Choose where to save it.", Toast.LENGTH_LONG).show()
+            saveActions.file(item)
+        } else {
+            val verb = if (share) "share" else "open"
+            session.saves.start(item, null, "Couldn't $verb ${displayName(item.name)}") { why ->
+                val progress = session.saves.progress(item)
+                if (share) {
+                    session.files.share(item.fileId, item.name, item.mimeType, item.sizeBytes, progress, why)
+                } else {
+                    session.files.open(item.fileId, item.name, item.mimeType, item.sizeBytes, progress, why)
+                }
             }
         }
     }
+    val latestHandOut by rememberUpdatedState(handOut)
+    val shareMedia: (MediaItem) -> Unit = { item -> latestHandOut(item, true) }
     val playbackAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext) }
     val engines = remember(session) { VideoEngines { id -> MediaPlayerEngine(RangeDataSource(session.files.ranges, id)) } }
     // The chat's one audio player: its rows drive it, and the conversation leaving lets it go.
@@ -752,14 +764,7 @@ private fun ConversationChat(
             onCancelPreparing = composer::cancelPreparing,
             onEditAgain = composer::editAgain,
             onDiscardRefused = composer::discardRefused,
-            onOpenAttachment = { file ->
-                scope.launch(UiDispatcher) {
-                    var why: String? = null
-                    if (!session.files.open(file.fileId, file.name, file.mimeType, file.sizeBytes) { why = it }) {
-                        Toast.makeText(context, why ?: "Couldn't open ${displayName(file.name)}", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            },
+            onOpenAttachment = { file -> latestHandOut(mediaItem(file), false) },
             onOpenMedia = { media, index -> viewerState.open = media.map(::mediaItem) to index },
             onRetryUpload = chat::retryUpload,
             uploadPicture = composer::sentPicture,

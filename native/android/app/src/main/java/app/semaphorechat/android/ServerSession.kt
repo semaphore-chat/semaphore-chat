@@ -219,10 +219,14 @@ class ServerSession private constructor(
             core.setKeepAwake(KeepAwake(app))
             // Opened files left by an earlier run (another session's, maybe) go first; not another
             // server's that is running now.
-            val files = FileOpener(app, core).also { if (device.sessions.isEmpty()) runCatching { it.clear() } }
+            val files = FileOpener(app, core).also {
+                if (device.sessions.isEmpty()) runCatching { it.clear() } else runCatching { it.sweepPartial() }
+            }
+            // Progress notices of an earlier process's downloads: nothing runs for them now.
+            if (device.sessions.isEmpty()) runCatching { DownloadNotification.clear(app) }
             val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = { imageSide(app) })
             val viewerPictures = ViewerPictureLoader({ fileId -> core.file(fileId, false) }, modelScope, maxSide = { screenSide(app) })
-            val saves = MediaSaves(modelScope) { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
+            val saves = MediaSaves(modelScope, DownloadNotification.notices(app)) { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
             val fetchAvatar: suspend (String, Boolean) -> ByteArray = { fileId, thumbnail -> core.file(fileId, thumbnail) }
             val avatars = AvatarLoaders(
                 small = AttachmentLoader(fetchAvatar, modelScope, maxSide = { avatarSide(app, Tokens.Avatar.Md) }, budgetBytes = smallAvatarCacheBytes(), cover = true),

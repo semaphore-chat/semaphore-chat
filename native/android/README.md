@@ -318,6 +318,10 @@ checks that the fake server got every byte while the Java and native heaps each 
 `DeviceBackgroundUploadTest` holds an upload at the fake server, presses Home in push mode and
 checks that `UploadService` runs until the file arrives, that Cancel stops it, and the same under
 forced Doze. It does not prove that Android would have frozen the process without the service.
+`DeviceFileDownloadTest` reads a 96 MB file from the fake server in each piece size (logged under
+`SemaphoreTiming`), saves it through a 429 and a 503 part way and stages it for opening, checking
+the bytes. It does not prove a dropped or stalled connection on a real network, or a download with
+the app in the background.
 
 The container is named per checkout (`native-android-device-<8 hex>`), removed on exit (`EXIT`,
 `INT`, `TERM`; a TERM removes it within seconds), labelled so `scripts/test-stack.sh ls` lists a

@@ -191,6 +191,7 @@ object NotifyChannels {
     const val CHANNEL_MESSAGES = "channel_messages_v2"
     const val CONNECTION = "connection"
     const val UPLOADS = "uploads"
+    const val DOWNLOADS = "downloads"
     const val CALLS = "voice_calls"
 
     /** Incoming friend requests: never a sound; it vibrates as the ringer mode says. */
@@ -984,7 +985,7 @@ class AndroidNotifier(
         }
 
         /**
-         * The nine channels (API 26+ always has them): the message ones by [MessageChannels], the
+         * The ten channels (API 26+ always has them): the message ones by [MessageChannels], the
          * rest here. Idempotent: the system keeps the user's changes,
          * and a renamed channel (names live in strings.xml) keeps its ID, so those changes survive.
          */
@@ -1000,6 +1001,10 @@ class AndroidNotifier(
                     },
                     NotificationChannel(NotifyChannels.UPLOADS, context.getString(R.string.channel_uploads), NotificationManager.IMPORTANCE_LOW).apply {
                         description = context.getString(R.string.channel_uploads_description)
+                        setShowBadge(false)
+                    },
+                    NotificationChannel(NotifyChannels.DOWNLOADS, context.getString(R.string.channel_downloads), NotificationManager.IMPORTANCE_LOW).apply {
+                        description = context.getString(R.string.channel_downloads_description)
                         setShowBadge(false)
                     },
                     // A call in progress: visible, never a sound or a buzz of its own.

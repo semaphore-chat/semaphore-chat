@@ -200,6 +200,10 @@
             android:taskAffinity="app.semaphorechat.android.ring" />
 
         <!-- The call notification's Decline: same app only, works without opening the app. -->
+        <!-- Cancel on a download's notification. -->
+        <receiver
+            android:name=".DownloadCancelReceiver"
+            android:exported="false" />
         <receiver
             android:name=".CallActionReceiver"
             android:exported="false" />

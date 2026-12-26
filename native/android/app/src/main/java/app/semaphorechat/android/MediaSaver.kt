@@ -13,6 +13,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
+import app.semaphorechat.android.kit.chat.displayName
+import app.semaphorechat.android.kit.chat.shortName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -25,7 +27,7 @@ fun galleryFolder(video: Boolean): String = if (video) "Movies/Semaphore Chat" e
  * The viewer's Save: a sent picture or video copied through core's `file_range` straight into
  * the gallery ([saveToGallery], Android 10 and up, as Discord does), or into a file the system's
  * save picker gave ([saveTo], Android 8 and 9: no storage permission either way). The bytes
- * stream in [OPEN_CHUNK] pieces, whatever the file's size; a failed read leaves nothing behind.
+ * stream in pieces ([chunkFor]), resumed as [streamFile] does, whatever the file's size; a failed read leaves nothing behind.
  */
 class MediaSaver(
     private val resolver: ContentResolver,
@@ -41,6 +43,7 @@ class MediaSaver(
         mimeType: String,
         video: Boolean,
         size: Long? = null,
+        progress: (Long, Long?) -> Unit = { _, _ -> },
         why: (String) -> Unit = {},
     ): Boolean =
         withContext(Dispatchers.IO) {
@@ -61,7 +64,7 @@ class MediaSaver(
                 null
             } ?: return@withContext false
             val done = try {
-                copyInto(uri, fileId, size, why)
+                copyInto(uri, fileId, name, size, why, progress)
             } catch (cancelled: CancellationException) {
                 // Left the chat mid-save: the half-written entry goes, not a pending one for a week.
                 withContext(NonCancellable) { runCatching { resolver.delete(uri, null, null) } }
@@ -80,10 +83,12 @@ class MediaSaver(
         target: Uri,
         fileId: String,
         size: Long? = null,
+        name: String = "",
+        progress: (Long, Long?) -> Unit = { _, _ -> },
         why: (String) -> Unit = {},
     ): Boolean = withContext(Dispatchers.IO) {
         val done = try {
-            copyInto(target, fileId, size, why)
+            copyInto(target, fileId, name, size, why, progress)
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { deleteDocument(target) }
             throw cancelled
@@ -101,13 +106,22 @@ class MediaSaver(
         }
     }
 
-    private suspend fun copyInto(uri: Uri, fileId: String, size: Long?, why: (String) -> Unit): Boolean = try {
+    private suspend fun copyInto(
+        uri: Uri,
+        fileId: String,
+        name: String,
+        size: Long?,
+        why: (String) -> Unit,
+        progress: (Long, Long?) -> Unit,
+    ): Boolean = try {
         val out = resolver.openOutputStream(uri, "w") ?: return false
-        java.io.BufferedOutputStream(out, OPEN_CHUNK.toInt()).use { streamFile(ranges, fileId, it, maxBytes, size) }
+        java.io.BufferedOutputStream(out, OPEN_CHUNK.toInt()).use {
+            streamFile(ranges, fileId, it, maxBytes, size, progress = progress)
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Throwable) {
-        noRangeText(failure)?.let(why)
+        (if (outOfSpace(failure)) noSpaceText(shortName(displayName(name))) else noRangeText(failure))?.let(why)
         false
     }
 }
