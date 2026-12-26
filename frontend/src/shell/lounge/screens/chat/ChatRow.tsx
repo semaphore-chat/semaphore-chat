@@ -70,6 +70,8 @@ import { getMessageLoneGifUrl } from '../../../../data/chat/messageUtils';
 import { useLoadRemoteContent } from '../../../../hooks/useLoadRemoteContent';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import { useVideoUrl } from '../../../../hooks/useVideoUrl';
+import { ensureFileReachable } from '../../../../utils/fileDownload';
+import { logger } from '../../../../utils/logger';
 import { attachmentAction, useAttachmentBusy, viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
 import { useIsEditing, type EditingStore } from '../../../../data/chat/editingStore';
 import { usePendingUpload } from '../../../../hooks/usePendingUpload';
@@ -251,7 +253,7 @@ function FileAttachment({ file, message }: { file: AttachmentView; message?: Mes
         // Only a raster picture the opener would show opens the viewer; every other type is downloaded, as before.
         drawn && message !== undefined && viewableImages(message.attachments).some((a) => a.id === file.id)
           ? () => openViewer(message, file.id)
-          : () => opener.open({ id: file.id, name: file.name, mimeType: file.mimeType })
+          : () => opener.open({ id: file.id, name: file.name, mimeType: file.mimeType, size: file.size })
       }
     />
   );
@@ -280,22 +282,35 @@ function VideoAttachment({ file }: { file: AttachmentView }): JSX.Element {
   );
 }
 
-/** An audio file: a row with Play; Play fetches it (as the old player, through the file cache) and plays it in place. */
+/**
+ * An audio file: a row with Play; Play asks that the file is there, then the browser's player streams it from its own
+ * address (as a video), never the whole file in memory.
+ */
 function AudioAttachment({ file }: { file: AttachmentView }): JSX.Element {
   const { opener } = useShared();
   const downloading = useAttachmentBusy(opener, file.id);
-  const [play, setPlay] = useState(false);
-  const { blobUrl, error } = useAuthenticatedFile(play ? file.id : null, { fetchBlob: true, fetchMetadata: false });
-  // It could not be fetched: the same tile turns into the download (the opener reports a failure there); the button
+  const [state, setState] = useState<'idle' | 'asking' | 'ready' | 'failed'>('idle');
+  const url = useVideoUrl(state === 'ready' ? file.id : null);
+  const play = () => {
+    setState('asking');
+    ensureFileReachable(file.id).then(
+      () => setState('ready'),
+      (error: unknown) => {
+        logger.warn('[chat] could not play a file', error);
+        setState('failed');
+      },
+    );
+  };
+  // It could not be read: the same tile turns into the download (the opener reports a failure there); the button
   // stays the same element, so focus on it stays.
-  if (play && error) {
+  if (state === 'failed') {
     return (
       <AttachmentTile
         kind="file"
         name={file.name}
         detail={file.detail}
         busy={downloading}
-        onOpen={() => opener.open({ id: file.id, name: file.name, mimeType: file.mimeType })}
+        onOpen={() => opener.open({ id: file.id, name: file.name, mimeType: file.mimeType, size: file.size })}
       />
     );
   }
@@ -304,9 +319,19 @@ function AudioAttachment({ file }: { file: AttachmentView }): JSX.Element {
       kind="audio"
       name={file.name}
       detail={file.detail}
-      src={play ? (blobUrl ?? undefined) : undefined}
-      busy={play && !blobUrl}
-      onOpen={() => setPlay(true)}
+      src={url ?? undefined}
+      busy={state === 'asking'}
+      onOpen={play}
+      onPlayError={() =>
+        ensureFileReachable(file.id).then(
+          () => true,
+          (error: unknown) => {
+            logger.warn('[chat] could not go on playing a file', error);
+            return false;
+          },
+        )
+      }
+      onLoadError={() => setState('failed')}
     />
   );
 }

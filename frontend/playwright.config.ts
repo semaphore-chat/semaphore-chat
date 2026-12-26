@@ -80,6 +80,15 @@ export default defineConfig({
       testMatch: /\/e2e\/auth-token-delivery\.spec\.ts$/,
     },
 
+    // Large downloads, where browsers differ most. Chromium runs it in the
+    // `chromium` project.
+    ...(['firefox', 'webkit'] as const).map((browserName) => ({
+      name: `large-downloads-${browserName}`,
+      use: { browserName },
+      testMatch: /\/e2e\/large-downloads\.spec\.ts$/,
+      dependencies: ['setup'],
+    })),
+
     // Auth tests — run without saved state so they can test login/register flows
     {
       name: 'auth-tests',

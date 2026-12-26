@@ -1,15 +1,18 @@
 /**
- * Opening a message's file from the chat. Files are fetched with the reader's token (the shared file
- * cache). Only a raster picture of a known type opens (in the chat's viewer, `viewableImages`, or a new tab); every
- * other file, whatever its name says, is downloaded and never shown as a page. The decision is made from the type
- * the server reported for the file, and the tab gets a copy of the bytes labelled with exactly that type.
+ * Opening a message's file from the chat. Only a raster picture of a known type opens (in the chat's viewer,
+ * `viewableImages`, or a new tab); every other file, whatever its name says, is downloaded and never shown as a page.
+ * The decision is made from the type the server reported for the file. A download is the browser's own, by the
+ * file's address (`utils/fileDownload`), so its size does not matter; a small picture is fetched with the reader's
+ * token (the shared file cache) and the tab gets a copy of the bytes labelled with exactly that type.
  *
  * The opener is one stable object for the whole list (it goes into the rows' shared context): which files are on
  * their way is read per file through `useAttachmentBusy`, so one download re-renders only its own tile.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useFileCache } from '../../contexts/AvatarCacheContext';
-import { downloadBlob } from '../../utils/format';
+import { getApiUrl } from '../../config/env';
+import { MAX_ORIGINAL_PREVIEW_BYTES } from '../../constants/messages';
+import { ensureFileReachable, saveFile } from '../../utils/fileDownload';
 import { logger } from '../../utils/logger';
 import { viewerImages } from './messageRowModel';
 
@@ -39,6 +42,13 @@ export interface AttachmentFile {
   name: string;
   /** The type the server reported for the file. */
   mimeType: string;
+  /** In bytes, when known. A picture too large to hold in memory is shown from its address. */
+  size?: number | null;
+}
+
+/** Whether a picture is too large to be copied into memory (it is drawn from its address instead). */
+export function isLargeFile(size: number | null | undefined): boolean {
+  return (size ?? 0) > MAX_ORIGINAL_PREVIEW_BYTES;
 }
 
 /** How long a typed copy shown in a tab is kept at most before its address is revoked (the tab keeps its page). */
@@ -46,6 +56,8 @@ export const TYPED_URL_LIFETIME_MS = 60_000;
 
 export interface AttachmentOpener {
   open(file: AttachmentFile): void;
+  /** Downloads the file, whatever its type. */
+  download(file: AttachmentFile): void;
   /** Whether the file's open or download is on its way. */
   isBusy(id: string): boolean;
   subscribe(listener: () => void): () => void;
@@ -87,47 +99,59 @@ export function useAttachmentOpener(onError?: (message: string) => void): Attach
       else busy.delete(id);
       notify();
     };
+    /** Marks the file busy while `work` runs; a failure closes `tab` and is reported. */
+    const run = (id: string, failure: string, tab: Window | null, work: () => Promise<void>) => {
+      setBusy(id, true);
+      void (async () => {
+        try {
+          await work();
+        } catch (error: unknown) {
+          tab?.close();
+          logger.warn('[chat] could not open a file', error);
+          onErrorRef.current?.(failure);
+        } finally {
+          setBusy(id, false);
+        }
+      })();
+    };
+    const download = ({ id, name }: AttachmentFile) => {
+      // A second press while the first is on its way would download it twice.
+      if (!busy.has(id)) run(id, `Couldn't download ${name}`, null, () => saveFile(id, name));
+    };
     const opener: AttachmentOpener = {
       isBusy: (id) => busy.has(id),
       subscribe: (listener) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
-      open: ({ id, name, mimeType }) => {
-        const action = attachmentAction(mimeType);
+      download,
+      open: (file) => {
+        const { id, name, mimeType, size } = file;
+        if (attachmentAction(mimeType) === 'download') return download(file);
         // A tab opened after an await is a blocked pop-up: open it inside the press, point it at the file later.
-        const tab = action === 'open' ? window.open('', '_blank') : null;
+        const tab = window.open('', '_blank');
         // Cut the tab's way back to the app at once, before any wait: whatever the tab shows never gets an opener.
         if (tab !== null) tab.opener = null;
+        // Without a tab the picture is downloaded.
+        if (tab === null) return download(file);
         const fileCache = cacheRef.current;
-        setBusy(id, true);
-        void (async () => {
-          try {
-            const url = fileCache.getBlob(id) ?? (await fileCache.fetchBlob(id));
-            if (action === 'download') {
-              downloadBlob(url, name);
-              return;
-            }
-            // A copy labelled with exactly the reported (allow-listed) type, whatever the response said.
-            const bytes = await (await fetch(url)).blob();
-            const typed = URL.createObjectURL(new Blob([bytes], { type: mimeType.split(';')[0].trim().toLowerCase() }));
-            typedUrls.set(
-              typed,
-              setTimeout(() => revoke(typed), TYPED_URL_LIFETIME_MS),
-            );
-            if (tab !== null) {
-              tab.location.href = typed;
-            } else {
-              downloadBlob(typed, name);
-            }
-          } catch (error: unknown) {
-            tab?.close();
-            logger.warn('[chat] could not open a file', error);
-            onErrorRef.current?.(action === 'download' ? `Couldn't download ${name}` : `Couldn't open ${name}`);
-          } finally {
-            setBusy(id, false);
+        run(id, `Couldn't open ${name}`, tab, async () => {
+          if (isLargeFile(size)) {
+            // The server serves it with its stored type (the one reported), `nosniff` and a sandbox policy.
+            await ensureFileReachable(id);
+            tab.location.href = getApiUrl(`/file/${id}`);
+            return;
           }
-        })();
+          const url = fileCache.getBlob(id) ?? (await fileCache.fetchBlob(id));
+          // A copy labelled with exactly the reported (allow-listed) type, whatever the response said.
+          const bytes = await (await fetch(url)).blob();
+          const typed = URL.createObjectURL(new Blob([bytes], { type: mimeType.split(';')[0].trim().toLowerCase() }));
+          typedUrls.set(
+            typed,
+            setTimeout(() => revoke(typed), TYPED_URL_LIFETIME_MS),
+          );
+          tab.location.href = typed;
+        });
       },
     };
     const dispose = () => [...typedUrls.keys()].forEach(revoke);
