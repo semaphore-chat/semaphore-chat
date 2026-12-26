@@ -421,6 +421,8 @@ struct Inner {
     screen_codec: Mutex<Option<ScreenShareCodec>>,
     /// Local replay recording: the switches and the running recording.
     replay: Mutex<ReplayControl>,
+    /// Held while the share's top layer is set from the recording's state.
+    replay_layer: Mutex<()>,
     /// The sound taps its audio callbacks and track pumps hold.
     replay_taps: Arc<crate::replay::Taps>,
 }

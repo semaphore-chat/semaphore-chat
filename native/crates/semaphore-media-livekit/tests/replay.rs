@@ -272,6 +272,8 @@ async fn run(url: String) {
     let go: Go = Arc::default();
     let ana = join(&url, &room, "ana", &go).await;
     let bob = join(&url, &room, "bob", &Go::default()).await;
+    // In the call and not on the list.
+    let cam = join(&url, &room, "cam", &Go::default()).await;
 
     ana.set_replay_recording(Some(options.clone()));
     ana.set_replay_voices(true);
@@ -282,8 +284,12 @@ async fn run(url: String) {
 
     // Past the SFU's dynacast delay with nobody watching, and past the first keyframes.
     tokio::time::sleep(Duration::from_secs(6)).await;
+    // A second of picture and tone, a second without, eight times over.
+    for flash in 0..16 {
+        go.store(flash % 2 == 0, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
     go.store(true, Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_secs(5)).await;
     let bobs = Track::Person("bob".into());
     let held = snapshot_with(&ana, "every track", |s| {
         !records(s, &bobs).is_empty() && !records(s, &Track::Mic).is_empty()
@@ -295,25 +301,35 @@ async fn run(url: String) {
     assert!(video.len() > 300, "{} video frames", video.len());
     assert!(video[0].keyframe);
     assert!(video.windows(2).all(|p| p[0].time < p[1].time));
-    let beep = sound
+    // Each tone that starts after quiet, and the first busy frame around it.
+    let beeps: Vec<u64> = sound
+        .windows(2)
+        .filter(|p| p[0].data.len() <= 100 && p[1].data.len() > 100)
+        .map(|p| p[1].time)
+        .collect();
+    let mut apart: Vec<i64> = beeps
         .iter()
-        .find(|r| r.data.len() > 100)
-        .expect("the tone is recorded")
-        .time;
-    let quiet = video
-        .iter()
-        .filter(|r| r.time + 200_000 < beep)
-        .map(|r| r.data.len())
-        .max()
-        .expect("frames before the tone");
-    let flash = video
-        .iter()
-        .find(|r| r.time + 200_000 >= beep && r.data.len() > quiet * 2)
-        .expect("the busy picture is recorded")
-        .time;
-    let apart = flash as i64 - beep as i64;
-    println!("picture and share sound are {apart} us apart");
-    assert!(apart.abs() <= 40_000, "{apart} us");
+        .filter_map(|&beep| {
+            let quiet = video
+                .iter()
+                .filter(|r| r.time + 500_000 >= beep && r.time + 200_000 < beep)
+                .map(|r| r.data.len())
+                .max()?;
+            let flash = video
+                .iter()
+                .find(|r| r.time + 200_000 >= beep && r.data.len() > quiet * 2)?
+                .time;
+            Some(flash as i64 - beep as i64)
+        })
+        .collect();
+    println!("picture and share sound are {apart:?} us apart");
+    assert!(apart.len() >= 5, "{} beeps", beeps.len());
+    // One flash is only as exact as its parts: the 40 ms a count may be off the clock, a 20 ms
+    // sound packet and a 17 ms frame. The middle of them all is held to their sum.
+    apart.sort_unstable();
+    let median = (apart[(apart.len() - 1) / 2] + apart[apart.len() / 2]) / 2;
+    assert!(median.abs() <= 80_000, "{median} us");
+    assert!(records(&held, &Track::Person("cam".into())).is_empty());
 
     // The app's own rejoin: a new room, a new track for each.
     let before = last(&held, &Track::Video);
@@ -340,6 +356,31 @@ async fn run(url: String) {
     drop(held);
     eventually("the recording is deleted", || recordings(&folder) == 0).await;
 
+    // Switched off while sharing: the top layer goes back to following who watches.
+    ana.set_replay_recording(Some(options.clone()));
+    share(&ana).await;
+    assert_eq!(ana.share_keeps_top_layer_for_test(), Some(true));
+    ana.set_replay_recording(None);
+    assert_eq!(ana.share_keeps_top_layer_for_test(), Some(false));
+    ana.stop_screen_share().await;
+
+    // The same when the disk runs out under a recording.
+    let mut full = options.clone();
+    full.limits.min_free_after = u64::MAX;
+    full.limits.free_check_interval = Duration::from_secs(3);
+    ana.set_replay_recording(Some(full));
+    share(&ana).await;
+    assert_eq!(ana.share_keeps_top_layer_for_test(), Some(true));
+    eventually("the disk fills", || {
+        ana.replay_status().state == ReplayState::DiskFull
+    })
+    .await;
+    eventually("the top layer is let go", || {
+        ana.share_keeps_top_layer_for_test() == Some(false)
+    })
+    .await;
+    ana.stop_screen_share().await;
+
     // Off: the same share, with nothing of a recording.
     ana.set_replay_recording(None);
     share(&ana).await;
@@ -359,9 +400,19 @@ async fn run(url: String) {
     let (threads, files) = left_behind(&folder);
     assert!(!threads.is_empty() && files > 0, "{threads:?} {files}");
     drop(ana);
-    let (threads, files) = left_behind(&folder);
-    assert_eq!((threads, files), (Vec::new(), 0), "after the engine's drop");
+    assert_eq!(
+        left_behind(&folder).1,
+        0,
+        "files open after the engine's drop"
+    );
+    // A joined thread can stay listed for a moment.
+    let listed = Instant::now() + Duration::from_secs(1);
+    while !left_behind(&folder).0.is_empty() {
+        assert!(Instant::now() < listed, "{:?}", left_behind(&folder).0);
+        tokio::task::yield_now().await;
+    }
 
     bob.disconnect().await;
+    cam.disconnect().await;
     let _ = std::fs::remove_dir_all(&folder);
 }

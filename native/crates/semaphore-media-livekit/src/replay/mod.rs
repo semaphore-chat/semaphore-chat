@@ -15,10 +15,11 @@ mod timeline;
 use crate::audio::mixer::{AudioSource, Mixer};
 use livekit::webrtc::native::encoder_tap;
 use semaphore_core::model::ShareVp8Reason;
+use semaphore_replay::Recorder;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, TryLockError, Weak};
 
 pub(crate) use session::{Msg, Session};
 
@@ -129,6 +130,10 @@ pub(crate) struct Taps {
     people: Slot,
     /// The people whose voices may be recorded. Anyone not in it is left out.
     allowed: Mutex<HashSet<String>>,
+    /// Whether voices are switched on, for the sounds already queued.
+    voices: AtomicBool,
+    /// The recorder of every recording a snapshot may still hold, listed as it opens.
+    recorders: Mutex<Vec<Weak<Recorder>>>,
     /// Sounds dropped because the worker was behind, since the engine began.
     dropped: AtomicU64,
 }
@@ -165,6 +170,45 @@ impl Taps {
 
     pub(crate) fn set_allowed(&self, people: HashSet<String>) {
         *self.allowed.lock().unwrap_or_else(|p| p.into_inner()) = people;
+    }
+
+    /// Nobody may be recorded until listed again.
+    pub(crate) fn clear_allowed(&self) {
+        self.set_allowed(HashSet::new());
+    }
+
+    pub(crate) fn set_voices(&self, on: bool) {
+        self.voices.store(on, Ordering::Release);
+    }
+
+    /// Whether a queued sound is still to be recorded: another person's only while voices are on
+    /// and they are listed.
+    pub(crate) fn keeps(&self, voice: &Voice) -> bool {
+        let Voice::Person(person) = voice else {
+            return true;
+        };
+        self.voices.load(Ordering::Acquire)
+            && self
+                .allowed
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains(person)
+    }
+
+    pub(crate) fn list_recorder(&self, recorder: &Arc<Recorder>) {
+        let mut recorders = self.recorders.lock().unwrap_or_else(|p| p.into_inner());
+        recorders.retain(|listed| listed.strong_count() > 0);
+        recorders.push(Arc::downgrade(recorder));
+    }
+
+    /// Every listed recorder still alive.
+    pub(crate) fn recorders(&self) -> Vec<Arc<Recorder>> {
+        self.recorders
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect()
     }
 
     /// Once this returns, nothing more of theirs is queued.

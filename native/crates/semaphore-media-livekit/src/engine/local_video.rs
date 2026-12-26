@@ -449,6 +449,8 @@ impl Inner {
         // First, so a start either sees this or has put its capture where it is taken below.
         self.captures_dropped.send_modify(|drops| *drops += 1);
         self.replay_stop();
+        // Who may be recorded is for one call.
+        self.replay_taps.clear_allowed();
         if let Some(share) = lock(&self.system_audio).take() {
             share.pump.abort();
         }

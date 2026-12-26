@@ -112,6 +112,7 @@ impl LiveKitEngine {
                 share_bitrate_log: Mutex::default(),
                 screen_codec: Mutex::new(None),
                 replay: Mutex::default(),
+                replay_layer: Mutex::default(),
                 replay_taps: Arc::default(),
             }),
         }

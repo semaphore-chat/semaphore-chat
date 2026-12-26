@@ -27,8 +27,8 @@ pub(crate) enum Msg {
     Forget(String, SyncSender<()>),
     /// Voices were switched off: delete every other person's.
     VoicesOff(SyncSender<()>),
-    /// Write what waits, and hand out the files.
-    Snapshot(SyncSender<Option<Snapshot>>),
+    /// Write what waits, and hand out the files with the recorder that holds them.
+    Snapshot(SyncSender<Option<(Snapshot, Arc<Recorder>)>>),
 }
 
 struct Shared {
@@ -145,7 +145,8 @@ impl Session {
         self.queue.clone()
     }
 
-    pub(crate) fn set_voices(&self, on: bool) -> Option<Receiver<()>> {
+    /// Installs or takes out the voice taps. Never waits.
+    pub(crate) fn set_voices(&self, on: bool) {
         let shared = &self.shared;
         if on {
             // Held over the install, so an ending can't come between and leave them in.
@@ -153,12 +154,9 @@ impl Session {
             if *state == ReplayState::Recording {
                 shared.taps.install_voices(shared.id, self.queue.clone());
             }
-            return None;
+        } else {
+            shared.taps.remove_voices(shared.id);
         }
-        shared.taps.remove_voices(shared.id);
-        let (done, answer) = sync_channel(1);
-        self.queue.send(Msg::VoicesOff(done)).ok()?;
-        Some(answer)
     }
 
     /// Takes the taps out at once and lets the threads finish on their own: the caller never
@@ -195,6 +193,8 @@ fn work(
         }
     };
     let _ = shared.recorder.set(recorder.clone());
+    // After the set: a listed recorder of the running recording is always known as that.
+    shared.taps.list_recorder(&recorder);
     let video = {
         let (shared, recorder) = (shared.clone(), recorder.clone());
         std::thread::Builder::new()
@@ -212,7 +212,11 @@ fn work(
     let mut voices = Voices::new(&recorder);
     loop {
         match sounds.recv_timeout(IDLE) {
-            Ok(Msg::Sound(sound)) => voices.add(sound),
+            Ok(Msg::Sound(sound)) => {
+                if shared.taps.keeps(&sound.voice) {
+                    voices.add(sound);
+                }
+            }
             Ok(Msg::Forget(person, done)) => {
                 voices.forget(&person);
                 let _ = done.send(());
@@ -223,7 +227,8 @@ fn work(
             }
             Ok(Msg::Snapshot(answer)) => {
                 voices.flush(Duration::ZERO);
-                let _ = answer.send(recorder.snapshot());
+                let files = recorder.snapshot();
+                let _ = answer.send(files.map(|files| (files, recorder.clone())));
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,

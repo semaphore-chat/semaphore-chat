@@ -1,9 +1,19 @@
 //! One audio track on the clock: chunks stamped with capture times go in, 20 ms Opus packets with
 //! times come out.
 //!
-//! The track counts samples from its first stamp. While a source's count stays within 40 ms of the
-//! clock, its chunks are joined end to end, so callback jitter doesn't reach the sound. Further
-//! behind the clock, silence is put in; further ahead, chunks are cut until the clock catches up.
+//! The track counts samples on the clock. While a source's count stays within 40 ms of the clock,
+//! its chunks are joined end to end, so callback jitter doesn't reach the sound.
+//!
+//! A stamp can be late (a stalled thread) but hardly early, so the clip mixer's rule applies here
+//! too: the smallest offset over a window counts. A chunk stamped more than 40 ms late waits, with
+//! those after it, for up to 200 ms of stamps. One of them on time shows the stamps were late, and
+//! all are joined on. Otherwise there is a gap, and silence is put in. The first chunks of a track
+//! wait the same way, to learn where it starts. A count more than 40 ms ahead of the clock cuts
+//! chunks until the clock catches up.
+//!
+//! The packets' times follow the count, so the clip mixer, which places packets by their times,
+//! finds nothing to move within a run.
+//!
 //! A person with two tracks (their mic and their soundboard) has two sources on one timeline,
 //! which are summed.
 
@@ -16,8 +26,11 @@ const RATE: i64 = 48_000;
 const TOLERANCE: i64 = 1_920;
 /// A silence longer than this isn't encoded: the timeline starts again after it.
 const GAP: i64 = RATE;
-/// How long a sample waits for another source of the same track before it is encoded.
-const HOLD: usize = 4_800;
+/// How long late chunks wait, by their stamps, to show where they belong.
+const WINDOW_US: i64 = 200_000;
+/// How long a sample waits for another source of the same track before it is encoded: the window
+/// above and 100 ms.
+const HOLD: usize = 14_400;
 
 pub(crate) struct Packet {
     pub(crate) time_us: u64,
@@ -34,6 +47,8 @@ pub(crate) struct Timeline {
     pending: VecDeque<i32>,
     /// Where each source's next chunk goes, in samples since the origin.
     cursors: HashMap<Arc<str>, i64>,
+    /// Each source's chunks still to be placed, with their stamps.
+    held: HashMap<Arc<str>, Vec<(i64, Vec<i16>)>>,
 }
 
 impl Timeline {
@@ -45,11 +60,17 @@ impl Timeline {
             emitted: 0,
             pending: VecDeque::new(),
             cursors: HashMap::new(),
+            held: HashMap::new(),
         })
     }
 
     fn end(&self) -> i64 {
         self.emitted + (self.pending.len() / self.channels) as i64
+    }
+
+    /// Where the stamp `at_us` is, in samples since the origin.
+    fn ideal(&self, at_us: i64) -> i64 {
+        (at_us - self.origin_us.unwrap_or(at_us)) * RATE / 1_000_000
     }
 
     /// Puts `samples` (interleaved), captured from `at_us` on, on the timeline.
@@ -60,21 +81,91 @@ impl Timeline {
         samples: &[i16],
         out: &mut Vec<Packet>,
     ) {
-        let origin = *self.origin_us.get_or_insert(at_us);
-        let mut ideal = (at_us - origin) * RATE / 1_000_000;
-        if ideal - self.end() > GAP {
-            self.flush(out);
-            self.origin_us = Some(at_us);
+        self.origin_us.get_or_insert(at_us);
+        let ideal = self.ideal(at_us);
+        let next = self.cursors.get(source).copied();
+        let waiting = self.held.get(source);
+        // What waits goes first.
+        let before: i64 = waiting.map_or(0, |held| {
+            held.iter()
+                .map(|(_, samples)| (samples.len() / self.channels) as i64)
+                .sum()
+        });
+        let late = next.map(|next| ideal - (next + before));
+        if waiting.is_none() {
+            match late {
+                Some(late) if late.abs() <= TOLERANCE => {
+                    let next = ideal - late;
+                    self.place(source, next, samples, out);
+                    return;
+                }
+                // Ahead of the clock: cut.
+                Some(late) if late < 0 => return,
+                _ => {}
+            }
+        }
+        let held = self.held.entry(source.clone()).or_default();
+        held.push((at_us, samples.to_vec()));
+        let waited = at_us - held[0].0;
+        if late.is_some_and(|late| late <= TOLERANCE) || waited >= WINDOW_US {
+            self.resolve(source, out);
+        }
+    }
+
+    /// Places a source's waiting chunks: each moves on by the smallest offset from it to the end
+    /// of them, when that is more than the tolerance.
+    fn resolve(&mut self, source: &Arc<str>, out: &mut Vec<Packet>) {
+        let Some(held) = self.held.remove(source) else {
+            return;
+        };
+        let cursor = self.cursors.get(source).copied();
+        let base = cursor.unwrap_or_else(|| held.first().map_or(0, |&(at, _)| self.ideal(at)));
+        let mut count = 0;
+        let mut ahead: Vec<i64> = held
+            .iter()
+            .map(|(at, samples)| {
+                let offset = self.ideal(*at) - (base + count);
+                count += (samples.len() / self.channels) as i64;
+                offset
+            })
+            .collect();
+        for i in (1..ahead.len()).rev() {
+            ahead[i - 1] = ahead[i - 1].min(ahead[i]);
+        }
+        // A source's start goes to its smallest offset, earlier than its first stamp too.
+        let mut shift = match cursor {
+            Some(_) => 0,
+            None => ahead.first().copied().unwrap_or_default(),
+        };
+        if shift < 0 && self.emitted == 0 && self.pending.is_empty() && self.cursors.is_empty() {
+            // Nothing is placed yet: the track starts there.
+            self.origin_us = self.origin_us.map(|at| at + shift * 1_000_000 / RATE);
+            for offset in &mut ahead {
+                *offset -= shift;
+            }
+            shift = 0;
+        }
+        let mut position = base + shift;
+        for ((_, samples), smallest) in held.iter().zip(ahead) {
+            if smallest - shift > TOLERANCE {
+                position += smallest - shift;
+                shift = smallest;
+            }
+            self.place(source, position, samples, out);
+            // Where the count goes on, also when `place` started the timeline again.
+            position = self.cursors.get(source).copied().unwrap_or(position);
+        }
+    }
+
+    fn place(&mut self, source: &Arc<str>, at: i64, samples: &[i16], out: &mut Vec<Packet>) {
+        let mut position = at;
+        if position - self.end() > GAP {
+            self.drain(out);
+            self.origin_us = self.origin_us.map(|at| at + position * 1_000_000 / RATE);
             self.emitted = 0;
             self.cursors.clear();
-            ideal = 0;
+            position = 0;
         }
-        let position = match self.cursors.get(source) {
-            Some(&next) if (ideal - next).abs() <= TOLERANCE => next,
-            // Ahead of the clock: cut.
-            Some(&next) if ideal < next => return,
-            _ => ideal,
-        };
         let count = (samples.len() / self.channels) as i64;
         self.cursors.insert(source.clone(), position + count);
         // What is encoded already can't change.
@@ -92,8 +183,16 @@ impl Timeline {
         }
     }
 
-    /// Encodes everything that waits, the last frame filled up with silence.
+    /// Places and encodes everything that waits, the last frame filled up with silence.
     pub(crate) fn flush(&mut self, out: &mut Vec<Packet>) {
+        let waiting: Vec<Arc<str>> = self.held.keys().cloned().collect();
+        for source in waiting {
+            self.resolve(&source, out);
+        }
+        self.drain(out);
+    }
+
+    fn drain(&mut self, out: &mut Vec<Packet>) {
         while !self.pending.is_empty() {
             self.emit(out);
         }
@@ -196,6 +295,56 @@ mod tests {
         }
         line.flush(&mut out);
         assert_eq!(out.len(), 51, "a second, not two");
+    }
+
+    /// Feeds 3 s of 10 ms chunks, those captured in `stalled` stamped together at its end.
+    fn with_a_stall(stalled: std::ops::Range<i64>) -> Vec<u64> {
+        let mut line = Timeline::new(1, 48_000).unwrap();
+        let mic = source("");
+        let mut out = Vec::new();
+        for i in 0..300i64 {
+            let stamp = if stalled.contains(&i) {
+                stalled.end - 1
+            } else {
+                i
+            };
+            line.add(&mic, 1_000_000 + stamp * 10_000, &[100; 480], &mut out);
+        }
+        line.flush(&mut out);
+        times(&out)
+    }
+
+    fn unbroken(from: u64, packets: u64) -> Vec<u64> {
+        (0..packets).map(|i| from + i * 20_000).collect()
+    }
+
+    /// Late stamps put in no silence and cut no sound, in the middle of a run or at its start.
+    #[test]
+    fn a_burst_after_a_stall_is_joined_on() {
+        for chunks in [5, 6, 8, 10, 15, 50] {
+            let want = unbroken(1_000_000, 150);
+            assert_eq!(with_a_stall(100..100 + chunks), want, "{chunks}");
+            assert_eq!(with_a_stall(0..chunks), want, "{chunks} at the start");
+        }
+    }
+
+    /// Chunks that stay late are after a gap, and keep their places.
+    #[test]
+    fn two_gaps_close_together_keep_their_places() {
+        let mut line = Timeline::new(1, 48_000).unwrap();
+        let mic = source("");
+        let mut out = Vec::new();
+        let at = |i: i64| match i {
+            0..50 => i * 10_000,
+            50..60 => i * 10_000 + 200_000,
+            _ => i * 10_000 + 500_000,
+        };
+        for i in 0..150i64 {
+            line.add(&mic, at(i), &[100; 480], &mut out);
+        }
+        line.flush(&mut out);
+        // 1.5 s of sound, and 500 ms of silence between.
+        assert_eq!(times(&out), unbroken(0, 100));
     }
 
     #[test]
