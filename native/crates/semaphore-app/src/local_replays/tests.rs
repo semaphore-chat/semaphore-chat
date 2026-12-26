@@ -51,7 +51,8 @@ impl Rig {
     /// One look at the recording. Whether there is nothing to poll.
     fn step(&self) -> bool {
         let mut recording = true;
-        self.replays.step(&self.core, &mut recording)
+        self.replays
+            .step(std::slice::from_ref(&self.core), &mut recording)
     }
 
     fn save(&self, watch: &Watch, to: &Path) -> Result<(), ClipFailure> {

@@ -91,8 +91,9 @@ impl AppRoot {
             return Some(UPLOAD_RUNNING);
         }
         // A stopped clip is deleted with the app: there is no other copy.
-        self.core(cx)
-            .is_some_and(|core| !core.clip_uploads().is_empty())
+        self.cores(cx)
+            .iter()
+            .any(|(_, core)| !core.clip_uploads().is_empty())
             .then_some(CLIP_NOT_UPLOADED)
     }
 

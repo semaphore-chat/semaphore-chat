@@ -611,6 +611,12 @@ impl AppRoot {
         swap(&mut self.server_change, &mut seat.server_change);
     }
 
+    /// Every server's stack, the one on screen first.
+    pub(super) fn server_roots(&self) -> impl Iterator<Item = &Entity<ServerRoot>> {
+        std::iter::once(&self.server_root)
+            .chain(self.several.parked.iter().map(|seat| &seat.server_root))
+    }
+
     /// Runs what reads and writes "the server's" fields for `id`, on screen or waiting; nothing
     /// if it is gone. Nothing that draws belongs in `run`.
     pub(super) fn with_server(
@@ -670,6 +676,8 @@ impl AppRoot {
     }
 
     fn on_parked_core(&mut self, id: &ServerId, event: &CoreEvent, cx: &mut Context<Self>) {
+        // A clip or a send of this server may be what a quit is asking about.
+        self.settle_quit_question(cx);
         match event {
             CoreEvent::Notify { notification } => {
                 if let Some(sound) = notification.sound {

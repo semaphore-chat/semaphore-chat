@@ -15,6 +15,7 @@
 //! `semaphore_ui::downloads`. Logs carry file ids and error kinds, never names.
 
 use super::AppRoot;
+use super::server_root::ServerRoot;
 use crate::files::{self, WriteError};
 use gpui_kit::*;
 use semaphore_core::backend::{DownloadPause, FileWriteError, FileWriter};
@@ -22,7 +23,9 @@ use semaphore_core::platform::CoreError;
 use semaphore_core::servers::ServerId;
 use semaphore_core::uploads::FileSaveError;
 use semaphore_ui::downloads as words;
-use semaphore_ui::kit::{Politeness, RowControls, ToastRequest, TransferRow, TransferStack};
+use semaphore_ui::kit::{
+    Politeness, RowAction, RowControls, ToastRequest, TransferRow, TransferStack,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Weak;
@@ -529,11 +532,11 @@ impl AppRoot {
         let downloads = self.downloads.rows();
         // Only a few rows are drawn: the clips that wait to be dealt with come first.
         let (stopped, sending): (Vec<_>, Vec<_>) = self
-            .server_root
-            .read(cx)
-            .clip_rows()
-            .iter()
+            .server_roots()
+            .flat_map(|server| server.read(cx).clip_rows())
             .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
             .partition(|row| matches!(row.controls, RowControls::Stopped { .. }));
         let words = match (downloads.is_empty(), sending.is_empty(), stopped.is_empty()) {
             (_, true, true) => words::STACK_WORDS,
@@ -554,7 +557,7 @@ impl AppRoot {
             Some(stack) => stack.clone(),
             None => {
                 let (cancel, hide) = (cx.weak_entity(), cx.weak_entity());
-                let server = self.server_root.downgrade();
+                let act = cx.weak_entity();
                 let stack = cx.new(|_| {
                     TransferStack::new(
                         words::STACK_WORDS,
@@ -568,9 +571,7 @@ impl AppRoot {
                         },
                     )
                     .on_stopped(move |id, action, window, cx| {
-                        let id = id & !super::replay::CLIP_ROW;
-                        server
-                            .update(cx, |server, cx| server.stopped_clip(id, action, window, cx))
+                        act.update(cx, |root, cx| root.stopped_clip_row(id, action, window, cx))
                             .ok();
                     })
                 });
@@ -588,17 +589,52 @@ impl AppRoot {
 
     fn hide_downloads(&mut self, cx: &mut Context<Self>) {
         self.downloads.hide();
-        self.server_root
-            .update(cx, |server, _| server.hide_clip_rows());
+        for server in self.server_roots().cloned().collect::<Vec<_>>() {
+            server.update(cx, |server, _| server.hide_clip_rows());
+        }
         self.show_downloads(cx);
     }
 
+    /// The server whose clip a row of the transfer stack is. A clip's number is never used
+    /// twice in the app.
+    fn clip_row_server(&self, row: u64, cx: &App) -> Option<Entity<ServerRoot>> {
+        self.server_roots()
+            .find(|server| server.read(cx).clip_rows().iter().any(|r| r.id == row))
+            .cloned()
+    }
+
+    /// A stopped clip's button on its row of the transfer stack.
+    pub(super) fn stopped_clip_row(
+        &mut self,
+        row: u64,
+        action: RowAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(server) = self.clip_row_server(row, cx) {
+            let id = row & !super::replay::CLIP_ROW;
+            server.update(cx, |server, cx| server.stopped_clip(id, action, window, cx));
+        }
+    }
+
+    /// The rows the transfer stack has.
+    #[cfg(test)]
+    pub(super) fn transfer_rows(&self, cx: &App) -> usize {
+        self.downloads
+            .stack
+            .as_ref()
+            .map_or(0, |stack| stack.read(cx).rows().len())
+    }
+
     /// Cancel on a row of the transfer stack: a clip's upload, or a download.
-    fn cancel_transfer(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub(super) fn cancel_transfer(&mut self, id: u64, cx: &mut Context<Self>) {
         match id & super::replay::CLIP_ROW {
             0 => self.cancel_download(id, cx),
             _ => {
-                if let Some(core) = self.core(cx) {
+                if let Some(core) = self
+                    .clip_row_server(id, cx)
+                    .and_then(|server| server.read(cx).core())
+                {
                     core.cancel_clip_upload(id & !super::replay::CLIP_ROW);
                 }
             }

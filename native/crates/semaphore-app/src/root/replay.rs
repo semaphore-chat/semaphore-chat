@@ -412,7 +412,18 @@ impl ServerRoot {
         for sent in &self.replay.sending {
             self.toasts().dismiss(&local::notice_id(sent.id), cx);
         }
+        let had_rows = !self.replay.rows.is_empty();
         self.replay = Replay::default();
+        // The stack also holds other servers' rows, so nothing else may redraw it.
+        if had_rows {
+            cx.emit(ServerEvent::ClipRows);
+        }
+    }
+
+    /// The open capture dialog.
+    #[cfg(test)]
+    pub(super) fn capture_dialog(&self) -> Option<Entity<CaptureReplayDialog>> {
+        Some(self.replay.capture.as_ref()?.dialog.clone())
     }
 
     /// The clips' rows in the transfer stack.

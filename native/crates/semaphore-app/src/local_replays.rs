@@ -20,7 +20,7 @@
 
 use crate::runtime::Activity;
 use semaphore_core::Core;
-use semaphore_core::model::LocalReplayStatus;
+use semaphore_core::model::{LocalReplayStatus, VoiceStatus};
 use semaphore_media_livekit::{
     LiveKitEngine, ReplayKeep, ReplayOptions, ReplaySnapshot, ReplayState, ReplayStatus,
 };
@@ -279,6 +279,8 @@ struct Bound {
 
 pub struct LocalReplays {
     engine: Arc<dyn Recordings>,
+    /// Every server's core: the one holding the call is told of the recording.
+    cores: Mutex<Vec<Weak<Core>>>,
     recordings: PathBuf,
     /// This process's own folder of clips.
     clips: PathBuf,
@@ -496,6 +498,7 @@ impl LocalReplays {
     ) -> Arc<Self> {
         Arc::new(Self {
             engine,
+            cores: Mutex::default(),
             recordings: cache.join(RECORDINGS),
             clips: cache.join(CLIPS).join(std::process::id().to_string()),
             cache: cache.to_owned(),
@@ -529,27 +532,33 @@ impl LocalReplays {
     pub fn start(self: &Arc<Self>, core: Weak<Core>) {
         self.engine.set_voices(false);
         self.engine.record(Some(self.options()));
-        if let Some(core) = core.upgrade() {
-            core.set_local_replay(LocalReplayStatus::Off);
-        }
+        self.attach(core);
         let cache = self.cache.clone();
         self.drop_on.spawn_blocking(move || sweep_left(&cache));
         let replays = self.clone();
-        self.drop_on
-            .spawn(async move { replays.follow(core).await });
+        self.drop_on.spawn(async move { replays.follow().await });
     }
 
-    async fn follow(self: Arc<Self>, core: Weak<Core>) {
+    /// Another server's core. Told at once that replays are recorded here, so that it never
+    /// asks its server to buffer a share.
+    pub fn attach(&self, core: Weak<Core>) {
+        if let Some(core) = core.upgrade() {
+            core.set_local_replay(LocalReplayStatus::Off);
+        }
+        lock(&self.cores).push(core);
+        self.wake();
+    }
+
+    async fn follow(self: Arc<Self>) {
         let mut recording = true;
         loop {
             let idle = {
-                let Some(core) = core.upgrade() else {
-                    return;
-                };
-                if self.closed.load(Ordering::Relaxed) {
+                let cores: Vec<Arc<Core>> =
+                    lock(&self.cores).iter().filter_map(Weak::upgrade).collect();
+                if cores.is_empty() || self.closed.load(Ordering::Relaxed) {
                     return;
                 }
-                self.step(&core, &mut recording)
+                self.step(&cores, &mut recording)
             };
             if idle {
                 self.wake.notified().await;
@@ -569,9 +578,22 @@ impl LocalReplays {
 
     /// One look at the call and the recording. `recording`: whether the engine is switched on.
     /// `true` when there is nothing to look at until woken: no call and no dialog.
-    fn step(&self, core: &Core, recording: &mut bool) -> bool {
-        let in_call = core.voice().room.is_some();
-        let allowed = !in_call || core.local_replay_allowed();
+    fn step(&self, cores: &[Arc<Core>], recording: &mut bool) -> bool {
+        // The core that holds the call. While it moves to another server both have a room:
+        // the one still connected holds it.
+        let rooms = || cores.iter().filter(|core| core.voice().room.is_some());
+        let call = rooms()
+            .find(|core| {
+                matches!(
+                    core.voice().status,
+                    VoiceStatus::Connected | VoiceStatus::Reconnecting
+                )
+            })
+            .or_else(|| rooms().next())
+            // With one server it is told of the recording in a call or not.
+            .or_else(|| cores.first().filter(|_| cores.len() == 1));
+        let in_call = call.is_some_and(|core| core.voice().room.is_some());
+        let allowed = !in_call || call.is_some_and(|core| core.local_replay_allowed());
         if allowed != *recording {
             *recording = allowed;
             self.engine.record(allowed.then(|| self.options()));
@@ -590,9 +612,16 @@ impl LocalReplays {
                 LocalReplayStatus::Off
             }
         };
-        if core.local_replay() != Some(status) {
-            core.set_local_replay(status);
-            self.activity.bump();
+        for core in cores {
+            // Every other server's ends here.
+            let status = match call {
+                Some(call) if Arc::ptr_eq(call, core) => status,
+                _ => LocalReplayStatus::Off,
+            };
+            if core.local_replay() != Some(status) {
+                core.set_local_replay(status);
+                self.activity.bump();
+            }
         }
         self.look(&now);
         !in_call && lock(&self.watching).is_none()

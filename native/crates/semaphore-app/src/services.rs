@@ -161,15 +161,26 @@ impl Services {
 
     /// Ends this server's driver and socket. The other servers' go on.
     pub fn close(&self) {
-        if let Some(replays) = &self.local_replays {
-            replays.close();
-        }
         self.stack.close();
     }
 
-    /// Stops the runtime every server shares, then waits for the secret store: after every
-    /// server's [`close`](Self::close).
+    /// Records replays on this computer for every server here: one recording, which follows
+    /// whichever server holds the call.
+    pub(crate) fn record_replays(&mut self, replays: Arc<LocalReplays>) {
+        replays.start(Arc::downgrade(&self.core));
+        for other in &mut self.others {
+            replays.attach(Arc::downgrade(&other.services.core));
+            other.services.local_replays = Some(replays.clone());
+        }
+        self.local_replays = Some(replays);
+    }
+
+    /// Closes the recording and stops the runtime every server shares, then waits for the secret
+    /// store: after every server's [`close`](Self::close).
     pub fn stop(&self) {
+        if let Some(replays) = &self.local_replays {
+            replays.close();
+        }
         let runtime = self.runtime.lock().take();
         if let Some(runtime) = runtime {
             runtime.shutdown_timeout(Duration::from_secs(2));
@@ -395,8 +406,7 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
             if crate::local_replays::switched_on() {
                 let replays =
                     LocalReplays::new(engine.clone(), &cache_dir, handle.clone(), activity.clone());
-                replays.start(Arc::downgrade(&services.core));
-                services.local_replays = Some(replays);
+                services.record_replays(replays);
             } else {
                 // What was recorded while the switch was on doesn't stay.
                 handle.spawn_blocking(move || crate::local_replays::sweep_left(&cache_dir));
