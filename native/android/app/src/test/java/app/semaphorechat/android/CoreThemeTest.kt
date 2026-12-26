@@ -33,7 +33,7 @@ class CoreThemeTest {
 
     private fun palette(frame: UInt) = DerivedPalette(
         ground, ground, ground, ground, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, ground, ground,
-        ground, ground, ground, ground, ground, ground, ground, frame, frame, ground,
+        ground, ground, ground, ground, ground, ground, ground, ground, frame, frame, ground,
     )
 
     private fun picks(frame: UInt) = ThemePicks(ThemeMode.DARK, false, palette(frame), palette(frame))
