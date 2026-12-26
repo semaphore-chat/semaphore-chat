@@ -1,117 +1,100 @@
 ---
 title: Tour
-description: See Semaphore Chat in action — a short video tour and screenshots of chat, threads, voice, DMs, communities, mobile and themes.
+description: See Semaphore Chat in the desktop and Android apps, with chat, voice and video, screen sharing, replay clips, roles and themes.
 ---
 
 # Tour
 
-A quick look at Semaphore Chat before you install it. Everything below was captured from the real app UI running against demo data (see [Regenerating screenshots](contributing/regenerating-screenshots.md) for how it is made).
+A quick look at Semaphore Chat before you install it. These pictures show the desktop app and the Android app with a made-up community.
 
-<video controls muted playsinline preload="metadata" width="100%"
-  poster="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/video/tour-poster.webp"
-  aria-label="A guided tour: sending a message and adding a reaction in a channel, opening a thread, replying to a direct message, sending a GIF from the GIF picker on a phone, a voice channel with people speaking, and the light theme with the voice bar.">
-  <source src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/video/tour.mp4" type="video/mp4">
-  Your browser can't play this video. <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/video/tour.mp4">Download the tour (MP4)</a>.
-</video>
-
-Click any screenshot to open it full size; swipe or use the arrow keys to move through a section.
+Click any picture to open it full size; swipe or use the arrow keys to move through a section.
 
 ## Chat
 
-Real-time text channels with mentions, reactions, link previews, code blocks, image attachments, GIFs and read receipts.
+Talk in channels, start threads and send direct messages.
 
 <div class="grid tour-desktop" markdown>
 
-![The #general channel of the Couch Co-op community on desktop: a mention, a game screenshot with emoji reactions, an animated GIF, and the member list grouped by role with online status.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-desktop.webp){ loading=lazy data-gallery="chat" data-title="Text channels with images, GIFs, reactions and mentions" }
+![A community channel with photos, reactions, roles in the member list and who is in voice.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/chat.webp){ loading=lazy data-gallery="chat" data-title="Share photos, react and see who is in voice." }
 
-![The inbox on desktop, listing direct messages, a group chat, a mention and thread replies.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/notifications-desktop.webp){ loading=lazy data-gallery="chat" data-title="Mentions, replies and DMs in one inbox" }
+![A side conversation open beside the channel.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/thread.webp){ loading=lazy data-gallery="chat" data-title="Reply in a thread without crowding the channel." }
+
+![A conversation with the friend's profile beside it and the inbox on the left.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/dm.webp){ loading=lazy data-gallery="chat" data-title="Message a friend with their profile beside the conversation." }
 
 </div>
 
-## Threads & replies
+## Voice and video
+
+Drop into a voice room, turn your camera on and share your screen.
 
 <div class="grid tour-desktop" markdown>
 
-![A thread about Friday's game night open beside the #general channel, with five replies.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/thread-desktop.webp){ loading=lazy data-gallery="threads" data-title="Threads keep side conversations out of the main channel" }
+![Four cameras on (pets, dinner, views), one person with the camera off, two speaking.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/cameras.webp){ loading=lazy data-gallery="voice" data-title="See who is speaking while cameras are on." }
+
+![A friend's game, spotlight layout, with who else is live in the sidebar.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/screen.webp){ loading=lazy data-gallery="voice" data-title="Watch a friend play while you talk." }
 
 </div>
+
+## Replay clips
+
+Save the last few minutes of a shared screen and keep the good ones.
+
+<div class="grid tour-desktop" markdown>
+
+![Four saved replay clips, public or private.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/clips.webp){ loading=lazy data-gallery="clips" data-title="Keep your clips private or show them on your profile." }
+
+</div>
+
+## Communities
+
+Give people roles and choose what each role can do.
+
+<div class="grid tour-desktop" markdown>
+
+![Editing a community role: name color and permissions.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/roles.webp){ loading=lazy data-gallery="communities" data-title="Set a role's name color and permissions." }
+
+</div>
+
+## Make it yours
+
+Pick a theme and a color, in dark or light mode.
+
+<div class="grid tour-desktop" markdown>
+
+![Appearance settings with the built-in themes and background colors.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/themes.webp){ loading=lazy data-gallery="themes" data-title="Choose a theme and a background color." }
+
+![The same channel in Red, light mode.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/light-chat.webp){ loading=lazy data-gallery="themes" data-title="Chat in light mode with a red accent." }
+
+![The camera room in light mode, Sky Blue.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/light-cameras.webp){ loading=lazy data-gallery="themes" data-title="Use light mode in voice rooms too." }
+
+</div>
+
+## Android
+
+Take your communities with you in the Android app.
 
 <div class="grid tour-phones" markdown>
 
-![The Friday thread open full screen on a phone, with five replies.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/thread-phone.webp){ loading=lazy data-gallery="threads" data-title="Threads open full screen on phones" }
+![Channels and voice rooms with the communities dock.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/phone-lounge.webp){ loading=lazy data-gallery="android" data-title="Switch communities and see who is in voice." }
+
+![A channel with photos and reactions.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/phone-chat.webp){ loading=lazy data-gallery="android" data-title="Read and react in your channels." }
+
+![A thread on a phone.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/phone-thread.webp){ loading=lazy data-gallery="android" data-title="Follow a thread on your phone." }
+
+![A voice room with speaking rings and call controls.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/phone-voice.webp){ loading=lazy data-gallery="android" data-title="Join a voice room and see who is speaking." }
+
+![Direct messages, groups and mentions in one list.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/phone-inbox.webp){ loading=lazy data-gallery="android" data-title="Catch up on messages and mentions in one list." }
 
 </div>
 
-## Voice & video
+## Picture credits
 
-Voice channels powered by LiveKit, with speaking indicators, screen sharing and call controls that stay with you as you move around the app.
+Some pictures show other people's art inside the app:
 
-<div class="grid tour-desktop" markdown>
+- [Big Buck Bunny, Landscape](https://commons.wikimedia.org/wiki/File:Big.Buck.Bunny.-.Landscape.png), (c) 2008 Blender Foundation / www.bigbuckbunny.org, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0), resized
+- [STK track 5](https://commons.wikimedia.org/wiki/File:STK_track_5.png), SuperTuxKart contributors, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), resized
+- [0 A.D. - Iberian curtain walls](https://commons.wikimedia.org/wiki/File:0_A.D._-_Iberian_curtain_walls.png), Wildfire Games, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0), cropped
+- [Xonotic 0.8.2 rocket](https://commons.wikimedia.org/wiki/File:Xonotic_0.8.2_rocket.jpg), Xonotic developers, [GPL](https://www.gnu.org/licenses/gpl.html), cropped
+- [Veloren 0.17 sunset](https://commons.wikimedia.org/wiki/File:Veloren-0.17-screenshot-sunset.jpg), screenshot by Antimundo, game art by the Veloren contributors, [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html)
 
-![The Squad Up voice channel on desktop: a stage of three participant tiles, two of them outlined because they are speaking, and the voice controls at the bottom.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/voice-desktop.webp){ loading=lazy data-gallery="voice" data-title="Drop-in voice channels, with speaking indicators and a persistent voice bar" }
-
-</div>
-
-<div class="grid tour-phones" markdown>
-
-![The Squad Up voice channel on a phone, with participant tiles and compact voice controls.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/voice-phone.webp){ loading=lazy data-gallery="voice" data-title="Voice on the go" }
-
-</div>
-
-## DMs
-
-<div class="grid tour-desktop" markdown>
-
-![A direct message conversation on desktop, with the inbox list showing unread counts and the other person's profile beside it.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-desktop.webp){ loading=lazy data-gallery="dms" data-title="Direct messages and group DMs, with unread badges" }
-
-</div>
-
-<div class="grid tour-phones" markdown>
-
-![The inbox on a phone: direct messages, a group chat, a mention and thread replies, with unread badges and previews.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dm-list-phone.webp){ loading=lazy data-gallery="dms" data-title="Your inbox at a glance" }
-
-</div>
-
-## Communities & roles
-
-Communities with text and voice channels, private channels, custom emoji, moderation tools and role-based permissions.
-
-<div class="grid tour-desktop" markdown>
-
-![The Roles page of the Lumen Studio community settings, listing the default Community Admin, Moderator and Member roles and the custom Release Manager and Designer roles, with their member and permission counts.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-roles-desktop.webp){ loading=lazy data-gallery="communities" data-title="Roles with granular permissions" }
-
-![The settings of Lumen Studio, a product team's community: the section list, and the Overview with its picture, banner, name and description.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-settings-desktop.webp){ loading=lazy data-gallery="communities" data-title="Community settings, members and roles" }
-
-</div>
-
-<div class="grid tour-phones" markdown>
-
-![The Couch Co-op member list on a phone, grouped by role (Community Admin, mods) and online status.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/members-phone.webp){ loading=lazy data-gallery="communities" data-title="Members grouped by role and online status" }
-
-</div>
-
-## Mobile & PWA
-
-The same app on your phone: install it to your home screen as a PWA and get push notifications.
-
-<div class="grid tour-phones" markdown>
-
-![The #general channel on a phone: a message with a thread, a game screenshot with reactions, an animated GIF and the message composer.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-phone.webp){ loading=lazy data-gallery="mobile" data-title="The same chat, built for phones" }
-
-![The Couch Co-op channel list on a phone, with unread channels marked and the people currently in the Squad Up and AFK voice channels.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-phone.webp){ loading=lazy data-gallery="mobile" data-title="Channel list with unread channels and who is in voice" }
-
-</div>
-
-## Themes
-
-Light and dark modes, 33 named themes, and custom background and accent colors.
-
-<div class="grid tour-desktop" markdown>
-
-![The #dev channel of Lumen Studio, a product team's community, in the light theme with a violet accent: a pull-request link preview, a code block and a five-reply thread.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-light-desktop.webp){ loading=lazy data-gallery="themes" data-title="Light and dark themes" }
-
-![A direct message conversation in the light theme.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-light-desktop.webp){ loading=lazy data-gallery="themes" data-title="Direct messages in the light theme" }
-
-![The "Launch crew" group direct message in the dark theme with a teal accent and vibrant intensity.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-accent-desktop.webp){ loading=lazy data-gallery="themes" data-title="Every accent color works in both modes" }
-
-</div>
+Photos and avatars are CC0 pictures from Wikimedia Commons. Community logos and plain color banners were drawn for this project.

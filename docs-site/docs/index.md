@@ -9,7 +9,7 @@ hide:
 
 Semaphore Chat is an open-source chat app you run yourself: text, voice, video, screen sharing and replay clips. Use the [native apps for Windows, Linux and Android](installation/desktop-app.md) or the web app.
 
-[![Semaphore Chat in action: a message is typed and sent in a community channel, a reaction is added, a thread opens, and then a voice channel shows people talking.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/video/hero.webp){ .no-lightbox loading=lazy }](tour.md)
+[![The desktop app on a community channel, with the Android app beside it.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/hero.webp){ .no-lightbox loading=lazy }](tour.md)
 
 [:material-play-circle: Take the tour](tour.md){ .md-button .md-button--primary }
 
