@@ -131,6 +131,7 @@ async fn the_server_is_told_and_only_those_who_allow_it_are_recorded() {
     let rules = handed(&rig);
     assert!(rules.accepted);
     assert_eq!(rules.people.iter().collect::<Vec<_>>(), ["ana"]);
+    assert_eq!(rules.left_out.iter().collect::<Vec<_>>(), ["cam", "old"]);
     assert_eq!(rules.refused.keys().collect::<Vec<_>>(), ["cam", "old"]);
     assert_eq!(rules.names["cam"], "cam name");
     assert_eq!(rules, rig.core.replay_voice_rules());
@@ -204,7 +205,7 @@ async fn after_the_socket_returns_the_list_is_read_again_before_anyone_is_record
     rig.settle().await;
     assert_eq!(told(&rig), [true, true]);
     assert_eq!(people(&rig), ["ben"]);
-    assert!(handed(&rig).refused.contains_key("ana"));
+    assert!(handed(&rig).left_out.contains("ana"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -248,12 +249,13 @@ async fn switching_a_permission_off_takes_them_out_at_once() {
     feed(&mut rig, updated("ana", false)).await;
     let first = handed(&rig);
     assert_eq!(first.people.iter().collect::<Vec<_>>(), ["ben"]);
-    assert!(first.refused.contains_key("ana"));
+    assert!(first.left_out.contains("ana") && first.refused.contains_key("ana"));
     assert_eq!(people(&rig), ["ben"]);
     // On and off again is a new refusal: what was recorded in between goes too.
     feed(&mut rig, updated("ana", true)).await;
     assert_eq!(people(&rig), ["ana", "ben"]);
-    assert!(handed(&rig).refused.is_empty());
+    assert!(handed(&rig).left_out.is_empty());
+    assert_eq!(handed(&rig).refused["ana"], first.refused["ana"]);
     feed(&mut rig, updated("ana", false)).await;
     assert!(handed(&rig).refused["ana"] > first.refused["ana"]);
 }
@@ -275,11 +277,11 @@ async fn a_refusal_counts_while_the_call_is_reconnecting() {
     let mut rig = keeping(vec![user("ana", true, false)]).await;
     report(&mut rig, VoiceStatus::Reconnecting).await;
     feed(&mut rig, updated("ana", false)).await;
-    assert!(handed(&rig).refused.contains_key("ana"));
+    assert!(handed(&rig).left_out.contains("ana"));
     feed(&mut rig, updated("ana", true)).await;
-    assert!(handed(&rig).refused.contains_key("ana"), "a yes waits");
+    assert!(handed(&rig).left_out.contains("ana"), "a yes waits");
     report(&mut rig, VoiceStatus::Connected).await;
-    assert!(handed(&rig).refused.is_empty());
+    assert!(handed(&rig).left_out.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -297,7 +299,7 @@ async fn joining_and_leaving_change_the_list_and_leaving_is_no_refusal() {
     )
     .await;
     assert_eq!(people(&rig), ["ben"]);
-    assert!(handed(&rig).refused.is_empty());
+    assert!(handed(&rig).refused.is_empty() && handed(&rig).left_out.is_empty());
     assert_eq!(handed(&rig).names["ana"], "ana name");
 }
 
@@ -375,4 +377,210 @@ async fn switched_off_while_refused_it_still_takes_back_and_stops_asking() {
         "no wait was sat out"
     );
     assert!(people(&rig).is_empty());
+}
+
+fn gone() -> RealtimeEvent {
+    RealtimeEvent::Disconnected {
+        reason: "gone".into(),
+    }
+}
+
+/// Sends, without letting the driver run, until the request is out.
+async fn sending_held(rig: &Rig) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    let (answer, hold) = oneshot::channel();
+    *rig.backend.hold_replay_voices.lock().unwrap() = Some(hold);
+    rig.core.set_keeps_voices(true);
+    let core = rig.core.clone();
+    let sending = tokio::spawn(async move {
+        core.run_until_idle().await;
+    });
+    while told(rig).is_empty() {
+        tokio::task::yield_now().await;
+    }
+    (answer, sending)
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_is_recorded_until_the_server_has_put_us_in_its_rooms() {
+    let mut rig = keeping(vec![user("ana", true, false)]).await;
+    feed(&mut rig, gone()).await;
+    feed(&mut rig, connected()).await;
+    assert!(people(&rig).is_empty() && handed(&rig).people.is_empty());
+    assert_eq!(told(&rig), [true]);
+    feed(&mut rig, subscribed()).await;
+    assert_eq!(people(&rig), ["ana"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_time_in_the_rooms_the_list_is_read_again() {
+    let mut rig = Rig::with_media();
+    *rig.backend.voice_users.lock().unwrap() = vec![user("ana", true, false)];
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    feed(&mut rig, connected()).await;
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    rig.core.set_keeps_voices(true);
+    rig.settle().await;
+    assert!(people(&rig).is_empty(), "not in the rooms yet");
+    // Changed while nobody told us.
+    *rig.backend.voice_users.lock().unwrap() = vec![user("ana", false, false)];
+    feed(&mut rig, subscribed()).await;
+    assert!(people(&rig).is_empty());
+    assert!(handed(&rig).left_out.contains("ana"));
+}
+
+/// The call hears "recording", then "not recording", and only then does the yes arrive.
+#[tokio::test(start_paused = true)]
+async fn a_mark_dropped_before_the_answer_arrives_is_said_again() {
+    let mut rig = rig_in_call(vec![user(ME, true, false), user("ana", true, false)]).await;
+    let (answer, sending) = sending_held(&rig).await;
+    for records in [true, false] {
+        rig.core
+            .ingest(changed("voiceChannelUserUpdated", user(ME, true, records)));
+        tokio::task::yield_now().await;
+    }
+    answer.send(()).unwrap();
+    sending.await.unwrap();
+    rig.settle().await;
+    assert_eq!(told(&rig), [true, true]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_no_followed_at_once_by_a_yes_still_reaches_the_engine() {
+    let mut rig = keeping(vec![user("ana", true, false)]).await;
+    rig.core.ingest(updated("ana", false));
+    rig.core.ingest(updated("ana", true));
+    rig.settle().await;
+    let rules = handed(&rig);
+    assert!(rules.refused.contains_key("ana"));
+    assert!(rules.left_out.is_empty());
+    assert_eq!(people(&rig), ["ana"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn who_is_missing_after_a_gap_counts_as_refusing() {
+    let mut rig = keeping(vec![user("ana", true, false), user("ben", true, false)]).await;
+    feed(&mut rig, gone()).await;
+    assert!(handed(&rig).refused.is_empty(), "not before the new list");
+    *rig.backend.voice_users.lock().unwrap() = vec![user("ben", true, false)];
+    rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
+    rig.settle().await;
+    let rules = handed(&rig);
+    assert_eq!(rules.refused.keys().collect::<Vec<_>>(), ["ana"]);
+    assert!(rules.left_out.contains("ana"));
+    assert_eq!(people(&rig), ["ben"]);
+}
+
+/// Leaves the call with voices still held, as with a capture dialog open.
+async fn left_holding(users: Vec<Value>) -> Rig {
+    let mut rig = keeping(users).await;
+    rig.core.leave_voice().await.unwrap();
+    rig.settle().await;
+    rig
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_no_after_we_left_the_call_still_counts_and_a_yes_never_does() {
+    let mut rig = left_holding(vec![user("ana", true, false), user("ben", true, false)]).await;
+    assert!(handed(&rig).refused.is_empty() && handed(&rig).people.is_empty());
+    let call = handed(&rig).call;
+    feed(&mut rig, updated("ana", false)).await;
+    let rules = handed(&rig);
+    assert_eq!(rules.refused.keys().collect::<Vec<_>>(), ["ana"]);
+    assert_eq!(rules.call, call, "still that call's");
+    feed(&mut rig, updated("ana", true)).await;
+    assert!(handed(&rig).left_out.contains("ana") && handed(&rig).people.is_empty());
+    // Someone leaving, heard, deletes nothing.
+    feed(
+        &mut rig,
+        changed("voiceChannelUserLeft", user("ben", true, false)),
+    )
+    .await;
+    assert!(!handed(&rig).refused.contains_key("ben"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn once_the_room_we_left_cannot_be_heard_everyone_recorded_there_is_deleted() {
+    // The socket goes.
+    let mut rig = left_holding(vec![user("ana", true, false)]).await;
+    feed(&mut rig, gone()).await;
+    assert!(handed(&rig).refused.contains_key("ana"));
+
+    // The server no longer lets us read the room.
+    let mut rig = left_holding(vec![user("ana", true, false)]).await;
+    *rig.backend.voice_presence_error.lock().unwrap() = Some(refusal(403));
+    feed(
+        &mut rig,
+        event(
+            "privateChannelRemoved",
+            json!({ "communityId": COMMUNITY, "channelId": VOICE }),
+        ),
+    )
+    .await;
+    assert!(handed(&rig).refused.contains_key("ana"));
+
+    // Signed out.
+    let mut rig = left_holding(vec![user("ana", true, false)]).await;
+    rig.core.sign_out().await.unwrap();
+    rig.settle().await;
+    assert!(handed(&rig).refused.contains_key("ana"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_before_the_list_is_read_after_a_gap_deletes_everyone_recorded() {
+    let mut rig = keeping(vec![user("ana", true, false)]).await;
+    feed(&mut rig, gone()).await;
+    rig.core.leave_voice().await.unwrap();
+    rig.settle().await;
+    assert!(handed(&rig).refused.contains_key("ana"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_held_voices_a_room_we_left_is_not_followed() {
+    let mut rig = keeping(vec![user("ana", true, false)]).await;
+    rig.core.set_keeps_voices(false);
+    rig.core.leave_voice().await.unwrap();
+    rig.settle().await;
+    feed(&mut rig, gone()).await;
+    feed(&mut rig, updated("ana", false)).await;
+    assert!(handed(&rig).refused.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_call_deletes_whoever_the_last_one_recorded() {
+    let mut rig = keeping(vec![user("ana", true, false)]).await;
+    let first = handed(&rig).call;
+    *rig.backend.voice_users.lock().unwrap() = vec![user("ben", true, false)];
+    let other = "00000000-0000-4000-8000-000000000002";
+    rig.core.join_voice(other.into()).await.unwrap();
+    rig.settle().await;
+    let rules = handed(&rig);
+    assert!(rules.refused.contains_key("ana"));
+    assert!(
+        !rules.left_out.contains("ana"),
+        "that list is the last call's"
+    );
+    assert_ne!(rules.call, first);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_without_the_request_is_asked_again_only_on_a_change() {
+    let mut rig = rig_in_call(vec![user("ana", true, false)]).await;
+    rig.backend
+        .replay_voice_errors
+        .lock()
+        .unwrap()
+        .push_back(refusal(404));
+    rig.core.set_keeps_voices(true);
+    rig.settle().await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    rig.settle().await;
+    assert_eq!(told(&rig), [true]);
+    assert!(people(&rig).is_empty());
+    report(&mut rig, VoiceStatus::Reconnecting).await;
+    report(&mut rig, VoiceStatus::Connected).await;
+    assert_eq!(told(&rig), [true, true]);
 }

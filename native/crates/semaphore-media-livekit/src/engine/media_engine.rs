@@ -46,6 +46,10 @@ impl MediaEngine for LiveKitEngine {
         self.apply_replay_rules(rules);
     }
 
+    fn delete_replay_voices(&self, rules: &ReplayVoiceRules) {
+        self.delete_refused(rules);
+    }
+
     fn set_deafened(&self, deafened: bool) {
         LiveKitEngine::set_deafened(self, deafened);
     }

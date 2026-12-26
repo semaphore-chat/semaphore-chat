@@ -504,8 +504,14 @@ impl MediaEngine for CallHandle {
     }
 
     fn set_replay_rules(&self, rules: &ReplayVoiceRules) {
-        // Only the core whose call the engine is in may say who is recorded.
-        self.order(|_| {}, |engine| engine.set_replay_rules(rules));
+        // Only the core whose call the engine is in may say who is recorded. Another's "no"
+        // still deletes: it may be of a recording a dialog holds.
+        let _order = lock(&self.slot.order);
+        if self.live() {
+            self.slot.engine.set_replay_rules(rules);
+        } else {
+            self.slot.engine.delete_replay_voices(rules);
+        }
     }
 
     fn set_deafened(&self, deafened: bool) {

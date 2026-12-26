@@ -91,6 +91,10 @@ impl Shared {
     }
 }
 
+/// How often a voice's failed delete is tried again, and the first wait before it.
+const DELETE_RETRIES: u32 = 4;
+const DELETE_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Keeps the last ten minutes of a recording on disk as small rolling files.
 pub struct Recorder {
     shared: Arc<Shared>,
@@ -255,6 +259,28 @@ impl Recorder {
         if let Ok(mut store) = self.shared.store.lock() {
             store.forget_person(person);
         }
+        self.retry_deletes();
+    }
+
+    /// Tries a voice's failed delete again a few times, a little later each time, without the
+    /// store's lock while waiting.
+    fn retry_deletes(&self) {
+        for attempt in 0..DELETE_RETRIES {
+            let done = self
+                .shared
+                .store
+                .lock()
+                .map_or(true, |mut store| store.retry_deletes());
+            if done {
+                return;
+            }
+            std::thread::sleep(DELETE_PAUSE * (1 << attempt));
+        }
+        if let Ok(mut store) = self.shared.store.lock()
+            && !store.retry_deletes()
+        {
+            log::error!("replay: a voice's file stays on disk until the recording's folder goes");
+        }
     }
 
     /// [`Recorder::forget`] for every other person, for good: nothing more of theirs is taken,
@@ -278,6 +304,7 @@ impl Recorder {
         if let Ok(mut store) = self.shared.store.lock() {
             store.forget_people();
         }
+        self.retry_deletes();
     }
 
     /// [`Recorder::forget`] for the user's own microphone, until [`Recorder::allow_mic`].
@@ -300,6 +327,7 @@ impl Recorder {
         if let Ok(mut store) = self.shared.store.lock() {
             store.forget_mic();
         }
+        self.retry_deletes();
     }
 
     /// Start recording the microphone again after [`Recorder::forget_mic`].

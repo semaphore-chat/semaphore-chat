@@ -21,14 +21,17 @@ const SOUND_QUEUE: usize = 512;
 /// A voice that sends nothing for this long has its tail written.
 const IDLE: Duration = Duration::from_millis(200);
 
+/// Where the worker says it is done, with the recording it did it in.
+pub(crate) type Done = SyncSender<Arc<Recorder>>;
+
 pub(crate) enum Msg {
     Sound(Sound),
     /// Delete one person's voice.
-    Forget(String, SyncSender<()>),
+    Forget(String, Done),
     /// The mic was switched off: delete it.
-    MicOff(SyncSender<()>),
+    MicOff(Done),
     /// Other people were switched off: delete every one of theirs.
-    PeopleOff(SyncSender<()>),
+    PeopleOff(Done),
     /// Write the whole packets that wait, and hand out the files with the recorder that holds
     /// them.
     Snapshot(SyncSender<Option<(Snapshot, Arc<Recorder>)>>),
@@ -302,15 +305,15 @@ fn work(
             }
             Ok(Msg::Forget(person, done)) => {
                 voices.forget(&person);
-                let _ = done.send(());
+                let _ = done.send(recorder.clone());
             }
             Ok(Msg::MicOff(done)) => {
                 voices.forget_mic();
-                let _ = done.send(());
+                let _ = done.send(recorder.clone());
             }
             Ok(Msg::PeopleOff(done)) => {
                 voices.forget_all();
-                let _ = done.send(());
+                let _ = done.send(recorder.clone());
             }
             Ok(Msg::Snapshot(answer)) => {
                 voices.write_whole_packets();

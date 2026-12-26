@@ -4,7 +4,8 @@ mod common;
 
 use common::*;
 use semaphore_core::model::{
-    PushedCallRing, ScreenShareRequest, ViewKey, VoiceJoinOptions, VoiceStatus, VoiceView,
+    PushedCallRing, ReplayVoiceRules, ScreenShareRequest, ViewKey, VoiceJoinOptions, VoiceStatus,
+    VoiceView,
 };
 use semaphore_core::platform::{CoreError, MediaEngine, MicStart};
 use semaphore_core::servers::{CallHandle, CallSlot};
@@ -622,4 +623,27 @@ async fn a_closed_handle_leaves_its_call_and_no_one_elses() {
     pressed(&next, UNMUTED);
     connect(&next).await.unwrap();
     assert!(two.number() > number);
+}
+
+/// Its "no" may be about a recording still held, so that part does reach the engine.
+#[tokio::test]
+async fn a_server_without_the_call_cannot_change_who_is_recorded() {
+    let engine = Arc::new(FakeMedia::default());
+    let slot = CallSlot::new(engine.clone() as Arc<dyn MediaEngine>);
+    let (holder, other) = (slot.handle(), slot.handle());
+    pressed(&holder, UNMUTED);
+    connect(&holder).await.unwrap();
+    let rules = |person: &str| ReplayVoiceRules {
+        accepted: true,
+        people: [person.to_owned()].into(),
+        ..ReplayVoiceRules::default()
+    };
+
+    other.set_replay_rules(&rules("ana"));
+    assert!(engine.replay_rules.lock().unwrap().is_empty());
+    assert_eq!(engine.replay_deletes.lock().unwrap().len(), 1);
+
+    holder.set_replay_rules(&rules("ben"));
+    assert_eq!(*engine.replay_rules.lock().unwrap(), [rules("ben")]);
+    assert_eq!(engine.replay_deletes.lock().unwrap().len(), 1);
 }

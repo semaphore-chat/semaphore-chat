@@ -5,7 +5,7 @@
 //! Off by default: then no encoder is tapped, no layer is kept on and no sound is copied.
 
 use super::*;
-use crate::replay::{KeepSlot, Msg, ReplayState, Session};
+use crate::replay::{Done, KeepSlot, Msg, ReplayState, Session};
 use livekit::webrtc::native::encoder_tap::EncoderTap;
 use semaphore_core::model::ReplayVoiceRules;
 use semaphore_replay::{ClipOptions, ClipSound, Limits, Recorder, Snapshot, Sounds, Track};
@@ -14,6 +14,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::Duration;
+
+type LeftOut = Arc<Mutex<BTreeSet<String>>>;
 
 /// Where recordings go and how much they keep.
 #[derive(Debug, Clone)]
@@ -51,7 +53,7 @@ pub struct ReplaySnapshot {
     pub files: Arc<Snapshot>,
     /// The volume each recorded person was played at when this was taken, in percent.
     pub volumes: HashMap<String, u32>,
-    left_out: Arc<Mutex<BTreeSet<String>>>,
+    left_out: LeftOut,
     _recorder: Arc<Recorder>,
 }
 
@@ -152,8 +154,10 @@ pub(super) struct ReplayControl {
     others: bool,
     /// The refusals already acted on, by person ([`ReplayVoiceRules::refused`]).
     refused: BTreeMap<String, u64>,
-    /// Who the snapshots say was left out.
-    left_out: Arc<Mutex<BTreeSet<String>>>,
+    /// Which call ([`ReplayVoiceRules::call`]) the engine is in, 0 while it hasn't been told.
+    call: u64,
+    /// Who each call's snapshots say was left out. A call's list lasts as long as it is held.
+    left_out: HashMap<u64, LeftOut>,
     session: Option<Session>,
     /// Why the share that runs has no recording, or how the last one ended.
     last: ReplayState,
@@ -164,6 +168,19 @@ pub(super) struct ReplayControl {
 }
 
 impl ReplayControl {
+    /// The current call's list.
+    fn left_out(&mut self) -> LeftOut {
+        self.left_out.entry(self.call).or_default().clone()
+    }
+
+    /// The engine's call is over: what comes next starts a list of its own, and those that
+    /// snapshots hold stay as they are.
+    pub(super) fn end_call(&mut self) {
+        self.call = 0;
+        self.left_out.remove(&0);
+        self.left_out.retain(|_, list| Arc::strong_count(list) > 1);
+    }
+
     /// Stops the running recording, if any, without waiting for it.
     fn stop(&mut self) -> bool {
         let Some(session) = self.session.take() else {
@@ -187,7 +204,6 @@ impl LiveKitEngine {
         let off = options.is_none();
         lock(&self.inner.replay).options = options;
         if off {
-            self.inner.replay_taps.clear_allowed();
             self.inner.replay_stop();
             lock(&self.inner.replay).last = ReplayState::Off;
         }
@@ -236,32 +252,24 @@ impl LiveKitEngine {
         &self,
         on: bool,
         set: impl FnOnce(&mut ReplayControl, &crate::replay::Taps),
-        off: fn(SyncSender<()>) -> Msg,
+        off: fn(Done) -> Msg,
         forget_ended: fn(&Recorder),
     ) {
         // Only the queue is taken under the lock: the worker takes the lock too.
-        let (queue, current) = {
+        let queue = {
             let mut replay = lock(&self.inner.replay);
             set(&mut replay, &self.inner.replay_taps);
             if on {
                 return;
             }
-            let session = replay.session.as_ref();
-            (
-                session.map(Session::queue),
-                session.and_then(Session::recorder),
-            )
+            replay.session.as_ref().map(Session::queue)
         };
-        if let Some(queue) = queue {
-            let (done, answer) = sync_channel(1);
-            if queue.send(off(done)).is_ok() {
-                let _ = answer.recv();
-            }
-        }
+        // The worker answers with the recording it has seen to, however late that opened.
+        let seen_to = queue.and_then(|queue| ask(&queue, off));
         for recorder in self.inner.replay_taps.recorders() {
-            if !current
+            if !seen_to
                 .as_ref()
-                .is_some_and(|current| Arc::ptr_eq(current, &recorder))
+                .is_some_and(|seen_to| Arc::ptr_eq(seen_to, &recorder))
             {
                 forget_ended(&recorder);
             }
@@ -272,17 +280,23 @@ impl LiveKitEngine {
     /// what is stored of someone who refuses is deleted on a thread of its own.
     pub(super) fn apply_replay_rules(&self, rules: &ReplayVoiceRules) {
         self.set_replay_people(rules.people.iter().cloned().collect());
-        let newly: Vec<String> = {
+        lock(&self.inner.replay).call = rules.call;
+        self.delete_refused(rules);
+    }
+
+    /// Takes what `rules` says of who refused: their list in that call's snapshots, and the
+    /// deleting of what is stored of them. Nothing about who is recorded changes.
+    pub(super) fn delete_refused(&self, rules: &ReplayVoiceRules) {
+        let newly: Vec<(String, u64)> = {
             let mut replay = lock(&self.inner.replay);
-            *lock(&replay.left_out) = rules.refused.keys().cloned().collect();
-            let newly = rules
+            let list = replay.left_out.entry(rules.call).or_default().clone();
+            *lock(&list) = rules.left_out.clone();
+            rules
                 .refused
                 .iter()
                 .filter(|(person, n)| replay.refused.get(*person) != Some(n))
-                .map(|(person, _)| person.clone())
-                .collect();
-            replay.refused = rules.refused.clone();
-            newly
+                .map(|(person, n)| (person.clone(), *n))
+                .collect()
         };
         if newly.is_empty() {
             return;
@@ -295,24 +309,23 @@ impl LiveKitEngine {
                 .map(Session::queue),
             taps.recorders(),
         );
-        if queue.is_none() && recorders.is_empty() {
-            return;
-        }
+        let people: Vec<String> = newly.iter().map(|(person, _)| person.clone()).collect();
         let spawned = std::thread::Builder::new()
             .name("replay-forget".into())
             .spawn(move || {
-                for person in newly {
+                for person in people {
                     forget_person(queue.as_ref(), &recorders, &person);
                 }
             });
-        if let Err(error) = spawned {
-            log::warn!(target: "voice", "replay: couldn't delete a voice: {error}");
+        match spawned {
+            // Noted only now, so one that couldn't start is tried at the next rules.
+            Ok(_) => lock(&self.inner.replay).refused.extend(newly),
+            Err(error) => log::warn!(target: "voice", "replay: couldn't delete a voice: {error}"),
         }
     }
 
     /// Who may be recorded, by identity: anyone else is left out. The list is for one call: it
-    /// is emptied when the call ends, when another is joined and when recording is switched off,
-    /// so set it once in the call. Leaving someone out here keeps what is stored of them;
+    /// is emptied when the call ends and when another is joined, so set it once in the call. Leaving someone out here keeps what is stored of them;
     /// [`Self::forget_replay_person`] deletes it.
     pub fn set_replay_people(&self, people: HashSet<String>) {
         self.inner.replay_taps.set_allowed(people);
@@ -346,20 +359,21 @@ impl LiveKitEngine {
             files,
             recorder,
             &self.inner.mixer,
-            lock(&self.inner.replay).left_out.clone(),
+            lock(&self.inner.replay).left_out(),
         ))
     }
 
     /// Asks for `recording`'s files as its end will leave them. `None` when it isn't the one
     /// that runs.
     pub fn replay_keep(&self, recording: u64) -> Option<ReplayKeep> {
-        let replay = lock(&self.inner.replay);
+        let mut replay = lock(&self.inner.replay);
+        let left_out = replay.left_out();
         let session = replay.session.as_ref()?;
         (session.id() == recording).then(|| ReplayKeep {
             recording,
             slot: session.keep(),
             mixer: self.inner.mixer.clone(),
-            left_out: replay.left_out.clone(),
+            left_out,
         })
     }
 
@@ -515,17 +529,25 @@ impl Inner {
     }
 }
 
+/// Has the worker do something, and waits for the recording it did it in.
+fn ask(queue: &SyncSender<Msg>, what: impl FnOnce(Done) -> Msg) -> Option<Arc<Recorder>> {
+    let (done, answer) = sync_channel(1);
+    queue.send(what(done)).ok()?;
+    answer.recv().ok()
+}
+
 /// Deletes what is stored of `person`: through the running recording's worker first, which holds
-/// their unwritten sound.
+/// their unwritten sound. That recording is left to it: deleting there again could take, and
+/// bar, what they say after allowing it again.
 fn forget_person(queue: Option<&SyncSender<Msg>>, recorders: &[Arc<Recorder>], person: &str) {
-    if let Some(queue) = queue {
-        let (done, answer) = sync_channel(1);
-        if queue.send(Msg::Forget(person.to_owned(), done)).is_ok() {
-            let _ = answer.recv();
-        }
-    }
+    let seen_to = queue.and_then(|queue| ask(queue, |done| Msg::Forget(person.to_owned(), done)));
     for recorder in recorders {
-        recorder.forget(person);
+        if !seen_to
+            .as_ref()
+            .is_some_and(|seen_to| Arc::ptr_eq(seen_to, recorder))
+        {
+            recorder.forget(person);
+        }
     }
 }
 
@@ -799,10 +821,13 @@ mod tests {
             .collect()
     }
 
+    /// Call 1's rules, with `refused` refusing now.
     fn rules(people: &[&str], refused: &[(&str, u64)]) -> ReplayVoiceRules {
         ReplayVoiceRules {
+            call: 1,
             accepted: true,
             people: people.iter().map(|p| (*p).to_owned()).collect(),
+            left_out: refused.iter().map(|(p, _)| (*p).to_owned()).collect(),
             refused: refused.iter().map(|(p, n)| ((*p).to_owned(), *n)).collect(),
             ..ReplayVoiceRules::default()
         }
@@ -1092,31 +1117,132 @@ mod tests {
     }
 
     #[test]
-    fn the_list_of_people_lasts_one_call_and_ends_with_recording_off() {
+    fn the_list_of_people_lasts_one_call() {
         let folder = Folder::new("list");
         let engine = sharing();
         voices(&engine, true);
-        for call_ended in [true, false] {
-            engine.set_replay_recording(Some(folder.options()));
-            engine.set_replay_people(["ana".to_owned()].into());
-            if call_ended {
-                engine.inner.end_media();
-                let (mic_tx, _mic_rx) = mpsc::channel(1);
-                engine.inner.start_audio(mic_tx);
-            } else {
-                engine.set_replay_recording(None);
-                engine.set_replay_recording(Some(folder.options()));
-            }
-            record(&engine);
-            start_share_sound(&engine);
-            speak(&person(&engine, "ana"));
-            let now = half_a_second_more(&engine);
-            assert!(
-                !tracks(&now).contains(&Track::Person("ana".into())),
-                "call_ended={call_ended}"
-            );
-            engine.inner.end_share();
+        engine.set_replay_recording(Some(folder.options()));
+        engine.set_replay_people(["ana".to_owned()].into());
+        engine.inner.end_media();
+        let (mic_tx, _mic_rx) = mpsc::channel(1);
+        engine.inner.start_audio(mic_tx);
+        record(&engine);
+        start_share_sound(&engine);
+        speak(&person(&engine, "ana"));
+        let now = half_a_second_more(&engine);
+        assert!(!tracks(&now).contains(&Track::Person("ana".into())));
+    }
+
+    /// Core says its rules only when they change, so the engine keeps them.
+    #[test]
+    fn recording_off_and_on_in_a_call_keeps_who_may_be_recorded() {
+        let folder = Folder::new("again");
+        let engine = sharing();
+        engine.set_replay_recording(Some(folder.options()));
+        voices(&engine, true);
+        engine.apply_replay_rules(&rules(&["ana"], &[]));
+        engine.set_replay_recording(None);
+        engine.set_replay_recording(Some(folder.options()));
+        record(&engine);
+        start_share_sound(&engine);
+        speak(&person(&engine, "ana"));
+        has(&engine, Track::Person("ana".into()));
+    }
+
+    #[test]
+    fn others_off_while_the_recording_opens_can_be_switched_on_again() {
+        let folder = Folder::new("opening");
+        let engine = sharing();
+        engine.set_replay_recording(Some(folder.options()));
+        voices(&engine, true);
+        engine.apply_replay_rules(&rules(&["ana"], &[]));
+        record(&engine);
+        engine.set_replay_others(false);
+        start_share_sound(&engine);
+        drop(half_a_second_more(&engine));
+        engine.set_replay_others(true);
+        speak(&person(&engine, "ana"));
+        has(&engine, Track::Person("ana".into()));
+    }
+
+    #[test]
+    fn a_held_snapshot_keeps_its_own_calls_left_out() {
+        let folder = Folder::new("left-out");
+        let engine = sharing();
+        engine.set_replay_recording(Some(folder.options()));
+        voices(&engine, true);
+        engine.apply_replay_rules(&rules(&["ana"], &[("cam", 1)]));
+        record(&engine);
+        start_share_sound(&engine);
+        let held = half_a_second_more(&engine);
+        assert_eq!(held.recorded(0, u64::MAX).left_out, ["cam"]);
+        engine.inner.end_media();
+        let next = ReplayVoiceRules {
+            call: 2,
+            ..rules(&[], &[("dan", 2)])
+        };
+        engine.apply_replay_rules(&next);
+        assert_eq!(held.recorded(0, u64::MAX).left_out, ["cam"]);
+        // A later "no" from the first call still shows in it.
+        engine.delete_refused(&rules(&[], &[("cam", 1), ("eve", 3)]));
+        assert_eq!(held.recorded(0, u64::MAX).left_out, ["cam", "eve"]);
+    }
+
+    #[test]
+    fn a_refusal_from_a_server_without_the_call_deletes_and_allows_nobody() {
+        let folder = Folder::new("elsewhere");
+        let engine = sharing();
+        engine.set_replay_recording(Some(folder.options()));
+        voices(&engine, true);
+        engine.apply_replay_rules(&rules(&["ana"], &[]));
+        record(&engine);
+        let ana = Track::Person("ana".into());
+        speak(&person(&engine, "ana"));
+        let held = has(&engine, ana.clone());
+        let other = ReplayVoiceRules {
+            call: 7,
+            ..rules(&["ben"], &[("ana", 9)])
+        };
+        engine.delete_refused(&other);
+        let deadline = Instant::now() + WAIT;
+        while last(&held, &ana).is_some() {
+            assert!(Instant::now() < deadline, "ana stays");
+            std::thread::sleep(Duration::from_millis(10));
         }
+        speak(&person(&engine, "ben"));
+        let now = has(&engine, Track::Mic);
+        assert!(!tracks(&now).contains(&Track::Person("ben".into())));
+    }
+
+    /// The worker has forgotten her; what she says next must not be lost to a second delete.
+    #[test]
+    fn the_running_recording_is_left_to_its_worker() {
+        let folder = Folder::new("toggle");
+        let recorder = Arc::new(Recorder::open(&folder.0, folder.options().limits).expect("opens"));
+        let (queue, messages) = sync_channel(1);
+        let worker = {
+            let recorder = recorder.clone();
+            std::thread::spawn(move || {
+                let Ok(Msg::Forget(person, done)) = messages.recv() else {
+                    panic!("not asked to forget");
+                };
+                recorder.forget(&person);
+                // Her sound from after the "yes", before anyone hears the worker is done.
+                recorder.allow(&person);
+                let at = crate::replay::now_us() as u64;
+                recorder.push_audio(at, Track::Person(person), 48_000, 1, &[1, 2, 3]);
+                done.send(recorder.clone()).expect("waited for");
+            })
+        };
+        forget_person(Some(&queue), std::slice::from_ref(&recorder), "ana");
+        worker.join().expect("the worker");
+        let tracks: Vec<Track> = recorder
+            .snapshot()
+            .into_iter()
+            .flat_map(|snapshot| snapshot.tracks())
+            .map(|t| t.track)
+            .collect();
+        assert_eq!(tracks, [Track::Person("ana".into())]);
     }
 
     #[test]

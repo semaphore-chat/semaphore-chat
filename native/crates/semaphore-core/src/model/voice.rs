@@ -190,13 +190,18 @@ pub struct ParticipantView {
 /// own switch only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReplayVoiceRules {
+    /// Which call this is about. Every call has its own number, also of another server's core,
+    /// and keeps it after it ends.
+    pub call: u64,
     /// The server took "this app keeps voices" for the call as it is now.
     pub accepted: bool,
     /// The only other people whose voices may be recorded. Empty unless `accepted` and the list of
     /// the call's people is current.
     pub people: BTreeSet<String>,
-    /// People seen in the call not allowing it, to be left out and what is stored of them deleted.
-    /// The number changes each time they stop allowing it. Kept after the call, until another.
+    /// The call's people who are left out because they don't allow it, or may not have.
+    pub left_out: BTreeSet<String>,
+    /// Everyone who ever stopped allowing it, in any call: what is stored of them is deleted.
+    /// The number changes each time, so a "no" is seen though a "yes" followed it at once.
     pub refused: BTreeMap<String, u64>,
     /// The names of everyone seen in the call, also those who have left.
     pub names: BTreeMap<String, String>,

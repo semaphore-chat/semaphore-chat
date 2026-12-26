@@ -1494,6 +1494,8 @@ impl Realtime for FakeRealtime {
 pub struct FakeMedia {
     /// Every `set_replay_rules`, in order.
     pub replay_rules: Mutex<Vec<semaphore_core::model::ReplayVoiceRules>>,
+    /// Every `delete_replay_voices`, in order.
+    pub replay_deletes: Mutex<Vec<semaphore_core::model::ReplayVoiceRules>>,
     /// Everything asked of it, in order, for example `connect token-1`, `muted true`.
     pub calls: Mutex<Vec<String>>,
     pub demands: Mutex<Vec<VideoDemand>>,
@@ -1551,6 +1553,10 @@ pub struct FakeMedia {
 impl MediaEngine for FakeMedia {
     fn set_replay_rules(&self, rules: &semaphore_core::model::ReplayVoiceRules) {
         self.replay_rules.lock().unwrap().push(rules.clone());
+    }
+
+    fn delete_replay_voices(&self, rules: &semaphore_core::model::ReplayVoiceRules) {
+        self.replay_deletes.lock().unwrap().push(rules.clone());
     }
 
     async fn connect(&self, url: String, token: String, call: u64) -> Result<(), CoreError> {

@@ -451,6 +451,7 @@ impl Inner {
         self.replay_stop();
         // Who may be recorded is for one call.
         self.replay_taps.clear_allowed();
+        lock(&self.replay).end_call();
         if let Some(share) = lock(&self.system_audio).take() {
             share.pump.abort();
         }

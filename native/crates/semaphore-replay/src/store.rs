@@ -87,6 +87,8 @@ pub(crate) struct Store {
     next_id: u64,
     /// The part now being recorded.
     pub part: u32,
+    /// Voices' files whose delete failed. In no snapshot or clip any more.
+    undeleted: Vec<PathBuf>,
 }
 
 impl Store {
@@ -95,6 +97,7 @@ impl Store {
             entries: Vec::new(),
             next_id: 1,
             part: 0,
+            undeleted: Vec::new(),
         }
     }
 
@@ -267,7 +270,10 @@ impl Store {
         let mut remaining = Vec::with_capacity(self.entries.len());
         for entry in self.entries.drain(..) {
             if goes(&entry.track) {
-                let _ = std::fs::remove_file(&entry.path);
+                if let Err(error) = delete(&entry.path) {
+                    log::warn!("replay: a voice's file wasn't deleted, trying again: {error}");
+                    self.undeleted.push(entry.path);
+                }
             } else {
                 remaining.push(entry);
             }
@@ -275,8 +281,15 @@ impl Store {
         self.entries = remaining;
     }
 
+    /// Tries the deletes that failed again. `true` once nothing is left to delete.
+    pub fn retry_deletes(&mut self) -> bool {
+        self.undeleted.retain(|path| delete(path).is_err());
+        self.undeleted.is_empty()
+    }
+
     /// Delete every file that is not held; held files go when their snapshot drops.
     pub fn cleanup_stop(&mut self) {
+        self.retry_deletes();
         let mut remaining = Vec::with_capacity(self.entries.len());
         for mut entry in self.entries.drain(..) {
             if entry.holders == 0 {
@@ -288,6 +301,14 @@ impl Store {
             }
         }
         self.entries = remaining;
+    }
+}
+
+/// Deleting what is already gone is no failure.
+fn delete(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 
@@ -756,6 +777,31 @@ mod tests {
         store.forget_person("alice");
         assert!(!path.exists());
         assert!(!store.contains(id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_voice_file_that_cannot_be_deleted_is_tried_again() {
+        let mut store = Store::new();
+        let dir =
+            std::env::temp_dir().join(format!("semaphore-replay-store3-{}", std::process::id()));
+        // A folder where the file should be: deleting it as a file fails.
+        let path = dir.join("p-alice-0.rec");
+        std::fs::create_dir_all(&path).unwrap();
+        let id = store.add(NewEntry {
+            track: Track::Person("alice".into()),
+            part: 0,
+            path: path.clone(),
+            first: 0,
+            bytes: 1,
+        });
+        store.forget_person("alice");
+        assert!(!store.contains(id), "it is in no clip");
+        assert!(!store.retry_deletes(), "still there");
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"x").unwrap();
+        assert!(store.retry_deletes());
+        assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -393,6 +393,10 @@ pub trait MediaEngine: Send + Sync {
     /// every change. An engine that records no replays ignores it. Must not block or call back into
     /// core.
     fn set_replay_rules(&self, _rules: &ReplayVoiceRules) {}
+    /// As [`MediaEngine::set_replay_rules`], from a server whose call the engine isn't in: what
+    /// its refusals name is deleted, and nothing changes about who is recorded. Must not block
+    /// or call back into core.
+    fn delete_replay_voices(&self, _rules: &ReplayVoiceRules) {}
     /// Replaces the streams the user watches. Only a watched stream is received (its video, and a
     /// screen's audio with it); stopping a watch stops receiving it. See [`crate::reception`].
     fn set_watched_streams(&self, watched: Vec<WatchedStream>);
