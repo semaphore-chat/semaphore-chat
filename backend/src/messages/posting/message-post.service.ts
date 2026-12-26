@@ -331,13 +331,14 @@ export class MessagePostService {
     const { by } = post;
     const { channelId } = place;
     if (!('userId' in by) || !channelId) return null;
-    const seconds = await this.slowmodeSeconds(channelId, tx);
-    if (!seconds) return null;
+    if (!(await this.slowmodeSeconds(channelId, tx))) return null;
 
     await lockSlowmodeSender(tx, channelId, by.userId);
     // A retry gets its message, never a slow mode refusal
     const sent = await this.findSent(post, place, tx);
     if (sent) return sent;
+    // Read again: an admin may have changed it during the wait
+    const seconds = await this.slowmodeSeconds(channelId, tx);
     await this.assertNotInSlowmode(channelId, by.userId, seconds, tx);
     return null;
   }

@@ -344,14 +344,21 @@ describe('Posting while rows are deleted (e2e)', () => {
     });
 
     it.each(['messages', 'replies'])(
-      'answers ten retries of one of the %s with the same message',
+      'answers ten retries of one of the %s with the same message, announced once',
       async (kind) => {
         const member = await newMember();
         const channelId = await slowChannel();
         const parentId = await parentIn(channelId);
         const clientNonce = randomUUID();
         const spy = writeTogether(10);
+        const announced = jest.spyOn(
+          app.get<MessagePostService>(MessagePostService) as unknown as {
+            announce: () => Promise<void>;
+          },
+          'announce',
+        );
         let results: object[];
+        let announcements: number;
         try {
           results = await Promise.all(
             Array.from({ length: 10 }, async () => {
@@ -368,9 +375,12 @@ describe('Posting while rows are deleted (e2e)', () => {
                 : (res.body as object);
             }),
           );
+          announcements = announced.mock.calls.length;
         } finally {
           spy.mockRestore();
+          announced.mockRestore();
         }
+        expect(announcements).toBe(1);
         const stored = await db.message.findMany({
           where: { authorId: member.id },
         });

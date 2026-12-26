@@ -286,6 +286,7 @@ describe('MessagePostService', () => {
       'slowmode',
       'advisory lock',
       'nonce',
+      'slowmode',
       'last message',
       'lock Channel',
     ];
@@ -333,6 +334,24 @@ describe('MessagePostService', () => {
         response: { errorCode: ErrorCode.SLOWMODE },
       });
       expect(db.message.create).not.toHaveBeenCalled();
+    });
+
+    it('stores the message if slow mode was switched off during the wait', async () => {
+      let on = true;
+      db.channel.findUnique.mockImplementation(() =>
+        Promise.resolve({ slowmodeSeconds: on ? 60 : 0, communityId: 'c1' }),
+      );
+      db.$executeRaw.mockImplementation(() => {
+        on = false;
+        return Promise.resolve(1);
+      });
+      db.message.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({ sentAt: new Date() });
+
+      await service.post(toChannel());
+
+      expect(db.message.create).toHaveBeenCalledTimes(1);
     });
 
     it('returns a message stored meanwhile, without announcing it', async () => {
