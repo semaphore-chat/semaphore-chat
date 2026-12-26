@@ -2,12 +2,21 @@
 
 package app.semaphorechat.android
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.fakecontrol.fakeControl
+import app.semaphorechat.android.kit.chat.MediaItem
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -17,6 +26,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.semaphore.CoreEvent
@@ -33,9 +43,14 @@ import uniffi.semaphore_mobile.start
  * [MediaSaver] through a 429 and a failed request part way, and staged by [FileOpener], with the
  * bytes checked and the Java heap sampled.
  */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DeviceFileDownloadTest {
-    private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+    @get:Rule
+    val compose = deviceComposeRule()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context: Context = instrumentation.targetContext
 
     private class MemorySecrets : SecretStore {
         private val values = ConcurrentHashMap<String, String>()
@@ -127,9 +142,86 @@ class DeviceFileDownloadTest {
         }
     }
 
+    /**
+     * The app is left while a file is on its way (the server holds the answer): the service keeps
+     * it, its notification names the file, and when it arrives nothing opens: a notice says it is
+     * there, and its file is whole.
+     */
+    @Test
+    fun aDownloadGoesOnAfterTheAppIsLeftAndSaysWhenItIsReady() {
+        val server = InstrumentationRegistry.getArguments().getString("server")
+        assumeTrue("native/scripts/android-device-test.sh passes -e server", server != null)
+        NativeLib.init(context)
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        ConnectionService.stop(context)
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancelAll()
+        if (Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val hold = { on: Boolean -> fakeControl(server!!, "hold_route", """{"operationId":"FileController_getFile","on":$on}""") }
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            DeviceSignIn.signIn(compose, server!!)
+            val session = checkNotNull(SemaphoreHost.current())
+            val size = 20 * MB
+            val id = JSONObject(fakeControl(server, "add_file", """{"size":$size}""", readTimeoutMs = 30_000)).getString("id")
+            val item = MediaItem(id, "away.bin", "application/octet-stream", video = false, thumbnail = false, sizeBytes = size)
+            hold(true)
+            var staged: Uri? = null
+            instrumentation.runOnMainSync {
+                session.saves.start(item, null, "Couldn't open away.bin") { why ->
+                    session.files.open(
+                        id, item.name, item.mimeType, size, session.saves.progress(item),
+                        onScreen = { !session.saves.away(id) },
+                        later = { intent ->
+                            @Suppress("DEPRECATION")
+                            staged = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.data
+                            session.saves.finished(item, intent)
+                        },
+                        why = why,
+                    )
+                }
+            }
+            shell("input keyevent KEYCODE_HOME")
+            until("the upload service") { UploadService.running }
+            val services = shell("dumpsys activity services ${context.packageName}/${UploadService::class.java.name}")
+            assertTrue("in the foreground: $services", services.contains("isForeground=true"))
+            val shown = checkNotNull(manager.activeNotifications.firstOrNull { it.id == DownloadNotification.ID }).notification
+            assertEquals("Downloading away.bin", shown.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+
+            hold(false)
+            until("the file") { session.saves.saving.value.isEmpty() }
+            until("the service gone") { !UploadService.running }
+            val ready = checkNotNull(manager.activeNotifications.firstOrNull { it.id == DownloadNotification.OPENED_ID })
+            assertEquals("Downloaded, tap to open", ready.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals(expected(size), context.contentResolver.openInputStream(checkNotNull(staged))!!.use(::digest))
+        } finally {
+            hold(false)
+            stopConnectionForGood(context, compose, DeviceSignIn.timeoutMs)
+            runCatching { scenario.close() }
+            manager.cancelAll()
+            runBlocking { SemaphoreHost.shutdownForTest() }
+        }
+    }
+
+    private fun until(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + DeviceSignIn.timeoutMs * 1_000_000
+        while (!condition()) {
+            if (System.nanoTime() >= deadline) throw DeviceUi.timedOut(compose, "timed out waiting for $what")
+            Thread.sleep(50)
+        }
+    }
+
+    private fun shell(command: String): String =
+        instrumentation.uiAutomation.executeShellCommand(command).let { fd ->
+            ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes().toString(Charsets.UTF_8) }
+        }
+
     /** The whole file read with each piece size, so the choice in [chunkFor] can be checked. */
     private fun measurePieces(core: SemaphoreCore, id: String, size: Long) {
-        for (piece in listOf(OPEN_CHUNK, MEDIUM_CHUNK, LARGE_CHUNK)) {
+        for (piece in listOf(OPEN_CHUNK, LARGE_CHUNK)) {
             var at = 0L
             val heap = Heap()
             val started = System.nanoTime()

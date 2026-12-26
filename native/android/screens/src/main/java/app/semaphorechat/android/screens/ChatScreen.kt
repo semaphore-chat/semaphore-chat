@@ -312,6 +312,8 @@ class ChatActions(
     val onFollowThread: () -> Unit = {},
     /** Save a sent file or sound where the reader chooses; null: not offered. */
     val onSaveAttachment: ((AttachmentModel) -> Unit)? = null,
+    /** The row's Cancel of a download, shown while notifications are off. */
+    val onCancelDownload: (String) -> Unit = {},
     /** The audio row's speed button: the next speed, by the file id. Null: no button. */
     val onAudioSpeed: ((String) -> Unit)? = null,
     /** A reply's quote was tapped: go to the message it quotes, by its id. */

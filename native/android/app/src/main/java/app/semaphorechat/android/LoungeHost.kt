@@ -83,6 +83,7 @@ import app.semaphorechat.android.screens.isFirstLevelPage
 import app.semaphorechat.android.screens.loungeCentreLabel
 import app.semaphorechat.android.screens.phonePaneOf
 import app.semaphorechat.android.screens.LeavePhase
+import app.semaphorechat.android.screens.LocalDownloads
 import app.semaphorechat.android.screens.LocalSavingFiles
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.MessageActionText
@@ -661,23 +662,31 @@ private fun ConversationChat(
     // The image and video viewer over a message's media, and its Save and Share.
     // Kept across a rotation: the viewer stays open, and a save picker's answer still has its item.
     val viewerState = rememberMediaViewerState()
-    val saver = remember(session) { MediaSaver(context.contentResolver, session.files.ranges) }
+    val saver = remember(session) {
+        MediaSaver(context.contentResolver, session.files.ranges, partials = session.files, targets = SaveTargets(context.applicationContext))
+    }
     val saving by session.saves.saving.collectOnMain()
+    val downloads by session.saves.rows.collectOnMain()
     val saveActions = rememberSaveActions(session.saves, saver, viewerState)
     // Opening and sharing fetch the file first: a download like a save, the session's, with its
     // progress and Cancel. One too large to open here is offered to Save instead.
     val handOut: (MediaItem, Boolean) -> Unit = { item, share ->
         if (!session.files.fits(item.sizeBytes)) {
-            Toast.makeText(context, "Too large to open here. Choose where to save it.", Toast.LENGTH_LONG).show()
+            if (item.fileId !in session.saves.saving.value) {
+                Toast.makeText(context, "Too large to open here. Choose where to save it.", Toast.LENGTH_LONG).show()
+            }
             saveActions.file(item)
         } else {
             val verb = if (share) "share" else "open"
             session.saves.start(item, null, "Couldn't $verb ${displayName(item.name)}") { why ->
                 val progress = session.saves.progress(item)
+                // Gone elsewhere by the time it is here: no window over that, a notice instead.
+                val onScreen = { !session.saves.away(item.fileId) }
+                val later: (android.content.Intent) -> Unit = { session.saves.finished(item, it) }
                 if (share) {
-                    session.files.share(item.fileId, item.name, item.mimeType, item.sizeBytes, progress, why)
+                    session.files.share(item.fileId, item.name, item.mimeType, item.sizeBytes, progress, onScreen, later, why)
                 } else {
-                    session.files.open(item.fileId, item.name, item.mimeType, item.sizeBytes, progress, why)
+                    session.files.open(item.fileId, item.name, item.mimeType, item.sizeBytes, progress, onScreen, later, why)
                 }
             }
         }
@@ -698,7 +707,13 @@ private fun ConversationChat(
     LaunchedEffect(voiceCall != null, audioPlayer) { if (voiceCall != null) audioPlayer.stop() }
     val state by chat.state.collectOnMain()
     // The viewer, or a sheet over the frame, covers the chat: what arrives under it is not read.
-    val covered = viewerState.open != null || LocalSheetWatch.current?.covering == true
+    val underSheet = LocalSheetWatch.current?.covering == true
+    val covered = viewerState.open != null || underSheet
+    // Where a download started here counts as still being looked at (not under the viewer).
+    DisposableEffect(composer.conversation, underSheet) {
+        val shown = if (underSheet) null else session.saves.chatShown(composer.conversation)
+        onDispose { shown?.close() }
+    }
     // `visit`: a conversation left and chosen again before a frame was drawn opens again.
     LaunchedEffect(chat, state.visit, covered) {
         if (covered) {
@@ -811,6 +826,7 @@ private fun ConversationChat(
             onAudioSeek = audioPlayer::seek,
             onAudioSpeed = audioPlayer::nextSpeed,
             onSaveAttachment = { file -> saveActions.file(mediaItem(file)) },
+            onCancelDownload = session.saves::cancel,
             onTint = chat::tint,
         )
     }
@@ -833,6 +849,7 @@ private fun ConversationChat(
         LocalRemotePictures provides remotePictures,
         LocalViewerPictures provides session.viewerPictures,
         LocalSavingFiles provides saving,
+        LocalDownloads provides downloads,
     ) {
       Box(Modifier.fillMaxSize()) {
         if (thread != null) {

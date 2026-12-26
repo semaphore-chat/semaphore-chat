@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.chat.AttachmentText
 import app.semaphorechat.android.kit.chat.AudioPhase
 import app.semaphorechat.android.kit.chat.AudioPlayback
 import app.semaphorechat.android.kit.chat.AudioTile
@@ -24,6 +25,9 @@ import androidx.compose.ui.unit.dp
 
 /** The ids of the files being saved: their tiles say so. */
 val LocalSavingFiles = compositionLocalOf { emptySet<String>() }
+
+/** How far each long download is, when no notification can show it: its row does, with Cancel. */
+val LocalDownloads = compositionLocalOf { emptyMap<String, Float>() }
 
 /** A message's files: what was sent, then what is still on its way, each with its own actions. */
 @Composable
@@ -39,19 +43,22 @@ internal fun Attachments(message: ChatMessage, actions: ChatActions, audio: Audi
             val size = fileSizeText(file.sizeBytes)
             val save = actions.onSaveAttachment?.let { save -> { save(file) } }
             val saving = file.fileId in LocalSavingFiles.current
+            val progress = LocalDownloads.current[file.fileId]
+            val cancel = progress?.let { { actions.onCancelDownload(file.fileId) } }
             when {
                 // A sound plays in the row (the app's one player); it is not handed to another app.
                 file.look == AttachmentLook.File && file.mimeType.startsWith("audio/") -> AudioTile(
                     name = file.name,
-                    size = size,
+                    size = if (progress == null) size else AttachmentText.sizeAndPercent(size, progress),
                     state = if (audio.fileId == file.fileId) audio else AudioPlayback(fileId = file.fileId, phase = AudioPhase.Idle),
                     onPlayPause = { actions.onAudioPlayPause(file.fileId) },
                     onSeek = { actions.onAudioSeek(file.fileId, it) },
                     onSpeed = actions.onAudioSpeed?.let { speed -> { speed(file.fileId) } },
                     onSave = save,
                     saving = saving,
+                    onCancelDownload = cancel,
                 )
-                file.look == AttachmentLook.File -> FileTile(file.name, size, Icons.Paperclip, open, onSave = save, saving = saving)
+                file.look == AttachmentLook.File -> FileTile(file.name, size, Icons.Paperclip, open, onSave = save, saving = saving, progress = progress, onCancelDownload = cancel)
                 else -> MediaTile(
                     file.fileId,
                     file.name,

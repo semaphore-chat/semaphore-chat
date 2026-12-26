@@ -9,15 +9,21 @@ package app.semaphorechat.android
 
 import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.system.Os
+import android.system.OsConstants
 import androidx.annotation.RequiresApi
 import app.semaphorechat.android.kit.chat.displayName
 import app.semaphorechat.android.kit.chat.shortName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 /** The gallery folder a saved picture or video goes to (Android 10 and up: no permission asked). */
@@ -27,13 +33,22 @@ fun galleryFolder(video: Boolean): String = if (video) "Movies/Semaphore Chat" e
  * The viewer's Save: a sent picture or video copied through core's `file_range` straight into
  * the gallery ([saveToGallery], Android 10 and up, as Discord does), or into a file the system's
  * save picker gave ([saveTo], Android 8 and 9: no storage permission either way). The bytes
- * stream in pieces ([chunkFor]), resumed as [streamFile] does, whatever the file's size; a failed read leaves nothing behind.
+ * stream in pieces ([chunkFor]), resumed as [streamFile] does, whatever the file's size; a save that fails leaves nothing
+ * in the person's folders.
  */
 class MediaSaver(
     private val resolver: ContentResolver,
     private val ranges: FileRanges,
     /** No limit: the bytes go to the place the reader picked, not to the cache. */
     private val maxBytes: Long = Long.MAX_VALUE,
+    /** Where a save that gave up keeps what arrived ([FileOpener.partial]); null: nowhere. */
+    private val partials: FileOpener? = null,
+    /** The files being written, so the next start can delete one the process's end cut off. */
+    private val targets: SaveTargets? = null,
+    private val online: StateFlow<Boolean> = partials?.online ?: MutableStateFlow(true),
+    /** Free bytes where [Uri] is, or null when that can't be known (a remote document). */
+    private val freeAt: (Uri) -> Long? = { freeBytes(resolver, it) },
+    private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     /** Saves to the gallery; says whether it did, and [why] not when that can be worded. */
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -44,6 +59,7 @@ class MediaSaver(
         video: Boolean,
         size: Long? = null,
         progress: (Long, Long?) -> Unit = { _, _ -> },
+        saved: (Uri) -> Unit = {},
         why: (String) -> Unit = {},
     ): Boolean =
         withContext(Dispatchers.IO) {
@@ -63,11 +79,13 @@ class MediaSaver(
             } catch (_: RuntimeException) {
                 null
             } ?: return@withContext false
+            targets?.add(uri)
             val done = try {
                 copyInto(uri, fileId, name, size, why, progress)
             } catch (cancelled: CancellationException) {
                 // Left the chat mid-save: the half-written entry goes, not a pending one for a week.
                 withContext(NonCancellable) { runCatching { resolver.delete(uri, null, null) } }
+                targets?.remove(uri)
                 throw cancelled
             }
             if (done) {
@@ -75,6 +93,8 @@ class MediaSaver(
             } else {
                 runCatching { resolver.delete(uri, null, null) }
             }
+            targets?.remove(uri)
+            if (done) saved(uri)
             done
         }
 
@@ -87,25 +107,26 @@ class MediaSaver(
         progress: (Long, Long?) -> Unit = { _, _ -> },
         why: (String) -> Unit = {},
     ): Boolean = withContext(Dispatchers.IO) {
+        targets?.add(target)
         val done = try {
             copyInto(target, fileId, name, size, why, progress)
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { deleteDocument(target) }
+            targets?.remove(target)
             throw cancelled
         }
         if (!done) deleteDocument(target)
+        targets?.remove(target)
         done
     }
 
     /** The picked document, gone: a picker's document, or (tests) a plain file. */
-    private fun deleteDocument(target: Uri) {
-        if (target.scheme == "file") {
-            target.path?.let { java.io.File(it).delete() }
-        } else {
-            runCatching { android.provider.DocumentsContract.deleteDocument(resolver, target) }
-        }
-    }
+    private fun deleteDocument(target: Uri) = deleteTarget(resolver, target)
 
+    /**
+     * Streams the file into [uri], going on from a partial file when there is one. A save that gives
+     * up on the server keeps what it wrote as the partial file, and [uri] is deleted by the caller.
+     */
     private suspend fun copyInto(
         uri: Uri,
         fileId: String,
@@ -113,16 +134,108 @@ class MediaSaver(
         size: Long?,
         why: (String) -> Unit,
         progress: (Long, Long?) -> Unit,
-    ): Boolean = try {
-        val out = resolver.openOutputStream(uri, "w") ?: return false
-        java.io.BufferedOutputStream(out, OPEN_CHUNK.toInt()).use {
-            streamFile(ranges, fileId, it, maxBytes, size, progress = progress)
+    ): Boolean {
+        var written = 0L
+        try {
+            var partial = partials?.partial(fileId, size)
+            if (size != null) {
+                val free = freeAt(uri)
+                // With a partial file there is a moment when its bytes are in both places.
+                val have = partial?.length() ?: 0L
+                if (free != null && free < maxOf(size - have, have)) throw NoSpaceLeft()
+            }
+            while (true) {
+                val out = resolver.openOutputStream(uri, "w") ?: return false
+                try {
+                    return java.io.BufferedOutputStream(out, OPEN_CHUNK.toInt()).use { stream ->
+                        val from = partial
+                        streamFile(
+                            ranges,
+                            fileId,
+                            stream,
+                            maxBytes,
+                            size,
+                            pause,
+                            progress = { done, total ->
+                                written = done
+                                progress(done, total)
+                            },
+                            from = from?.length() ?: 0,
+                            online = online,
+                            begin = {
+                                from?.let { file ->
+                                    written = file.length()
+                                    file.inputStream().use { it.copyTo(stream) }
+                                    file.delete()
+                                }
+                            },
+                        )
+                    }
+                } catch (_: StalePartial) {
+                    partial?.delete()
+                    partial = null
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            (if (outOfSpace(failure)) noSpaceText(shortName(displayName(name))) else noRangeText(failure))?.let(why)
+            if (written > 0 && size != null && canPass(failure)) {
+                partials?.keepPartial(fileId, { resolver.openInputStream(uri) }, written)
+            }
+            return false
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Throwable) {
-        (if (outOfSpace(failure)) noSpaceText(shortName(displayName(name))) else noRangeText(failure))?.let(why)
-        false
+    }
+}
+
+/** A target gone: a document, a gallery entry, or (tests) a plain file. */
+private fun deleteTarget(resolver: ContentResolver, target: Uri) {
+    when {
+        target.scheme == "file" -> target.path?.let { java.io.File(it).delete() }
+        target.authority == MediaStore.AUTHORITY -> runCatching { resolver.delete(target, null, null) }
+        else -> runCatching { android.provider.DocumentsContract.deleteDocument(resolver, target) }
+    }
+}
+
+/** Free bytes on the file system [uri]'s file is on; null when it isn't a local file. */
+private fun freeBytes(resolver: ContentResolver, uri: Uri): Long? = runCatching {
+    resolver.openFileDescriptor(uri, "r")?.use {
+        if (!OsConstants.S_ISREG(Os.fstat(it.fileDescriptor).st_mode)) return@use null
+        val stat = Os.fstatvfs(it.fileDescriptor)
+        stat.f_bavail * stat.f_frsize
+    }
+}.getOrNull()
+
+/**
+ * The targets of the saves under way, written down so that one the process's end cut off (it
+ * would sit there looking whole) is deleted at the next start. Only what is recorded here is.
+ */
+class SaveTargets(private val context: Context) {
+    private val prefs get() = context.getSharedPreferences("save-targets", Context.MODE_PRIVATE)
+
+    /** On disk before a byte is written. */
+    fun add(target: Uri) {
+        synchronized(lock) { prefs.edit().putStringSet(KEY, recorded() + target.toString()).commit() }
+    }
+
+    fun remove(target: Uri) {
+        synchronized(lock) { prefs.edit().putStringSet(KEY, recorded() - target.toString()).commit() }
+    }
+
+    private fun recorded(): Set<String> = prefs.getStringSet(KEY, emptySet()).orEmpty()
+
+    /** At a start: what is still recorded was cut off. */
+    fun deleteLeftovers() {
+        val left = synchronized(lock) { recorded() }
+        left.map(Uri::parse).forEach {
+            runCatching { deleteTarget(context.contentResolver, it) }
+            remove(it)
+        }
+    }
+
+    private companion object {
+        const val KEY = "targets"
+        val lock = Any()
     }
 }
 

@@ -209,8 +209,9 @@ class FileOpenerJvmTest {
         val target = File(app.cacheDir, "saved.bin").apply { delete() }
         assertTrue(MediaSaver(app.contentResolver, ranges).saveTo(Uri.fromFile(target), "f1", size))
         assertArrayEquals(bytes, target.readBytes())
-        assertEquals("one refused read each", 3, ranges.reads)
-        assertEquals("one whole fetch each", 3, ranges.wholes)
+        // Share hands out the file Open staged; only Save fetches again.
+        assertEquals("one refused read each", 2, ranges.reads)
+        assertEquals("one whole fetch each", 2, ranges.wholes)
     }
 
     @Test

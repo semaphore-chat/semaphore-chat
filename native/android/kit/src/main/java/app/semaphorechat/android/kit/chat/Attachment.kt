@@ -70,6 +70,8 @@ object AttachmentText {
     /** The size line while the file goes up: "4.2 MB · 60%". */
     fun sizeAndPercent(size: String, progress: Float) = "$size · ${(progress.coerceIn(0f, 1f) * 100).toInt()}%"
     fun retry(name: String) = "Retry uploading ${displayName(name)}"
+    fun downloading(name: String) = "Downloading ${displayName(name)}"
+    fun cancelDownload(name: String) = "Cancel downloading ${displayName(name)}"
 }
 
 /**
@@ -202,12 +204,28 @@ fun FileTile(
     onSave: (() -> Unit)? = null,
     /** The file is being saved: the button spins and takes no second tap. */
     saving: Boolean = false,
+    /** How far its download is, as a bar under the name; null: none shown. */
+    progress: Float? = null,
+    /** With [progress]: a Cancel in Save's place. */
+    onCancelDownload: (() -> Unit)? = null,
 ) {
     TileFrame(modifier.clickable(role = Role.Button, onClickLabel = AttachmentText.open(name), onClick = onOpen)) {
         Icon(icon, size = IconSize.Md, colour = Kit.palette.textSecondary)
-        NameAndSize(name, size, Modifier.weight(1f))
-        onSave?.let { SaveButton(name, saving, it) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
+            NameAndSize(name, if (progress != null) AttachmentText.sizeAndPercent(size, progress) else size)
+            progress?.let { ProgressBar(it, AttachmentText.downloading(name)) }
+        }
+        if (onCancelDownload != null) {
+            CancelDownloadButton(name, onCancelDownload)
+        } else {
+            onSave?.let { SaveButton(name, saving, it) }
+        }
     }
+}
+
+@Composable
+internal fun CancelDownloadButton(name: String, onCancel: () -> Unit) {
+    IconButton(Icons.X, label = AttachmentText.cancelDownload(name), onClick = onCancel, size = ButtonSize.Sm)
 }
 
 /** A tile's Save, spinning while its file is being saved. */

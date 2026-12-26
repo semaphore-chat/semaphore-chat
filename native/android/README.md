@@ -320,8 +320,9 @@ checks that `UploadService` runs until the file arrives, that Cancel stops it, a
 forced Doze. It does not prove that Android would have frozen the process without the service.
 `DeviceFileDownloadTest` reads a 96 MB file from the fake server in each piece size (logged under
 `SemaphoreTiming`), saves it through a 429 and a 503 part way and stages it for opening, checking
-the bytes. It does not prove a dropped or stalled connection on a real network, or a download with
-the app in the background.
+the bytes. It also leaves the app while a download is held at the fake server and checks that
+`UploadService` runs until the file arrives and says "Downloaded, tap to open". It does not prove a
+dropped or stalled connection on a real network, or that Android would have frozen the process.
 
 The container is named per checkout (`native-android-device-<8 hex>`), removed on exit (`EXIT`,
 `INT`, `TERM`; a TERM removes it within seconds), labelled so `scripts/test-stack.sh ls` lists a

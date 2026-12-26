@@ -18,6 +18,7 @@ import android.provider.Settings
 import android.widget.Toast
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import uniffi.semaphore_mobile.ServerRef
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -217,16 +218,23 @@ class ServerSession private constructor(
             undo += { soundboard.close() }
             // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
             core.setKeepAwake(KeepAwake(app))
-            // Opened files left by an earlier run (another session's, maybe) go first; not another
-            // server's that is running now.
-            val files = FileOpener(app, core).also {
-                if (device.sessions.isEmpty()) runCatching { it.clear() } else runCatching { it.sweepPartial() }
+            val online = MutableStateFlow(connectivity == null || connectivity.activeNetwork != null)
+            val files = FileOpener(app, core, online)
+            // What an earlier process left: opened files, saves it cut off, progress notices. Not
+            // while another server is running: its downloads are under way.
+            if (device.sessions.isEmpty()) {
+                runCatching { files.sweep() }
+                runCatching { SaveTargets(app).deleteLeftovers() }
+                runCatching { DownloadNotification.clear(app) }
             }
-            // Progress notices of an earlier process's downloads: nothing runs for them now.
-            if (device.sessions.isEmpty()) runCatching { DownloadNotification.clear(app) }
             val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = { imageSide(app) })
             val viewerPictures = ViewerPictureLoader({ fileId -> core.file(fileId, false) }, modelScope, maxSide = { screenSide(app) })
-            val saves = MediaSaves(modelScope, DownloadNotification.notices(app)) { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
+            val saves = MediaSaves(
+                modelScope,
+                DownloadNotification.notices(app),
+                inForeground = { SemaphoreHost.inForeground },
+                startService = { UploadService.start(app) },
+            ) { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
             val fetchAvatar: suspend (String, Boolean) -> ByteArray = { fileId, thumbnail -> core.file(fileId, thumbnail) }
             val avatars = AvatarLoaders(
                 small = AttachmentLoader(fetchAvatar, modelScope, maxSide = { avatarSide(app, Tokens.Avatar.Md) }, budgetBytes = smallAvatarCacheBytes(), cover = true),
@@ -244,6 +252,7 @@ class ServerSession private constructor(
             // The network back: pictures that failed while it was gone, and still on screen, try again.
             val network = device.watchNetwork { up ->
                 core.networkChanged(if (up) NetworkState.AVAILABLE else NetworkState.UNAVAILABLE)
+                online.value = up
                 mainScope.launch { uploads.network(up) }
                 if (up) {
                     images.retryFailed()
@@ -365,7 +374,9 @@ class ServerSession private constructor(
                 viewerPictures.clear()
                 saves.cancelAll()
                 avatars.clear()
-                runCatching { files.clear() }
+                // This also runs for the signed-out read before a restore: partial files stay
+                // until a real sign-out (below).
+                runCatching { files.clearOpened() }
                 // Signed out: there is nothing to stay connected for. A tap is not dropped here: this
                 // runs once for the signed-out read every start makes before its restore, which is
                 // when the tap that started the app is still pending. AppModel.openLink decides (a tap
@@ -389,12 +400,18 @@ class ServerSession private constructor(
                     // First: another account's notifications go before this one's are posted.
                     val another = (core.session() as? uniffi.semaphore.SessionState.SignedIn)?.let { notifications.signedIn(server, it.me.id) }
                     // A photo the other account was taking when its process ended.
-                    if (another == true) ShareCopier.sweep(captureDir(app))
+                    if (another == true) {
+                        ShareCopier.sweep(captureDir(app))
+                        runCatching { files.clear() }
+                        DownloadNotification.forget(app)
+                    }
                     PushController.refresh(app)
                 },
                 onSignedOut = {
                     instance()?.let { PushController.sessionEnded(app, it) }
                     notifications.sessionEnded()
+                    runCatching { files.clear() }
+                    DownloadNotification.forget(app)
                     // A share waiting for its conversation, every shared copy and camera capture, was this account's.
                     ShareStore.get(app).dropAll()
                     // The instance admin pages, their forms and the settings base were this account's.

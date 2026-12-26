@@ -18,71 +18,120 @@ import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
-/** A long download's notice: how far it is, with Cancel. One per file. */
+/** Downloads' notices: the running one (with Cancel), and one per file that is ready. */
 object DownloadNotification {
+    /** The running downloads; also [UploadService]'s own while it runs for them. */
     const val ID = 0x5e40
-    private const val TAG_PREFIX = "download:"
 
-    fun tag(fileId: String) = "$TAG_PREFIX$fileId"
+    /** A file in the cache that is ready, and one saved to the phone: tagged with the file's id. */
+    const val OPENED_ID = 0x5e41
+    const val SAVED_ID = 0x5e42
 
-    fun build(context: Context, fileId: String, name: String, percent: Int): Notification {
-        fun base(title: String) = NotificationCompat.Builder(context, NotifyChannels.DOWNLOADS)
-            .setSmallIcon(R.drawable.ic_stat_semaphore)
-            .setColor(context.getColor(R.color.brand_accent))
-            .setContentTitle(title)
-            .setProgress(100, percent, false)
+    /** The Cancel that stands for every download. */
+    const val ALL = "*"
+
+    private fun base(context: Context, title: String) = NotificationCompat.Builder(context, NotifyChannels.DOWNLOADS)
+        .setSmallIcon(R.drawable.ic_stat_semaphore)
+        .setColor(context.getColor(R.color.brand_accent))
+        .setContentTitle(title)
+        .setSilent(true)
+        .setPriority(NotificationCompat.PRIORITY_LOW)
+
+    fun build(context: Context, notice: DownloadNotice): Notification {
+        fun running(title: String) = base(context, title)
+            .setProgress(100, notice.percent, false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         val cancel = Intent(context, DownloadCancelReceiver::class.java)
             .setAction(DownloadCancelReceiver.ACTION_CANCEL)
             // Tells one file's PendingIntent from another's.
-            .setData(Uri.fromParts("semaphore-download", fileId, null))
-        return base("Downloading $name")
-            .setContentText("$percent%")
+            .setData(Uri.fromParts("semaphore-download", notice.fileId ?: ALL, null))
+        return running(notice.title)
+            .setContentText("${notice.percent}%")
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             // The lock screen doesn't name the file.
-            .setPublicVersion(base("Downloading a file").build())
-            .addAction(0, "Cancel", PendingIntent.getBroadcast(context, 0, cancel, PendingIntent.FLAG_IMMUTABLE))
+            .setPublicVersion(running("Downloading a file").build())
+            .addAction(0, notice.cancel, PendingIntent.getBroadcast(context, 0, cancel, PendingIntent.FLAG_IMMUTABLE))
             .build()
     }
+
+    private fun ready(context: Context, fileId: String, name: String, open: Intent): Notification =
+        base(context, name)
+            .setContentText(DownloadText.DONE)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(base(context, "File downloaded").build())
+            // Straight to an activity: Android 12+ blocks one started through a receiver.
+            .setContentIntent(
+                PendingIntent.getActivity(context, fileId.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
+            )
+            .build()
 
     /** Shows and withdraws the notices; without the permission to post, nothing is shown. */
     fun notices(context: Context): DownloadNotices = object : DownloadNotices {
         private val manager = NotificationManagerCompat.from(context)
 
+        override fun enabled(): Boolean = manager.areNotificationsEnabled() &&
+            manager.getNotificationChannelCompat(NotifyChannels.DOWNLOADS)?.importance != NotificationManagerCompat.IMPORTANCE_NONE
+
         @SuppressLint("MissingPermission") // asked for after sign-in; checked here
-        override fun progress(fileId: String, name: String, percent: Int) {
-            if (!manager.areNotificationsEnabled()) return
-            runCatching { manager.notify(tag(fileId), ID, build(context, fileId, name, percent)) }
+        override fun show(notice: DownloadNotice?) {
+            if (notice == null) {
+                manager.cancel(ID)
+            } else if (enabled()) {
+                runCatching { manager.notify(ID, build(context, notice)) }
+            }
         }
 
-        override fun end(fileId: String) {
-            manager.cancel(tag(fileId), ID)
+        @SuppressLint("MissingPermission")
+        override fun done(fileId: String, name: String, open: Intent, saved: Boolean): Boolean {
+            if (!enabled()) return false
+            return runCatching {
+                manager.notify(fileId, if (saved) SAVED_ID else OPENED_ID, ready(context, fileId, name, open))
+            }.isSuccess
         }
     }
 
-    /** Withdraws every download's notice (at a start: nothing of an earlier process still runs). */
-    fun clear(context: Context) {
+    /**
+     * At a start: the progress of an earlier process (nothing runs for it now), and ready notices
+     * of opened files, which the start deletes. A saved file is still there.
+     */
+    fun clear(context: Context) = cancel(context, ID, OPENED_ID)
+
+    /** Signed out: every one of them named that account's files. */
+    fun forget(context: Context) = cancel(context, ID, OPENED_ID, SAVED_ID)
+
+    private fun cancel(context: Context, vararg ids: Int) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.activeNotifications.filter { it.id == ID }.forEach { manager.cancel(it.tag, it.id) }
+        manager.activeNotifications.filter { it.id in ids }.forEach { manager.cancel(it.tag, it.id) }
     }
 }
 
-/** The notice's Cancel. */
+/** The running notice's Cancel: the file it names, or all of them, whichever server's. */
 class DownloadCancelReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_CANCEL) return
         val fileId = intent.data?.schemeSpecificPart ?: return
-        val session = SemaphoreHost.current()
-        session?.saves?.cancel(fileId)
-        // Also when nothing runs for it any more: the notice goes.
-        NotificationManagerCompat.from(context).cancel(DownloadNotification.tag(fileId), DownloadNotification.ID)
+        val running = downloads()
+        running.forEach { if (fileId == DownloadNotification.ALL) it.cancelAll() else it.cancel(fileId) }
+        // Nothing runs any more (an earlier process's notice): it goes all the same.
+        if (running.all { it.saving.value.isEmpty() }) {
+            NotificationManagerCompat.from(context).cancel(DownloadNotification.ID)
+        }
     }
 
     companion object {
         const val ACTION_CANCEL = "app.semaphorechat.android.CANCEL_DOWNLOAD"
+
+        private val servers = { SemaphoreHost.servers().map { it.saves } }
+
+        /** Every server's downloads; a test gives its own. */
+        internal var downloads: () -> List<MediaSaves> = servers
+
+        internal fun resetForTest() {
+            downloads = servers
+        }
     }
 }
