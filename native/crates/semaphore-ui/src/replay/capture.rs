@@ -662,7 +662,9 @@ impl Render for CaptureReplayDialog {
         } else {
             600.
         };
-        let body_max = (f32::from(viewport.height) - 180.).max(240.);
+        // A phone's footer stacks its buttons, so it needs more of the height.
+        let chrome = if phone { 200. } else { 180. };
+        let body_max = (f32::from(viewport.height) - chrome).max(240.);
         let sem = cx.sem().clone();
         let can_capture = self.status(cx).can_capture();
         let view = cx.weak_entity();
@@ -766,12 +768,14 @@ impl Render for CaptureReplayDialog {
             .child(
                 div()
                     .flex()
+                    // A phone is too narrow for both labels side by side.
+                    .when(phone, |row| row.flex_col())
                     .gap(px(SPACE_SM))
                     .mt(px(SPACE_SM))
                     .when(!self.trim_on, |row| {
                         let seconds = self.minutes.minutes() * 60;
                         row.child(
-                            div().flex_1().min_w_0().child(
+                            div().when(!phone, |cell| cell.flex_1().min_w_0()).child(
                                 Button::new(
                                     "capture-preview",
                                     format!("Preview last {}", model::preset_label(self.minutes)),
@@ -791,7 +795,11 @@ impl Render for CaptureReplayDialog {
                             ),
                         )
                     })
-                    .child(div().flex_1().min_w_0().child(trim_button)),
+                    .child(
+                        div()
+                            .when(!phone, |cell| cell.flex_1().min_w_0())
+                            .child(trim_button),
+                    ),
             )
             .when(self.trim_on, |body| {
                 body.child(div().mt(px(16.)).child(self.trim.clone()))

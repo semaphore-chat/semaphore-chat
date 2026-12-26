@@ -1865,6 +1865,27 @@ fn the_capture_dialog_fits_its_choices_at_720_high(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_phones_capture_dialog_stacks_the_preview_and_keeps_capture_on_screen(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let rig = crate::dms::rig::rig_sized(cx, 390., 844., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(recording(), session(252), cx)
+        })
+    });
+    let (preview, trim, go) = rig.with(cx, |_, window, _| {
+        (
+            window.find("capture-preview").bounds(),
+            window.find("capture-trim").bounds(),
+            window.find("capture-go").bounds(),
+        )
+    });
+    assert!(preview.bottom() <= trim.top(), "stacked");
+    // The sheet keeps an edge of the window under its last button.
+    assert!(go.bottom() <= gpui_kit::px(832.), "{go:?}");
+}
+
+#[gpui_kit::test]
 fn a_refused_rename_keeps_the_dialog_and_says_why(cx: &mut TestAppContext) {
     let rig = library_with_players(cx, 1000.);
     rig.with(cx, |library, window, cx| {
