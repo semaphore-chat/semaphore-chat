@@ -185,7 +185,21 @@ async fn redeem_desktop_login(
                 && pkce_matches(dto.code_verifier.as_str(), &grant.challenge)
         })
         .map(|grant| grant.user_id);
-    let Some(user_id) = approved else {
+    // A code sign-in's grant finishes its link, unless the approving session has ended.
+    let approved = approved.and_then(|user_id| {
+        let ended: Vec<String> = accounts
+            .sessions
+            .iter()
+            .filter(|session| session.revoked)
+            .map(|session| session.id.clone())
+            .collect();
+        let approver = accounts
+            .device_links
+            .redeemed(&dto.code, |id| ended.iter().any(|ended| ended == id))
+            .ok()?;
+        Some((user_id, approver))
+    });
+    let Some((user_id, approver)) = approved else {
         drop(accounts);
         return inner.error(
             401,
@@ -204,7 +218,17 @@ async fn redeem_desktop_login(
     );
     let session = &accounts.sessions[index];
     let response = tokens_body(&session.access, &session.refresh);
-    let own_tokens = session.tokens.clone();
+    let mut own_tokens = session.tokens.clone();
+    // The device that approved knows already.
+    if let Some(approver) = approver {
+        own_tokens.extend(
+            accounts
+                .sessions
+                .iter()
+                .filter(|session| session.id == approver)
+                .flat_map(|session| session.tokens.clone()),
+        );
+    }
     drop(accounts);
     // The user's other sessions hear about the new device.
     inner.emit_to_user_except(
@@ -278,6 +302,8 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         "passwordResetEnabled": false,
         "desktopBrowserLogin": true,
         "appBrowserLogin": true,
+        // Signing in with a code: a control of `false` is switched off, `null` an older server.
+        "deviceLinkSignIn": true,
         // A server with the sign-in settings and no provider on. `oidc` (with `buttonText`,
         // `autoLaunch`, `startUrl`) and `passwordSignIn` come from the `public_settings` control;
         // a control of `passwordSignIn: null` is an older server.
@@ -301,9 +327,10 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         }
         if accounts.old_server {
             object.insert("apiLevel".into(), serde_json::Value::Null);
+            object.insert("deviceLinkSignIn".into(), serde_json::Value::Null);
         }
         // Fields a server may be too old to send at all.
-        for key in ["apiLevel", "attachmentTypeCaps"] {
+        for key in ["apiLevel", "attachmentTypeCaps", "deviceLinkSignIn"] {
             if object.get(key).is_some_and(|value| value.is_null()) {
                 object.remove(key);
             }

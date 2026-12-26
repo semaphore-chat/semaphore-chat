@@ -96,6 +96,10 @@ pub(crate) enum Effect {
     BrowserSignIn(u64),
     /// Time out this app-link sign-in attempt at its deadline, unless it ends first.
     AppSignInDeadline(u64),
+    /// Watch the code this session shows, numbered so (`commands::device_link`).
+    ShowCodeWatch(u64),
+    /// Sign in with a code: connect, claim, wait and redeem.
+    CodeSignIn(u64),
     /// W3: read this invite, before anyone signs in.
     FetchInvite(String),
     /// Soundboard (#1309): fetch and start the play numbered so (`commands/soundboard_events.rs`).
@@ -253,6 +257,8 @@ pub(crate) struct State {
     pub w4_platform: crate::commands::calls::W4Platform,
     /// W3's signed-out work (the server in use, invites, sign in with browser): it outlives sessions.
     pub auth: crate::commands::browser_sign_in::AuthState,
+    /// Signing in with a code, both halves: the signed-in one is gone with the session.
+    pub device_link: crate::commands::device_link::DeviceLinkState,
     /// Numbers each session: bumped at sign-out, so work begun in one session can tell, when it
     /// finishes, that the session it belonged to is over.
     pub session_epoch: u64,
@@ -356,6 +362,7 @@ impl State {
             local: Default::default(),
             w4_platform: Default::default(),
             auth: Default::default(),
+            device_link: Default::default(),
             session_epoch: 0,
             next_change: 0,
             session: SessionState::SignedOut,
@@ -1092,6 +1099,8 @@ impl Core {
             Effect::AutoReadNotifications(ids) => self.run_auto_read_notifications(ids).await,
             Effect::BrowserSignIn(attempt) => self.run_browser_sign_in(attempt).await,
             Effect::AppSignInDeadline(attempt) => self.run_app_sign_in_deadline(attempt).await,
+            Effect::ShowCodeWatch(number) => self.run_show_code_watch(number).await,
+            Effect::CodeSignIn(number) => self.run_code_sign_in(number).await,
             Effect::FetchInvite(code) => self.fetch_invite(code).await,
             Effect::PlaySound(play) => {
                 // Someone else's: a failure is logged there, and shows as the badge alone.

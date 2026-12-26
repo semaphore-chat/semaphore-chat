@@ -13,6 +13,7 @@ mod admin_users;
 mod communities;
 mod community_admin;
 mod control_ids;
+mod device_link;
 mod dms;
 mod files;
 mod gifs;
@@ -51,11 +52,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
 pub(crate) use control_ids::ControlIds;
+pub(crate) use device_link::DeviceLinks;
 pub(crate) use soundboard::{seed_files as seed_sound_files, sound_ids};
 
 pub(crate) fn router(inner: Arc<Inner>) -> Router {
     Router::new()
         .merge(session::routes())
+        .merge(device_link::routes())
         .merge(communities::routes())
         .merge(messages::routes())
         .merge(voice::routes())
@@ -90,6 +93,7 @@ pub(crate) fn router(inner: Arc<Inner>) -> Router {
 
 fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
     session::operation_id(method, route)
+        .or_else(|| device_link::operation_id(method, route))
         .or_else(|| communities::operation_id(method, route))
         .or_else(|| messages::operation_id(method, route))
         .or_else(|| voice::operation_id(method, route))
@@ -140,6 +144,8 @@ fn is_public(operation: Option<&str>) -> bool {
             "AuthController_login"
                 | "AuthController_refresh"
                 | "AuthController_redeemDesktopLogin"
+                | "DeviceLinkController_claim"
+                | "DeviceLinkController_poll"
                 | "AuthController_forgotPassword"
                 | "AuthController_resetPassword"
                 | "UserController_register"
@@ -715,6 +721,12 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
                 },
             );
             return json_response(StatusCode::OK, json!({ "id": id }));
+        }
+        "public_url" => {
+            lock(&inner.accounts).public_url = request
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
         }
         "old_server" => {
             lock(&inner.accounts).old_server =

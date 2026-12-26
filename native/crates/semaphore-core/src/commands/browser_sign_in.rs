@@ -106,6 +106,7 @@ impl State {
             self.view_changed(ViewKey::InvitePreview { code });
         }
         self.end_attempt();
+        self.end_code_sign_in();
     }
 
     pub(crate) fn server_probed(&mut self, info: &ServerInfo) {
@@ -159,6 +160,7 @@ impl Core {
     async fn start_attempt(&self, via: Via) -> Result<String, CoreError> {
         self.services()
             .ok_or_else(|| unavailable("sign in with browser"))?;
+        self.cancel_code_sign_in();
         if let Some(url) = self.read(|state| state.auth.server_url.clone()) {
             self.refuse_too_old_sign_in(&url)?;
         }

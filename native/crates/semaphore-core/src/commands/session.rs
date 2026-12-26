@@ -40,8 +40,9 @@ impl Core {
             .ok_or_else(|| unavailable("signing in"))?
             .clone();
         let server_url = canonical_server(&server_url)?;
-        // A password sign-in replaces a browser sign-in still waiting.
+        // A password sign-in replaces a browser or code sign-in still waiting.
         self.cancel_browser_sign_in();
+        self.cancel_code_sign_in();
         // The session says why, as for any refused sign-in.
         if self.refuse_too_old_sign_in(&server_url).is_err() {
             return Ok(());
@@ -115,6 +116,8 @@ impl Core {
             state.sign_in_is_new = false;
             let me = user_view(&profile);
             state.me = Some(me.clone());
+            // Another way in ends a code still waited for; the code's own is past that.
+            state.end_code_sign_in();
             state.session = SessionState::SignedIn { me };
             state.sign_out_reason = None;
             state.token_expires_at_ms = jwt_expiry_ms(access_token);
@@ -336,6 +339,9 @@ impl Core {
         if self.read(|state| state.session_epoch != epoch) {
             return Ok(());
         }
+        if let Err(error) = self.close_show_code().await {
+            log::warn!("closing the sign-in code on sign-out: {error}");
+        }
         // Before the session goes: leaving tells the server, and a call mustn't outlive a sign-out.
         if self.read(|state| state.voice.channel_id.is_some() || state.voice.room.is_some())
             && let Err(error) = self.leave_voice().await
@@ -454,7 +460,7 @@ impl Core {
     }
 
     /// `ask_setup` is off for a restore, which has no use for the answer.
-    async fn probe(
+    pub(crate) async fn probe(
         &self,
         server_url: String,
         ask_setup: bool,
