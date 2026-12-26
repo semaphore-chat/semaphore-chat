@@ -20,7 +20,7 @@ import {
   retryOnceIfReplayBusy,
   ReplayHttpError,
 } from '../utils/replayRequest';
-import { downloadBlob } from '../utils/format';
+import { saveFile } from '../utils/saveFile';
 import { getApiUrl } from '../config/env';
 import { getAccessToken } from '../utils/tokenService';
 import { fetchWithSession } from '../utils/authenticatedFetch';
@@ -78,6 +78,7 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
   // The request in flight (with its busy wait); closing the dialog aborts it,
   // so nothing is saved, posted or downloaded after the user has left.
   const requestRef = useRef<AbortController | null>(null);
+  const openingRef = useRef(0);
   const newRequest = () => {
     requestRef.current?.abort();
     requestRef.current = new AbortController();
@@ -113,6 +114,7 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
       setCustomTrim(false);
       setRange({ start: 0, end: 60 });
       setSnapshotId(null);
+      openingRef.current = Date.now();
     }
   }, [open]);
 
@@ -128,9 +130,9 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
   const textChannels: Channel[] = channelsQuery.data?.filter((ch: Channel) => ch.type !== 'VOICE') || [];
   const dms: DirectMessageGroup[] = dmsQuery.data ?? [];
 
-  // Downloads the replay via blob (with authentication). The file type
+  // Fetches the replay as a blob (with authentication). The file type
   // follows the response: MP4 for an H.264 share, WebM for an older one.
-  const downloadReplay = async (url: string, signal: AbortSignal) => {
+  const fetchReplay = async (url: string, signal: AbortSignal) => {
     if (!getAccessToken()) {
       throw new Error('Not authenticated');
     }
@@ -146,17 +148,9 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
       throw await ReplayHttpError.from(response);
     }
 
-    const extension = replayFileExtension(response.headers.get('Content-Type'));
     const blob = await response.blob();
-    if (signal.aborted) return;
-    const blobUrl = URL.createObjectURL(blob);
-
-    try {
-      downloadBlob(blobUrl, `replay-${Date.now()}.${extension}`);
-    } finally {
-      // Always clean up blob URL to prevent memory leaks
-      URL.revokeObjectURL(blobUrl);
-    }
+    signal.throwIfAborted();
+    return new Blob([blob], { type: response.headers.get('Content-Type') ?? blob.type });
   };
 
   // Closed (or gone) while the clip is still made: say so, and its end comes as a notice
@@ -194,8 +188,18 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
           const query = customTrim
             ? `startSeconds=${range.start}&endSeconds=${range.end}${snapshotId ? `&snapshotId=${snapshotId}` : ''}`
             : `durationMinutes=${duration}`;
-          await downloadReplay(`/livekit/replay/stream?${query}`, signal);
+          const url = `/livekit/replay/stream?${query}`;
+          // Keyed to this opening of the dialog: a file kept for the next tap is never an older recording.
+          const outcome = await saveFile(
+            `replay:${openingRef.current}:${url}`,
+            (blob) => `replay-${Date.now()}.${replayFileExtension(blob.type)}`,
+            () => fetchReplay(url, signal),
+          );
           if (signal.aborted) return;
+          if (outcome === 'tap-again') {
+            showNotice('The replay is ready. Press Download again to save it.', 'info');
+            return;
+          }
           showNotice('Replay clip downloaded successfully!', 'success');
           onClose();
         } catch (error) {

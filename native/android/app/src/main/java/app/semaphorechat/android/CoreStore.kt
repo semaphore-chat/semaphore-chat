@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import uniffi.semaphore.Appearance
+import uniffi.semaphore.AppearanceView
 import uniffi.semaphore.BrowserSignInView
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.ChannelPreset
@@ -153,7 +154,8 @@ class CoreStore(
 ) {
     private val sessionState = MutableStateFlow(core.session())
     private val connectionState = MutableStateFlow(core.connection())
-    private val appearanceState = MutableStateFlow(core.appearance().appearance)
+    private val appearanceViewState = MutableStateFlow(core.appearance())
+    private val appearanceState = MutableStateFlow(appearanceViewState.value.appearance)
     private val browserSignInState = MutableStateFlow(core.browserSignIn())
     private val communityState = MutableStateFlow(readCommunities())
     private val channelStates = ConcurrentHashMap<String, MutableStateFlow<Load<CommunityChannels>>>()
@@ -225,6 +227,8 @@ class CoreStore(
     val session: StateFlow<SessionState> = sessionState
     val connection: StateFlow<ConnectionState> = connectionState
     val appearance: StateFlow<Appearance> = appearanceState
+    /** [appearance] with whether the server has answered it and whether a save failed. */
+    val appearanceView: StateFlow<AppearanceView> = appearanceViewState
     /** Sign in with browser's attempt (#1170), read again when core says it changed. */
     val browserSignIn: StateFlow<BrowserSignInView> = browserSignInState
     val communities: StateFlow<Load<List<CommunitySummary>>> = communityState
@@ -967,7 +971,8 @@ class CoreStore(
         val blocks = requested || changed.friends || changed.directMessages
         composers.forEach { it.refresh(blocks) }
         composers.filter { it.community in changed.mentionables }.forEach { it.mentionablesChanged() }
-        appearanceState.value = core.appearance().appearance
+        appearanceViewState.value = core.appearance()
+        appearanceState.value = appearanceViewState.value.appearance
         onRefreshed()
         // After the Privacy gate: core's GIF view follows the switch it just set.
         if (session is SessionState.SignedIn) gifs.refresh() else gifs.reset()

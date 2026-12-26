@@ -713,6 +713,43 @@ describe('AuthGate', () => {
         expect(attempts).toBe(PAGE_LOAD_REFRESH_ROUNDS * MAX_SESSION_REFRESH_ATTEMPTS);
       }, 20_000);
 
+      it('tries again by itself when the network comes back', async () => {
+        await renderUntilUnavailable();
+        serverBack = true;
+
+        act(() => {
+          window.dispatchEvent(new Event('online'));
+        });
+
+        await waitFor(() => {
+          expect(screen.getByTestId('home')).toBeInTheDocument();
+        });
+      }, 20_000);
+
+      it('tries again by itself when the app is returned to', async () => {
+        await renderUntilUnavailable();
+        serverBack = true;
+
+        act(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+
+        await waitFor(() => {
+          expect(screen.getByTestId('home')).toBeInTheDocument();
+        });
+      }, 20_000);
+
+      it("says you're offline when it is the network that is gone", async () => {
+        vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        renderAuthGate();
+        for (let i = 0; i < 40 && !screen.queryByRole('heading', { name: "You're offline" }); i++) {
+          await act(() => vi.advanceTimersByTimeAsync(2_000));
+        }
+
+        expect(screen.getByRole('heading', { name: "You're offline" })).toBeInTheDocument();
+        vi.restoreAllMocks();
+      }, 20_000);
+
       it('"Try again" refreshes at once and signs in once the server answers', async () => {
         await renderUntilUnavailable();
         const before = attempts;

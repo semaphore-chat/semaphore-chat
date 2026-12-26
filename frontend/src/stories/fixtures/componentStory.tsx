@@ -17,6 +17,8 @@ export interface DefineComponentOptions extends MakeHandlersOptions {
   maxWidth?: number | false;
   voiceState?: Partial<VoiceState>;
   isSocketConnected?: boolean;
+  /** The router's location (default "/"), for what reads it. */
+  path?: string;
 }
 
 export function defineComponent(
@@ -24,9 +26,9 @@ export function defineComponent(
   render: () => ReactNode,
   options: DefineComponentOptions = {},
 ): LadleStoryComponent {
-  const { maxWidth = 640, voiceState, isSocketConnected, ...handlerOptions } = options;
+  const { maxWidth = 640, voiceState, isSocketConnected, path = '/', ...handlerOptions } = options;
   const Story: LadleStoryComponent = () => (
-    <SandboxShell path="/" voiceState={voiceState} isSocketConnected={isSocketConnected}>
+    <SandboxShell path={path} voiceState={voiceState} isSocketConnected={isSocketConnected}>
       {maxWidth === false ? render() : <Box sx={{ maxWidth, p: 2 }}>{render()}</Box>}
     </SandboxShell>
   );

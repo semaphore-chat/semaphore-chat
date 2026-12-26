@@ -192,16 +192,24 @@ pub(crate) fn patch(
         }
         accent = accent.filter(|accent| !stored || *accent != served_accent);
         if raw.get("darkTheme").is_some() {
-            row.dark_theme = dto.dark_theme.map(|id| id.to_string());
+            row.dark_theme = dto.dark_theme.flatten().map(|id| id.to_string());
         }
         if raw.get("lightTheme").is_some() {
-            row.light_theme = dto.light_theme.map(|id| id.to_string());
+            row.light_theme = dto.light_theme.flatten().map(|id| id.to_string());
         }
         if raw.get("customDark").is_some() {
-            row.custom_dark = dto.custom_dark.as_ref().map(lowercased);
+            row.custom_dark = dto
+                .custom_dark
+                .as_ref()
+                .and_then(Option::as_ref)
+                .map(lowercased);
         }
         if raw.get("customLight").is_some() {
-            row.custom_light = dto.custom_light.as_ref().map(lowercased);
+            row.custom_light = dto
+                .custom_light
+                .as_ref()
+                .and_then(Option::as_ref)
+                .map(lowercased);
         }
     } else if themed {
         // A color served for either mode is an echo: an older app may still hold the other

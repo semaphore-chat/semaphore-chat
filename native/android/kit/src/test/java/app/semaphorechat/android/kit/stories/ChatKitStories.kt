@@ -217,6 +217,16 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    // Notifications off: the row itself shows how far the download is, with Cancel.
+    Story("kit-attachments-downloading") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                FileTile("Q3 plan — final.pdf", "212 MB", Icons.Paperclip, onOpen = {}, onSave = {}, saving = true, progress = 0.02f, onCancelDownload = {})
+                FileTile("a file name long enough that it cannot fit on one phone line at all.tar.gz", "1.9 GB", Icons.Paperclip, onOpen = {}, onSave = {}, saving = true, progress = 0.64f, onCancelDownload = {})
+                AudioTile("a long recording of the whole meeting.ogg", "48 MB · 40%", AudioPlayback("a-1", speedLabel = "1x"), onPlayPause = {}, onSeek = {}, onSpeed = {}, onSave = {}, onCancelDownload = {})
+            }
+        }
+    },
     Story("kit-uploads") {
         ChatPage {
             Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {

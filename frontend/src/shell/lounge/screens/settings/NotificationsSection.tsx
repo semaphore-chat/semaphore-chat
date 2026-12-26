@@ -8,6 +8,8 @@ import { Alert, Button, Icon, RadioGroup, SelectField, Stack, Switch, Text, Text
 import { useNotificationSettingsForm, useTestPush, type NotificationSettingsValues } from '../../../../data/notificationSettings';
 import { useNotificationPermission } from '../../../../hooks/useNotificationPermission';
 import { usePushNotifications } from '../../../../hooks/usePushNotifications';
+import { useInstallPrompt } from '../../../../hooks/useInstallPrompt';
+import { isIPhone } from '../../../../utils/iphone';
 import { playSound, Sounds, type SoundName } from '../../../../hooks/useSound';
 import { showNotification } from '../../../../utils/notifications';
 import { logger } from '../../../../utils/logger';
@@ -39,6 +41,7 @@ export function NotificationsSection(): JSX.Element {
   const toasts = useToasts();
   const permission = useNotificationPermission();
   const push = usePushNotifications();
+  const { isIOS, isInstalled } = useInstallPrompt();
   const testPush = useTestPush();
   const [saveFailed, setSaveFailed] = useState(false);
   const { values, change: changeValue } = form;
@@ -99,6 +102,8 @@ export function NotificationsSection(): JSX.Element {
     );
 
   const showPush = push.isSupported && push.isServerEnabled;
+  // Nothing on this device could notify: the switch reads off, whatever is saved for the others.
+  const cannotNotify = !permission.isSupported || permission.isDenied || (isIOS && !isInstalled);
   const requestPermission = async () => {
     if ((await permission.requestPermission()) === 'granted') change('desktopEnabled', true);
   };
@@ -110,7 +115,12 @@ export function NotificationsSection(): JSX.Element {
   return (
     <Stack gap="lg">
       <SectionHeading title="Notifications" />
-      {permission.isSupported && !permission.isEnabled && (
+      {isIOS && !isInstalled && (
+        <Alert severity="info" title="Add to your Home Screen first">
+          {`${isIPhone() ? 'iPhone' : 'iPad'} notifications work only in the installed app. In Safari, tap Share, then Add to Home Screen, and turn them on there.`}
+        </Alert>
+      )}
+      {permission.isSupported && !permission.isEnabled && !(isIOS && !isInstalled) && (
         <Alert
           severity={permission.isDenied ? 'danger' : 'warning'}
           action={
@@ -118,16 +128,20 @@ export function NotificationsSection(): JSX.Element {
           }
         >
           {permission.isDenied
-            ? 'Notifications are blocked in this browser. Allow them in its site settings to get desktop notifications.'
-            : 'This browser does not show notifications yet. Allow them to get desktop notifications.'}
+            ? isIOS
+              ? "Notifications are off for Semaphore Chat. Turn them on in the Settings app, under Notifications."
+              : 'Notifications are blocked in this browser. Allow them in its site settings to get desktop notifications.'
+            : isIOS
+              ? 'Notifications are not on yet. Allow them to hear about messages and calls.'
+              : 'This browser does not show notifications yet. Allow them to get desktop notifications.'}
         </Alert>
       )}
-      <SettingsGroup title="Desktop">
+      <SettingsGroup title={isIOS ? 'This device' : 'Desktop'}>
         <Switch
-          checked={values.desktopEnabled}
+          checked={!cannotNotify && values.desktopEnabled}
           onChange={(checked) => change('desktopEnabled', checked)}
-          disabled={!permission.isSupported || permission.isDenied}
-          label="Desktop notifications"
+          disabled={cannotNotify}
+          label={isIOS ? 'Notifications' : 'Desktop notifications'}
           description="Show notifications for new messages and mentions."
         />
         {showPush && (

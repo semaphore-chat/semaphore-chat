@@ -31,6 +31,7 @@ import { settleOwedServerSignOut } from "../utils/serverSignOut";
 import { clearShellSessionState } from "../shell/sessionState";
 import { PAGE_LOAD_REFRESH_ROUNDS } from "../utils/sessionRefreshPolicy";
 import { SessionUnavailable } from "./SessionUnavailable";
+import { useBrowserOnline } from "../data/pwa";
 import type { LoginLocationState } from "../data/auth";
 
 enum AuthState {
@@ -85,6 +86,7 @@ export function AuthGate() {
   const [signOutReason, setSignOutReason] = useState<SignOutReason | null>(null);
   const queryClient = useQueryClient();
   const location = useLocation();
+  const online = useBrowserOnline();
   // Ends a session refresh still waiting for the server when AuthGate unmounts
   const refreshAbort = useRef<AbortController | null>(null);
   useEffect(() => () => refreshAbort.current?.abort(), []);
@@ -220,6 +222,27 @@ export function AuthGate() {
     };
   }, [authState, queryClient]);
 
+  // The network came back (or the app did) while the session was not restored yet: try now, not after the pause.
+  const waitingForServer = authState === AuthState.Loading || authState === AuthState.Unavailable;
+  const onboardingSettled = onboardingChecked || onboardingCheckFailed;
+  useEffect(() => {
+    if (!waitingForServer || !onboardingSettled) return;
+    const retry = () => {
+      endRefreshCooldown();
+      setAuthState(AuthState.Loading);
+      void validateToken();
+    };
+    const onReturn = () => {
+      if (document.visibilityState === "visible" && authState === AuthState.Unavailable) retry();
+    };
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.removeEventListener("online", retry);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [authState, waitingForServer, onboardingSettled, validateToken]);
+
   /** "Try again": a new attempt now, without waiting out a pause. */
   function retryAfterUnavailable() {
     endRefreshCooldown();
@@ -247,7 +270,7 @@ export function AuthGate() {
       >
         <CircularProgress />
         <Typography variant="body2" color="text.secondary">
-          Connecting...
+          {online ? "Connecting..." : "You're offline. Waiting for your network..."}
         </Typography>
       </Box>
     );
@@ -255,7 +278,7 @@ export function AuthGate() {
 
   if (authState === AuthState.Unavailable) {
     return (
-      <SessionUnavailable onRetry={retryAfterUnavailable} onSignIn={signInAgain} />
+      <SessionUnavailable offline={!online} onRetry={retryAfterUnavailable} onSignIn={signInAgain} />
     );
   }
 

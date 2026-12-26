@@ -19,7 +19,7 @@ Sixty-four components exist so far: Text, Button, Icon, IconButton, PillButton (
 Tabs, Switch, Checkbox, RadioGroup, Slider, TrimTimeline (web kit only so far), TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
 MediaLoading, LevelMeter, Skeleton, Alert, LoadState,
-Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
+Toast, TransferStack (native only), ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
 UnreadBar, SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
@@ -679,6 +679,22 @@ columns, and tiles of 132 px or more where there is room. The picked tile has a
 2 px ring in `text` with a gap, a check and a heavier name: never color alone.
 Stories: `kit-theme-grid--dark`, `--light`, `--none-picked`.
 
+## ThemeGrid
+
+The named themes and the custom look as tiles, one radio group named "Dark themes" or "Light
+themes". A tile is a small drawing of the app in that theme's colors (frame, two islands, accent
+bar, text lines, composer) with the name under it; it reads name, then the theme's line, then
+"High contrast" where it applies. The chosen tile has a 2 px ring in `text` with a gap, and a
+check on its drawing: never color alone. Tiles wrap; arrows move and choose.
+
+**Desktop.** `kit::ThemeGrid` with a `ThemeTile` for each choice. Stories:
+`settings-appearance-themes*`.
+
+**Android.** `ThemeGrid` with a `ThemeOption` for each choice: equal-width tiles,
+three in a row on a phone (two with a large font), more on a tablet or an
+unfolded phone. The whole tile is the touch target. Stories: `kit-theme-grid-*`,
+`settings-appearance-themes*`.
+
 ## PictureField
 
 A profile's or a community's picture or banner: how it looks now, Upload (or
@@ -1001,6 +1017,11 @@ touch they always show. Mark a control that must stay (a muted share's speaker) 
 keeps clear of the foot action. A pressable tile takes neither. Stories: `kit-media-tile--corner-actions`,
 `kit-media-tile--corner-actions-focused`. In the native kit these are `.controls(..)` (top left) and the screen's
 own speaker at the bottom right.
+
+**Full screen.** `fullScreen` adds a button in the top corner, before `cornerAction`, that puts the tile's video
+full screen. It belongs to the kit because the kit owns the `<video>`: an iPhone can only show the video element's
+own player full screen. Used for a watched shared screen; not on a pressable tile. Web only: the native clients
+have their own screen viewing. Story: `kit-media-tile--full-screen-button`.
 
 **Small tiles.** The tile measures its own width (a container query, widths
 from the avatar, spacing and text tokens). An avatar tile below about 203 px steps
@@ -1470,6 +1491,27 @@ Stories: `kit-toast--tones`, `kit-toast--tones-light`,
 `kit-toast--tones-tinted`, `kit-toast--long-message`; the region on the
 templates: `kit-toast-region--in-call` and the others listed in
 [Layouts](layouts.md#where-toasts-sit).
+
+## TransferStack
+
+The downloads that are running, in a card in the corner where toasts show, above
+them. Native client only: the web hands downloads to the browser.
+
+**Use it when** work goes on for long enough that a person may want to watch or
+stop it, and there can be several at once. **Do not use it when** you report a
+result. Use Toast.
+
+It draws up to three rows (name, LinearProgress, the amount or a state such as
+"Waiting for the server", Cancel), counts the rest ("and 2 more"), and can be
+hidden; its owner brings it back only for new work. Nothing in it is a live
+region: the owner announces the start, a wait and the end. The result is a
+normal Toast. A screen never renders it: its owner hands it to the toast area
+(`Toasts::set_standing`), so it sits clear of the composer and the call
+controls.
+
+Stories: `download-stack-one`, `download-stack-three`, `download-stack-five`,
+`download-stack-unknown-length`, `download-stack-waiting`,
+`download-stack-long-name`, `download-stack-light`, `download-stack-narrow`.
 
 ## ListRow
 

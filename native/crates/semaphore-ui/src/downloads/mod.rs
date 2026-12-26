@@ -10,6 +10,8 @@ pub mod stories;
 #[cfg(test)]
 mod tests;
 
+use crate::kit::TransferWords;
+
 /// Why a file couldn't be written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveReason {
@@ -20,6 +22,8 @@ pub enum SaveReason {
 
 /// The action on a saved file's toast.
 pub const OPEN_FOLDER: &str = "Open folder";
+/// The action on a download in progress: stops it and leaves nothing behind.
+pub const CANCEL: &str = "Cancel";
 /// The action on the toast that says there was no save window.
 pub const SAVE_TO_DOWNLOADS: &str = "Save to Downloads";
 /// The system's save window couldn't open.
@@ -27,6 +31,53 @@ pub const NO_DIALOG: &str = "Couldn't open the save window.";
 
 pub fn saved(name: &str) -> String {
     format!("Saved {name}")
+}
+
+/// The heading of the stack of running downloads.
+pub const STACK_TITLE: &str = "Downloads";
+/// Puts the stack away until another download starts.
+pub const HIDE: &str = "Hide";
+/// A running download the server asked to ask again later.
+pub const WAITING: &str = "Waiting for the server";
+/// A running download whose connection broke.
+pub const RECONNECTING: &str = "Reconnecting";
+
+/// The words of the stack of running downloads.
+pub const STACK_WORDS: TransferWords = TransferWords {
+    title: STACK_TITLE,
+    cancel: CANCEL,
+    hide: HIDE,
+    more: and_more,
+};
+
+pub fn and_more(count: usize) -> String {
+    format!("and {count} more")
+}
+
+/// How much has arrived: "120 MB of 2 GB", or the amount alone when the length is unknown.
+pub fn amount(written: u64, length: Option<u64>) -> String {
+    use crate::format::file_size;
+    match length {
+        Some(total) if total > 0 => {
+            format!("{} of {}", file_size(written.min(total)), file_size(total))
+        }
+        _ => file_size(written),
+    }
+}
+
+/// Said to a screen reader as a download starts to show.
+pub fn started(name: &str) -> String {
+    format!("Downloading {name}")
+}
+
+/// Said to a screen reader when a download stops to wait.
+pub fn paused(name: &str, why: &str) -> String {
+    format!("{name}: {why}")
+}
+
+/// The server asked for a longer wait than a download sits through.
+pub fn asked_to_wait(name: &str) -> String {
+    format!("Couldn't download {name}. The server is busy. Try again later.")
 }
 
 pub fn download_failed(name: &str) -> String {

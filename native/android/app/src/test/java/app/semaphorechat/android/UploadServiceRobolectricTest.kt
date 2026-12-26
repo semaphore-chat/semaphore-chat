@@ -50,9 +50,15 @@ class UploadServiceRobolectricTest {
 
         override fun watches() = listOfNotNull(given, other)
 
-        override fun enterForeground(notification: Notification) {
+        var saves = emptyList<MediaSaves>()
+        var entered = mutableListOf<Int>()
+
+        override fun downloads() = saves
+
+        override fun enterForeground(notification: Notification, id: Int) {
             if (refuse) throw IllegalStateException("not allowed")
-            super.enterForeground(notification)
+            entered.add(id)
+            super.enterForeground(notification, id)
         }
     }
 

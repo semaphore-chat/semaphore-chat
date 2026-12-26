@@ -118,3 +118,11 @@ export const NativeAppLinuxLight = () => <Row mode="light" model={{ nativeApp: n
 
 /** With another banner waiting, the offer does not show. */
 export const NativeAppBehindAnother = () => <Row mode="dark" model={{ webUpdate, nativeApp: nativeApp('windows') }} />;
+
+const notifications = (iphone: boolean): ShellBannersModel['notifications'] => ({ iphone, onEnable: noop, onDismiss: noop });
+
+/** The installed app, before notifications were asked for. */
+export const Notifications = () => <Row mode="dark" model={{ notifications: notifications(false) }} />;
+
+/** The same on an iPhone, light. */
+export const NotificationsIphone = () => <Row mode="light" model={{ notifications: notifications(true) }} />;

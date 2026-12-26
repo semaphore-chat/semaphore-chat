@@ -11,6 +11,8 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { VoiceSessionType, type VoiceState } from '../../../contexts/VoiceContext';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../../data/voiceRoom';
 import type { CallVideo, CallVideoTrack } from '../../../data/callVideo';
+import { MemoryRouter } from 'react-router-dom';
+import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 
 const m = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
@@ -164,11 +166,13 @@ function track(): CallVideoTrack & { attach: ReturnType<typeof vi.fn>; detach: R
 
 function roomTree(chrome: { registerCallControls: () => () => void } = NO_STAGE_CHROME) {
   return (
-    <StageChromeContext value={chrome}>
-      <AppFrame>
-        <VoiceRoom params={PARAMS} />
-      </AppFrame>
-    </StageChromeContext>
+    <MemoryRouter>
+      <StageChromeContext value={chrome}>
+        <AppFrame>
+          <VoiceRoom params={PARAMS} />
+        </AppFrame>
+      </StageChromeContext>
+    </MemoryRouter>
   );
 }
 
@@ -704,5 +708,15 @@ describe('in the call', () => {
     expect(within(within(sheet).getByText('pri').closest('li') as HTMLElement).getByLabelText('Server muted')).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'People' })).toBeNull());
+  });
+});
+
+describe('leaving without joining', () => {
+  it('a phone has a way back to the community; a wide window does not need one', async () => {
+    const viewport = mockViewport(WIDTH.wide);
+    renderRoom();
+    expect(screen.queryByRole('button', { name: 'Back to the community' })).toBeNull();
+    await viewport.setWidth(WIDTH.phone);
+    expect(screen.getByRole('button', { name: 'Back to the community' })).toBeInTheDocument();
   });
 });

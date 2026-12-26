@@ -31,6 +31,7 @@ mod stage;
 mod three_islands;
 mod width;
 
+pub(crate) use call_stack::framed;
 pub use call_stack::{CallSlot, CallStack, PANE_MIN};
 pub use frame::{AppFrame, ToastAnchor, WithoutToastAnchor};
 pub use panel_pane::PanelPane;

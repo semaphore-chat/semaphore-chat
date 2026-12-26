@@ -22,7 +22,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -31,11 +33,29 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.widthRangeOf
 
-/** The page under everything, in the ground colour: a screen's root. */
+/**
+ * The app frame behind everything: the theme's frame color, or its two as a gradient from top to
+ * bottom (blended in sRGB, as the contrast check assumes). Without a theme it is the ground.
+ */
+fun Modifier.frameBackground(palette: KitPalette): Modifier =
+    if (palette.frame == palette.frameEnd) {
+        background(palette.frame)
+    } else {
+        background(Brush.verticalGradient(listOf(palette.frame, palette.frameEnd)))
+    }
+
+/** The outline of an island-like surface, in the themes that have one. */
+fun Modifier.islandEdge(palette: KitPalette, shape: Shape): Modifier =
+    if (palette.edged) border(Tokens.Border.Hairline, palette.edge, shape) else this
+
+/**
+ * A screen's root: the frame, which the islands sit on. Only `text` and `focus` read on it, so a
+ * page that draws anything else straight on the root paints the ground first.
+ */
 @Composable
 fun KitRoot(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val palette = Kit.palette
-    BoxWithConstraints(modifier = modifier.fillMaxSize().background(palette.ground)) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize().frameBackground(palette)) {
         val range = widthRangeOf(maxWidth, maxHeight)
         CompositionLocalProvider(
             LocalKitSurface provides KitSurface.Ground,
@@ -88,6 +108,7 @@ fun IslandFrame(
             )
             .clip(shape)
             .background(palette.surface)
+            .islandEdge(palette, shape)
     } else {
         Modifier
     }

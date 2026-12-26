@@ -11,6 +11,10 @@ import { useAuthenticatedFile } from '../../../../hooks/useAuthenticatedFile';
 import { useVideoUrl } from '../../../../hooks/useVideoUrl';
 import { ensureFileReachable } from '../../../../utils/fileDownload';
 import { downloadBlob } from '../../../../utils/format';
+import { saveFile, usesShareSheet } from '../../../../utils/saveFile';
+import { fetchWithSession } from '../../../../utils/authenticatedFetch';
+import { getApiUrl } from '../../../../config/env';
+import { showNotice } from '../../../../contexts/noticeChannel';
 import { logger } from '../../../../utils/logger';
 import type { Message } from '../../../../types/message.type';
 
@@ -30,6 +34,20 @@ interface ViewerProps {
 export function MessageMediaViewer({ request, opener, onDone }: ViewerProps): JSX.Element | null {
   if (request === null) return null;
   return <ViewerFor key={`${request.message.id}:${request.fileId}`} request={request} opener={opener} onDone={onDone} />;
+}
+
+/** An app on an iPhone's Home Screen: the share sheet, with the picture fetched again (from the browser's cache). */
+async function share(fileId: string, filename: string): Promise<void> {
+  try {
+    const outcome = await saveFile(`file:${fileId}`, filename, async () => {
+      const response = await fetchWithSession(getApiUrl(`/file/${fileId}`));
+      if (!response.ok) throw new Error(`Failed to fetch file: ${response.status}`);
+      return response.blob();
+    });
+    if (outcome === 'tap-again') showNotice('The picture is ready. Press Download again to save it.', 'info');
+  } catch {
+    showNotice('Failed to save the picture', 'error');
+  }
 }
 
 function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerRequest }): JSX.Element {
@@ -79,7 +97,8 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
       // Download is there from the start (no reflow), busy until the picture is in.
       onDownload={() => {
         if (!current) return;
-        if (blobUrl) downloadBlob(blobUrl, current.filename);
+        if (blobUrl && usesShareSheet()) void share(current.id, current.filename);
+        else if (blobUrl) downloadBlob(blobUrl, current.filename);
         else if (large || error) opener.download({ id: current.id, name: current.filename, mimeType: current.mimeType ?? '' });
       }}
       downloading={busy || (!large && !blobUrl && !error)}

@@ -80,7 +80,7 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
   const keyboard = useKeyboardInset() > 0;
   const oneLine = keyboard && range === 'phone';
   const visible = visibleBanners(model, range, keyboard);
-  const { incomingCall, connection, signIn, webUpdate, install, nativeApp } = model;
+  const { incomingCall, connection, signIn, webUpdate, notifications, install, nativeApp } = model;
 
   // A notice that went is new again when it comes back.
   const presentSignature = presentBanners(model)
@@ -122,6 +122,22 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
                 </OnceAlert>
               )
             );
+          case 'notifications':
+            return (
+              notifications && (
+                <Alert
+                  key={kind}
+                  oneLine={oneLine}
+                  severity="info"
+                  title="Turn on notifications"
+                  action={{ label: 'Turn on', onClick: notifications.onEnable }}
+                  onClose={notifications.onDismiss}
+                  announce={false}
+                >
+                  {`Hear about messages and calls on this ${notifications.iphone ? 'iPhone' : 'device'} when the app is closed.`}
+                </Alert>
+              )
+            );
           case 'install':
             return (
               install && (
@@ -136,7 +152,7 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
                   announce={false}
                 >
                   {install.ios
-                    ? 'In Safari, tap Share, then Add to Home Screen.'
+                    ? 'In Safari, tap Share, then Add to Home Screen. Notifications work only from there.'
                     : 'Add it to your home screen to open it like an app.'}
                 </Alert>
               )

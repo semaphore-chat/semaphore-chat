@@ -4,12 +4,17 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useToasts } from '../../../kit';
 import { CONNECTION_GRACE_MS, useConnectionState } from '../../../data/connection';
 import { dmConversationPath } from '../../../data/inbox';
+import { LOUNGE_SETTINGS_FIXTURE_PATH, USER_SETTINGS_PATH } from '../../loungeRoutes';
 import { useIncomingCallPrompt } from '../../../data/incomingCall';
 import { useDesktopSignInBanner } from '../../../data/signInNotice';
 import { useBrowserOnline } from '../../../data/pwa';
 import { openInNewTab, useNativeAppNudge } from '../../../data/nativeAppNudge';
 import type { ConnectionProblem, ShellBannersModel } from './shellBannersModel';
 import { useBrowserBanners } from './useBrowserBanners';
+import { useNotificationCard } from './useNotificationCard';
+
+/** Settings > Notifications says itself what an iPhone needs installing for. */
+const NOTIFICATION_SETTINGS = [USER_SETTINGS_PATH, LOUNGE_SETTINGS_FIXTURE_PATH].map((path) => `${path}/notifications`);
 
 /** The connection problem, after the grace period for the server ones; the browser offline at once. */
 function useConnectionProblem(): ConnectionProblem | null {
@@ -38,6 +43,7 @@ export function useShellBannersModel(): ShellBannersModel {
   const signIn = useDesktopSignInBanner();
   const browser = useBrowserBanners();
   const nativeApp = useNativeAppNudge();
+  const notifications = useNotificationCard();
   return {
     incomingCall: call && {
       callerName: call.callerName,
@@ -58,6 +64,8 @@ export function useShellBannersModel(): ShellBannersModel {
     connection,
     signIn: signIn && { message: signIn.message, onDismiss: signIn.dismiss },
     ...browser,
+    install: browser.install?.ios && NOTIFICATION_SETTINGS.includes(location.pathname) ? null : browser.install,
+    notifications,
     nativeApp: nativeApp && {
       title: nativeApp.download.title,
       text: nativeApp.download.text,

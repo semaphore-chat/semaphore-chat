@@ -12,21 +12,16 @@ import app.semaphorechat.android.kit.KitPalette
 import app.semaphorechat.android.kit.RoleColours
 import app.semaphorechat.android.kit.rgbaColour
 import uniffi.semaphore.DerivedPalette
-import uniffi.semaphore.Rgb
-import uniffi.semaphore.ThemeIntensity
 import uniffi.semaphore.ThemeMode
-import uniffi.semaphore.derivePalette
 import uniffi.semaphore.roleColour
 
 /**
- * [RoleColours] from core's `role_colour`, over the palettes of one base colour and intensity.
- * Each colour is worked out once per palette and kept: the search costs up to half a millisecond,
- * too much for every row on every recomposition. Read on the main thread only, as composition is.
+ * [RoleColours] from core's `role_colour`, over each mode's palette. Each colour is worked out
+ * once per palette and kept: the search costs up to half a millisecond, too much for every row on
+ * every recomposition. Read on the main thread only, as composition is.
  */
 class CoreRoleColours(
-    private val base: Rgb,
-    private val intensity: ThemeIntensity,
-    private val derive: (ThemeMode) -> DerivedPalette = { derivePalette(base, it, intensity) },
+    private val derive: (ThemeMode) -> DerivedPalette,
     private val adjust: (String, DerivedPalette, ThemeMode) -> UInt? = ::roleColour,
 ) : RoleColours {
     private val derived = HashMap<Boolean, DerivedPalette>()

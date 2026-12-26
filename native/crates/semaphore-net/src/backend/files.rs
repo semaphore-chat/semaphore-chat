@@ -46,6 +46,14 @@ impl FilesBackend for HttpBackend {
         })
     }
 
+    async fn file_controller_stream_file(
+        &self,
+        id: String,
+        writer: std::sync::Arc<dyn semaphore_core::backend::FileWriter>,
+    ) -> Result<(), semaphore_core::backend::FileDownloadError> {
+        self.stream_file(&id, writer).await
+    }
+
     /// On a client of its own, with no read deadline: `upload::send` watches that the file keeps
     /// moving instead. Retried once after a refresh, as other calls are, reading the file again.
     async fn file_upload_controller_upload_file(

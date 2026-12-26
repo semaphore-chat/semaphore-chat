@@ -24,7 +24,7 @@ fn tab_icon(tab: SettingsTab) -> LoungeIcon {
 
 impl SettingsScreen {
     fn pick(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
-        self.tab = tab;
+        self.set_tab(tab, cx);
         self.phone_open = true;
         cx.emit(SettingsShellEvent::TabChanged(tab));
         cx.notify();

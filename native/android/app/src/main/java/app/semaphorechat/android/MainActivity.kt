@@ -283,7 +283,7 @@ private fun AppRoot(window: CallWindow) {
     }
     val loaded = session
     if (loaded == null) {
-        CoreTheme(DEFAULT_APPEARANCE) {
+        CoreTheme(rememberThemePicks(null)) {
             KitRoot {
                 StartScreen(
                     startError?.let { StartState.StartFailed(it) } ?: StartState.Starting,
@@ -305,8 +305,8 @@ private fun AppRoot(window: CallWindow) {
             model.useAnotherServer()
         }
     }
-    val appearance by model.store.appearance.collectOnMain()
-    CoreTheme(appearance) {
+    val appearance by model.store.appearanceView.collectOnMain()
+    CoreTheme(rememberThemePicks(appearance)) {
         val voice = requireNotNull(model.voice) { "the app starts voice with the core" }
         val demands = remember(voice) { TileDemands(voice::setVideoDemands) }
         InWindow(window, voice.call, model.answerRequest, demands, loaded.avatars) { inWindow, _ ->
