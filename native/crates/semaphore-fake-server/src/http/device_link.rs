@@ -65,6 +65,28 @@ pub(crate) struct Link {
     digits: String,
 }
 
+impl Link {
+    /// A new device read the code: what it redeems, and the digits both sides show.
+    fn scan(
+        &mut self,
+        number: u64,
+        now: Timestamp,
+        challenge: String,
+        device: Value,
+    ) -> (String, String) {
+        let code = URL_SAFE_NO_PAD.encode(digest("code", number));
+        let [a, b, c, d, ..] = digest("digits", number);
+        let digits = format!("{:06}", u32::from_le_bytes([a, b, c, d]) % 1_000_000);
+        self.status = Status::Scanned;
+        self.expires_at = now + CLAIMED_TTL;
+        self.code = Some(code.clone());
+        self.challenge = challenge;
+        self.digits = digits.clone();
+        self.device = device;
+        (code, digits)
+    }
+}
+
 /// The store, under [`Accounts`].
 #[derive(Default)]
 pub(crate) struct DeviceLinks {
@@ -408,27 +430,19 @@ async fn claim(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes)
             return gone(&inner);
         }
     };
-    links.next += 1;
-    let number = links.next;
-    let code = URL_SAFE_NO_PAD.encode(digest("code", number));
-    let [a, b, c, d, ..] = digest("digits", number);
-    let digits = format!("{:06}", u32::from_le_bytes([a, b, c, d]) % 1_000_000);
     let header = |name: &str| {
         headers
             .get(name)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned)
     };
-    link.status = Status::Scanned;
-    link.expires_at = now + CLAIMED_TTL;
-    link.code = Some(code.clone());
-    link.challenge = dto.code_challenge;
-    link.digits = digits.clone();
-    link.device = json!({
+    links.next += 1;
+    let device = json!({
         "name": header("x-device-name")
             .map_or_else(|| "Unknown device".to_owned(), |name| percent_decode(&name)),
         "clientType": header("x-client-type").unwrap_or_else(|| "web".to_owned()),
     });
+    let (code, digits) = link.scan(links.next, now, dto.code_challenge.to_string(), device);
     json_response(
         StatusCode::OK,
         json!({ "code": code, "digits": digits, "expiresInSeconds": CLAIMED_TTL.as_secs() }),
@@ -463,6 +477,33 @@ async fn poll(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
 }
 
 impl DeviceLinks {
+    /// The `phone_scan` control: a phone reads the newest code still waiting. `false`: none is.
+    pub(crate) fn phone_scans(&mut self, now: Timestamp, name: &str, client_type: &str) -> bool {
+        self.next += 1;
+        let number = self.next;
+        let waiting = self
+            .links
+            .iter_mut()
+            .rev()
+            .find(|link| link.status == Status::Waiting && now < link.expires_at);
+        let Some(link) = waiting else {
+            return false;
+        };
+        let device = json!({ "name": name, "clientType": client_type });
+        link.scan(number, now, String::new(), device);
+        true
+    }
+
+    /// The `phone_signs_in` control: the approved phone redeems its code. `false`: none was
+    /// approved.
+    pub(crate) fn phone_signs_in(&mut self) -> bool {
+        let approved = self
+            .links
+            .iter_mut()
+            .find(|link| link.status == Status::Approved);
+        approved.map(|link| link.status = Status::Done).is_some()
+    }
+
     /// `code` was redeemed: its link is done. The approving session, for the banner to leave out,
     /// or `Err` when that session has ended since and nothing may be issued.
     pub(crate) fn redeemed(

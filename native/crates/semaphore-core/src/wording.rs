@@ -483,7 +483,8 @@ pub const SHOW_CODE_LIFE: &str = "Works for 5 minutes.";
 pub const COPY_CODE: &str = "Copy code";
 pub const SHOW_CODE_REFUSE: &str = "Don't sign in";
 pub const SHOW_CODE_EXPIRED: &str = "This code has expired";
-pub const SHOW_CODE_EXPIRED_BODY: &str = "Codes work for 5 minutes.";
+pub const SHOW_CODE_EXPIRED_BODY: &str =
+    "Codes only work for a few minutes, and a new code replaces the old one.";
 pub const SHOW_NEW_CODE: &str = "Show a new code";
 /// After an approval, when nothing says whether it was used.
 pub const SHOW_CODE_UNKNOWN_BODY: &str = "Check your list of devices.";
@@ -597,6 +598,10 @@ pub const CODE_OFF: &str = "This server doesn't allow signing in with a code.";
 pub const CODE_DID_NOT_FINISH: &str =
     "The sign-in didn't finish. Show a new code on your computer.";
 pub const SCAN_AGAIN: &str = "Scan again";
+/// The admin's switch for signing in with a code, and what is under it.
+pub const CODE_SWITCH: &str = "Sign in with a code";
+pub const CODE_SWITCH_HINT: &str =
+    "People can sign in on a phone by scanning a code on a device where they're already signed in.";
 pub const USE_A_PASSWORD: &str = "Use a password";
 
 /// "Sign in to chat.example.com?"

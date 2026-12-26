@@ -8,6 +8,8 @@ const URL: &str = "https://chat.example.com/#/admin/sign-in";
 
 fn view(state: LoadState) -> SignInSettingsView {
     SignInSettingsView {
+        code_sign_in: None,
+        op: Default::default(),
         state,
         rows: vec![SignInSettingsRow {
             label: "Issuer URL".into(),
@@ -49,4 +51,27 @@ fn anyone_else_sees_no_settings(cx: &mut TestAppContext) {
     let rig = page_rig(cx, false);
     assert!(!rig.has(cx, "sign-in-settings"));
     assert!(!rig.has(cx, "sign-in-change"));
+}
+
+#[gpui_kit::test]
+fn the_switch_is_there_when_the_server_has_the_setting_and_waits_while_saving(
+    cx: &mut TestAppContext,
+) {
+    let rig = page_rig(cx, true);
+    assert!(!rig.has(cx, "sign-in-with-code"), "an older server");
+    let show = |cx: &mut TestAppContext, on: bool, busy: bool| {
+        rig.with(cx, |page, _, cx| {
+            let mut view = view(LoadState::Ready);
+            view.code_sign_in = Some(on);
+            view.op.busy = busy;
+            page.update(cx, |page, cx| page.set_view(view, cx));
+        });
+    };
+    show(cx, true, false);
+    rig.click(cx, "sign-in-with-code");
+    assert_eq!(rig.events(), [SignInEvent::SetCodeSignIn(false)]);
+    rig.clear();
+    show(cx, false, true);
+    rig.click(cx, "sign-in-with-code");
+    assert!(rig.events().is_empty());
 }

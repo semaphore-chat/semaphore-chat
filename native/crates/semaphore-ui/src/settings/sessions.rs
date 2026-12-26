@@ -297,7 +297,8 @@ impl SessionsSettings {
 }
 
 impl Render for SessionsSettings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_show_code(window, cx);
         let others = self.others();
         let ready = matches!(self.view.state, LoadState::Ready);
         let revoking = self.view.revoking_others;
@@ -321,6 +322,7 @@ impl Render for SessionsSettings {
                 Alert::new("settings-sessions-alert", *severity, message.clone())
             }))
             .children(self.sign_in_methods(cx))
+            .children(ready.then(|| self.show_code_row(cx)).flatten())
             .child(self.list(cx))
             .children(sign_out_all);
         let dialog =
@@ -383,5 +385,6 @@ impl Render for SessionsSettings {
                 cx,
             ))
             .children(dialog)
+            .children(self.show_code_dialog(cx))
     }
 }

@@ -1,0 +1,142 @@
+# Signing in with a code (#1170): the real app shows the code, the fake server plays the phone.
+# Every wait has the rig's limit. The code's link names a public address: on 127.0.0.1 the app
+# would say a phone can't reach it.
+
+app 1280 900
+window activate
+wait idle
+server public_url "{\"url\": \"https://chat.example.com\"}"
+click auth-connect
+wait core session signed-out within 5
+wait idle
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core connection connected
+wait core channel $ID(cc-general)
+wait core rows >= 14
+wait idle
+
+# 1. Settings > Sessions has the row.
+click user-card-menu
+wait core label "Settings"
+click account-settings
+wait core route settings/notifications
+wait idle
+click settings-tab-sessions
+wait core route settings/sessions
+wait core element show-code-open
+wait idle
+shot 01-row
+
+# 2. A wrong password is said, and the right one shows the code. The field has focus.
+click show-code-open
+wait core element show-code-password
+wait idle
+type "wrong"
+press enter
+wait core element show-code-alert
+wait idle
+shot 02-wrong-password
+press ctrl-a
+type "hunter2"
+press enter
+wait core element show-code-qr
+wait idle
+shot 03-waiting
+click show-code-copy
+expect clipboard "-"
+
+# 3. The phone reads it. The approve button takes no press at once, then signs the phone in.
+server phone_scans "{\"name\": \"Pixel 8\", \"clientType\": \"mobile-native\"}"
+wait core element show-code-approve
+click show-code-approve
+tick 1100
+wait idle
+expect core element show-code-approve
+shot 04-scanned
+click show-code-approve
+wait core requests DeviceLinkController_approve >= 1
+server add_session "{\"deviceName\": \"Pixel 8\", \"id\": \"$ID(w34-phone)\"}"
+server phone_signs_in
+wait core label "Your phone is signed in"
+wait idle
+shot 05-done
+click show-code-close
+wait core no-element dialog-panel
+wait core element session-$ID(w34-phone)
+
+# 4. A stray Enter refuses.
+click show-code-open
+wait core element show-code-password
+wait idle
+type "hunter2"
+press enter
+wait core element show-code-qr
+server phone_scans "{}"
+wait core element show-code-approve
+tick 1100
+wait idle
+press enter
+wait core no-element dialog-panel
+wait core requests DeviceLinkController_refuse >= 1
+
+# 5. A code that ran out: a new one asks for the password again. Cancel ends it.
+click show-code-open
+wait core element show-code-password
+wait idle
+type "hunter2"
+press enter
+wait core element show-code-qr
+server advance_clock "{\"ms\": 600000}"
+wait core label "This code has expired"
+wait idle
+shot 06-expired
+click show-code-again
+wait core element show-code-password
+wait idle
+type "hunter2"
+press enter
+wait core element show-code-qr
+click show-code-cancel
+wait core no-element dialog-panel
+wait core requests DeviceLinkController_refuse >= 2
+
+# 6. Leaving the screen ends the code: a message's notification leads away.
+click show-code-open
+wait core element show-code-password
+wait idle
+type "hunter2"
+press enter
+wait core element show-code-qr
+server post_dm_as "{\"dmGroupId\": \"$ID(dm-grace)\", \"authorId\": \"$ID(u-grace)\", \"text\": \"are you around later?\"}"
+wait core notified dm:$ID(dm-grace)
+notification click dm:$ID(dm-grace)
+wait core dm $ID(dm-grace)
+wait core requests DeviceLinkController_refuse >= 3
+
+# 7. The owner switches it off: the row is gone.
+click user-card-menu
+wait core label "Settings"
+click account-admin
+wait core route /admin
+wait idle
+click admin-page-sign-in
+wait core element sign-in-with-code
+wait idle
+shot 07-switch
+click sign-in-with-code
+wait core requests InstanceController_updateSettings >= 1
+wait idle
+click user-card-menu
+wait core label "Settings"
+click account-settings
+wait core route settings/
+click settings-tab-sessions
+wait core route settings/sessions
+wait core no-element show-code-open
+wait idle
+shot 08-off
