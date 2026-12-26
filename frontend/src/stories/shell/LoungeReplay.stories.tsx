@@ -157,6 +157,7 @@ function TrimDialog({
   maxDuration = 120,
   isSlow = false,
   white = false,
+  initial = { start: 60, end: 120 },
 }: {
   mode?: ModeName;
   error?: string | null;
@@ -167,22 +168,23 @@ function TrimDialog({
   isSlow?: boolean;
   /** A white picture in the video box, as of a white screen share */
   white?: boolean;
+  initial?: { start: number; end: number };
 }): JSX.Element {
   const [loop, setLoop] = useState(false);
-  const [range, setRange] = useState({ start: 60, end: 120 });
+  const [range, setRange] = useState(initial);
   return (
     <KitStage mode={mode}>
       <AdaptiveDialog
         open
         onClose={noop}
         title="Capture Replay"
-        size="md"
+        size="lg"
         actions={
           <>
             <Button variant="ghost" onClick={noop}>
               Cancel
             </Button>
-            <Button variant="primary" startIcon={<Icon name="ImagePlay" size="sm" />} onClick={noop}>
+            <Button variant="primary" startIcon={<Icon name="Video" size="sm" />} onClick={noop}>
               Capture
             </Button>
           </>
@@ -200,7 +202,7 @@ function TrimDialog({
               nothingRecorded: false,
               error,
               isPlaying: false,
-              currentTime: 0,
+              currentTime: range.start + 10,
               loopEnabled: loop,
               setLoopEnabled: setLoop,
               startTime: range.start,
@@ -304,6 +306,20 @@ export const TrimTookTooLong = () => <TrimDialog maxDuration={0} error={PREVIEW_
 export const TrimExpired = () => <TrimDialog error={PREVIEW_EXPIRED_MESSAGE} />;
 export const TrimTooManyRequests = () => <TrimDialog error={PREVIEW_TOO_MANY_MESSAGE} />;
 export const TrimReady = () => <TrimDialog />;
+/** The longest buffer: a label a minute. */
+export const TrimLongBuffer = () => <TrimDialog maxDuration={600} initial={{ start: 95, end: 380 }} />;
+/** A buffer shorter than the minute a trim starts with: all of it. */
+export const TrimShortBuffer = () => <TrimDialog maxDuration={18} initial={{ start: 0, end: 18 }} />;
+/** A second long, at the very start: the handles side by side. */
+export const TrimShortest = () => <TrimDialog initial={{ start: 0, end: 1 }} />;
+/** Recording: how much is buffered, over the choices. */
+export const CaptureRecording = dialogStory({
+  extra: [
+    http.get('/api/livekit/replay/session-info', () =>
+      HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 252 }),
+    ),
+  ],
+});
 /** A preset opened in the trim, to watch before capturing. A story has no footage, so the video box says so. */
 export const CapturePreviewPreset = dialogStory({
   press: ['Preview last 5 min'],

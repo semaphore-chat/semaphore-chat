@@ -7,14 +7,16 @@ import { dotStyle } from './dot';
 
 export interface ColourDotProps {
   /** A chosen colour, `#rrggbb`; adjusted to the theme as a role colour. Anything else draws in the text colour. */
-  colour: string | null | undefined;
+  colour?: string | null;
+  /** A status instead of a chosen colour: the small green dot beside "Recording". */
+  tone?: 'positive';
 }
 
 /** The mark of a role's colour, in an icon's place. Decorative: the name beside it carries the meaning. */
-export function ColourDot({ colour }: ColourDotProps): JSX.Element {
+export function ColourDot({ colour, tone }: ColourDotProps): JSX.Element {
   const theme = useTheme();
   const { palette } = kitTheme(theme);
-  const drawn = roleColour(colour, palette, theme.palette.mode) ?? palette.text;
+  const drawn = tone ? palette[tone] : (roleColour(colour, palette, theme.palette.mode) ?? palette.text);
   return (
     <span
       aria-hidden="true"

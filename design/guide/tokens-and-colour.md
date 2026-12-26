@@ -131,6 +131,7 @@ The [Layouts](layouts.md) chapter says what changes at each width.
 |dock|60|Height of the dock, the rounded bar of pinned communities|
 |dialogSm|400|Widest a small dialog gets (a confirmation)|
 |dialogMd|560|Widest a medium dialog gets (one with a form)|
+|dialogLg|1000|Widest a large dialog gets (one built around a video or a timeline)|
 
 ### Icon sizes
 

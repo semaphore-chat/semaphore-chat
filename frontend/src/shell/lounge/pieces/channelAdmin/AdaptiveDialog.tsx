@@ -12,7 +12,7 @@ export interface AdaptiveDialogProps {
   description?: string;
   children: ReactNode;
   actions: ReactNode;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
   /** The Dialog's `scroll`; a Sheet always keeps its actions in view. */
   scroll?: 'dialog' | 'body';
   /**

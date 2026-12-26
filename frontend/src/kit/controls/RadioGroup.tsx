@@ -1,6 +1,9 @@
 import { useId, useRef, type JSX, type KeyboardEvent } from 'react';
 import { joinIds, useDescribedBy } from '../overlays/tooltipDescription';
 import { styled } from '@mui/material/styles';
+import { mix } from '../theme/mix';
+import { focusRing } from '../theme/states';
+import { atMedia, media } from '../layout/breakpoints';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
 import { tintBase, useSurface, type Surface } from '../theme/onSurface';
@@ -26,6 +29,11 @@ export interface RadioGroupProps {
   onChange: (value: string) => void;
   options: RadioOption[];
   orientation?: 'vertical' | 'horizontal';
+  /**
+   * `tiles`: a row of boxes (two across on a phone), each with its label over its description and the chosen one
+   * filled. For a few short choices compared side by side.
+   */
+  appearance?: 'list' | 'tiles';
   disabled?: boolean;
   id?: string;
 }
@@ -56,6 +64,54 @@ const Group = styled('div', {
   maxWidth: '100%',
   minWidth: 0,
 }));
+
+const Tiles = styled('div', { shouldForwardProp: transientProps })<{ $horizontal: boolean }>(() => ({
+  display: 'grid',
+  gridAutoFlow: 'column',
+  gridAutoColumns: 'minmax(0, 1fr)',
+  gap: `${tokens.space.sm}px`,
+  [atMedia(media.phone)]: { gridAutoFlow: 'row', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
+}));
+
+const Tile = styled('label', {
+  shouldForwardProp: transientProps,
+})<{ $on: boolean; $disabled: boolean; $layer: Surface }>(({ theme, $on, $disabled, $layer }) => {
+  const { palette } = kitTheme(theme);
+  return {
+    position: 'relative',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: `${tokens.space['2xs']}px`,
+    padding: `${tokens.space.sm}px`,
+    minWidth: 0,
+    textAlign: 'center',
+    borderRadius: `${tokens.radius.md}px`,
+    border: `${tokens.border.hairline}px solid ${$on ? palette.accent : palette.hairline}`,
+    background: $on ? palette.accent : 'transparent',
+    color: $on ? palette.onAccent : palette.accentText,
+    cursor: $disabled ? 'default' : 'pointer',
+    ...($disabled && { opacity: tokens.state.disabled }),
+    ...(!$disabled &&
+      !$on && {
+        '&:hover': { background: mix(palette.text, tintBase(palette, $layer), tokens.state.hover) },
+      }),
+    '&:has(input:focus-visible)': focusRing(palette),
+    // The native radio covers the tile, unseen: it takes the press, the focus and the name
+    '& input': { position: 'absolute', inset: 0, width: '100%', height: '100%', margin: 0, opacity: 0, cursor: 'inherit' },
+  };
+});
+
+const TileLabel = styled('span')({
+  fontSize: `${tokens.text.title.size}px`,
+  lineHeight: `${tokens.text.title.line}px`,
+  fontWeight: tokens.text.title.weight,
+});
+
+const TileDescription = styled('span')({
+  fontSize: `${tokens.text.small.size}px`,
+  lineHeight: `${tokens.text.small.line}px`,
+});
 
 const Ring = styled('span', {
   shouldForwardProp: transientProps,
@@ -97,6 +153,7 @@ export function RadioGroup({
   onChange,
   options,
   orientation = 'vertical',
+  appearance = 'list',
   disabled = false,
   id,
 }: RadioGroupProps): JSX.Element {
@@ -107,6 +164,7 @@ export function RadioGroup({
   const tooltipId = useDescribedBy(undefined);
   const groupRef = useRef<HTMLDivElement>(null);
   const enabled = options.filter((option) => !option.disabled);
+  const Box = appearance === 'tiles' ? Tiles : Group;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (disabled) {
@@ -137,7 +195,7 @@ export function RadioGroup({
       <GroupLabel id={groupLabelId} $hidden={labelHidden}>
         <FieldLabelText>{label}</FieldLabelText>
       </GroupLabel>
-      <Group
+      <Box
         ref={groupRef}
         id={id}
         role="radiogroup"
@@ -150,6 +208,26 @@ export function RadioGroup({
           const selected = option.value === value;
           const labelId = `${uid}-${index}-label`;
           const descriptionId = `${uid}-${index}-description`;
+          if (appearance === 'tiles') {
+            return (
+              <Tile key={option.value} $on={selected} $disabled={optionDisabled} $layer={layer}>
+                <input
+                  type="radio"
+                  name={uid}
+                  data-radio={option.value}
+                  checked={selected}
+                  disabled={optionDisabled}
+                  aria-labelledby={labelId}
+                  aria-describedby={joinIds(option.description === undefined ? undefined : descriptionId, tooltipId)}
+                  onChange={() => onChange(option.value)}
+                />
+                <TileLabel id={labelId}>{option.label}</TileLabel>
+                {option.description !== undefined && (
+                  <TileDescription id={descriptionId}>{option.description}</TileDescription>
+                )}
+              </Tile>
+            );
+          }
           return (
             <ChoiceRow key={option.value}>
               <ChoiceSlot>
@@ -175,7 +253,7 @@ export function RadioGroup({
             </ChoiceRow>
           );
         })}
-      </Group>
+      </Box>
     </Root>
   );
 }

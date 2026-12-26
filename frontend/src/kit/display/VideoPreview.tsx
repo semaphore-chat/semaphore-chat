@@ -23,6 +23,8 @@ const Box = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface 
   position: 'relative',
   width: '100%',
   aspectRatio: '16 / 9',
+  // A wide box must leave room for what drives it: the picture is letterboxed instead
+  maxHeight: '40vh',
   overflow: 'hidden',
   borderRadius: `${tokens.radius.md}px`,
   background: standOutFill(kitTheme(theme).palette, $on),
@@ -38,7 +40,7 @@ const Video = styled('video')({
 const Over = styled('div')({ position: 'absolute', insetInline: `${tokens.space.sm}px`, top: `${tokens.space.sm}px` });
 
 /**
- * A 16:9 box holding a video the owner drives: it has no controls of its own and no source (set both through
+ * A 16:9 box, at most 40% of the window high, holding a video the owner drives: it has no controls of its own and no source (set both through
  * `videoRef`), so the screen's buttons are the player.
  */
 export function VideoPreview({ label, videoRef, busy = false, busyLabel = 'Loading', children }: VideoPreviewProps): JSX.Element {
