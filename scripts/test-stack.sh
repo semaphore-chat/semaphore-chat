@@ -449,6 +449,8 @@ run_in() {
     # Tables the web's tests share with the native clients'.
     mounts+=(-v "$ROOT/native/fixtures:/app/native/fixtures:ro")
   fi
+  # The shared e2ee golden vectors, read by the backend and frontend vector tests.
+  mounts+=(-v "$ROOT/native/crates/semaphore-e2ee/tests:/app/native/crates/semaphore-e2ee/tests:ro")
 
   HAND_BACK=("$IMAGE" "$kind" shared) # the backend/ or frontend/ dir, and shared/
   one_off "$TICKET-$kind-$$-$RANDOM" --network "$NET" \
