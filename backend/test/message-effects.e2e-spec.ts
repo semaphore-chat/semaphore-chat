@@ -89,6 +89,7 @@ describe('Message effects by kind (e2e)', () => {
         resourceType: 'REPLAY_CLIP',
         fileUserId: id.replier,
         storagePath: `/tmp/${randomUUID()}.mp4`,
+        replayClips: { create: { userId: id.replier, durationSeconds: 30 } },
       },
     });
     const { messageId } = await emitClipMessageCreate(app.get(EventEmitter2), {

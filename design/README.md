@@ -64,7 +64,7 @@ difference.
 
 The generator runs the reference for every base in `VECTOR_BASES`, both
 modes (dark, light) and all three intensities (minimal, balanced, vibrant):
-96 palettes, each with all 19 roles in `ROLES` order. They are written to
+96 palettes, each with all 20 roles in `ROLES` order. They are written to
 `design/vectors/colour.json` and, as a TypeScript module, to
 `frontend/src/theme/generated/colourVectors.ts` (the frontend container
 cannot read `design/`). **The vectors are the contract for the ports:** a

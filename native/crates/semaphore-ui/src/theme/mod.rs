@@ -255,6 +255,7 @@ pub struct Roles {
     pub warning: Hsla,
     pub danger: Hsla,
     pub on_danger: Hsla,
+    pub on_positive: Hsla,
     pub scrim: Hsla,
     pub frame: Hsla,
     pub frame_end: Hsla,
@@ -279,6 +280,7 @@ impl Roles {
             warning: hsla_of(palette.warning),
             danger: hsla_of(palette.danger),
             on_danger: hsla_of(palette.on_danger),
+            on_positive: hsla_of(palette.on_positive),
             scrim: hsla_of(palette.scrim),
             frame: hsla_of(palette.frame),
             frame_end: hsla_of(palette.frame_end),
@@ -519,7 +521,7 @@ fn map_onto_kit(sem: &Sem, theme: &mut Theme) {
 }
 
 /// The role names in `design/gen/colour_ref.py`'s `ROLES` order, for the roles story and tests.
-pub const ROLE_NAMES: [&str; 19] = [
+pub const ROLE_NAMES: [&str; 20] = [
     "ground",
     "surface",
     "fill",
@@ -535,6 +537,7 @@ pub const ROLE_NAMES: [&str; 19] = [
     "warning",
     "danger",
     "onDanger",
+    "onPositive",
     "scrim",
     "frame",
     "frameEnd",

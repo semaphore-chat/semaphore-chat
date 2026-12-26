@@ -703,6 +703,10 @@ const STORIES: &[(&str, Which)] = &[
         Which::ButtonFocused(ButtonVariant::Danger),
     ),
     (
+        "kit-button-focused-positive",
+        Which::ButtonFocused(ButtonVariant::Positive),
+    ),
+    (
         "kit-button-focused-light",
         Which::ButtonFocused(ButtonVariant::Primary),
     ),
@@ -792,6 +796,7 @@ pub fn stories() -> Vec<Story> {
         story!("kit-button-focused"),
         story!("kit-button-focused-ghost"),
         story!("kit-button-focused-danger"),
+        story!("kit-button-focused-positive"),
         story!("kit-button-focused-light"),
         story!("kit-icon-button-variants"),
         story!("kit-icon-button-variants-light"),

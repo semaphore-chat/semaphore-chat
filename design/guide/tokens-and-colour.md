@@ -226,7 +226,7 @@ from three inputs:
 A screen never uses the base colour directly. It uses the roles below. The
 palette turns each role into a real colour.
 
-### The 19 roles
+### The 20 roles
 
 |Role|What it is for|What it may sit on|
 |---|---|---|
@@ -245,6 +245,7 @@ palette turns each role into a real colour.
 |warning|Take care|ground, surface or fill|
 |danger|Error or destructive action|ground, surface or fill|
 |onDanger|Text and icons on top of danger|danger only|
+|onPositive|Text and icons on top of positive|positive only|
 |scrim|The dim layer behind an overlay such as a dialog or sheet|On top of the whole screen. It is see-through|
 |frame|The top color of the app frame, behind the islands|Nothing. Only islands sit on it|
 |frameEnd|The bottom color of the app frame|Nothing. Only islands sit on it|
@@ -254,7 +255,8 @@ frame, frameEnd and edge exist for [named themes](#named-themes). In every
 other palette frame and frameEnd equal ground, and edge equals surface and is
 not drawn. No client draws them yet.
 
-Use text on accent and danger only through onAccent and onDanger. Use
+Use text on accent, danger and positive only through onAccent, onDanger and
+onPositive. Use
 accentText, not accent, when you want accent-coloured text.
 
 ### What the palette promises
@@ -271,8 +273,8 @@ readable text.
 |accentText|At least 6.9 on ground, surface and fill|
 |accent|At least 3.0 on ground and surface, and onAccent reaches at least 4.5 on it|
 |focus|At least 3.0 on ground, surface and fill|
-|positive, warning, danger|At least 4.5 on ground, surface and fill. For danger, onDanger is the clearer of the two ink colours on it|
-|onAccent, onDanger|At least 4.5 on accent and on danger. Each is the better of two colours, one dark and one light|
+|positive, warning, danger|At least 4.5 on ground, surface and fill. For danger and positive, onDanger and onPositive are the clearer of the two ink colours on them|
+|onAccent, onDanger, onPositive|At least 4.5 on accent, on danger and on positive. Each is the better of two colours, one dark and one light|
 
 The scrim has no contrast promise. It only dims what is behind it.
 

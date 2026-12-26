@@ -22,6 +22,12 @@
 //!   session's token gone ([`Replay::session`]) and are dropped.
 
 mod jobs;
+mod local;
+#[cfg(test)]
+mod local_tests;
+
+#[cfg(test)]
+pub(crate) use local::save_clip;
 
 use super::AppRoot;
 use super::calls::call_community;
@@ -42,6 +48,7 @@ use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::kit::ToastRequest;
 use semaphore_ui::player::Players;
 use semaphore_ui::profile::ProfilePage;
+use semaphore_ui::replay::model::BufferStatus;
 use semaphore_ui::replay::{
     CaptureEvent, CaptureReplayDialog, Choices, ClipEvent, ClipLibrary, DestinationKind,
     PickOption, ShareClipDialog, ShareEvent,
@@ -52,6 +59,13 @@ use std::time::Duration;
 
 /// The replay toasts' subject: one at a time, a newer one replaces the last.
 pub const REPLAY_TOAST: &str = "replay-toast";
+
+/// What the open capture dialog shows, for rigs.
+pub struct CaptureSeen {
+    pub status: BufferStatus,
+    /// The trim's `(start, end, length)`, in seconds.
+    pub trim: Option<(u32, u32, u32)>,
+}
 
 /// This session's replay UI for one server. Rebuilt empty on sign-out (`drop_replay`).
 #[derive(Default)]
@@ -71,6 +85,8 @@ pub(super) struct Replay {
     /// Whether the last voice view had a share replay can't record: the failure toast shows once
     /// per share, not on every voice change.
     unsupported: bool,
+    /// Local replays: the recording whose failure has been said.
+    said_local_failure: Option<u64>,
 }
 
 struct Capture {
@@ -83,6 +99,8 @@ struct Capture {
     /// The busy waits of the requests asked for here, one per request (a snapshot, a capture, a
     /// download), so a newer request doesn't forget an older one still waiting.
     waits: Waits,
+    /// Recording on this computer: the dialog's hold on it.
+    local: Option<local::LocalCapture>,
     _subscription: Subscription,
 }
 
@@ -221,6 +239,17 @@ impl AppRoot {
         let capture = self.server_root.read(cx).replay.capture.as_ref()?;
         let trim = capture.dialog.read(cx).trim().clone();
         trim.read(cx).preview_entity().cloned()
+    }
+
+    /// The open capture dialog's buffer status and trim, `(start, end, length)` (rigs).
+    pub fn capture_status(&self, cx: &App) -> Option<CaptureSeen> {
+        let capture = self.server_root.read(cx).replay.capture.as_ref()?;
+        let dialog = capture.dialog.read(cx);
+        let range = dialog.trim().read(cx).range();
+        Some(CaptureSeen {
+            status: dialog.status(cx),
+            trim: range.map(|range| (range.start, range.end, range.max)),
+        })
     }
 
     /// A clip's row shows "downloading" from the moment its save starts until it ends.
@@ -385,15 +414,14 @@ impl ServerRoot {
             return;
         }
         let dialog = cx.new(|cx| CaptureReplayDialog::new(window, cx));
-        let voice = core.voice();
-        let session = core.replay_session();
-        let note = screen_replay_note(&voice);
         let default_name = self.default_clip_name();
+        let local = self.local_replays().map(|replays| {
+            dialog.update(cx, |dialog, cx| dialog.set_local(cx));
+            self.watch_local(replays, window, cx)
+        });
         dialog.update(cx, |dialog, cx| {
             dialog.set_default_name(default_name, cx);
             dialog.set_players(players, cx);
-            dialog.set_state(voice.replay, session, cx);
-            dialog.set_screen_replay_note(note, cx);
         });
         let subscription = cx.subscribe_in(&dialog, window, Self::on_capture);
         self.replay.capture = Some(Capture {
@@ -402,8 +430,11 @@ impl ServerRoot {
             wants_dms: false,
             job: None,
             waits: Waits::default(),
+            local,
             _subscription: subscription,
         });
+        // The buffer as it is now; a recording on this computer never asks the server for one.
+        self.refresh_capture(&core, cx);
         cx.notify();
     }
 
@@ -447,6 +478,9 @@ impl ServerRoot {
         let Some(capture) = &self.replay.capture else {
             return;
         };
+        if capture.local.is_some() {
+            return self.refresh_local(core, cx);
+        }
         let (voice, session) = (core.voice(), core.replay_session());
         let note = screen_replay_note(&voice);
         capture.dialog.update(cx, |dialog, cx| {
@@ -482,6 +516,17 @@ impl ServerRoot {
                 }
                 let choices = dm_choices(&core);
                 dialog.update(cx, |dialog, cx| dialog.set_dms(choices, window, cx));
+            }
+            CaptureEvent::NeedSnapshot(generation) if self.local_capture().is_some() => {
+                self.local_snapshot(dialog, generation, window, cx);
+            }
+            CaptureEvent::DownloadOnly {
+                minutes,
+                trim,
+                snapshot_id,
+            } if self.local_capture().is_some() => {
+                let part = (minutes, trim, snapshot_id);
+                self.save_local(dialog, part, window, cx);
             }
             CaptureEvent::NeedSnapshot(generation) => {
                 let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
@@ -1035,6 +1080,7 @@ impl ServerRoot {
     /// A share the encoder couldn't encode went out as VP8: say once, while it is shared, that
     /// replay can't record it and what to lower. The capture dialog says the same while it's open.
     fn note_unsupported_share(&mut self, core: &Core, cx: &mut Context<Self>) {
+        self.note_local_failure(core, cx);
         let state = core.voice().replay;
         let unsupported = matches!(state, ReplayState::Unsupported { .. });
         if unsupported == self.replay.unsupported {

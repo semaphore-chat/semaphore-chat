@@ -1,0 +1,781 @@
+//! Replays recorded on this computer: the switch, what the media engine records, and the clips
+//! made from it. Behind [`SWITCH_ENV`]; off, none of this exists and the server records replays.
+//!
+//! - **Recording** is the engine's: it starts and ends with the screen share, and each has its
+//!   own id. A task here switches it off in a channel where this user may not capture, and tells
+//!   core what it does (`Core::set_local_replay`), which the voice bar and the dialog follow. It
+//!   looks every half second during a call or with a dialog open, else it waits to be woken
+//!   ([`LocalReplays::wake`]).
+//! - **The capture dialog** holds a [`Watch`], which stays with the first recording it sees,
+//!   also when another share starts. The watch knows that recording's length; its files are held
+//!   only when the preview or a capture asks for them ([`Source::files`]), or as its end leaves
+//!   them. Dropping the watch lets everything go, off the thread that dropped it.
+//! - **Files**: recordings under `<cache>/replay`, clips on their way to the user's folder under
+//!   `<cache>/replay-clips/<process>`. What a killed app left in either is deleted at the next
+//!   start, with the switch on or off ([`sweep_left`]).
+//! - **Voices** are never switched on, and nobody is named to be recorded: a recording holds the
+//!   share's picture and sound.
+//!
+//! Everything that waits for the disk runs off the UI thread.
+
+use crate::runtime::Activity;
+use semaphore_core::Core;
+use semaphore_core::model::LocalReplayStatus;
+use semaphore_media_livekit::{
+    LiveKitEngine, ReplayKeep, ReplayOptions, ReplaySnapshot, ReplayState, ReplayStatus,
+};
+use semaphore_replay::{
+    ClipError, ClipOptions, DiskSpace as _, Limits, OsDiskSpace, Preview, Snapshot, Track, sweep,
+    write_clip,
+};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError, Weak};
+use std::time::Duration;
+use tokio::runtime::Handle;
+
+#[cfg(test)]
+pub(crate) mod fake;
+#[cfg(test)]
+mod tests;
+
+/// `SEMAPHORE_LOCAL_REPLAYS=1` records replays on this computer. Off by default.
+pub const SWITCH_ENV: &str = "SEMAPHORE_LOCAL_REPLAYS";
+
+/// Whether the switch is on, read once.
+pub fn switched_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var(SWITCH_ENV).is_ok_and(|value| value == "1"))
+}
+
+/// The longest clip, in seconds: the longest preset.
+const LONGEST: u64 = 10 * 60;
+/// How often the recording is looked at.
+const EVERY: Duration = Duration::from_millis(500);
+/// How long a capture waits for the end of a recording to be written.
+const END_WAIT: Duration = Duration::from_secs(10);
+const MICROS: u64 = 1_000_000;
+/// The folders in the cache folder.
+const RECORDINGS: &str = "replay";
+const CLIPS: &str = "replay-clips";
+/// In a process's clips folder: held while it runs.
+const CLIPS_LOCK: &str = "lock";
+/// A preview's id, as the player is given it: `local-<n>`.
+const PREVIEW_PREFIX: &str = "local-";
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A recording's files as the engine gave them.
+pub struct Taken {
+    /// Which recording ([`ReplayStatus::recording`]).
+    pub recording: u64,
+    pub snapshot: Arc<Snapshot>,
+    /// What the engine wants held with them: its recorder, through which a voice can still be
+    /// deleted from these files.
+    pub held: Box<dyn Send + Sync>,
+}
+
+impl From<ReplaySnapshot> for Taken {
+    fn from(taken: ReplaySnapshot) -> Self {
+        Self {
+            recording: taken.recording,
+            snapshot: taken.files.clone(),
+            held: Box::new(taken),
+        }
+    }
+}
+
+/// A recording's files as its end will leave them.
+pub trait Kept: Send + Sync {
+    /// The files, once, `wait` at most after asking.
+    fn take(&self, wait: Duration) -> Option<Taken>;
+}
+
+impl Kept for ReplayKeep {
+    fn take(&self, wait: Duration) -> Option<Taken> {
+        ReplayKeep::take(self, wait).map(Taken::from)
+    }
+}
+
+/// What is asked of the media engine and the disk: the engine's own in the app, a fake in tests.
+pub trait Recordings: Send + Sync {
+    fn record(&self, options: Option<ReplayOptions>);
+    fn set_voices(&self, on: bool);
+    fn status(&self) -> ReplayStatus;
+    /// The running recording's files as they are now. Waits for the disk.
+    fn snapshot(&self) -> Option<Taken>;
+    fn keep(&self, recording: u64) -> Option<Box<dyn Kept>>;
+
+    fn write_clip(
+        &self,
+        snapshot: &Snapshot,
+        options: &ClipOptions,
+        path: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<(), ClipError> {
+        write_clip(snapshot, options, path, cancel).map(drop)
+    }
+
+    fn free_bytes(&self, path: &Path) -> std::io::Result<u64> {
+        OsDiskSpace.free_bytes(path)
+    }
+}
+
+impl Recordings for LiveKitEngine {
+    fn record(&self, options: Option<ReplayOptions>) {
+        self.set_replay_recording(options);
+    }
+
+    fn set_voices(&self, on: bool) {
+        self.set_replay_voices(on);
+    }
+
+    fn status(&self) -> ReplayStatus {
+        self.replay_status()
+    }
+
+    fn snapshot(&self) -> Option<Taken> {
+        self.replay_snapshot().map(Taken::from)
+    }
+
+    fn keep(&self, recording: u64) -> Option<Box<dyn Kept>> {
+        let keep = self.replay_keep(recording)?;
+        Some(Box::new(keep))
+    }
+}
+
+/// A recording's files, held. The last holder to let go deletes what nothing else needs, on a
+/// blocking thread of the runtime: never on the UI's.
+pub struct Files {
+    taken: Option<Taken>,
+    snapshot: Arc<Snapshot>,
+    drop_on: Handle,
+}
+
+impl Files {
+    pub fn snapshot(&self) -> &Arc<Snapshot> {
+        &self.snapshot
+    }
+
+    /// The first and last picture's times.
+    fn video(&self) -> Option<(u64, u64)> {
+        span(&self.snapshot, &Track::Video)
+    }
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        if let Some(taken) = self.taken.take() {
+            // The other handle first, so the blocking thread holds the last one.
+            self.snapshot = taken.snapshot.clone();
+            self.drop_on.spawn_blocking(move || drop(taken));
+        }
+    }
+}
+
+/// The recording as a capture dialog sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    /// Which recording: it is the same for as long as the dialog is open.
+    pub recording: u64,
+    /// Whole seconds of picture, at most ten minutes.
+    pub seconds: u32,
+    /// It is over: nothing more comes.
+    pub ended: bool,
+}
+
+/// One recording a dialog holds on to.
+struct Hold {
+    recording: u64,
+    keep: Box<dyn Kept>,
+    /// Its files as its end left them, once taken.
+    ended: Mutex<Option<Arc<Files>>>,
+}
+
+/// A preview of a recording's files, registered for the player.
+#[derive(Clone)]
+pub struct TrimSnapshot {
+    /// What the player is given.
+    pub id: String,
+    pub files: Arc<Files>,
+    /// Where the preview's second 0 is on the recording's clock.
+    pub start_us: u64,
+    /// Its length in whole seconds.
+    pub seconds: u32,
+}
+
+/// Which part of a snapshot a clip is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The last this many minutes.
+    Last { minutes: u32 },
+    /// A trim set on a [`TrimSnapshot`]: its `start_us`, the handles and its length.
+    Trim {
+        start_us: u64,
+        start_seconds: u32,
+        end_seconds: u32,
+        length_seconds: u32,
+    },
+}
+
+/// A clip in the clips folder, deleted when dropped.
+pub struct ClipFile(PathBuf);
+
+impl ClipFile {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ClipFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+struct Watching {
+    /// The watch this is for; another one's drop is nothing to it.
+    number: u64,
+    /// The recording it is of, from the first one seen.
+    bound: Option<Bound>,
+    changed: async_channel::Sender<()>,
+}
+
+struct Bound {
+    hold: Arc<Hold>,
+    seconds: u32,
+    ended: bool,
+}
+
+pub struct LocalReplays {
+    engine: Arc<dyn Recordings>,
+    recordings: PathBuf,
+    /// This process's own folder of clips.
+    clips: PathBuf,
+    cache: PathBuf,
+    drop_on: Handle,
+    activity: Arc<Activity>,
+    watching: Mutex<Option<Watching>>,
+    /// The preview last made: the player opens it by id while its dialog holds the files.
+    preview: Mutex<Option<(String, Weak<Snapshot>)>>,
+    wake: tokio::sync::Notify,
+    next: AtomicU64,
+    closed: AtomicBool,
+    /// The lock on the clips folder, held from the first clip on.
+    clips_lock: Mutex<Option<File>>,
+}
+
+/// A capture dialog's hold on the recording. Dropped with the dialog.
+pub struct Watch {
+    replays: Arc<LocalReplays>,
+    number: u64,
+}
+
+impl Watch {
+    fn bound<T>(&self, read: impl FnOnce(&Bound) -> T) -> Option<T> {
+        lock(&self.replays.watching)
+            .as_ref()
+            .filter(|watching| watching.number == self.number)
+            .and_then(|watching| watching.bound.as_ref())
+            .map(read)
+    }
+
+    /// The recording as it was last seen, if anything was recorded.
+    pub fn held(&self) -> Option<Held> {
+        self.bound(|bound| Held {
+            recording: bound.hold.recording,
+            seconds: bound.seconds,
+            ended: bound.ended,
+        })
+    }
+
+    /// Where the held recording's files come from, for a thread that may wait for them.
+    pub fn source(&self) -> Option<Source> {
+        let hold = self.bound(|bound| bound.hold.clone())?;
+        Some(Source {
+            replays: self.replays.clone(),
+            hold,
+        })
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let gone = {
+            let mut watching = lock(&self.replays.watching);
+            watching.take_if(|watching| watching.number == self.number)
+        };
+        if let Some(gone) = gone {
+            self.replays.drop_on.spawn_blocking(move || drop(gone));
+        }
+    }
+}
+
+/// One recording's files, to be taken when the preview or a capture needs them.
+pub struct Source {
+    replays: Arc<LocalReplays>,
+    hold: Arc<Hold>,
+}
+
+impl Source {
+    /// The recording's files as they are now, or as its end left them. Waits for the disk: not
+    /// for a UI thread.
+    pub fn files(&self) -> Option<Arc<Files>> {
+        match self.replays.engine.snapshot() {
+            Some(taken) if taken.recording == self.hold.recording => {
+                Some(self.replays.files(taken))
+            }
+            _ => {
+                let mut ended = lock(&self.hold.ended);
+                if ended.is_none() {
+                    *ended = self
+                        .hold
+                        .keep
+                        .take(END_WAIT)
+                        .map(|taken| self.replays.files(taken));
+                }
+                ended.clone()
+            }
+        }
+    }
+}
+
+/// When a track's records begin and end.
+fn span(snapshot: &Snapshot, track: &Track) -> Option<(u64, u64)> {
+    let files = snapshot.files(track);
+    Some((files.first()?.first, files.last()?.last))
+}
+
+/// Whole seconds between the two times, at most [`LONGEST`].
+fn seconds_of(first: u64, last: u64) -> u32 {
+    (last.saturating_sub(first) / MICROS).min(LONGEST) as u32
+}
+
+/// The range a part asks for, on the recording's clock. `newest` is the last picture's time.
+/// Voices stay out: only the share's picture and sound are in a clip.
+pub fn clip_options(part: Part, newest: u64) -> ClipOptions {
+    let (start_us, end_us) = match part {
+        Part::Last { minutes } => (
+            newest.saturating_sub(u64::from(minutes) * 60 * MICROS),
+            u64::MAX,
+        ),
+        Part::Trim {
+            start_us,
+            start_seconds,
+            end_seconds,
+            length_seconds,
+        } => (
+            start_us + u64::from(start_seconds) * MICROS,
+            // The handle at the end takes the last part of a second too.
+            if end_seconds >= length_seconds {
+                u64::MAX
+            } else {
+                start_us + u64::from(end_seconds) * MICROS
+            },
+        ),
+    };
+    ClipOptions {
+        start_us,
+        end_us,
+        voices: false,
+        ..ClipOptions::default()
+    }
+}
+
+/// Deletes the clips folders of processes that are gone: theirs are the ones nobody locks.
+fn sweep_left_clips(folder: &Path) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries.flatten() {
+        let ours = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.bytes().all(|byte| byte.is_ascii_digit()))
+            && entry.file_type().is_ok_and(|kind| kind.is_dir());
+        // The lock goes again before the folder does: Windows deletes no open file.
+        let left = ours && lock_clips(&entry.path()).is_ok_and(|lock| lock.is_some());
+        if left {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// The lock on a clips folder, `None` while another holds it.
+fn lock_clips(folder: &Path) -> std::io::Result<Option<File>> {
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(folder.join(CLIPS_LOCK))?;
+    Ok(file.try_lock().is_ok().then_some(file))
+}
+
+/// Deletes what a killed app left of recordings and clips in the cache folder. Waits for the
+/// disk. Does nothing where there is no such folder.
+pub fn sweep_left(cache: &Path) {
+    if cache.as_os_str().is_empty() {
+        return;
+    }
+    let recordings = cache.join(RECORDINGS);
+    if recordings.is_dir()
+        && let Err(error) = sweep(&recordings)
+    {
+        log::warn!("replay: sweeping old recordings: {}", error.kind());
+    }
+    if let Err(error) = sweep_left_clips(&cache.join(CLIPS)) {
+        log::warn!("replay: sweeping old clips: {}", error.kind());
+    }
+}
+
+/// Why a clip wasn't made.
+#[derive(Debug)]
+pub enum ClipFailure {
+    /// Too little free space for it.
+    LowDisk,
+    Other(String),
+}
+
+impl From<ClipError> for ClipFailure {
+    fn from(error: ClipError) -> Self {
+        use std::io::ErrorKind;
+        match error {
+            ClipError::Io(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::StorageFull | ErrorKind::QuotaExceeded
+                ) =>
+            {
+                Self::LowDisk
+            }
+            error => Self::Other(error.to_string()),
+        }
+    }
+}
+
+impl LocalReplays {
+    pub fn new(
+        engine: Arc<dyn Recordings>,
+        cache: &Path,
+        drop_on: Handle,
+        activity: Arc<Activity>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            engine,
+            recordings: cache.join(RECORDINGS),
+            clips: cache.join(CLIPS).join(std::process::id().to_string()),
+            cache: cache.to_owned(),
+            drop_on,
+            activity,
+            watching: Mutex::default(),
+            preview: Mutex::default(),
+            wake: tokio::sync::Notify::new(),
+            next: AtomicU64::new(1),
+            closed: AtomicBool::new(false),
+            clips_lock: Mutex::default(),
+        })
+    }
+
+    fn options(&self) -> ReplayOptions {
+        ReplayOptions {
+            folder: self.recordings.clone(),
+            limits: Limits::default(),
+        }
+    }
+
+    fn files(&self, taken: Taken) -> Arc<Files> {
+        Arc::new(Files {
+            snapshot: taken.snapshot.clone(),
+            taken: Some(taken),
+            drop_on: self.drop_on.clone(),
+        })
+    }
+
+    /// Records from the next share on, sweeps what was left, and keeps core told until it goes.
+    pub fn start(self: &Arc<Self>, core: Weak<Core>) {
+        self.engine.set_voices(false);
+        self.engine.record(Some(self.options()));
+        if let Some(core) = core.upgrade() {
+            core.set_local_replay(LocalReplayStatus::Off);
+        }
+        let cache = self.cache.clone();
+        self.drop_on.spawn_blocking(move || sweep_left(&cache));
+        let replays = self.clone();
+        self.drop_on
+            .spawn(async move { replays.follow(core).await });
+    }
+
+    async fn follow(self: Arc<Self>, core: Weak<Core>) {
+        let mut recording = true;
+        loop {
+            let idle = {
+                let Some(core) = core.upgrade() else {
+                    return;
+                };
+                if self.closed.load(Ordering::Relaxed) {
+                    return;
+                }
+                self.step(&core, &mut recording)
+            };
+            if idle {
+                self.wake.notified().await;
+            } else {
+                tokio::select! {
+                    () = tokio::time::sleep(EVERY) => {}
+                    () = self.wake.notified() => {}
+                }
+            }
+        }
+    }
+
+    /// Something changed that the next look should see: a call, or its roles.
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+
+    /// One look at the call and the recording. `recording`: whether the engine is switched on.
+    /// `true` when there is nothing to look at until woken: no call and no dialog.
+    fn step(&self, core: &Core, recording: &mut bool) -> bool {
+        let in_call = core.voice().room.is_some();
+        let allowed = !in_call || core.local_replay_allowed();
+        if allowed != *recording {
+            *recording = allowed;
+            self.engine.record(allowed.then(|| self.options()));
+        }
+        let now = self.engine.status();
+        let id = now.recording;
+        let status = match now.state {
+            ReplayState::Recording => LocalReplayStatus::Recording { recording: id },
+            ReplayState::DiskFull => LocalReplayStatus::DiskFull {
+                recording: id,
+                buffered: now.video_us.is_some(),
+            },
+            ReplayState::Failed(_) => LocalReplayStatus::Failed { recording: id },
+            // A share that isn't H.264 is core's to say, from the share's own report.
+            ReplayState::Off | ReplayState::Stopped | ReplayState::NotH264(_) => {
+                LocalReplayStatus::Off
+            }
+        };
+        if core.local_replay() != Some(status) {
+            core.set_local_replay(status);
+            self.activity.bump();
+        }
+        self.look(&now);
+        !in_call && lock(&self.watching).is_none()
+    }
+
+    /// Brings the watched recording's length up to date. Holds no files.
+    fn look(&self, now: &ReplayStatus) {
+        let Some((number, hold)) = lock(&self.watching).as_ref().map(|watching| {
+            let hold = watching.bound.as_ref().map(|bound| bound.hold.clone());
+            (watching.number, hold)
+        }) else {
+            return;
+        };
+        let seen = match &hold {
+            None => now.video_us.and_then(|(first, last)| {
+                let hold = Arc::new(Hold {
+                    recording: now.recording,
+                    keep: self.engine.keep(now.recording)?,
+                    ended: Mutex::default(),
+                });
+                Some((
+                    hold,
+                    Some(seconds_of(first, last)),
+                    now.state != ReplayState::Recording,
+                ))
+            }),
+            Some(hold) => {
+                let same = now.recording == hold.recording;
+                let span = now.video_us.filter(|_| same).or_else(|| {
+                    // Over: its end's files say how long it got. A capture may be waiting for
+                    // them, which this doesn't.
+                    let mut ended = match hold.ended.try_lock() {
+                        Ok(ended) => ended,
+                        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                        Err(TryLockError::WouldBlock) => return None,
+                    };
+                    if ended.is_none() {
+                        *ended = hold
+                            .keep
+                            .take(Duration::ZERO)
+                            .map(|taken| self.files(taken));
+                    }
+                    ended.as_ref()?.video()
+                });
+                Some((
+                    hold.clone(),
+                    span.map(|(first, last)| seconds_of(first, last)),
+                    !(same && now.state == ReplayState::Recording),
+                ))
+            }
+        };
+        let Some((hold, seconds, ended)) = seen else {
+            return;
+        };
+        let mut watching = lock(&self.watching);
+        let Some(watching) = watching.as_mut().filter(|w| w.number == number) else {
+            return;
+        };
+        let before = watching.bound.as_ref().map(|b| (b.seconds, b.ended));
+        let seconds = seconds.or(before.map(|b| b.0)).unwrap_or(0);
+        watching.bound = Some(Bound {
+            hold,
+            seconds,
+            ended,
+        });
+        if before != Some((seconds, ended)) {
+            let _ = watching.changed.try_send(());
+            self.activity.bump();
+        }
+    }
+
+    /// Follows the recording for a capture dialog, saying on `changed` when its length changes
+    /// or it ends. One at a time: a new watch ends the last.
+    pub fn watch(self: &Arc<Self>) -> (Watch, async_channel::Receiver<()>) {
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        let (changed, receiver) = async_channel::bounded(1);
+        let last = lock(&self.watching).replace(Watching {
+            number,
+            bound: None,
+            changed,
+        });
+        if let Some(last) = last {
+            self.drop_on.spawn_blocking(move || drop(last));
+        }
+        self.wake();
+        let watch = Watch {
+            replays: self.clone(),
+            number,
+        };
+        (watch, receiver)
+    }
+
+    /// A preview of `files`, the last ten minutes of them, registered for the player. Reads the
+    /// disk: not for a UI thread.
+    pub fn prepare_preview(&self, files: Arc<Files>) -> Result<TrimSnapshot, ClipError> {
+        let snapshot = files.snapshot().clone();
+        let (_, newest) = files.video().ok_or(ClipError::NoVideo)?;
+        let preview = Preview::open(
+            snapshot.clone(),
+            &clip_options(
+                Part::Last {
+                    minutes: (LONGEST / 60) as u32,
+                },
+                newest,
+            ),
+        )?;
+        let info = preview.info();
+        let id = format!(
+            "{PREVIEW_PREFIX}{}",
+            self.next.fetch_add(1, Ordering::Relaxed)
+        );
+        *lock(&self.preview) = Some((id.clone(), Arc::downgrade(&snapshot)));
+        Ok(TrimSnapshot {
+            id,
+            files,
+            start_us: info.start_us,
+            seconds: info.duration.as_secs().min(u64::from(u32::MAX)) as u32,
+        })
+    }
+
+    /// Whether the player's `id` is one of ours, to be opened from the disk.
+    pub fn is_preview(id: &str) -> bool {
+        id.starts_with(PREVIEW_PREFIX)
+    }
+
+    /// Opens the preview the player was given. `None` once its dialog let go of it. Reads the
+    /// disk: the player's own thread calls it.
+    pub fn open_preview(&self, id: &str) -> Option<Result<Preview, ClipError>> {
+        let snapshot = lock(&self.preview)
+            .as_ref()
+            .filter(|(known, _)| known == id)
+            .and_then(|(_, snapshot)| snapshot.upgrade())?;
+        let newest = span(&snapshot, &Track::Video)?.1;
+        let options = clip_options(
+            Part::Last {
+                minutes: (LONGEST / 60) as u32,
+            },
+            newest,
+        );
+        Some(Preview::open(snapshot, &options))
+    }
+
+    /// Whether there is room for `part` of `files`: in the clips folder, and where the user
+    /// wants it (on the same disk it is moved there; on another, copied). A disk that doesn't
+    /// say is taken to have room. Not for a UI thread.
+    pub fn check_room(
+        &self,
+        files: &Files,
+        part: Part,
+        destination: &Path,
+    ) -> Result<(), ClipFailure> {
+        let (_, newest) = files.video().ok_or(ClipError::NoVideo)?;
+        let options = clip_options(part, newest);
+        let size = files
+            .snapshot()
+            .share_bytes_between(options.start_us, options.end_us);
+        // The clip's own index, and the sound encoded again.
+        let needed = size + size / 10;
+        self.make_clips_folder().map_err(ClipError::Io)?;
+        for folder in [self.clips.as_path(), destination] {
+            if self
+                .engine
+                .free_bytes(folder)
+                .is_ok_and(|free| free < needed)
+            {
+                return Err(ClipFailure::LowDisk);
+            }
+        }
+        Ok(())
+    }
+
+    fn make_clips_folder(&self) -> std::io::Result<()> {
+        crate::files::create_private_dir(&self.clips)?;
+        let mut held = lock(&self.clips_lock);
+        if held.is_none() {
+            *held = lock_clips(&self.clips)?;
+        }
+        Ok(())
+    }
+
+    /// Writes `part` of `files` into the clips folder. Reads and encodes: not for a UI thread.
+    pub fn write_clip(
+        &self,
+        files: &Files,
+        part: Part,
+        cancel: &AtomicBool,
+    ) -> Result<ClipFile, ClipFailure> {
+        let (_, newest) = files.video().ok_or(ClipError::NoVideo)?;
+        self.make_clips_folder().map_err(ClipError::Io)?;
+        let file = ClipFile(self.clips.join(format!(
+            "clip-{}.mp4",
+            self.next.fetch_add(1, Ordering::Relaxed)
+        )));
+        self.engine.write_clip(
+            files.snapshot(),
+            &clip_options(part, newest),
+            file.path(),
+            cancel,
+        )?;
+        Ok(file)
+    }
+
+    /// The app is quitting: records no more and holds nothing.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::Relaxed);
+        let gone = lock(&self.watching).take();
+        drop(gone);
+        self.engine.record(None);
+        self.wake();
+    }
+}

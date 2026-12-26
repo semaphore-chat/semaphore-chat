@@ -13,6 +13,13 @@ function probe(...streams: unknown[]): FfprobeStreams {
   return { streams } as FfprobeStreams;
 }
 
+function probeWithGroups(
+  streams: unknown[],
+  streamGroups: unknown[],
+): FfprobeStreams {
+  return { streams, stream_groups: streamGroups } as FfprobeStreams;
+}
+
 describe('MediaDimensionsService', () => {
   let service: MediaDimensionsService;
   let ffmpegProvider: Mocked<FfmpegProvider>;
@@ -38,6 +45,7 @@ describe('MediaDimensionsService', () => {
     expect(ffmpegProvider.probeStreams).toHaveBeenCalledWith(
       '/uploads/photo.jpg',
       expect.any(Number),
+      { tiles: false },
     );
   });
 
@@ -96,6 +104,129 @@ describe('MediaDimensionsService', () => {
     ).resolves.toEqual({ width: 1920, height: 1080 });
   });
 
+  it('reads the assembled picture from a tiled HEIC stream group', async () => {
+    ffmpegProvider.probeStreams.mockResolvedValue(
+      probeWithGroups(
+        [
+          { codec_type: 'video', width: 512, height: 512 },
+          { codec_type: 'video', width: 512, height: 512 },
+        ],
+        [
+          {
+            type: 'Tile Grid',
+            components: [
+              {
+                width: 4032,
+                height: 3024,
+                coded_width: 4096,
+                coded_height: 3072,
+              },
+            ],
+          },
+        ],
+      ),
+    );
+
+    await expect(
+      service.read('/uploads/tiled.heic', 'image/heic'),
+    ).resolves.toEqual({ width: 4032, height: 3024 });
+  });
+
+  it("falls back to a tile grid component's coded dimensions", async () => {
+    ffmpegProvider.probeStreams.mockResolvedValue(
+      probeWithGroups(
+        [],
+        [
+          {
+            type: 'Tile Grid',
+            components: [{ coded_width: 4096, coded_height: 3072 }],
+          },
+        ],
+      ),
+    );
+
+    await expect(
+      service.read('/uploads/tiled.heic', 'image/heic'),
+    ).resolves.toEqual({ width: 4096, height: 3072 });
+  });
+
+  it('swaps the tile grid dimensions when the stream group is rotated', async () => {
+    ffmpegProvider.probeStreams.mockResolvedValue(
+      probeWithGroups(
+        [],
+        [
+          {
+            type: 'Tile Grid',
+            side_data_list: [{ rotation: 90 }],
+            components: [{ width: 4032, height: 3024 }],
+          },
+        ],
+      ),
+    );
+
+    await expect(
+      service.read('/uploads/tiled.heic', 'image/heic'),
+    ).resolves.toEqual({ width: 3024, height: 4032 });
+  });
+
+  it('refuses a tiled picture over the pixel cap', async () => {
+    ffmpegProvider.probeStreams.mockResolvedValue(
+      probeWithGroups(
+        [],
+        [
+          {
+            type: 'Tile Grid',
+            components: [{ width: 10000, height: 6000 }],
+          },
+        ],
+      ),
+    );
+
+    await expect(
+      service.read('/uploads/tiled.heic', 'image/heic'),
+    ).resolves.toBeNull();
+  });
+
+  it('refuses tiles on a canvas over the pixel cap, whatever the picture says', async () => {
+    ffmpegProvider.probeStreams.mockResolvedValue(
+      probeWithGroups(
+        [],
+        [
+          {
+            type: 'Tile Grid',
+            components: [
+              {
+                width: 100,
+                height: 100,
+                coded_width: 20000,
+                coded_height: 9000,
+              },
+            ],
+          },
+        ],
+      ),
+    );
+
+    await expect(
+      service.read('/uploads/tiled.heic', 'image/heic'),
+    ).resolves.toBeNull();
+  });
+
+  it.each([
+    ['image/heic', true],
+    ['image/heif', true],
+    ['image/jpeg', false],
+    ['video/mp4', false],
+  ])('asks for the tiles of %s: %s', async (mimeType, tiles) => {
+    ffmpegProvider.probeStreams.mockResolvedValue(probe());
+    await service.read('/uploads/file', mimeType);
+    expect(ffmpegProvider.probeStreams).toHaveBeenCalledWith(
+      '/uploads/file',
+      expect.any(Number),
+      { tiles },
+    );
+  });
+
   it('picks the video stream when an audio stream comes first', async () => {
     ffmpegProvider.probeStreams.mockResolvedValue(
       probe(
@@ -145,6 +276,7 @@ describe('MediaDimensionsService', () => {
     expect(ffmpegProvider.probeStreams).toHaveBeenCalledWith(
       '/uploads/slow.mp4',
       5,
+      { tiles: false },
     );
   });
 

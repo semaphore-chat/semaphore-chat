@@ -155,7 +155,7 @@ class CallModerationRobolectricTest {
     )
 
     private fun show() {
-        val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+        val palette = KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)
         val people = listOf(VoiceParticipant("u-me", "Me", self = true), VoiceParticipant("u-bob", "Bob"))
         rule.setContent {
             SemaphoreTheme(palette) {

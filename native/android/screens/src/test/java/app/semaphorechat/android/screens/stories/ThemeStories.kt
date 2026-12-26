@@ -10,6 +10,7 @@ import app.semaphorechat.android.kit.stories.STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.WIDE_STORY_SIZES
 import app.semaphorechat.android.kit.voice.CallBar
+import app.semaphorechat.android.kit.voice.IncomingCallBanner
 import app.semaphorechat.android.kit.voice.IncomingCallScreen
 import app.semaphorechat.android.screens.SignOutDialog
 import app.semaphorechat.android.screens.SignOutPhase
@@ -57,6 +58,15 @@ internal val THEME_STORIES: List<Story> = listOf(
     },
     Story("screen-theme-fire-truck-ring") {
         InNamedTheme("fire-truck") { IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none) }
+    },
+    Story("screen-theme-cherry-cola-ring") {
+        InNamedTheme("cherry-cola") { IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none) }
+    },
+    Story("screen-theme-pine-ring") {
+        InNamedTheme("pine") { IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none) }
+    },
+    Story("screen-theme-fire-truck-ring-banner") {
+        InNamedTheme("fire-truck") { IncomingCallBanner("Priya Raman", isGroup = false, onJoin = none, onDecline = none) }
     },
     Story("screen-theme-fire-truck-start") {
         InNamedTheme("fire-truck") { StartScreen(StartState.Starting, onRetry = none, onOtherServer = none) }

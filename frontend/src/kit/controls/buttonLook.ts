@@ -2,7 +2,7 @@ import type { Palette } from '../../theme/derive/derivePalette';
 import { tokens } from '../../theme/generated/tokens';
 import { standOutFill, tintBase, type Surface } from '../theme/onSurface';
 
-export type ButtonVariant = 'primary' | 'soft' | 'ghost' | 'danger' | 'quietDanger' | 'text';
+export type ButtonVariant = 'primary' | 'soft' | 'ghost' | 'positive' | 'danger' | 'quietDanger' | 'text';
 
 /** A variant's paint: the resting fill and label, plus the tint and alphas of its states. */
 export interface ButtonLook {
@@ -14,7 +14,7 @@ export interface ButtonLook {
 }
 
 /**
- * The six variants' colours. `stateBase` is what hover and pressed tint: the
+ * The seven variants' colours. `stateBase` is what hover and pressed tint: the
  * resting fill, or for a transparent fill what the button sits on (`on`). The soft
  * variants are drawn so they stand out from `on`: `surface` on a Card, `fill` elsewhere.
  * On the accent pill a soft button keeps a plain `fill` chip (the faint on-accent tint
@@ -29,6 +29,13 @@ export function buttonLook(palette: Palette, variant: ButtonVariant, on: Surface
       background: palette.accent,
       label: palette.onAccent,
       stateBase: palette.accent,
+      hover: state.hoverOnFill,
+      pressed: state.pressedOnFill,
+    },
+    positive: {
+      background: palette.positive,
+      label: palette.onPositive,
+      stateBase: palette.positive,
       hover: state.hoverOnFill,
       pressed: state.pressedOnFill,
     },

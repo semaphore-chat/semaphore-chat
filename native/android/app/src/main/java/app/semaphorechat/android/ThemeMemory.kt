@@ -50,22 +50,24 @@ class ThemeMemory(private val prefs: SharedPreferences) {
 
     private fun text(p: DerivedPalette): String = listOf(
         p.ground, p.surface, p.fill, p.hairline, p.text, p.textSecondary, p.textDim, p.accent, p.onAccent,
-        p.accentText, p.focus, p.positive, p.warning, p.danger, p.onDanger, p.scrim, p.frame, p.frameEnd, p.edge,
+        p.accentText, p.focus, p.positive, p.warning, p.danger, p.onDanger, p.onPositive, p.scrim, p.frame, p.frameEnd, p.edge,
     ).joinToString(",")
 
     private fun palette(text: String): DerivedPalette? {
-        val c = text.split(',').map { it.toUIntOrNull() ?: return null }
+        val saved = text.split(',').map { it.toUIntOrNull() ?: return null }
+        // 0.18.0 saved no onPositive; it is the same ink as onDanger, the color before it.
+        val c = if (saved.size == ROLES - 1) saved.take(15) + saved[14] + saved.drop(15) else saved
         if (c.size != ROLES) return null
         return DerivedPalette(
             c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9],
-            c[10], c[11], c[12], c[13], c[14], c[15], c[16], c[17], c[18],
+            c[10], c[11], c[12], c[13], c[14], c[15], c[16], c[17], c[18], c[19],
         )
     }
 
     private companion object {
         const val FILE = "appearance"
         const val KEY = "last_theme"
-        const val ROLES = 19
+        const val ROLES = 20
 
         /** Well under what any theme gives its text (4.5), and far over what damage leaves. */
         const val MIN_CONTRAST = 3f

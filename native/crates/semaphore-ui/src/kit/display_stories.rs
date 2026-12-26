@@ -739,7 +739,7 @@ fn call_alerts() -> Vec<AnyElement> {
             "dropbear is calling you in Squad Up.",
         )
         .title("Incoming call")
-        .action("Join", |_, _| {})
+        .positive_action("Join", |_, _| {})
         .secondary_action("Decline", |_, _| {})),
         any(
             Alert::new("ready", Severity::Warning, "A new version is ready.")

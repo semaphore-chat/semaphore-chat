@@ -58,7 +58,7 @@ function CallBanner({ call }: { call: NonNullable<ShellBannersModel['incomingCal
       oneLine={oneLine}
       severity="info"
       title={`${call.callerName} is calling`}
-      action={{ label: 'Join', onClick: call.onJoin }}
+      action={{ label: 'Join', onClick: call.onJoin, variant: 'positive' }}
       secondaryAction={{ label: 'Decline', onClick: call.onDecline }}
       announce={first}
     >

@@ -8,7 +8,7 @@ publish.workspace = true
 
 [features]
 # W3-player-wire: the app with its inline attachment players (scripts/w3-player-wire.steps).
-player = ["semaphore-app/player"]
+player = ["semaphore-app/player", "dep:semaphore-player"]
 
 [dependencies]
 anyhow.workspace = true
@@ -19,6 +19,7 @@ semaphore-app = { path = "../../crates/semaphore-app" }
 semaphore-core.workspace = true
 semaphore-fake-server = { path = "../../crates/semaphore-fake-server" }
 semaphore-media-livekit.workspace = true
+semaphore-player = { path = "../../crates/semaphore-player", optional = true }
 # W13: the rig hosts the update feed and names an AppImage install.
 semaphore-platform-desktop.workspace = true
 sha2 = "0.10"

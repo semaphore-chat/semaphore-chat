@@ -540,6 +540,15 @@ pub mod enums {
     }
 
     tolerant_string_enum! {
+        /// `RegisterClipDestination`: Where to post it besides the library (default: the library only).
+        RegisterClipDestination {
+            Library = "library",
+            Channel = "channel",
+            Dm = "dm",
+        }
+    }
+
+    tolerant_string_enum! {
         /// `RegistrationMode`
         RegistrationMode {
             Open = "OPEN",
@@ -2205,6 +2214,14 @@ pub mod types {
             default
         )]
         pub has_thumbnail: ::std::option::Option<bool>,
+        /**Other people's voices are in it, as the app that made it said. False for
+        a clip the server captured. Missing on a server older than this field (below the contract's floor): None.*/
+        #[serde(
+            rename = "hasVoices",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub has_voices: ::std::option::Option<bool>,
         pub id: ::std::string::String,
         #[serde(rename = "isPublic")]
         pub is_public: bool,
@@ -7120,6 +7137,141 @@ pub mod types {
             default
         )]
         pub refresh_token: ::std::option::Option<::std::string::String>,
+    }
+    ///`RegisterClipDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct RegisterClipDto {
+        /**The voice channel whose call it is from; absent for a DM call. The caller
+        needs the right to capture replays there.*/
+        #[serde(
+            rename = "channelId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub channel_id: ::std::option::Option<::uuid::Uuid>,
+        ///Where to post it besides the library (default: the library only).
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub destination: ::std::option::Option<semaphore_wire::enums::RegisterClipDestination>,
+        #[serde(rename = "fileId")]
+        pub file_id: ::uuid::Uuid,
+        ///Other people's voices are in the file.
+        #[serde(rename = "hasVoices")]
+        pub has_voices: bool,
+        ///A name for the clip; it also names the downloaded file.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub name: ::std::option::Option<RegisterClipDtoName>,
+        ///Required if destination is 'channel'.
+        #[serde(
+            rename = "targetChannelId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub target_channel_id: ::std::option::Option<::uuid::Uuid>,
+        ///Required if destination is 'dm'.
+        #[serde(
+            rename = "targetDirectMessageGroupId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub target_direct_message_group_id: ::std::option::Option<::uuid::Uuid>,
+    }
+    ///A name for the clip; it also names the downloaded file.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct RegisterClipDtoName(::std::string::String);
+    impl ::std::ops::Deref for RegisterClipDtoName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<RegisterClipDtoName> for ::std::string::String {
+        fn from(value: RegisterClipDtoName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for RegisterClipDtoName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 100usize {
+                return Err("longer than 100 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for RegisterClipDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for RegisterClipDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for RegisterClipDtoName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`RegisterClipResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct RegisterClipResponseDto {
+        #[serde(rename = "capturedAt")]
+        pub captured_at: ::jiff::Timestamp,
+        #[serde(
+            rename = "channelId",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub channel_id: ::std::option::Option<::std::string::String>,
+        #[serde(rename = "downloadUrl")]
+        pub download_url: ::std::string::String,
+        #[serde(rename = "durationSeconds")]
+        pub duration_seconds: i64,
+        #[serde(rename = "fileId")]
+        pub file_id: ::std::string::String,
+        pub filename: ::std::string::String,
+        ///Whether /file/{fileId}/thumbnail has a picture of the clip
+        #[serde(rename = "hasThumbnail")]
+        pub has_thumbnail: bool,
+        /**Other people's voices are in it, as the app that made it said. False for
+        a clip the server captured.*/
+        #[serde(rename = "hasVoices")]
+        pub has_voices: bool,
+        pub id: ::std::string::String,
+        #[serde(rename = "isPublic")]
+        pub is_public: bool,
+        ///The posted message, when a destination was given and it went through.
+        #[serde(
+            rename = "messageId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub message_id: ::std::option::Option<::std::string::String>,
+        ///The name its owner gave it; null for a clip that was never named
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub name: ::std::option::Option<::std::string::String>,
+        ///Why it wasn't posted. The clip is in the library all the same.
+        #[serde(
+            rename = "notPosted",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub not_posted: ::std::option::Option<::std::string::String>,
+        #[serde(rename = "sizeBytes")]
+        pub size_bytes: i64,
     }
     ///`RemoveParticipantDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]

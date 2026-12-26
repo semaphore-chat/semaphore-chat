@@ -23,13 +23,21 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
+import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Tokens
 
 /** The web kit's `AlertSeverity`. */
 enum class AlertSeverity { Info, Success, Warning, Danger }
 
-/** An alert's action: a label and what it does. */
-data class AlertAction(val label: String, val onClick: () -> Unit)
+/**
+ * An alert's action: a label and what it does. [positive] draws it as a filled positive button
+ * (answering a call) instead of a text button (the web's `action.variant`).
+ */
+data class AlertAction(val label: String, val positive: Boolean, val onClick: () -> Unit) {
+    constructor(label: String, onClick: () -> Unit) : this(label, false, onClick)
+
+    internal fun variant(plain: ButtonVariant) = if (positive) ButtonVariant.Positive else plain
+}
 
 /**
  * A message in the flow of a screen (the web kit's `Alert`): an icon in the severity's colour,
@@ -87,20 +95,22 @@ fun Alert(
                     if (title != null) Text(title, variant = TextVariant.BodyStrong, truncate = true)
                     Text(message, truncate = true, modifier = Modifier.weight(1f, fill = false))
                 }
-                action?.let { Button(it.label, it.onClick, variant = ButtonVariant.Text, size = ButtonSize.Sm) }
+                action?.let { Button(it.label, it.onClick, variant = it.variant(ButtonVariant.Text), size = ButtonSize.Sm) }
             } else {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                     if (title != null) Text(title, variant = TextVariant.BodyStrong)
                     Text(message)
                     if (action != null || secondaryAction != null) {
                         Row(
-                            // The first text button lines its label up with the text above.
-                            modifier = Modifier.padding(top = Tokens.Space.Sm).offset(x = -Tokens.Space.Md),
+                            // A first text button lines its label up with the text above; a filled one
+                            // lines up by its fill.
+                            modifier = Modifier.padding(top = Tokens.Space.Sm)
+                                .offset(x = if ((action ?: secondaryAction)?.positive == true) 0.dp else -Tokens.Space.Md),
                             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
                         ) {
-                            action?.let { Button(it.label, it.onClick, variant = ButtonVariant.Text, size = ButtonSize.Sm) }
+                            action?.let { Button(it.label, it.onClick, variant = it.variant(ButtonVariant.Text), size = ButtonSize.Sm) }
                             secondaryAction?.let {
-                                Button(it.label, it.onClick, variant = ButtonVariant.Ghost, size = ButtonSize.Sm)
+                                Button(it.label, it.onClick, variant = it.variant(ButtonVariant.Ghost), size = ButtonSize.Sm)
                             }
                         }
                     }

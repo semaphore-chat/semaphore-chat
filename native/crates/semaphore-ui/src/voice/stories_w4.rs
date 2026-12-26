@@ -167,6 +167,29 @@ fn incoming_accepting(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
     )
 }
 
+/// The ring under a named theme: the accent and danger are red in two of them, Accept stays green.
+fn incoming_themed(id: &str, cx: &mut App) -> AnyView {
+    let theme = semaphore_design::THEMES
+        .iter()
+        .find(|theme| theme.id == id)
+        .expect("a named theme");
+    crate::theme::apply(crate::theme::ThemeInput::named(theme), cx);
+    let ava = caller("Ava Chen", true);
+    incoming(cx, ring("Ava Chen", ava), IncomingProps::default())
+}
+
+fn incoming_fire_truck(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
+    incoming_themed("fire-truck", cx)
+}
+
+fn incoming_cherry_cola(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
+    incoming_themed("cherry-cola", cx)
+}
+
+fn incoming_pine(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
+    incoming_themed("pine", cx)
+}
+
 // DM call buttons.
 
 fn dm_controls(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
@@ -1138,6 +1161,9 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-incoming-group", incoming_group),
         Story::new("voice-incoming-long", incoming_long),
         Story::new("voice-incoming-accepting", incoming_accepting),
+        Story::new("voice-incoming-fire-truck", incoming_fire_truck),
+        Story::new("voice-incoming-cherry-cola", incoming_cherry_cola),
+        Story::new("voice-incoming-pine", incoming_pine),
         Story::new("voice-dm-controls", dm_controls),
         Story::new("voice-menu-member", menu_member),
         Story::new("voice-menu-self", menu_self),

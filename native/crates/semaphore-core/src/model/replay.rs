@@ -29,6 +29,30 @@ pub enum ReplayState {
     },
 }
 
+/// What this computer's own replay recording is doing, as the app reads it off the media engine
+/// (`Core::set_local_replay`). Core takes it in place of the server's buffer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LocalReplayStatus {
+    /// Nothing is being recorded.
+    #[default]
+    Off,
+    /// `recording` is the recording's own id, here and below: another share's is another.
+    Recording { recording: u64 },
+    /// Too little free space to start or to go on. `buffered`: what was recorded before can
+    /// still be captured until the share ends.
+    DiskFull { recording: u64, buffered: bool },
+    /// The recorder didn't start, or a write failed.
+    Failed { recording: u64 },
+}
+
+/// Said when this computer is too short of space to record a replay.
+pub const LOCAL_REPLAY_LOW_DISK: &str = "Not enough disk space to record a replay.";
+/// Said when recording a share on this computer failed for another reason.
+pub const LOCAL_REPLAY_FAILED: &str = "This share couldn't be recorded for replays.";
+/// In the capture dialog, while a replay recorded on this computer can only be downloaded.
+pub const LOCAL_REPLAY_DOWNLOAD_ONLY: &str =
+    "Saving to your library and posting aren't available yet. You can download the clip.";
+
 /// What the replay capture dialog says about a share the encoder couldn't handle, and what to do
 /// about it. `format` is the share's top layer, when the engine knew it.
 pub fn replay_unsupported_line(format: Option<ShareVideoFormat>) -> String {

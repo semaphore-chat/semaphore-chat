@@ -31,6 +31,7 @@ vi.mock('../../../hooks/useAuthenticatedImage', () => ({
 
 import { RoomCall } from '../../../shell/lounge/screens/room/RoomCall';
 import { RoomTile } from '../../../shell/lounge/screens/room/RoomTile';
+import { Button } from '../../../kit';
 import { DmCallPrompt } from '../../../shell/lounge/screens/room/DmCallPrompt';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 
@@ -187,6 +188,11 @@ describe('DmCallPrompt', () => {
       <DmCallPrompt mode="ringing" caller="aiko" people={FACES.slice(0, 1)} onJoin={onJoin} onDecline={onDecline} />,
     );
     expect(screen.getByText('aiko is calling…')).toBeInTheDocument();
+    // Answering is the positive variant: the same fill as a reference button, whatever the accent.
+    renderWithKit(<Button variant="positive">Reference</Button>);
+    const fill = (name: string) => getComputedStyle(screen.getByRole('button', { name })).backgroundColor;
+    expect(fill('Join call')).toBe(fill('Reference'));
+    expect(fill('Decline')).not.toBe(fill('Reference'));
     await user.click(screen.getByRole('button', { name: 'Decline' }));
     await user.click(screen.getByRole('button', { name: 'Join call' }));
     expect(onDecline).toHaveBeenCalledTimes(1);

@@ -1,0 +1,108 @@
+# Replays recorded on this computer (SEMAPHORE_LOCAL_REPLAYS=1), against a real LiveKit. Run by
+# `slice-e2e.sh --voice`, with the pinned OpenH264 and a tone as the share's sound. The capture
+# dialog counts the buffer from the recording's files, previews and trims it from them, and
+# "Download only" makes the clip here. Snaps named *-live-* carry video and aren't compared.
+
+app 1280 800
+window activate
+wait idle
+wait core session signed-out within 5
+wait idle
+click auth-connect
+wait core label "Username" within 5
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core channel $ID(cc-general)
+wait core connection connected
+
+navigate /community/$ID(c-couch)/channel/$ID(vc-squad)
+wait core element voice-prejoin-join
+click voice-prejoin-join
+wait core voice connected within 30
+wait core voice participant demo-peer within 30
+expect core replay off
+
+# Sharing starts the recording: the Capture button and the recording dot.
+click voice-share
+wait core label "Screen 1"
+click share-source-screen-1
+click share-confirm
+wait core voice screen on within 15
+wait core replay recording within 20
+wait core element voice-capture
+wait core element voice-recording-dot
+
+# The dialog offers the download only, and says so. Trim: the start 9 s in, the end 2 s back.
+click voice-capture
+wait core dialog capture open
+wait core element capture-download-only
+expect core no-element capture-target-library
+wait core replay buffered 18 within 60
+# The dialog stays open while the share records: its counting must leave the sound whole.
+remember buffered
+wait core replay grown 12 within 40
+# Named before the trim opens: it pushes the field below the fold.
+click capture-name
+type "rig clip"
+click capture-trim
+wait core preview paused within 30
+wait core preview-frames within 15
+expect core preview-sound yes
+click trim-end
+press left
+press left
+click trim-start
+press right
+press right
+press right
+press right
+press right
+press right
+press right
+press right
+press right
+remember trim
+tick 100
+snap 01-live-trim
+save-as replay.mp4
+click capture-go
+wait core saved replay.mp4 within 60
+wait core dialog capture closed within 15
+wait core label "Replay clip downloaded successfully!"
+expect clip replay.mp4 trimmed
+expect clip replay.mp4 unbroken
+tick 5000
+wait core no-element replay-toast
+
+# The dialog holds what it recorded after the share ends, and can still save it.
+click voice-capture
+wait core dialog capture open
+wait core replay buffered 1 within 15
+remember buffered
+wait core replay grown 10 within 40
+video end screen
+wait core voice screen off within 15
+wait core replay off within 15
+wait core replay share-over within 15
+expect core dialog capture open
+tick 100
+snap 02-live-share-over
+save-as after.mp4
+click capture-go
+wait core saved after.mp4 within 60
+wait core dialog capture closed within 15
+# The whole share, with every time the dialog was open and the preview's look at it.
+expect clip after.mp4 unbroken
+tick 5000
+wait core no-element replay-toast
+
+click voice-leave
+wait core voice disconnected within 15
+wait core label "Join voice"
+wait core surface hidden
+wait idle
+shot 03-left

@@ -7,6 +7,7 @@ import {
   CommunityBannerValidationStrategy,
   CustomEmojiValidationStrategy,
   SoundboardSoundValidationStrategy,
+  ReplayClipValidationStrategy,
 } from './strategies';
 import { matchesDeclaredMediaType, readFileHeader } from './magic-bytes.util';
 import {
@@ -60,6 +61,7 @@ export class ResourceTypeFileValidator extends FileValidator<ResourceTypeFileVal
       [ResourceType.COMMUNITY_BANNER, new CommunityBannerValidationStrategy()],
       [ResourceType.CUSTOM_EMOJI, new CustomEmojiValidationStrategy()],
       [ResourceType.SOUNDBOARD_SOUND, new SoundboardSoundValidationStrategy()],
+      [ResourceType.REPLAY_CLIP, new ReplayClipValidationStrategy()],
     ]);
   }
 

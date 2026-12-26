@@ -41,6 +41,7 @@ DEFAULT = {
     "warning": "#ffb84d",
     "danger": "#ff6b7d",
     "onDanger": "#121214",
+    "onPositive": "#121214",
     "scrim": "#09081199",
     "frame": "#121214",
     "frameEnd": "#121214",
@@ -146,6 +147,7 @@ class ContrastRulesTest(unittest.TestCase):
                         check("focus", background, 3.0)
                     check("onAccent", "accent", 4.5)
                     check("onDanger", "danger", 4.5)
+                    check("onPositive", "positive", 4.5)
 
 
 

@@ -107,7 +107,7 @@ pub struct CustomPalette {
     pub accent_moved: Option<Moved>,
 }
 
-/// One mode's 19 colour roles, packed `0xRRGGBBAA`.
+/// One mode's 20 colour roles, packed `0xRRGGBBAA`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub ground: Rgba,
@@ -125,6 +125,7 @@ pub struct Palette {
     pub warning: Rgba,
     pub danger: Rgba,
     pub on_danger: Rgba,
+    pub on_positive: Rgba,
     pub scrim: Rgba,
     /// The top of the app frame, behind the islands; `ground` except in a named theme.
     pub frame: Rgba,
@@ -136,7 +137,7 @@ pub struct Palette {
 
 impl Palette {
     /// The roles in `design/gen/colour_ref.py`'s `ROLES` order.
-    pub fn roles(&self) -> [Rgba; 19] {
+    pub fn roles(&self) -> [Rgba; 20] {
         [
             self.ground,
             self.surface,
@@ -153,6 +154,7 @@ impl Palette {
             self.warning,
             self.danger,
             self.on_danger,
+            self.on_positive,
             self.scrim,
             self.frame,
             self.frame_end,
@@ -470,6 +472,7 @@ fn build(
     let warning = status(STATUS[1]);
     let danger = status(STATUS[2]);
     let on_danger = on(danger);
+    let on_positive = on(positive);
 
     let [scrim_l, scrim_c, scrim_alpha] = params.scrim;
     let scrim_alpha = (scrim_alpha * 255.0 + 0.5).floor() as u8;
@@ -490,6 +493,7 @@ fn build(
         warning: rgba(warning, 0xff),
         danger: rgba(danger, 0xff),
         on_danger: rgba(on_danger, 0xff),
+        on_positive: rgba(on_positive, 0xff),
         scrim: rgba(to_rgb(scrim_l, scrim_c * scale, hue), scrim_alpha),
         frame: rgba(ground, 0xff),
         frame_end: rgba(ground, 0xff),

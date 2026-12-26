@@ -197,6 +197,7 @@ describe('Button', () => {
         <Button variant="primary">P</Button>
         <Button>S</Button>
         <Button variant="danger">D</Button>
+        <Button variant="positive">A</Button>
         <Button variant="ghost">G</Button>
         <Button variant="text">T</Button>
         <Button variant="quietDanger">Q</Button>
@@ -209,6 +210,8 @@ describe('Button', () => {
     expect(style('S').color).toBe(computed('color', palette.text));
     expect(style('D').backgroundColor).toBe(computed('backgroundColor', palette.danger));
     expect(style('D').color).toBe(computed('color', palette.onDanger));
+    expect(style('A').backgroundColor).toBe(computed('backgroundColor', palette.positive));
+    expect(style('A').color).toBe(computed('color', palette.onPositive));
     expect(style('G').color).toBe(computed('color', palette.textSecondary));
     expect(style('T').color).toBe(computed('color', palette.accentText));
     expect(style('Q').color).toBe(computed('color', palette.danger));
@@ -302,6 +305,14 @@ describe('buttonLook', () => {
       background: palette.danger,
       label: palette.onDanger,
       stateBase: palette.danger,
+      hover: tokens.state.hoverOnFill,
+      pressed: tokens.state.pressedOnFill,
+    },
+    {
+      variant: 'positive',
+      background: palette.positive,
+      label: palette.onPositive,
+      stateBase: palette.positive,
       hover: tokens.state.hoverOnFill,
       pressed: tokens.state.pressedOnFill,
     },

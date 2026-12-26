@@ -69,7 +69,7 @@ class MediaViewerJvmTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+    private val palette = KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)
 
     /** The bytes, in the inclusive ranges asked for, and the whole size; counts the reads. */
     private class Bytes(private val bytes: ByteArray, private val sized: Boolean = true) : FileRanges {

@@ -21,16 +21,17 @@ pub(super) struct App {
 
 /// Signed in, with the app's own pane and shell, on the channel.
 pub(super) fn app(cx: &mut TestAppContext, width: f32) -> App {
-    app_over(cx, width, fake_server(10, 9, 0), None, |_| {})
+    app_over(cx, width, fake_server(10, 9, 0), None, |_| {}, |_| {})
 }
 
 /// [`app`] over `rig`, started with `saved` already in the settings.
-fn app_over(
+pub(super) fn app_over(
     cx: &mut TestAppContext,
     width: f32,
     rig: Rig,
     server_url: Option<&str>,
     saved: impl FnOnce(&mut crate::settings::Settings),
+    served: impl FnOnce(&mut crate::services::Services),
 ) -> App {
     rig.backend.set_messages(history("m", 10));
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -53,6 +54,7 @@ fn app_over(
     services.exec = Exec::new(runtime.handle().clone(), activity);
     // Nothing a test writes lands in the source tree.
     services.data_dir = std::env::temp_dir().join("semaphore-app-reopen-tests");
+    served(&mut services);
     cx.update_window(app.window, |_, window, cx| {
         app.root.update(cx, |root, cx| {
             // A test never reaches outside: started as it is, the app would fetch OpenH264.
@@ -287,7 +289,7 @@ fn an_avatar_is_the_drawn_servers_file(cx: &mut TestAppContext) {
 /// An app whose core has an engine that records what it's asked.
 fn sound_app(cx: &mut TestAppContext, saved: impl FnOnce(&mut crate::settings::Settings)) -> App {
     let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
-    app_over(cx, 900., rig, Some("https://a.example"), saved)
+    app_over(cx, 900., rig, Some("https://a.example"), saved, |_| {})
 }
 
 fn asked(app: &App, prefix: &str) -> Vec<String> {
@@ -419,7 +421,7 @@ fn the_call_is_drawn_again_when_my_timeout_passes(cx: &mut TestAppContext) {
             "timedOutUntil": "1970-01-01T00:20:00.000Z",
         }],
     }));
-    let mut app = app_over(cx, 900., rig, None, |_| {});
+    let mut app = app_over(cx, 900., rig, None, |_| {}, |_| {});
     let clock = app.core.clock.clone();
     app.core.core.channels("comm".into());
     app.pump(cx);
@@ -687,7 +689,7 @@ fn a_sign_out_clears_the_call_capture_and_pre_join(cx: &mut TestAppContext) {
             "slowmodeSeconds": 0, "preset": "PUBLIC", "isPrivate": false,
             "createdAt": "2026-09-22T18:00:00.000Z",
         }));
-    let mut app = app_over(cx, 900., rig, Some("https://a.example"), |_| {});
+    let mut app = app_over(cx, 900., rig, Some("https://a.example"), |_| {}, |_| {});
     *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
     app.core
         .core
@@ -1205,7 +1207,7 @@ fn ending_a_session_drops_the_ring_the_menu_and_the_removal(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn a_ring_is_given_up_by_the_servers_timer(cx: &mut TestAppContext) {
     let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
-    let mut app = app_over(cx, 900., rig, None, |_| {});
+    let mut app = app_over(cx, 900., rig, None, |_| {}, |_| {});
     let user = serde_json::json!({
         "id": "bob", "username": "bob", "displayName": "bob", "avatarUrl": null,
         "joinedAt": "2026-09-22T18:00:00.000Z", "isDeafened": false, "isServerMuted": false,
@@ -1279,7 +1281,7 @@ fn pressing_join_on_the_pre_join_panel_joins(cx: &mut TestAppContext) {
             "slowmodeSeconds": 0, "preset": "PUBLIC", "isPrivate": false,
             "createdAt": "2026-09-22T18:00:00.000Z",
         }));
-    let mut app = app_over(cx, 900., rig, Some("https://a.example"), |_| {});
+    let mut app = app_over(cx, 900., rig, Some("https://a.example"), |_| {}, |_| {});
     app.core.core.channels("comm".into());
     app.pump(cx);
     app.go(cx, "/community/comm/channel/lounge");

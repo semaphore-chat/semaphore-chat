@@ -41,6 +41,8 @@ pub enum ButtonVariant {
     Soft,
     /// Low-emphasis actions in toolbars and rows.
     Ghost,
+    /// Accepting something that is happening now, such as answering a call.
+    Positive,
     /// A destructive action that is the main action of a confirmation.
     Danger,
     /// A destructive action among other actions.
@@ -50,10 +52,11 @@ pub enum ButtonVariant {
 }
 
 impl ButtonVariant {
-    pub const ALL: [ButtonVariant; 6] = [
+    pub const ALL: [ButtonVariant; 7] = [
         ButtonVariant::Primary,
         ButtonVariant::Soft,
         ButtonVariant::Ghost,
+        ButtonVariant::Positive,
         ButtonVariant::Danger,
         ButtonVariant::QuietDanger,
         ButtonVariant::Text,
@@ -64,6 +67,7 @@ impl ButtonVariant {
             ButtonVariant::Primary => "primary",
             ButtonVariant::Soft => "soft",
             ButtonVariant::Ghost => "ghost",
+            ButtonVariant::Positive => "positive",
             ButtonVariant::Danger => "danger",
             ButtonVariant::QuietDanger => "quietDanger",
             ButtonVariant::Text => "text",
@@ -123,6 +127,7 @@ pub fn button_look(p: &Palette, variant: ButtonVariant, on: Surface) -> ButtonLo
     };
     match variant {
         ButtonVariant::Primary => filled(p.accent, p.on_accent),
+        ButtonVariant::Positive => filled(p.positive, p.on_positive),
         ButtonVariant::Danger => filled(p.danger, p.on_danger),
         ButtonVariant::Soft => quiet(Some(soft), p.text, soft),
         ButtonVariant::QuietDanger => quiet(Some(soft), p.danger, soft),
@@ -322,6 +327,13 @@ pub(crate) mod tests {
             let danger = look(ButtonVariant::Danger);
             assert_eq!(danger.background, Some(p.danger));
             assert_eq!(danger.label, p.on_danger);
+            let positive = look(ButtonVariant::Positive);
+            assert_eq!(positive.background, Some(p.positive));
+            assert_eq!(positive.label, p.on_positive);
+            assert_eq!(
+                positive.hover(&p),
+                mix(p.text, p.positive, STATE_HOVER_ON_FILL)
+            );
             let soft = look(ButtonVariant::Soft);
             assert_eq!(soft.background, Some(p.fill));
             assert_eq!(soft.label, p.text);

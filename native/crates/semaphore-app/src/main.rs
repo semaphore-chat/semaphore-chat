@@ -150,6 +150,12 @@ fn main() -> ExitCode {
         eprintln!("semaphore-app: the OS reports no home directory");
         return ExitCode::FAILURE;
     };
+    let Some(cache_dir) =
+        DesktopPaths::new().map(|paths| std::path::PathBuf::from(paths.cache_dir()))
+    else {
+        eprintln!("semaphore-app: the OS reports no home directory");
+        return ExitCode::FAILURE;
+    };
     // `SEMAPHORE_LOG` as before, to stderr; the size-capped files under the data directory join
     // once this process is the app (below), so a launch that only forwards a link never writes
     // into or rotates the running app's files.
@@ -333,10 +339,12 @@ fn main() -> ExitCode {
                 scrollbar: true,
                 settings,
                 data_dir,
+                cache_dir,
                 watch_os: true,
                 audio: None,
                 video_sources: None,
                 screen_capture: None,
+                system_audio: None,
                 heartbeat: semaphore_app::voice::HEARTBEAT,
                 notifier: desktop.notifier.clone(),
                 open_url: None,

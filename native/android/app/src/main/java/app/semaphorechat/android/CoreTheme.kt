@@ -30,7 +30,7 @@ import uniffi.semaphore.shownMode
 fun DerivedPalette.toKitPalette(dark: Boolean): KitPalette = KitPalette.fromPacked(
     listOf(
         ground, surface, fill, hairline, text, textSecondary, textDim, accent, onAccent,
-        accentText, focus, positive, warning, danger, onDanger, scrim, frame, frameEnd, edge,
+        accentText, focus, positive, warning, danger, onDanger, onPositive, scrim, frame, frameEnd, edge,
     ).map { it.toLong() },
     dark = dark,
 )

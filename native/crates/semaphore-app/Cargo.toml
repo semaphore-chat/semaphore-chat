@@ -43,11 +43,12 @@ semaphore-logfiles.workspace = true
 semaphore-media-livekit.workspace = true
 semaphore-net.workspace = true
 semaphore-platform-desktop.workspace = true
+semaphore-replay.workspace = true
 semaphore-player = { path = "../semaphore-player", optional = true }
 semaphore-sysaudio.workspace = true
 semaphore-ui.workspace = true
 semaphore-update.workspace = true
-tokio = { workspace = true, features = ["fs", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 unicode-segmentation = "1"
 

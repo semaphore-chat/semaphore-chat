@@ -57,7 +57,7 @@ class CallPagesRobolectricTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val server: String? = System.getProperty("semaphore.fakeServer")
-    private val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+    private val palette = KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)
 
     private class MemorySecrets : SecretStore {
         val values = ConcurrentHashMap<String, String>()
