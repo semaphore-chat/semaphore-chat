@@ -141,6 +141,7 @@ impl Core {
                     let voice_users = Core::presence_users(state, &channel.id);
                     let (voice_deafened, voice_server_muted) =
                         Core::presence_marks(state, &channel.id);
+                    let voice_replays = state.channel_replay_marks(&channel.id);
                     let permissions =
                         state
                             .cache
@@ -167,6 +168,7 @@ impl Core {
                         voice_users,
                         voice_deafened,
                         voice_server_muted,
+                        voice_replays,
                     }
                 })
                 .collect()

@@ -55,6 +55,7 @@ fn channel(id: &str, kind: ChannelKind, position: i32) -> ChannelRow {
         voice_users: Vec::new(),
         voice_deafened: Vec::new(),
         voice_server_muted: Vec::new(),
+        voice_replays: Vec::new(),
         slowmode_seconds: 0,
         permissions: None,
         preset: Default::default(),
@@ -2094,6 +2095,7 @@ fn voice_row() -> ChannelRow {
         voice_users: vec![user("ana"), user("bo"), user("cy"), user("di")],
         voice_deafened: vec!["ana".into(), "cy".into()],
         voice_server_muted: vec!["bo".into(), "cy".into()],
+        voice_replays: Vec::new(),
         ..channel("squad", ChannelKind::Voice, 1)
     }
 }

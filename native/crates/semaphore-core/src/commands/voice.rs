@@ -177,15 +177,20 @@ fn token_refused_for_good(error: &BackendError) -> bool {
 /// The code `semaphore_api` gives a body that isn't the API's `ErrorResponseDto`.
 const UNPARSED_CODE: &str = "UNKNOWN";
 
-fn voice_token_request(me: &UserView, channel_id: &str, sounds: bool) -> wire::CreateTokenDto {
+fn voice_token_request(
+    me: &UserView,
+    channel_id: &str,
+    sounds: bool,
+    shows_replay_notice: bool,
+) -> wire::CreateTokenDto {
     wire::CreateTokenDto {
         identity: me.id.clone(),
         name: Some(me.username.clone()),
         room_id: channel_id.to_owned(),
         // Left out unless the engine plays them, so the server keeps the old way for this client.
         sound_events: sounds.then_some(true),
-        // This app doesn't show the replay notice yet, so its voice stays out of replays.
-        replay_notice: None,
+        // Left out by an app that doesn't show the notice: its voice stays out of replays.
+        replay_notice: shows_replay_notice.then_some(true),
         ttl: None,
     }
 }
@@ -514,7 +519,9 @@ impl Core {
             if !current() {
                 return stale(false, false);
             }
-            let request = voice_token_request(&me, room.id(), media.plays_sound_events());
+            let notice = self.read(|state| state.w4_platform.shows_replay_notice);
+            let request =
+                voice_token_request(&me, room.id(), media.plays_sound_events(), notice);
             let asked_for_sounds = request.sound_events == Some(true);
             let token = match &room {
                 VoiceRoom::Channel { .. } => {
@@ -1230,7 +1237,8 @@ impl Core {
             .media
             .as_ref()
             .is_some_and(|media| media.plays_sound_events());
-        let request = voice_token_request(&me, room.id(), plays);
+        let notice = self.read(|state| state.w4_platform.shows_replay_notice);
+        let request = voice_token_request(&me, room.id(), plays, notice);
         let token = match room.clone() {
             VoiceRoom::Channel { .. } => {
                 services
@@ -1720,6 +1728,8 @@ impl Core {
                         volume_percent: 100,
                         screen_share_volume_percent: 100,
                         can_moderate: user.can_moderate,
+                        voice_in_replays: user.voice_in_replays,
+                        replay_label: state.replay_label(&user),
                     }
                 })
                 .collect();
@@ -1748,6 +1758,7 @@ impl Core {
                     .copied()
                     .unwrap_or(100);
             }
+            voice.replay_notices = state.replay_notices(&participants);
             voice.participants = participants;
             // Read before the engine's report replaces `muted`, which is also true while push to
             // talk's key is up.

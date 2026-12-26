@@ -341,6 +341,7 @@ pub struct FakeBackend {
     pub sound_events: std::sync::atomic::AtomicBool,
     /// What each channel or DM token request said of `soundEvents`.
     pub asked_sound_events: Mutex<Vec<Option<bool>>>,
+    pub asked_replay_notice: Mutex<Vec<Option<bool>>>,
     /// What each voice presence call was, in order: `join`, `refresh`, `leave`, `deafen`.
     pub voice_calls: Mutex<Vec<String>>,
     pub emojis: Mutex<Vec<Value>>,
@@ -1043,6 +1044,10 @@ impl VoiceBackend for FakeBackend {
             .lock()
             .unwrap()
             .push(body.sound_events);
+        self.asked_replay_notice
+            .lock()
+            .unwrap()
+            .push(body.replay_notice);
         let mut token = json!({
             "token": format!("token-{minted}"), "identity": body.identity, "roomId": body.room_id,
         });
@@ -1105,6 +1110,10 @@ impl VoiceBackend for FakeBackend {
         &self,
         body: wire::CreateTokenDto,
     ) -> BackendResult<wire::TokenResponseDto> {
+        self.asked_replay_notice
+            .lock()
+            .unwrap()
+            .push(body.replay_notice);
         let minted = self.tokens_minted.fetch_add(1, Ordering::SeqCst) + 1;
         self.w4.answers.lock().unwrap().insert(
             "dm_token",

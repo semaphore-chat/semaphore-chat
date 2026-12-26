@@ -58,6 +58,10 @@ pub struct W3State {
     /// A save of "off" failed: pictures from other sites stay off for this session (fail closed),
     /// until a later save of the switch succeeds. Gone with the session, like the rest of W3.
     pub(crate) remote_off_held: bool,
+    /// "Keep my voice out of replays": the choice on its way, newest wins, and whether the last
+    /// one wasn't saved.
+    pub(crate) voice_out_wanted: Option<bool>,
+    pub(crate) voice_out_failed: bool,
 }
 
 fn mode(raw: &str) -> ThemeMode {
@@ -446,6 +450,10 @@ impl State {
         let mut answer = dto.clone();
         if !privacy && let Some(cached) = &cached {
             answer.load_remote_content = cached.load_remote_content;
+        }
+        // Likewise `keepVoiceOutOfReplays`, saved by `set_keep_voice_out_of_replays` alone.
+        if let Some(kept) = cached.as_ref().and_then(|c| c.keep_voice_out_of_replays) {
+            answer.keep_voice_out_of_replays = Some(kept);
         }
         // Saves of mode and look go one at a time, so each answer is news.
         if !privacy || change > self.w3.appearance_applied {

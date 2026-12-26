@@ -57,6 +57,7 @@ mod profile;
 mod queries;
 pub(crate) mod reading;
 mod replay;
+mod replay_voices;
 pub(crate) mod role_styles;
 mod roles;
 /// W5-B: the channel preset port (`shared/src/permissions/channel-presets.ts`).
