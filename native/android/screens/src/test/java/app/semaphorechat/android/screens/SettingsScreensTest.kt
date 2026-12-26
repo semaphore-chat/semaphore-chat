@@ -2,6 +2,9 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.stories.themeOptions
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import app.semaphorechat.android.screens.SignInMethodsModel
 import app.semaphorechat.android.screens.SignInMethodsContent
 import androidx.activity.ComponentActivity
@@ -581,5 +584,46 @@ class SettingsScreensTest {
         rule.onNodeWithContentDescription("Play Camera on and off").performClick()
         rule.onNodeWithText(VoiceSettingsText.PREVIEW_SILENT).assertDoesNotExist()
         assertEquals(listOf(CallSoundRow.Errors, CallSoundRow.Camera), played)
+    }
+
+    private fun grid(dark: Boolean, selected: String?) = ThemeGridModel(
+        if (dark) ModeChoice.Dark else ModeChoice.Light,
+        themeOptions(dark).take(3),
+        selected = selected,
+        canStart = selected != null && selected != "custom",
+    )
+
+    @Test
+    fun aTileIsPickedOnceAndANamedOneCanBeCopied() {
+        val picked = mutableListOf<Pair<ModeChoice, String>>()
+        val started = mutableListOf<ModeChoice>()
+        val themes = ThemesModel(listOf(grid(true, "midnight"), grid(false, null)), emptyList())
+        themed {
+            AppearanceScreen(
+                AppearanceModel(themes = themes),
+                AppearanceActions(onTheme = { mode, key -> picked += mode to key }, onStart = { started += it }),
+                onBack = {},
+            )
+        }
+        val chosen = themeOptions(true)[1]
+        rule.onNodeWithContentDescription("${chosen.name}. ${chosen.line}").performScrollTo().assertIsSelected().performClick()
+        rule.onNodeWithText(SharedWords.START_FROM_THEME).performScrollTo().performClick()
+        val light = themeOptions(false)[1]
+        rule.onNodeWithContentDescription("${light.name}. ${light.line}").performScrollTo().assertIsNotSelected().performClick()
+        assertEquals(listOf(ModeChoice.Light to light.key), picked)
+        assertEquals(listOf(ModeChoice.Dark), started)
+    }
+
+    @Test
+    fun aFailedSaveAndAFailedReadOfferToTryAgain() {
+        var saves = 0
+        var reads = 0
+        var model by mutableStateOf(AppearanceModel(saveFailed = true))
+        themed { AppearanceScreen(model, AppearanceActions(onRetrySave = { saves++ }, onRetryRead = { reads++ }), onBack = {}) }
+        rule.onNodeWithText("Try again").performClick()
+        model = AppearanceModel(load = AppearanceLoad.Failed)
+        rule.onNodeWithText(SharedWords.THEMES_LOAD_FAILED).assertExists()
+        rule.onNodeWithText("Try again").performClick()
+        assertEquals(1 to 1, saves to reads)
     }
 }

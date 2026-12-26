@@ -7,7 +7,15 @@
 
 package app.semaphorechat.android
 
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import app.semaphorechat.android.kit.RadioOption
+import app.semaphorechat.android.kit.SelectOption
+import app.semaphorechat.android.kit.ThemeOption
+import app.semaphorechat.android.screens.AppearanceLoad
 import app.semaphorechat.android.screens.AppearanceModel
+import app.semaphorechat.android.screens.CustomChange
 import app.semaphorechat.android.screens.DEFAULT_DND_END
 import app.semaphorechat.android.screens.DEFAULT_DND_START
 import app.semaphorechat.android.screens.IntensityChoice
@@ -25,20 +33,20 @@ import app.semaphorechat.android.screens.ProfileForm
 import app.semaphorechat.android.screens.SessionConfirm
 import app.semaphorechat.android.screens.SessionItem
 import app.semaphorechat.android.screens.SessionsModel
-import app.semaphorechat.android.screens.SignInMethodsContent
-import app.semaphorechat.android.screens.SignInMethodsModel
 import app.semaphorechat.android.screens.SettingsNotice
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SettingsText
+import app.semaphorechat.android.screens.SignInMethodsContent
+import app.semaphorechat.android.screens.SignInMethodsModel
 import app.semaphorechat.android.screens.SignOutPhase
+import app.semaphorechat.android.screens.ThemeCustomModel
+import app.semaphorechat.android.screens.ThemeGridModel
+import app.semaphorechat.android.screens.ThemesModel
 import app.semaphorechat.android.screens.sessionDetail
 import app.semaphorechat.android.screens.validTime
 import app.semaphorechat.android.screens.validateProfile
-import kotlinx.coroutines.CoroutineScope
-import android.graphics.BitmapFactory
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,8 +71,14 @@ import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionsView
 import uniffi.semaphore.SignInMethodsView
 import uniffi.semaphore.SignInWords
-import uniffi.semaphore.signInWords
+import uniffi.semaphore.ThemeMode
 import uniffi.semaphore.ViewKey
+import uniffi.semaphore.customLookPatch
+import uniffi.semaphore.shadeChoices
+import uniffi.semaphore.signInWords
+import uniffi.semaphore.strengthChoices
+import uniffi.semaphore.themeGrid
+import uniffi.semaphore.themePickPatch
 
 /** The calls the settings make on core; a fake in the unit tests. */
 interface SettingsBackend {
@@ -77,6 +91,8 @@ interface SettingsBackend {
     suspend fun revokeOtherSessions(): UInt
     fun appearance(): AppearanceView
     suspend fun updateAppearance(patch: AppearancePatch)
+    suspend fun retryAppearanceSave()
+    fun retryAppearanceRead()
     fun profile(userId: String): ProfileView
     fun profileEdit(): ProfileEditView
     suspend fun updateProfile(patch: ProfilePatch)
@@ -93,6 +109,8 @@ class CoreSettings(private val core: SemaphoreCoreInterface) : SettingsBackend {
     override suspend fun revokeOtherSessions() = core.revokeOtherSessions()
     override fun appearance() = core.appearance()
     override suspend fun updateAppearance(patch: AppearancePatch) = core.updateAppearance(patch)
+    override suspend fun retryAppearanceSave() = core.retryAppearanceSave()
+    override fun retryAppearanceRead() = core.retryFailed()
     override fun profile(userId: String) = core.profile(userId)
     override fun profileEdit() = core.profileEdit()
     override suspend fun updateProfile(patch: ProfilePatch) = core.updateProfile(patch)
@@ -901,44 +919,90 @@ fun parseRgb(hex: String): Rgb? {
     return Rgb(((value shr 16) and 0xFF).toUByte(), ((value shr 8) and 0xFF).toUByte(), (value and 0xFF).toUByte())
 }
 
-/** The appearance as the section shows it: the mode in effect (the system's while it is followed). */
-fun appearanceModel(appearance: Appearance, systemDark: Boolean): AppearanceModel = AppearanceModel(
-    mode = if (appearance.resolvedMode(systemDark) == uniffi.semaphore.ThemeMode.DARK) ModeChoice.Dark else ModeChoice.Light,
-    matchSystem = appearance.matchSystem,
-    colourHex = appearance.base.toHex(),
-    intensity = when (appearance.intensity) {
-        uniffi.semaphore.ThemeIntensity.MINIMAL -> IntensityChoice.Minimal
-        uniffi.semaphore.ThemeIntensity.BALANCED -> IntensityChoice.Balanced
-        uniffi.semaphore.ThemeIntensity.VIBRANT -> IntensityChoice.Vibrant
+/**
+ * The appearance as the section shows it: the mode in effect (the system's while it is followed),
+ * and with themes the two grids, [chosen]'s on top (the one in use while none was chosen).
+ */
+fun appearanceModel(view: AppearanceView, systemDark: Boolean, chosen: ModeChoice? = null): AppearanceModel {
+    val appearance = view.appearance
+    val shown = modeChoice(appearance.resolvedMode(systemDark))
+    val top = chosen?.takeUnless { appearance.matchSystem } ?: shown
+    return AppearanceModel(
+        mode = shown,
+        matchSystem = appearance.matchSystem,
+        colourHex = appearance.base.toHex(),
+        intensity = when (appearance.intensity) {
+            uniffi.semaphore.ThemeIntensity.MINIMAL -> IntensityChoice.Minimal
+            uniffi.semaphore.ThemeIntensity.BALANCED -> IntensityChoice.Balanced
+            uniffi.semaphore.ThemeIntensity.VIBRANT -> IntensityChoice.Vibrant
+        },
+        load = when (view.state) {
+            is LoadState.Ready -> AppearanceLoad.Ready
+            is LoadState.Failed -> AppearanceLoad.Failed
+            else -> AppearanceLoad.Loading
+        },
+        saveFailed = view.saveFailed,
+        themes = appearance.themes?.let { themesModel(appearance, top) },
+    )
+}
+
+private fun modeChoice(mode: ThemeMode): ModeChoice = if (mode == ThemeMode.DARK) ModeChoice.Dark else ModeChoice.Light
+
+private fun ModeChoice.core(): ThemeMode = if (this == ModeChoice.Dark) ThemeMode.DARK else ThemeMode.LIGHT
+
+private fun themesModel(appearance: Appearance, top: ModeChoice): ThemesModel = ThemesModel(
+    grids = listOf(top, ModeChoice.entries.first { it != top }).map { mode ->
+        val grid = themeGrid(appearance, mode.core())
+        ThemeGridModel(
+            mode = mode,
+            tiles = grid.tiles.map { tile ->
+                ThemeOption(tile.key, tile.name, tile.line, tile.palette.toKitPalette(mode == ModeChoice.Dark))
+            },
+            selected = grid.selected,
+            canStart = grid.start != null,
+            copyNote = grid.copyNote,
+            custom = grid.custom?.let { controls ->
+                ThemeCustomModel(
+                    background = controls.look.base.toHex(),
+                    accent = controls.look.accent.toHex(),
+                    strength = controls.look.tintHundredths.toString(),
+                    shade = controls.look.shade,
+                    shades = shadeChoices(mode.core()).map { SelectOption(it.value, it.label) },
+                    stored = controls.stored,
+                    accentNote = controls.accentNote,
+                )
+            },
+        )
     },
+    strengths = strengthChoices().map { RadioOption(it.value, it.label) },
 )
 
 /**
  * Settings > Appearance writes, each applied at once: core shows a change before the server has
- * it (and takes it back if the server refuses), [CoreStore.appearance] follows, and so does the
- * theme. There is no draft and no bar (the web's section, and Discord's).
+ * it, [CoreStore.appearance] follows, and so does the theme. There is no draft and no bar (the
+ * web's section, and Discord's).
  */
 class AppearanceSettings(private val backend: SettingsBackend, private val scope: CoroutineScope) {
-    private fun send(patch: AppearancePatch) {
+    private fun send(patch: AppearancePatch) = write { backend.updateAppearance(patch) }
+
+    private fun write(change: suspend () -> Unit) {
         scope.launch {
             try {
-                backend.updateAppearance(patch)
+                change()
             } catch (_: CoreException) {
-                // Core has put the old appearance back; the section shows it again.
+                // Core says the save failed, and the section offers to try again.
             }
         }
     }
 
     private fun patch(
-        mode: uniffi.semaphore.ThemeMode? = null,
+        mode: ThemeMode? = null,
         intensity: uniffi.semaphore.ThemeIntensity? = null,
         base: Rgb? = null,
         matchSystem: Boolean? = null,
     ) = AppearancePatch(mode = mode, accent = null, intensity = intensity, base = base, matchSystem = matchSystem, loadRemoteContent = null)
 
-    fun setMode(mode: ModeChoice) = send(
-        patch(mode = if (mode == ModeChoice.Dark) uniffi.semaphore.ThemeMode.DARK else uniffi.semaphore.ThemeMode.LIGHT),
-    )
+    fun setMode(mode: ModeChoice) = send(patch(mode = mode.core()))
 
     fun setMatchSystem(on: Boolean) = send(patch(matchSystem = on))
 
@@ -956,6 +1020,33 @@ class AppearanceSettings(private val backend: SettingsBackend, private val scope
             },
         ),
     )
+
+    /** A tile of [mode]'s grid. */
+    fun pickTheme(mode: ModeChoice, key: String) = send(themePickPatch(backend.appearance().appearance, mode.core(), key))
+
+    /** "Start from this theme": the marked theme of [mode] becomes its custom look. */
+    fun startFromTheme(mode: ModeChoice) {
+        val look = themeGrid(backend.appearance().appearance, mode.core()).start ?: return
+        send(customLookPatch(mode.core(), look))
+    }
+
+    /** One control of [mode]'s custom look; what isn't a colour or a number is ignored. */
+    fun changeCustom(mode: ModeChoice, change: CustomChange) {
+        val look = themeGrid(backend.appearance().appearance, mode.core()).custom?.look ?: return
+        val next = when (change) {
+            is CustomChange.Background -> look.copy(base = parseRgb(change.hex) ?: return)
+            is CustomChange.Accent -> look.copy(accent = parseRgb(change.hex) ?: return)
+            is CustomChange.Strength -> look.copy(tintHundredths = change.value.toUShortOrNull() ?: return)
+            is CustomChange.Shade -> look.copy(shade = change.value)
+        }
+        if (next != look) send(customLookPatch(mode.core(), next))
+    }
+
+    fun resetCustom(mode: ModeChoice) = send(customLookPatch(mode.core(), null))
+
+    fun retrySave() = write { backend.retryAppearanceSave() }
+
+    fun retryRead() = backend.retryAppearanceRead()
 }
 
 // ----- sign out ------------------------------------------------------------------------------------

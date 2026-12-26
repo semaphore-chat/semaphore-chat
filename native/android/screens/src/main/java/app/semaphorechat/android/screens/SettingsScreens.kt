@@ -33,27 +33,28 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
-import app.semaphorechat.android.kit.PillTone
-import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
@@ -62,6 +63,8 @@ import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Card
+import app.semaphorechat.android.kit.ColourField
+import app.semaphorechat.android.kit.ColourSwatch
 import app.semaphorechat.android.kit.ConfirmDialog
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconButton
@@ -70,8 +73,11 @@ import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.IslandFrame
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.ListRow
+import app.semaphorechat.android.kit.Pill
+import app.semaphorechat.android.kit.PillTone
 import app.semaphorechat.android.kit.RadioGroup
 import app.semaphorechat.android.kit.RadioOption
+import app.semaphorechat.android.kit.SelectField
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
 import app.semaphorechat.android.kit.Slider
@@ -79,14 +85,15 @@ import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.Switch
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
-import app.semaphorechat.android.kit.voice.GridBucket
-import app.semaphorechat.android.kit.voice.VideoTile
-import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.ThemeGrid
 import app.semaphorechat.android.kit.layout.LocalDetailBeside
 import app.semaphorechat.android.kit.layout.LocalInPane
 import app.semaphorechat.android.kit.personColour
+import app.semaphorechat.android.kit.voice.GridBucket
+import app.semaphorechat.android.kit.voice.VideoTile
+import app.semaphorechat.android.kit.voice.VoiceParticipant
 
 /** Test tags of the settings' controls, for the device test. */
 object SettingsTags {
@@ -890,39 +897,148 @@ private val METER_MARK = Tokens.Space.TwoXs
 
 // ----- appearance ----------------------------------------------------------------------------------
 
-/** Settings > Appearance: mode, "match system", a colour and the intensity, each applied as you go. */
+/**
+ * Settings > Appearance: mode and "match system", then a grid of themes for dark and one for light
+ * (on a server without themes, one colour and intensity). Each change is applied as you go.
+ */
 @Composable
 fun AppearanceScreen(model: AppearanceModel, actions: AppearanceActions, onBack: () -> Unit) {
     SettingsFrame(SettingsSection.Appearance.title, onBack) {
-        Text(SettingsText.APPEARANCE_DESCRIPTION, tone = TextTone.Secondary)
-        SettingsGroup(SettingsText.MODE) {
-            RadioGroup(
-                label = SettingsText.MODE,
-                labelHidden = true,
-                value = model.mode.name,
-                onValueChange = { actions.onMode(ModeChoice.valueOf(it)) },
-                options = ModeChoice.entries.map { RadioOption(it.name, it.label) },
-                horizontal = true,
-                enabled = !model.matchSystem,
-            )
-            Switch(
-                checked = model.matchSystem,
-                onCheckedChange = actions.onMatchSystem,
-                label = SettingsText.MATCH_SYSTEM,
-                description = SettingsText.MATCH_SYSTEM_DESCRIPTION,
+        val themes = model.themes
+        val unthemed = themes == null && model.load == AppearanceLoad.Ready
+        Text(if (unthemed) SettingsText.APPEARANCE_DESCRIPTION else SharedWords.THEMES_DESCRIPTION, tone = TextTone.Secondary)
+        if (model.saveFailed) {
+            Alert(
+                AlertSeverity.Danger,
+                SharedWords.THEME_SAVE_FAILED,
+                action = AlertAction(SettingsText.TRY_AGAIN, actions.onRetrySave),
             )
         }
-        SettingsGroup(SettingsText.COLOUR) {
-            ColourPicker(model, actions.onColour)
-        }
-        SettingsGroup(SettingsText.INTENSITY) {
-            RadioGroup(
-                label = SettingsText.INTENSITY,
-                labelHidden = true,
-                value = model.intensity.name,
-                onValueChange = { actions.onIntensity(IntensityChoice.valueOf(it)) },
-                options = IntensityChoice.entries.map { RadioOption(it.name, it.label, it.description) },
+        when (model.load) {
+            AppearanceLoad.Loading -> SectionSkeleton(SettingsText.THEMES_LOADING)
+            AppearanceLoad.Failed -> Alert(
+                AlertSeverity.Danger,
+                SettingsText.LOAD_FAILED_BODY,
+                title = SharedWords.THEMES_LOAD_FAILED,
+                action = AlertAction(SettingsText.TRY_AGAIN, actions.onRetryRead),
             )
+            AppearanceLoad.Ready -> {
+                ModeSettings(model, actions)
+                if (themes == null) {
+                    ColourSettings(model, actions)
+                } else {
+                    themes.grids.forEach { grid ->
+                        // Keyed, so what is typed stays with its mode when the order changes.
+                        key(grid.mode) { ThemeSettings(grid, themes.strengths, model.matchSystem, actions) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeSettings(model: AppearanceModel, actions: AppearanceActions) {
+    SettingsGroup(SettingsText.MODE) {
+        RadioGroup(
+            label = SettingsText.MODE,
+            labelHidden = true,
+            value = model.mode.name,
+            onValueChange = { actions.onMode(ModeChoice.valueOf(it)) },
+            options = ModeChoice.entries.map { RadioOption(it.name, it.label) },
+            horizontal = true,
+            enabled = !model.matchSystem,
+        )
+        Switch(
+            checked = model.matchSystem,
+            onCheckedChange = actions.onMatchSystem,
+            label = SettingsText.MATCH_SYSTEM,
+            description = SettingsText.MATCH_SYSTEM_DESCRIPTION,
+        )
+    }
+}
+
+/** The one colour and intensity, for a server without themes. */
+@Composable
+private fun ColourSettings(model: AppearanceModel, actions: AppearanceActions) {
+    SettingsGroup(SettingsText.COLOUR) {
+        ColourPicker(model, actions.onColour)
+    }
+    SettingsGroup(SettingsText.INTENSITY) {
+        RadioGroup(
+            label = SettingsText.INTENSITY,
+            labelHidden = true,
+            value = model.intensity.name,
+            onValueChange = { actions.onIntensity(IntensityChoice.valueOf(it)) },
+            options = IntensityChoice.entries.map { RadioOption(it.name, it.label, it.description) },
+        )
+    }
+}
+
+/** One mode's grid, and under it what goes with the choice: the custom controls, or "Start from this theme". */
+@Composable
+private fun ThemeSettings(grid: ThemeGridModel, strengths: List<RadioOption>, matchSystem: Boolean, actions: AppearanceActions) {
+    val dark = grid.mode == ModeChoice.Dark
+    val title = if (dark) SharedWords.DARK_THEMES else SharedWords.LIGHT_THEMES
+    SettingsGroup(title) {
+        if (matchSystem) {
+            Text(if (dark) SharedWords.USED_WHEN_DARK else SharedWords.USED_WHEN_LIGHT, tone = TextTone.Secondary)
+        }
+        ThemeGrid(
+            label = title,
+            selected = grid.selected,
+            // The chosen tile again changes nothing.
+            onSelect = { if (it != grid.selected) actions.onTheme(grid.mode, it) },
+            options = grid.tiles,
+        )
+        if (grid.canStart) {
+            Row {
+                Button(SharedWords.START_FROM_THEME, onClick = { actions.onStart(grid.mode) }, variant = ButtonVariant.Soft)
+            }
+            grid.copyNote?.let { Text(it, tone = TextTone.Secondary) }
+        }
+        grid.custom?.let { CustomControls(grid.mode, it, strengths, actions) }
+    }
+}
+
+@Composable
+private fun CustomControls(mode: ModeChoice, custom: ThemeCustomModel, strengths: List<RadioOption>, actions: AppearanceActions) {
+    val swatches = ACCENT_SWATCHES.map { ColourSwatch(it.hex, it.name) }
+    Column(Modifier.padding(top = Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+        ColourField(
+            label = SharedWords.BACKGROUND,
+            value = custom.background,
+            onChange = { hex -> if (hex != null) actions.onCustom(mode, CustomChange.Background(hex)) },
+            swatches = swatches,
+        )
+        ColourField(
+            label = SharedWords.ACCENT,
+            value = custom.accent,
+            onChange = { hex -> if (hex != null) actions.onCustom(mode, CustomChange.Accent(hex)) },
+            swatches = swatches,
+            helper = SharedWords.ANY_COLOR,
+        )
+        custom.accentNote?.let {
+            Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Text(it, tone = TextTone.Secondary) }
+        }
+        RadioGroup(
+            label = SharedWords.STRENGTH,
+            value = custom.strength,
+            onValueChange = { actions.onCustom(mode, CustomChange.Strength(it)) },
+            options = strengths,
+            horizontal = true,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+            Text(SharedWords.SHADE, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            SelectField(
+                value = custom.shade,
+                onValueChange = { actions.onCustom(mode, CustomChange.Shade(it)) },
+                options = custom.shades,
+                label = SharedWords.SHADE,
+            )
+        }
+        if (custom.stored) {
+            Row { Button(SharedWords.RESET, onClick = { actions.onReset(mode) }, variant = ButtonVariant.Ghost) }
         }
     }
 }

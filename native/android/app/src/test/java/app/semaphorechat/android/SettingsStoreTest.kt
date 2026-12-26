@@ -102,6 +102,14 @@ class SettingsStoreTest {
         }
 
         override fun appearance() = appearanceView
+        var appearanceRetries = 0
+        var appearanceReads = 0
+        override suspend fun retryAppearanceSave() {
+            appearanceRetries++
+        }
+        override fun retryAppearanceRead() {
+            appearanceReads++
+        }
         override suspend fun updateAppearance(patch: AppearancePatch) {
             call()
             appearancePatches += patch
@@ -996,12 +1004,12 @@ class SettingsStoreTest {
     @Test
     fun theAppearanceModelFollowsTheSystemOnlyWhenAsked() {
         val dark = anAppearance(match = true, mode = ThemeMode.DARK)
-        assertEquals(ModeChoice.Light, appearanceModel(dark, systemDark = false).mode)
-        assertEquals(ModeChoice.Dark, appearanceModel(dark, systemDark = true).mode)
+        assertEquals(ModeChoice.Light, appearanceModel(AppearanceView(LoadState.Ready, dark), systemDark = false).mode)
+        assertEquals(ModeChoice.Dark, appearanceModel(AppearanceView(LoadState.Ready, dark), systemDark = true).mode)
         val fixed = anAppearance(mode = ThemeMode.LIGHT)
-        assertEquals(ModeChoice.Light, appearanceModel(fixed, systemDark = true).mode)
-        assertEquals("#8e75ff", appearanceModel(fixed, false).colourHex)
-        assertEquals(IntensityChoice.Minimal, appearanceModel(fixed, false).intensity)
+        assertEquals(ModeChoice.Light, appearanceModel(AppearanceView(LoadState.Ready, fixed), systemDark = true).mode)
+        assertEquals("#8e75ff", appearanceModel(AppearanceView(LoadState.Ready, fixed), false).colourHex)
+        assertEquals(IntensityChoice.Minimal, appearanceModel(AppearanceView(LoadState.Ready, fixed), false).intensity)
     }
 
     @Test

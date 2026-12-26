@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import app.semaphorechat.android.kit.layout.LocalInPane
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -42,6 +42,7 @@ import app.semaphorechat.android.kit.Avatar
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.IconButton
+import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.ListRowSize
 import app.semaphorechat.android.kit.Skeleton
@@ -54,6 +55,7 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
 import app.semaphorechat.android.kit.TextFieldShape
 import app.semaphorechat.android.kit.TextTone
+import app.semaphorechat.android.kit.layout.LocalInPane
 import app.semaphorechat.android.kit.personColour
 
 private const val SKELETON_ROWS = 4
@@ -199,7 +201,9 @@ fun SearchScreen(
     }
     // In a pane (Compact and Wide) the template has drawn the safe area; a phone's search is bare.
     val framed = if (LocalInPane.current) Modifier else Modifier.safeDrawingPadding().imePadding()
-    Column(Modifier.fillMaxSize().then(framed).padding(Tokens.Space.Sm)) {
+    // Search draws straight on the page: the ground, not a theme's frame.
+    val page = if (LocalInPane.current) Modifier else Modifier.background(Kit.palette.ground)
+    Column(Modifier.fillMaxSize().then(page).then(framed).padding(Tokens.Space.Sm)) {
         if (inPanel) PanelHeader(SearchText.TITLE, actions.onBack)
         Row(
             Modifier.fillMaxWidth().padding(bottom = Tokens.Space.Sm),

@@ -63,6 +63,7 @@ fun Dock(
             .height(Tokens.Layout.Dock)
             .clip(CircleShape)
             .background(palette.surface)
+            .islandEdge(palette, CircleShape)
             .padding(horizontal = Tokens.Space.Sm)
             .semantics { paneTitle = label },
         verticalAlignment = Alignment.CenterVertically,
