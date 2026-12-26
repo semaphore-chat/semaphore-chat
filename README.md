@@ -5,9 +5,21 @@
 
 # Semaphore Chat
 
-Semaphore Chat is a self-hosted, free, open-source communication platform that provides real-time messaging, voice and video calls, screen sharing with audio and replay capture, and community management out of the box. Run it in your browser, with the native apps for Windows, Linux and Android, or on any phone as a PWA with push notification support.
+Semaphore Chat is a self-hosted, free, open-source chat app for communities and friends: text, voice and video, screen sharing with audio, and replay clips. You run the server. People use the native apps for Windows, Linux and Android, or the web app, which also runs on iPhone and iPad from the Home Screen.
 
-> **Beta Software** — Semaphore Chat is under active development. Expect bugs and occasional breaking changes. If you find a bug please report it as an issue!
+**Get the apps** (they connect to your server):
+[Windows](https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Windows.exe) ·
+[Linux AppImage](https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Linux.AppImage) ·
+[.deb](https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Linux.deb) ·
+[.rpm](https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Linux.rpm) ·
+[Android](https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Android.apk) ·
+[install notes](https://docs.semaphorechat.app/installation/desktop-app/)
+
+**Run a server:** see the [Quickstart](#quickstart).
+
+Messages, files and calls are encrypted in transit when you serve over HTTPS. They are **not** end-to-end encrypted: whoever runs the server can read them.
+
+Found a bug? Please [open an issue](https://github.com/semaphore-chat/semaphore-chat/issues).
 
 <p align="center">
   <a href="https://docs.semaphorechat.app/tour/">
@@ -46,33 +58,36 @@ Semaphore Chat is a self-hosted, free, open-source communication platform that p
     </td>
     <td width="33%" align="center" valign="top">
       <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-light-desktop.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-light-desktop.webp" alt="A product team's channel in the light theme, with a link preview and a code block."></a>
-      <br><sub>Light and dark themes, twelve accents</sub>
+      <br><sub>Light and dark themes</sub>
     </td>
   </tr>
 </table>
 
 ## Features
 
-- **Messaging** — Real-time text channels with mentions, reactions, threads, file attachments, and read receipts
-- **Voice & Video** — LiveKit-powered calls with screen sharing, including system audio capture on the desktop app
-- **Uncapped Screen Share & Voice** — Screen share at the resolution and frame rate you pick, up to 4K at 60 fps (about 9 Mbps at 1080p60, 25 Mbps at 4K60), with lower layers for viewers on weaker connections; high-bitrate Opus voice (96 kbps by default, up to 128 kbps). No paid tier. See [Voice & Screen Share Quality](https://docs.semaphorechat.app/architecture/voice-video-quality/)
-- **Replay Capture** — Continuously buffers screen share sessions so you can retroactively clip the last 1-10 minutes. Trim to the exact clip, then share to a channel or save to your personal clip library
-- **Desktop and Android Apps** — Native apps for Windows, Linux and Android with notifications and automatic updates, and system tray integration on the desktop
-- **Communities** — Servers with text and voice channels, private channels, direct messages, and group DMs with file attachments
-- **Administration** — Role-based access control with granular permissions, community bans and timeouts, moderation logs, and per-user storage quotas
-- **Mobile-Friendly** — Responsive UI with swipe navigation, mobile-optimized panels, PWA support for install-to-homescreen, and push notifications
-- **Self-Hosted** — Run on your own infrastructure with Docker Compose or Kubernetes. Your data stays yours and you can choose the data upload limits for your users
+- **Native apps**: Windows, Linux and Android, with notifications, automatic updates and, on the desktop, a system tray
+- **Messaging**: text channels with mentions, reactions, threads, read receipts and file attachments up to about 2 GB (1 GB by default)
+- **Voice and video**: calls through LiveKit, with screen sharing and system audio from the desktop app
+- **Screen share and voice without a paid tier**: share at the resolution and frame rate you pick, up to 4K at 60 fps (about 9 Mbps at 1080p60, 25 Mbps at 4K60), with lower layers for weaker connections; Opus voice at 96 kbps by default, up to 128 kbps. See [Voice & Screen Share Quality](https://docs.semaphorechat.app/architecture/voice-video-quality/)
+- **Replay clips**: the server keeps a rolling recording of a screen share when the person sharing turns it on, so you can clip the last 1 to 10 minutes, trim it, and post it or keep it in your library
+- **Communities**: text and voice channels, private channels, direct messages and group DMs
+- **Themes**: 33 named themes and your own colors, on web, desktop and Android
+- **Sign-in**: accounts on your server, or your own OpenID Connect provider
+- **Administration**: roles with granular permissions, bans and timeouts, moderation logs, per-user storage quotas
+- **Phones**: the Android app, or the web app on iPhone and iPad added to the Home Screen, with push notifications
+- **Self-hosted**: Docker Compose or Kubernetes, with upload limits you choose
 
 ## Architecture
 
 ```mermaid
 graph LR
-    Client[Browser] --> Proxy[Reverse Proxy<br/>nginx / Caddy]
+    Client[Apps and browsers] --> Proxy[Reverse Proxy<br/>nginx / Caddy]
     Proxy -->|/| Frontend[Frontend<br/>React + Nginx<br/>:5173]
     Proxy -->|/api, /socket.io| Backend[Backend<br/>NestJS<br/>:3000]
     Backend --> PostgreSQL[(PostgreSQL<br/>:5432)]
     Backend --> Redis[(Redis<br/>:6379)]
     Backend --> LiveKit[LiveKit Server]
+    Client -->|media| LiveKit
 ```
 
 | Layer | Technology |
@@ -90,6 +105,10 @@ graph LR
 ## Quickstart
 
 Docker Compose setup. For Kubernetes deployment with Helm, see the [full docs](https://docs.semaphorechat.app/installation/kubernetes/).
+
+You need Docker with Compose v2, a domain name, and a machine your users can reach.
+
+**Upgrading an existing install?** Don't paste these files over yours. A PostgreSQL volume only starts with the major version that created it (older examples here used 16), so keep your `postgres` image tag. Follow [Updating](https://docs.semaphorechat.app/installation/docker-compose/#updating).
 
 ### 1. Pick your setup
 
@@ -127,6 +146,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
       LIVEKIT_URL: wss://lk.${HOST:?Set HOST in .env}
+      # The contact push services see. Apple's (iPhone) refuses a server without a real one.
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-https://${HOST}}
       LIVEKIT_INTERNAL_URL: http://livekit:7880
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY in .env}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET in .env}
@@ -211,7 +232,7 @@ services:
 
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: semaphore
@@ -253,7 +274,7 @@ volumes:
 Save this as `Caddyfile` next to your `docker-compose.yml`:
 
 ```
-{$HOST:?Set HOST in .env} {
+{$HOST} {
 	handle /api/* {
 		reverse_proxy backend:3000
 	}
@@ -283,6 +304,8 @@ If your public IP changes (a residential connection), LiveKit has to restart whe
 | 7881 | TCP | LiveKit WebRTC (TCP) |
 | 7882 | UDP | LiveKit WebRTC (UDP) |
 
+These are the only ports that need to be reachable from outside. Open them in the machine's firewall, and forward them on your router if the server is behind one.
+
 </details>
 
 <details>
@@ -306,6 +329,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
       LIVEKIT_URL: wss://lk.${HOST:?Set HOST in .env}
+      # The contact push services see. Apple's (iPhone) refuses a server without a real one.
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-https://${HOST}}
       LIVEKIT_INTERNAL_URL: http://livekit:7880
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY in .env}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET in .env}
@@ -398,7 +423,7 @@ services:
 
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: semaphore
@@ -444,15 +469,20 @@ The frontend's built-in nginx already proxies `/api` and `/socket.io` to the bac
 
 Routed this way, the frontend's nginx is the backend's one trusted proxy hop (`TRUST_PROXY: 1`). nginx takes the client address from your proxy's `X-Forwarded-For` when the proxy's address is in `TRUSTED_PROXIES` (the example lists the private and loopback ranges) and passes it on, so rate limits and session IPs are per client. `TRUSTED_PROXIES` is opt-in: unset, nginx trusts nobody, and behind a proxy all clients then share one rate-limit bucket. Set it only while port 5173 is reachable through your proxy alone; a client that reaches it directly from a trusted address can spoof its IP. Have your proxy set `X-Forwarded-For`. Keep `TRUST_PROXY` equal to the real number of hops, and never publish port 3000 beyond localhost: a client that reaches the backend directly can spoof its IP.
 
+If your reverse proxy itself runs in a container (Nginx Proxy Manager, for example), it can't reach `127.0.0.1`: put it on this Compose project's network and forward to `frontend:5173` and `livekit:7880` instead.
+
 #### Dynamic public IP (optional)
 
 If your public IP changes (a residential connection), LiveKit has to restart when it does: see [Dynamic IP support](https://docs.semaphorechat.app/installation/docker-compose/#dynamic-ip-support) for a host cron job or an opt-in watcher container.
 
 #### Port forwarding
 
+Only these need to be reachable from outside. Ports 3000, 5173 and 7880 don't: your proxy reaches them on the machine itself (7880 is published on all interfaces, so block it in the firewall if you like).
+
 | Port | Protocol | Service |
 |------|----------|---------|
 | 443 | TCP | Your reverse proxy |
+| 80 | TCP | Your reverse proxy, if it redirects or gets certificates over HTTP |
 | 7881 | TCP | LiveKit WebRTC (TCP) |
 | 7882 | UDP | LiveKit WebRTC (UDP) |
 
@@ -495,6 +525,7 @@ For contributors working on Semaphore Chat itself — clone the repo and use the
 ```bash
 git clone https://github.com/semaphore-chat/semaphore-chat.git
 cd semaphore-chat
+cp backend/env.sample backend/.env
 docker compose up
 ```
 
@@ -510,7 +541,7 @@ docker compose run --rm frontend pnpm run test
 # Lint
 docker compose run --rm backend pnpm run lint
 
-# Push database schema
+# Generate the Prisma client and run migrations
 docker compose run --rm backend pnpm run prisma
 ```
 
@@ -523,9 +554,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) and the [developer docs](https://docs.s
 - **Docker Compose** — The [installation guide](https://docs.semaphorechat.app/installation/docker-compose/) covers everything from first launch to production with reverse proxy, TLS, and backups.
 
 - **Kubernetes** — Deploy with the official Helm chart:
-  ```bash
-  helm install semaphore-chat oci://ghcr.io/semaphore-chat/semaphore-chat/charts/semaphore-chat
-  ```
+  The chart is at `oci://ghcr.io/semaphore-chat/semaphore-chat/charts/semaphore-chat` and needs secrets and a values file before it installs.
   See the [Helm chart README](./helm/semaphore-chat/README.md) and [Kubernetes guide](https://docs.semaphorechat.app/installation/kubernetes/).
 
 - **Desktop and Android apps** — Downloads for Windows, Linux and Android are on the [latest release](https://github.com/semaphore-chat/semaphore-chat/releases/latest).
@@ -535,7 +564,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) and the [developer docs](https://docs.s
 ## Documentation
 
 - Full docs: [docs.semaphorechat.app](https://docs.semaphorechat.app)
-- API docs: Swagger UI at `/api` when running locally
+- API docs: Swagger UI at `http://localhost:3000/api-docs` on the development stack (off in production)
 
 ## Contributing
 
