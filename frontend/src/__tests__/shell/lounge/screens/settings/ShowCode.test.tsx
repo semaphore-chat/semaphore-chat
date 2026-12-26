@@ -169,8 +169,14 @@ async function openScanned() {
   return rendered;
 }
 
-async function openApproved() {
+async function openScanned1s() {
   const rendered = await openScanned();
+  await tick(1000);
+  return rendered;
+}
+
+async function openApproved() {
+  const rendered = await openScanned1s();
   await rendered.user.click(button('Sign in this phone'));
   await waitFor(() => expect(count('approve')).toBe(1));
   return rendered;
@@ -205,13 +211,38 @@ describe('proving it is you', () => {
     [403, undefined, 'Wrong password'],
     [429, undefined, 'Too many tries. Wait a few minutes, then try again.'],
     [500, undefined, "Couldn't reach the server. Try again."],
-    [403, 'PASSWORD_SIGN_IN_OFF', 'Password sign-in is turned off on this server. Use the other sign-in button.'],
   ])('says why the server refused (%i %s)', async (code, errorCode, words) => {
     answerOn('post', '/auth/device-link', () => refusal(code, errorCode));
     const rendered = await openProve();
     await sendPassword(rendered);
     expect(await within(dialog()).findByText(words)).toBeInTheDocument();
     expect(button('Show code')).toBeEnabled();
+  });
+
+  it('points at no button that is not there when password sign-in was just turned off', async () => {
+    answerOn('post', '/auth/device-link', () => refusal(403, 'PASSWORD_SIGN_IN_OFF'));
+    const rendered = await openProve();
+    await sendPassword(rendered);
+    expect(await within(dialog()).findByText(/^Password sign-in is turned off and this account isn't connected/, { selector: 'p' })).toBeInTheDocument();
+    expect(within(dialog()).queryByText(/Use the other sign-in button/)).toBeNull();
+  });
+
+  it('offers the other sign-in button alone when the account has one', async () => {
+    use({ oidc: true, linked: true });
+    answerOn('post', '/auth/device-link', () => refusal(403, 'PASSWORD_SIGN_IN_OFF'));
+    const rendered = await openProve();
+    await sendPassword(rendered);
+    expect(await within(dialog()).findByText(/Use the other sign-in button/)).toBeInTheDocument();
+    expect(button('Sign in with Authentik')).toBeEnabled();
+    expect(within(dialog()).queryByLabelText('Password', { selector: 'input' })).toBeNull();
+  });
+
+  it('puts focus back in the password field after a wrong password', async () => {
+    answerOn('post', '/auth/device-link', () => refusal(403));
+    const rendered = await openProve();
+    await sendPassword(rendered);
+    await within(dialog()).findByText('Wrong password');
+    await waitFor(() => expect(within(dialog()).getByLabelText('Password', { selector: 'input' })).toHaveFocus());
   });
 
   it('says when it was just turned off', async () => {
@@ -297,6 +328,31 @@ describe('at the provider', () => {
     await title('Scan this with your phone');
     expect(bodies).toEqual([{ oidcFlow: 'flow-1', proofNonce: 'nonce-1' }]);
     expect(sessionStorage.getItem('semaphore:oidc:code-proof')).toBeNull();
+  });
+
+  it('keeps the proof for another try when the server could not be asked first', async () => {
+    use({ oidc: true, linked: true });
+    server.use(http.get(`${BASE}/auth/methods`, () => refusal(500), { once: true }));
+    sessionStorage.setItem('semaphore:oidc:code-proof', JSON.stringify({ flow: 'flow-1', nonce: 'nonce-1' }));
+    const { user } = render();
+    await tick(10);
+    await screen.findByText("Couldn't reach the server. Try again.");
+    await user.click(button('Show code'));
+    await title('Scan this with your phone');
+    expect(bodies).toEqual([{ oidcFlow: 'flow-1', proofNonce: 'nonce-1' }]);
+    expect(sessionStorage.getItem('semaphore:oidc:code-proof')).toBeNull();
+  });
+
+  it('drops an unsent proof when the person gives up', async () => {
+    use({ oidc: true, linked: true });
+    server.use(http.get(`${BASE}/auth/methods`, () => refusal(500), { once: true }));
+    sessionStorage.setItem('semaphore:oidc:code-proof', JSON.stringify({ flow: 'flow-1', nonce: 'nonce-1' }));
+    const { user } = render();
+    await tick(10);
+    await screen.findByText("Couldn't reach the server. Try again.");
+    await user.click(button('Cancel'));
+    expect(sessionStorage.getItem('semaphore:oidc:code-proof')).toBeNull();
+    expect(bodies).toEqual([]);
   });
 
   it('asks again when the proof ran out', async () => {
@@ -399,9 +455,27 @@ describe('the code', () => {
     status = { status: 404, errorCode: 'DEVICE_LINK_EXPIRED' };
     await tick();
     await title('This code has expired');
-    expect(within(dialog()).getByText('Codes work for 5 minutes.')).toBeInTheDocument();
+    expect(within(dialog()).getByText('Codes only work for a few minutes, and a new code replaces the old one.')).toBeInTheDocument();
     await user.click(button('Show a new code'));
     expect(await screen.findByText('Enter your password to show the code.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['fails', () => refusal(500)],
+    ['never answers', () => new Promise<Response>(() => {})],
+  ])('leaves the screen on time when the server %s', async (_, answer) => {
+    server.use(
+      http.get(`${BASE}/auth/device-link/:id`, answer),
+      // Not a multiple of the longest wait between tries.
+      http.post(`${BASE}/auth/device-link`, () =>
+        HttpResponse.json({ id: 'link-1', secret: SECRET, userCode: 'KXRTWMPB', serverUrl: 'https://chat.example.com', expiresInSeconds: 310 }),
+      ),
+    );
+    await openCode();
+    await tick(306_000);
+    expect(screen.queryByRole('dialog', { name: 'This code has expired' })).toBeNull();
+    await tick(8_000);
+    await title('This code has expired');
   });
 
   it('treats a 404 that is not about the code as the server not being reached', async () => {
@@ -446,6 +520,70 @@ describe('the phone that read it', () => {
     await user.click(dialog().parentElement as HTMLElement);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(count('refuse')).toBe(0);
+  });
+
+  it('takes no press on approve in its first second, and stays focusable', async () => {
+    const { user } = await openScanned();
+    const approve = button('Sign in this phone');
+    expect(approve).toHaveAttribute('aria-disabled', 'true');
+    expect(approve).not.toBeDisabled();
+    await user.click(approve);
+    approve.focus();
+    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
+    await tick(100);
+    expect(count('approve')).toBe(0);
+    await tick(1000);
+    expect(approve).not.toHaveAttribute('aria-disabled');
+    await user.click(approve);
+    await waitFor(() => expect(count('approve')).toBe(1));
+  });
+
+  it('starts that second when the page is looked at again', async () => {
+    await openCode();
+    status = 'scanned';
+    server.use(
+      http.get(`${BASE}/auth/device-link/:id`, () => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        return HttpResponse.json({ status: 'scanned', device: { name: 'Pixel 8', clientType: 'mobile-native' }, digits: '482913', expiresInSeconds: 120 });
+      }),
+    );
+    await tick();
+    await title('Sign in this phone?');
+    await tick(5000);
+    expect(button('Sign in this phone')).toHaveAttribute('aria-disabled', 'true');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await tick(1100);
+    expect(button('Sign in this phone')).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('is read out with its number, digit by digit', async () => {
+    await openScanned();
+    await waitFor(() =>
+      expect(document.body.textContent).toContain(
+        'Sign in this phone? Pixel 8 wants to sign in as you. Your phone should show the same number. 4 8 2 9 1 3',
+      ),
+    );
+  });
+
+  it('offers no approving without a number to compare, until one comes', async () => {
+    let digits: string | null = null;
+    server.use(
+      http.get(`${BASE}/auth/device-link/:id`, () =>
+        HttpResponse.json({ status: 'scanned', device: { name: 'Pixel 8', clientType: 'mobile-native' }, digits, expiresInSeconds: 120 }),
+      ),
+    );
+    await openCode();
+    await tick();
+    await title('Sign in this phone?');
+    expect(within(dialog()).queryByRole('button', { name: 'Sign in this phone' })).toBeNull();
+    expect(within(dialog()).queryByText(/should show the same number/)).toBeNull();
+    expect(button("Don't sign in")).toBeEnabled();
+    digits = '482913';
+    await tick();
+    expect(await within(dialog()).findByText('482 913')).toBeInTheDocument();
+    expect(button('Sign in this phone')).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('is signed in after approving, and the list is read again', async () => {
@@ -494,6 +632,24 @@ describe('after the approve button', () => {
     expect(await within(dialog()).findByText("Couldn't reach the server. Try again.")).toBeInTheDocument();
   });
 
+  it.each([401, 403, 400])('never just closes when the take-back is answered %i', async (code) => {
+    const { user } = await openApproved();
+    answerOn('delete', '/auth/device-link/:id', () => refusal(code));
+    await user.click(button("Don't sign in"));
+    await title("We couldn't tell if your phone finished");
+    expect(within(dialog()).getByText('Check your list of devices.')).toBeInTheDocument();
+  });
+
+  it('stops asking once the approval has lapsed and the server is still out', async () => {
+    await openApproved();
+    status = { status: 500 };
+    await tick(3 * 60_000);
+    await title("We couldn't tell if your phone finished");
+    const asked = count('status');
+    await tick(10 * 60_000);
+    expect(count('status')).toBe(asked);
+  });
+
   it('never says it expired when the watch finds the code gone', async () => {
     await openApproved();
     status = { status: 404, errorCode: 'DEVICE_LINK_EXPIRED' };
@@ -501,11 +657,15 @@ describe('after the approve button', () => {
     await title("We couldn't tell if your phone finished");
   });
 
-  it('keeps asking while hidden, to hear how it went', async () => {
+  it('asks nothing while hidden, and hears how it went on return', async () => {
     await openApproved();
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     status = 'done';
-    await tick();
+    const asked = count('status');
+    await tick(20_000);
+    expect(count('status')).toBe(asked);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
     await title('Your phone is signed in');
   });
 
@@ -517,7 +677,7 @@ describe('after the approve button', () => {
         return answer();
       }),
     );
-    const { user } = await openScanned();
+    const { user } = await openScanned1s();
     await user.click(button('Sign in this phone'));
     expect(await within(dialog()).findByText("Couldn't reach the server. Try again.")).toBeInTheDocument();
     answer = () => refusal(404, 'DEVICE_LINK_EXPIRED');

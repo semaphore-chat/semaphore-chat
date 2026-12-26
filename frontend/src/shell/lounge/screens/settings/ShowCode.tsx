@@ -63,6 +63,24 @@ function titleOf(view: ShowCodeView): string {
   }
 }
 
+/** What a step that appears in an open dialog says aloud. */
+function announcementOf(view: ShowCodeView, title: string): string | null {
+  switch (view.step) {
+    case 'scanned': {
+      const asks = `${title} ${words.wantsIn(view.deviceName)}`;
+      return view.digits ? `${asks} ${words.sameDigits(view.kind)} ${words.spokenDigits(view.digits)}` : asks;
+    }
+    case 'noWayToProve':
+      return view.passwordsOff ? words.SHOW_CODE_NO_PROOF_PASSWORDS_OFF : words.SHOW_CODE_NO_PROOF;
+    case 'done':
+    case 'expired':
+    case 'couldNotTell':
+      return title;
+    default:
+      return null;
+  }
+}
+
 export function ShowCodeDialog({ code, onSeeDevices }: { code: ShowCode; onSeeDevices: () => void }): JSX.Element {
   const { view } = code;
   const toasts = useToasts();
@@ -72,18 +90,24 @@ export function ShowCodeDialog({ code, onSeeDevices }: { code: ShowCode; onSeeDe
   const field = useRef<HTMLDivElement>(null);
   const { step } = view;
   const title = titleOf(view);
+  const busy = view.step === 'prove' && view.busy;
+  const announcement = announcementOf(view, title);
 
   // The code can arrive long after the dialog opened: say what it asks now.
   useEffect(() => {
-    if (step === 'scanned' || step === 'done' || step === 'expired' || step === 'couldNotTell') announce(title);
-  }, [step, title, announce]);
+    if (announcement !== null) announce(announcement);
+  }, [announcement, announce]);
 
   // A stray Enter must refuse, never approve, wherever focus was when the phone scanned.
   useEffect(() => {
     if (step === 'scanned') refuse.current?.focus();
-    if (step === 'prove') field.current?.querySelector('input')?.focus();
     if (step === 'closed' || step === 'waiting') setPassword('');
   }, [step]);
+
+  // Also after a wrong password: the field was disabled while it was checked, which drops focus.
+  useEffect(() => {
+    if (step === 'prove' && !busy) field.current?.querySelector('input')?.focus();
+  }, [step, busy]);
 
   const copy = async (letters: string) => {
     try {
@@ -217,14 +241,16 @@ export function ShowCodeDialog({ code, onSeeDevices }: { code: ShowCode; onSeeDe
           <div style={{ overflowWrap: 'anywhere' }}>
             <Text as="p">{words.wantsIn(view.deviceName)}</Text>
           </div>
-          <Centred>
-            <Text as="p" variant="title">
-              {view.digits}
-            </Text>
-            <Text as="p" tone="secondary">
-              {words.sameDigits(view.kind)}
-            </Text>
-          </Centred>
+          {view.digits !== '' && (
+            <Centred>
+              <Text as="p" variant="title">
+                {view.digits}
+              </Text>
+              <Text as="p" tone="secondary">
+                {words.sameDigits(view.kind)}
+              </Text>
+            </Centred>
+          )}
           <Alert severity="warning">{words.approveWarning(view.kind)}</Alert>
         </Stack>
       );
@@ -232,9 +258,17 @@ export function ShowCodeDialog({ code, onSeeDevices }: { code: ShowCode; onSeeDe
         <Button key="refuse" ref={refuse} variant="ghost" onClick={code.close}>
           {words.SHOW_CODE_REFUSE}
         </Button>,
-        <Button key="approve" variant="primary" loading={view.approving} onClick={code.approve}>
-          {words.approveWords(view.kind)}
-        </Button>,
+        view.digits !== '' && (
+          <Button
+            key="approve"
+            variant="primary"
+            loading={view.approving}
+            aria-disabled={!view.ready}
+            onClick={code.approve}
+          >
+            {words.approveWords(view.kind)}
+          </Button>
+        ),
       ];
       break;
     case 'done':

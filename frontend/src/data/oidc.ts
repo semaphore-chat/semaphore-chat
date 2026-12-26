@@ -141,11 +141,13 @@ export interface CodeProof {
 
 const CODE_PROOF = 'semaphore:oidc:code-proof';
 
-/** Read and forgotten: it is used once. */
-export function takeCodeProof(): CodeProof | null {
-  const proof = read<CodeProof>(CODE_PROOF);
-  if (proof) store(CODE_PROOF, null);
-  return proof;
+/** Kept until it is sent (or the person gives up): the server takes it once. */
+export function readCodeProof(): CodeProof | null {
+  return read<CodeProof>(CODE_PROOF);
+}
+
+export function clearCodeProof(): void {
+  store(CODE_PROOF, null);
 }
 
 function keepCodeProof(flow: string, attempt: OidcAttempt | null): void {

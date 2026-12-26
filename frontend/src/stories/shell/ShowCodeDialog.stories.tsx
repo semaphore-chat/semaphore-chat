@@ -37,6 +37,7 @@ const scanned = {
   deviceName: 'Pixel 8',
   digits: '482 913',
   approving: false,
+  ready: true,
   alert: null,
 } as const;
 
@@ -51,6 +52,13 @@ export const ProveBusy = dialog({ ...prove, busy: true });
 export const ProveWrongPassword = dialog({ ...prove, alert: words.WRONG_PASSWORD });
 export const ProveRateLimited = dialog({ ...prove, alert: words.TOO_MANY_TRIES });
 
+export const ProvePasswordsJustOff = dialog({
+  ...prove,
+  password: false,
+  providerButton: 'Sign in with Authentik',
+  alert: 'Password sign-in is turned off on this server. Use the other sign-in button.',
+});
+
 export const Waiting = dialog(waiting);
 export const WaitingLight = dialog(waiting, 'light');
 export const WaitingOffline = dialog({ ...waiting, alert: words.SHOW_CODE_OFFLINE });
@@ -63,6 +71,8 @@ export const ScannedLongName = dialog({
   ...scanned,
   deviceName: 'AdaLovelacesExtraordinarilyLongAndUnbrokenPhoneNameThatGoesOnAndOn',
 });
+export const ScannedJustNow = dialog({ ...scanned, ready: false });
+export const ScannedNoNumber = dialog({ ...scanned, digits: '' });
 export const Approving = dialog({ ...scanned, approving: true });
 export const ApprovingUnreachable = dialog({ ...scanned, alert: words.SHOW_CODE_UNREACHABLE });
 

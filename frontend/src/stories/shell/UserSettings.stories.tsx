@@ -412,6 +412,14 @@ export const SessionsLoading = settingsStory('sessions', { handlers: [pending('/
 /** Sessions that failed to load, with Try again. */
 export const SessionsError = settingsStory('sessions', { handlers: [failing('/api/auth/sessions')] });
 
+/** Sessions on a server that refuses the password for a sign-in code (`browser-tests/show-code.spec.ts`). */
+export const SessionsShowCodeRefused = settingsStory('sessions', {
+  handlers: [
+    http.get('/api/auth/methods', () => HttpResponse.json({ hasPassword: true, passwordSignIn: true, provider: null })),
+    http.post('/api/auth/device-link', () => HttpResponse.json({ statusCode: 403 }, { status: 403 })),
+  ],
+});
+
 /** Sign out of all other devices: the question. */
 export const SessionsConfirm = settingsStory('sessions', { click: { selector: 'button', text: 'Sign out of all other devices' } });
 

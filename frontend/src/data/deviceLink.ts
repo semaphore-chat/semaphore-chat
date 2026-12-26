@@ -21,13 +21,17 @@ import {
 import type { ClientType, DeviceLinkResponseDto } from '../api-client/types.gen';
 import { leavePage } from '../utils/leavePage';
 import { logger } from '../utils/logger';
-import { errorCodeOf, goToServer, oidcErrorMessage, rememberAttempt, takeCodeProof, type CodeProof } from './oidc';
+import { clearCodeProof, errorCodeOf, goToServer, oidcErrorMessage, readCodeProof, rememberAttempt } from './oidc';
 import { SIGN_IN_METHODS_PATH } from './signInMethods';
 import * as words from './deviceLinkWords';
 import type { DeviceKind } from './deviceLinkWords';
 
 export const POLL_MS = 2_000;
 export const POLL_BACKOFF_MAX_MS = 30_000;
+/** How long the server gives an approved device to sign in. */
+const APPROVED_GRACE_MS = 60_000;
+/** A press meant for what was there before must not approve. */
+export const APPROVE_DELAY_MS = 1_000;
 
 export type ShowCodeView =
   | { step: 'closed' }
@@ -50,7 +54,10 @@ export type ShowCodeView =
       step: 'scanned';
       kind: DeviceKind;
       deviceName: string;
+      /** '' when the server sent none: nothing to compare, so no approving. */
       digits: string;
+      /** The step has been on screen long enough for a press on approve to count. */
+      ready: boolean;
       /** Approved, or being approved, and not signed in yet. */
       approving: boolean;
       alert: string | null;
@@ -198,7 +205,9 @@ export function useShowCode(): ShowCode {
     (answer: DeviceLinkResponseDto) => {
       const a = attempt.current;
       a.failures = 0;
-      a.expiresAt = Date.now() + answer.expiresInSeconds * 1000;
+      const expiresAt = Date.now() + answer.expiresInSeconds * 1000;
+      // An answer from before the approval arrived must not shorten the time an approval has.
+      a.expiresAt = a.approvalSent && answer.status === 'scanned' ? Math.max(a.expiresAt, expiresAt) : expiresAt;
       if (answer.device) a.kind = KINDS[answer.device.clientType] ?? 'device';
       const deviceName = answer.device?.name ?? '';
       let current = viewRef.current;
@@ -215,9 +224,12 @@ export function useShowCode(): ShowCode {
         finish({ step: 'done', kind: a.kind, deviceName });
       } else if (answer.status === 'approved') {
         a.approvalSent = true;
-        show({ ...scanned, approving: true });
-      } else if (answer.status === 'scanned' && current.step === 'waiting') {
-        show({ ...scanned, approving: false });
+        show({ ...scanned, approving: true, ready: true });
+      } else if (
+        answer.status === 'scanned' &&
+        (current.step === 'waiting' || (current.step === 'scanned' && current.digits === ''))
+      ) {
+        show({ ...scanned, approving: false, ready: false });
       } else {
         show(current);
       }
@@ -231,12 +243,17 @@ export function useShowCode(): ShowCode {
       const a = attempt.current;
       const id = a.id;
       if (a.number !== number || !id || a.closing || polling.current === number) return;
-      // Nothing is asked while nobody looks, except about an approval under way.
-      if (document.visibilityState === 'hidden' && !a.approvalSent) return;
+      // Nothing is asked while nobody looks.
+      if (document.visibilityState === 'hidden') return;
       polling.current = number;
+      // A request that hangs must not keep a lapsed code on screen.
+      const abort = new AbortController();
+      const limit = Math.min(POLL_BACKOFF_MAX_MS, Math.max(a.expiresAt - Date.now(), POLL_MS));
+      const hung = setTimeout(() => abort.abort(), limit);
       const result = await ask<DeviceLinkResponseDto>(() =>
-        deviceLinkControllerStatus({ path: { id }, throwOnError: false }),
+        deviceLinkControllerStatus({ path: { id }, signal: abort.signal, throwOnError: false }),
       );
+      clearTimeout(hung);
       polling.current = 0;
       if (a.number !== number || a.closing) return;
       let delay = POLL_MS;
@@ -249,17 +266,17 @@ export function useShowCode(): ShowCode {
           finish(a.approvalSent ? { step: 'couldNotTell', kind: a.kind } : { step: 'expired' });
         } else if (refusal.code === ErrorCode.DEVICE_LINK_OFF) {
           finish({ step: 'off', justNow: true });
-        } else if (over && !a.approvalSent) {
-          finish({ step: 'expired' });
+        } else if (over) {
+          finish(a.approvalSent ? { step: 'couldNotTell', kind: a.kind } : { step: 'expired' });
         } else if (transient(refusal)) {
           a.failures += 1;
-          delay = Math.min(POLL_MS * 2 ** Math.min(a.failures, 8), POLL_BACKOFF_MAX_MS);
+          const backoff = Math.min(POLL_MS * 2 ** Math.min(a.failures, 8), POLL_BACKOFF_MAX_MS);
+          // Not past the code's life: it leaves the screen on time.
+          delay = Math.min(backoff, Math.max(a.expiresAt - Date.now(), POLL_MS));
           const current = viewRef.current;
           if (current.step === 'waiting' || current.step === 'scanned') {
             show({ ...current, alert: words.SHOW_CODE_OFFLINE });
           }
-        } else if (over) {
-          finish({ step: 'couldNotTell', kind: a.kind });
         }
       }
       if (a.number === number) timer.current = setTimeout(() => void poll(number), delay);
@@ -274,6 +291,27 @@ export function useShowCode(): ShowCode {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [poll]);
+
+  // Approve counts only once the step has been in view for a moment.
+  const arming = view.step === 'scanned' && !view.ready && view.digits !== '';
+  useEffect(() => {
+    if (!arming) return;
+    let delay: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(delay);
+      if (document.visibilityState === 'hidden') return;
+      delay = setTimeout(() => {
+        const current = viewRef.current;
+        if (current.step === 'scanned') show({ ...current, ready: true });
+      }, APPROVE_DELAY_MS);
+    };
+    arm();
+    document.addEventListener('visibilitychange', arm);
+    return () => {
+      clearTimeout(delay);
+      document.removeEventListener('visibilitychange', arm);
+    };
+  }, [arming, show]);
 
   // Leaving the screen closes the code on the server.
   useEffect(
@@ -293,6 +331,8 @@ export function useShowCode(): ShowCode {
     ) => {
       const number = attempt.current.number;
       show({ ...prove, busy: true, alert: null });
+      // Sent now, so used up: the server takes it once.
+      if ('oidcFlow' in proof) clearCodeProof();
       const result = await ask<{
         id: string;
         secret: string;
@@ -307,6 +347,12 @@ export function useShowCode(): ShowCode {
         logger.error('[ShowCode] making a code failed:', status || 'no status');
         if (code === ErrorCode.DEVICE_LINK_OFF) {
           finish({ step: 'off', justNow: true });
+          return;
+        }
+        if (code === ErrorCode.PASSWORD_SIGN_IN_OFF) {
+          // Turned off since it was asked: offer only what still works.
+          if (prove.providerButton === null) finish({ step: 'noWayToProve', passwordsOff: true });
+          else show({ ...prove, password: false, busy: false, alert: oidcErrorMessage(code, status) });
           return;
         }
         let alert: string;
@@ -346,7 +392,7 @@ export function useShowCode(): ShowCode {
 
   /** Asks what the server offers and how this account can prove itself, before any password is asked for. */
   const start = useCallback(
-    async (proof: CodeProof | null) => {
+    async () => {
       const old = attempt.current.id;
       const number = next();
       show({ step: 'checking' });
@@ -379,6 +425,7 @@ export function useShowCode(): ShowCode {
       const password = hasPassword && passwordSignIn;
       const providerButton = provider?.linked ? provider.buttonText : null;
       const prove = { step: 'prove', password, providerButton, busy: false, alert: null } as const;
+      const proof = readCodeProof();
       if (proof) {
         await make({ oidcFlow: proof.flow, proofNonce: proof.nonce }, prove);
       } else if (!password && providerButton === null) {
@@ -390,16 +437,15 @@ export function useShowCode(): ShowCode {
     [next, show, closeOnServer, make],
   );
 
-  // Back from the provider: the proof is used once. A tick late, so a remount in between loses nothing.
+  // Back from the provider. A tick late, so a remount in between asks the server nothing twice.
   useEffect(() => {
     const resume = setTimeout(() => {
-      const proof = takeCodeProof();
-      if (proof) void start(proof);
+      if (readCodeProof()) void start();
     }, 0);
     return () => clearTimeout(resume);
   }, [start]);
 
-  const open = useCallback(() => void start(null), [start]);
+  const open = useCallback(() => void start(), [start]);
 
   const prove = useCallback(
     (password: string) => {
@@ -447,9 +493,10 @@ export function useShowCode(): ShowCode {
     const a = attempt.current;
     const current = viewRef.current;
     const { id, number } = a;
-    if (current.step !== 'scanned' || current.approving || !id) return;
+    if (current.step !== 'scanned' || current.approving || !current.ready || !current.digits || !id) return;
     const sentBefore = a.approvalSent;
     a.approvalSent = true;
+    a.expiresAt = Math.max(a.expiresAt, Date.now() + APPROVED_GRACE_MS);
     show({ ...current, approving: true, alert: null });
     const result = await ask(() => deviceLinkControllerApprove({ path: { id }, throwOnError: false }));
     // Success: the watch hears when the device is in.
@@ -474,6 +521,8 @@ export function useShowCode(): ShowCode {
     const a = attempt.current;
     if (a.closing) return;
     const { id } = a;
+    // Giving up: a provider sign-in not sent yet is not kept for later.
+    clearCodeProof();
     if (!a.approvalSent || !id) {
       finish({ step: 'closed' });
       closeOnServer(id);
@@ -493,14 +542,13 @@ export function useShowCode(): ShowCode {
     // Too late: it has signed in.
     if (refusal.status === 409) {
       if (current.step === 'scanned') finish({ step: 'done', kind: a.kind, deviceName: current.deviceName });
-    } else if (refusal.code === ErrorCode.DEVICE_LINK_EXPIRED || (transient(refusal) && over)) {
-      finish({ step: 'couldNotTell', kind: a.kind });
-    } else if (transient(refusal)) {
+    } else if (transient(refusal) && !over) {
       a.closing = false;
       if (current.step === 'scanned') show({ ...current, alert: words.SHOW_CODE_UNREACHABLE });
       void poll(number);
     } else {
-      finish({ step: 'closed' });
+      // Whatever else was said, nothing says the approval was taken back.
+      finish({ step: 'couldNotTell', kind: a.kind });
     }
   }, [finish, closeOnServer, show, poll]);
 

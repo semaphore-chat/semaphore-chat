@@ -12,6 +12,14 @@ import { DEVICE_ID_HEADER, getDeviceId } from './utils/deviceId';
 
 const PUBLIC_ROUTE_PREFIXES = ['/login', '/register', '/join', '/onboarding', '/oidc'];
 
+/**
+ * The calls under /api/auth/ made by someone signed in: a 401 from these means the access token expired, like
+ * anywhere else. The rest (sign-in, refresh, logout, the calls a signed-out device makes) answer 401 about what
+ * was sent, so nothing is refreshed for them.
+ */
+const SIGNED_IN_AUTH_PATH =
+  /^\/api\/auth\/(methods|sessions(\/[^/]+)?|oidc\/start-linked|device-link(\/(?!claim$|poll$)[^/]+(\/approve)?)?)$/;
+
 /** Whether the app is showing a page that works signed out. */
 function isOnPublicRoute(): boolean {
   const currentPath = window.location.hash.replace('#', '') || '/';
@@ -111,10 +119,9 @@ export function configureApiClient() {
     }
 
     // Don't intercept 401s from auth endpoints — those mean "bad credentials",
-    // not "expired token". The old RTK Query code used a separate base query
-    // without this interceptor for login/register/refresh.
+    // not "expired token" — except the calls a signed-in user makes there.
     const url = new URL(request.url, window.location.origin);
-    if (url.pathname.startsWith('/api/auth/')) {
+    if (url.pathname.startsWith('/api/auth/') && !SIGNED_IN_AUTH_PATH.test(url.pathname)) {
       return response;
     }
 

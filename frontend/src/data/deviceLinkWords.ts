@@ -18,7 +18,7 @@ export const SHOW_CODE_LIFE = 'Works for 5 minutes.';
 export const COPY_CODE = 'Copy code';
 export const SHOW_CODE_REFUSE = "Don't sign in";
 export const SHOW_CODE_EXPIRED = 'This code has expired';
-export const SHOW_CODE_EXPIRED_BODY = 'Codes work for 5 minutes.';
+export const SHOW_CODE_EXPIRED_BODY = 'Codes only work for a few minutes, and a new code replaces the old one.';
 export const SHOW_NEW_CODE = 'Show a new code';
 export const SHOW_CODE_UNKNOWN_BODY = 'Check your list of devices.';
 export const SEE_DEVICES = 'See your devices';
@@ -44,4 +44,6 @@ export const wantsIn = (device: string) => `${device} wants to sign in as you.`;
 export const nowListed = (device: string) => `${device} is now in your list of devices. You can sign it out there.`;
 export const addressIsLocal = (host: string) =>
   `You opened Semaphore Chat at ${host}. Open it at the address your phone uses, then try again.`;
+/** The digits for a screen reader, which would otherwise say them as two large numbers. */
+export const spokenDigits = (digits: string) => digits.replace(/\s/g, '').split('').join(' ');
 export const codeLabel = (letters: string) => `Code for your phone. You can type ${letters} instead.`;
