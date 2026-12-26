@@ -53,6 +53,15 @@ pub fn read_last_server(data_dir: &Path) -> Option<String> {
         .filter(|url| !url.is_empty())
 }
 
+/// The address of the server this install's unnamed files belong to: the one signed in to last,
+/// as every build writes it, else the list's [`ServerList::legacy_owner`].
+pub fn legacy_address(data_dir: &Path) -> Option<String> {
+    read_last_server(data_dir).or_else(|| {
+        let list = ServerList::load(data_dir, None);
+        list.legacy_owner().map(|entry| entry.url.clone())
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedAccount {
     pub user_id: String,
@@ -133,6 +142,16 @@ impl ServerList {
     pub fn entry(&self, url: &str) -> Option<&ServerEntry> {
         let index = self.find(&canonical(url)?, None)?;
         self.servers.get(index)
+    }
+
+    /// The entry that owns what this install keeps without naming a server. Several may say
+    /// `legacy` (two accounts on one address, or a later build's file): the one in use, else the
+    /// first.
+    pub fn legacy_owner(&self) -> Option<&ServerEntry> {
+        self.last_index()
+            .map(|index| &self.servers[index])
+            .filter(|entry| entry.legacy)
+            .or_else(|| self.servers.iter().find(|entry| entry.legacy))
     }
 
     fn last_index(&self) -> Option<usize> {

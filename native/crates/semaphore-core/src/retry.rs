@@ -12,8 +12,8 @@
 //!
 //! A success forgets the failure, as do an invalidation of the key, a new connection and
 //! `Core::retry_failed`. Keys a view shows also come back on their own: the host calls
-//! `Core::retry_due_queries` on a timer (`semaphore-app`'s `services.rs`), which refetches those
-//! whose wait is over, so the view recovers without anything re-rendering it.
+//! `Core::retry_due_queries` on a timer (`semaphore-net`'s `stack`, one for every server), which
+//! refetches those whose wait is over, so the view recovers without anything re-rendering it.
 //!
 //! [`State::ensure_query`]: crate::client::State::ensure_query
 

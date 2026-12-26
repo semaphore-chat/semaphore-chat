@@ -163,15 +163,16 @@ enum StoreOp {
         key: String,
         answer: oneshot::Sender<Result<Option<Token>, ()>>,
     },
+    /// What a backend that resumes a session reads before it is handed out: the device id and the
+    /// token, `None` when there is none or it can't be read.
+    Restore {
+        address: String,
+        key: String,
+        answer: mpsc::Sender<Option<Token>>,
+    },
     /// Writes nothing: answers once everything queued before it has been written.
     /// Saves that wait for their next try get it now; `false` when any is still not stored.
     Flush(mpsc::Sender<bool>),
-}
-
-/// What the store thread reads before anything else, for [`HttpBackend::new`].
-struct Startup {
-    /// The refresh token stored for the server asked about, if there is one.
-    stored: Option<Token>,
 }
 
 struct StoreJob {
@@ -272,20 +273,8 @@ struct StoreThread {
 }
 
 impl StoreThread {
-    /// Reads the device id and the refresh token stored for `server`, for
-    /// [`HttpBackend::new`]; then does the jobs until the backend is gone.
-    fn run(
-        mut self,
-        server: Option<String>,
-        startup: mpsc::Sender<Startup>,
-        jobs: mpsc::Receiver<StoreJob>,
-    ) {
-        self.last_server = server.as_deref().map(server_address);
-        if let Some(address) = self.last_server.clone() {
-            self.load_device_id(address);
-        }
-        let stored = server.and_then(|url| self.load(&secret_key(&url)).ok().flatten());
-        let _ = startup.send(Startup { stored });
+    /// Does the jobs until the last backend and [`Secrets`] are gone.
+    fn run(mut self, jobs: mpsc::Receiver<StoreJob>) {
         loop {
             let job = match self
                 .unsaved
@@ -323,6 +312,14 @@ impl StoreThread {
                 let _ = flushed.send(self.unsaved.is_empty());
             }
             StoreOp::DeviceId { address } => self.load_device_id(address),
+            StoreOp::Restore {
+                address,
+                key,
+                answer,
+            } => {
+                self.load_device_id(address);
+                let _ = answer.send(self.load(&key).ok().flatten());
+            }
             StoreOp::Load {
                 address,
                 key,
@@ -513,9 +510,56 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The one thread that reads and writes the secret store, and what it knows. An app with several
+/// servers has one for all of their backends, so the store is asked one thing at a time and only
+/// one server is ever given the install's old shared device id.
+#[derive(Clone)]
+pub(crate) struct Secrets {
+    jobs: mpsc::Sender<StoreJob>,
+    device_ids: DeviceIds,
+    storage: Arc<StorageState>,
+}
+
+impl Secrets {
+    /// `last_server` is the server signed in to at the last run: the one that keeps the shared
+    /// device id of an install that had only that. `retry` is [`Timeouts::store_retry`].
+    pub(crate) fn start(
+        secrets: Arc<dyn SecretStore>,
+        last_server: Option<&str>,
+        retry: Duration,
+    ) -> Self {
+        let (sender, jobs) = mpsc::channel();
+        let storage = Arc::new(StorageState::default());
+        let device_ids = DeviceIds::default();
+        let thread = StoreThread {
+            secrets,
+            storage: storage.clone(),
+            device_ids: device_ids.clone(),
+            last_server: last_server.map(server_address),
+            device_id_owner: None,
+            unsaved: HashMap::new(),
+            retry,
+        };
+        // A thread rather than the runtime's blocking pool: a store stuck at a prompt must not
+        // hold up the runtime shutting down, and this runs before a runtime need exist.
+        std::thread::Builder::new()
+            .name("semaphore-secrets".into())
+            .spawn(move || thread.run(jobs))
+            .expect("the OS starts a thread for the secret store");
+        Self {
+            jobs: sender,
+            device_ids,
+            storage,
+        }
+    }
+}
+
 struct Inner {
     store: mpsc::Sender<StoreJob>,
     device_ids: DeviceIds,
+    /// The only server this backend talks to, by [`server_address`]; `None` for the one backend of
+    /// an app whose connect step and "Change server" move it (see [`crate::stack::ServerAt`]).
+    pin: Option<String>,
     /// The host's answer to "who is this", sent on every request and every sign-in.
     client: ClientInfo,
     timeouts: Timeouts,
@@ -1051,37 +1095,42 @@ impl HttpBackend {
         server: Option<String>,
         client: ClientInfo,
     ) -> Self {
-        let server = server.map(|url| url.trim_end_matches('/').to_owned());
-        let (store, jobs) = mpsc::channel();
-        let (startup_sender, startup) = mpsc::channel();
-        let asked = server.clone();
-        let storage = Arc::new(StorageState::default());
-        let device_ids = DeviceIds::default();
-        let thread = StoreThread {
-            secrets,
-            storage: storage.clone(),
-            device_ids: device_ids.clone(),
-            last_server: None,
-            device_id_owner: None,
-            unsaved: HashMap::new(),
-            retry: timeouts.store_retry,
-        };
-        // A thread rather than the runtime's blocking pool: a store stuck at a prompt must not
-        // hold up the runtime shutting down, and this runs before a runtime need exist.
-        std::thread::Builder::new()
-            .name("semaphore-secrets".into())
-            .spawn(move || thread.run(asked, startup_sender, jobs))
-            .expect("the OS starts a thread for the secret store");
-        let Startup { stored } = startup.recv().unwrap_or(Startup { stored: None });
+        let secrets = Secrets::start(secrets, server.as_deref(), timeouts.store_retry);
+        Self::on(&secrets, timeouts, client, server, None)
+    }
+
+    /// A backend over a store thread that others may share. `restore` is the server whose stored
+    /// session to read (which blocks, as [`new`](Self::new) says), `pin` the only server this
+    /// backend will ever talk to.
+    pub(crate) fn on(
+        secrets: &Secrets,
+        timeouts: Timeouts,
+        client: ClientInfo,
+        restore: Option<String>,
+        pin: Option<&str>,
+    ) -> Self {
+        let restore = restore.map(|url| url.trim_end_matches('/').to_owned());
+        let stored = restore.as_deref().and_then(|url| {
+            let (answer, read) = mpsc::channel();
+            let (done, _) = oneshot::channel();
+            let op = StoreOp::Restore {
+                address: server_address(url),
+                key: secret_key(url),
+                answer,
+            };
+            secrets.jobs.send(StoreJob { op, done }).ok()?;
+            read.recv().ok().flatten()
+        });
         Self {
             inner: Arc::new(Inner {
-                store,
-                device_ids,
+                store: secrets.jobs.clone(),
+                device_ids: secrets.device_ids.clone(),
+                pin: pin.map(server_address),
                 client,
                 timeouts,
-                storage,
+                storage: secrets.storage.clone(),
                 state: Mutex::new(Session::default()),
-                stored: Mutex::new(server.zip(stored)),
+                stored: Mutex::new(restore.zip(stored)),
                 refresh_gate: Arc::new(tokio::sync::Mutex::new(())),
             }),
         }

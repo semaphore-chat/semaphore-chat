@@ -7,13 +7,11 @@
 use crate::runtime::{Activity, Exec, net_runtime};
 use crate::voice::{self, FramesSink};
 use semaphore_core::platform::{Clock, ScreenCapture, SecretStore};
-use semaphore_core::realtime::Realtime as _;
-use semaphore_core::servers::LAST_SERVER_FILE;
-use semaphore_core::{Core, CoreEvent, EventSink, Services as CoreServices};
+use semaphore_core::servers::{self, LAST_SERVER_FILE};
+use semaphore_core::{Core, CoreEvent, EventSink};
 use semaphore_media_livekit::audio::AudioIo;
 use semaphore_media_livekit::{DesktopScreenCapture, EngineOptions, LiveKitEngine, VideoSources};
-use semaphore_net::socket::SocketConfig;
-use semaphore_net::{ClientInfo, HttpBackend, SocketRealtime};
+use semaphore_net::{ClientInfo, HttpBackend, ServerAt, ServerStack, Shared, open_server};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -87,7 +85,7 @@ pub struct Services {
     /// Where sound goes: the call's, and the app's own sounds (`sounds`). The rig's virtual device
     /// in rigs and tests.
     pub audio: Arc<dyn AudioIo>,
-    realtime: Arc<SocketRealtime>,
+    stack: ServerStack,
     runtime: Option<tokio::runtime::Runtime>,
 }
 
@@ -115,11 +113,8 @@ impl Services {
                 log::warn!("leaving the call at exit didn't finish: {left:?}");
             }
         }
-        self.core.shutdown();
-        let realtime = self.realtime.clone();
+        self.stack.close();
         if let Some(runtime) = self.runtime.take() {
-            // `disconnect` may spawn, so it runs inside the runtime.
-            runtime.block_on(async move { realtime.disconnect() });
             runtime.shutdown_timeout(Duration::from_secs(2));
         }
         if !self.backend.flush(Duration::from_secs(3)) {
@@ -143,7 +138,10 @@ pub(crate) fn test_services(
     activity: Arc<Activity>,
 ) -> (Services, Arc<Core>) {
     let runtime = net_runtime();
-    let realtime = SocketRealtime::new(SocketConfig::new("unused"), backend.clone());
+    let realtime = semaphore_net::SocketRealtime::new(
+        semaphore_net::socket::SocketConfig::new("unused"),
+        backend.clone(),
+    );
     let (events_sender, _events) = async_channel::unbounded();
     let sink = Arc::new(ChannelSink {
         sender: events_sender,
@@ -152,13 +150,19 @@ pub(crate) fn test_services(
     let core = Arc::new(Core::with_services(
         clock,
         sink,
-        CoreServices {
+        semaphore_core::Services {
             backend: Arc::new(backend.clone()),
             realtime: realtime.clone(),
             media: None,
         },
     ));
     realtime.attach((*core).clone());
+    let stack = ServerStack::from_parts(
+        (*core).clone(),
+        backend.clone(),
+        realtime,
+        runtime.handle().clone(),
+    );
     let engine = Arc::new(LiveKitEngine::new(EngineOptions {
         audio_io: Arc::new(semaphore_media_livekit::audio::virtual_io::VirtualIo::new()),
         openh264_from_env: false,
@@ -178,7 +182,7 @@ pub(crate) fn test_services(
         frames,
         screens,
         audio,
-        realtime,
+        stack,
         runtime: Some(runtime),
     };
     (services, core)
@@ -221,10 +225,15 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
             semaphore_net::install_crypto_provider();
             let runtime = net_runtime();
             let last_server = read_last_server(&data_dir);
-            // Reads the device id and the last server's refresh token in one wait on the store.
-            let backend =
-                HttpBackend::restoring(secrets, last_server.clone(), ClientInfo::desktop());
-            let realtime = SocketRealtime::new(SocketConfig::new("unused"), backend.clone());
+            // Diagnostics reports (`ReportJoinFailureDto.appVersion`) carry what `--version` says.
+            let shared = Shared::new(
+                runtime.handle().clone(),
+                clock,
+                secrets,
+                ClientInfo::desktop(),
+                crate::version().to_owned(),
+                servers::legacy_address(&data_dir).as_deref(),
+            );
             // Its own runtime: the SDK spawns on whatever runtime it was entered from.
             let mut engine_options = EngineOptions::default();
             if let Some(audio) = audio {
@@ -246,50 +255,28 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                 sender: events_sender,
                 activity: activity.clone(),
             });
-            let core = Arc::new(Core::with_services(
-                clock,
-                sink,
-                CoreServices {
-                    backend: Arc::new(backend.clone()),
-                    realtime: realtime.clone(),
-                    media: Some(engine.clone()),
+            // Reads the device id and the last server's refresh token in one wait on the store.
+            let stack = open_server(
+                &shared,
+                ServerAt::Movable {
+                    last_server: last_server.as_deref(),
                 },
-            ));
-            realtime.attach((*core).clone());
-            // Diagnostics reports (`ReportJoinFailureDto.appVersion`) carry what `--version` says.
-            core.set_app_version(crate::version().to_owned());
+                sink,
+                Some(engine.clone()),
+            );
+            let core = Arc::new(stack.core().clone());
             let frames = voice::wire(&engine, &core, &runtime, heartbeat, activity.clone());
-            let driver = core.clone();
-            runtime.spawn(async move { driver.drive().await });
-            // Failed queries a view shows come back when their wait is over, re-rendered or not
-            // (`semaphore_core::retry`). Never sleeps longer than `MAX_TIMER_MS`, so a failure
-            // recorded meanwhile is seen in time; with nothing failed it only looks.
-            let retrying = core.clone();
-            runtime.spawn(async move {
-                loop {
-                    let due_in = retrying
-                        .retry_due_queries()
-                        .unwrap_or(semaphore_core::retry::MAX_TIMER_MS)
-                        .min(
-                            retrying
-                                .poll_warming_replay()
-                                .unwrap_or(semaphore_core::retry::MAX_TIMER_MS),
-                        )
-                        .clamp(1, semaphore_core::retry::MAX_TIMER_MS);
-                    tokio::time::sleep(Duration::from_millis(due_in)).await;
-                }
-            });
             let services = Services {
                 core,
                 exec: Exec::new(runtime.handle().clone(), activity.clone()),
-                backend,
+                backend: stack.backend().clone(),
                 last_server,
                 data_dir,
                 engine,
                 frames,
                 screens,
                 audio,
-                realtime,
+                stack,
                 runtime: Some(runtime),
             };
             if services_sender.send_blocking(services).is_err() {

@@ -4,11 +4,13 @@ pub mod backend;
 pub mod ed25519;
 pub mod realtime;
 pub mod socket;
+pub mod stack;
 pub mod third_party;
 
 pub use backend::voice::decline_pushed_call;
 pub use backend::{ClientInfo, ClientKind, HttpBackend, RefreshesPaused};
 pub use realtime::SocketRealtime;
+pub use stack::{ServerAt, ServerStack, Shared, open_server};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, OnceLock};

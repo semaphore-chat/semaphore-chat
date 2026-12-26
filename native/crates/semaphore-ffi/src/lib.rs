@@ -1100,35 +1100,13 @@ abandoned_by_default!(
 );
 
 impl SemaphoreCore {
-    /// A networked core for a host that links the transports (`semaphore-mobile`). Spawns core's
-    /// driver on `runtime` at once, so the exported `drive` does nothing for this core; and every
-    /// command runs there from now on (see the module docs).
-    ///
-    /// Also runs the retry timer desktop runs next to its driver (`semaphore-app`'s
-    /// `services.rs`): failed queries a view shows come back when their wait is over, re-read or
-    /// not (`semaphore_core::retry`). Both tasks end with the runtime.
+    /// A networked core for a host that links the transports (`semaphore-mobile`), which has
+    /// opened it with `semaphore_net::open_server`: that runs core's driver and retry timer on
+    /// `runtime`, so the exported `drive` does nothing for this core. Every command runs there
+    /// too (see the module docs).
     ///
     /// Not exported: a foreign caller can't hold a `Core` or a runtime.
     pub fn with_runtime(core: Core, runtime: tokio::runtime::Handle) -> Arc<Self> {
-        let driver = core.clone();
-        runtime.spawn(async move { driver.drive().await });
-        let retrying = core.clone();
-        runtime.spawn(async move {
-            loop {
-                // Never longer than `MAX_TIMER_MS`, so a failure recorded meanwhile is seen in
-                // time; with nothing failed it only looks.
-                let due_in = retrying
-                    .retry_due_queries()
-                    .unwrap_or(semaphore_core::retry::MAX_TIMER_MS)
-                    .min(
-                        retrying
-                            .poll_warming_replay()
-                            .unwrap_or(semaphore_core::retry::MAX_TIMER_MS),
-                    )
-                    .clamp(1, semaphore_core::retry::MAX_TIMER_MS);
-                tokio::time::sleep(std::time::Duration::from_millis(due_in)).await;
-            }
-        });
         Arc::new(Self {
             core,
             runtime: Some(runtime),
