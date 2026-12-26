@@ -13,6 +13,14 @@ import {
   InstanceInviteFactory,
 } from '@/test-utils';
 
+/** An invite as the service reads it: naming no community unless told. */
+const buildInvite = (
+  overrides: Parameters<typeof InstanceInviteFactory.build>[0] = {},
+) => ({
+  ...InstanceInviteFactory.build({ createdById: null, ...overrides }),
+  defaultCommunities: [] as { communityId: string }[],
+});
+
 describe('InviteService', () => {
   let service: InviteService;
   let mockDatabase: any;
@@ -46,7 +54,7 @@ describe('InviteService', () => {
 
     it('should create invite with generated code', async () => {
       const creator = UserFactory.build();
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         createdById: creator.id,
         code: 'ABC123',
       });
@@ -72,7 +80,7 @@ describe('InviteService', () => {
     it('should create invite with maxUses', async () => {
       const creator = UserFactory.build();
       const maxUses = 10;
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         createdById: creator.id,
         maxUses,
       });
@@ -97,7 +105,7 @@ describe('InviteService', () => {
     it('should create invite with validUntil date', async () => {
       const creator = UserFactory.build();
       const validUntil = new Date(Date.now() + 1000 * 60 * 60 * 24); // 1 day
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         createdById: creator.id,
         validUntil,
       });
@@ -122,7 +130,7 @@ describe('InviteService', () => {
     it('should create invite with default community IDs via junction table', async () => {
       const creator = UserFactory.build();
       const communityIds = ['community-1', 'community-2'];
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         createdById: creator.id,
       });
 
@@ -170,7 +178,7 @@ describe('InviteService', () => {
 
     it('lets a community admin invite to their own community without any instance permission (#685)', async () => {
       const creator = UserFactory.build();
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         createdById: creator.id,
       });
       permissionsService.verifyActionsForUserAndResource.mockImplementation(
@@ -189,11 +197,11 @@ describe('InviteService', () => {
 
     it('should regenerate code on collision', async () => {
       const creator = UserFactory.build();
-      const mockInvite = InstanceInviteFactory.build();
+      const mockInvite = buildInvite();
 
       // First call returns existing invite (collision), second returns null
       mockDatabase.instanceInvite.findFirst
-        .mockResolvedValueOnce(InstanceInviteFactory.build())
+        .mockResolvedValueOnce(buildInvite())
         .mockResolvedValueOnce(null);
       mockDatabase.instanceInvite.create.mockResolvedValue(mockInvite);
 
@@ -213,7 +221,7 @@ describe('InviteService', () => {
 
     it('should generate 12-character code by default', async () => {
       const creator = UserFactory.build();
-      const mockInvite = InstanceInviteFactory.build();
+      const mockInvite = buildInvite();
 
       mockDatabase.instanceInvite.findFirst.mockResolvedValue(null);
       mockDatabase.instanceInvite.create.mockResolvedValue(mockInvite);
@@ -233,6 +241,12 @@ describe('InviteService', () => {
       validUntil: null,
       disabled: false,
       createdBy: { username: 'owner' },
+    };
+    /** The row behind it, with what only the service looks at. */
+    const stored = {
+      ...invite,
+      createdById: null,
+      defaultCommunities: [],
     };
 
     /** The error a rejected lookup threw. */
@@ -284,7 +298,7 @@ describe('InviteService', () => {
     });
 
     it('returns what the join screen shows for a usable code', async () => {
-      mockDatabase.instanceInvite.findUnique.mockResolvedValue(invite);
+      mockDatabase.instanceInvite.findUnique.mockResolvedValue(stored);
 
       await expect(service.getPublicInvite(invite.code)).resolves.toEqual({
         ...invite,
@@ -293,21 +307,35 @@ describe('InviteService', () => {
       expect(customLinkService.findByName).not.toHaveBeenCalled();
     });
 
+    it('answers as for an unknown code when the creator is banned', async () => {
+      mockDatabase.instanceInvite.findUnique.mockResolvedValue({
+        ...stored,
+        createdById: 'creator',
+      });
+      mockDatabase.user.findUnique.mockResolvedValue({ banned: true });
+
+      const error = await rejection(invite.code);
+
+      expect(error.getResponse()).toMatchObject({
+        errorCode: ErrorCode.INVITE_NOT_FOUND,
+      });
+    });
+
     it.each([
       ['an unknown code', null, ErrorCode.INVITE_NOT_FOUND],
       [
         'an expired invite',
-        { ...invite, validUntil: new Date(Date.now() - 60_000) },
+        { ...stored, validUntil: new Date(Date.now() - 60_000) },
         ErrorCode.INVITE_EXPIRED,
       ],
       [
         'an exhausted invite',
-        { ...invite, uses: 5, maxUses: 5 },
+        { ...stored, uses: 5, maxUses: 5 },
         ErrorCode.INVITE_EXHAUSTED,
       ],
       [
         'a disabled invite',
-        { ...invite, disabled: true },
+        { ...stored, disabled: true },
         ErrorCode.INVITE_DISABLED,
       ],
     ])('answers 404 with a reason for %s', async (_label, row, code) => {
@@ -323,7 +351,7 @@ describe('InviteService', () => {
     it('reports exhaustion rather than "disabled" when the last use spent it', async () => {
       // Redemption also flips `disabled` on the last use.
       mockDatabase.instanceInvite.findUnique.mockResolvedValue({
-        ...invite,
+        ...stored,
         uses: 5,
         maxUses: 5,
         disabled: true,
@@ -339,7 +367,7 @@ describe('InviteService', () => {
 
   describe('validateInviteCode', () => {
     it('should return invite when valid', async () => {
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         disabled: false,
         validUntil: new Date(Date.now() + 1000 * 60 * 60), // 1 hour from now
         maxUses: 10,
@@ -362,7 +390,7 @@ describe('InviteService', () => {
     });
 
     it('should return null when invite is disabled', async () => {
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         disabled: true,
       });
 
@@ -374,7 +402,7 @@ describe('InviteService', () => {
     });
 
     it('should return null when invite is expired', async () => {
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         disabled: false,
         validUntil: new Date(Date.now() - 1000 * 60 * 60), // 1 hour ago
       });
@@ -387,7 +415,7 @@ describe('InviteService', () => {
     });
 
     it('should return null when invite reached max uses', async () => {
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         disabled: false,
         maxUses: 10,
         uses: 10,
@@ -401,7 +429,7 @@ describe('InviteService', () => {
     });
 
     it('should return invite when maxUses is null (unlimited)', async () => {
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         disabled: false,
         maxUses: null,
         uses: 100,
@@ -415,7 +443,7 @@ describe('InviteService', () => {
     });
 
     it('should return invite when validUntil is null (no expiry)', async () => {
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         disabled: false,
         validUntil: null,
       });
@@ -428,11 +456,45 @@ describe('InviteService', () => {
     });
   });
 
+  describe('the creator', () => {
+    const madeBy = (...communities: string[]) => ({
+      ...buildInvite({ createdById: 'creator', maxUses: null }),
+      defaultCommunities: communities.map((communityId) => ({ communityId })),
+    });
+
+    beforeEach(() => {
+      mockDatabase.user.findUnique.mockResolvedValue({ banned: false });
+      mockDatabase.communityBan.findMany.mockResolvedValue([
+        { communityId: 'c1' },
+      ]);
+    });
+
+    it('leaves out a community they are banned from', async () => {
+      mockDatabase.instanceInvite.findUnique.mockResolvedValue(
+        madeBy('c1', 'c2'),
+      );
+
+      const result = await service.validateInviteCode('C');
+
+      expect(result?.defaultCommunities).toEqual([{ communityId: 'c2' }]);
+    });
+
+    it.each([
+      ['banned from every community it names', false],
+      ['banned from the server', true],
+    ])('makes the invite invalid when %s', async (_name, banned) => {
+      mockDatabase.user.findUnique.mockResolvedValue({ banned });
+      mockDatabase.instanceInvite.findUnique.mockResolvedValue(madeBy('c1'));
+
+      await expect(service.validateInviteCode('C')).resolves.toBeNull();
+    });
+  });
+
   describe('redeemForExistingUser', () => {
     const buildTx = (opts: { invite?: any; usage?: any; maxUses?: number }) => {
       const invite =
         opts.invite === undefined
-          ? InstanceInviteFactory.build({
+          ? buildInvite({
               code: 'C',
               disabled: false,
               maxUses: opts.maxUses ?? 5,
@@ -478,7 +540,7 @@ describe('InviteService', () => {
       ['disabled', { disabled: true }],
       ['expired', { validUntil: new Date(Date.now() - 1000) }],
     ])('answers unusable for an %s invite', async (_name, patch) => {
-      const invite = InstanceInviteFactory.build({
+      const invite = buildInvite({
         code: 'C',
         disabled: false,
         maxUses: 5,
@@ -499,7 +561,7 @@ describe('InviteService', () => {
     ])(
       'answers unusable for an %s invite even to someone who used it before',
       async (_name, patch) => {
-        const invite = InstanceInviteFactory.build({
+        const invite = buildInvite({
           code: 'C',
           disabled: false,
           maxUses: 5,
@@ -525,7 +587,7 @@ describe('InviteService', () => {
     it('should redeem valid invite and increment uses', async () => {
       const userId = 'user-123';
       const inviteCode = 'ABC123';
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         code: inviteCode,
         disabled: false,
         maxUses: 10,
@@ -589,7 +651,7 @@ describe('InviteService', () => {
     it('should disable invite when reaching max uses', async () => {
       const userId = 'user-123';
       const inviteCode = 'ABC123';
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         code: inviteCode,
         disabled: false,
         maxUses: 10,
@@ -655,7 +717,7 @@ describe('InviteService', () => {
     });
 
     it('should return null when invite is disabled', async () => {
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         disabled: true,
       });
 
@@ -683,7 +745,7 @@ describe('InviteService', () => {
     });
 
     it('should return null when invite is expired', async () => {
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         disabled: false,
         validUntil: new Date(Date.now() - 1000 * 60 * 60), // 1 hour ago
       });
@@ -705,7 +767,7 @@ describe('InviteService', () => {
     });
 
     it('should return null when invite reached max uses', async () => {
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         disabled: false,
         maxUses: 10,
         uses: 10,
@@ -733,7 +795,7 @@ describe('InviteService', () => {
     ])(
       'logs the id of a %s invite and not its code',
       async (_name, patch, usage) => {
-        const invite = InstanceInviteFactory.build({
+        const invite = buildInvite({
           code: 'SECRET-CODE',
           maxUses: null,
           validUntil: null,
@@ -762,7 +824,7 @@ describe('InviteService', () => {
 
     it('should return null when user already redeemed invite', async () => {
       const userId = 'user-123';
-      const mockInvite = InstanceInviteFactory.build({
+      const mockInvite = buildInvite({
         disabled: false,
       });
 
@@ -800,8 +862,8 @@ describe('InviteService', () => {
     it('should return all invites created by user', async () => {
       const user = UserFactory.build();
       const mockInvites = [
-        InstanceInviteFactory.build({ createdById: user.id }),
-        InstanceInviteFactory.build({ createdById: user.id }),
+        buildInvite({ createdById: user.id }),
+        buildInvite({ createdById: user.id }),
       ];
 
       mockDatabase.instanceInvite.findMany.mockResolvedValue(mockInvites);
@@ -861,7 +923,7 @@ describe('InviteService', () => {
           ),
       );
     const inviteFor = (...communityIds: string[]) => ({
-      ...InstanceInviteFactory.build(),
+      ...buildInvite(),
       defaultCommunities: communityIds.map((communityId) => ({ communityId })),
     });
 
@@ -939,7 +1001,7 @@ describe('InviteService', () => {
 
   describe('getInviteByCode', () => {
     it('should return invite with creator info', async () => {
-      const mockInvite = InstanceInviteFactory.build();
+      const mockInvite = buildInvite();
 
       mockDatabase.instanceInvite.findUnique.mockResolvedValue(mockInvite);
 
@@ -978,7 +1040,7 @@ describe('InviteService', () => {
       const user = UserFactory.build();
       const other = UserFactory.build();
       const invite = {
-        ...InstanceInviteFactory.build({ createdById: other.id }),
+        ...buildInvite({ createdById: other.id }),
         defaultCommunities,
       };
       mockDatabase.instanceInvite.findUnique.mockResolvedValue(invite);
@@ -988,7 +1050,7 @@ describe('InviteService', () => {
     it('deletes the invite when the caller is its creator', async () => {
       const user = UserFactory.build();
       const invite = {
-        ...InstanceInviteFactory.build({ createdById: user.id }),
+        ...buildInvite({ createdById: user.id }),
         defaultCommunities: [],
       };
 
@@ -1080,7 +1142,7 @@ describe('InviteService', () => {
     it('the instance owner deletes any invite', async () => {
       const owner = UserFactory.buildOwner();
       const invite = {
-        ...InstanceInviteFactory.build(),
+        ...buildInvite(),
         defaultCommunities: [],
       };
       mockDatabase.instanceInvite.findUnique.mockResolvedValue(invite);

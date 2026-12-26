@@ -846,18 +846,13 @@ export class UserService {
 
     await this.assertMayManageUser(actingUserId, targetUserId);
 
-    const updatedUser = await this.databaseService.$transaction(async (tx) => {
-      const user = await tx.user.update({
-        where: { id: targetUserId },
-        data: {
-          banned,
-          bannedAt: banned ? new Date() : null,
-          bannedById: banned ? actingUserId : null,
-        },
-      });
-      // Unbanning leaves them disabled
-      if (banned) await disableInvitesOfAccount(tx, targetUserId);
-      return user;
+    const updatedUser = await this.databaseService.user.update({
+      where: { id: targetUserId },
+      data: {
+        banned,
+        bannedAt: banned ? new Date() : null,
+        bannedById: banned ? actingUserId : null,
+      },
     });
 
     // Authentication rejects banned users from now on; end the live sockets
@@ -1039,6 +1034,13 @@ export class UserService {
       await tx.$queryRaw`
         SELECT "id" FROM "User" WHERE "id" = ${targetUserId} FOR UPDATE`;
       await releaseOwnedFiles(tx, { userId: targetUserId });
+      // Memberships before invites (channel-lock.util): a community deletion
+      // holds the former while it asks for the latter
+      await tx.$queryRaw`
+        SELECT count(*)::int FROM (
+          SELECT "id" FROM "Membership" WHERE "userId" = ${targetUserId}
+          ORDER BY "id" FOR UPDATE
+        ) locked`;
       // Before the delete, which clears the invites' creator
       await disableInvitesOfAccount(tx, targetUserId);
       await tx.user.delete({ where: { id: targetUserId } });

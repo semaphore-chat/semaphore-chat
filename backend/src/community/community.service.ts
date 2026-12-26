@@ -467,7 +467,20 @@ export class CommunityService {
       // Files of the messages, and the community's own (images, emoji,
       // sounds), would cascade with these rows; release them first
       await releaseMessageFiles(tx, doomed);
+      // Its channels, then its memberships, before anything that goes with
+      // them (order in channel-lock.util): deleting a member's account takes
+      // the membership first
+      await tx.$queryRaw`
+        SELECT count(*)::int FROM (
+          SELECT "id" FROM "Channel" WHERE "communityId" = ${id}
+          ORDER BY "id" FOR UPDATE
+        ) locked`;
       await releaseOwnedFiles(tx, { communityId: id });
+      await tx.$queryRaw`
+        SELECT count(*)::int FROM (
+          SELECT "id" FROM "Membership" WHERE "communityId" = ${id}
+          ORDER BY "id" FOR UPDATE
+        ) locked`;
 
       await tx.message.deleteMany({
         where: { channel: { communityId: id } },

@@ -47,7 +47,6 @@ import {
   lockMembershipForRemoval,
   lockUserForMembership,
 } from '@/channels/channel-lock.util';
-import { withdrawCommunityFromInvitesOf } from '@/invite/invite-lifecycle.util';
 
 @Injectable()
 export class ModerationService {
@@ -242,8 +241,6 @@ export class ModerationService {
       if (isMember) {
         await this.removeMemberInternal(tx, userId, communityId);
       }
-
-      await withdrawCommunityFromInvitesOf(tx, userId, communityId);
 
       // Log the action within the transaction
       await tx.moderationLog.create({

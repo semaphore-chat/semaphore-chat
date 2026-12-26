@@ -52,6 +52,7 @@ import {
   lockUserForMembership,
   lockMembershipForRemoval,
 } from '@/channels/channel-lock.util';
+import { activeBan } from '@/invite/invite-lifecycle.util';
 import { toRoleDto } from '@/roles/role.mapper';
 
 @Injectable()
@@ -261,9 +262,9 @@ export class MembershipService {
    * The code is validated like registration (one service function, so the same
    * refusals); each community goes through `create()` above, so default roles,
    * general-channel membership, events and bans behave as for any other
-   * membership. A banned user is skipped for that community only. The use is
-   * counted only when at least one community was actually joined, so someone
-   * who is already in every community doesn't spend it.
+   * membership. A banned user is skipped for that community only. No use is
+   * spent when there is nothing to join: already in or banned from every
+   * community the invite opens.
    *
    * A code no invite can be used for may be a community's custom link.
    */
@@ -288,11 +289,19 @@ export class MembershipService {
     });
     const alreadyIn = new Set(memberships.map((row) => row.communityId));
 
+    const bans = await this.databaseService.communityBan.findMany({
+      where: { userId, communityId: { in: communityIds }, ...activeBan() },
+      select: { communityId: true },
+    });
+    const bannedFrom = new Set(bans.map((row) => row.communityId));
+
     const skipped: SkippedInviteCommunityDto[] = [];
     const pending: InviteCommunityDto[] = [];
     for (const community of communities) {
       if (alreadyIn.has(community.id)) {
         skipped.push({ ...community, reason: 'already_member' });
+      } else if (bannedFrom.has(community.id)) {
+        skipped.push({ ...community, reason: 'banned' });
       } else {
         pending.push(community);
       }
@@ -306,22 +315,27 @@ export class MembershipService {
     // so the use limit and expiry hold however many users accept at once. A
     // user who already spent a use on a still-usable invite gets
     // 'already_used': no second use. A past use is no pass once the invite is
-    // disabled, expired or used up (otherwise a kicked member could rejoin). If
-    // every join below then fails (e.g. banned everywhere) the use stays
-    // consumed: the invite was valid and the user took part in it.
-    const { redemption, named } = await this.databaseService.$transaction(
+    // disabled, expired or used up (otherwise a kicked member could rejoin).
+    // A ban or deletion that lands after this transaction comes after the use:
+    // a join it refuses doesn't give the use back.
+    const { redemption, open } = await this.databaseService.$transaction(
       async (tx) => {
+        // What the invite opens may have changed since it was validated
+        const open = await this.inviteService.lockCommunitiesForUse(
+          tx,
+          invite.code,
+          userId,
+        );
+        if (!open) return { redemption: 'unusable' as const, open: [] };
+        if (!pending.some(({ id }) => open.includes(id))) {
+          return { redemption: 'nothing_to_join' as const, open };
+        }
         const redemption = await this.inviteService.redeemForExistingUser(
           tx,
           invite.code,
           userId,
         );
-        // Read under the invite's lock: what it names may have changed since
-        const named = await tx.instanceInviteDefaultCommunity.findMany({
-          where: { inviteId: invite.id },
-          select: { communityId: true },
-        });
-        return { redemption, named };
+        return { redemption, open };
       },
     );
     if (redemption === 'unusable') {
@@ -329,10 +343,9 @@ export class MembershipService {
       throw new NotFoundException('No invite found for the provided code.');
     }
 
-    const stillNamed = new Set(named.map((entry) => entry.communityId));
     const result = await this.joinEach(
       userId,
-      pending.filter(({ id }) => stillNamed.has(id)),
+      pending.filter(({ id }) => open.includes(id)),
     );
 
     return {

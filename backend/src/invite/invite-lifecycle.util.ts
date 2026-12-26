@@ -1,25 +1,78 @@
 import { Prisma } from '@prisma/client';
 
 /**
- * What happens to invites when an account or a community goes away, in the
- * caller's transaction. Each locks its invite rows first, in id order, which
- * is the lock a redemption takes: whichever of the two comes second sees what
- * the first one did. The order with other locks is in channel-lock.util.
+ * What an account or a community going away does to invites.
+ *
+ * A ban writes nothing to invites: each use looks at its creator
+ * (communitiesOpenedBy), so lifting a ban or letting it run out gives them
+ * back. Deleting an account or a community does write, in the caller's
+ * transaction, locking the invite rows first, in id order, which is the lock a
+ * use takes. The order with other locks is in channel-lock.util.
  */
+
+/** A community ban that is in force now. */
+export const activeBan = () => ({
+  active: true,
+  OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+});
+
+/**
+ * The communities an invite opens, given who made it. Null: the invite is to
+ * be treated as invalid, because its creator is banned from the server, or
+ * from every community it names. An invite with no creator, or one naming no
+ * community, is left as it is.
+ *
+ * For a use, call it in the use's transaction with the creator's User row
+ * locked FOR SHARE: a ban takes that row, so it either shows up here or waits.
+ */
+export async function communitiesOpenedBy(
+  db: Prisma.TransactionClient,
+  invite: {
+    createdById: string | null;
+    defaultCommunities: { communityId: string }[];
+  },
+): Promise<string[] | null> {
+  const { createdById } = invite;
+  const named = invite.defaultCommunities.map((entry) => entry.communityId);
+  if (createdById === null) return named;
+
+  const creator = await db.user.findUnique({
+    where: { id: createdById },
+    select: { banned: true },
+  });
+  if (creator?.banned) return null;
+  if (named.length === 0) return named;
+
+  const bans = await db.communityBan.findMany({
+    where: {
+      userId: createdById,
+      communityId: { in: named },
+      ...activeBan(),
+    },
+    select: { communityId: true },
+  });
+  const closed = new Set(bans.map((ban) => ban.communityId));
+  const open = named.filter((id) => !closed.has(id));
+  return open.length > 0 ? open : null;
+}
+
+// Counted in the database: an account can have made very many invites
 async function lockInvites(
   tx: Prisma.TransactionClient,
   condition: Prisma.Sql,
 ): Promise<void> {
   await tx.$queryRaw`
-    SELECT i."id" FROM "InstanceInvite" i WHERE ${condition}
-    ORDER BY i."id" FOR UPDATE`;
+    SELECT count(*)::int FROM (
+      SELECT i."id" FROM "InstanceInvite" i WHERE ${condition}
+      ORDER BY i."id" FOR UPDATE
+    ) locked`;
 }
 
 const names = (communityId: string) => Prisma.sql`
   EXISTS (SELECT 1 FROM "InstanceInviteDefaultCommunity" d
     WHERE d."inviteId" = i."id" AND d."communityId" = ${communityId})`;
 
-/** Disable every invite an account created (the account is banned or deleted). */
+/** Disable every invite an account created (the account is being deleted). */
 export async function disableInvitesOfAccount(
   tx: Prisma.TransactionClient,
   userId: string,
@@ -28,37 +81,6 @@ export async function disableInvitesOfAccount(
   await tx.instanceInvite.updateMany({
     where: { createdById: userId },
     data: { disabled: true },
-  });
-}
-
-/**
- * For an account banned from a community: disable its invites that name only
- * that community, and take the community out of those that name others too.
- */
-export async function withdrawCommunityFromInvitesOf(
-  tx: Prisma.TransactionClient,
-  userId: string,
-  communityId: string,
-): Promise<void> {
-  await lockInvites(
-    tx,
-    Prisma.sql`i."createdById" = ${userId} AND ${names(communityId)}`,
-  );
-  await tx.instanceInvite.updateMany({
-    where: {
-      createdById: userId,
-      defaultCommunities: { some: { communityId }, every: { communityId } },
-    },
-    data: { disabled: true },
-  });
-  await tx.instanceInviteDefaultCommunity.deleteMany({
-    where: {
-      communityId,
-      invite: {
-        createdById: userId,
-        defaultCommunities: { some: { communityId: { not: communityId } } },
-      },
-    },
   });
 }
 
