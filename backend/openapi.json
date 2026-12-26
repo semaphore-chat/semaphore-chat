@@ -12858,6 +12858,10 @@
                 "$ref": "#/components/schemas/PublicInviteCreatorDto"
               }
             ]
+          },
+          "allowsSignUp": {
+            "type": "boolean",
+            "description": "Whether someone without an account can register with this code. False only\nfor a community's custom link on a server that isn't open."
           }
         },
         "required": [
@@ -12865,7 +12869,8 @@
           "maxUses",
           "code",
           "validUntil",
-          "disabled"
+          "disabled",
+          "allowsSignUp"
         ]
       },
       "UserRoleResourceType": {

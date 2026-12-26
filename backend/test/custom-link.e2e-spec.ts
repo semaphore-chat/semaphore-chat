@@ -2,10 +2,12 @@ import { randomUUID } from 'crypto';
 import { RbacActions, RegistrationMode } from '@prisma/client';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
+import { registerUser, resetDatabase } from './helpers/e2e-app';
+import { CustomLinkService } from '@/invite/custom-link.service';
 
 /**
- * A community's custom invite link: who may set, see and remove it, and what
- * names it takes.
+ * A community's custom invite link: who may set, see and remove it, what names
+ * it takes, and what opening it grants.
  *
  * admin    Community Admin of each test's community
  * editor   Only UPDATE_COMMUNITY there
@@ -263,6 +265,272 @@ describe('Custom invite links (e2e)', () => {
           .expect(200);
         expect(JSON.stringify(res.body)).not.toContain(name);
       }
+    });
+  });
+
+  // The server is invite only unless a test says otherwise
+  const withMode = async (
+    registrationMode: RegistrationMode,
+    work: () => Promise<void>,
+  ) => {
+    await f.db.instanceSettings.updateMany({ data: { registrationMode } });
+    try {
+      await work();
+    } finally {
+      await f.db.instanceSettings.updateMany({
+        data: { registrationMode: RegistrationMode.INVITE_ONLY },
+      });
+    }
+  };
+
+  async function linked() {
+    const c = await community();
+    const name = freshName();
+    await put('admin', c.id, name).expect(200);
+    return { c, name };
+  }
+
+  const lookUp = (code: string) => f.http().get(`/api/invite/public/${code}`);
+  const accept = (who: Who, code: string) =>
+    f
+      .http()
+      .post(`/api/invite/${code}/accept`)
+      .set('Authorization', f.bearer(who));
+  const signUp = (code: string, username: string) =>
+    f
+      .http()
+      .post('/api/users')
+      .send({ username, password: 'Password123!', code });
+  const userNamed = (username: string) =>
+    f.db.user.findUnique({ where: { username } });
+  const usesOf = async (communityId: string) =>
+    (
+      await f.db.communityCustomLink.findUniqueOrThrow({
+        where: { communityId },
+      })
+    ).uses;
+  const memberships = (userId: string, communityId?: string) =>
+    f.db.membership.count({ where: { userId, communityId } });
+
+  describe('opening', () => {
+    it.each([
+      [RegistrationMode.OPEN, true],
+      [RegistrationMode.INVITE_ONLY, false],
+      [RegistrationMode.CLOSED, false],
+    ])(
+      'tells anyone, on a %s server, only the name and count',
+      async (mode, allowsSignUp) => {
+        const { name } = await linked();
+        await withMode(mode, async () => {
+          const res = await lookUp(name.toUpperCase()).expect(200);
+          expect(res.body).toEqual({
+            code: name,
+            uses: 0,
+            maxUses: null,
+            validUntil: null,
+            disabled: false,
+            createdBy: null,
+            allowsSignUp,
+          });
+        });
+      },
+    );
+
+    it('says a random invite allows signing up, also when closed', async () => {
+      const code = freshName();
+      await f.db.instanceInvite.create({ data: { code } });
+      await withMode(RegistrationMode.CLOSED, async () => {
+        const res = await lookUp(code).expect(200);
+        expect(res.body).toMatchObject({ allowsSignUp: true });
+      });
+    });
+
+    it('is no invite to the paths that manage invites', async () => {
+      const { name } = await linked();
+      const res = await f
+        .http()
+        .get(`/api/invite/${name}`)
+        .set('Authorization', f.bearer('owner'))
+        .expect(200);
+      expect(res.body).toEqual({});
+      await f
+        .http()
+        .delete(`/api/invite/${name}`)
+        .set('Authorization', f.bearer('owner'))
+        .expect(404);
+    });
+  });
+
+  describe('joining with an account', () => {
+    it.each(Object.values(RegistrationMode))(
+      'joins exactly that community as a Member on a %s server',
+      async (mode) => {
+        const { c, name } = await linked();
+        const before = await memberships(f.id.outsider);
+        await withMode(mode, async () => {
+          const res = await accept('outsider', name.toUpperCase()).expect(200);
+          expect(res.body).toMatchObject({
+            joined: [{ id: c.id }],
+            skipped: [],
+          });
+        });
+        expect(await memberships(f.id.outsider)).toBe(before + 1);
+        const roles = await f.db.userRoles.findMany({
+          where: { userId: f.id.outsider, communityId: c.id },
+        });
+        expect(roles.map((r) => r.roleId)).toEqual([c.memberRole]);
+        expect(await usesOf(c.id)).toBe(1);
+      },
+    );
+
+    it('counts nothing for a member', async () => {
+      const { c, name } = await linked();
+      const res = await accept('admin', name).expect(200);
+      expect(res.body).toMatchObject({
+        joined: [],
+        skipped: [{ id: c.id, reason: 'already_member' }],
+      });
+      expect(await usesOf(c.id)).toBe(0);
+    });
+
+    it('skips and does not count a banned account', async () => {
+      const { c, name } = await linked();
+      await f.db.communityBan.create({
+        data: { communityId: c.id, userId: f.id.outsider },
+      });
+      const res = await accept('outsider', name).expect(200);
+      expect(res.body).toMatchObject({
+        joined: [],
+        skipped: [{ id: c.id, reason: 'banned' }],
+      });
+      expect(await memberships(f.id.outsider, c.id)).toBe(0);
+      expect(await usesOf(c.id)).toBe(0);
+    });
+
+    it('stops working when turned off, renamed or deleted', async () => {
+      const off = await linked();
+      await del('admin', off.c.id).expect(204);
+      const renamed = await linked();
+      await put('admin', renamed.c.id, freshName()).expect(200);
+      const gone = await linked();
+      await f
+        .http()
+        .delete(`/api/community/${gone.c.id}`)
+        .set('Authorization', f.bearer('owner'))
+        .expect(204);
+
+      for (const { name } of [off, renamed, gone]) {
+        await lookUp(name).expect(404);
+        await accept('outsider', name).expect(404);
+      }
+    });
+
+    it('leaves an expired invite refused', async () => {
+      const code = freshName();
+      await f.db.instanceInvite.create({
+        data: { code, validUntil: new Date(0) },
+      });
+      await accept('outsider', code).expect(404);
+      await signUp(code, unique('late')).expect(404);
+      await withMode(RegistrationMode.OPEN, async () => {
+        await signUp(code, unique('late')).expect(404);
+      });
+    });
+  });
+
+  describe('registering', () => {
+    it('is refused on an invite-only server, and no account is made', async () => {
+      const { c, name } = await linked();
+      const username = unique('walk-in');
+      for (const code of [name, name.toUpperCase()]) {
+        const res = await signUp(code, username).expect(403);
+        expect(res.body).toMatchObject({
+          errorCode: ErrorCode.CUSTOM_LINK_NO_SIGN_UP,
+          message:
+            'This link is for people who already have an account here. Ask someone on this server for an invite link.',
+        });
+      }
+      expect(await userNamed(username)).toBeNull();
+      expect(await usesOf(c.id)).toBe(0);
+    });
+
+    it('is refused on a closed server before anything is looked up', async () => {
+      const { name } = await linked();
+      const username = unique('closed');
+      const find = jest.spyOn(f.app.get(CustomLinkService), 'findByName');
+      await withMode(RegistrationMode.CLOSED, async () => {
+        await signUp(name, username).expect(403);
+      });
+      expect(find).not.toHaveBeenCalled();
+      find.mockRestore();
+      expect(await userNamed(username)).toBeNull();
+    });
+
+    it('makes a Member of exactly that community on an open server', async () => {
+      const { c, name } = await linked();
+      const username = unique('newcomer');
+      await withMode(RegistrationMode.OPEN, async () => {
+        await signUp(name.toUpperCase(), username).expect(201);
+      });
+      const user = (await userNamed(username))!;
+      expect(user.role).toBe('USER');
+      expect(await memberships(user.id)).toBe(1);
+      const roles = await f.db.userRoles.findMany({
+        where: { userId: user.id, communityId: c.id },
+      });
+      expect(roles.map((r) => r.roleId)).toEqual([c.memberRole]);
+      expect(await usesOf(c.id)).toBe(1);
+    });
+
+    it('makes no account when the link is renamed meanwhile', async () => {
+      const { c, name } = await linked();
+      const username = unique('raced');
+      const service = f.app.get(CustomLinkService);
+      const find = service.findByName.bind(
+        service,
+      ) as CustomLinkService['findByName'];
+      const spy = jest
+        .spyOn(service, 'findByName')
+        .mockImplementationOnce(async (text) => {
+          const link = await find(text);
+          await f.db.communityCustomLink.update({
+            where: { communityId: c.id },
+            data: { name: freshName() },
+          });
+          return link;
+        });
+      await withMode(RegistrationMode.OPEN, async () => {
+        await signUp(name, username).expect(404);
+      });
+      spy.mockRestore();
+      expect(await userNamed(username)).toBeNull();
+      expect(await usesOf(c.id)).toBe(0);
+    });
+  });
+
+  // Last: it empties the database
+  describe('on a server with no accounts', () => {
+    it('never makes the first account the owner', async () => {
+      await resetDatabase(f.app);
+      await f.db.instanceSettings.deleteMany();
+      await f.db.instanceSettings.create({
+        data: { registrationMode: RegistrationMode.OPEN },
+      });
+      const { id: communityId } = await f.db.community.create({
+        data: { name: 'Empty' },
+      });
+      const name = freshName();
+      await f.db.communityCustomLink.create({ data: { communityId, name } });
+
+      const { id } = await registerUser(
+        f.app,
+        { username: 'first', password: 'Password123!' },
+        name,
+      );
+
+      const user = await f.db.user.findUniqueOrThrow({ where: { id } });
+      expect(user.role).toBe('USER');
+      expect(await memberships(id, communityId)).toBe(1);
     });
   });
 });

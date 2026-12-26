@@ -21,6 +21,7 @@ import {
   RbacActions,
 } from '@prisma/client';
 import { lockUserShared } from '@/channels/channel-lock.util';
+import { CustomLinkService } from './custom-link.service';
 
 export type InstanceInviteWithRelations = InstanceInvite & {
   defaultCommunities: InstanceInviteDefaultCommunity[];
@@ -35,6 +36,7 @@ export class InviteService {
     private readonly databaseService: DatabaseService,
     private readonly permissionsService: PermissionsService,
     private readonly instanceRolesService: InstanceRolesService,
+    private readonly customLinkService: CustomLinkService,
   ) {}
 
   /**
@@ -381,6 +383,9 @@ export class InviteService {
    * What the join screen shows, for a code that can still be used. Anyone can
    * ask, so no ids, no redeemers and no target communities.
    *
+   * A code no invite has may be a community's custom link, which names no
+   * creator and has no limits.
+   *
    * Every unusable code answers 404 with its own reason, so the join screen can
    * say why and a generated client never has to decode an empty body.
    */
@@ -397,6 +402,18 @@ export class InviteService {
       },
     });
     if (!invite) {
+      const link = await this.customLinkService.findByName(code);
+      if (link) {
+        return {
+          code: link.name,
+          uses: link.uses,
+          maxUses: null,
+          validUntil: null,
+          disabled: false,
+          createdBy: null,
+          allowsSignUp: await this.customLinkService.allowsSignUp(),
+        };
+      }
       throw new NotFoundException('This invite link is invalid.', {
         description: 'Not Found',
         errorCode: ErrorCode.INVITE_NOT_FOUND,
@@ -425,7 +442,7 @@ export class InviteService {
         errorCode: ErrorCode.INVITE_DISABLED,
       });
     }
-    return invite;
+    return { ...invite, allowsSignUp: true };
   }
 
   async getInviteByCode(

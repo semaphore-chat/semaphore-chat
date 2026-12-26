@@ -6,6 +6,7 @@ import {
   InviteService,
   type InstanceInviteWithRelations,
 } from '@/invite/invite.service';
+import { CustomLinkService } from '@/invite/custom-link.service';
 import { ChannelsService } from '@/channels/channels.service';
 import { CommunityRolesService } from '@/roles/community-roles.service';
 import { PermissionsCacheService } from '@/roles/permissions-cache.service';
@@ -81,6 +82,7 @@ describe('UserService', () => {
   let service: UserService;
   let mockDatabase: ReturnType<typeof createMockDatabase>;
   let inviteService: Mocked<InviteService>;
+  let customLinkService: Mocked<CustomLinkService>;
   let channelsService: Mocked<ChannelsService>;
   let communityRolesService: Mocked<CommunityRolesService>;
   let permissionsCacheService: Mocked<PermissionsCacheService>;
@@ -106,6 +108,7 @@ describe('UserService', () => {
 
     service = unit;
     inviteService = unitRef.get(InviteService);
+    customLinkService = unitRef.get(CustomLinkService);
     channelsService = unitRef.get(ChannelsService);
     communityRolesService = unitRef.get(CommunityRolesService);
     permissionsCacheService = unitRef.get(PermissionsCacheService);
@@ -258,6 +261,102 @@ describe('UserService', () => {
       const result = await service.getInvite('invalid-code');
 
       expect(result).toBeNull();
+    });
+  });
+
+  describe('custom links', () => {
+    const link = {
+      communityId: 'c1',
+      name: 'our-name',
+      uses: 0,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const mode = (registrationMode: RegistrationMode) =>
+      instanceService.getSettings.mockResolvedValue({
+        ...instanceSettings(),
+        registrationMode,
+      });
+
+    beforeEach(() => {
+      mockDatabase.$transaction.mockImplementation((cb: any) =>
+        cb(mockDatabase),
+      );
+      mockDatabase.$queryRaw.mockResolvedValue([{ id: 'c1' }]);
+      mockDatabase.user.findFirst.mockResolvedValue(null);
+      mockDatabase.user.count.mockResolvedValue(0);
+      mockDatabase.user.create.mockResolvedValue(UserFactory.build());
+      inviteService.validateInviteCode.mockReset();
+      inviteService.validateInviteCode.mockResolvedValue(null);
+      customLinkService.findByName.mockReset();
+      customLinkService.findByName.mockResolvedValue(link);
+      customLinkService.countJoin.mockReset();
+      customLinkService.countJoin.mockResolvedValue(true);
+    });
+
+    it('refuses to make an account on an invite-only server', async () => {
+      mode(RegistrationMode.INVITE_ONLY);
+
+      await expect(
+        service.createUser('our-name', 'walk-in', 'password123'),
+      ).rejects.toMatchObject({
+        status: 403,
+        response: expect.objectContaining({
+          errorCode: 'CUSTOM_LINK_NO_SIGN_UP',
+        }),
+      });
+      expect(mockDatabase.user.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses on a closed server before looking anything up', async () => {
+      mode(RegistrationMode.CLOSED);
+
+      await expect(
+        service.createUser('our-name', 'walk-in', 'password123'),
+      ).rejects.toThrow('Registration is closed on this server');
+      expect(customLinkService.findByName).not.toHaveBeenCalled();
+      expect(mockDatabase.user.create).not.toHaveBeenCalled();
+    });
+
+    it('registers into that community on an open server, never as owner', async () => {
+      mode(RegistrationMode.OPEN);
+
+      await service.createUser('our-name', 'walk-in', 'password123');
+
+      expect(mockDatabase.user.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          role: InstanceRole.USER,
+          verified: false,
+        }),
+      });
+      expect(customLinkService.countJoin).toHaveBeenCalledWith(
+        mockDatabase,
+        link,
+      );
+      expect(mockDatabase.membership.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ communityId: 'c1' })],
+      });
+      expect(inviteService.redeemInviteWithTx).not.toHaveBeenCalled();
+    });
+
+    it('fails the sign-up when the link changed meanwhile', async () => {
+      mode(RegistrationMode.OPEN);
+      customLinkService.countJoin.mockResolvedValue(false);
+
+      await expect(
+        service.createUser('our-name', 'walk-in', 'password123'),
+      ).rejects.toThrow('Failed to redeem invite.');
+      expect(mockDatabase.membership.createMany).not.toHaveBeenCalled();
+    });
+
+    it('fails the sign-up when the community is gone', async () => {
+      mode(RegistrationMode.OPEN);
+      mockDatabase.$queryRaw.mockResolvedValue([]);
+
+      await expect(
+        service.createUser('our-name', 'walk-in', 'password123'),
+      ).rejects.toThrow('Failed to redeem invite.');
+      expect(mockDatabase.user.create).not.toHaveBeenCalled();
     });
   });
 

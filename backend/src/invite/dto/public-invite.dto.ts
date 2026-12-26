@@ -17,4 +17,9 @@ export class PublicInviteDto {
   validUntil: Date | null;
   disabled: boolean;
   createdBy?: PublicInviteCreatorDto | null;
+  /**
+   * Whether someone without an account can register with this code. False only
+   * for a community's custom link on a server that isn't open.
+   */
+  allowsSignUp: boolean;
 }

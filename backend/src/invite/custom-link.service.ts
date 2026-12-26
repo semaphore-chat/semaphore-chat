@@ -100,6 +100,12 @@ export class CustomLinkService {
     return this.toDto(communityId, link);
   }
 
+  /** Whether someone without an account may register through a custom link. */
+  async allowsSignUp(): Promise<boolean> {
+    const { registrationMode } = await this.instanceService.getSettings();
+    return registrationMode === RegistrationMode.OPEN;
+  }
+
   async remove(communityId: string): Promise<void> {
     await this.db.communityCustomLink.deleteMany({ where: { communityId } });
   }
@@ -130,12 +136,11 @@ export class CustomLinkService {
     communityId: string,
     link: { name: string; uses: number } | null,
   ): Promise<CustomLinkDto> {
-    const { registrationMode } = await this.instanceService.getSettings();
     return {
       communityId,
       name: link?.name ?? null,
       uses: link?.uses ?? 0,
-      allowsSignUp: registrationMode === RegistrationMode.OPEN,
+      allowsSignUp: await this.allowsSignUp(),
     };
   }
 }
