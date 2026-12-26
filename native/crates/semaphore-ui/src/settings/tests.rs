@@ -1073,6 +1073,7 @@ fn ready_privacy(load_remote_content: bool) -> PrivacyView {
     PrivacyView {
         state: LoadState::Ready,
         load_remote_content,
+        saving: false,
         save_failed: false,
         held_off: false,
     }

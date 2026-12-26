@@ -629,8 +629,8 @@ impl AppearanceSettings {
                 .child(button)
                 .children(themes::copy_note(theme).map(|note| caption(note, cx)))
         });
-        let controls = (shown == Some(ThemePick::Custom))
-            .then(|| self.custom_controls(mode, window, cx));
+        let controls =
+            (shown == Some(ThemePick::Custom)).then(|| self.custom_controls(mode, window, cx));
         section(name, cx)
             .when(appearance.match_system, |section| {
                 section.child(caption(used, cx))
