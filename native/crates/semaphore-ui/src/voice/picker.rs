@@ -13,7 +13,7 @@ use crate::theme::{Sem, SemTheme as _};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{ScreenShareRequest, ShareResolution};
+use semaphore_core::model::{ScreenShareRequest, ShareResolution, local_replay_share_line};
 use semaphore_core::platform::{CaptureKind, CaptureSource, LAST_SYSTEM_PICK, Thumbnail};
 use semaphore_design::lounge::{RADIUS_CARD, RADIUS_MD, SPACE_MD, SPACE_XS};
 use std::rc::Rc;
@@ -226,6 +226,17 @@ pub struct UploadEstimate {
     pub at_most: bool,
 }
 
+/// What the replay of this share would take, while replays are recorded on this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShareReplay {
+    /// The replay length set.
+    pub minutes: u32,
+    /// What is recorded, in bits a second; `None` while the size isn't known.
+    pub bits_per_second: Option<u64>,
+    /// The largest file the server takes; `None` while not known.
+    pub limit_bytes: Option<u64>,
+}
+
 /// Where the source comes from: our grid, or the Wayland portal's own dialog after Share.
 #[derive(Clone)]
 pub enum ShareMode {
@@ -249,6 +260,8 @@ pub struct ShareDialogModel {
     /// The upload line's figures, which the owner fills in (`None`: it can't know yet, as for
     /// Source before the portal has picked).
     pub upload: Option<UploadEstimate>,
+    /// The replay line's figures, the owner's too; `None`: no line.
+    pub replay: Option<ShareReplay>,
 }
 
 impl ShareDialogModel {
@@ -267,6 +280,7 @@ impl ShareDialogModel {
             mode,
             portal_again: None,
             upload: None,
+            replay: None,
         }
     }
 
@@ -369,6 +383,13 @@ impl ShareDialogModel {
                 self.fps
             ),
         }
+    }
+
+    /// "Replay: up to about 1.4 GB on this computer. …", with replays recorded here.
+    pub fn replay_line(&self) -> Option<String> {
+        self.replay.map(|replay| {
+            local_replay_share_line(replay.minutes, replay.bits_per_second, replay.limit_bytes)
+        })
     }
 
     pub fn is_portal(&self) -> bool {
@@ -682,7 +703,14 @@ pub fn share_dialog(
                 .test_support()
                 .aria_label(model.upload_line())
                 .child(text(Variant::Caption, model.upload_line()).text_color(muted)),
-        );
+        )
+        .children(model.replay_line().map(|line| {
+            div()
+                .id("share-replay")
+                .test_support()
+                .aria_label(line.clone())
+                .child(text(Variant::Caption, line).text_color(muted))
+        }));
 
     let content = match &model.mode {
         ShareMode::Portal => {

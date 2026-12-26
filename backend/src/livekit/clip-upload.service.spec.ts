@@ -68,11 +68,17 @@ describe('ClipUploadService reading a file', () => {
   });
 
   it('removes the copy when the file is refused', async () => {
-    packets = '0.000000,900.000000\n';
+    packets = '0.000000,1300.000000\n';
 
-    await expect(register()).rejects.toThrow('at most 10 minutes');
+    await expect(register()).rejects.toThrow('at most 20 minutes');
 
     expect(existsSync(read[0].path)).toBe(false);
+  });
+
+  it('takes twenty minutes and the keyframe before them', async () => {
+    packets = '0.000000,1210.000000\n';
+
+    await expect(register()).resolves.toBeDefined();
   });
 
   it('reads only as MP4, with the pixel cap and a bounded packet list', async () => {

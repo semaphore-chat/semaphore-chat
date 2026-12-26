@@ -2,6 +2,7 @@ use super::fake::{Fake, Folder, recorder, until};
 use super::*;
 use crate::files::SaveOptions;
 use crate::root::save_clip;
+use crate::settings::VoiceSettings;
 use semaphore_net::{ClientInfo, HttpBackend};
 use tokio::runtime::Runtime;
 
@@ -101,10 +102,12 @@ fn a_trim_counts_from_the_previews_start() {
 }
 
 #[test]
-fn the_buffer_counts_whole_seconds_to_ten_minutes() {
-    assert_eq!(seconds_of(0, 1_900_000), 1);
-    assert_eq!(seconds_of(5 * SECOND, 5 * SECOND), 0);
-    assert_eq!(seconds_of(0, 640 * SECOND), 600);
+fn the_buffer_counts_whole_seconds_to_the_length_kept() {
+    assert_eq!(seconds_of(0, 1_900_000, 10), 1);
+    assert_eq!(seconds_of(5 * SECOND, 5 * SECOND, 10), 0);
+    assert_eq!(seconds_of(0, 640 * SECOND, 10), 600);
+    assert_eq!(seconds_of(0, 1230 * SECOND, 20), 1200);
+    assert_eq!(seconds_of(0, 330 * SECOND, 5), 300);
 }
 
 #[test]
@@ -384,4 +387,132 @@ fn files_let_go_are_deleted_off_the_thread_that_let_go() {
     drop(files);
     until("the hold to go", || !lock(&rig.fake.dropped).is_empty());
     assert!(!lock(&rig.fake.dropped).contains(&std::thread::current().id()));
+}
+
+/// This computer's voice settings with replays kept for `minutes`.
+fn keeping(minutes: u32) -> VoiceSettings {
+    VoiceSettings {
+        replay_minutes: minutes,
+        ..VoiceSettings::default()
+    }
+}
+
+#[test]
+fn each_length_is_what_is_recorded_held_and_previewed() {
+    for minutes in [5, 10, 15, 20] {
+        let rig = Rig::new();
+        rig.replays.apply_settings(&keeping(minutes));
+        rig.fake.share(1500);
+        let (watch, _changed) = rig.replays.watch();
+        rig.step();
+        let length = minutes * 60;
+        assert_eq!(watch.held().map(|held| held.seconds), Some(length));
+        let kept = rig.fake.recorded_seconds();
+        assert!(
+            (u64::from(length)..=u64::from(length) + 30).contains(&kept),
+            "{minutes} min kept {kept} s"
+        );
+        let files = watch.source().unwrap().files().expect("the files");
+        let trim = rig.replays.prepare_preview(files).expect("a preview");
+        // The last picture stays for a frame, and the length is in whole seconds.
+        assert_eq!(trim.seconds, length, "{minutes} min");
+        assert_eq!(trim.start_us, (1500 - u64::from(length)) * SECOND);
+    }
+    // The default is the engine's own.
+    let limits = limits(10);
+    assert_eq!(limits.keep, Duration::from_secs(600));
+    assert_eq!(limits.max_total_bytes, Limits::default().max_total_bytes);
+    assert_eq!(
+        limits.min_free_to_start,
+        Limits::default().min_free_to_start
+    );
+}
+
+#[test]
+fn a_length_changed_during_a_share_takes_hold_without_a_new_recording() {
+    let rig = Rig::new();
+    let id = rig.fake.share(600);
+    let (watch, changed) = rig.replays.watch();
+    rig.step();
+    assert_eq!(watch.held().map(|held| held.seconds), Some(600));
+    while changed.try_recv().is_ok() {}
+
+    rig.replays.apply_settings(&keeping(5));
+    assert!(changed.try_recv().is_ok(), "the dialog is told at once");
+    rig.step();
+    assert_eq!(watch.held().map(|held| held.seconds), Some(300));
+    assert_eq!(
+        rig.fake.limits().map(|limits| limits.keep.as_secs()),
+        Some(300)
+    );
+    rig.fake.record_until(601, 602);
+    assert!(rig.fake.recorded_seconds() <= 330);
+
+    rig.replays.apply_settings(&keeping(20));
+    rig.fake.record_until(603, 1900);
+    rig.step();
+    assert_eq!(
+        watch.held(),
+        Some(Held {
+            recording: id,
+            seconds: 1200,
+            ended: false
+        })
+    );
+    assert_eq!(
+        rig.fake.limits().map(|limits| limits.max_total_bytes),
+        Some(5_000_000_000)
+    );
+}
+
+#[test]
+fn a_preview_keeps_what_it_covers_when_the_length_is_shortened() {
+    let rig = Rig::new();
+    rig.replays.apply_settings(&keeping(20));
+    rig.fake.share(1200);
+    let (watch, _changed) = rig.replays.watch();
+    rig.step();
+    let files = watch.source().unwrap().files().expect("the files");
+    let trim = rig.replays.prepare_preview(files).expect("a preview");
+    assert_eq!(trim.seconds, 1200);
+
+    rig.replays.apply_settings(&keeping(5));
+    rig.fake.record_until(1201, 1300);
+    let preview = rig
+        .replays
+        .open_preview(&trim.id)
+        .expect("still held")
+        .expect("opens");
+    assert_eq!(preview.info().duration.as_secs(), 1200);
+    assert_eq!(trim.files.video(), Some((0, 1200 * SECOND)));
+}
+
+/// The right to record comes and goes while the length changes: the engine must end up with the
+/// newer length.
+#[test]
+fn a_length_changed_as_recording_is_switched_on_is_the_one_kept() {
+    let rig = Rig::new();
+    let replays = rig.replays.clone();
+    let (started, finished) = std::sync::mpsc::channel();
+    let (applied, was_applied) = std::sync::mpsc::channel();
+    *rig.fake.as_recording_is_set.lock().unwrap() = Some(Box::new(move || {
+        std::thread::spawn(move || {
+            replays.apply_settings(&crate::settings::VoiceSettings {
+                replay_minutes: 20,
+                ..Default::default()
+            });
+            let _ = applied.send(());
+        });
+        // It gets its turn if nothing holds it back.
+        let _ = started.send(was_applied.recv_timeout(Duration::from_millis(300)).is_ok());
+    }));
+    let mut recording = false;
+    rig.replays.step(&rig.core, &mut recording);
+    finished.recv().expect("switched on");
+    until("the new length", || rig.replays.minutes() == 20);
+    until("the engine to have it", || {
+        rig.fake
+            .limits()
+            .is_some_and(|limits| limits.keep.as_secs() == 1200)
+    });
 }
