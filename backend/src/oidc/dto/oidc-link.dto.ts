@@ -2,11 +2,13 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsIn,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Matches,
   MaxLength,
   ValidateIf,
 } from 'class-validator';
+import { OIDC_PROOF_PURPOSES, OidcProofPurpose } from '../oidc-flow.store';
 
 export const OIDC_LINKED_PURPOSES = ['link', 'confirm'] as const;
 
@@ -23,12 +25,23 @@ export class OidcStartLinkedRequestDto {
   password?: string;
 
   @ApiPropertyOptional({
-    description: '`confirm`: PKCE S256 challenge of the app to approve.',
+    description:
+      '`confirm`: PKCE S256 challenge of the app to approve, or, for a sign-in code, the random `proofNonce`.',
   })
   @ValidateIf((dto: OidcStartLinkedRequestDto) => dto.purpose === 'confirm')
   @IsString()
   @Matches(/^[A-Za-z0-9_-]{43}$/)
   codeChallenge?: string;
+
+  @ApiPropertyOptional({
+    enum: OIDC_PROOF_PURPOSES,
+    enumName: 'OidcProofPurpose',
+    description:
+      '`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`.',
+  })
+  @IsOptional()
+  @IsIn(OIDC_PROOF_PURPOSES)
+  confirmFor?: OidcProofPurpose;
 }
 
 export class OidcUnlinkRequestDto {

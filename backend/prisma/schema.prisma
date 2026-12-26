@@ -520,6 +520,9 @@ model InstanceSettings {
 
   // Off: a password can no longer start a session (see OidcSettings)
   passwordSignIn Boolean @default(true)
+
+  // A signed-in device may show a code that signs another one in
+  deviceLinkSignIn Boolean @default(true)
 }
 
 /// A link between an account and one person at an OpenID Connect provider

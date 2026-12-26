@@ -35,6 +35,9 @@ export class InstanceSettingsResponseDto implements InstanceSettings {
   /** Read-only here: PATCH instance/settings can't change it. */
   passwordSignIn: boolean;
 
+  /** A signed-in device may show a code that signs another one in. */
+  deviceLinkSignIn: boolean;
+
   constructor(partial: Partial<InstanceSettingsResponseDto>) {
     Object.assign(this, partial);
   }

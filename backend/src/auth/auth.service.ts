@@ -579,7 +579,7 @@ export class AuthService {
    * The name a session is listed under: the client's own, a native client's
    * generic one (its user agent isn't a browser's), or from the user agent.
    */
-  private describeDevice(deviceInfo?: DeviceInfo): string {
+  describeDevice(deviceInfo?: DeviceInfo): string {
     if (deviceInfo?.deviceName) return deviceInfo.deviceName;
     if (deviceInfo?.clientType === 'desktop-native') {
       return 'Semaphore Chat Desktop';

@@ -17,6 +17,10 @@ const FLOW_PREFIX = 'auth:oidc-flow:';
 
 export type OidcFlowPurpose = 'signIn' | 'link' | 'confirm';
 
+/** What a finished attempt can prove "it's me" for. */
+export const OIDC_PROOF_PURPOSES = ['approveApp', 'makeCode'] as const;
+export type OidcProofPurpose = (typeof OIDC_PROOF_PURPOSES)[number];
+
 /**
  * Where an attempt is. It only moves forward, except that a `busy` one goes
  * back to `resolved` when the person may try again (a taken name, a wrong
@@ -45,6 +49,11 @@ export interface OidcFlow {
   startedAt: number;
   /** A desktop or Android app waiting to be approved. */
   codeChallenge?: string;
+  /**
+   * The one thing it can prove, decided when it starts. Unset for a plain
+   * sign-in and for linking.
+   */
+  proves?: OidcProofPurpose;
   /** The provider's answer, from `returned` on. */
   identity?: ProviderIdentity;
   /** When that answer arrived, in milliseconds since 1970. */

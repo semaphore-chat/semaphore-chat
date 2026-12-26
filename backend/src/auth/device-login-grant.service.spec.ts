@@ -178,11 +178,11 @@ describe('DeviceLoginGrantService', () => {
     });
 
     it("leaves a grant that isn't approved yet", async () => {
-      const id = 'p'.repeat(43);
+      const id = 'c'.repeat(43);
       const key = `auth:device-login-grant:${createHash('sha256').update(id).digest('hex')}`;
-      const pending: DeviceLoginGrant = {
+      const claimed: DeviceLoginGrant = {
         id,
-        status: 'pending',
+        status: 'claimed',
         codeChallenge: challenge,
         requesterInfo: desktop,
         userId: null,
@@ -190,7 +190,7 @@ describe('DeviceLoginGrantService', () => {
         approver: null,
         approvedAt: null,
       };
-      store.set(key, JSON.stringify(pending));
+      store.set(key, JSON.stringify(claimed));
 
       await expect(service.redeem(id, verifier, desktop)).resolves.toEqual({
         ok: false,

@@ -101,6 +101,14 @@ export enum ErrorCode {
   OIDC_NO_NEW_ACCOUNTS = 'OIDC_NO_NEW_ACCOUNTS',
   /** Another account has this username. */
   USERNAME_TAKEN = 'USERNAME_TAKEN',
+
+  // Signing in with a code shown by a signed-in device
+  /** This server has it switched off. */
+  DEVICE_LINK_OFF = 'DEVICE_LINK_OFF',
+  /** Another device used this code already. */
+  DEVICE_LINK_USED = 'DEVICE_LINK_USED',
+  /** The code ran out, was refused or closed, or never existed. */
+  DEVICE_LINK_EXPIRED = 'DEVICE_LINK_EXPIRED',
 }
 
 /**
