@@ -18,6 +18,7 @@ use semaphore_core::model::{AttachmentKind, AttachmentView, MessageRow};
 use semaphore_core::player::{
     AttachmentSource, MediaPlayer, PlaybackSource, PlayerEvents, playable,
 };
+use semaphore_core::servers::ServerId;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -184,6 +185,8 @@ impl Drop for Counted {
 }
 
 struct Inner {
+    /// Whose files these players play.
+    server: ServerId,
     opener: Rc<dyn PlayerOpener>,
     live: Arc<AtomicUsize>,
     previews: Arc<AtomicUsize>,
@@ -200,7 +203,7 @@ pub struct Players {
 }
 
 impl Players {
-    pub fn new(opener: Rc<dyn PlayerOpener>, frames: Arc<VideoFrames>) -> Self {
+    pub fn new(server: ServerId, opener: Rc<dyn PlayerOpener>, frames: Arc<VideoFrames>) -> Self {
         let live = Arc::new(AtomicUsize::new(0));
         let previews = Arc::new(AtomicUsize::new(0));
         let opener = Rc::new(Counting {
@@ -210,6 +213,7 @@ impl Players {
         });
         Self {
             inner: Rc::new(Inner {
+                server,
                 opener,
                 live,
                 previews,
@@ -259,8 +263,10 @@ impl Players {
                     .borrow()
                     .as_ref()
                     .and_then(|resolve| resolve(attachment));
+                let server = self.inner.server.clone();
                 AttachmentPlayer::Video(cx.new(|cx| {
-                    let mut player = VideoPlayer::new(source, dimensions, opener, frames, cx);
+                    let mut player =
+                        VideoPlayer::new(source, dimensions, opener, server, frames, cx);
                     if poster.is_some() {
                         player.set_poster(poster, cx);
                     }
@@ -308,9 +314,9 @@ impl Players {
         self.inner.opener.clone()
     }
 
-    /// The window's frames, where video players draw.
-    pub(crate) fn frames(&self) -> Arc<VideoFrames> {
-        self.inner.frames.clone()
+    /// The window's frames, where video players draw, and whose files they play.
+    pub(crate) fn video(&self) -> (ServerId, Arc<VideoFrames>) {
+        (self.inner.server.clone(), self.inner.frames.clone())
     }
 
     /// Stops and closes every player: a sign-out. Nothing of the session's files stays open.

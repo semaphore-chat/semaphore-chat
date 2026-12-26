@@ -1576,7 +1576,7 @@ impl Rig {
         let app = self.app()?.clone();
         self.driver
             .cx
-            .update(|cx| app.update(cx, |app, _| app.shutdown()));
+            .update(|cx| app.update(cx, |app, cx| app.shutdown(cx)));
         if let Some(window) = self.driver.window.take() {
             self.driver
                 .cx
@@ -1779,7 +1779,7 @@ impl Rig {
             let app = self.app()?.clone();
             return Ok(self.driver.cx.update(|cx| {
                 let root = app.read(cx);
-                let watched = root.watched_tracks();
+                let watched = root.watched_tracks(cx);
                 root.stage().is_some_and(|stage| {
                     let frames = stage.read(cx).frames().clone();
                     // Frames that came in since Watch: the track is received again.
@@ -1812,7 +1812,7 @@ impl Rig {
             let watched = self
                 .driver
                 .cx
-                .update(|cx| app.read(cx).watched_tracks().len());
+                .update(|cx| app.read(cx).watched_tracks(cx).len());
             return Ok(watched == *count);
         }
         let app = self.app()?.clone();
@@ -1826,7 +1826,7 @@ impl Rig {
             .all(|camera| camera.stopped());
         self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let Some(core) = root.core() else {
+            let Some(core) = root.core(cx) else {
                 return Ok(false);
             };
             Ok(match condition {
@@ -2018,15 +2018,15 @@ impl Rig {
         let heard = self.heard.load(std::sync::atomic::Ordering::Relaxed);
         Ok(self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let core = root.core();
+            let core = root.core(cx);
             Some(match condition {
                 Condition::Dm(id) => root
-                    .pane()
+                    .pane(cx)
                     .is_some_and(|pane| semaphore_app::root::inbox::pane_on_dm(pane.read(cx), id)),
                 Condition::Notified(tag) => notifier.is_up(tag),
                 Condition::Withdrawn(tag) => notifier.was_shown(tag) && !notifier.is_up(tag),
                 Condition::NotificationsShown(count) => notifier.count() == *count,
-                Condition::Centre(open) => root.centre_open() == *open,
+                Condition::Centre(open) => root.centre_open(cx) == *open,
                 Condition::Sound(yes) => (heard > 0) == *yes,
                 Condition::Badge(count) => core.is_some_and(|core| core.badge_count() == *count),
                 Condition::Mentions(count) => {
@@ -2061,7 +2061,7 @@ impl Rig {
     fn rows(&mut self) -> Result<(Vec<MessageRow>, Option<Conversation>, bool)> {
         let app = self.app()?.clone();
         Ok(self.driver.cx.update(|cx| {
-            let Some(pane) = app.read(cx).pane() else {
+            let Some(pane) = app.read(cx).pane(cx) else {
                 return (Vec::new(), None, false);
             };
             let pane = pane.read(cx);
@@ -2089,7 +2089,7 @@ impl Rig {
         if let Condition::FileReady(file_id) = condition {
             let app = self.app()?.clone();
             let path = self.driver.cx.update(|cx| {
-                semaphore_app::files::file_path(app.read(cx).server_id(), file_id, false)
+                semaphore_app::files::file_path(&app.read(cx).server_id(cx), file_id, false)
             });
             return Ok(
                 semaphore_app::files::store().have(&path) == semaphore_app::files::Have::Ready
@@ -2177,7 +2177,7 @@ impl Rig {
             _ => {}
         }
         let app = self.app()?.clone();
-        let core = self.driver.cx.update(|cx| app.read(cx).core());
+        let core = self.driver.cx.update(|cx| app.read(cx).core(cx));
         let Some(core) = core else {
             return Ok(false);
         };
@@ -2360,10 +2360,10 @@ impl Rig {
         let app = self.app()?.clone();
         Ok(self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let core = root.core();
+            let core = root.core(cx);
             // Signed out there's no pane (it's built per session): the conditions on it are
             // false, the rest are someone else's to answer.
-            let Some(pane) = root.pane() else {
+            let Some(pane) = root.pane(cx) else {
                 return w1_condition(condition).then_some(false);
             };
             let pane = pane.read(cx);
@@ -2590,7 +2590,7 @@ impl Rig {
         let core = self
             .driver
             .cx
-            .update(|cx| app.read(cx).core())
+            .update(|cx| app.read(cx).core(cx))
             .ok_or_else(|| anyhow!("no core: not signed in"))?;
         // On a runtime of its own, so the rig's thread can wait for it while the app's runs on.
         let revoked = std::thread::spawn(move || {
@@ -2611,7 +2611,7 @@ impl Rig {
         let app = self.app()?.clone();
         let answer = self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let core = root.core()?;
+            let core = root.core(cx)?;
             let voice = core.voice();
             Some(match condition {
                 Condition::Voice(status) => {
@@ -2737,7 +2737,7 @@ impl Rig {
         self.driver.update(|window, cx| {
             let composer = app
                 .read(cx)
-                .pane()
+                .pane(cx)
                 .and_then(|pane| pane.read(cx).composer().cloned());
             if let Some(composer) = composer {
                 composer.update(cx, |composer, cx| {
@@ -2885,7 +2885,7 @@ impl Rig {
                 let app = self.app()?.clone();
                 let rows = self.driver.cx.update(|cx| {
                     app.read(cx)
-                        .pane()
+                        .pane(cx)
                         .map(|pane| pane.read(cx).thread_rows().to_vec())
                         .unwrap_or_default()
                 });
@@ -2967,7 +2967,7 @@ impl Rig {
         self.driver
             .cx
             .update(|cx| {
-                let list = app.read(cx).pane()?.read(cx).list()?.clone();
+                let list = app.read(cx).pane(cx)?.read(cx).list()?.clone();
                 list.read(cx).point_of(pos)
             })
             .ok_or_else(|| anyhow!("{needle:?} isn't painted"))
@@ -3058,7 +3058,9 @@ impl Rig {
                 } => self.click_row(name, text, *index, *gesture, *at),
                 Step::Os(event) => {
                     let app = self.app()?.clone();
-                    self.driver.cx.update(|cx| app.read(cx).os_event(*event));
+                    self.driver
+                        .cx
+                        .update(|cx| app.read(cx).os_event(*event, cx));
                     Ok(())
                 }
                 Step::Restart => self.restart(),
@@ -3107,7 +3109,7 @@ impl Rig {
                     let (identity, percent) = (identity.clone(), *percent);
                     self.driver
                         .cx
-                        .update(|cx| app.read(cx).core())
+                        .update(|cx| app.read(cx).core(cx))
                         .ok_or_else(|| anyhow!("no core: not signed in"))?
                         .set_screen_share_volume(identity, percent);
                     Ok(())
@@ -3203,7 +3205,7 @@ impl Rig {
                     let list = self
                         .driver
                         .cx
-                        .update(|cx| app.read(cx).pane()?.read(cx).list().cloned())
+                        .update(|cx| app.read(cx).pane(cx)?.read(cx).list().cloned())
                         .ok_or_else(|| anyhow!("no message list: open a conversation"))?;
                     self.driver.cx.update(|cx| {
                         list.update(cx, |list, cx| {
@@ -3434,7 +3436,7 @@ fn main() -> Result<()> {
     if let Some(app) = rig.app.clone() {
         rig.driver
             .cx
-            .update(|cx| app.update(cx, |app, _| app.shutdown()));
+            .update(|cx| app.update(cx, |app, cx| app.shutdown(cx)));
     }
     result
 }

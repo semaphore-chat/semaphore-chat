@@ -65,12 +65,13 @@ impl AppRoot {
         server_url: String,
         server_name: String,
         notice: Option<String>,
+        cx: &App,
     ) -> AuthStep {
         let info = self
             .server_info
             .as_ref()
             .filter(|info| info.url == server_url);
-        let browser = match (info, self.core()) {
+        let browser = match (info, self.core(cx)) {
             (Some(info), Some(core)) => {
                 BrowserLogin::from_view(&core.browser_sign_in(), info.browser_sign_in)
             }
@@ -104,7 +105,7 @@ impl AppRoot {
             .as_ref()
             .filter(|info| info.url == server_url)
             .map(|info| info.registration);
-        let step = self.sign_in_step(server_url, server_name, notice);
+        let step = self.sign_in_step(server_url, server_name, notice, cx);
         auth.update(cx, |auth, cx| {
             auth.set_step(step, cx);
             if let Some(mode) = registration {
@@ -115,7 +116,7 @@ impl AppRoot {
 
     /// Asks a remembered server what it offers, once, for the sign-in screen.
     pub(super) fn probe_for_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some((url, _)), Some(services)) = (self.server.clone(), &self.services) else {
+        let (Some((url, _)), Some(services)) = (self.server.clone(), self.services(cx)) else {
             return;
         };
         // Asked on each sign-out: what a server offers can change while signed in.
@@ -259,8 +260,8 @@ impl AppRoot {
         match event.clone() {
             RegisterEvent::Submit(form) => {
                 let (Some(core), Some(exec)) = (
-                    self.core(),
-                    self.services.as_ref().map(|services| services.exec.clone()),
+                    self.core(cx),
+                    self.services(cx).map(|services| services.exec.clone()),
                 ) else {
                     return;
                 };
@@ -327,8 +328,8 @@ impl AppRoot {
         match event.clone() {
             ForgotEvent::Submit { email } => {
                 let (Some(core), Some(exec)) = (
-                    self.core(),
-                    self.services.as_ref().map(|services| services.exec.clone()),
+                    self.core(cx),
+                    self.services(cx).map(|services| services.exec.clone()),
                 ) else {
                     return;
                 };
@@ -413,8 +414,8 @@ impl AppRoot {
         match event.clone() {
             ResetEvent::Submit { token, password } => {
                 let (Some(core), Some(exec)) = (
-                    self.core(),
-                    self.services.as_ref().map(|services| services.exec.clone()),
+                    self.core(cx),
+                    self.services(cx).map(|services| services.exec.clone()),
                 ) else {
                     return;
                 };
@@ -501,7 +502,7 @@ impl AppRoot {
     }
 
     fn refresh_invite(&mut self, code: &str, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let mut screens = Vec::new();
@@ -540,7 +541,7 @@ impl AppRoot {
             }
             InviteEvent::SignIn => self.show_page(Page::SignIn, cx),
             InviteEvent::Retry => {
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.retry_failed();
                 }
             }
@@ -561,7 +562,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> bool {
         let signed_out = self
-            .core()
+            .core(cx)
             .is_some_and(|core| !matches!(core.session(), SessionState::SignedIn { .. }));
         if signed_out && self.server.is_some() && self.auth.is_some() {
             self.open_invite(code.to_owned(), window, cx);
@@ -583,8 +584,8 @@ impl AppRoot {
 
     pub(super) fn start_browser_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };

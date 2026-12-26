@@ -341,7 +341,7 @@ impl AppRoot {
     }
 
     fn moderation_feed(&mut self, feed: Feed, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let m = &self.moderation;
@@ -443,7 +443,7 @@ impl AppRoot {
             return;
         }
         self.moderation.fired.insert(community_id.clone(), until);
-        if let Some(core) = self.core() {
+        if let Some(core) = self.core(cx) {
             core.timeout_elapsed(community_id);
         }
     }
@@ -471,7 +471,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyView> {
-        self.core()?;
+        self.core(cx)?;
         if let Some(tab) = &self.moderation.tab
             && tab.community_id == community_id
         {
@@ -505,7 +505,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(c)) = (
-            self.core(),
+            self.core(cx),
             self.moderation.tab.as_ref().map(|t| t.community_id.clone()),
         ) else {
             return;
@@ -523,9 +523,11 @@ impl AppRoot {
                 cx,
             ),
             ModerationTabEvent::Filter(filter) => core.set_moderation_log_filter(c, filter),
-            ModerationTabEvent::MoreLog => self.w5_fire("reading more of the moderation log", {
-                async move { core.more_moderation_log(c).await }
-            }),
+            ModerationTabEvent::MoreLog => self.w5_fire(
+                "reading more of the moderation log",
+                async move { core.more_moderation_log(c).await },
+                cx,
+            ),
             ModerationTabEvent::Retry => core.retry_failed(),
         }
     }
@@ -540,7 +542,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let user = member_user(&core, &community_id, &user_id);
@@ -673,7 +675,7 @@ impl AppRoot {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(open)) = (self.core(), self.moderation.dialog.as_ref()) else {
+        let (Some(core), Some(open)) = (self.core(cx), self.moderation.dialog.as_ref()) else {
             return;
         };
         if open.view != *dialog {
@@ -682,26 +684,31 @@ impl AppRoot {
         // The dialog follows its action to its end (`AdminOp::finished`) and closes itself.
         let c = open.community_id.clone();
         match event.clone() {
-            ModerationDialogEvent::Ban { user_id, request } => self
-                .w5_fire("banning", async move {
-                    core.ban_member(c, user_id, request).await
-                }),
-            ModerationDialogEvent::Kick { user_id, reason } => self
-                .w5_fire("kicking", async move {
-                    core.kick_member(c, user_id, reason).await
-                }),
-            ModerationDialogEvent::Timeout { user_id, request } => self
-                .w5_fire("timing out", async move {
-                    core.timeout_member(c, user_id, request).await
-                }),
-            ModerationDialogEvent::Unban { user_id, reason } => self
-                .w5_fire("lifting a ban", async move {
-                    core.unban_member(c, user_id, reason).await
-                }),
-            ModerationDialogEvent::RemoveTimeout { user_id, reason } => self
-                .w5_fire("lifting a timeout", async move {
-                    core.remove_timeout(c, user_id, reason).await
-                }),
+            ModerationDialogEvent::Ban { user_id, request } => self.w5_fire(
+                "banning",
+                async move { core.ban_member(c, user_id, request).await },
+                cx,
+            ),
+            ModerationDialogEvent::Kick { user_id, reason } => self.w5_fire(
+                "kicking",
+                async move { core.kick_member(c, user_id, reason).await },
+                cx,
+            ),
+            ModerationDialogEvent::Timeout { user_id, request } => self.w5_fire(
+                "timing out",
+                async move { core.timeout_member(c, user_id, request).await },
+                cx,
+            ),
+            ModerationDialogEvent::Unban { user_id, reason } => self.w5_fire(
+                "lifting a ban",
+                async move { core.unban_member(c, user_id, reason).await },
+                cx,
+            ),
+            ModerationDialogEvent::RemoveTimeout { user_id, reason } => self.w5_fire(
+                "lifting a timeout",
+                async move { core.remove_timeout(c, user_id, reason).await },
+                cx,
+            ),
             ModerationDialogEvent::Cancel | ModerationDialogEvent::Succeeded { .. } => {
                 self.moderation.dialog = None;
                 cx.notify();

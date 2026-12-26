@@ -152,7 +152,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let model = self.stage_model();
+        let model = self.stage_model(cx);
         let Some(watch) = self.card_watch(&model, stage_shown, window, cx) else {
             self.card_hidden(stage_shown, window, cx);
             return None;
@@ -260,7 +260,7 @@ impl AppRoot {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(voice) = self.core().map(|core| core.voice()) else {
+        let Some(voice) = self.core(cx).map(|core| core.voice()) else {
             return;
         };
         let view = self

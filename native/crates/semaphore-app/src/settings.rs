@@ -383,7 +383,7 @@ pub struct SavedServerName {
 
 /// What [`Settings::last_channels`] is keyed by: the server's address and the account.
 pub fn last_channel_scope(server_url: &str, user_id: &str) -> String {
-    format!("{server_url} {user_id}")
+    semaphore_core::servers::account_key(server_url, user_id)
 }
 
 /// The account that what is kept per person belongs to: two servers, or two accounts, may know
@@ -396,12 +396,12 @@ pub struct Account {
 
 impl Account {
     fn key(&self, user_id: &str) -> String {
-        format!("{} {user_id}", self.scope)
+        semaphore_core::servers::person_key(&self.scope, user_id)
     }
 
     /// Their id, if `key` is this account's.
     fn reads<'a>(&self, key: &'a str) -> Option<&'a str> {
-        key.strip_prefix(&self.scope)?.strip_prefix(' ')
+        semaphore_core::servers::person_of(&self.scope, key)
     }
 
     /// The account's entries, by their id.

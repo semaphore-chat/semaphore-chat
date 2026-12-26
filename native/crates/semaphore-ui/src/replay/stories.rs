@@ -154,9 +154,13 @@ impl Capture {
             .preview
             .as_ref()
             .map(|preview| FakeOpener::new(preview.script.clone()));
-        let players = fake
-            .clone()
-            .map(|fake| Players::new(std::rc::Rc::new(fake), VideoFrames::for_window(window)));
+        let players = fake.clone().map(|fake| {
+            Players::new(
+                crate::kit::story_server(),
+                std::rc::Rc::new(fake),
+                VideoFrames::for_window(window),
+            )
+        });
         let dialog = cx.new(|cx| {
             let mut dialog = CaptureReplayDialog::new(window, cx);
             dialog.set_default_name("Replay, Nov 8, 3:04 PM".to_owned(), cx);
@@ -321,7 +325,11 @@ impl Library {
     /// The library alone, for a profile page's story.
     pub(crate) fn entity(self, window: &mut Window, cx: &mut App) -> Entity<ClipLibrary> {
         let (opener, _) = FakeOpener::rc(Script::video());
-        let players = Players::new(opener, VideoFrames::for_window(window));
+        let players = Players::new(
+            crate::kit::story_server(),
+            opener,
+            VideoFrames::for_window(window),
+        );
         players.set_posters(std::rc::Rc::new(|attachment| {
             attachment
                 .has_thumbnail

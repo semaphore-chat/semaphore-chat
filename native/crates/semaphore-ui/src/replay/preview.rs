@@ -91,7 +91,7 @@ impl TrimPreview {
         let mut playback = Playback::new(
             PlaybackSource::replay_snapshot(snapshot_id.clone(), start),
             players.opener(),
-            Some(players.frames()),
+            Some(players.video()),
         );
         playback.autoplay = false;
         let inbox = playback.inbox.clone();

@@ -104,7 +104,8 @@ fn launch_with(
                 });
             });
             // As `AppRoot::new` does.
-            root.server_id = super::server_id_of(&services.data_dir, root.settings.get());
+            let id = super::server_id_of(&services.data_dir, root.settings.get());
+            root.server_root.update(cx, |server, _| server.id = id);
             root.started(services, window, cx)
         });
     })
@@ -132,9 +133,9 @@ impl Launched {
     /// Waits for every `servers.json` job asked for so far.
     fn jobs_done(&self, cx: &mut TestAppContext) {
         let (done, wait) = std::sync::mpsc::channel();
-        self.rig
-            .root
-            .update(cx, |root, _| root.list_job(move || done.send(()).unwrap()));
+        self.rig.root.update(cx, |root, cx| {
+            root.list_job(move || done.send(()).unwrap(), cx)
+        });
         wait.recv_timeout(Duration::from_secs(10))
             .expect("the jobs ran");
     }
@@ -204,7 +205,7 @@ fn a_signed_in_data_folder_stays_signed_in_and_the_list_follows_the_session(
     let secrets = Arc::new(MemSecrets::default());
     // What 0.17.0 left: a refresh token in the secret store.
     let backend = HttpBackend::new(secrets.clone(), ClientInfo::desktop());
-    let (mut before, core) = crate::services::test_services(
+    let (before, core) = crate::services::test_services(
         backend,
         Arc::new(TestClock),
         Arc::new(crate::runtime::Activity::default()),
@@ -246,7 +247,7 @@ fn a_signed_in_data_folder_stays_signed_in_and_the_list_follows_the_session(
 fn signed_in_before(net: &tokio::runtime::Runtime, url: &str) -> (PathBuf, Arc<MemSecrets>) {
     let secrets = Arc::new(MemSecrets::default());
     let backend = HttpBackend::new(secrets.clone(), ClientInfo::desktop());
-    let (mut before, core) = crate::services::test_services(
+    let (before, core) = crate::services::test_services(
         backend,
         Arc::new(TestClock),
         Arc::new(crate::runtime::Activity::default()),
@@ -326,12 +327,15 @@ fn list_jobs_run_one_at_a_time_in_order(cx: &mut TestAppContext) {
     let (release, held) = std::sync::mpsc::channel();
     let (done, ran) = std::sync::mpsc::channel();
     let second = done.clone();
-    app.rig.root.update(cx, |root, _| {
-        root.list_job(move || {
-            held.recv_timeout(Duration::from_secs(10)).unwrap();
-            done.send(1).unwrap();
-        });
-        root.list_job(move || second.send(2).unwrap());
+    app.rig.root.update(cx, |root, cx| {
+        root.list_job(
+            move || {
+                held.recv_timeout(Duration::from_secs(10)).unwrap();
+                done.send(1).unwrap();
+            },
+            cx,
+        );
+        root.list_job(move || second.send(2).unwrap(), cx);
     });
     assert!(ran.recv_timeout(Duration::from_millis(100)).is_err());
     release.send(()).unwrap();
@@ -360,8 +364,8 @@ fn bare_volumes_go_to_the_server_the_install_had_and_no_other(cx: &mut TestAppCo
     let secrets = Arc::new(MemSecrets::default());
     let mut saved = crate::settings::Settings::default();
     saved.user_volumes.insert("u1".into(), 40);
-    let own = |root: &AppRoot| {
-        let account = root.people().expect("signed in");
+    let own = |root: &AppRoot, cx: &App| {
+        let account = root.people(cx).expect("signed in");
         root.settings.get().user_volumes_of(&account)
     };
     let on = |url: &str, dir: &std::path::Path| read_last_server(dir).as_deref() == Some(url);
@@ -371,8 +375,8 @@ fn bare_volumes_go_to_the_server_the_install_had_and_no_other(cx: &mut TestAppCo
     net.block_on(first.core.sign_in(new.clone(), "me".into(), "pw".into()))
         .expect("signed in");
     first.until(cx, "the new server", |_| on(&new, &first.dir));
-    let settings = first.rig.root.update(cx, |root, _| {
-        assert!(own(root).is_empty());
+    let settings = first.rig.root.update(cx, |root, cx| {
+        assert!(own(root, cx).is_empty());
         root.settings().clone()
     });
 
@@ -380,16 +384,16 @@ fn bare_volumes_go_to_the_server_the_install_had_and_no_other(cx: &mut TestAppCo
     let second = launch_with(cx, first.dir.clone(), secrets, settings);
     second.until(cx, "the session", has_account);
     second.draw_until(cx, "the screens", |root| root.shell.is_some());
-    second.rig.root.update(cx, |root, _| {
-        assert!(own(root).is_empty(), "not the new server's");
+    second.rig.root.update(cx, |root, cx| {
+        assert!(own(root, cx).is_empty(), "not the new server's");
     });
     net.block_on(second.core.sign_out()).expect("signed out");
     second.draw_until(cx, "signed out", |root| root.shell.is_none());
     net.block_on(second.core.sign_in(old.clone(), "me".into(), "pw".into()))
         .expect("signed in");
     second.draw_until(cx, "the old server", |root| root.settings().bare_moved);
-    second.rig.root.update(cx, |root, _| {
-        assert_eq!(own(root), [("u1".to_owned(), 40)].into());
+    second.rig.root.update(cx, |root, cx| {
+        assert_eq!(own(root, cx), [("u1".to_owned(), 40)].into());
         assert_eq!(
             root.settings().user_volumes["u1"],
             40,

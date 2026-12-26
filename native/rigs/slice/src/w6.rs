@@ -185,7 +185,7 @@ impl super::Rig {
         let app = self.app()?.clone();
         Ok(self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let Some(core) = root.core() else {
+            let Some(core) = root.core(cx) else {
                 return false;
             };
             let open = root.admin_open();

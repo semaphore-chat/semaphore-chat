@@ -386,7 +386,7 @@ fn main() -> ExitCode {
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             if let Some(app) = app_root {
                 cx.on_app_quit(move |cx| {
-                    app.update(cx, |app, _| app.shutdown());
+                    app.update(cx, |app, cx| app.shutdown(cx));
                     async {}
                 })
                 .detach();

@@ -243,8 +243,7 @@ impl AppRoot {
             return;
         }
         let Some(url) = self
-            .services
-            .as_ref()
+            .services(cx)
             .and_then(|services| services.backend.server_url())
         else {
             return;
@@ -283,7 +282,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let current = services.backend.server_url();
@@ -327,16 +326,19 @@ impl AppRoot {
         self.update_settings(cx, |settings| settings.server_name = saved);
         // Core's, not `self.server_info`: a restored start has probed, the sign-in screen hasn't.
         let own = self
-            .core()
+            .core(cx)
             .and_then(|core| core.server_info())
             .filter(|info| info.url == url)
             .and_then(|info| info.name);
         let name = name.or(own);
-        if let Some(services) = &self.services {
+        if let Some(services) = self.services(cx) {
             let (data_dir, url, name) = (services.data_dir.clone(), url.clone(), name.clone());
-            self.list_job(move || {
-                semaphore_core::servers::rename(&data_dir, &url, name.as_deref());
-            });
+            self.list_job(
+                move || {
+                    semaphore_core::servers::rename(&data_dir, &url, name.as_deref());
+                },
+                cx,
+            );
         }
         let shown = name.unwrap_or_else(|| server_label(&url));
         self.server = Some((url, shown));
@@ -362,7 +364,7 @@ impl AppRoot {
             }
             Tested::SignOut(info) => *info,
         };
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let (core, exec) = (services.core.clone(), services.exec.clone());
@@ -399,13 +401,16 @@ impl AppRoot {
         match after_sign_out(&mut self.server_change.switch, &result) {
             SignedOut::Adopt => {
                 // Before the server changes, so the list's entry for the one left says so.
-                if let (Some(services), Some((old, _))) = (&self.services, &before.0) {
+                if let (Some(services), Some((old, _))) = (self.services(cx), &before.0) {
                     let (data_dir, old) = (services.data_dir.clone(), old.clone());
-                    self.list_job(move || {
-                        semaphore_core::servers::record_sign_out(&data_dir, &old);
-                    });
+                    self.list_job(
+                        move || {
+                            semaphore_core::servers::record_sign_out(&data_dir, &old);
+                        },
+                        cx,
+                    );
                 }
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.adopt_server(info);
                 }
                 // Not before: until the sign-out is over, what is saved belongs to the old server.
@@ -474,7 +479,7 @@ impl AppRoot {
         if self.back_to_too_old(auth, &url, name.clone(), cx) {
             return;
         }
-        let step = self.sign_in_step(url, name, None);
+        let step = self.sign_in_step(url, name, None, cx);
         auth.update(cx, |auth, cx| {
             auth.set_server_cancel(false, cx);
             auth.set_step(step, cx);
@@ -492,7 +497,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let Some(attempt) = self.server_change.connect.begin() else {
@@ -532,7 +537,7 @@ impl AppRoot {
                 }
                 // A restore still waiting is for the server being left.
                 self.cancel_restore(cx);
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.adopt_server(info.clone());
                 }
                 let shown = self.chosen_label(&info, name.as_deref());
@@ -545,7 +550,7 @@ impl AppRoot {
                     auth.set_server_cancel(false, cx);
                 })
                 .ok();
-                self.sign_in_step(info.url, shown, None)
+                self.sign_in_step(info.url, shown, None, cx)
             }
             other => {
                 if !self.server_change.connect.end(attempt) {

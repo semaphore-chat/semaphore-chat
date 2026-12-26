@@ -7,12 +7,13 @@ use semaphore_core::platform::{CoreError, SecretStore};
 use semaphore_core::player::{
     AttachmentSource, MediaPlayer, PlaybackSource, PlaybackState, PlayerError, PlayerEvent,
 };
+use semaphore_core::servers::ServerId;
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource};
 use semaphore_media_livekit::audio::virtual_io::VirtualIo;
 use semaphore_net::{ClientInfo, HttpBackend};
 use semaphore_player::range::{
     BLOCK, BlockCache, FetchError, FetchFuture, Fetched, HttpFile, NO_PARTIAL, RangeFetch,
-    RangeSource, http_opener,
+    RangeSource, cache_key, http_opener,
 };
 use semaphore_player::{Cancel, DesktopPlayers, Frame, Media, Opened, Opener};
 use std::collections::{HashMap, VecDeque};
@@ -451,13 +452,13 @@ fn a_fixture_plays_to_its_end_over_http() {
     let cache = Arc::new(BlockCache::default());
     let players = DesktopPlayers::new(
         Arc::new(VirtualIo::new()),
-        http_opener(backend, cache.clone(), rt.handle().clone()),
+        http_opener(server_a(), backend, cache.clone(), rt.handle().clone()),
     );
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
     let player = players.open_with_sink(
         PlaybackSource::Attachment(AttachmentSource {
-            file_id: id,
+            file_id: id.clone(),
             filename: "vp9-opus.webm".into(),
             mime_type: "video/webm".into(),
             size,
@@ -483,6 +484,11 @@ fn a_fixture_plays_to_its_end_over_http() {
         "{} bytes cached",
         cache.bytes()
     );
+    // Kept under the server too: another server's file of the same id gets none of these.
+    let b = ServerId::try_from("00000000000000b0".to_owned()).unwrap();
+    assert!(!cache.ranges(&cache_key(&server_a(), &id), size).is_empty());
+    assert_eq!(cache.ranges(&cache_key(&b, &id), size), []);
+    assert_eq!(cache.ranges(&id, size), []);
     drop(player);
     let deadline = Instant::now() + Duration::from_secs(5);
     while cache.bytes() > 0 {
@@ -493,6 +499,10 @@ fn a_fixture_plays_to_its_end_over_http() {
         std::thread::yield_now();
     }
     drop(server);
+}
+
+fn server_a() -> ServerId {
+    ServerId::try_from("00000000000000a0".to_owned()).unwrap()
 }
 
 /// A server that ignores `Range` for a file of 5 MiB: it says so and sends nothing more.
@@ -558,7 +568,7 @@ fn a_server_that_ignores_range_fails_the_player_with_its_own_error() {
     for size in [5 << 20, 0] {
         let cache = Arc::new(BlockCache::default());
         let (backend, requests) = ignores_range(&rt);
-        let opener = http_opener(backend, cache, rt.handle().clone());
+        let opener = http_opener(server_a(), backend, cache, rt.handle().clone());
         assert_eq!(
             first_failure(&rt, opener, size),
             PlayerError::NoPartialDownloads,

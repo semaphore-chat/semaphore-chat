@@ -116,7 +116,7 @@ impl AppRoot {
             let state = language_state(self.settings.get());
             tab.update(cx, |tab, cx| tab.set_state(state, cx));
         }
-        if let (Some(core), Some(key)) = (self.core(), self.media_account_key()) {
+        if let (Some(core), Some(key)) = (self.core(cx), self.media_account_key(cx)) {
             let words = self
                 .settings
                 .get()
@@ -132,7 +132,7 @@ impl AppRoot {
     /// `ViewChanged { Dictionary }`: the words go to the spelling and the tab, and once the server
     /// has been sent the words an earlier version kept on this device, the device's copy goes.
     pub(super) fn refresh_dictionary(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             forget_personal_words(cx);
             return;
         };
@@ -143,7 +143,7 @@ impl AppRoot {
         let view = core.dictionary();
         Spelling::set_personal_words(personal_words(Some(&view)), cx);
         if view.state == LoadState::Ready
-            && let Some(key) = self.media_account_key()
+            && let Some(key) = self.media_account_key(cx)
         {
             let kept = self.settings.get().device_dictionaries.contains_key(&key);
             if !view.device_words_left && kept {
@@ -165,7 +165,7 @@ impl AppRoot {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event.clone() {
@@ -181,7 +181,7 @@ impl AppRoot {
     }
 
     fn change_dictionary(&mut self, word: String, add: bool, cx: &mut Context<Self>) {
-        let (Some(core), Some(services)) = (self.core(), self.services.as_ref()) else {
+        let (Some(core), Some(services)) = (self.core(cx), self.services(cx)) else {
             return;
         };
         let change = services.exec.handle().spawn(async move {

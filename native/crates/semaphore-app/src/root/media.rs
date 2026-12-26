@@ -41,13 +41,13 @@ impl AppRoot {
     /// served again without a new fetch (`files::set_third_party`). It stores nothing:
     /// `media_set_third_party` saves a move, and `refresh_appearance` applies every answer.
     pub(super) fn media_apply_third_party(&mut self, on: bool, cx: &mut Context<Self>) {
-        if let Some(media) = &self.media {
+        if let Some(media) = self.media(cx) {
             media.set_third_party(on);
         }
-        if let Some(core) = self.core() {
+        if let Some(core) = self.core(cx) {
             core.set_third_party_media(on);
         }
-        if let Some(pane) = self.pane.clone() {
+        if let Some(pane) = self.pane(cx) {
             pane.update(cx, |pane, cx| pane.media_third_party(on, cx));
         }
         cx.refresh_windows();
@@ -59,7 +59,7 @@ impl AppRoot {
     /// to `refresh_appearance`. A refused "on" goes back to off; a refused "off" stays off for the
     /// session (fail closed).
     pub(super) fn media_set_third_party(&mut self, on: bool, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         if core.appearance().state != LoadState::Ready {
@@ -68,7 +68,7 @@ impl AppRoot {
         }
         // A refused "off" must outlive this session: kept on the device until a save succeeds or
         // the user turns pictures back on.
-        if let Some(key) = self.media_account_key() {
+        if let Some(key) = self.media_account_key(cx) {
             self.update_settings(cx, |settings| {
                 if on {
                     settings.remote_off_pending.remove(&key);
@@ -82,28 +82,26 @@ impl AppRoot {
 
     /// `"<server URL> <user id>"` for the signed-in account: the key of a refused "off" kept on
     /// the device.
-    pub(super) fn media_account_key(&self) -> Option<String> {
-        let core = self.core()?;
+    pub(super) fn media_account_key(&self, cx: &App) -> Option<String> {
+        let core = self.core(cx)?;
         let SessionState::SignedIn { me } = core.session() else {
             return None;
         };
-        let url = self.services.as_ref()?.backend.server_url()?;
-        Some(format!("{url} {}", me.id))
+        let url = self.services(cx)?.backend.server_url()?;
+        Some(semaphore_core::servers::account_key(&url, &me.id))
     }
 
     /// Whether a refused "off" for the signed-in account waits on the device.
-    pub(super) fn media_pending_off(&self) -> bool {
-        self.media_account_key()
+    pub(super) fn media_pending_off(&self, cx: &App) -> bool {
+        self.media_account_key(cx)
             .is_some_and(|key| self.settings.get().remote_off_pending.contains(&key))
     }
 
     /// Saves the switch through core; a saved "off" clears the account's pending one.
     fn media_save_remote_content(&mut self, on: bool, cx: &mut Context<Self>) {
-        let (Some(core), Some(services), Some(key)) = (
-            self.core(),
-            self.services.as_ref(),
-            self.media_account_key(),
-        ) else {
+        let (Some(core), Some(services), Some(key)) =
+            (self.core(cx), self.services(cx), self.media_account_key(cx))
+        else {
             return;
         };
         let save = services.exec.handle().spawn(async move {
@@ -135,7 +133,7 @@ impl AppRoot {
     /// A refused "off" kept on the device, once the settings are read: saved again once a
     /// session, or dropped when the server already says off.
     pub(super) fn media_settle_pending_off(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(key)) = (self.core(), self.media_account_key()) else {
+        let (Some(core), Some(key)) = (self.core(cx), self.media_account_key(cx)) else {
             return;
         };
         if !self.settings.get().remote_off_pending.contains(&key) {
@@ -164,7 +162,7 @@ impl AppRoot {
             self.media_session_changed(cx);
         }
         if let ViewKey::Gifs { .. } | ViewKey::Appearance = view
-            && let Some(pane) = self.pane.clone()
+            && let Some(pane) = self.pane(cx)
         {
             pane.update(cx, |pane, cx| pane.media_on_core(view, cx));
         }
@@ -174,7 +172,7 @@ impl AppRoot {
     /// Signed in with nothing known about the GIF service: read the server's public settings once
     /// (`Core::probe_server`, which also tells core). Signed out: forget it.
     fn media_session_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         if !matches!(core.session(), SessionState::SignedIn { .. }) {
@@ -185,7 +183,7 @@ impl AppRoot {
         if gif_search(known, self.media_area.gif_search).is_some() || self.media_area.probing {
             return;
         }
-        let Some(services) = self.services.as_ref() else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let Some(url) = services.backend.server_url() else {
@@ -216,7 +214,7 @@ impl AppRoot {
     fn media_tell_pane(&mut self, cx: &mut Context<Self>) {
         let known = self.server_info.as_ref().map(|info| info.gif_search);
         let enabled = gif_search(known, self.media_area.gif_search).unwrap_or(false);
-        let Some(pane) = self.pane.clone() else {
+        let Some(pane) = self.pane(cx) else {
             return;
         };
         if pane.read(cx).gifs_enabled == enabled {
@@ -235,7 +233,7 @@ impl AppRoot {
 
     /// The GIF picker, when a composer opened it.
     pub(super) fn media_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        self.pane
+        self.pane(cx)
             .clone()
             .and_then(|pane| pane.update(cx, |pane, cx| pane.media_gif_overlay(cx)))
             .into_iter()

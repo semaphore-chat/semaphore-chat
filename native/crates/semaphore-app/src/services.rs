@@ -89,7 +89,7 @@ pub struct Services {
     /// Kept for the engine's reports and the heartbeat, which hold it weakly.
     _call_slot: Option<Arc<CallSlot>>,
     stack: ServerStack,
-    runtime: Option<tokio::runtime::Runtime>,
+    runtime: std::cell::RefCell<Option<tokio::runtime::Runtime>>,
 }
 
 impl Services {
@@ -100,12 +100,12 @@ impl Services {
     /// a rotation that finished has already queued its write, so waiting on the store last is what
     /// keeps the newest token. Losing it would present an old one next time, which the server's
     /// reuse detection treats as theft and ends the session.
-    pub fn shutdown(&mut self) {
+    pub fn shutdown(&self) {
         // Closing the window during a call leaves it, so the server drops this client from the
         // roster now rather than when presence expires.
         // Any call, a DM's too.
         if self.core.voice().room.is_some()
-            && let Some(runtime) = &self.runtime
+            && let Some(runtime) = self.runtime.borrow().as_ref()
         {
             // Leaving stops the camera and the screen share with it.
             let core = self.core.clone();
@@ -117,7 +117,8 @@ impl Services {
             }
         }
         self.stack.close();
-        if let Some(runtime) = self.runtime.take() {
+        let runtime = self.runtime.borrow_mut().take();
+        if let Some(runtime) = runtime {
             runtime.shutdown_timeout(Duration::from_secs(2));
         }
         if !self.backend.flush(Duration::from_secs(3)) {
@@ -128,7 +129,7 @@ impl Services {
 
 impl Drop for Services {
     fn drop(&mut self) {
-        if let Some(runtime) = self.runtime.take() {
+        if let Some(runtime) = self.runtime.get_mut().take() {
             runtime.shutdown_background();
         }
     }
@@ -187,7 +188,7 @@ pub(crate) fn test_services(
         audio,
         _call_slot: None,
         stack,
-        runtime: Some(runtime),
+        runtime: Some(runtime).into(),
     };
     (services, core)
 }
@@ -287,7 +288,7 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                 audio,
                 _call_slot: Some(slot),
                 stack,
-                runtime: Some(runtime),
+                runtime: Some(runtime).into(),
             };
             if services_sender.send_blocking(services).is_err() {
                 log::warn!("the app went away while it was starting");

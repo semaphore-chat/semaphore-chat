@@ -165,7 +165,7 @@ impl AppRoot {
     /// for any other kind.
     fn prejoin_build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some((community_id, channel_id))) =
-            (self.core(), self.prejoin.pending.clone())
+            (self.core(cx), self.prejoin.pending.clone())
         else {
             return;
         };
@@ -190,7 +190,7 @@ impl AppRoot {
             .is_none_or(|shown| shown.channel_id != channel_id)
         {
             let time = self.config.time;
-            let media = self.media.clone();
+            let media = self.media(cx);
             let panel = cx.new(|cx| {
                 let mut panel = PreJoinPanel::new(window, cx);
                 panel.set_time(time, cx);
@@ -225,7 +225,7 @@ impl AppRoot {
     }
 
     fn prejoin_feed(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(shown)) = (self.core(), &self.prejoin.shown) else {
+        let (Some(core), Some(shown)) = (self.core(cx), &self.prejoin.shown) else {
             return;
         };
         // In this channel's call the stage shows, not the panel: no reads on every voice change.
@@ -258,7 +258,7 @@ impl AppRoot {
         match event {
             PreJoinEvent::Join(options) => self.prejoin_join(*options, window, cx),
             PreJoinEvent::Retry => {
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.retry_failed();
                 }
                 self.prejoin_feed(cx);
@@ -275,7 +275,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(services), Some(shown)) = (&self.services, &self.prejoin.shown) else {
+        let (Some(services), Some(shown)) = (self.services(cx), &self.prejoin.shown) else {
             return;
         };
         let (core, exec) = (services.core.clone(), services.exec.clone());
@@ -288,7 +288,7 @@ impl AppRoot {
         {
             self.voice_channel_name = channel.name;
         }
-        self.prepare_join();
+        self.prepare_join(cx);
         self.prejoin.joins += 1;
         let join = self.prejoin.joins;
         let joining = core.clone();
@@ -304,7 +304,7 @@ impl AppRoot {
                 log::warn!("joining voice: {error}");
                 // Another join since, a leave, or a call that's up anyway: not this one's to say.
                 let idle = this
-                    .core()
+                    .core(cx)
                     .is_none_or(|core| core.voice().status == VoiceStatus::Disconnected);
                 if this.prejoin.joins != join || was_left(&error) || !idle {
                     return;
@@ -324,7 +324,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let options = self
-            .core()
+            .core(cx)
             .map_or_else(VoiceJoinOptions::default, |core| self.join_options(&core));
         self.join_from_card_with(channel_id, options, window, cx);
     }
@@ -337,7 +337,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let (core, exec) = (services.core.clone(), services.exec.clone());
@@ -356,7 +356,7 @@ impl AppRoot {
         }) {
             self.voice_channel_name = channel.name;
         }
-        self.prepare_join();
+        self.prepare_join(cx);
         self.prejoin.joins += 1;
         let join = self.prejoin.joins;
         let joining = core.clone();
@@ -372,7 +372,7 @@ impl AppRoot {
                 };
                 log::warn!("joining voice: {error}");
                 let idle = this
-                    .core()
+                    .core(cx)
                     .is_none_or(|core| core.voice().status == VoiceStatus::Disconnected);
                 if this.prejoin.joins != join || was_left(&error) || !idle {
                     return;
@@ -392,7 +392,7 @@ impl AppRoot {
         mark: Option<u64>,
         cx: &mut Context<Self>,
     ) {
-        let class = self.core().map_or(JoinFailureClass::Unknown, |core| {
+        let class = self.core(cx).map_or(JoinFailureClass::Unknown, |core| {
             join_failure_class(&core, mark)
         });
         self.show_join_failed(room, options, class, cx);

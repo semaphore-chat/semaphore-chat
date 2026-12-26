@@ -142,18 +142,18 @@ fn a_picked_emoji_is_recently_used_in_the_settings_and_in_the_next_pane(cx: &mut
     use semaphore_core::backend::SessionBackend as _;
 
     let mut app = app(cx, 900.);
-    app.app.root.read_with(cx, |root, _| {
-        let backend = &root.services.as_ref().expect("services").backend;
+    app.app.root.read_with(cx, |root, cx| {
+        let backend = root.services(cx).expect("services").backend.clone();
         backend.set_server_url("https://a.example".into());
     });
     // The second of "Frequently Used", then the first again from there.
     app.pick(cx, &["right", "enter"]);
-    let kept = app.app.root.read_with(cx, |root, _| root.recent_emoji());
+    let kept = app.app.root.read_with(cx, |root, cx| root.recent_emoji(cx));
     assert_eq!(kept, ["\u{1F44E}"]);
     // The keyboard now starts on it, in "Recently used".
     app.pick(cx, &["enter"]);
     app.pick(cx, &["down", "enter"]);
-    let kept = app.app.root.read_with(cx, |root, _| root.recent_emoji());
+    let kept = app.app.root.read_with(cx, |root, cx| root.recent_emoji(cx));
     assert_eq!(kept, ["\u{1F44D}", "\u{1F44E}"]);
     app.app.root.read_with(cx, |root, _| {
         assert_eq!(
@@ -164,7 +164,8 @@ fn a_picked_emoji_is_recently_used_in_the_settings_and_in_the_next_pane(cx: &mut
     let next = cx
         .update_window(app.app.window, |_, window, cx| {
             app.app.root.update(cx, |root, cx| {
-                let pane = root.build_pane(window, cx);
+                root.build_pane(window, cx);
+                let pane = root.pane(cx).expect("the pane");
                 pane.read(cx).recent_emoji.clone()
             })
         })
@@ -176,7 +177,7 @@ impl App {
     /// Opens the reaction picker, presses `keys` in it.
     fn pick(&mut self, cx: &mut TestAppContext, keys: &[&str]) {
         cx.update_window(self.app.window, |_, window, cx| {
-            let pane = self.app.root.read(cx).pane.clone().expect("the pane");
+            let pane = self.app.root.read(cx).pane(cx).expect("the pane");
             pane.update(cx, |pane, cx| {
                 let what = crate::conversation::PickFor::React {
                     message_id: "m-9".into(),
@@ -202,8 +203,8 @@ fn saving_app(cx: &mut TestAppContext, name: &str) -> (App, std::path::PathBuf) 
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let app = app(cx, 900.);
-    app.app.root.update(cx, |root, _| {
-        let backend = &root.services.as_ref().expect("services").backend;
+    app.app.root.update(cx, |root, cx| {
+        let backend = root.services(cx).expect("services").backend.clone();
         backend.set_server_url("https://a.example".into());
         root.settings = crate::settings::SettingsStore::load(&dir);
     });
@@ -228,7 +229,7 @@ fn a_pick_is_saved_later_and_one_still_waiting_is_saved_at_quit(cx: &mut TestApp
     let (mut app, file) = saving_app(cx, "quit");
     app.pick(cx, &["enter"]);
     assert!(!file.exists(), "not written as the pick is made");
-    app.app.root.update(cx, |root, _| root.shutdown());
+    app.app.root.update(cx, |root, cx| root.shutdown(cx));
     assert_eq!(written(&file), [["\u{1F44D}"]]);
 }
 
@@ -254,7 +255,7 @@ fn a_pick_that_changes_nothing_writes_nothing(cx: &mut TestAppContext) {
     // The first of "Recently used" again.
     app.pick(cx, &["enter"]);
     save_timer_runs(cx);
-    app.app.root.update(cx, |root, _| root.shutdown());
+    app.app.root.update(cx, |root, cx| root.shutdown(cx));
     assert!(!file.exists());
 }
 
@@ -356,8 +357,8 @@ fn the_menus_mute_soundboard_is_saved_and_reaches_core(cx: &mut TestAppContext) 
             })
         });
         app.pump(cx);
-        let saved = app.app.root.read_with(cx, |root, _| {
-            let account = root.people().expect("signed in");
+        let saved = app.app.root.read_with(cx, |root, cx| {
+            let account = root.people(cx).expect("signed in");
             assert!(account.scope.starts_with("https://a.example "));
             root.settings
                 .get()
@@ -393,15 +394,6 @@ fn a_join_dropped_for_a_named_reason_shows_that_endings_notice(cx: &mut TestAppC
     })
     .expect("window");
     app.pump(cx);
-    // This rig's root doesn't hear core: tell it, as `on_core` would.
-    app.app.root.update(cx, |root, cx| {
-        root.calls_on_core(
-            &semaphore_core::CoreEvent::ViewChanged {
-                view: semaphore_core::model::ViewKey::Voice,
-            },
-            cx,
-        )
-    });
     assert_eq!(
         app.app
             .root
@@ -522,6 +514,13 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     use semaphore_ui::voice::ParticipantMenuEvent;
     let mut app = sound_app(cx, |_| {});
     *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    // The open channel already read your roles.
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
     app.core.core.channels("comm".into());
     app.pump(cx);
     app.runtime
@@ -581,15 +580,6 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
 
     app.core.core.ingest_media(call, report(Vec::new()));
     app.pump(cx);
-    // This rig's root doesn't hear core: tell it, as `on_core` would.
-    app.app.root.update(cx, |root, cx| {
-        root.calls_on_core(
-            &semaphore_core::CoreEvent::ViewChanged {
-                view: semaphore_core::model::ViewKey::Voice,
-            },
-            cx,
-        )
-    });
     assert!(!open(&app, cx));
 
     app.core.core.ingest_media(call, report(vec![zed.clone()]));
@@ -606,18 +596,6 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
 
     // The server refuses: the question stays with the reason, even once the reread of presence
     // says they're out of reach.
-    let changed = |app: &mut App, cx: &mut TestAppContext| {
-        app.pump(cx);
-        // This rig's root doesn't hear core: tell it, as `on_core` would.
-        app.app.root.update(cx, |root, cx| {
-            root.calls_on_core(
-                &semaphore_core::CoreEvent::ViewChanged {
-                    view: semaphore_core::model::ViewKey::Voice,
-                },
-                cx,
-            )
-        });
-    };
     let press = |app: &mut App, cx: &mut TestAppContext| {
         cx.update_window(app.app.window, |_, window, cx| {
             window.render_frame(cx);
@@ -639,7 +617,7 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     ask(&mut app, cx);
     press(&mut app, cx);
     app.core.core.ingest_media(call, report(Vec::new()));
-    changed(&mut app, cx);
+    app.pump(cx);
     assert!(open(&app, cx), "a refusal is kept until it is read");
     cx.update_window(app.app.window, |_, window, cx| {
         window.render_frame(cx);
@@ -661,12 +639,18 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
             name: "roleUpdated".into(),
             payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
         });
-    changed(&mut app, cx);
-    changed(&mut app, cx);
+    app.pump(cx);
+    app.pump(cx);
     assert!(!open(&app, cx), "the right is gone");
 
     // The question is for the room it was asked in.
     *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
     app.runtime
         .block_on(app.core.core.join_voice(CHANNEL.into()))
         .expect("joined");
@@ -682,7 +666,7 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     let call = *app.core.media.last_call.lock().unwrap();
     app.core.core.ingest_media(call, report(vec![zed]));
     app.core.core.voice_moderation_caps("vc-other".into());
-    changed(&mut app, cx);
+    app.pump(cx);
     assert!(!open(&app, cx), "the call changed rooms");
 }
 
@@ -843,8 +827,13 @@ impl semaphore_core::platform::ScreenCapture for RepeatingPicker {
 
 fn picking_app(cx: &mut TestAppContext, picker: Arc<RepeatingPicker>) -> App {
     let app = app(cx, 900.);
-    app.app.root.update(cx, |root, _| {
-        root.services.as_mut().expect("services").screens = picker;
+    app.app.root.update(cx, |root, cx| {
+        root.server_root.update(cx, |server, _| {
+            let services = server.services.as_mut().expect("services");
+            std::rc::Rc::get_mut(services)
+                .expect("no other holder")
+                .screens = picker;
+        });
     });
     app
 }
@@ -926,7 +915,7 @@ fn the_next_account_hears_none_of_the_last_ones_volumes_or_mutes(cx: &mut TestAp
         settings.soundboard_muted.insert("u-ann".into());
     });
     let join = |app: &App, cx: &mut TestAppContext| {
-        app.app.root.update(cx, |root, _| root.prepare_join());
+        app.app.root.update(cx, |root, cx| root.prepare_join(cx));
     };
     join(&app, cx);
     let has = |app: &App| {
@@ -955,8 +944,8 @@ fn the_next_account_hears_none_of_the_last_ones_volumes_or_mutes(cx: &mut TestAp
     join(&app, cx);
     assert_eq!(has(&app), lifted);
     assert!(app.core.core.soundboard_muted().is_empty());
-    app.app.root.read_with(cx, |root, _| {
-        let account = root.people().expect("signed in");
+    app.app.root.read_with(cx, |root, cx| {
+        let account = root.people(cx).expect("signed in");
         assert!(account.scope.ends_with(" u-two"), "{}", account.scope);
         let settings = root.settings.get();
         assert!(settings.user_volumes_of(&account).is_empty());
@@ -1000,8 +989,8 @@ fn a_file_that_lands_after_a_sign_out_is_dropped(cx: &mut TestAppContext) {
     use semaphore_ui::messages::MediaSource as _;
     let mut app = sound_app(cx, |_| {});
     // A store of this test's own: other tests clear the process's.
-    let media = app.app.root.read_with(cx, |root, _| {
-        let media = root.media.as_ref().expect("the media");
+    let media = app.app.root.read_with(cx, |root, cx| {
+        let media = root.media(cx).expect("the media");
         crate::files::AppMedia {
             server: media.server.clone(),
             core: media.core.clone(),
