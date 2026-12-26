@@ -1361,10 +1361,12 @@ offer a typed way beside it.
 
 It is black on white in every theme, with a margin of four modules, at error
 correction level M. The text may be a secret: the component only draws it, and
-it reaches no attribute, log, message or debug output. While the text is not
+it is written into no label, log, message or debug output (the drawing itself can
+of course be read back). While the text is not
 there yet the same space holds a Spinner, so nothing moves when the code
 arrives. A text no code can hold (empty or too long) shows "Can't show the
-code." The web client loads the drawing library on first use; both clients
+code." The web client loads the drawing library on first use, and offers "Try
+again" when that fails; both clients
 paint hard module edges (the native one on whole device pixels).
 
 |Prop|Values|Default|Meaning|

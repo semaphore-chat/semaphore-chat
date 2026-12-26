@@ -2,6 +2,7 @@ import { useEffect, useState, type JSX } from 'react';
 import { styled } from '@mui/material/styles';
 import { colourParams } from '../../theme/generated/colourParams';
 import { tokens } from '../../theme/generated/tokens';
+import { Button } from '../controls/Button';
 import { Text } from '../typography/Text';
 import { kitTheme } from '../theme/KitProvider';
 import { standOutFill, useSurface, type Surface } from '../theme/onSurface';
@@ -48,16 +49,24 @@ function toPath(rows: boolean[][]): string {
   return path;
 }
 
-/** `null` for a text no code can hold (empty or too long). The library is loaded on first use. */
-async function draw(text: string): Promise<Drawing | null> {
-  if (text === '') return null;
+/** `unloaded`: the drawing library could not be fetched. `impossible`: no code can hold the text (empty or too long). */
+type Failure = 'unloaded' | 'impossible';
+
+/** The library is loaded on first use. */
+async function draw(text: string): Promise<Drawing | Failure> {
+  if (text === '') return 'impossible';
+  let library: typeof import('qr');
   try {
-    const { encodeQR } = await import('qr');
-    const rows = encodeQR(text, 'raw', { ecc: 'medium', border: QUIET_ZONE });
+    library = await import('qr');
+  } catch {
+    return 'unloaded';
+  }
+  try {
+    const rows = library.encodeQR(text, 'raw', { ecc: 'medium', border: QUIET_ZONE });
     return { side: rows.length, path: toPath(rows) };
   } catch {
     // The library's messages can quote the text, which may be a secret: nothing is reported.
-    return null;
+    return 'impossible';
   }
 }
 
@@ -65,6 +74,8 @@ const Box = styled('div', { shouldForwardProp: transientProps })<{ $side: number
   ({ theme, $side, $on }) => ({
     boxSizing: 'border-box',
     display: 'flex',
+    flexDirection: 'column',
+    gap: `${tokens.space.sm}px`,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -90,7 +101,8 @@ const Code = styled('svg')({
 export function QrCode({ text, label, size = 'md' }: QrCodeProps): JSX.Element {
   const on = useSurface();
   const side = SIZES[size];
-  const [result, setResult] = useState<{ text: string; drawing: Drawing | null } | null>(null);
+  const [result, setResult] = useState<{ text: string; drawing: Drawing | Failure } | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (text === null) return undefined;
@@ -101,7 +113,7 @@ export function QrCode({ text, label, size = 'md' }: QrCodeProps): JSX.Element {
     return () => {
       current = false;
     };
-  }, [text]);
+  }, [text, attempt]);
 
   // A drawing of an earlier text is never shown for this one.
   if (text === null || result?.text !== text) {
@@ -112,7 +124,24 @@ export function QrCode({ text, label, size = 'md' }: QrCodeProps): JSX.Element {
     );
   }
   const { drawing } = result;
-  if (drawing === null) {
+  if (drawing === 'unloaded') {
+    return (
+      <Box $side={side} $on={on} role="status">
+        <Text variant="meta">Couldn&rsquo;t load the code.</Text>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setResult(null);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Try again
+        </Button>
+      </Box>
+    );
+  }
+  if (drawing === 'impossible') {
     return (
       <Box $side={side} $on={on} role="status">
         <Text variant="meta">Can&rsquo;t show the code.</Text>

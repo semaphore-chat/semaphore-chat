@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import { decodeQR } from 'qr/decode.js';
 import { QrCode } from '../../kit';
@@ -66,6 +66,17 @@ describe('QrCode', () => {
     expect(await screen.findByText('Can’t show the code.')).toBeInTheDocument();
     expect(screen.queryByRole('img')).toBeNull();
     expect(container.innerHTML).not.toContain('secret-');
+  });
+
+  it('offers another try when the drawing library does not load', async () => {
+    vi.doMock('qr', () => {
+      throw new Error('Failed to fetch dynamically imported module');
+    });
+    const { user } = renderWithKit(<QrCode text={LINK} label={LABEL} />);
+    expect(await screen.findByText('Couldn’t load the code.')).toBeInTheDocument();
+    vi.doUnmock('qr');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await read(await screen.findByRole('img', { name: LABEL }), 2)).toBe(LINK);
   });
 
   it('never shows the earlier code for a new text', async () => {

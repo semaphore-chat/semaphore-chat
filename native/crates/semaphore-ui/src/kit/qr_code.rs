@@ -4,10 +4,12 @@
 //! and `Debug` leaves it out.
 
 use super::display::Spinner;
+use super::live::LiveElement as _;
 use super::surface::{Surface, stand_out_fill};
 use super::{IconSize, Variant, text};
 use crate::theme::SemTheme;
 use crate::theme::color::hsla_of;
+use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -162,6 +164,7 @@ impl RenderOnce for QrCode {
                 .p(px(SPACE_MD))
                 .role(Role::Status)
                 .aria_label(FAILED)
+                .aria_live(Live::Polite)
                 .text_center()
                 .child(text(Variant::Meta, FAILED).whitespace_normal())
                 .into_any_element();
