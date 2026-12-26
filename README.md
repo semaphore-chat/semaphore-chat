@@ -22,12 +22,7 @@ Messages, files and calls are encrypted in transit when you serve over HTTPS. Th
 Found a bug? Please [open an issue](https://github.com/semaphore-chat/semaphore-chat/issues).
 
 <p align="center">
-  <a href="https://docs.semaphorechat.app/tour/">
-    <picture>
-      <source srcset="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/video/hero.webp" type="image/webp">
-      <img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/video/hero.gif" width="960" alt="Semaphore Chat in action: a message is typed and sent in a community channel, a reaction is added, a thread opens, and then a voice channel shows people talking.">
-    </picture>
-  </a>
+  <a href="https://docs.semaphorechat.app/tour/"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/hero.webp" width="960" alt="The desktop app on a community channel, with the Android app beside it."></a>
   <br>
   <sub><a href="https://docs.semaphorechat.app/tour/">Take the full tour →</a></sub>
 </p>
@@ -35,33 +30,48 @@ Found a bug? Please [open an issue](https://github.com/semaphore-chat/semaphore-
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-desktop.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-desktop.webp" alt="A community channel on desktop with a game screenshot, emoji reactions, an animated GIF and the member list."></a>
-      <br><sub>Channels with images, GIFs and reactions</sub>
+      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/cameras.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/cameras.webp" alt="Four cameras on (pets, dinner, views), one person with the camera off, two speaking."></a>
+      <br><sub>Voice and video rooms</sub>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/thread-desktop.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/thread-desktop.webp" alt="A thread with five replies open beside the channel."></a>
+      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/screen.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/screen.webp" alt="A friend's game, spotlight layout, with who else is live in the sidebar."></a>
+      <br><sub>Screen sharing with audio</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/thread.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/thread.webp" alt="A side conversation open beside the channel."></a>
       <br><sub>Threads for side conversations</sub>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/voice-desktop.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/voice-desktop.webp" alt="A voice channel with three participants, two of them highlighted as speaking, and the voice controls bar."></a>
-      <br><sub>Drop-in voice with speaking indicators</sub>
     </td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-desktop.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-desktop.webp" alt="A direct message with the conversation list showing unread badges."></a>
-      <br><sub>Direct messages and group DMs</sub>
+      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/clips.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/clips.webp" alt="Four saved replay clips, public or private."></a>
+      <br><sub>Clip the last few minutes</sub>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-roles-desktop.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-roles-desktop.webp" alt="Community settings listing the roles, with their member and permission counts."></a>
-      <br><sub>Communities with roles and permissions</sub>
+      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/themes.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/themes.webp" alt="Appearance settings with the built-in themes and background colors."></a>
+      <br><sub>Themes, dark and light</sub>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-light-desktop.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-light-desktop.webp" alt="A product team's channel in the light theme, with a link preview and a code block."></a>
-      <br><sub>Light and dark themes</sub>
+      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/light-chat.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/light-chat.webp" alt="The same channel in Red, light mode."></a>
+      <br><sub>Any color, light or dark</sub>
     </td>
   </tr>
 </table>
+
+<details>
+<summary>Picture credits</summary>
+
+Some pictures show other people's art inside the app:
+
+- [Big Buck Bunny, Landscape](https://commons.wikimedia.org/wiki/File:Big.Buck.Bunny.-.Landscape.png), (c) 2008 Blender Foundation / www.bigbuckbunny.org, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0), resized
+- [STK track 5](https://commons.wikimedia.org/wiki/File:STK_track_5.png), SuperTuxKart contributors, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), resized
+- [0 A.D. - Iberian curtain walls](https://commons.wikimedia.org/wiki/File:0_A.D._-_Iberian_curtain_walls.png), Wildfire Games, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0), cropped
+- [Xonotic 0.8.2 rocket](https://commons.wikimedia.org/wiki/File:Xonotic_0.8.2_rocket.jpg), Xonotic developers, [GPL](https://www.gnu.org/licenses/gpl.html), cropped
+- [Veloren 0.17 sunset](https://commons.wikimedia.org/wiki/File:Veloren-0.17-screenshot-sunset.jpg), Antimundo, CC0
+
+Photos and avatars are CC0 pictures from Wikimedia Commons. Community logos and plain color banners were drawn for this project.
+
+</details>
 
 ## Features
 
