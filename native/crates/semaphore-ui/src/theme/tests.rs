@@ -506,3 +506,18 @@ fn a_role_colour_follows_the_theme_it_is_drawn_on() {
     assert_eq!(dark.role_colour(Some("red")), None);
     assert_eq!(dark.role_colour(None), None);
 }
+
+#[test]
+fn every_role_has_its_name() {
+    // The roles story zips the two, so a short list would hide a role silently.
+    let roles = Sem::default().roles.roles();
+    assert_eq!(super::ROLE_NAMES.len(), roles.len());
+    let reference = include_str!("../../../../../design/gen/colour_ref.py");
+    let list = reference
+        .split_once("ROLES = ")
+        .expect("colour_ref.py lists ROLES")
+        .1;
+    let list = list.split(']').next().expect("the list closes");
+    let names: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
+    assert_eq!(names, super::ROLE_NAMES);
+}
