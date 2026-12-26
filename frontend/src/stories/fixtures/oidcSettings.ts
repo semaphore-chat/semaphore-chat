@@ -21,7 +21,6 @@ export const oidcSettings = ({
   http.get('/api/instance/settings/public', () =>
     HttpResponse.json({
       name: 'Semaphore Chat',
-      deviceLinkSignIn: true,
       registrationMode,
       maxFileSizeBytes: 25 * 1024 * 1024,
       attachmentTypeCaps: {
