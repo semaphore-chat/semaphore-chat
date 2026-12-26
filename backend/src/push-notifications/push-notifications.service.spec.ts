@@ -1,6 +1,10 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
-import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHmac } from 'node:crypto';
 import * as dns from 'node:dns';
@@ -86,7 +90,106 @@ describe('PushNotificationsService', () => {
         mockVapidPrivateKey,
       );
       expect(service.isEnabled()).toBe(true);
-      expect(mockDatabase.instanceSettings.findFirst).not.toHaveBeenCalled();
+      expect(mockDatabase.instanceSettings.create).not.toHaveBeenCalled();
+    });
+
+    it('uses PUBLIC_APP_URL when no subject is set and replaces a stored localhost subject', async () => {
+      configService.get.mockImplementation((key: string) => {
+        if (key === 'VAPID_PUBLIC_KEY') return mockVapidPublicKey;
+        if (key === 'VAPID_PRIVATE_KEY') return mockVapidPrivateKey;
+        if (key === 'PUBLIC_APP_URL') return 'https://chat.example.com';
+        return undefined;
+      });
+      mockDatabase.instanceSettings.findFirst.mockResolvedValue({
+        id: 'settings-1',
+        vapidPublicKey: 'db-public',
+        vapidPrivateKey: 'db-private',
+        vapidSubject: 'mailto:admin@localhost',
+      });
+      mockDatabase.instanceSettings.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.onModuleInit();
+
+      expect(webpush.setVapidDetails).toHaveBeenCalledWith(
+        'https://chat.example.com',
+        mockVapidPublicKey,
+        mockVapidPrivateKey,
+      );
+      expect(mockDatabase.instanceSettings.updateMany).toHaveBeenCalledWith({
+        where: { id: 'settings-1' },
+        data: { vapidSubject: 'https://chat.example.com' },
+      });
+    });
+
+    it('uses PUBLIC_APP_URL for stored keys without changing the stored keys', async () => {
+      configService.get.mockImplementation((key: string) =>
+        key === 'PUBLIC_APP_URL' ? 'https://chat.example.com' : undefined,
+      );
+      mockDatabase.instanceSettings.findFirst.mockResolvedValue({
+        id: 'settings-1',
+        vapidPublicKey: 'db-public',
+        vapidPrivateKey: 'db-private',
+        vapidSubject: 'mailto:admin@localhost',
+      });
+      mockDatabase.instanceSettings.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.onModuleInit();
+
+      expect(webpush.setVapidDetails).toHaveBeenCalledWith(
+        'https://chat.example.com',
+        'db-public',
+        'db-private',
+      );
+      expect(mockDatabase.instanceSettings.updateMany).toHaveBeenCalledWith({
+        where: { id: 'settings-1' },
+        data: { vapidSubject: 'https://chat.example.com' },
+      });
+    });
+
+    it('keeps a stored non-default subject over PUBLIC_APP_URL', async () => {
+      configService.get.mockImplementation((key: string) =>
+        key === 'PUBLIC_APP_URL' ? 'https://chat.example.com' : undefined,
+      );
+      mockDatabase.instanceSettings.findFirst.mockResolvedValue({
+        id: 'settings-1',
+        vapidPublicKey: 'db-public',
+        vapidPrivateKey: 'db-private',
+        vapidSubject: 'mailto:db@example.com',
+      });
+
+      await service.onModuleInit();
+
+      expect(webpush.setVapidDetails).toHaveBeenCalledWith(
+        'mailto:db@example.com',
+        'db-public',
+        'db-private',
+      );
+      expect(mockDatabase.instanceSettings.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('warns once with VAPID_SUBJECT named when the default is used', async () => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      configService.get.mockImplementation((key: string) => {
+        if (key === 'VAPID_PUBLIC_KEY') return mockVapidPublicKey;
+        if (key === 'VAPID_PRIVATE_KEY') return mockVapidPrivateKey;
+        if (key === 'PUBLIC_APP_URL') return 'http://chat.example.com';
+        return undefined;
+      });
+
+      await service.onModuleInit();
+
+      expect(webpush.setVapidDetails).toHaveBeenCalledWith(
+        'mailto:admin@localhost',
+        mockVapidPublicKey,
+        mockVapidPrivateKey,
+      );
+      const warnings = warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes('VAPID_SUBJECT'));
+      expect(warnings).toHaveLength(1);
+      warn.mockRestore();
     });
 
     it('should use default subject when env var not set (tier 1)', async () => {
@@ -740,6 +843,95 @@ describe('PushNotificationsService', () => {
 
       expect(result).toEqual({ sent: 2, failed: 0 });
       expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+    });
+
+    it('skips Apple push subscriptions when skipApplePush is set', async () => {
+      mockDatabase.pushSubscription.findMany.mockResolvedValue([
+        {
+          id: 'sub-apple',
+          userId,
+          endpoint: 'https://web.push.apple.com/abc',
+          keys: { p256dh: 'key1', auth: 'auth1' },
+        },
+        {
+          id: 'sub-apple-upper',
+          userId,
+          endpoint: 'https://WEB.PUSH.APPLE.COM/def',
+          keys: { p256dh: 'key2', auth: 'auth2' },
+        },
+        {
+          id: 'sub-lookalike',
+          userId,
+          endpoint: 'https://push.apple.com.example.org/ghi',
+          keys: { p256dh: 'key3', auth: 'auth3' },
+        },
+        {
+          id: 'sub-firefox',
+          userId,
+          endpoint: 'https://updates.push.services.mozilla.com/wpush/v2/x',
+          keys: { p256dh: 'key4', auth: 'auth4' },
+        },
+        {
+          id: 'sub-ntfy',
+          userId,
+          endpoint: 'https://ntfy.sh/upAbc',
+          keys: { p256dh: 'key5', auth: 'auth5' },
+        },
+      ]);
+      (webpush.sendNotification as jest.Mock).mockResolvedValue({});
+
+      const result = await service.sendToUser(userId, payload, {
+        skipApplePush: true,
+      });
+
+      expect(result).toEqual({ sent: 3, failed: 0 });
+      const endpoints = (webpush.sendNotification as jest.Mock).mock.calls.map(
+        ([subscription]) => subscription.endpoint,
+      );
+      expect(endpoints).toEqual([
+        'https://push.apple.com.example.org/ghi',
+        'https://updates.push.services.mozilla.com/wpush/v2/x',
+        'https://ntfy.sh/upAbc',
+      ]);
+    });
+
+    it('still sends to Apple push subscriptions without skipApplePush', async () => {
+      mockDatabase.pushSubscription.findMany.mockResolvedValue([
+        {
+          id: 'sub-apple',
+          userId,
+          endpoint: 'https://web.push.apple.com/abc',
+          keys: { p256dh: 'key1', auth: 'auth1' },
+        },
+      ]);
+      (webpush.sendNotification as jest.Mock).mockResolvedValue({});
+
+      const result = await service.sendToUser(userId, payload);
+
+      expect(result).toEqual({ sent: 1, failed: 0 });
+      expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports the status a push service refused with', async () => {
+      mockDatabase.pushSubscription.findMany.mockResolvedValue([
+        {
+          id: 'sub-apple',
+          userId,
+          endpoint: 'https://web.push.apple.com/abc',
+          keys: { p256dh: 'key1', auth: 'auth1' },
+        },
+      ]);
+      (webpush.sendNotification as jest.Mock).mockRejectedValue({
+        statusCode: 403,
+      });
+
+      const result = await service.sendToUser(userId, payload);
+
+      expect(result).toEqual({
+        sent: 0,
+        failed: 1,
+        pushServiceStatusCode: 403,
+      });
     });
 
     it('sends aes128gcm with normal urgency by default', async () => {

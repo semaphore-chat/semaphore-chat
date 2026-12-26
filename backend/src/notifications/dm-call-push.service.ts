@@ -360,9 +360,13 @@ export class DmCallPushService {
       },
     };
     try {
+      // The service worker shows nothing for answered/declined and closes the
+      // ring; `ended` leaves a visible "Missed call". WebKit withdraws push
+      // permission after three invisible pushes, so Apple only gets `ended`.
       await this.pushNotificationsService.sendToUser(userId, payload, {
         urgency: 'high',
         ttlSeconds: DM_CALL_CANCEL_TTL_SECONDS,
+        ...(reason === 'ended' ? {} : { skipApplePush: true }),
       });
     } catch (error) {
       this.logger.error(

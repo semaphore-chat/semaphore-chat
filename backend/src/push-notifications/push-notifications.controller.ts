@@ -140,10 +140,15 @@ export class PushNotificationsController {
       success: result.sent > 0,
       sent: result.sent,
       failed: result.failed,
+      ...(result.pushServiceStatusCode !== undefined
+        ? { pushServiceStatusCode: result.pushServiceStatusCode }
+        : {}),
       message:
         result.sent > 0
           ? `Push notification sent to ${result.sent} device(s)`
-          : 'No active push subscriptions found',
+          : result.pushServiceStatusCode !== undefined
+            ? `Push service refused the notification (status ${result.pushServiceStatusCode})`
+            : 'No active push subscriptions found',
     };
   }
 }

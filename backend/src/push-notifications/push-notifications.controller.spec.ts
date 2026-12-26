@@ -176,6 +176,26 @@ describe('PushNotificationsController', () => {
 
       expect(result.success).toBe(false);
       expect(result.sent).toBe(0);
+      expect(result.message).toBe('No active push subscriptions found');
+      expect(result.pushServiceStatusCode).toBeUndefined();
+    });
+
+    it('says the push service refused, with its status code', async () => {
+      service.sendToUser = jest.fn().mockResolvedValue({
+        sent: 0,
+        failed: 1,
+        pushServiceStatusCode: 403,
+      });
+
+      const result = await controller.sendTestPushToSelf(makeReq());
+
+      expect(result.success).toBe(false);
+      expect(result.sent).toBe(0);
+      expect(result.failed).toBe(1);
+      expect(result.pushServiceStatusCode).toBe(403);
+      expect(result.message).toBe(
+        'Push service refused the notification (status 403)',
+      );
     });
   });
 });
