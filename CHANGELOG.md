@@ -7,6 +7,118 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-26
+
+**Themes, sign-in with your own provider, and larger files.** Pick from 33 themes or your own colors on web, desktop and Android, let people sign in through your identity provider, and send files up to about 2 GB.
+
+### ⚠️ Breaking changes / upgrade checklist
+
+- **Back up the database before you update.** There are four database migrations, all quick: (#1721, #1760, #1764, #1768)
+  - sign-in with your own provider
+  - clip names
+  - the 1 GB default upload limit, which changes only servers still on the old 500 MB default
+  - theme settings
+- **Update the server first.** The desktop and Android apps now need a server on 0.16.0 or newer. With an older server they say that it needs an update. (#1744, #1748)
+- **Existing Docker Compose installs: add one line for iPhone notifications.** Under the backend's `environment`, add `VAPID_SUBJECT: ${VAPID_SUBJECT:-https://${HOST}}` and restart. A line in `.env` alone does not reach the backend. You don't need it if `VAPID_SUBJECT`, `PUBLIC_APP_URL` or an https address on the Sign-in page already gives the server a real contact. If you copied `VAPID_SUBJECT=mailto:admin@your-instance.com` from the old sample, replace it. (#1783)
+- **Your own reverse proxy:** allow request bodies larger than your "Max file size" (`client_max_body_size` in nginx). With the Helm chart and an ingress class other than nginx, allow 2048 MB, or at least your "Max file size", on `/api/file-upload`. A download paused for longer than your proxy allows is cut. (#1760, #1784)
+- **Set "Max file size" above 1024 MB only after everyone's desktop app is updated:** the admin form in 0.17.0 refuses larger values. (#1760)
+- **Sign-in with your own provider:** if you go back to 0.17 or older, accounts without a password can't sign in there. During a rolling update, an old backend copy answers with an error if a password is tried for such an account. (#1721)
+
+### Added
+
+#### Themes
+
+- **33 named themes and your own colors** in Settings > Appearance on web, desktop and Android, one choice for dark mode and one for light. Custom colors set your own background and accent, and you can start from a theme. (#1759, #1768, #1782, #DESKTOPTHEMES, #ANDROIDTHEMES)
+- **A color picker** beside the color fields on the web. (#1782)
+- **New accounts start on Blue Hour, with Fresh Paint for light.** Existing accounts look the same as before. (#1768, #1782)
+
+#### Sign-in
+
+- **Sign in with your own identity provider (OpenID Connect)** on web, desktop and Android. Set it up under Admin > Sign-in. Password sign-in stays on unless an owner turns it off. (#1721)
+- **`semaphore-admin`,** a server command to turn password sign-in back on, reset a password or remove a provider connection. (#1721)
+
+#### Files
+
+- **Upload files up to about 2 GB.** The admin sets "Max file size" from 1 MB to 2047 MB. (#1760)
+- **Desktop: large downloads show their progress,** can be canceled, and continue after a dropped connection. (#1786)
+- **Android: large files download faster,** continue when you leave the app, resume after a lost connection and show progress with Cancel. (#1785)
+
+#### Clips and calls
+
+- **Name your replay clips** when you capture them and rename them in your library (web and desktop). Clip cards show a picture before you press play, you can preview a preset length before capturing, and "Visible on profile" can be switched on right after a capture. (#1764)
+- **Web: Grid, Sidebar and Spotlight call layouts,** like the desktop app. A shared screen shows the quality that is arriving (such as "1080p 60"), and Share says how much upload sharing usually uses. (#1767)
+
+#### Messages and apps
+
+- **Slow mode can be set in the web and desktop apps,** and the web app counts down the wait. (#1762, #1765)
+- **The desktop app asks before quitting** while files are still uploading. (#1731)
+
+### Changed
+
+- **Attachments of every type share one limit, "Max file size",** now 1 GB by default (was 500 MB for video, less for other types). (#1760)
+- **Web: large files download through the browser,** with its progress bar. (#1784)
+- **Web: watching a shared screen no longer makes it large by itself.** Click it to make it large. Stop watching moved to the corner of the picture. (#1767)
+- **Web: trimming a replay works like the desktop app.** Drag the green and red handles on one timeline (mouse, touch or arrow keys). The dialog also says how much is buffered. (#1779)
+- **Replies in a DM's or group's thread are listed under Mentions.** Friends are listed with online people first, and Android can search pending requests and blocked users. (#1749)
+- **Desktop and Android: servers older than 0.16.0 are no longer supported.** (#1744)
+- **American spelling** throughout the apps and documentation. (#1757)
+- **Docs:** LiveKit's built-in TURN server's relay ports need no forwarding. (#1758)
+- Internal changes: tests, refactors, groundwork and CI. (#1723, #1729, #1733, #1735, #1736, #1737, #1738, #1740, #1741, #1742, #1750, #1751, #1752, #1753, #1754, #1761, #1763, #1769, #1770, #1771, #1772, #1773, #1776, #1777, #1780, #1781)
+
+### Fixed
+
+#### All apps
+
+- A message that mentions someone who was deleted now sends, with the name as plain text, and attaching the same file twice no longer fails. A message edited until it has no text is no longer found by its old words. (#1743)
+- A retried send in slow mode no longer gets a slow-mode refusal, and a problem after a message is saved no longer shows the sender a failure. (#1745)
+
+#### Web app
+
+- A screen share you pressed Watch on before its sound started is no longer silent, and a short network blip no longer stops what you are watching. (#1775)
+- Push notifications on iPhone, iPad and Safari: the server sends a contact Apple accepts, call notifications no longer make Apple switch notifications off, and the test button says why a push failed. (#1783)
+- Paused or interrupted file downloads can continue where they stopped, and audio and large pictures recover from an expired session. (#1784)
+- The replay trim preview's box is no longer empty for a moment after Refresh. (#1739)
+
+#### Web app on iPhone and iPad
+
+- Tapping a text field no longer zooms the page, and the message box stays above the keyboard if the page is zoomed. (#IPHONEWEB)
+- Deafen and per-person volume hold, including above 100%. (#IPHONEWEB)
+- The installed app offers to turn notifications on, and says when the app has to be added to the Home Screen first. In Safari, Settings > Notifications shows one install note, and the notifications switch reads off. (#IPHONEWEB)
+- In the installed app, saving a clip, a replay or a picture opens the share sheet. (#IPHONEWEB)
+- A watched shared screen can be shown full screen, and plays on after you leave full screen. (#IPHONEWEB)
+- The microphone is checked again when you return to the app, and starting without a network says you are offline and carries on when the network returns. (#IPHONEWEB)
+- A voice room you have not joined has a back button on phones, and voice memos (.m4a) can be attached to messages. (#IPHONEWEB)
+
+#### Desktop app
+
+- Picking a GIF follows slow mode, and a slow-mode wait no longer carries over to other channels. (#1728)
+- A picked channel name ending in a non-Latin letter stays a mention when more letters follow it. (#1725)
+
+#### Android app
+
+- Watched cameras and shared screens start faster, and the floating call window no longer opens without a picture. (#1726)
+- A watched video no longer stays blank after a short pause. (#1746)
+- Calls: the call page is readable at large text sizes, the "Live" mark on small camera tiles and the status in the floating window are no longer cut off, and the camera stays on when Android refuses only the microphone during a restart of the call. (#1722, #1724)
+- After Android closes the app in the background, the pins panel, profiles, the member list, DM details, New message and Add friend are open again when you return. (#1724, #1727)
+- Back from a thread opened from a search returns to the results. (#1724)
+- Replying or sharing while you edit a message no longer loses your changes. (#1728)
+- Pictures and videos over 256 MB can be saved, and opening or sharing a file that is too large says why it can't. (#1730, #1732)
+- A download that ends early is no longer reported as saved, a dismissed update prompt lets you try the update again, a GIF sent just before you leave the app says if it failed, and the notice for a failed DM thread message opens that thread. (#1730)
+- The message box in a thread follows the permission to reply in threads, and your own name in a voice room's list is marked "(you)". (#1732)
+- When a member and a group share a name, the one you picked last is mentioned. (#1725)
+- A window that changes from wide to phone size no longer opens a channel by itself. (#1747)
+- "Create role" in the instance settings no longer sometimes closes again at once. (#1756)
+
+### Upgrade notes
+
+1. **Back up the database.** Then pull the new images (or upgrade the chart). The migrations run with the update.
+2. On an existing Docker Compose install, add the `VAPID_SUBJECT` line from the checklist if you need it, and restart.
+3. If you run your own proxy or a different ingress class, raise its request body limit as in the checklist.
+4. Update the apps after the server: the desktop and Android apps offer the update themselves.
+5. If you want uploads over 1024 MB, raise "Max file size" once everyone's desktop app is updated.
+6. To use your own sign-in provider, set it up under Admin > Sign-in. Removing someone at the provider does not end their sessions here: ban them here too.
+7. Picking a color or intensity in an older app replaces the themes and custom colors saved on the account.
+
 ## [0.17.0] - 2026-12-25
 
 **The Android app catches up with the desktop app.** Reading and writing messages, home, the inbox, calls and large tablets all got better. Replay trimming opens almost at once, the desktop and web apps show clearly when a video is loading, and the old Electron desktop app is gone.
