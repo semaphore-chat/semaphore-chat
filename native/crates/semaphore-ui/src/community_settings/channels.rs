@@ -14,16 +14,19 @@ use super::rules::{
 };
 use crate::kit::IconButtonVariant;
 use crate::kit::{
-    Alert, Button, Dialog, IconButton, Severity, Switch, TabItem, Tabs, TextField, Variant,
-    spacing, text, text_state, tipped_mark,
+    Alert, Button, Dialog, IconButton, SelectField, Severity, Switch, TabItem, Tabs, TextField,
+    Variant, select_state, spacing, text, text_state, tipped_mark,
 };
 use crate::messages::TimeFormat;
 use crate::panel::common::{design_icon, error_block};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::channel_slowmode::{SLOWMODE_HELPER, slowmode_label, slowmode_options};
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminOp, ChannelDraft, ChannelKind, ChannelMove, ChannelRow,
     CommunityCaps, CreatedWebhook, LoadState, WebhooksView,
@@ -80,6 +83,12 @@ struct Editing {
     channel_id: String,
     tab: EditTab,
     tried: bool,
+    /// The channel's stored slow mode when the field last read it.
+    slowmode_stored: u32,
+    /// The choice the user made, or `None` while it still follows the stored value.
+    slowmode_picked: Option<u32>,
+    /// The select's choices, presets plus any unlisted stored or picked value.
+    slowmode_options: Vec<(u32, String)>,
 }
 
 pub struct ChannelsTab {
@@ -96,6 +105,7 @@ pub struct ChannelsTab {
     create_name: Entity<InputState>,
     editing: Option<Editing>,
     edit_name: Entity<InputState>,
+    edit_slowmode: Entity<SelectState<Vec<SharedString>>>,
     deleting: Option<String>,
     webhooks: WebhooksView,
     webhook_pending: Vec<Pending>,
@@ -140,16 +150,57 @@ fn edit_body_height(window: &Window, narrow: bool) -> Pixels {
     (window.viewport_size().height - px(chrome)).min(px(most))
 }
 
+/// The slow mode select's choices: the presets, plus an unlisted stored or picked value in its
+/// place, so both stay reachable.
+fn edit_slowmode_choices(stored: u32, picked: Option<u32>) -> Vec<(u32, String)> {
+    let mut choices = slowmode_options(stored);
+    if let Some(picked) = picked
+        && !choices.iter().any(|(seconds, _)| *seconds == picked)
+    {
+        let at = choices.partition_point(|(seconds, _)| *seconds < picked);
+        choices.insert(at, (picked, slowmode_label(picked)));
+    }
+    choices
+}
+
+fn slowmode_labels(choices: &[(u32, String)]) -> Vec<SharedString> {
+    choices
+        .iter()
+        .map(|(_, label)| SharedString::from(label.clone()))
+        .collect()
+}
+
 impl ChannelsTab {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let create_name = text_state(window, cx, false);
         let edit_name = text_state(window, cx, false);
+        let edit_slowmode = select_state(Vec::new(), None, window, cx);
         let webhook_name = text_state(window, cx, false);
         let webhook_avatar = text_state(window, cx, false);
-        let _subscriptions = [&create_name, &edit_name, &webhook_name, &webhook_avatar]
-            .into_iter()
-            .map(|field| cx.observe(field, |_, _, cx| cx.notify()))
-            .collect();
+        let mut _subscriptions: Vec<Subscription> =
+            [&create_name, &edit_name, &webhook_name, &webhook_avatar]
+                .into_iter()
+                .map(|field| cx.observe(field, |_, _, cx| cx.notify()))
+                .collect();
+        _subscriptions.push(cx.subscribe(
+            &edit_slowmode,
+            |tab: &mut Self, _, event: &SelectEvent<Vec<SharedString>>, cx| {
+                let SelectEvent::Confirm(Some(label)) = event else {
+                    return;
+                };
+                let Some(editing) = tab.editing.as_mut() else {
+                    return;
+                };
+                if let Some((seconds, _)) = editing
+                    .slowmode_options
+                    .iter()
+                    .find(|(_, option)| option.as_str() == label.as_ref())
+                {
+                    editing.slowmode_picked = Some(*seconds);
+                }
+                cx.notify();
+            },
+        ));
         Self {
             state: LoadState::Loading,
             channels: Vec::new(),
@@ -163,6 +214,7 @@ impl ChannelsTab {
             create_name,
             editing: None,
             edit_name,
+            edit_slowmode,
             deleting: None,
             webhooks: WebhooksView::default(),
             webhook_pending: Vec::new(),
@@ -329,6 +381,50 @@ impl ChannelsTab {
         cx.notify();
     }
 
+    /// The slow mode field, for tests.
+    #[cfg(test)]
+    pub(crate) fn edit_slowmode_select(&self) -> Entity<SelectState<Vec<SharedString>>> {
+        self.edit_slowmode.clone()
+    }
+
+    /// The row and label of `seconds` in the slow mode field's choices, for tests.
+    #[cfg(test)]
+    pub(crate) fn edit_slowmode_option(&self, seconds: u32) -> Option<(usize, SharedString)> {
+        let editing = self.editing.as_ref()?;
+        let (row, (_, label)) = editing
+            .slowmode_options
+            .iter()
+            .enumerate()
+            .find(|(_, (value, _))| *value == seconds)?;
+        Some((row, SharedString::from(label.clone())))
+    }
+
+    /// The slow mode choice the field shows, for tests.
+    #[cfg(test)]
+    pub(crate) fn edit_slowmode_selected(&self, cx: &App) -> Option<u32> {
+        let editing = self.editing.as_ref()?;
+        let row = self.edit_slowmode.read(cx).selected_index(cx)?.row;
+        editing
+            .slowmode_options
+            .get(row)
+            .map(|(seconds, _)| *seconds)
+    }
+
+    /// The slow mode values the field offers, for tests.
+    #[cfg(test)]
+    pub(crate) fn edit_slowmode_values(&self) -> Vec<u32> {
+        self.editing
+            .as_ref()
+            .map(|editing| {
+                editing
+                    .slowmode_options
+                    .iter()
+                    .map(|(seconds, _)| *seconds)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn send(&mut self, action: AdminAction, event: ChannelsEvent, cx: &mut Context<Self>) {
         self.pending.push(Pending::new(action, &self.op));
         cx.emit(event);
@@ -351,12 +447,28 @@ impl ChannelsTab {
             return;
         };
         let name = channel.name.clone();
+        let kind = channel.kind;
+        let stored = channel.slowmode_seconds;
         self.edit_name
             .update(cx, |field, cx| field.set_value(name, window, cx));
+        let choices: Vec<(u32, String)> = if kind == ChannelKind::Voice {
+            Vec::new()
+        } else {
+            edit_slowmode_choices(stored, None)
+        };
+        let row = choices.iter().position(|(seconds, _)| *seconds == stored);
+        let labels = slowmode_labels(&choices);
+        self.edit_slowmode.update(cx, |select, cx| {
+            select.set_items(labels, window, cx);
+            select.set_selected_index(row.map(|row| IndexPath::default().row(row)), window, cx);
+        });
         self.editing = Some(Editing {
             channel_id: channel_id.clone(),
             tab: EditTab::General,
             tried: false,
+            slowmode_stored: stored,
+            slowmode_picked: None,
+            slowmode_options: choices,
         });
         self.webhooks = WebhooksView {
             channel_id: channel_id.clone(),
@@ -365,6 +477,35 @@ impl ChannelsTab {
         self.webhook_tried = false;
         cx.emit(ChannelsEvent::OpenEdit { channel_id });
         cx.notify();
+    }
+
+    /// Keeps the slow mode select in step with the channel's stored value: an untouched choice
+    /// follows it, while a picked one is kept and the stored value stays listed.
+    fn sync_edit_slowmode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.as_mut() else {
+            return;
+        };
+        let Some(channel) = self.channels.iter().find(|c| c.id == editing.channel_id) else {
+            return;
+        };
+        if channel.kind == ChannelKind::Voice {
+            editing.slowmode_picked = None;
+            return;
+        }
+        let stored = channel.slowmode_seconds;
+        let choices = edit_slowmode_choices(stored, editing.slowmode_picked);
+        if editing.slowmode_stored == stored && editing.slowmode_options == choices {
+            return;
+        }
+        let chosen = editing.slowmode_picked.unwrap_or(stored);
+        editing.slowmode_stored = stored;
+        editing.slowmode_options = choices.clone();
+        let row = choices.iter().position(|(seconds, _)| *seconds == chosen);
+        let labels = slowmode_labels(&choices);
+        self.edit_slowmode.update(cx, |select, cx| {
+            select.set_items(labels, window, cx);
+            select.set_selected_index(row.map(|row| IndexPath::default().row(row)), window, cx);
+        });
     }
 
     fn close_edit(&mut self, cx: &mut Context<Self>) {
@@ -401,6 +542,7 @@ impl ChannelsTab {
             return;
         }
         editing.tried = true;
+        let picked_slowmode = editing.slowmode_picked;
         let channel_id = editing.channel_id.clone();
         let name = self.edit_name.read(cx).value().trim().to_owned();
         let Some(channel) = self.channels.iter().find(|c| c.id == channel_id) else {
@@ -410,12 +552,17 @@ impl ChannelsTab {
             cx.notify();
             return;
         }
-        // The kind and slowmode are fixed; privacy is changed on the Permissions tab.
+        // The kind is fixed; privacy is changed on the Permissions tab.
+        let slowmode_seconds = if channel.kind == ChannelKind::Voice {
+            channel.slowmode_seconds
+        } else {
+            picked_slowmode.unwrap_or(channel.slowmode_seconds)
+        };
         let draft = ChannelDraft {
             name,
             kind: channel.kind,
             is_private: channel.is_private,
-            slowmode_seconds: channel.slowmode_seconds,
+            slowmode_seconds,
         };
         self.send(
             act(AdminActionKind::UpdateChannel, Some(&channel_id)),
@@ -1008,12 +1155,18 @@ impl ChannelsTab {
             if let Some(error) = name_error {
                 name = name.helper(error);
             }
+            let slowmode = (channel.kind != ChannelKind::Voice).then(|| {
+                SelectField::new("channel-edit-slowmode", &self.edit_slowmode, "Slow mode")
+                    .helper(SLOWMODE_HELPER)
+                    .disabled(busy || !self.caps.update_channel)
+            });
             let webhooks = (channel.kind != ChannelKind::Voice).then(|| self.webhooks_section(cx));
             dialog = dialog
                 .body(
                     body.pt(spacing(1.))
                         .children(server_error(update_error.as_ref()))
                         .child(name)
+                        .children(slowmode)
                         .children(webhooks),
                 )
                 .action(
@@ -1240,6 +1393,7 @@ impl ChannelsTab {
 
 impl Render for ChannelsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_edit_slowmode(window, cx);
         let create_locked = (!self.caps.create_channel).then(|| needs("Create channels"));
         let create = locked_button(
             Button::new("channel-create", "Create Channel")
