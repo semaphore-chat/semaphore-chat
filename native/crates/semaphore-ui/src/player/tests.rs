@@ -1,7 +1,6 @@
 //! The pure half (state mapping, scrubber maths, time, keys, sizes), the session (opening,
 //! commands, stale events), then both views in a window driven by the fake.
 
-use semaphore_core::servers::ServerId;
 use super::fake::{Call, FakeOpener, Script};
 use super::fullscreen::{self, LateWindow};
 use super::model::*;
@@ -13,6 +12,7 @@ use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::player::{AttachmentSource, PlaybackState, PlayerError, PlayerEvent};
+use semaphore_core::servers::ServerId;
 use std::time::Duration;
 
 fn secs(s: u64) -> Duration {
@@ -331,7 +331,14 @@ fn video(cx: &mut TestAppContext, script: Script) -> (VideoRig, FakeOpener) {
     let (opener, fake) = FakeOpener::rc(script);
     let rig = rig(cx, 1000., move |window, cx| {
         let frames = VideoFrames::for_window(window);
-        VideoPlayer::new(source("video"), (Some(1280), Some(720)), opener, crate::kit::story_server(), frames, cx)
+        VideoPlayer::new(
+            source("video"),
+            (Some(1280), Some(720)),
+            opener,
+            crate::kit::story_server(),
+            frames,
+            cx,
+        )
     });
     (rig, fake)
 }
@@ -448,7 +455,14 @@ fn the_narrowest_bar_keeps_download_and_drops_the_volume_slider(cx: &mut TestApp
     let (opener, _) = FakeOpener::rc(Script::video());
     let rig: VideoRig = rig(cx, 1000., move |window, cx| {
         let frames = VideoFrames::for_window(window);
-        VideoPlayer::new(source("video"), (Some(720), Some(1280)), opener, crate::kit::story_server(), frames, cx)
+        VideoPlayer::new(
+            source("video"),
+            (Some(720), Some(1280)),
+            opener,
+            crate::kit::story_server(),
+            frames,
+            cx,
+        )
     });
     rig.click(cx, "player-big-play");
     assert!(rig.has(cx, "player-save"));

@@ -114,7 +114,14 @@ impl VideoStory {
         );
         let poster = self.poster.then(|| poster(w.min(320), h * w.min(320) / w));
         let player = cx.new(|cx| {
-            let mut player = VideoPlayer::new(self.source, self.dimensions, opener, frames, cx);
+            let mut player = VideoPlayer::new(
+                self.source,
+                self.dimensions,
+                opener,
+                crate::kit::story_server(),
+                frames,
+                cx,
+            );
             player.set_poster(poster, cx);
             player
         });

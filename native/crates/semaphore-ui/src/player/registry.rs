@@ -15,10 +15,10 @@ use super::{AudioPlayer, PlayerOpener, PlayerSurface, VideoPlayer};
 use crate::voice::VideoFrames;
 use gpui_kit::*;
 use semaphore_core::model::{AttachmentKind, AttachmentView, MessageRow};
-use semaphore_core::servers::ServerId;
 use semaphore_core::player::{
     AttachmentSource, MediaPlayer, PlaybackSource, PlayerEvents, playable,
 };
+use semaphore_core::servers::ServerId;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -203,11 +203,7 @@ pub struct Players {
 }
 
 impl Players {
-    pub fn new(
-        server: ServerId,
-        opener: Rc<dyn PlayerOpener>,
-        frames: Arc<VideoFrames>,
-    ) -> Self {
+    pub fn new(server: ServerId, opener: Rc<dyn PlayerOpener>, frames: Arc<VideoFrames>) -> Self {
         let live = Arc::new(AtomicUsize::new(0));
         let previews = Arc::new(AtomicUsize::new(0));
         let opener = Rc::new(Counting {

@@ -7,10 +7,10 @@
 use super::model::{self, Phase};
 use crate::voice::VideoFrames;
 use gpui_kit::{Context, Nv12Frame, Task};
-use semaphore_core::servers::ServerId;
 use semaphore_core::player::{
     MediaPlayer, PlaybackSource, PlayerEvent, PlayerEvents, PlayerFactory,
 };
+use semaphore_core::servers::ServerId;
 use std::future::Future;
 use std::ops::Range;
 use std::pin::Pin;
