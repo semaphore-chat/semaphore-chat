@@ -36,6 +36,7 @@ export const oidcSettings = ({
       appBrowserLogin: true,
       apiLevel: 1,
       passwordSignIn,
+      deviceLinkSignIn: true,
       // The page's own address: another one would send the browser away.
       oidc: { buttonText, autoLaunch, startUrl: `${window.location.origin}/#/login` },
     } satisfies PublicSettingsResponseDto),
