@@ -6,6 +6,7 @@ use crate::kit::{AppFrame, PhonePane, ThreeIslands};
 use crate::shell::lounge::{DockCommunity, DockCurrent, DockStatus, ShellDock};
 use crate::stories::Story;
 use crate::theme::{self, DEFAULT_BASE, SemTheme, ThemeInput};
+use semaphore_core::model::{Conversation, NotificationRow};
 use semaphore_core::model::{
     DmList, ErrorView, LoadState, NotificationKind, NotificationList, Profile, ProfileView,
 };

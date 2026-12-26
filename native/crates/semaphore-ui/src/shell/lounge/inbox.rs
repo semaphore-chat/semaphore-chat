@@ -29,8 +29,8 @@ use gpui_kit::*;
 use jiff::ToSpan as _;
 use semaphore_core::inbox::{MENTIONS_FAILED, MESSAGES_FAILED, dm_preview};
 use semaphore_core::model::{
-    Conversation, DmList, DmPresence, DmRow, LoadState, MessageLink, NotificationList,
-    NotificationRow, ProfileView, UserView, VoiceRoom, VoiceStatus, VoiceView,
+    DmList, DmPresence, DmRow, LoadState, MessageLink, NotificationList, ProfileView, UserView,
+    VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_design::lounge::ICON_SM;
 use semaphore_design::{LoungeIcon, person_colour};

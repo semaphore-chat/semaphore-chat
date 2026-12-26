@@ -5,6 +5,7 @@ use crate::dms::rig::{Rig, rig};
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
+use semaphore_core::model::NotificationRow;
 use semaphore_core::model::{Conversation, DmPreview, NotificationKind};
 
 const NOW: i64 = 1_793_895_120_000; // 2026-11-05 16:12 UTC
