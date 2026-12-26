@@ -8256,6 +8256,13 @@ pub mod types {
     pub struct TestPushResponseDto {
         pub failed: i64,
         pub message: ::std::string::String,
+        ///HTTP status the push service refused the notification with, if any.
+        #[serde(
+            rename = "pushServiceStatusCode",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub push_service_status_code: ::std::option::Option<i64>,
         pub sent: i64,
         pub success: bool,
     }
