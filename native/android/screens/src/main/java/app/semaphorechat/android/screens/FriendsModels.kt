@@ -53,22 +53,29 @@ object FriendsText {
         FriendsTab.Blocked -> "Blocked"
     }
 
+    // Core's words (`friends_empty_words` and the rest), pinned to it in SharedWordingTest.
     fun emptyTitle(tab: FriendsTab) = when (tab) {
-        FriendsTab.Online -> "No one's around"
+        FriendsTab.Online -> "No friends online"
         FriendsTab.All -> "No friends yet"
         FriendsTab.Pending -> "No pending requests"
-        FriendsTab.Blocked -> "No one blocked"
+        FriendsTab.Blocked -> "You haven't blocked anyone"
     }
 
     fun emptyBody(tab: FriendsTab) = when (tab) {
-        FriendsTab.Online -> "Friends who are online show up here."
+        FriendsTab.Online -> "Nobody's around right now. Friends show up here when they come online."
         FriendsTab.All -> "Add someone by their username and they'll show up here once they accept."
-        FriendsTab.Pending -> "Requests you send or get wait here until they're answered."
-        FriendsTab.Blocked -> "People you block can't message you or send you requests."
+        FriendsTab.Pending -> "Requests you send and receive wait here until someone answers."
+        FriendsTab.Blocked -> "People you block show up here. You can unblock them at any time."
     }
 
-    /** No friend's name or username has [query] in it. */
-    fun noMatch(query: String) = "No friends match \"${query.trim()}\"."
+    fun searchPlaceholder(tab: FriendsTab) = when (tab) {
+        FriendsTab.Online, FriendsTab.All -> SEARCH
+        FriendsTab.Pending -> "Search requests"
+        FriendsTab.Blocked -> "Search blocked users"
+    }
+
+    /** A search that left the tab with nothing. */
+    fun noMatch(query: String) = "No one matches \u201c${query.trim()}\u201d."
 
     /** The inbox entry's line: how many friends are online ("0 online" too); waiting requests are its badge. */
     fun entryLine(summary: FriendsSummary): String = "${summary.online} online"
@@ -112,9 +119,10 @@ data class FriendsData(
     val incoming: List<RequestItem> = emptyList(),
     val outgoing: List<RequestItem> = emptyList(),
     val blocked: List<BlockedItem> = emptyList(),
-) {
-    val summary: FriendsSummary get() = FriendsSummary(online = friends.count { it.online }, incoming = incoming.size)
-}
+    /** Where the reader stands with everyone on these lists, by user id (core's `friend_ties`). */
+    val relations: Map<String, Relation> = emptyMap(),
+    val summary: FriendsSummary = FriendsSummary(),
+)
 
 /** The inbox entry: friends online, and requests waiting on you (its badge). */
 data class FriendsSummary(val online: Int = 0, val incoming: Int = 0)
@@ -124,27 +132,13 @@ data class FriendsModel(
     val tab: FriendsTab = FriendsTab.Online,
     val query: String = "",
     val data: Load<FriendsData> = Load.Loading,
+    /** What [tab] lists with [query] applied, in core's order (`friends_list`). */
+    val shown: FriendsData = (data as? Load.Ready)?.value ?: FriendsData(),
+    /** The tab whose empty state [tab] shows (core's `friends_empty_face`): All's for Online with no friends. */
+    val emptyFace: FriendsTab = tab,
     /** The last action the server refused, until the next one. */
     val error: String? = null,
 )
-
-/** Whether [person] matches the list's search: their name or username, any case (the desktop's `matches`). */
-fun matchesFriend(person: FriendPerson, query: String): Boolean {
-    val wanted = query.trim().lowercase()
-    if (wanted.isEmpty()) return true
-    return person.name.lowercase().contains(wanted) || person.username.lowercase().contains(wanted)
-}
-
-/** The friends a tab lists, filtered by [query]: Online keeps the online ones; online first, then by name. */
-fun shownFriends(tab: FriendsTab, data: FriendsData, query: String): List<FriendItem> {
-    val friends = when (tab) {
-        FriendsTab.Online -> data.friends.filter { it.online }
-        FriendsTab.All -> data.friends
-        else -> emptyList()
-    }
-    return friends.filter { matchesFriend(it.person, query) }
-        .sortedWith(compareByDescending<FriendItem> { it.online }.thenBy { it.person.name.lowercase() })
-}
 
 /** Whether the tab has nothing at all to list (before any search). */
 fun tabIsEmpty(tab: FriendsTab, data: FriendsData): Boolean = when (tab) {
@@ -164,15 +158,9 @@ sealed interface Relation {
     data object Blocked : Relation
 }
 
-/** [userId]'s relation to the reader [meId]: blocked first (blocking ends the rest), then friends, then requests. */
-fun relationOf(userId: String, meId: String?, data: FriendsData): Relation {
-    if (userId == meId) return Relation.Me
-    if (data.blocked.any { it.person.id == userId }) return Relation.Blocked
-    data.friends.firstOrNull { it.person.id == userId }?.let { return Relation.Friends(it.friendshipId) }
-    data.incoming.firstOrNull { it.person.id == userId }?.let { return Relation.Received(it.friendshipId) }
-    data.outgoing.firstOrNull { it.person.id == userId }?.let { return Relation.Sent(it.friendshipId) }
-    return Relation.None
-}
+/** [userId]'s relation to the reader [meId]. */
+fun relationOf(userId: String, meId: String?, data: FriendsData): Relation =
+    if (userId == meId) Relation.Me else data.relations[userId] ?: Relation.None
 
 /** [userId] as the friends lists know them (a friend, a request either way, or blocked), else null. */
 fun personIn(userId: String, data: FriendsData): FriendPerson? =

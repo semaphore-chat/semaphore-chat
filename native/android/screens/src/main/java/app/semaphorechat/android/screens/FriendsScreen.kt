@@ -165,28 +165,32 @@ private fun FriendsSkeleton() {
 
 @Composable
 private fun ColumnScope.FriendsBody(model: FriendsModel, data: FriendsData, actions: FriendsActions) {
-    val searchable = model.tab == FriendsTab.Online || model.tab == FriendsTab.All
     if (tabIsEmpty(model.tab, data)) {
-        Empty(FriendsText.emptyTitle(model.tab), FriendsText.emptyBody(model.tab))
-        if (model.tab == FriendsTab.All || model.tab == FriendsTab.Pending) {
+        val face = model.emptyFace
+        Empty(FriendsText.emptyTitle(face), FriendsText.emptyBody(face))
+        if (face == FriendsTab.All || face == FriendsTab.Pending) {
             Button(FriendsText.ADD_FRIEND, onClick = actions.onAddFriend, variant = ButtonVariant.Primary, startIcon = Icons.UserPlus)
         }
         return
     }
-    if (searchable) {
-        TextField(
-            value = model.query,
-            onValueChange = actions.onQuery,
-            label = FriendsText.SEARCH,
-            labelHidden = true,
-            placeholder = FriendsText.SEARCH,
-            shape = TextFieldShape.Round,
-            type = TextFieldType.Search,
-            startIcon = Icons.Search,
-        )
+    val placeholder = FriendsText.searchPlaceholder(model.tab)
+    TextField(
+        value = model.query,
+        onValueChange = actions.onQuery,
+        label = placeholder,
+        labelHidden = true,
+        placeholder = placeholder,
+        shape = TextFieldShape.Round,
+        type = TextFieldType.Search,
+        startIcon = Icons.Search,
+    )
+    val shown = model.shown
+    val nothing = when (model.tab) {
+        FriendsTab.Online, FriendsTab.All -> shown.friends.isEmpty()
+        FriendsTab.Pending -> shown.incoming.isEmpty() && shown.outgoing.isEmpty()
+        FriendsTab.Blocked -> shown.blocked.isEmpty()
     }
-    val friends = if (searchable) shownFriends(model.tab, data, model.query) else emptyList()
-    if (searchable && friends.isEmpty()) {
+    if (nothing) {
         Empty(FriendsText.noMatch(model.query), null)
         return
     }
@@ -195,12 +199,12 @@ private fun ColumnScope.FriendsBody(model: FriendsModel, data: FriendsData, acti
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
         when (model.tab) {
-            FriendsTab.Online, FriendsTab.All -> items(friends, key = { it.friendshipId }) { FriendRow(it, actions) }
+            FriendsTab.Online, FriendsTab.All -> items(shown.friends, key = { it.friendshipId }) { FriendRow(it, actions) }
             FriendsTab.Pending -> {
-                requests(FriendsText.INCOMING, data.incoming, incoming = true, actions)
-                requests(FriendsText.OUTGOING, data.outgoing, incoming = false, actions)
+                requests(FriendsText.INCOMING, shown.incoming, incoming = true, actions)
+                requests(FriendsText.OUTGOING, shown.outgoing, incoming = false, actions)
             }
-            FriendsTab.Blocked -> items(data.blocked, key = { it.person.id }) { BlockedRow(it, actions) }
+            FriendsTab.Blocked -> items(shown.blocked, key = { it.person.id }) { BlockedRow(it, actions) }
         }
     }
 }

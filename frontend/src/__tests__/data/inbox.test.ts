@@ -174,7 +174,7 @@ describe('toDmConversation', () => {
 });
 
 describe('mentions', () => {
-  it('keeps every notification but direct messages (the Messages tab has those)', () => {
+  it("keeps every notification but a DM's (the Messages tab has those), thread replies included", () => {
     expect(isMentionNotification(notification())).toBe(true);
     expect(isMentionNotification(notification({ type: 'THREAD_REPLY' }))).toBe(true);
     expect(isMentionNotification(notification({ type: 'CHANNEL_MESSAGE' }))).toBe(true);
@@ -182,6 +182,27 @@ describe('mentions', () => {
     expect(isMentionNotification(notification({ type: 'DIRECT_MESSAGE', channelId: null, directMessageGroupId: 'dm-1' }))).toBe(false);
     // A mention inside a DM is that DM's unread, counted once.
     expect(isMentionNotification(notification({ channelId: null, directMessageGroupId: 'dm-1' }))).toBe(false);
+    // Except a thread reply, which the DM's unread count skips.
+    expect(isMentionNotification(notification({ type: 'THREAD_REPLY', channelId: null, directMessageGroupId: 'dm-1' }))).toBe(true);
+  });
+
+  it('a thread reply in a DM: no channel to name, and the conversation at the thread parent', () => {
+    const inDm = { type: 'THREAD_REPLY', communityId: null, channelId: null, channelName: null, directMessageGroupId: 'dm-1' } as const;
+    const reply = toInboxMention(notification({ ...inDm, parentMessageId: 'p-1' }));
+    expect(reply.title).toBe('aiko replied in a thread');
+    expect(reply.isMention).toBe(false);
+    expect(reply.path).toBe('/direct-messages/dm-1?highlight=p-1');
+    expect(toInboxMention(notification({ ...inDm, parentMessageId: null })).path).toBe('/direct-messages/dm-1');
+  });
+
+  it('a DM thread reply that mentions you comes as a DIRECT_MESSAGE with its parent: listed, as a thread reply', () => {
+    const sent = notification({ type: 'DIRECT_MESSAGE', communityId: null, channelId: null, channelName: null, directMessageGroupId: 'dm-1', parentMessageId: 'p-1', message: null });
+    expect(isMentionNotification(sent)).toBe(true);
+    const row = toInboxMention(sent);
+    expect(row.title).toBe('aiko replied in a thread');
+    expect(row.preview).toBe('Replied in a thread');
+    expect(row.path).toBe('/direct-messages/dm-1?highlight=p-1');
+    expect(row.isMention).toBe(false);
   });
 
   it('a mention: "aiko in #general", its words, and the chat jumped to the message', () => {

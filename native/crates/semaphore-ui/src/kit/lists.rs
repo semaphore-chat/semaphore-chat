@@ -153,6 +153,7 @@ pub struct ListRow {
     disabled: bool,
     primary_colour: Option<Hsla>,
     primary_suffix: Option<SharedString>,
+    primary_keep: Option<SharedString>,
     label: Option<SharedString>,
     chevron: bool,
     busy: bool,
@@ -183,6 +184,7 @@ impl ListRow {
             disabled: false,
             primary_colour: None,
             primary_suffix: None,
+            primary_keep: None,
             label: None,
             chevron: false,
             busy: false,
@@ -250,6 +252,13 @@ impl ListRow {
     /// The rest of the main line in the row's own ink (" · 14:05" after a coloured name).
     pub fn primary_suffix(mut self, suffix: impl Into<SharedString>) -> Self {
         self.primary_suffix = Some(suffix.into());
+        self
+    }
+
+    /// What follows the main line and is never cut ("+ 12" after a group's names): the main
+    /// line gives way to it.
+    pub fn primary_keep(mut self, keep: impl Into<SharedString>) -> Self {
+        self.primary_keep = Some(keep.into());
         self
     }
 
@@ -333,8 +342,12 @@ impl RenderOnce for ListRow {
             Some(suffix) => format!("{}{suffix}", self.primary).into(),
             None => self.primary.clone(),
         };
+        let spoken: SharedString = match &self.primary_keep {
+            Some(keep) => format!("{primary} {keep}").into(),
+            None => primary.clone(),
+        };
         let (name, description) = row_name(
-            &primary,
+            &spoken,
             self.secondary.as_deref(),
             self.label.as_deref().filter(|_| interactive),
             self.unread && !self.selected,
@@ -387,18 +400,39 @@ impl RenderOnce for ListRow {
                     .into_any_element(),
             );
         }
+        let line = type_box(weight)
+            .child(StyledText::new(primary).with_highlights(primary_ink))
+            .truncate()
+            .text_color(paint.primary);
+        let line = match self.primary_keep {
+            None => line.into_any_element(),
+            Some(keep) => div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_XS))
+                .min_w_0()
+                .child(line.min_w_0())
+                .child(
+                    div()
+                        .id(ElementId::Name(format!("{}-keep", self.id).into()))
+                        .test_support()
+                        .flex_shrink_0()
+                        .child(
+                            type_box(weight)
+                                .child(keep)
+                                .whitespace_nowrap()
+                                .text_color(paint.secondary),
+                        ),
+                )
+                .into_any_element(),
+        };
         children.push(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(
-                    type_box(weight)
-                        .child(StyledText::new(primary).with_highlights(primary_ink))
-                        .truncate()
-                        .text_color(paint.primary),
-                )
+                .child(line)
                 .children(self.secondary.clone().map(|secondary| {
                     type_text(t::TEXT_META, secondary)
                         .truncate()

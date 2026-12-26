@@ -37,6 +37,7 @@ class FriendsScreenTest {
         incoming = listOf(RequestItem("r-sam", sam)),
         outgoing = listOf(RequestItem("r-noor", noor)),
         blocked = listOf(BlockedItem(FriendPerson("u-eve", "Eve", "eve"))),
+        relations = mapOf("u-ava" to Relation.Friends("f-ava"), "u-sam" to Relation.Received("r-sam")),
     )
 
     private fun themed(content: @androidx.compose.runtime.Composable () -> Unit) =
@@ -113,6 +114,14 @@ class FriendsScreenTest {
         rule.onNodeWithText(FriendsText.emptyTitle(FriendsTab.All)).assertExists()
         rule.onNodeWithText(FriendsText.ADD_FRIEND).performClick()
         assertEquals(1, added)
+    }
+
+    @Test
+    fun onlineWithNoFriendsAtAllSaysAllsWordsAndOffersAddFriend() {
+        val model = FriendsModel(FriendsTab.Online, data = Load.Ready(FriendsData()), emptyFace = FriendsTab.All)
+        themed { FriendsScreen(model, FriendsActions()) }
+        rule.onNodeWithText(FriendsText.emptyTitle(FriendsTab.All)).assertExists()
+        rule.onNodeWithText(FriendsText.ADD_FRIEND).assertExists()
     }
 
     @Test

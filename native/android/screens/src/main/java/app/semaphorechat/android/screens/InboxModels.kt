@@ -26,8 +26,6 @@ object InboxText {
     const val MENTIONS_FAILED = "Couldn't load mentions"
     const val TRY_AGAIN = "Try again"
     const val NO_MESSAGES_YET = "No messages yet"
-    const val CONVERSATION = "Conversation"
-    const val GROUP_CHAT = "Group Chat"
     const val SOMEONE = "Someone"
     const val LIST_TAG = "inbox-list"
     const val LOADING_MORE = "Loading older mentions"
@@ -68,12 +66,12 @@ data class DmPerson(val id: String, val name: String, val avatarFileId: String? 
 /** A conversation as an inbox row (the web's `DmConversation`). */
 data class DmItem(
     val id: String,
-    /** The group's name, or the people's ([dmName]). */
+    /** The group's name, or the people's (core's words). */
     val name: String,
     val isGroup: Boolean,
     /** Everyone in it but the reader. */
     val people: List<DmPerson>,
-    /** "You: see you then", "Ava: sounds good", or the words alone in a 1:1; null with no messages. */
+    /** Core's line ("You: see you then", or the words alone in a 1:1); null with no messages. */
     val preview: String?,
     /** The newest message's time, for the row and the order; null with no messages. */
     val atMs: Long?,
@@ -85,9 +83,6 @@ data class DmItem(
     /** This phone is in the conversation's call. */
     val inCall: Boolean = false,
 )
-
-/** What kind of notification a mention row is (core's `NotificationKind`, less DMs and calls). */
-enum class MentionKind { Mention, Everyone, ThreadReply, ChannelMessage }
 
 /** A notification as a Mentions row (the web's `InboxMention`). */
 data class MentionItem(
@@ -141,6 +136,8 @@ data class InboxModel(
     val mentions: Load<List<MentionItem>> = Load.Loading,
     /** "Mark all read" is on its way. */
     val markingAll: Boolean = false,
+    /** The All tab's row keys, newest first (core's `inbox_lines`); the other tabs are its parts. */
+    val order: List<String> = emptyList(),
     /** Core has older notifications to page in (the Mentions and All tabs read them near their end). */
     val hasMore: Boolean = false,
     /** A page of older notifications is on its way. */
@@ -168,11 +165,12 @@ data class MentionOptions(
 /** The tab reads older notifications at its end: Mentions and All (as desktop), not Messages. */
 fun InboxModel.pages(): Boolean = tab != InboxTab.Messages && (hasMore || loadingMore || moreFailed != null)
 
-/** The rows a tab shows, newest first (All merges both lists), as the web's `inboxRows`. */
-fun inboxRows(tab: InboxTab, dms: List<DmItem>, mentions: List<MentionItem>): List<InboxRowItem> {
+/** The rows a tab shows, in core's [order] (newest first; All merges both lists). */
+fun inboxRows(tab: InboxTab, dms: List<DmItem>, mentions: List<MentionItem>, order: List<String>): List<InboxRowItem> {
     val dmRows = if (tab == InboxTab.Mentions) emptyList() else dms.map { InboxRowItem.Dm(it) }
     val mentionRows = if (tab == InboxTab.Messages) emptyList() else mentions.map { InboxRowItem.Mention(it) }
-    return (dmRows + mentionRows).sortedByDescending { it.atMs }
+    val rank = order.withIndex().associate { it.value to it.index }
+    return (dmRows + mentionRows).sortedBy { rank[it.key] ?: Int.MAX_VALUE }
 }
 
 /**
@@ -189,40 +187,11 @@ fun inboxFace(model: InboxModel): Load<List<InboxRowItem>> {
     if (loads.any { it is Load.Loading }) return Load.Loading
     val dms = (model.dms as? Load.Ready)?.value.orEmpty()
     val mentions = (model.mentions as? Load.Ready)?.value.orEmpty()
-    return Load.Ready(inboxRows(model.tab, dms, mentions))
+    return Load.Ready(inboxRows(model.tab, dms, mentions, model.order))
 }
 
 /** The failure's title, for the tab that shows it. */
 fun inboxFailedTitle(tab: InboxTab): String = if (tab == InboxTab.Mentions) InboxText.MENTIONS_FAILED else InboxText.DMS_FAILED
-
-/**
- * A conversation's name (the web's `getCompactDmName`): its own name if it has one, the other
- * person in a 1:1, and up to three names in a group, then "A, B + 12".
- */
-fun dmName(groupName: String?, isGroup: Boolean, people: List<String>): String {
-    groupName?.takeIf { it.isNotBlank() }?.let { return it }
-    if (people.isEmpty()) return if (isGroup) InboxText.GROUP_CHAT else InboxText.CONVERSATION
-    if (!isGroup) return people.first()
-    if (people.size <= DM_FULL_NAMES) return people.joinToString(", ")
-    return people.take(DM_COLLAPSED_NAMES).joinToString(", ") + " + ${people.size - DM_COLLAPSED_NAMES}"
-}
-
-private const val DM_FULL_NAMES = 3
-private const val DM_COLLAPSED_NAMES = 2
-
-/**
- * A conversation row's last line (the web's `toDmConversation`): in a group the author first
- * ("You: ", "Ava: "), the words alone in a 1:1; "Message" for a message with no words (a file).
- */
-fun dmPreview(text: String, authorId: String, meId: String?, isGroup: Boolean, people: List<DmPerson>): String {
-    val words = text.ifBlank { "Message" }
-    if (!isGroup) return words
-    val prefix = when {
-        authorId == meId -> "You: "
-        else -> people.firstOrNull { it.id == authorId }?.let { "${it.name}: " }.orEmpty()
-    }
-    return prefix + words
-}
 
 /** "2 new messages, online": what a conversation row's trailing slot and avatar say, for its name. */
 fun dmTrailingLabel(dm: DmItem): String? = listOfNotNull(
@@ -235,31 +204,6 @@ fun dmTrailingLabel(dm: DmItem): String? = listOfNotNull(
         else -> "online"
     },
 ).joinToString(", ").ifEmpty { null }
-
-/** What a notification says happened, when it has no words of its own (the web's `TYPE_LINE`). */
-fun mentionTypeLine(kind: MentionKind): String = when (kind) {
-    MentionKind.Mention -> "Mentioned you"
-    MentionKind.Everyone -> "Mentioned everyone"
-    MentionKind.ThreadReply -> "Replied in a thread"
-    MentionKind.ChannelMessage -> "New message"
-}
-
-/** A mention row's title (the web's `toInboxMention`): "aiko in #general", "aiko replied in #general". */
-fun mentionTitle(author: String?, channelName: String?, kind: MentionKind): String {
-    val who = author ?: InboxText.SOMEONE
-    if (channelName.isNullOrBlank()) return "$who ${mentionTypeLine(kind).lowercase()}"
-    return if (kind == MentionKind.ThreadReply) "$who replied in #$channelName" else "$who in #$channelName"
-}
-
-/**
- * The line under the title: the message. An `@here` or `@channel` says so first, since the title has
- * no room for it beside the channel's name.
- */
-fun mentionPreview(preview: String, channelName: String?, kind: MentionKind): String = when {
-    preview.isBlank() -> mentionTypeLine(kind)
-    kind == MentionKind.Everyone && !channelName.isNullOrBlank() -> "${mentionTypeLine(kind)}: $preview"
-    else -> preview
-}
 
 /** A conversation's header in its chat: the people's avatars and its subtitle. */
 data class DmHeaderModel(

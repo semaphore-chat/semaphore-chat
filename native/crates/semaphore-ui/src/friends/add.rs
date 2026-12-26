@@ -17,7 +17,8 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{ErrorView, FriendsView, UserView};
+use semaphore_core::friends::{ADD_IDLE, tie_with};
+use semaphore_core::model::{ErrorView, FriendsView, FriendshipState, UserView};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{ICON_SM, RADIUS_FULL};
 
@@ -76,21 +77,26 @@ pub enum MatchState {
 /// (`relationshipMap`), then a request the server took (`sent`, until the requests are read again)
 /// and one on its way (`sending`).
 pub fn match_state(view: &FriendsView, user_id: &str, sending: bool, sent: bool) -> MatchState {
-    if let Some(row) = view.blocked.iter().find(|row| row.user.id == user_id) {
-        return MatchState::Blocked { busy: row.busy };
-    }
-    if view.friends.iter().any(|row| row.user.id == user_id) {
-        return MatchState::Friends;
-    }
-    if let Some(row) = view.incoming.iter().find(|row| row.user.id == user_id) {
-        return MatchState::RequestReceived {
-            friendship_id: row.friendship_id.clone(),
-        };
-    }
-    if let Some(row) = view.outgoing.iter().find(|row| row.user.id == user_id) {
-        return MatchState::RequestSent {
-            friendship_id: Some(row.friendship_id.clone()),
-        };
+    if let Some(tie) = tie_with(view, user_id) {
+        if tie.blocked {
+            let busy = view
+                .blocked
+                .iter()
+                .any(|row| row.user.id == user_id && row.busy);
+            return MatchState::Blocked { busy };
+        }
+        match tie.friendship {
+            FriendshipState::Friends { .. } => return MatchState::Friends,
+            FriendshipState::RequestReceived { friendship_id } => {
+                return MatchState::RequestReceived { friendship_id };
+            }
+            FriendshipState::RequestSent { friendship_id } => {
+                return MatchState::RequestSent {
+                    friendship_id: Some(friendship_id),
+                };
+            }
+            FriendshipState::None => {}
+        }
     }
     if sent {
         return MatchState::RequestSent {
@@ -612,7 +618,7 @@ impl Render for AddFriendForm {
                     "add-friend-empty",
                     LoungeIcon::UserPlus,
                     "Find someone to add",
-                    "Type part of a username. People you add get a request to accept.",
+                    ADD_IDLE,
                     None,
                     cx,
                 ))

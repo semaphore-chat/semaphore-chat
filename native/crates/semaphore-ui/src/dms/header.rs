@@ -1,7 +1,7 @@
 //! The conversation header, after `DMChatHeader.tsx`. US2 adds a group's overflow menu: "Add people"
 //! and "Leave group" (the latter behind a confirm).
 
-use super::names::dm_title;
+use super::names::{dm_name, dm_title};
 use super::{DmHeader, DmHeaderEvent, DmHeaderState};
 use crate::community_settings::common::Confirm;
 use crate::kit::with_tip;
@@ -148,11 +148,34 @@ impl Render for DmHeader {
                 .truncate()
                 .into_any_element(),
             DmHeaderState::Ready(row) => {
-                let title = text(Variant::H6, dm_title(row))
-                    .font_weight(FontWeight(600.))
-                    .text_color(sem.role.text)
+                // The names may be cut; "+ N" never is.
+                let name = dm_name(row);
+                let title = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
                     .min_w_0()
-                    .truncate();
+                    .child(
+                        text(Variant::H6, name.names)
+                            .font_weight(FontWeight(600.))
+                            .text_color(sem.role.text)
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .when(name.extra > 0, |line| {
+                        line.child(
+                            div()
+                                .id("dm-header-extra")
+                                .test_support()
+                                .flex_shrink_0()
+                                .child(
+                                    text(Variant::H6, format!("+ {}", name.extra))
+                                        .whitespace_nowrap()
+                                        .font_weight(FontWeight(600.))
+                                        .text_color(sem.role.text_secondary),
+                                ),
+                        )
+                    });
                 match row.members.first().filter(|_| !row.is_group) {
                     Some(other) => {
                         let user_id = other.id.clone();

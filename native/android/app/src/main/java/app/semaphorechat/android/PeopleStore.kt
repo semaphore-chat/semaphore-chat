@@ -16,7 +16,6 @@ import app.semaphorechat.android.screens.PeopleText
 import app.semaphorechat.android.screens.PickPerson
 import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.SearchStatus
-import app.semaphorechat.android.screens.dmName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +28,7 @@ import kotlinx.coroutines.launch
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.DmPresence
 import uniffi.semaphore.DmRow
+import uniffi.semaphore.dmLabel
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.UserView
@@ -193,7 +193,7 @@ fun dmDetails(row: DmRow, me: UserView?): DmDetailsModel {
         me?.let { DmMember(it.id, personName(it), it.username, you = true, avatarFileId = it.avatarFileId, online = if (row.isGroup) null else true) },
     )
     return DmDetailsModel(
-        name = dmName(row.name, row.isGroup, others.map { it.name }),
+        name = dmLabel(row),
         isGroup = row.isGroup,
         members = members,
     )

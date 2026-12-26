@@ -6,6 +6,7 @@ use crate::kit::{AppFrame, PhonePane, ThreeIslands};
 use crate::shell::lounge::{DockCommunity, DockCurrent, DockStatus, ShellDock};
 use crate::stories::Story;
 use crate::theme::{self, DEFAULT_BASE, SemTheme, ThemeInput};
+use semaphore_core::model::{Conversation, NotificationRow};
 use semaphore_core::model::{
     DmList, ErrorView, LoadState, NotificationKind, NotificationList, Profile, ProfileView,
 };
@@ -358,6 +359,29 @@ fn with_unnamed_group() -> Vec<DmRow> {
     all
 }
 
+/// An unnamed group of six with names too long for the row: "+ N" stays whole.
+fn with_long_unnamed_group() -> Vec<DmRow> {
+    let members = (1..=5)
+        .map(|n| {
+            person(
+                &format!("long{n}"),
+                &format!("member{n}"),
+                &format!("Somebody With A Long Name {n}"),
+            )
+        })
+        .collect();
+    let mut all = conversations();
+    all.push(dm(
+        "dm-long-unnamed",
+        None,
+        members,
+        Some(("u-long1", "who's in?", NOW - MINUTE)),
+        0,
+        false,
+    ));
+    all
+}
+
 fn base() -> Scene {
     Scene {
         mode: Mode::Dark,
@@ -673,6 +697,10 @@ pub(crate) fn stories() -> Vec<Story> {
         })),
         story!("shell-inbox-long-names", || Scene {
             dms: long_names(),
+            ..base()
+        }),
+        story!("shell-inbox-long-group", || Scene {
+            dms: with_long_unnamed_group(),
             ..base()
         }),
         story!("shell-inbox-long-names-light", || light(Scene {

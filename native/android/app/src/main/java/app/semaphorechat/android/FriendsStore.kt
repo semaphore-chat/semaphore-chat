@@ -15,6 +15,7 @@ import app.semaphorechat.android.screens.FriendItem
 import app.semaphorechat.android.screens.FriendPerson
 import app.semaphorechat.android.screens.FriendsData
 import app.semaphorechat.android.screens.FriendsModel
+import app.semaphorechat.android.screens.Relation
 import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.FriendsTab
 import app.semaphorechat.android.screens.Load
@@ -31,6 +32,16 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.FriendsView
+import uniffi.semaphore.BlockedRow
+import uniffi.semaphore.FriendRequestRow
+import uniffi.semaphore.FriendRow
+import uniffi.semaphore.FriendsTab as CoreFriendsTab
+import uniffi.semaphore.FriendshipState
+import uniffi.semaphore.Tie
+import uniffi.semaphore.friendTies
+import uniffi.semaphore.friendsEmptyFace
+import uniffi.semaphore.friendsList
+import uniffi.semaphore.friendsOnlineCount
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.UserView
@@ -66,13 +77,61 @@ class CoreFriends(private val core: SemaphoreCoreInterface) : FriendsBackend {
 
 fun friendPerson(user: UserView): FriendPerson = FriendPerson(user.id, personName(user), user.username, user.avatarFileId)
 
+private fun friendItem(row: FriendRow) =
+    FriendItem(row.friendshipId, friendPerson(row.user), row.online, row.status, row.busy, idle = row.idle)
+
+private fun requestItem(row: FriendRequestRow) = RequestItem(row.friendshipId, friendPerson(row.user), row.busy)
+
+private fun blockedItem(row: BlockedRow) = BlockedItem(friendPerson(row.user), row.busy)
+
+/** Core's tie with someone as their profile and the add search offer it. */
+private fun relation(tie: Tie): Relation = if (tie.blocked) {
+    Relation.Blocked
+} else {
+    when (val state = tie.friendship) {
+        FriendshipState.None -> Relation.None
+        is FriendshipState.Friends -> Relation.Friends(state.friendshipId)
+        is FriendshipState.RequestSent -> Relation.Sent(state.friendshipId)
+        is FriendshipState.RequestReceived -> Relation.Received(state.friendshipId)
+    }
+}
+
+private fun coreTab(tab: FriendsTab) = when (tab) {
+    FriendsTab.Online -> CoreFriendsTab.ONLINE
+    FriendsTab.All -> CoreFriendsTab.ALL
+    FriendsTab.Pending -> CoreFriendsTab.PENDING
+    FriendsTab.Blocked -> CoreFriendsTab.BLOCKED
+}
+
+/** The tab whose empty state [tab] shows of [view] (core's `friends_empty_face`). */
+fun emptyFace(view: FriendsView, tab: FriendsTab): FriendsTab =
+    when (friendsEmptyFace(coreTab(tab), view.friends.isNotEmpty())) {
+        CoreFriendsTab.ONLINE -> FriendsTab.Online
+        CoreFriendsTab.ALL -> FriendsTab.All
+        CoreFriendsTab.PENDING -> FriendsTab.Pending
+        CoreFriendsTab.BLOCKED -> FriendsTab.Blocked
+    }
+
+/** What [tab] lists of [view] with [query] applied, in core's order. */
+fun shownData(view: FriendsView, tab: FriendsTab, query: String): FriendsData {
+    val list = friendsList(view, coreTab(tab), query)
+    return FriendsData(
+        friends = list.friends.map(::friendItem),
+        incoming = list.incoming.map(::requestItem),
+        outgoing = list.outgoing.map(::requestItem),
+        blocked = list.blocked.map(::blockedItem),
+    )
+}
+
 /** Core's friends view as the screen's lists: what it has wins over a reload or a failure, as the inbox's lists. */
 fun friendsData(view: FriendsView): Load<FriendsData> {
     val data = FriendsData(
-        friends = view.friends.map { FriendItem(it.friendshipId, friendPerson(it.user), it.online, it.status, it.busy, idle = it.idle) },
-        incoming = view.incoming.map { RequestItem(it.friendshipId, friendPerson(it.user), it.busy) },
-        outgoing = view.outgoing.map { RequestItem(it.friendshipId, friendPerson(it.user), it.busy) },
-        blocked = view.blocked.map { BlockedItem(friendPerson(it.user), it.busy) },
+        friends = view.friends.map(::friendItem),
+        incoming = view.incoming.map(::requestItem),
+        outgoing = view.outgoing.map(::requestItem),
+        blocked = view.blocked.map(::blockedItem),
+        relations = friendTies(view).associate { it.userId to relation(it) },
+        summary = FriendsSummary(online = friendsOnlineCount(view).toInt(), incoming = view.incoming.size),
     )
     val nothing = data.friends.isEmpty() && data.incoming.isEmpty() && data.outgoing.isEmpty() && data.blocked.isEmpty()
     return when (val state = view.state) {
@@ -111,12 +170,19 @@ class FriendsStore(
     private val profileErrorState = MutableStateFlow<ProfileFriendError?>(null)
     private var search: Job? = null
 
+    /** Held by everything that changes what is listed: the tab, the search, the lists. */
+    private val listing = Any()
+
     /** Bumped at sign-out: an action started before then writes nothing. */
     private val session = AtomicInteger()
     private val running = ConcurrentHashMap.newKeySet<Job>()
 
     @Volatile
     private var watched = false
+
+    /** The lists last read, which the tab and the search are applied to. */
+    @Volatile
+    private var view: FriendsView? = null
 
     val model: StateFlow<FriendsModel> = modelState
     val add: StateFlow<AddFriendModel> = addState
@@ -137,23 +203,38 @@ class FriendsStore(
     fun refresh(signedIn: Boolean, changed: Boolean) {
         if (!signedIn) {
             watched = false
+            view = null
             session.incrementAndGet()
             search?.cancel()
             running.forEach { it.cancel() }
-            modelState.value = FriendsModel()
+            synchronized(listing) { modelState.value = FriendsModel() }
             addState.value = AddFriendModel()
             confirmState.value = FriendConfirmState()
             profileErrorState.value = null
             return
         }
         if (!watched || !changed) return
-        val data = friendsData(backend.friends())
-        modelState.update { it.copy(data = data) }
+        val read = backend.friends()
+        view = read
+        val data = friendsData(read)
+        relist { it.copy(data = data) }
     }
 
-    fun setTab(tab: FriendsTab) = modelState.update { it.copy(tab = tab) }
+    /**
+     * Applies [change] to the tab, the search or the lists and works out once what they list: the
+     * whole view goes over to core for it, so not inside [update], which may run again.
+     */
+    private fun relist(change: (FriendsModel) -> FriendsModel) = synchronized(listing) {
+        val next = change(modelState.value)
+        val read = view
+        val shown = read?.let { shownData(it, next.tab, next.query) } ?: FriendsData()
+        val face = read?.let { emptyFace(it, next.tab) } ?: next.tab
+        modelState.update { it.copy(tab = next.tab, query = next.query, data = next.data, shown = shown, emptyFace = face) }
+    }
 
-    fun setQuery(query: String) = modelState.update { it.copy(query = query) }
+    fun setTab(tab: FriendsTab) = relist { it.copy(tab = tab) }
+
+    fun setQuery(query: String) = relist { it.copy(query = query) }
 
     fun dismissError() = modelState.update { it.copy(error = null) }
 

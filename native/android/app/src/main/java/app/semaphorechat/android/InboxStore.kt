@@ -17,23 +17,20 @@ import app.semaphorechat.android.screens.InboxText
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.MentionItem
 import app.semaphorechat.android.screens.MentionAction
-import app.semaphorechat.android.screens.MentionKind
 import app.semaphorechat.android.screens.MentionOptions
-import app.semaphorechat.android.screens.dmName
-import app.semaphorechat.android.screens.dmPreview
-import app.semaphorechat.android.screens.mentionTitle
-import app.semaphorechat.android.screens.mentionPreview
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.DmLines
 import uniffi.semaphore.DmList
+import uniffi.semaphore.InboxLines
+import uniffi.semaphore.MentionItem as CoreMentionItem
+import uniffi.semaphore.inboxLines
 import uniffi.semaphore.DmRow
 import uniffi.semaphore.LoadState
-import uniffi.semaphore.NotificationKind
 import uniffi.semaphore.NotificationList
 import uniffi.semaphore.NotificationRow
 import uniffi.semaphore.RailCounts
@@ -43,22 +40,18 @@ import uniffi.semaphore.UserView
 /** A person's name as the app shows it: the display name, else the username. */
 fun personName(user: UserView): String = user.displayName?.takeIf { it.isNotBlank() } ?: user.username
 
-/** A conversation as its inbox row (the web's `toDmConversation`), for the reader [meId]. */
-fun dmItem(row: DmRow, meId: String?): DmItem {
-    val people = row.members.map { DmPerson(it.id, personName(it), it.avatarFileId) }
-    val last = row.lastMessage
-    return DmItem(
-        id = row.id,
-        name = dmName(row.name, row.isGroup, people.map { it.name }),
-        isGroup = row.isGroup,
-        people = people,
-        preview = last?.let { dmPreview(it.text, it.authorId, meId, row.isGroup, people) },
-        atMs = last?.sentAtMs,
-        unread = row.unread.toInt(),
-        online = if (row.isGroup) null else row.online,
-        idle = if (row.isGroup) false else row.idle,
-    )
-}
+/** A conversation as its inbox row, from the row and core's [lines] for it. */
+fun dmItem(row: DmRow, lines: DmLines): DmItem = DmItem(
+    id = row.id,
+    name = lines.title,
+    isGroup = row.isGroup,
+    people = row.members.zip(lines.names) { member, name -> DmPerson(member.id, name, member.avatarFileId) },
+    preview = lines.preview,
+    atMs = row.lastMessage?.sentAtMs,
+    unread = row.unread.toInt(),
+    online = if (row.isGroup) null else row.online,
+    idle = if (row.isGroup) false else row.idle,
+)
 
 /** [inbox] with the conversation whose call this phone is in ([dmId]) marked. */
 fun markingCall(inbox: InboxModel, dmId: String?): InboxModel {
@@ -75,36 +68,16 @@ fun dmHeader(row: DmRow): DmHeaderModel = DmHeaderModel(
     idle = if (row.isGroup) false else row.idle,
 )
 
-/**
- * Whether a notification belongs on the Mentions tab (the web's `isMentionNotification`): all but
- * direct messages, which are the Messages tab's, and calls, which the inbox does not list.
- */
-fun isMentionNotification(row: NotificationRow): Boolean =
-    row.kind != NotificationKind.DIRECT_MESSAGE &&
-        row.kind != NotificationKind.INCOMING_CALL &&
-        row.link.conversation !is Conversation.DirectMessage
-
-/** A notification as a Mentions row (the web's `toInboxMention`). */
-fun mentionItem(row: NotificationRow): MentionItem {
-    val kind = when (row.kind) {
-        NotificationKind.MENTION -> MentionKind.Mention
-        NotificationKind.MENTION_EVERYONE -> MentionKind.Everyone
-        NotificationKind.THREAD_REPLY -> MentionKind.ThreadReply
-        else -> MentionKind.ChannelMessage
-    }
-    // A notification with no author is the server's own: "Someone", with no avatar of a person.
-    val author = row.author.takeIf { it.id.isNotEmpty() }
-    val name = author?.let(::personName)
-    return MentionItem(
-        id = row.id,
-        title = mentionTitle(name, row.channelName, kind),
-        preview = mentionPreview(row.preview, row.channelName, kind),
-        author = author?.let { DmPerson(it.id, personName(it), it.avatarFileId) },
-        atMs = row.createdAtMs,
-        read = row.read,
-        isMention = kind == MentionKind.Mention || kind == MentionKind.Everyone,
-    )
-}
+/** Core's Mentions row as the screen's. */
+fun mentionItem(line: CoreMentionItem): MentionItem = MentionItem(
+    id = line.id,
+    title = line.title,
+    preview = line.preview,
+    author = line.author?.let { DmPerson(it.id, personName(it), it.avatarFileId) },
+    atMs = line.atMs,
+    read = line.read,
+    isMention = line.isMention,
+)
 
 /** Core's load state with the rows it has: rows win over a failure or a reload, as the lists elsewhere. */
 fun <T> loadOf(state: LoadState, rows: List<T>): Load<List<T>> = when (state) {
@@ -113,11 +86,11 @@ fun <T> loadOf(state: LoadState, rows: List<T>): Load<List<T>> = when (state) {
     LoadState.Ready -> Load.Ready(rows)
 }
 
-/** The inbox's lists, from core's reads. */
-fun inboxDms(list: DmList, meId: String?): Load<List<DmItem>> = loadOf(list.state, list.rows.map { dmItem(it, meId) })
+/** The inbox's lists, from core's reads and its [lines] for their rows. */
+fun inboxDms(list: DmList, lines: InboxLines): Load<List<DmItem>> = loadOf(list.state, list.rows.zip(lines.dms, ::dmItem))
 
-fun inboxMentions(list: NotificationList): Load<List<MentionItem>> =
-    loadOf(list.state, list.rows.filter(::isMentionNotification).map(::mentionItem))
+fun inboxMentions(list: NotificationList, lines: InboxLines): Load<List<MentionItem>> =
+    loadOf(list.state, lines.mentions.map(::mentionItem))
 
 /** The calls the inbox makes on core; a fake in the unit tests. */
 interface InboxBackend {
@@ -169,6 +142,10 @@ class InboxStore(private val core: InboxBackend, private val scope: CoroutineSco
     @Volatile
     private var watched = false
 
+    /** The rows last read, which core works the lines and their order out from; the collector's. */
+    private var dmRows: List<DmRow> = emptyList()
+    private var notificationRows: List<NotificationRow> = emptyList()
+
     /** Bumped on each sign-out: a call started before it changes nothing after it. */
     @Volatile
     private var session = 0L
@@ -203,6 +180,8 @@ class InboxStore(private val core: InboxBackend, private val scope: CoroutineSco
         if (!signedIn) {
             session++
             watched = false
+            dmRows = emptyList()
+            notificationRows = emptyList()
             countsState.value = InboxCounts()
             dmsState.value = emptyMap()
             modelState.value = InboxModel()
@@ -219,15 +198,16 @@ class InboxStore(private val core: InboxBackend, private val scope: CoroutineSco
             freshCounts?.let { fresh -> modelState.update { it.copy(counts = fresh) } }
             return
         }
-        val freshDms = if (dms) {
-            val list = core.dmList()
+        val dmList = if (dms) core.dmList() else null
+        dmList?.let { list ->
             dmsState.value = list.rows.associateBy { it.id }
-            inboxDms(list, meId)
-        } else {
-            null
+            dmRows = list.rows
         }
         val notificationList = if (notifications) core.notifications() else null
-        val freshMentions = notificationList?.let(::inboxMentions)
+        notificationList?.let { notificationRows = it.rows }
+        val lines = if (dmList == null && notificationList == null) null else inboxLines(dmRows, notificationRows, meId)
+        val freshDms = lines?.let { found -> dmList?.let { inboxDms(it, found) } }
+        val freshMentions = lines?.let { found -> notificationList?.let { inboxMentions(it, found) } }
         if (freshCounts == null && freshDms == null && freshMentions == null) return
         modelState.update {
             it.copy(
@@ -235,6 +215,7 @@ class InboxStore(private val core: InboxBackend, private val scope: CoroutineSco
                 dms = freshDms ?: it.dms,
                 mentions = freshMentions ?: it.mentions,
                 hasMore = notificationList?.hasMore ?: it.hasMore,
+                order = lines?.order ?: it.order,
             )
         }
     }

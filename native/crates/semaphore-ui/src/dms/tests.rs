@@ -7,6 +7,7 @@ use super::rig::rig;
 use super::*;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::model::{DmPreview, LoadState, UserView};
 use std::time::Duration;
 
@@ -39,59 +40,12 @@ fn one(key: &str, display: Option<&str>) -> DmRow {
 // ---- What a row says. ----
 
 #[test]
-fn a_one_to_one_is_named_after_the_other_person() {
+fn a_dms_name_is_cores() {
     assert_eq!(dm_name(&one("ava", Some("Ava Chen"))).full, "Ava Chen");
     assert_eq!(
-        dm_name(&one("ben", None)).full,
-        "ben",
-        "the username without a display name"
+        dm_name(&group(&["a", "b", "c", "d", "e"])).label(),
+        "a, b + 3"
     );
-    assert_eq!(
-        dm_name(&one("ben", Some("  "))).full,
-        "ben",
-        "a blank display name"
-    );
-}
-
-#[test]
-fn a_group_lists_up_to_three_names_then_folds_the_rest() {
-    let three = dm_name(&group(&["a", "b", "c"]));
-    assert_eq!((three.names.as_str(), three.extra), ("a, b, c", 0));
-    let five = dm_name(&group(&["a", "b", "c", "d", "e"]));
-    assert_eq!(five.names, "a, b");
-    assert_eq!(five.extra, 3);
-    assert_eq!(five.full, "a, b, c, d, e");
-    assert_eq!(dm_name(&group(&[])).full, "Group Chat");
-}
-
-#[test]
-fn a_folded_group_row_says_how_many_others_there_are() {
-    let named = |names: &[&str]| {
-        let mut row = group(&vec!["x"; names.len()]);
-        for (member, name) in row.members.iter_mut().zip(names) {
-            member.display_name = Some((*name).to_owned());
-        }
-        row
-    };
-    assert_eq!(
-        row_title(&named(&["Ann Lee", "Ben Ode", "Cleo", "Dev", "Aiko"])),
-        "Ann, Ben and 3 others"
-    );
-    // Two long names would push the count off the row: one, then.
-    assert_eq!(
-        row_title(&named(&["Bartholomew", "Genevieve", "Cleo", "Dev"])),
-        "Bartholo\u{2026} and 3 others"
-    );
-    assert_eq!(row_title(&named(&["Ann", "Ben", "Cleo"])), "Ann, Ben, Cleo");
-}
-
-#[test]
-fn a_group_name_wins_over_its_members() {
-    let mut row = group(&["a", "b", "c", "d"]);
-    row.name = Some("Launch crew".into());
-    let name = dm_name(&row);
-    assert_eq!((name.names.as_str(), name.extra), ("Launch crew", 0));
-    assert_eq!(dm_title(&row), "Launch crew");
 }
 
 #[test]
@@ -368,6 +322,34 @@ fn the_header_back_arrow_and_buttons_emit_only_when_offered(cx: &mut TestAppCont
         !rig.has(cx, "dm-call-voice") && !rig.has(cx, "dm-header-search"),
         "nothing to call or search when unavailable"
     );
+}
+
+#[gpui_kit::test]
+fn a_long_unnamed_groups_extra_count_stays_inside_the_header(cx: &mut TestAppContext) {
+    let rig = rig(cx, 360., |_, cx| {
+        let mut header = DmHeader::new(cx);
+        let long = [
+            "somebody-with-a-very-long-name-1",
+            "somebody-with-a-very-long-name-2",
+            "somebody-with-a-very-long-name-3",
+            "somebody-with-a-very-long-name-4",
+        ];
+        header.set_state(DmHeaderState::Ready(group(&long)), cx);
+        header.set_back(true, cx);
+        header.set_search(true, cx);
+        header
+    });
+    rig.with(cx, |_, window, _| {
+        let header = window.find("dm-header").bounds();
+        let search = window.find("dm-header-search").bounds();
+        let extra = window.find("dm-header-extra").bounds();
+        assert!(extra.size.width > px(0.));
+        assert!(
+            extra.right() <= search.left(),
+            "{extra:?} before {search:?}"
+        );
+        assert!(extra.right() <= header.right());
+    });
 }
 
 #[gpui_kit::test]

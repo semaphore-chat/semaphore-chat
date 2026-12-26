@@ -3,6 +3,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.Presence
+import app.semaphorechat.android.screens.Relation
 import app.semaphorechat.android.screens.FriendConfirm
 import app.semaphorechat.android.screens.FriendsTab
 import app.semaphorechat.android.screens.Load
@@ -106,6 +107,38 @@ class FriendsStoreTest {
         assertEquals("u-noor", data.blocked.single().person.id)
         assertEquals(1, store.summary?.online)
         assertEquals(1, store.summary?.incoming)
+    }
+
+    @Test
+    fun theListAndTheRelationsAreCores() = runTest {
+        val backend = FakeFriends().apply { view = VIEW }
+        val store = store(backend)
+        store.watch()
+        store.refresh(signedIn = true, changed = true)
+        val data = (store.model.value.data as Load.Ready).value
+        assertEquals(Relation.Friends("f-ava"), data.relations["u-ava"])
+        assertEquals(Relation.Received("r-sam"), data.relations["u-sam"])
+        assertEquals(Relation.Blocked, data.relations["u-noor"])
+        store.setTab(FriendsTab.Pending)
+        store.setQuery("zz")
+        assertTrue(store.model.value.shown.incoming.isEmpty())
+        store.setQuery("SA")
+        assertEquals("r-sam", store.model.value.shown.incoming.single().friendshipId)
+    }
+
+    @Test
+    fun onlineWithNoFriendsAtAllShowsAllsEmptyState() = runTest {
+        val backend = FakeFriends().apply { view = VIEW.copy(friends = emptyList()) }
+        val store = store(backend)
+        store.watch()
+        store.refresh(signedIn = true, changed = true)
+        assertEquals(FriendsTab.All, store.model.value.emptyFace)
+        store.setTab(FriendsTab.Blocked)
+        assertEquals(FriendsTab.Blocked, store.model.value.emptyFace)
+        backend.view = VIEW
+        store.setTab(FriendsTab.Online)
+        store.refresh(signedIn = true, changed = true)
+        assertEquals(FriendsTab.Online, store.model.value.emptyFace)
     }
 
     @Test

@@ -5,6 +5,7 @@ use crate::dms::rig::{Rig, rig};
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
+use semaphore_core::model::NotificationRow;
 use semaphore_core::model::{Conversation, DmPreview, NotificationKind};
 
 const NOW: i64 = 1_793_895_120_000; // 2026-11-05 16:12 UTC
@@ -76,133 +77,6 @@ fn notification(
 }
 
 #[test]
-fn the_tabs_read_all_messages_mentions_and_say_what_is_empty() {
-    assert_eq!(
-        INBOX_TABS.map(InboxTab::label),
-        ["All", "Messages", "Mentions"]
-    );
-    assert_eq!(InboxTab::All.empty().0, "Nothing here yet");
-    assert_eq!(InboxTab::Messages.empty().0, "No messages yet");
-    assert_eq!(InboxTab::Mentions.empty().0, "No mentions yet");
-    assert_eq!(InboxTab::default(), InboxTab::All);
-}
-
-#[test]
-fn all_merges_dms_and_mentions_newest_first() {
-    let dms = vec![
-        dm(
-            "dm-1",
-            false,
-            vec![person("ava", "Ava")],
-            Some(("first", NOW - 3_000)),
-            0,
-        ),
-        dm(
-            "dm-2",
-            false,
-            vec![person("ben", "Ben")],
-            Some(("newest", NOW - 1_000)),
-            2,
-        ),
-    ];
-    let mentions = vec![notification(
-        "n-1",
-        NotificationKind::Mention,
-        Some("ch-general"),
-        NOW - 2_000,
-        false,
-    )];
-    let rows = inbox_rows(InboxTab::All, &dms, &mentions);
-    let keys: Vec<&str> = rows.iter().map(InboxRow::key).collect();
-    assert_eq!(keys, ["dm:dm-2", "mention:n-1", "dm:dm-1"]);
-    // Messages and Mentions each show only their own kind.
-    assert_eq!(
-        inbox_rows(InboxTab::Messages, &dms, &mentions),
-        vec![
-            InboxRow::Dm {
-                key: "dm:dm-2".into(),
-                dm: dms[1].clone()
-            },
-            InboxRow::Dm {
-                key: "dm:dm-1".into(),
-                dm: dms[0].clone()
-            }
-        ]
-    );
-    assert_eq!(
-        inbox_rows(InboxTab::Mentions, &dms, &mentions)
-            .iter()
-            .map(InboxRow::key)
-            .collect::<Vec<_>>(),
-        ["mention:n-1"]
-    );
-}
-
-#[test]
-fn a_dm_notification_is_not_a_mention_row() {
-    let dms_only = notification("n-dm", NotificationKind::DirectMessage, None, NOW, false);
-    assert!(!is_mention_notification(&dms_only));
-    assert_eq!(mention_item(&dms_only), None);
-    assert!(inbox_rows(InboxTab::Mentions, &[], &[dms_only]).is_empty());
-    let dm_message = notification(
-        "n-dm-msg",
-        NotificationKind::ChannelMessage,
-        None,
-        NOW,
-        false,
-    );
-    assert!(!is_mention_notification(&dm_message));
-    let call = notification(
-        "n-call",
-        NotificationKind::IncomingCall,
-        Some("ch-general"),
-        NOW,
-        false,
-    );
-    assert!(!is_mention_notification(&call));
-}
-
-#[test]
-fn a_mention_of_everyone_says_so_under_the_channels_name() {
-    let mut row = notification(
-        "n-all",
-        NotificationKind::MentionEveryone,
-        Some("ch-general"),
-        NOW,
-        false,
-    );
-    row.preview = "lunch?".into();
-    let item = mention_item(&row).expect("a mentions row");
-    assert_eq!(item.title, "aiko in #general");
-    assert_eq!(item.preview, "Mentioned everyone: lunch?");
-    assert!(item.is_mention);
-    row.preview = String::new();
-    assert_eq!(mention_item(&row).unwrap().preview, "Mentioned everyone");
-    row.preview = "lunch?".into();
-    row.channel_name = None;
-    let item = mention_item(&row).unwrap();
-    assert_eq!(item.title, "aiko mentioned everyone");
-    assert_eq!(item.preview, "lunch?");
-}
-
-#[test]
-fn a_dm_thread_reply_is_a_mention_row() {
-    let mut reply = notification(
-        "n-dm-reply",
-        NotificationKind::ThreadReply,
-        None,
-        NOW,
-        false,
-    );
-    reply.parent_message_id = Some("p".into());
-    assert!(is_mention_notification(&reply));
-    let item = mention_item(&reply).expect("a DM thread reply is a mentions row");
-    assert_eq!(item.title, "aiko replied in a thread");
-    assert_eq!(item.parent_message_id.as_deref(), Some("p"));
-    assert!(!item.is_mention);
-}
-
-#[test]
 fn counts_are_unread_dms_plus_channel_mentions_once() {
     let dms = vec![
         dm("dm-1", false, vec![person("ava", "Ava")], None, 2),
@@ -221,64 +95,6 @@ fn counts_are_unread_dms_plus_channel_mentions_once() {
     // A DM notification is outside the mention count: core's `inbox_mentions` names channel
     // mentions only.
     assert_eq!(badge_sum(&dms, 0), 5);
-}
-
-#[test]
-fn a_mention_reads_who_and_where() {
-    let in_channel = notification(
-        "n-1",
-        NotificationKind::Mention,
-        Some("ch-general"),
-        NOW,
-        false,
-    );
-    let item = mention_item(&in_channel).expect("a mention row");
-    assert_eq!(item.title, "aiko in #general");
-    assert_eq!(item.preview, "hello there");
-    assert!(item.is_mention);
-    assert!(!item.read);
-    assert_eq!(
-        item.author.as_ref().map(|author| author.id.as_str()),
-        Some("u-aiko")
-    );
-
-    let thread = notification(
-        "n-2",
-        NotificationKind::ThreadReply,
-        Some("ch-general"),
-        NOW,
-        true,
-    );
-    assert_eq!(
-        mention_item(&thread).expect("a thread row").title,
-        "aiko replied in #general"
-    );
-
-    let mut nowhere = notification("n-3", NotificationKind::Mention, None, NOW, false);
-    nowhere.link.conversation = Conversation::Channel {
-        id: "ch-general".into(),
-    };
-    let nowhere = mention_item(&nowhere).expect("a mention with no channel name");
-    assert_eq!(nowhere.title, "aiko mentioned you");
-    assert!(matches!(
-        nowhere.link.conversation,
-        Conversation::Channel { .. }
-    ));
-}
-
-#[test]
-fn a_notification_without_words_says_what_happened() {
-    let mut row = notification(
-        "n-1",
-        NotificationKind::ChannelMessage,
-        Some("ch-general"),
-        NOW,
-        true,
-    );
-    row.preview = "   ".into();
-    let item = mention_item(&row).expect("a row");
-    assert_eq!(item.preview, "New message");
-    assert!(!item.is_mention);
 }
 
 #[test]
@@ -346,7 +162,7 @@ fn times_read_the_clock_today_yesterday_the_date_and_the_year() {
 }
 
 #[test]
-fn a_group_preview_says_who_and_you() {
+fn a_row_shows_cores_preview_or_says_there_are_no_messages() {
     let mut row = dm(
         "dm-1",
         true,
@@ -355,12 +171,6 @@ fn a_group_preview_says_who_and_you() {
         0,
     );
     assert_eq!(dm_preview_line(&row, Some("u-me")), "Ava: ship it");
-    row.last_message = Some(DmPreview {
-        author_id: "u-me".into(),
-        text: "ship it".into(),
-        sent_at_ms: NOW,
-    });
-    assert_eq!(dm_preview_line(&row, Some("u-me")), "You: ship it");
     row.last_message = None;
     assert_eq!(dm_preview_line(&row, None), "No messages yet");
 }
@@ -640,6 +450,23 @@ fn mark_all_shows_with_mention_rows_and_follows_the_count(cx: &mut TestAppContex
         rows_only.events().is_empty(),
         "disabled while the count is zero"
     );
+
+    let uncounted = rig(cx, 360., |_, cx| {
+        let mut left = InboxLeft::new(cx);
+        left.tab = InboxTab::Mentions;
+        let mut reply = notification("n-2", NotificationKind::DirectMessage, None, NOW, false);
+        reply.parent_message_id = Some("m-parent".into());
+        left.notifications = NotificationList {
+            state: LoadState::Ready,
+            rows: vec![reply],
+            unread_count: 1,
+            has_more: false,
+        };
+        left.mention_count = 0;
+        left
+    });
+    uncounted.click(cx, "inbox-mark-all");
+    assert_eq!(uncounted.events(), [InboxLeftEvent::MarkAllRead]);
 }
 
 #[gpui_kit::test]
@@ -876,5 +703,26 @@ fn the_row_of_the_call_you_are_in_says_so(cx: &mut TestAppContext) {
         let name = |id: &'static str| window.find(id).label().unwrap_or_default().to_owned();
         assert!(name("dm-row-dm-2").contains("you are in its call"));
         assert!(!name("dm-row-dm-1").contains("you are in its call"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_long_unnamed_groups_extra_count_stays_inside_the_row(cx: &mut TestAppContext) {
+    let rig = inbox_rig(cx, 0, false);
+    rig.with(cx, |inbox, _, cx| {
+        inbox.update(cx, |inbox, cx| {
+            let names: Vec<_> = (0..5)
+                .map(|n| person(&format!("p{n}"), &format!("Somebody With A Long Name {n}")))
+                .collect();
+            let row = dm("dm-crowd", true, names, Some(("hi", NOW)), 0);
+            inbox.dms.rows = vec![row];
+            cx.notify();
+        })
+    });
+    rig.with(cx, |_, window, _| {
+        let row = window.find("dm-row-dm-crowd").bounds();
+        let keep = window.find("dm-row-dm-crowd-keep").bounds();
+        assert!(keep.size.width > px(0.));
+        assert!(keep.right() <= row.right(), "{keep:?} in {row:?}");
     });
 }

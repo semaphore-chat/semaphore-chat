@@ -4,7 +4,6 @@ A brief description of your instance
 A brief description of your instance (optional)
 A moderator muted you, so you can't play sounds.
 Add single people in Private channels. A role you choose can read everything already posted.
-Add someone by their username and they'll show up here once they accept.
 Adjusted where needed so it stays readable on each theme.
 All good: nothing needs attention.
 Allow it for them
@@ -34,7 +33,6 @@ Couldn't load the picture
 Couldn't load this profile
 Couldn't load your communities
 Couldn't load your communities. New people join this instance only.
-Couldn't load your messages
 Couldn't load your privacy settings
 Couldn't load your settings
 Couldn't mark this community as read. Try again.
@@ -50,7 +48,6 @@ Create a role to delegate admin permissions to users.
 Default storage quota for new users (at least 1 GB)
 Delete {}? This can't be undone.
 Description must be {} characters or fewer
-Direct messages and mentions of you show up here.
 Emoji must not exceed 16 characters
 End of the log
 Enter a colour like #8e75ff.
@@ -131,7 +128,6 @@ Registration is closed on this server. Ask an administrator for an account.
 Remove the timeout for {}
 Remove {} from the call?
 Remove {}'s owner role?
-Replied in a thread
 Request a new link
 Requires an invite code to register
 Reset link or token
@@ -174,14 +170,12 @@ This deletes {} for everyone: its channels, messages, roles and files. It can't 
 This permanently deletes “{}” for everyone: its channels, messages, members and files. This can't be undone.
 This server is invite-only: enter the code you were given
 This user is an instance owner and automatically has all permissions. Assigning roles gives them permissions if they are demoted.
-Type part of a username. People you add get a request to accept.
 Undeafen to play sounds.
 Unpin the message from {}
 Users at 75–90% of quota
 Waiting for your browser...
 Waiting for your settings
 What is this community about?
-When someone @mentions you or replies in your thread, it shows up here.
 When someone sends you a friend request.
 You are not signed in anywhere else.
 You can listen but not speak here
@@ -199,7 +193,6 @@ You're in “{}”. Joining moves you here.
 You're not in any communities yet. New people join this instance only.
 You're not in any community yet. Create one, or join one with an invite link.
 You're not in any community yet. Join one with an invite link.
-Your direct messages and group chats show up here.
 less than a minute
 muted by a moderator
 the call was left while joining
