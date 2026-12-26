@@ -120,6 +120,8 @@ pub struct ServerInfo {
     /// The server is new enough to have a sign-in provider at all, on or not: it has the owner's
     /// "Sign-in" settings.
     pub provider_support: bool,
+    /// The server takes a clip the app made itself (`apiLevel` 2).
+    pub clip_upload: bool,
 }
 
 impl Default for ServerInfo {
@@ -140,6 +142,7 @@ impl Default for ServerInfo {
             password_sign_in: true,
             provider: None,
             provider_support: false,
+            clip_upload: false,
         }
     }
 }
@@ -190,6 +193,9 @@ impl ServerInfo {
                 start_url: oidc.start_url.clone(),
             }),
             provider_support: settings.password_sign_in.is_some(),
+            clip_upload: settings
+                .api_level
+                .is_some_and(|level| level >= super::CLIP_UPLOAD_API_LEVEL),
         }
     }
 }

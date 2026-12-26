@@ -519,6 +519,20 @@ async fn upload_file(
     if let Some(digest) = counted {
         lock(&inner.upload_digests).push(digest);
     }
+    // `ReplayClipValidationStrategy` and the server's "Max file size".
+    if resource_type == "REPLAY_CLIP" {
+        if file.mime_type != "video/mp4" {
+            return inner.error(422, "VALIDATION_FAILED", "A clip is an MP4 video.", false);
+        }
+        let limit = lock(&inner.accounts)
+            .public_settings
+            .get("maxFileSizeBytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(10 * 1024 * 1024);
+        if size > limit {
+            return inner.error(413, "PAYLOAD_TOO_LARGE", "File too large", false);
+        }
+    }
     let uploader = inner.user_of(super::bearer_token(&headers));
     file.uploaded_by = uploader.clone();
     file.resource_type = resource_type.clone();

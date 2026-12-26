@@ -870,6 +870,18 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
                 retry_after_ms: request.get("retryAfterMs").and_then(Value::as_u64),
             });
         }
+        // `{ "reason"?: string }`: registered clips aren't posted, for this reason.
+        "clip_not_posted" => {
+            lock(&inner.calls).clip_not_posted = request
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        }
+        // `{ "count": n }`: that many registrations are done, and their answer is lost (502).
+        "lose_clip_answers" => {
+            lock(&inner.calls).lose_clip_answers =
+                request.get("count").and_then(Value::as_u64).unwrap_or(1) as u32;
+        }
         "fail_route" => {
             let Some(operation) = request.get("operationId").and_then(Value::as_str) else {
                 return invalid("operationId is required");

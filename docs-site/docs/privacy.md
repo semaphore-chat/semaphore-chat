@@ -62,6 +62,15 @@ with your browser, open in your browser.
 
 [Uninstalling](installation/uninstall.md) lists where these are and how to delete them.
 
+## Voices in replays
+
+When someone in your call has an app that is keeping the call's voices for a replay, the call says so ("Mike's replay
+includes voices") and marks them with a small replay icon.
+
+To keep your voice out, turn on **Settings > Privacy > Keep my voice out of replays**. It is off by default. Semaphore
+Chat apps leave your voice out of replays when this is on. It can't stop someone using a changed app or another
+recorder.
+
 ## This website
 
 This documentation site is hosted on GitHub Pages. Your browser also loads fonts from Google Fonts, repository

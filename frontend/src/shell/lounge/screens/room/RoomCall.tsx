@@ -535,7 +535,7 @@ export function RoomCall({
           ) : undefined
         }
         controls={controls}
-        side={<RoomPeople people={people.people} speaking={people.speaking} onOpenMenu={openRowMenu} />}
+        side={<RoomPeople youId={people.localIdentity} people={people.people} speaking={people.speaking} onOpenMenu={openRowMenu} />}
         sideLabel="People"
         sideOpen={open}
         onSideClose={() => setOpen(false)}
