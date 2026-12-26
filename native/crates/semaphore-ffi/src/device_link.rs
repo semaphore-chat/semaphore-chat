@@ -86,6 +86,12 @@ pub fn code_sign_in_words() -> CodeSignInWords {
     }
 }
 
+/// What is said of a text that holds no sign-in code.
+#[uniffi::export]
+pub fn not_a_sign_in_code() -> String {
+    wording::NOT_A_SIGN_IN_CODE.to_owned()
+}
+
 /// What the typing field shows: `semaphore_core::link_code::format_typed_code`.
 #[uniffi::export]
 pub fn format_typed_code(input: String) -> String {

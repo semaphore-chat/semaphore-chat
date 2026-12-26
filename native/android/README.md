@@ -354,6 +354,11 @@ count, a live DM landing in the list, its row opening the conversation, a reply 
 Back to the inbox with the conversation read, and, sent home, a DM posted to the shade whose tap
 opens that conversation over the inbox.
 
+`DeviceLinkSignInTest` signs in with a code, with the test driving the fake server as the
+signed-in computer: typed ("Type the code", the letters, the digits kept over a recreation and a
+trip away, approval), and from a real `VIEW` intent for `app.semaphorechat.android://link` with the
+app closed, which asks first and which Back ends.
+
 `DeviceFriendsTest` covers friends over the fake server's friends routes: the inbox's Friends
 entry with the scenario's incoming request on its badge, Accept on Pending, Add friend by
 username, and Block (confirmed) then Unblock on a friend's profile. The other side of each request

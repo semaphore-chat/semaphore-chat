@@ -382,6 +382,10 @@ fn update_body(
         body.registration_mode = Some(wire_registration(mode));
         any = true;
     }
+    if let Some(on) = patch.code_sign_in {
+        body.device_link_sign_in = Some(on);
+        any = true;
+    }
     Ok(any.then_some(body))
 }
 
@@ -527,6 +531,7 @@ impl Core {
         self.write(|state, now| {
             let key = cache_keys::op(keys::SIGN_IN);
             state.w5a_ensure(&key, now, true);
+            state.w5a_ensure(&cache_keys::op(keys::SETTINGS), now, true);
             let change_url = state
                 .auth
                 .server_url
@@ -540,6 +545,10 @@ impl Core {
                     _ => Vec::new(),
                 },
                 change_url,
+                code_sign_in: state
+                    .instance_settings_cached()
+                    .and_then(|settings| settings.device_link_sign_in),
+                op: state.w5a_op(&ViewKey::InstanceSettings),
             }
         })
     }

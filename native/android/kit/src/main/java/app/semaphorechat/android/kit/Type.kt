@@ -11,6 +11,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import app.semaphorechat.android.design.TokenTextStyle
 import app.semaphorechat.android.design.Tokens
 
@@ -59,6 +61,8 @@ private fun family(name: String): FontFamily = when (name) {
 
 /** The `text` token styles, by name: `TextVariant.BodyStrong` is `text.bodyStrong`. */
 enum class TextVariant(val token: TokenTextStyle) {
+    /** A number compared between two screens: see [kitTextStyle] and [Text]. */
+    Digits(Tokens.Text.Digits),
     Title(Tokens.Text.Title),
     Section(Tokens.Text.Section),
     Name(Tokens.Text.Name),
@@ -78,6 +82,9 @@ fun kitTextStyle(variant: TextVariant): TextStyle = TextStyle(
     fontSize = variant.token.size,
     lineHeight = variant.token.lineHeight,
     fontWeight = variant.token.weight,
+    // Digits of one width, set apart enough that two groups of three read as two.
+    fontFeatureSettings = if (variant == TextVariant.Digits) "tnum" else null,
+    letterSpacing = if (variant == TextVariant.Digits) 0.08.em else TextUnit.Unspecified,
     lineHeightStyle = LineHeightStyle(
         alignment = LineHeightStyle.Alignment.Center,
         trim = LineHeightStyle.Trim.None,
