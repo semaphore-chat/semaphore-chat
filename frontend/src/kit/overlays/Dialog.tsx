@@ -23,7 +23,7 @@ export interface DialogProps {
   actions: ReactNode;
   /** Where focus starts instead, for a dialog whose first step is in its content (a field to type in). */
   initialFocus?: RefObject<HTMLElement | null>;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
   /**
    * What scrolls when the content is taller than the screen. `'dialog'`: the whole box. `'body'`: only the content,
    * so the title and the actions stay in view.
@@ -31,7 +31,7 @@ export interface DialogProps {
   scroll?: 'dialog' | 'body';
 }
 
-const WIDTH = { sm: tokens.layout.dialogSm, md: tokens.layout.dialogMd } as const;
+const WIDTH = { sm: tokens.layout.dialogSm, md: tokens.layout.dialogMd, lg: tokens.layout.dialogLg } as const;
 
 const Description = styled('p')(({ theme }) => ({
   margin: `${tokens.space.sm}px 0 0`,

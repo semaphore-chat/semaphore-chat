@@ -18,6 +18,8 @@ export interface StackProps {
   fill?: boolean;
   /** In a column: `start` keeps each child its own width (a Pill under a name) instead of stretching it. */
   align?: 'stretch' | 'start';
+  /** In a row: `center` puts the children in the middle of the width (a video's controls). */
+  justify?: 'start' | 'center';
   /** In a row: children that do not fit go to the next line (a row of buttons or fields on a phone). */
   wrap?: boolean;
   /** Space at both sides, to line text up with the inset content beside it (a grid's cells). */
@@ -30,16 +32,18 @@ interface RootProps {
   $fill: boolean;
   $start: boolean;
   $wrap: boolean;
+  $center: boolean;
   $inset?: StackGap;
 }
 
 const FILL_ATTRIBUTE = 'data-kit-stack-fill';
 
-const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(({ $gap, $row, $fill, $start, $wrap, $inset }) => ({
+const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(({ $gap, $row, $fill, $start, $wrap, $center, $inset }) => ({
   display: 'flex',
   flexDirection: $row ? 'row' : 'column',
   alignItems: $row ? 'center' : $start ? 'flex-start' : 'stretch',
   gap: `${tokens.space[$gap]}px`,
+  ...($row && $center && { justifyContent: 'center' }),
   ...($inset && { paddingLeft: `${tokens.space[$inset]}px`, paddingRight: `${tokens.space[$inset]}px` }),
   minWidth: 0,
   // Only a filling Stack gives way in a row; the rest keep their size.
@@ -62,6 +66,7 @@ export function Stack({
   fill = false,
   align = 'stretch',
   wrap = false,
+  justify = 'start',
   inset,
 }: StackProps): JSX.Element {
   return (
@@ -71,6 +76,7 @@ export function Stack({
       $fill={fill}
       $start={align === 'start'}
       $wrap={wrap}
+      $center={justify === 'center'}
       $inset={inset}
       {...(fill ? { [FILL_ATTRIBUTE]: '' } : {})}
     >
