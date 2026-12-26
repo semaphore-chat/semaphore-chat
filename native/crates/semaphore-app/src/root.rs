@@ -68,6 +68,7 @@ pub mod replay;
 pub mod roles;
 pub mod server;
 pub mod server_account;
+mod server_calls;
 mod server_inbox;
 pub mod server_root;
 pub mod spelling;
@@ -173,7 +174,6 @@ pub struct AppRoot {
     saving: last_channel::Saving,
     /// What the notice about the settings says, until dismissed.
     settings_notice: Option<semaphore_ui::settings::SettingsNotice>,
-    call_memory: rejoin::CallMemory,
     /// Refreshes a connected call's saved time every minute (`rejoin.rs`).
     call_refresh: Option<Task<()>>,
     /// The session the screens were last built for.
@@ -220,15 +220,10 @@ pub struct AppRoot {
     onboarding: onboarding::Onboarding,
     /// W4: incoming calls, DM calls, the participant menu, soundboard, the call slot, debug panel.
     calls: calls::Calls,
-    /// W4: capture, the clip library and sharing (`replay`).
-    replay: replay::Replay,
     /// UI freeze hubs: WA, WM, WU, WP (each lane reads its own).
-    #[allow(dead_code)]
-    media_area: media::MediaArea,
     #[allow(dead_code)]
     u9: u9::U9Area,
     #[allow(dead_code)]
-    prejoin: prejoin::PreJoinArea,
     /// W13: the updater, the update card and the settings row (`update`).
     updates: update::Updates,
     /// Cisco's OpenH264: its background job and status (`openh264`).
@@ -406,7 +401,6 @@ impl AppRoot {
             settings_save: None,
             saving: Default::default(),
             settings_notice,
-            call_memory: Default::default(),
             call_refresh: None,
             shown: None,
             landed: false,
@@ -429,10 +423,7 @@ impl AppRoot {
             onboarding: onboarding::Onboarding::default(),
             calls: calls::Calls::default(),
             call_live,
-            replay: replay::Replay::default(),
-            media_area: media::MediaArea::default(),
             u9: u9::U9Area::default(),
-            prejoin: prejoin::PreJoinArea::default(),
             updates,
             openh264: openh264::Openh264::default(),
             ptt_held: false,
@@ -1300,7 +1291,7 @@ impl AppRoot {
             // A rejoin waits for its community's channels (`reconcile`).
             CoreEvent::ViewChanged {
                 view: ViewKey::Channels { .. },
-            } if self.call_memory.waiting() => cx.notify(),
+            } if self.server_root.read(cx).call_memory.waiting() => cx.notify(),
             // Back online: pictures that failed for want of it are asked for as they're drawn.
             CoreEvent::ConnectionChanged {
                 state: ConnectionState::Connected,
@@ -1313,7 +1304,6 @@ impl AppRoot {
         self.account_on_core(event, cx);
         self.onboarding_on_core(event, cx);
         self.calls_on_core(event, cx);
-        self.replay_on_core(event, cx);
         self.server_root
             .update(cx, |server, cx| server.manage_on_core(event, cx));
         self.media_on_core(event, cx);
@@ -1427,7 +1417,6 @@ impl AppRoot {
                 // this one's switch carries over.
                 self.media_apply_third_party(false, cx);
                 self.drop_calls();
-                self.drop_replay();
                 // A change of server still asking in Settings has no session to leave any more.
                 self.close_change_server(cx);
                 // This session's notices go with it: none waits on the sign-in screen.
@@ -2269,9 +2258,12 @@ fn content(
         }
         // UI freeze: WP's pre-join, when it has one.
         (_, Some(channel))
-            if let Some(element) = root
-                .upgrade()
-                .and_then(|root| root.read(cx).prejoin_voice_channel(channel, cx)) =>
+            if let Some(element) = root.upgrade().and_then(|root| {
+                root.read(cx)
+                    .server_root
+                    .read(cx)
+                    .prejoin_voice_channel(channel, cx)
+            }) =>
         {
             element
         }
@@ -2514,7 +2506,7 @@ impl AppRoot {
                     .update(cx, |server, cx| server.account_overlays(cx)),
             );
             overlays.extend(self.calls_overlays(window, cx));
-            overlays.extend(self.replay_overlays(cx));
+            overlays.extend(self.server_root.read(cx).replay_overlays());
             overlays.extend(self.server_root.update(cx, |server, cx| {
                 let mut overlays = server.community_overlays(cx);
                 overlays.extend(server.roles_overlays(cx));

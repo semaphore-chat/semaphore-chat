@@ -347,6 +347,7 @@ impl AppRoot {
             }
             ServerEvent::SoundPreviewStopped => self.stop_playing_preview(),
             ServerEvent::InviteCardDismissed => self.keep_invite_dismissed(cx),
+            ServerEvent::ClipDownload(download) => self.download(download.clone(), cx),
         }
     }
 
@@ -912,7 +913,6 @@ pub(super) mod tests {
             settings_save: None,
             saving: Default::default(),
             settings_notice: None,
-            call_memory: Default::default(),
             call_refresh: None,
             shown: None,
             landed: false,
@@ -939,10 +939,7 @@ pub(super) mod tests {
             account: super::super::account::Account::default(),
             onboarding: super::super::onboarding::Onboarding::default(),
             calls: super::super::calls::Calls::default(),
-            replay: super::super::replay::Replay::default(),
-            media_area: super::super::media::MediaArea::default(),
             u9: super::super::u9::U9Area::default(),
-            prejoin: super::super::prejoin::PreJoinArea::default(),
             updates: super::super::update::Updates::default(),
             openh264: super::super::openh264::Openh264::default(),
             ptt_held: false,
@@ -1158,7 +1155,9 @@ pub(super) mod tests {
                 let at = point(px(10.), px(10.));
                 let menu = cx.new(|cx| ParticipantMenu::new(model, at, window, cx));
                 let subscription = cx.subscribe(&menu, |_, _, _: &ParticipantMenuEvent, _| {});
-                root.calls.menu = Some((menu, subscription));
+                root.server_root.update(cx, |server, _| {
+                    server.calls.menu = Some((menu, subscription))
+                });
             })
         })
         .expect("window");

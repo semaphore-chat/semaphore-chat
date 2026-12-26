@@ -24,19 +24,21 @@
 mod jobs;
 
 use super::AppRoot;
+use super::calls::call_community;
 use super::downloads::Download;
+use super::server_root::{ServerEvent, ServerRoot};
 use crate::files;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use jobs::{ClipEnd, ClipJobs};
 use semaphore_core::model::{
     ChannelKind, ClipDestination, LoadState, QueuedCapture, ReplayClipResult, ReplayMinutes,
-    ReplayState, ReplayTrim, ReplayWait, ShareVp8Reason, ViewKey, VoiceRoom,
-    replay_unsupported_line,
+    ReplayState, ReplayTrim, ReplayWait, ShareVp8Reason, ViewKey, replay_unsupported_line,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::kit::ToastRequest;
+use semaphore_ui::player::Players;
 use semaphore_ui::profile::ProfilePage;
 use semaphore_ui::replay::{
     CaptureEvent, CaptureReplayDialog, Choices, ClipEvent, ClipLibrary, DestinationKind,
@@ -49,7 +51,7 @@ use std::time::Duration;
 /// The replay toasts' subject: one at a time, a newer one replaces the last.
 pub const REPLAY_TOAST: &str = "replay-toast";
 
-/// This session's replay UI. Rebuilt empty on sign-out (`drop_replay`).
+/// This session's replay UI for one server. Rebuilt empty on sign-out (`drop_replay`).
 #[derive(Default)]
 pub(super) struct Replay {
     /// This session, for results on their way: they hold a `Weak` of it and are dropped once it's
@@ -204,6 +206,38 @@ fn community_choices(core: &Core) -> Choices {
 }
 
 impl AppRoot {
+    /// The voice bar's (or the "more" sheet's) Capture: the server's dialog, with the window's
+    /// players for its preview.
+    pub(super) fn open_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let players = self.players.clone();
+        self.server_root
+            .update(cx, |server, cx| server.open_capture(players, window, cx));
+    }
+
+    /// The capture dialog's trim preview, while one is open (rigs).
+    pub fn trim_preview(&self, cx: &App) -> Option<Entity<semaphore_ui::replay::TrimPreview>> {
+        let capture = self.server_root.read(cx).replay.capture.as_ref()?;
+        let trim = capture.dialog.read(cx).trim().clone();
+        trim.read(cx).preview_entity().cloned()
+    }
+
+    /// A clip's row shows "downloading" from the moment its save starts until it ends.
+    pub(super) fn mark_clip_downloading(
+        &mut self,
+        download: &Download,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if download.clip.is_none() {
+            return;
+        }
+        self.server_root.update(cx, |server, cx| {
+            server.mark_clip_downloading(download, on, cx)
+        });
+    }
+}
+
+impl ServerRoot {
     pub(super) fn replay_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
         if let CoreEvent::ReplayClipFinished { job_id, result } = event {
             return self.clip_finished(job_id, result.clone(), cx);
@@ -219,7 +253,7 @@ impl AppRoot {
         let CoreEvent::ViewChanged { view } = event else {
             return;
         };
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match view {
@@ -252,7 +286,7 @@ impl AppRoot {
             }
             ViewKey::Channels { community_id } => {
                 if let Some(capture) = self.replay.capture.as_ref().filter(|c| c.wants_channels)
-                    && Self::call_community(&core).as_deref() == Some(community_id.as_str())
+                    && call_community(&core).as_deref() == Some(community_id.as_str())
                 {
                     let (dialog, choices) =
                         (capture.dialog.clone(), channel_choices(&core, community_id));
@@ -318,7 +352,7 @@ impl AppRoot {
     }
 
     /// The capture and share dialogs over the shell.
-    pub(super) fn replay_overlays(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn replay_overlays(&self) -> Vec<AnyElement> {
         let mut overlays: Vec<AnyElement> = Vec::new();
         if let Some(capture) = &self.replay.capture {
             overlays.push(capture.dialog.clone().into_any_element());
@@ -329,22 +363,20 @@ impl AppRoot {
         overlays
     }
 
-    /// The capture dialog's trim preview, while one is open (rigs).
-    pub fn trim_preview(&self, cx: &App) -> Option<Entity<semaphore_ui::replay::TrimPreview>> {
-        let capture = self.replay.capture.as_ref()?;
-        let trim = capture.dialog.read(cx).trim().clone();
-        trim.read(cx).preview_entity().cloned()
-    }
-
     /// What a clip captured now is called when it is given no name.
     fn default_clip_name(&self) -> String {
-        let now_ms = i64::try_from(self.config.clock.now_ms()).unwrap_or(i64::MAX);
-        semaphore_ui::replay::model::default_name(&self.config.time, now_ms)
+        let now_ms = i64::try_from(self.clock.now_ms()).unwrap_or(i64::MAX);
+        semaphore_ui::replay::model::default_name(&self.time, now_ms)
     }
 
     /// The voice bar's (or the "more" sheet's) Capture: open the capture dialog.
-    pub(super) fn open_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
+    pub(super) fn open_capture(
+        &mut self,
+        players: Option<Players>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(core) = self.core() else {
             return;
         };
         if self.replay.capture.is_some() {
@@ -354,7 +386,6 @@ impl AppRoot {
         let voice = core.voice();
         let session = core.replay_session();
         let note = screen_replay_note(&voice);
-        let players = self.players.clone();
         let default_name = self.default_clip_name();
         dialog.update(cx, |dialog, cx| {
             dialog.set_default_name(default_name, cx);
@@ -380,13 +411,13 @@ impl AppRoot {
         page: &Entity<ProfilePage>,
         user_id: &str,
         own: bool,
+        players: Option<Players>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
-        let players = self.players.clone();
         let entity = cx.new(|cx| ClipLibrary::new(own, players, cx));
         let view = if own {
             core.clips()
@@ -410,15 +441,6 @@ impl AppRoot {
 
     // ---- Capture. ----
 
-    /// The call's community (for "Share to channel", the voice menu's Timeout and Ban); `None` in a
-    /// DM call or out of one.
-    pub(super) fn call_community(core: &Core) -> Option<String> {
-        match core.voice().room {
-            Some(VoiceRoom::Channel { community_id, .. }) => community_id,
-            _ => None,
-        }
-    }
-
     fn refresh_capture(&mut self, core: &Core, cx: &mut Context<Self>) {
         let Some(capture) = &self.replay.capture else {
             return;
@@ -438,12 +460,12 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event.clone() {
             CaptureEvent::NeedDestinations(DestinationKind::Channel) => {
-                let choices = match Self::call_community(&core) {
+                let choices = match call_community(&core) {
                     Some(community_id) => channel_choices(&core, &community_id),
                     None => Some(Vec::new()),
                 };
@@ -460,7 +482,7 @@ impl AppRoot {
                 dialog.update(cx, |dialog, cx| dialog.set_dms(choices, window, cx));
             }
             CaptureEvent::NeedSnapshot(generation) => {
-                let Some(exec) = self.services(cx).map(|s| s.exec.clone()) else {
+                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
                     return;
                 };
                 let wait = ReplayWait::default();
@@ -493,7 +515,7 @@ impl AppRoot {
                 }
             }
             CaptureEvent::SetPublic { clip_id, public } => {
-                let Some(exec) = self.services(cx).map(|s| s.exec.clone()) else {
+                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
                     return;
                 };
                 let weak = dialog.downgrade();
@@ -518,7 +540,7 @@ impl AppRoot {
                 trim,
                 snapshot_id,
             } => {
-                let now_ms = self.config.clock.now_ms();
+                let now_ms = self.clock.now_ms();
                 // The share's codec decides the name before the dialog opens it, so the path the
                 // user confirms is the one written, overwrite prompt included.
                 let extension = files::replay_extension(core.voice().local.screen_codec);
@@ -570,8 +592,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -699,8 +721,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -788,8 +810,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -822,7 +844,7 @@ impl AppRoot {
                 let mut download = Download::new(&filename, &file_id);
                 download.toast_id = Some(REPLAY_TOAST.to_owned());
                 download.clip = Some((clip_id, Rc::downgrade(&self.replay.session)));
-                self.download(download, cx);
+                cx.emit(ServerEvent::ClipDownload(download));
             }
             ClipEvent::Share { clip_id } => self.open_share(clip_id, window, cx),
             ClipEvent::Retry => core.retry_failed(),
@@ -859,7 +881,7 @@ impl AppRoot {
     // ---- Sharing. ----
 
     fn open_share(&mut self, clip_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         let dialog = cx.new(|cx| ShareClipDialog::new(clip_id, window, cx));
@@ -884,7 +906,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event.clone() {
@@ -908,7 +930,7 @@ impl AppRoot {
                 clip_id,
                 destination,
             } => {
-                let Some(exec) = self.services(cx).map(|s| s.exec.clone()) else {
+                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
                     return;
                 };
                 if destination == ClipDestination::Library {
@@ -999,7 +1021,7 @@ impl AppRoot {
             self.replay.audio_wait = None;
             return;
         };
-        let delay = Duration::from_millis(until.saturating_sub(self.config.clock.now_ms()));
+        let delay = Duration::from_millis(until.saturating_sub(self.clock.now_ms()));
         let core = Arc::downgrade(core);
         let timer = cx.spawn(async move |_, cx| {
             cx.background_executor().timer(delay).await;

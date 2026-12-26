@@ -1,6 +1,7 @@
 //! What belongs to one server (#1575): its core and services, its id, its files, its conversation
 //! pane, its inbox's data and notifications, its community settings, roles, moderation and admin
-//! screens, and its account screens (profile, sessions, Home). `AppRoot` keeps the window, the
+//! screens, its account screens (profile, sessions, Home), its ring and call moderation, the call
+//! to rejoin, its pre-join, replays and clips. `AppRoot` keeps the window, the
 //! route, the dock, the engine's call and the app's settings; it calls down into its one
 //! [`ServerRoot`], which answers upward only with [`ServerEvent`]s and never updates `AppRoot`
 //! itself.
@@ -8,10 +9,16 @@
 use super::AppRoot;
 use super::admin::AdminArea;
 use super::community::CommunityAdmin;
+use super::downloads::Download;
 use super::inbox::{mention_tag, popup_tag};
+use super::media::MediaArea;
 use super::moderation::Moderation;
+use super::prejoin::PreJoinArea;
+use super::rejoin::CallMemory;
+use super::replay::Replay;
 use super::roles::Roles;
 use super::server_account::ServerAccount;
+use super::server_calls::ServerCalls;
 use crate::conversation::ConversationPane;
 use crate::files::AppMedia;
 use crate::services::Services;
@@ -51,6 +58,8 @@ pub(super) enum ServerEvent {
     SoundPreviewStopped,
     /// Home's invite card was dismissed: the app saves that on this device.
     InviteCardDismissed,
+    /// A clip of the library is to be saved: the app asks where, and writes it.
+    ClipDownload(Download),
 }
 
 /// The inbox's views, data and notifications for one session with one server.
@@ -94,6 +103,13 @@ pub struct ServerRoot {
     pub(super) moderation: Moderation,
     pub(super) admin: AdminArea,
     pub(super) account: ServerAccount,
+    pub(super) calls: ServerCalls,
+    /// What is known of the server's GIF service, and a refused privacy "off" sent again.
+    pub(super) media_area: MediaArea,
+    pub(super) prejoin: PreJoinArea,
+    pub(super) replay: Replay,
+    /// The call to rejoin after a restart. Outlives the session: looked for once a run.
+    pub(super) call_memory: CallMemory,
     /// How times are shown, and core's clock.
     pub(super) time: TimeFormat,
     pub(super) clock: Arc<dyn Clock>,
@@ -163,6 +179,11 @@ impl ServerRoot {
             moderation: Moderation::default(),
             admin: AdminArea::default(),
             account: ServerAccount::default(),
+            calls: ServerCalls::default(),
+            media_area: MediaArea::default(),
+            prejoin: PreJoinArea::default(),
+            replay: Replay::default(),
+            call_memory: CallMemory::default(),
             time,
             clock,
             notifier,
@@ -200,6 +221,9 @@ impl ServerRoot {
         self.drop_roles();
         self.drop_moderation();
         self.drop_admin();
+        self.drop_prejoin();
+        self.drop_replay();
+        self.drop_server_calls();
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
@@ -223,6 +247,7 @@ impl ServerRoot {
     /// What these areas do about a core event, called by the app at the point of its own handling
     /// where it always was.
     pub(super) fn manage_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+        self.replay_on_core(event, cx);
         self.community_on_core(event, cx);
         self.roles_on_core(event, cx);
         self.moderation_on_core(event, cx);
