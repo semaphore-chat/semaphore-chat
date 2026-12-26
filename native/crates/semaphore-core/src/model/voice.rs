@@ -58,6 +58,9 @@ pub struct VoicePreJoinView {
     pub timed_out_until_ms: Option<i64>,
     /// The channel this user is in right now, when it's another one: "Joining moves you here."
     pub connected_elsewhere: Option<String>,
+    /// The call is on another server (`Core::set_call_elsewhere`): the whole line saying so, to
+    /// show in place of the one about `connected_elsewhere`.
+    pub elsewhere_note: Option<String>,
     /// What joining starts with if the screen doesn't say otherwise.
     pub muted: bool,
     pub deafened: bool,

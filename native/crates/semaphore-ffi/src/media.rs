@@ -6,13 +6,14 @@
 //! the call looks like now (status, who speaks, what we send). It carries only the fields the
 //! engine owns; core keeps the room, the replay buffer and what a call's end leaves behind.
 
-use crate::SemaphoreCore;
+use crate::{Abandoned, SemaphoreCore};
 use semaphore_core::model::{
     ConnectionQuality, LocalMediaView, LocalShare, MediaDiagnostics, ParticipantView,
     ScreenShareRequest, ShareTracks, UserView, VideoDemand, VideoTrackView, VoiceStatus, VoiceView,
     WatchedStream,
 };
 use semaphore_core::platform::{CoreError, MediaEngine, MicStart, ScreenShareStarted};
+use semaphore_core::servers::CallSlot;
 use std::sync::Arc;
 
 #[uniffi::remote(Record)]
@@ -442,6 +443,42 @@ impl SemaphoreCore {
     /// A report carrying another call's number is ignored: that call is over.
     pub fn ingest_media_report(&self, call: u64, report: MediaReport) {
         self.sync(move |core| core.ingest_media(call, report.into_voice_view()));
+    }
+}
+
+/// The app's one call, for a networked host (`semaphore_core::servers::CallSlot`): the engine's
+/// reports and token requests go through it, to the core the call belongs to. A report's `call` is
+/// the number `connect` got, which is the slot's and not any core's.
+#[derive(uniffi::Object)]
+pub struct SemaphoreCallSlot {
+    slot: Arc<CallSlot>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl SemaphoreCallSlot {
+    pub fn new(slot: Arc<CallSlot>, runtime: tokio::runtime::Handle) -> Arc<Self> {
+        Arc::new(Self { slot, runtime })
+    }
+}
+
+#[uniffi::export]
+impl SemaphoreCallSlot {
+    /// As `SemaphoreCore::ingest_media_report`.
+    pub fn ingest_media_report(&self, call: u64, report: MediaReport) {
+        let _entered = self.runtime.enter();
+        self.slot.ingest_media(call, report.into_voice_view());
+    }
+
+    /// As `SemaphoreCore::voice_token`.
+    pub async fn voice_token(&self) -> Result<String, CoreError> {
+        let slot = self.slot.clone();
+        let task = self.runtime.spawn(async move { slot.voice_token().await });
+        task.await.unwrap_or_else(|_| Abandoned::abandoned())
+    }
+
+    /// As `SemaphoreCore::room_close_ends_call`.
+    pub fn room_close_ends_call(&self) -> bool {
+        self.slot.room_close_ends_call()
     }
 }
 

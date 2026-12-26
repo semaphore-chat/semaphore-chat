@@ -1704,14 +1704,27 @@ pub struct Rig {
 
 impl Rig {
     pub fn new() -> Self {
-        Self::build(false)
+        Self::build(None)
     }
 
     pub fn with_media() -> Self {
-        Self::build(true)
+        let media = Arc::new(FakeMedia::default());
+        let mut rig = Self::build(Some(media.clone()));
+        *media.core.lock().unwrap() = Some(rig.core.clone());
+        rig.media = media;
+        rig
     }
 
-    fn build(with_media: bool) -> Self {
+    /// A core whose engine is its own handle on `slot`, as an app builds each server's. `media`
+    /// is not wired to it: the slot's engine is the test's.
+    pub fn through(slot: &Arc<semaphore_core::servers::CallSlot>) -> Self {
+        let handle = slot.handle();
+        let rig = Self::build(Some(handle.clone() as Arc<dyn MediaEngine>));
+        handle.attach(&rig.core);
+        rig
+    }
+
+    fn build(engine: Option<Arc<dyn MediaEngine>>) -> Self {
         let media = Arc::new(FakeMedia::default());
         let clock = Arc::new(FakeClock(AtomicU64::new(1_000_000)));
         let events = Arc::new(Recorder::default());
@@ -1723,10 +1736,9 @@ impl Rig {
             Services {
                 backend: backend.clone(),
                 realtime: realtime.clone(),
-                media: with_media.then(|| media.clone() as Arc<dyn MediaEngine>),
+                media: engine,
             },
         );
-        *media.core.lock().unwrap() = Some(core.clone());
         Self {
             core,
             clock,

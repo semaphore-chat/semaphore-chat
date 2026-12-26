@@ -7,6 +7,7 @@
 use crate::runtime::{Activity, Exec, net_runtime};
 use crate::voice::{self, FramesSink};
 use semaphore_core::platform::{Clock, ScreenCapture, SecretStore};
+use semaphore_core::servers::CallSlot;
 use semaphore_core::servers::{self, LAST_SERVER_FILE};
 use semaphore_core::{Core, CoreEvent, EventSink};
 use semaphore_media_livekit::audio::AudioIo;
@@ -85,6 +86,8 @@ pub struct Services {
     /// Where sound goes: the call's, and the app's own sounds (`sounds`). The rig's virtual device
     /// in rigs and tests.
     pub audio: Arc<dyn AudioIo>,
+    /// Kept for the engine's reports and the heartbeat, which hold it weakly.
+    _call_slot: Option<Arc<CallSlot>>,
     stack: ServerStack,
     runtime: Option<tokio::runtime::Runtime>,
 }
@@ -182,6 +185,7 @@ pub(crate) fn test_services(
         frames,
         screens,
         audio,
+        _call_slot: None,
         stack,
         runtime: Some(runtime),
     };
@@ -255,6 +259,9 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                 sender: events_sender,
                 activity: activity.clone(),
             });
+            // Every core of the app goes through one call slot to the engine.
+            let slot = CallSlot::new(engine.clone());
+            let handle = slot.handle();
             // Reads the device id and the last server's refresh token in one wait on the store.
             let stack = open_server(
                 &shared,
@@ -262,11 +269,12 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                     last_server: last_server.as_deref(),
                 },
                 sink,
-                Some(engine.clone()),
+                Some(handle.clone()),
             )
             .expect("only a listed server can be open already");
+            handle.attach(stack.core());
             let core = Arc::new(stack.core().clone());
-            let frames = voice::wire(&engine, &core, &runtime, heartbeat, activity.clone());
+            let frames = voice::wire(&engine, &slot, &runtime, heartbeat, activity.clone());
             let services = Services {
                 core,
                 exec: Exec::new(runtime.handle().clone(), activity.clone()),
@@ -277,6 +285,7 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                 frames,
                 screens,
                 audio,
+                _call_slot: Some(slot),
                 stack,
                 runtime: Some(runtime),
             };

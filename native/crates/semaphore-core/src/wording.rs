@@ -197,6 +197,11 @@ pub fn browser_sign_in_label(provider_button_text: Option<&str>) -> String {
         .to_owned()
 }
 
+/// The screen before joining, while this app's call is on another server: joining leaves it.
+pub fn call_elsewhere_note(server: &str) -> String {
+    format!("You're in a call on {server}. Joining moves you here.")
+}
+
 /// "Connected as alice@example.com", or "Connected".
 pub fn connected_line(label: Option<&str>) -> String {
     match label.filter(|label| !label.is_empty()) {

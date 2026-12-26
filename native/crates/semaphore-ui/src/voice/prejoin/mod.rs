@@ -418,13 +418,18 @@ impl Render for PreJoinPanel {
                 )
                 .child(text(Variant::Body2, "You'll join deafened"))
         });
-        let elsewhere = self.view.connected_elsewhere.as_ref().map(|channel| {
+        let elsewhere_line = self
+            .view
+            .elsewhere_note
+            .clone()
+            .or_else(|| self.view.connected_elsewhere.as_deref().map(elsewhere_note));
+        let elsewhere = elsewhere_line.map(|line| {
             div()
                 .id("voice-prejoin-elsewhere")
                 .test_support()
                 .max_w_full()
                 .child(
-                    text(Variant::Body2, elsewhere_note(channel))
+                    text(Variant::Body2, line)
                         .text_center()
                         .text_color(sem.role.warning),
                 )

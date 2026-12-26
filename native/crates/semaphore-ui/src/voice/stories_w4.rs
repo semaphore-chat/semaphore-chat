@@ -99,6 +99,7 @@ fn ring(group: &str, from: UserView) -> IncomingCallView {
         is_group: false,
         started_at_ms: 0,
         expires_at_ms: 30_000,
+        call_elsewhere: None,
     }
 }
 

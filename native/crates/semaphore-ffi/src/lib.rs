@@ -83,7 +83,7 @@ mod wording;
 
 /// The host's voice engine (Kotlin or Swift), plugged into a networked core as its media engine
 /// (`semaphore-mobile`'s `start`). `SemaphoreCore::ingest_media_report` takes what it sees.
-pub use media::{ForeignMedia, MediaEngineHost};
+pub use media::{ForeignMedia, MediaEngineHost, SemaphoreCallSlot};
 
 #[uniffi::remote(Enum)]
 pub enum Conversation {
@@ -1602,6 +1602,12 @@ impl SemaphoreCore {
             core.refresh_voice_presence().await;
         })
         .await
+    }
+
+    /// The server a call of this app's is on, by name, when it isn't this core's; `None` when
+    /// there is no such call.
+    pub fn set_call_elsewhere(&self, server: Option<String>) {
+        self.sync(move |core| core.set_call_elsewhere(server))
     }
 
     pub async fn set_muted(&self, muted: bool) -> Result<(), CoreError> {

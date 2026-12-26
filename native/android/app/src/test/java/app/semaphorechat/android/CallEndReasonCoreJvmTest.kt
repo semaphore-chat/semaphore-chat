@@ -10,7 +10,7 @@ package app.semaphorechat.android
 import app.semaphorechat.android.voice.FakeRoomGateway
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.MediaEngineCore
-import app.semaphorechat.android.voice.SemaphoreMediaCore
+import app.semaphorechat.android.voice.SlotMediaCore
 import app.semaphorechat.android.voice.VoiceLog
 import app.semaphorechat.android.voice.serverMeantIt
 import app.semaphorechat.android.voice.rejoinable
@@ -28,7 +28,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.MediaReport
-import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.VoiceEndReason
 import uniffi.semaphore.VoiceJoinOptions
 import uniffi.semaphore.VoiceStatus
@@ -63,12 +62,12 @@ class CallEndReasonCoreJvmTest {
     /** The engine's way into core, which exists only once core has started with the engine. */
     private class LateCore : MediaEngineCore {
         @Volatile
-        var core: SemaphoreCore? = null
+        var slot: MediaEngineCore? = null
         override fun ingestMediaReport(call: ULong, report: MediaReport) {
-            core?.ingestMediaReport(call, report)
+            slot?.ingestMediaReport(call, report)
         }
-        override suspend fun voiceToken(): String = core!!.voiceToken()
-        override fun roomCloseEndsCall(): Boolean = SemaphoreMediaCore(core!!).roomCloseEndsCall()
+        override suspend fun voiceToken(): String = slot!!.voiceToken()
+        override fun roomCloseEndsCall(): Boolean = slot!!.roomCloseEndsCall()
     }
 
     private fun until(what: String, condition: () -> Boolean) {
@@ -105,7 +104,7 @@ class CallEndReasonCoreJvmTest {
         }
         try {
             val core = host.core()
-            late.core = core
+            late.slot = SlotMediaCore(host.callSlot()!!)
             runBlocking { core.signIn(server!!, "me", "pw") }
             fun room() = core.communities().flatMap { core.channels(it.id) }.firstOrNull { it.kind == ChannelKind.VOICE }
             until("a voice channel") { room() != null }

@@ -40,7 +40,10 @@ use semaphore_core::platform::{
     Clock, CoreError, CoreEvent, EventSink, MediaEngine, SecretStore as CoreSecretStore,
 };
 use semaphore_core::servers;
-use semaphore_ffi::{CoreListener, ForeignMedia, MediaEngineHost, SemaphoreCore, WallClock};
+use semaphore_core::servers::CallSlot;
+use semaphore_ffi::{
+    CoreListener, ForeignMedia, MediaEngineHost, SemaphoreCallSlot, SemaphoreCore, WallClock,
+};
 use semaphore_net::third_party::PreviewFetcher;
 pub use semaphore_net::third_party::ThirdPartyKind;
 #[cfg(feature = "test-support")]
@@ -164,6 +167,8 @@ const REFRESH_WAIT: Duration = Duration::from_secs(3);
 #[derive(uniffi::Object)]
 pub struct MobileHost {
     core: Arc<SemaphoreCore>,
+    /// `None` without voice.
+    call_slot: Option<Arc<SemaphoreCallSlot>>,
     stack: ServerStack,
     remember: Arc<Remember>,
     runtime: Mutex<Option<tokio::runtime::Runtime>>,
@@ -273,6 +278,9 @@ fn build(
         remembered: Mutex::new(last_server.clone()),
         writing: Mutex::new(()),
     });
+    // Every core of the app goes through one call slot to the one engine.
+    let slot = media.map(|host| CallSlot::new(Arc::new(ForeignMedia::new(host))));
+    let handle = slot.as_ref().map(CallSlot::handle);
     let stack = open_server(
         &shared,
         ServerAt::Movable {
@@ -282,15 +290,20 @@ fn build(
             listener,
             remember: remember.clone(),
         }),
-        media.map(|host| Arc::new(ForeignMedia::new(host)) as Arc<dyn MediaEngine>),
+        handle.clone().map(|handle| handle as Arc<dyn MediaEngine>),
     )
     .map_err(|error| StartError::Failed {
         reason: error.to_string(),
     })?;
+    if let Some(handle) = &handle {
+        handle.attach(stack.core());
+    }
+    let call_slot = slot.map(|slot| SemaphoreCallSlot::new(slot, runtime.handle().clone()));
     *lock(&remember.stack) = Some((stack.core().clone(), stack.backend().clone()));
     let core = SemaphoreCore::with_runtime(stack.core().clone(), runtime.handle().clone());
     Ok(Arc::new(MobileHost {
         core,
+        call_slot,
         stack,
         remember,
         runtime: Mutex::new(Some(runtime)),
@@ -306,6 +319,11 @@ impl MobileHost {
     /// The core: every command and every view.
     pub fn core(&self) -> Arc<SemaphoreCore> {
         self.core.clone()
+    }
+
+    /// Where the media engine hands its reports and asks for tokens: `None` without voice.
+    pub fn call_slot(&self) -> Option<Arc<SemaphoreCallSlot>> {
+        self.call_slot.clone()
     }
 
     /// The server signed in to last, as it was at start: pass it to `restore_session`.

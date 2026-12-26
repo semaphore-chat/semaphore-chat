@@ -17,11 +17,13 @@
 //! Fields a later build adds are kept, a later `version` is left alone, and a file that doesn't
 //! read is set aside as `servers.json.corrupt` and rebuilt from `last-server`.
 
+mod call_slot;
 mod file;
 mod id;
 #[cfg(test)]
 mod tests;
 
+pub use call_slot::{CallHandle, CallSlot};
 pub use id::{ServerId, scoped_tag, split_tag};
 
 use crate::links::{ServerScheme, canonical_server_url, split_server_input};

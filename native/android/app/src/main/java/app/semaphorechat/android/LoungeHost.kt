@@ -452,7 +452,7 @@ internal fun LoungeDetail(
                 ),
                 caller = ringHere?.callerName,
                 isGroup = ringHere?.isGroup ?: row?.isGroup ?: false,
-                elsewhere = calls.call?.roomName?.takeIf { !here },
+                elsewhere = calls.call?.roomName?.takeIf { !here } ?: ringHere?.callElsewhere,
             )
             val name = remember(row) { row?.let { dmLabel(it) }.orEmpty() }
             val header = row?.let { ChatHeaderModel(name, dm = dmHeader(it), call = callModel, firstLevel = firstLevel) }

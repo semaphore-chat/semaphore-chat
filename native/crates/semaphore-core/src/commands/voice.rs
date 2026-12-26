@@ -215,7 +215,25 @@ impl State {
     }
 }
 
+fn log_leave(room: Option<&VoiceRoom>) {
+    if let Some(room) = room {
+        log::debug!("voice leave target={}", room_kind(room));
+        log::info!(target: "voice", "leave target={}", room_kind(room));
+    }
+}
+
 impl State {
+    /// Drops this core's call: the channel it was in, and the room.
+    fn leave_call(&mut self) -> (Option<String>, Option<VoiceRoom>) {
+        let channel_id = self.voice.channel_id.take();
+        let room = self.voice.room.take();
+        self.voice = VoiceView::default();
+        self.media = None;
+        self.w4.diagnostics.media = None;
+        self.view_changed(ViewKey::Voice);
+        (channel_id, room)
+    }
+
     /// See [`Core::voice_timed_out_until_ms`].
     pub(crate) fn voice_timed_out_until_ms(&self, now_ms: u64) -> Option<i64> {
         let Some(VoiceRoom::Channel {
@@ -387,6 +405,11 @@ impl Core {
                     .and_then(|capability| capability.timed_out_until)
                     .map(|at| at.as_millisecond()),
                 connected_elsewhere,
+                elsewhere_note: state
+                    .call_elsewhere
+                    .as_deref()
+                    .filter(|_| state.voice.room.is_none())
+                    .map(crate::wording::call_elsewhere_note),
                 muted: state.voice.muted,
                 deafened: state.voice.deafened,
             }
@@ -757,19 +780,8 @@ impl Core {
 
     pub async fn leave_voice(&self) -> Result<(), CoreError> {
         let services = self.services().ok_or_else(|| unavailable("voice"))?.clone();
-        let (channel_id, room) = self.write(|state, _| {
-            let channel_id = state.voice.channel_id.take();
-            let room = state.voice.room.take();
-            state.voice = VoiceView::default();
-            state.media = None;
-            state.w4.diagnostics.media = None;
-            state.view_changed(ViewKey::Voice);
-            (channel_id, room)
-        });
-        if let Some(room) = &room {
-            log::debug!("voice leave target={}", room_kind(room));
-            log::info!(target: "voice", "leave target={}", room_kind(room));
-        }
+        let (channel_id, room) = self.write(|state, _| state.leave_call());
+        log_leave(room.as_ref());
         // The server is told while the engine leaves, not after: a rejoin of this channel started
         // meanwhile announces itself once it has connected, and this arriving behind that would
         // take it off the roster until its next heartbeat.
@@ -790,6 +802,36 @@ impl Core {
         };
         let ((), told) = tokio::join!(disconnect, tell);
         told.map_err(|error| self.backend_failed(error))
+    }
+
+    /// Another server's core is taking the engine (`servers::CallSlot`): leaves this core's call
+    /// here and now. Its server hears from the background, so one that can't be reached holds
+    /// nobody up.
+    pub(crate) fn leave_for_takeover(&self) {
+        let room = self.write(|state, _| {
+            state.voice.room.as_ref()?;
+            let (channel_id, room) = state.leave_call();
+            if let Some(channel_id) = channel_id {
+                state.push_effect(Effect::LeavePresence(channel_id));
+            }
+            room
+        });
+        log_leave(room.as_ref());
+    }
+
+    /// The server a call of this app's is on, by name, when it isn't this core's: what the screen
+    /// before joining and an incoming ring say. `None` once there is no such call.
+    pub fn set_call_elsewhere(&self, server: Option<String>) {
+        self.write(|state, _| {
+            if state.call_elsewhere == server {
+                return;
+            }
+            state.call_elsewhere = server;
+            state.view_changed(ViewKey::Voice);
+            if state.w4.incoming.is_some() {
+                state.view_changed(ViewKey::IncomingCall);
+            }
+        });
     }
 
     /// Refused while a moderator has me server-muted (W4): only they can lift it. Refused too while

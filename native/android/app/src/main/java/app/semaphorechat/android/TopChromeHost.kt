@@ -178,7 +178,8 @@ internal fun TopChromeHost(
                     isGroup = ringing.isGroup,
                     onJoin = { onDmCall(ringing.dmGroupId, ringing.name, false) },
                     onDecline = model::declineRing,
-                    elsewhere = current?.roomName?.takeIf { callRoom != DmCallRef(ringing.dmGroupId) },
+                    elsewhere = current?.roomName?.takeIf { callRoom != DmCallRef(ringing.dmGroupId) }
+                        ?: ringing.callElsewhere,
                     picture = ringing.picture,
                 )
             }

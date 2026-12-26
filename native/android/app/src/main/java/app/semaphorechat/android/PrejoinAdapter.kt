@@ -72,6 +72,7 @@ fun prejoinModel(
         micDenied = micDenied,
         timedOutUntil = view.timedOutUntilMs?.let(time),
         elsewhere = view.connectedElsewhere,
+        elsewhereServer = view.elsewhereNote,
     )
 }
 

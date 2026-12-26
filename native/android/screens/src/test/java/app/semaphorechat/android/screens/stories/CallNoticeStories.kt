@@ -83,6 +83,11 @@ val CALL_NOTICE_STORIES: List<Story> = listOf(
     Story("screen-voice-prejoin-elsewhere") {
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full, elsewhere = "Gaming"))
     },
+    Story("screen-voice-prejoin-elsewhere-server") {
+        Prejoin(
+            PrejoinModel("Lounge", PEOPLE, JoinMode.Full, elsewhereServer = "You're in a call on moss.social. Joining moves you here."),
+        )
+    },
     Story("screen-voice-prejoin-mic-denied") {
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full, micDenied = true, elsewhere = "Gaming"))
     },

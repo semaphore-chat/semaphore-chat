@@ -36,7 +36,7 @@ import uniffi.semaphore.MediaLocal
 import uniffi.semaphore.MediaParticipant
 import uniffi.semaphore.MediaReport
 import uniffi.semaphore.MediaStatus
-import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCallSlot
 import uniffi.semaphore.Reception
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.VoiceRoom
@@ -62,14 +62,14 @@ fun interface VoiceLog {
     fun error(message: String, error: Throwable)
 }
 
-/** [MediaEngineCore] over the generated [SemaphoreCore]. */
-class SemaphoreMediaCore(private val core: SemaphoreCore) : MediaEngineCore {
+/** [MediaEngineCore] over the app's call slot: a report's call number is the slot's. */
+class SlotMediaCore(private val slot: SemaphoreCallSlot) : MediaEngineCore {
     override fun ingestMediaReport(call: ULong, report: MediaReport) =
-        core.ingestMediaReport(call, report)
+        slot.ingestMediaReport(call, report)
 
-    override suspend fun voiceToken(): String = core.voiceToken()
+    override suspend fun voiceToken(): String = slot.voiceToken()
 
-    override fun roomCloseEndsCall(): Boolean = core.roomCloseEndsCall()
+    override fun roomCloseEndsCall(): Boolean = slot.roomCloseEndsCall()
 }
 
 /**
