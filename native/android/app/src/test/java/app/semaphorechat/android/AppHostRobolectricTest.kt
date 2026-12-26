@@ -201,6 +201,12 @@ class AppHostRobolectricTest {
         until("the call to be connected, as this core hears it") { core.voice().status == VoiceStatus.CONNECTED }
     }
 
+    /** What only the engine's report can tell this core: the server ended the room. */
+    private fun ServerSession.hearsTheRoomEnd() {
+        fake.drop("ROOM_DELETED", rejoinable = false, serverEnded = true)
+        until("the engine's report of the ending") { host.core().voice().ended != null }
+    }
+
     private fun AppHost.engineCall() = runBlocking(Dispatchers.Default) { withTimeout(10_000) { engine.callForTest() } }
 
     @Test(timeout = 90_000)
@@ -213,6 +219,7 @@ class AppHostRobolectricTest {
 
         val retried = device.openSession()
         retried.join(server)
+        retried.hearsTheRoomEnd()
 
         retried.close()
         assertEquals("no listener of the failed start keeps the callback", 0, device.networkCallbacks())
@@ -248,7 +255,9 @@ class AppHostRobolectricTest {
         first.join(server)
         first.close()
 
-        device.openSession().join(server)
+        val second = device.openSession()
+        second.join(server)
+        second.hearsTheRoomEnd()
     }
 
     @Test(timeout = 90_000)
