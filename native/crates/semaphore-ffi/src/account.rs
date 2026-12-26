@@ -111,6 +111,8 @@ pub struct ThemeSettings {
     pub custom_intensity: ThemeIntensity,
     pub custom_dark: Option<CustomLook>,
     pub custom_light: Option<CustomLook>,
+    #[uniffi(default = None)]
+    pub served_mode: Option<ThemeMode>,
 }
 
 #[uniffi::remote(Enum)]

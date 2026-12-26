@@ -1503,6 +1503,7 @@ fn themed(dark: Option<&str>, light: Option<&str>) -> Appearance {
             custom_intensity: ThemeIntensity::Balanced,
             custom_dark: None,
             custom_light: None,
+            served_mode: None,
         }),
         ..Appearance::default()
     }

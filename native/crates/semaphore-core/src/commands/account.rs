@@ -3,13 +3,15 @@
 //! The server sends no event when the sessions list changes, so it's read again after each revoke
 //! here, when a desktop app signs in (`desktopSignIn`), and when shown and older than
 //! [`SESSIONS_STALE_MS`]. A revoke isn't shown before the server agrees: its row is `busy`
-//! meanwhile. Appearance changes show at once as overlays numbered by the change, as W2's
-//! notification settings do; a failure takes away only its own.
+//! meanwhile. Appearance changes show at once. A save of the Privacy switch is an overlay
+//! numbered by the change, as W2's notification settings are; a failure takes away only its own.
+//! Saves of mode and look go one at a time, as the web page's: what is picked meanwhile is merged
+//! field by field, newest wins, and sent after. A refused one stays as picked, not saved.
 
 use std::collections::HashMap;
 
 use crate::cache::{CacheValue, keys};
-use crate::client::{Core, State};
+use crate::client::{Core, Services, State};
 use crate::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, CustomLook, CustomPick, ErrorView,
     InstancePermissionsView, LoadState, PrivacyView, ProfileUpload, Rgb, SessionRow, SessionsView,
@@ -41,10 +43,15 @@ pub struct W3State {
     /// Sessions being revoked, with the number of the revoke.
     pub(crate) busy_sessions: HashMap<String, u64>,
     pub(crate) revoking_others: u32,
+    /// Privacy saves on their way.
     pub(crate) appearance_overlays: Vec<(u64, AppearancePatch)>,
     pub(crate) appearance_applied: u64,
-    /// The newest change of mode or look, if its save failed.
-    pub(crate) failed_look: Option<(u64, AppearancePatch)>,
+    /// The save of mode and look on its way.
+    pub(crate) look_sending: Option<AppearancePatch>,
+    /// The fields of mode and look that are neither saved nor on their way.
+    pub(crate) look_unsaved: AppearancePatch,
+    /// The save of `look_unsaved` was refused and none has started since.
+    pub(crate) look_failed: bool,
     /// Privacy saves on their way, and whether the last one failed.
     pub(crate) privacy_saving: u32,
     pub(crate) privacy_failed: bool,
@@ -153,6 +160,7 @@ fn themes_of(dto: &wire::AppearanceSettingsResponseDto, base: Rgb) -> Option<The
         custom_intensity: intensity(dto.custom_intensity.as_deref().unwrap_or(&dto.intensity)),
         custom_dark: dto.custom_dark.as_ref().and_then(look_of),
         custom_light: dto.custom_light.as_ref().and_then(look_of),
+        served_mode: None,
     })
 }
 
@@ -236,8 +244,62 @@ fn update_body(patch: &AppearancePatch, themed: bool) -> wire::UpdateAppearanceS
     body
 }
 
+/// `older` with every field `newer` sets taken from `newer`. The color and the accent are one
+/// choice (the server lets a color win over an accent), so they are taken together.
+fn merged(older: AppearancePatch, newer: AppearancePatch) -> AppearancePatch {
+    let (base, accent) = if newer.base.is_some() || newer.accent.is_some() {
+        (newer.base, newer.accent)
+    } else {
+        (older.base, older.accent)
+    };
+    AppearancePatch {
+        mode: newer.mode.or(older.mode),
+        accent,
+        intensity: newer.intensity.or(older.intensity),
+        base,
+        match_system: newer.match_system.or(older.match_system),
+        load_remote_content: newer.load_remote_content.or(older.load_remote_content),
+        dark_theme: newer.dark_theme.or(older.dark_theme),
+        light_theme: newer.light_theme.or(older.light_theme),
+        custom_dark: newer.custom_dark.or(older.custom_dark),
+        custom_light: newer.custom_light.or(older.custom_light),
+    }
+}
+
+/// Whether every field a [`normalize`]d patch of mode and look sets already is what `saved` has.
+fn is_saved(patch: &AppearancePatch, saved: &Appearance) -> bool {
+    fn same<T: PartialEq>(field: Option<T>, saved: T) -> bool {
+        field.is_none_or(|value| value == saved)
+    }
+    if !same(patch.mode, saved.mode) || !same(patch.match_system, saved.match_system) {
+        return false;
+    }
+    let Some(themes) = &saved.themes else {
+        return same(patch.base, saved.base)
+            && same(patch.accent, saved.accent)
+            && same(patch.intensity, saved.intensity);
+    };
+    let pick = |pick: &Option<ThemePick>, saved: &Option<String>| match pick {
+        None => true,
+        Some(ThemePick::Custom) => saved.is_none(),
+        Some(ThemePick::Named { id }) => saved.as_ref() == Some(id),
+    };
+    let look = |pick: &Option<CustomPick>, saved: &Option<CustomLook>| match pick {
+        None => true,
+        Some(CustomPick::Reset) => saved.is_none(),
+        Some(CustomPick::Look { look }) => saved.as_ref() == Some(look),
+    };
+    pick(&patch.dark_theme, &themes.dark)
+        && pick(&patch.light_theme, &themes.light)
+        && look(&patch.custom_dark, &themes.custom_dark)
+        && look(&patch.custom_light, &themes.custom_light)
+        && same(patch.base, themes.custom_base)
+        && same(patch.intensity, themes.custom_intensity)
+}
+
 /// A [`normalize`]d patch over `appearance`, as the server will answer it.
 fn overlay(appearance: &mut Appearance, patch: &AppearancePatch) {
+    let before = appearance.mode;
     if let Some(mode) = patch.mode {
         appearance.mode = mode;
     }
@@ -274,6 +336,9 @@ fn overlay(appearance: &mut Appearance, patch: &AppearancePatch) {
         if let Some(intensity) = patch.intensity {
             themes.custom_intensity = intensity;
         }
+        if appearance.mode != before {
+            themes.served_mode.get_or_insert(before);
+        }
         let changes_colors = patch.mode.is_some()
             || patch.base.is_some()
             || patch.intensity.is_some()
@@ -285,6 +350,7 @@ fn overlay(appearance: &mut Appearance, patch: &AppearancePatch) {
             appearance.base = base;
             appearance.intensity = intensity;
             appearance.accent = AccentColor::nearest_to(base);
+            themes.served_mode = None;
         }
         return;
     }
@@ -324,20 +390,75 @@ fn appearance_of(dto: &wire::AppearanceSettingsResponseDto) -> Appearance {
 }
 
 impl State {
-    /// The server's appearance, or its defaults, with the changes on their way over it.
-    fn effective_appearance(&self) -> Appearance {
-        let mut appearance = self
-            .cache
+    /// The server's appearance, or its defaults.
+    fn saved_appearance(&self) -> Appearance {
+        self.cache
             .appearance(&keys::op(keys::APPEARANCE))
             .map(|dto| appearance_of(dto))
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// [`Self::saved_appearance`] with the changes on their way, and those not saved, over it.
+    fn effective_appearance(&self) -> Appearance {
+        let mut appearance = self.saved_appearance();
         for (_, patch) in &self.w3.appearance_overlays {
             overlay(&mut appearance, patch);
         }
+        if let Some(patch) = &self.w3.look_sending {
+            overlay(&mut appearance, patch);
+        }
+        overlay(&mut appearance, &self.w3.look_unsaved);
         if self.w3.remote_off_held {
             appearance.load_remote_content = false;
         }
         appearance
+    }
+
+    /// Puts what is not saved on its way: the number and request of the save, or `None` when
+    /// there is nothing to send. `check`: leave out a change that only says what is saved, which
+    /// the person went back to. Call with no save on its way.
+    fn take_look(&mut self, check: bool) -> Option<(u64, wire::UpdateAppearanceSettingsDto)> {
+        let patch = std::mem::take(&mut self.w3.look_unsaved);
+        self.w3.look_failed = false;
+        let saved = self.saved_appearance();
+        if patch == AppearancePatch::default() || (check && is_saved(&patch, &saved)) {
+            return None;
+        }
+        let change = self.next_change();
+        let body = update_body(&patch, saved.themes.is_some());
+        self.w3.look_sending = Some(patch);
+        Some((change, body))
+    }
+
+    /// Puts an answered save in the cache. A privacy save is one that sent `loadRemoteContent`.
+    fn apply_appearance(
+        &mut self,
+        dto: &wire::AppearanceSettingsResponseDto,
+        change: u64,
+        privacy: bool,
+        now: u64,
+    ) {
+        let key = keys::op(keys::APPEARANCE);
+        let cached = self.cache.appearance(&key).cloned();
+        // `loadRemoteContent` comes only from an answer to a request that sent it: the
+        // server may answer a theme change, processed before a privacy save it sent
+        // after, with the old value, and that must never undo the user's newer choice.
+        let mut answer = dto.clone();
+        if !privacy && let Some(cached) = &cached {
+            answer.load_remote_content = cached.load_remote_content;
+        }
+        // Saves of mode and look go one at a time, so each answer is news.
+        if !privacy || change > self.w3.appearance_applied {
+            self.w3.appearance_applied = self.w3.appearance_applied.max(change);
+            self.note_direct_update(&key);
+            self.cache
+                .set(key, CacheValue::Appearance(Box::new(answer)), now);
+        } else if let Some(mut cached) = cached {
+            // An older privacy save answered after a newer change: its own field still lands.
+            cached.load_remote_content = answer.load_remote_content;
+            self.note_direct_update(&key);
+            self.cache.set(key, CacheValue::Appearance(cached), now);
+        }
     }
 
     /// The sessions changed here: read them again.
@@ -566,7 +687,7 @@ impl Core {
             AppearanceView {
                 state: state.query_load_state(&key),
                 appearance: state.effective_appearance(),
-                save_failed: state.w3.failed_look.is_some(),
+                save_failed: state.w3.look_failed,
             }
         })
     }
@@ -590,33 +711,108 @@ impl Core {
         })
     }
 
-    /// Sends the refused change again (`AppearanceView::save_failed`).
+    /// Sends what was refused again (`AppearanceView::save_failed`).
     pub async fn retry_appearance_save(&self) -> Result<(), CoreError> {
-        match self.write(|state, _| state.w3.failed_look.take()) {
-            Some((_, patch)) => self.update_appearance(patch).await,
-            None => Ok(()),
-        }
+        let (services, epoch) = self.begin("appearance settings")?;
+        let next = self.write(|state, _| {
+            if !state.w3.look_failed {
+                return None;
+            }
+            let next = state.take_look(true);
+            state.view_changed(ViewKey::Appearance);
+            next
+        });
+        self.send_looks(&services, epoch, next).await
     }
 
-    /// Changes the fields the patch sets. Shown at once; back if the server refuses, except a
-    /// refused "off" for `load_remote_content`, which stays off for the session (`held_off`).
+    /// Changes the fields the patch sets. Shown at once.
+    ///
+    /// Mode and look are saved one request at a time: a change made while one is on its way
+    /// returns at once and is sent after it, by the call that is already sending. A refused one
+    /// stays as picked, with `save_failed`. A patch with `load_remote_content` is saved at once;
+    /// refused, it goes back, except a refused "off", which stays off for the session
+    /// (`held_off`).
     pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {
         let (services, epoch) = self.begin("appearance settings")?;
-        let privacy = patch.load_remote_content;
-        // The Privacy switch has its own line for a failed save.
-        let look = privacy.is_none() && patch != AppearancePatch::default();
-        let asked = patch.clone();
+        if let Some(on) = patch.load_remote_content {
+            return self.save_privacy(&services, epoch, patch, on).await;
+        }
+        let next = self.write(|state, _| {
+            let patch = normalize(patch, &state.effective_appearance());
+            let older = std::mem::take(&mut state.w3.look_unsaved);
+            state.w3.look_unsaved = merged(older, patch);
+            state.view_changed(ViewKey::Appearance);
+            if state.w3.look_sending.is_some() {
+                return None;
+            }
+            let check = state.w3.look_failed;
+            state.take_look(check)
+        });
+        self.send_looks(&services, epoch, next).await
+    }
+
+    /// Sends `next`, then what was picked meanwhile, until nothing waits. The last answer's
+    /// result.
+    async fn send_looks(
+        &self,
+        services: &Services,
+        epoch: u64,
+        mut next: Option<(u64, wire::UpdateAppearanceSettingsDto)>,
+    ) -> Result<(), CoreError> {
+        let mut last = Ok(());
+        while let Some((change, body)) = next.take() {
+            let result = services
+                .backend
+                .appearance_settings_controller_update_settings(body)
+                .await
+                .map_err(|error| self.backend_failed(error));
+            next = self.write(|state, now| {
+                if state.session_epoch != epoch {
+                    return None;
+                }
+                let sent = state.w3.look_sending.take().unwrap_or_default();
+                state.view_changed(ViewKey::Appearance);
+                match &result {
+                    Ok(dto) => {
+                        state.apply_appearance(dto, change, false, now);
+                        state.take_look(true)
+                    }
+                    Err(_) => {
+                        let newer = std::mem::take(&mut state.w3.look_unsaved);
+                        // Picked while this was on its way: all of it goes again now.
+                        let picked = newer != AppearancePatch::default();
+                        state.w3.look_unsaved = merged(sent, newer);
+                        if picked {
+                            return state.take_look(true);
+                        }
+                        if is_saved(&state.w3.look_unsaved, &state.saved_appearance()) {
+                            state.w3.look_unsaved = AppearancePatch::default();
+                        } else {
+                            state.w3.look_failed = true;
+                        }
+                        None
+                    }
+                }
+            });
+            self.same_session(epoch)?;
+            last = result.map(|_| ());
+        }
+        last
+    }
+
+    async fn save_privacy(
+        &self,
+        services: &Services,
+        epoch: u64,
+        patch: AppearancePatch,
+        on: bool,
+    ) -> Result<(), CoreError> {
         let (change, body) = self.write(|state, _| {
             let patch = normalize(patch, &state.effective_appearance());
             let change = state.next_change();
-            if privacy.is_some() {
-                state.w3.privacy_saving += 1;
-                state.w3.privacy_failed = false;
-            }
+            state.w3.privacy_saving += 1;
+            state.w3.privacy_failed = false;
             let body = update_body(&patch, state.effective_appearance().themes.is_some());
-            if look {
-                state.w3.failed_look = None;
-            }
             state.w3.appearance_overlays.push((change, patch));
             state.view_changed(ViewKey::Appearance);
             (change, body)
@@ -634,57 +830,18 @@ impl Core {
                 .w3
                 .appearance_overlays
                 .retain(|(overlay, _)| *overlay != change);
-            if look && result.is_err() && change > state.w3.appearance_applied {
-                state.w3.failed_look = Some((change, asked));
-            }
-            if let Some(on) = privacy {
-                state.w3.privacy_saving = state.w3.privacy_saving.saturating_sub(1);
-                match &result {
-                    Err(_) => {
-                        state.w3.privacy_failed = true;
-                        // Fail closed: a refused "off" keeps pictures from other sites off here.
-                        if !on {
-                            state.w3.remote_off_held = true;
-                        }
+            state.w3.privacy_saving = state.w3.privacy_saving.saturating_sub(1);
+            match &result {
+                Err(_) => {
+                    state.w3.privacy_failed = true;
+                    // Fail closed: a refused "off" keeps pictures from other sites off here.
+                    if !on {
+                        state.w3.remote_off_held = true;
                     }
-                    Ok(_) => state.w3.remote_off_held = false,
                 }
-            }
-            if let Ok(dto) = &result {
-                let key = keys::op(keys::APPEARANCE);
-                let cached = state.cache.appearance(&key).cloned();
-                // `loadRemoteContent` comes only from an answer to a request that sent it: the
-                // server may answer a theme change, processed before a privacy save it sent
-                // after, with the old value, and that must never undo the user's newer choice.
-                let mut answer = dto.clone();
-                if privacy.is_none()
-                    && let Some(cached) = &cached
-                {
-                    answer.load_remote_content = cached.load_remote_content;
-                }
-                if change > state.w3.appearance_applied {
-                    state.w3.appearance_applied = change;
-                    // A newer save that landed: an older failure is no longer news.
-                    if state
-                        .w3
-                        .failed_look
-                        .as_ref()
-                        .is_some_and(|(failed, _)| *failed < change)
-                    {
-                        state.w3.failed_look = None;
-                    }
-                    state.note_direct_update(&key);
-                    state
-                        .cache
-                        .set(key, CacheValue::Appearance(Box::new(answer)), now);
-                } else if privacy.is_some()
-                    && let Some(mut cached) = cached
-                {
-                    // An older privacy save answered after a newer theme change: its own field
-                    // still lands.
-                    cached.load_remote_content = answer.load_remote_content;
-                    state.note_direct_update(&key);
-                    state.cache.set(key, CacheValue::Appearance(cached), now);
+                Ok(dto) => {
+                    state.w3.remote_off_held = false;
+                    state.apply_appearance(dto, change, true, now);
                 }
             }
             state.view_changed(ViewKey::Appearance);

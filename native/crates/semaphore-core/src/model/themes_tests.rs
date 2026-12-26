@@ -100,6 +100,7 @@ fn an_untouched_custom_look_is_the_persons_own_color() {
             custom_intensity: ThemeIntensity::Vibrant,
             custom_dark: None,
             custom_light: None,
+            served_mode: None,
         }),
         ..Appearance::default()
     };

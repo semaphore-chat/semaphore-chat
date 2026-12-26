@@ -282,6 +282,7 @@ fn themed_view(mode: ThemeMode, dark: Option<&str>, light: Option<&str>) -> Appe
         custom_intensity: ThemeIntensity::Minimal,
         custom_dark: None,
         custom_light: None,
+        served_mode: None,
     });
     view
 }

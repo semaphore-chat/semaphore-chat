@@ -306,8 +306,8 @@ pub struct AppearancePatch {
 pub struct AppearanceView {
     pub state: LoadState,
     pub appearance: Appearance,
-    /// The last change of mode or look was refused or never arrived (it has gone back):
-    /// `Core::retry_appearance_save` sends it again.
+    /// A change of mode or look was refused or never arrived. It stays as picked, not saved:
+    /// `Core::retry_appearance_save`, or the next change, sends everything not saved.
     pub save_failed: bool,
 }
 

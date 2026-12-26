@@ -55,6 +55,9 @@ pub struct ThemeSettings {
     pub custom_intensity: ThemeIntensity,
     pub custom_dark: Option<CustomLook>,
     pub custom_light: Option<CustomLook>,
+    /// The mode `Appearance::base` and `intensity` were served for, while a change on its way
+    /// (or not saved) shows another one and its color isn't known. `None`: `Appearance::mode`.
+    pub served_mode: Option<ThemeMode>,
 }
 
 impl ThemeSettings {
@@ -272,7 +275,7 @@ impl Appearance {
     }
 
     /// What `mode` draws. A theme this app doesn't know draws the server's nearest color when it
-    /// is the server's current mode's, else the person's own.
+    /// is the server's current mode's, else the mode's custom look, else the person's own color.
     pub fn look(&self, mode: ThemeMode) -> ThemeLook {
         let served = ThemeLook::Color {
             base: self.base,
@@ -286,16 +289,28 @@ impl Appearance {
             intensity: themes.custom_intensity,
         };
         if let Some(id) = themes.pick(mode) {
-            return match named_theme(id, mode) {
-                Some(_) => ThemeLook::Theme { id: id.to_owned() },
-                None if mode == self.mode => served,
-                None => own,
-            };
+            if named_theme(id, mode).is_some() {
+                return ThemeLook::Theme { id: id.to_owned() };
+            }
+            if mode == themes.served_mode.unwrap_or(self.mode) {
+                return served;
+            }
         }
         match themes.custom(mode) {
             Some(look) => ThemeLook::Custom { look: look.clone() },
             None => own,
         }
+    }
+
+    /// The accent line under `mode`'s Custom controls: only for a stored look.
+    pub fn stored_accent_note(&self, mode: ThemeMode) -> Option<&'static str> {
+        let themes = self.themes.as_ref()?;
+        let look = themes.custom(mode)?;
+        // Still the one color it started as: the person never chose it.
+        if look.accent == themes.custom_base {
+            return None;
+        }
+        look.accent_note(mode)
     }
 
     /// What the Custom controls of `mode` show: the stored look, else the person's own color as

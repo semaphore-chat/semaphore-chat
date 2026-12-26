@@ -735,7 +735,7 @@ impl AppearanceSettings {
                     }),
             )
         });
-        let note = look.accent_note(mode).filter(|_| stored);
+        let note = appearance.stored_accent_note(mode);
         div()
             .flex()
             .flex_col()
