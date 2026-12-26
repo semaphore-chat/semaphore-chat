@@ -337,6 +337,7 @@ fn main() -> ExitCode {
                 audio: None,
                 video_sources: None,
                 screen_capture: None,
+                system_audio: None,
                 heartbeat: semaphore_app::voice::HEARTBEAT,
                 notifier: desktop.notifier.clone(),
                 open_url: None,

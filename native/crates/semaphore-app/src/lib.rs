@@ -14,6 +14,7 @@ pub mod desktop;
 pub mod electron_import;
 pub mod files;
 pub mod launch;
+pub mod local_replays;
 pub mod logging;
 pub mod memory;
 pub mod menu;
@@ -68,6 +69,8 @@ pub struct AppConfig {
     pub video_sources: Option<Arc<dyn semaphore_media_livekit::VideoSources>>,
     /// What our screen picker lists: `None` for the platform's (the portal on Wayland).
     pub screen_capture: Option<Arc<dyn semaphore_core::platform::ScreenCapture>>,
+    /// The system sound a screen share carries: `None` for the platform's, or the rig's tone.
+    pub system_audio: Option<Arc<dyn semaphore_media_livekit::audio::system::SystemAudioCapture>>,
     /// How often voice presence is refreshed: `voice::HEARTBEAT`, or less in the rig.
     pub heartbeat: std::time::Duration,
     /// The local settings, loaded once at start (`SettingsStore::load(&data_dir)`).

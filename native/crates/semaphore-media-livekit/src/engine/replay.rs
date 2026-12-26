@@ -36,7 +36,7 @@ pub struct ReplayStatus {
 /// The recording as it was when asked. Its files stay until this is dropped, also after the share
 /// ends; a voice forgotten meanwhile still goes.
 pub struct ReplaySnapshot {
-    pub files: Snapshot,
+    pub files: Arc<Snapshot>,
     /// The volume each recorded person was played at when this was taken, in percent.
     pub volumes: HashMap<String, u32>,
     _recorder: Arc<Recorder>,
@@ -172,7 +172,7 @@ impl LiveKitEngine {
             })
             .collect();
         Some(ReplaySnapshot {
-            files,
+            files: Arc::new(files),
             volumes,
             _recorder: recorder,
         })

@@ -868,6 +868,7 @@ pub(super) mod tests {
             audio: None,
             video_sources: None,
             screen_capture: None,
+            system_audio: None,
             heartbeat: std::time::Duration::ZERO,
             settings: SettingsStore::load(std::path::Path::new("/nonexistent-semaphore-app-test")),
             notifier: Some(notifier),

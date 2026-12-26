@@ -272,6 +272,7 @@ impl AppRoot {
                 heartbeat: config.heartbeat,
                 video_sources: config.video_sources.clone(),
                 screen_capture: config.screen_capture.clone(),
+                system_audio: config.system_audio.clone(),
             },
             activity.clone(),
         );
