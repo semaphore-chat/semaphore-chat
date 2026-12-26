@@ -84,10 +84,11 @@ pub struct ServerEntry {
     /// `None` until signed in, and after a sign-out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<SavedAccount>,
-    /// The server whose files on this device name no server. This build names none of them by
-    /// server (the bare user ids of the volume and mute maps, the default push registration,
-    /// notification tags), so it writes `true` on every entry it uses. A later build may write
-    /// `false` once it names all of those by server, and only for a server it added itself.
+    /// The server that what this device keeps without naming one belongs to: the default push
+    /// registration, and what an older build saved (bare user ids in the desktop's volume and
+    /// mute maps, notification tags). There is one server at a time, so this build writes `true`
+    /// on every entry it uses. A later build may write `false` once nothing of that kind is left,
+    /// and only for a server it added itself.
     #[serde(default)]
     pub legacy: bool,
     #[serde(flatten)]

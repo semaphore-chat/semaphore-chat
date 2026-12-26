@@ -777,12 +777,12 @@ impl AppRoot {
         if let Some(voice) = &self.voice {
             voice.apply_settings(&self.settings.get().voice);
         }
-        if let Some(core) = self.core() {
-            for (user_id, percent) in &self.settings.get().user_volumes {
-                core.set_participant_volume(user_id.clone(), u32::from(*percent));
+        if let (Some(core), Some(account)) = (self.core(), self.people()) {
+            for (user_id, percent) in self.settings.get().user_volumes_of(&account) {
+                core.set_participant_volume(user_id, u32::from(percent));
             }
-            for (user_id, percent) in &self.settings.get().screen_share_volumes {
-                core.set_screen_share_volume(user_id.clone(), u32::from(*percent));
+            for (user_id, percent) in self.settings.get().screen_share_volumes_of(&account) {
+                core.set_screen_share_volume(user_id, u32::from(percent));
             }
         }
     }
@@ -921,7 +921,15 @@ impl AppRoot {
         let core = self.core()?;
         let voice = core.voice();
         let now_ms = self.config.clock.now_ms() as i64;
-        let muted = &self.settings.get().soundboard_muted;
+        let account = self.people();
+        let muted = account
+            .as_ref()
+            .map(|account| self.settings.get().soundboard_muted_of(account))
+            .unwrap_or_default();
+        let volumes = account
+            .as_ref()
+            .map(|account| self.settings.get().user_volumes_of(account))
+            .unwrap_or_default();
         let with_sounds = |mut model: ParticipantMenuModel| {
             model.soundboard_muted = muted.contains(&model.participant.user.id);
             model
@@ -945,7 +953,7 @@ impl AppRoot {
             &voice,
             &channels,
             me_id.as_deref(),
-            &self.settings.get().user_volumes,
+            &volumes,
         )?;
         if !in_call {
             participant.can_moderate =
@@ -1013,41 +1021,35 @@ impl AppRoot {
                 self.open_profile(user_id.clone(), from, window, cx);
             }
             ParticipantMenuEvent::SetVolume { identity, percent } => {
-                let (user, saved) = (identity.clone(), (*percent).min(200) as u8);
-                self.update_settings(cx, |settings| {
-                    if saved == 100 {
-                        settings.user_volumes.remove(&user);
-                    } else {
-                        settings.user_volumes.insert(user, saved);
-                    }
-                });
+                let saved = (*percent).min(200) as u8;
+                if let Some(account) = self.people() {
+                    self.update_settings(cx, |settings| {
+                        settings.set_user_volume_of(&account, identity, saved);
+                    });
+                }
                 // Out of a call too: core and the engine keep a volume between calls, and a join
                 // sends only the saved ones, so a return to 100% has to reach them now. After the
                 // save, which an open room menu reads when core says the voice view changed.
                 core.set_participant_volume(identity.clone(), *percent);
             }
             ParticipantMenuEvent::MuteSoundboard { user_id, muted } => {
-                let (user, muted) = (user_id.clone(), *muted);
-                self.update_settings(cx, |settings| {
-                    if muted {
-                        settings.soundboard_muted.insert(user);
-                    } else {
-                        settings.soundboard_muted.remove(&user);
-                    }
-                });
+                let muted = *muted;
+                if let Some(account) = self.people() {
+                    self.update_settings(cx, |settings| {
+                        settings.set_soundboard_muted_of(&account, user_id, muted);
+                    });
+                }
                 // After the save, which an open menu reads when core says the voice view changed.
                 core.set_soundboard_muted(user_id.clone(), muted);
             }
             ParticipantMenuEvent::SetScreenShareVolume { identity, percent } => {
                 core.set_screen_share_volume(identity.clone(), *percent);
-                let (identity, percent) = (identity.clone(), (*percent).min(200) as u8);
-                self.update_settings(cx, |settings| {
-                    if percent == 100 {
-                        settings.screen_share_volumes.remove(&identity);
-                    } else {
-                        settings.screen_share_volumes.insert(identity, percent);
-                    }
-                });
+                let percent = (*percent).min(200) as u8;
+                if let Some(account) = self.people() {
+                    self.update_settings(cx, |settings| {
+                        settings.set_screen_share_volume_of(&account, identity, percent);
+                    });
+                }
             }
             ParticipantMenuEvent::ServerMute { identity, mute } => {
                 self.calls.menu = None;
@@ -1464,13 +1466,11 @@ impl AppRoot {
         };
         core.set_screen_share_volume(identity.clone(), percent);
         let percent = percent.min(200) as u8;
-        self.update_settings(cx, |settings| {
-            if percent == 100 {
-                settings.screen_share_volumes.remove(&identity);
-            } else {
-                settings.screen_share_volumes.insert(identity, percent);
-            }
-        });
+        if let Some(account) = self.people() {
+            self.update_settings(cx, |settings| {
+                settings.set_screen_share_volume_of(&account, &identity, percent);
+            });
+        }
     }
 
     /// What the frame's call slot shows now. `stage_shown`: the call view is on screen, with its

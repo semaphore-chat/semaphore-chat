@@ -229,6 +229,7 @@ fn shell_with(
     let (_, cx) = cx.add_window_view(move |window, cx| {
         let shell = cx.new(|cx| {
             let shell = Shell::new(
+                &crate::kit::story_server(),
                 source,
                 route,
                 content,

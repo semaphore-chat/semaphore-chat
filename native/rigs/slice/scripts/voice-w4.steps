@@ -129,7 +129,7 @@ expect core livekit no-track $ID(vc-squad) $ID(me) soundboard
 server server_mute "{\"channelId\": \"$ID(vc-squad)\", \"userId\": \"$ID(me)\", \"mute\": true}"
 wait core voice server-muted yes
 wait core voice muted
-wait core label "A moderator muted you"
+wait core label "Muted by a moderator"
 tick 100
 snap 04-live-server-muted
 # Lifted: the mic stays off until I turn it on, as on the web.

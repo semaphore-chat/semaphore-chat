@@ -15,6 +15,7 @@ use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::servers::ServerId;
 use semaphore_design::lounge::{
     self as tokens, AVATAR_LG, AVATAR_MD, AVATAR_SM, AVATAR_XL, AVATAR_XS, BORDER_HAIRLINE,
     BORDER_SELECTED, CONTROL_LG, CONTROL_MD, CONTROL_SM, ICON_LG, ICON_MD, ICON_SM, ICON_XL,
@@ -360,18 +361,27 @@ pub struct Avatar {
     font_size: Option<f32>,
 }
 
-/// A file id to a resource, once its bytes are at hand.
-pub type AvatarResolver = std::rc::Rc<dyn Fn(&str) -> Option<Resource>>;
+/// A server's file id to a resource, once its bytes are at hand.
+pub type AvatarResolver = std::rc::Rc<dyn Fn(&ServerId, &str) -> Option<Resource>>;
 
 /// Where avatar files come from in the app: a resource for a file id once its bytes are at hand
 /// (`None` while they aren't, or never will be), and the bounded cache the decodes live in. Without
 /// it, as in stories, avatars are initials.
 pub struct AvatarImages {
+    /// The server whose screens are drawn: the file ids they name are its.
+    pub server: ServerId,
     pub resolve: AvatarResolver,
     pub cache: Entity<crate::messages::LruImageCache>,
 }
 
 impl Global for AvatarImages {}
+
+impl AvatarImages {
+    /// The resource for one of the drawn server's files.
+    pub fn get(&self, file_id: &str) -> Option<Resource> {
+        (self.resolve)(&self.server, file_id)
+    }
+}
 
 impl Avatar {
     /// Who it is: the accessible name, and where the initials come from.
@@ -510,7 +520,7 @@ impl RenderOnce for Avatar {
         };
         let file = self.file.as_ref().and_then(|file_id| {
             let images = cx.try_global::<AvatarImages>()?;
-            let resource = crate::messages::SizeHint::AVATAR.apply((images.resolve)(file_id)?);
+            let resource = crate::messages::SizeHint::AVATAR.apply(images.get(file_id)?);
             Some((resource, images.cache.clone()))
         });
         let picture = match (self.image, file) {
