@@ -136,6 +136,20 @@ async fn sign_up_without_a_code(client: &reqwest::Client, base: &str, name: &str
     .await
 }
 
+/// Raising the one limit raises it for every type, as on a real server.
+#[tokio::test]
+async fn the_type_limits_follow_the_upload_limit() {
+    let (_server, client, base) = showcase().await;
+    let limit = 500 * 1024 * 1024;
+    let set = json!({ "maxFileSizeBytes": limit });
+    post(&client, &base, "/__control/public_settings", set).await;
+    let path = "/api/instance/settings/public";
+    let (_, body) = request(&client, reqwest::Method::GET, &base, path, None, false).await;
+    for kind in ["imageBytes", "videoBytes", "audioBytes", "documentBytes"] {
+        assert_eq!(body["attachmentTypeCaps"][kind], json!(limit), "{body}");
+    }
+}
+
 #[tokio::test]
 async fn registration_honours_the_instance_mode() {
     let (server, client, base) = showcase().await;
