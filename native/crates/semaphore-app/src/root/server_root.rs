@@ -1,6 +1,7 @@
 //! What belongs to one server (#1575): its core and services, its id, its files, its conversation
 //! pane, its inbox's data and notifications, its community settings, roles, moderation and admin
-//! screens, and its account screens (profile, sessions, Home). `AppRoot` keeps the window, the
+//! screens, its account screens (profile, sessions, Home), its ring and call moderation, the call
+//! to rejoin, its pre-join, replays and clips. `AppRoot` keeps the window, the
 //! route, the dock, the engine's call and the app's settings; it calls down into its one
 //! [`ServerRoot`], which answers upward only with [`ServerEvent`]s and never updates `AppRoot`
 //! itself.

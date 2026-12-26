@@ -5,7 +5,8 @@
 //!
 //! - **The ring's timer.** Core has no timers: a ring carries `expires_at_ms`, and this arms a
 //!   GPUI timer for it (by core's clock), calling `Core::expire_incoming_call` when it's due. A
-//!   newer ring replaces the timer; no ring drops it. Signing out drops it with `Calls`.
+//!   newer ring replaces the timer; no ring drops it. Signing out drops it with `ServerCalls`
+//!   (`server_calls.rs`).
 //! - **Sounds.** Core decides the cues (`CoreEvent::Sound`); `Sounds` plays them, the ring on a
 //!   loop until core stops it.
 //! - **The call slot.** Away from the call view, the call bar, with the call surface above it while
@@ -549,7 +550,7 @@ impl AppRoot {
         }
     }
 
-    /// Signed out: no ring timer, menu, card or panel of this session stays, and no ring sounds.
+    /// Signed out: no card or panel of this session stays, and no ring sounds.
     pub(super) fn drop_calls(&mut self) {
         self.calls = Calls::default();
         self.call_live
