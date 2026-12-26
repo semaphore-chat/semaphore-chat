@@ -2,6 +2,12 @@
 //! test can be the signed-in device while the app is the new one, or the other way round. The
 //! lifetimes run on the server's clock (`advance_clock`). `deviceLinkSignIn` is the
 //! `public_settings` control's: `false` is switched off, `null` a server without the feature.
+//!
+//! Where it differs from the real server:
+//! - A typed code that was already used doesn't count toward the ten failures.
+//! - Ten wrong typed codes are never forgiven (the real server forgets them after 15 minutes).
+//! - A native app's claim without `X-Device-Id` is taken (the real server refuses it, 400).
+//! - A new code asked for with neither a password nor `oidcFlow` is refused as 403, not 400.
 
 use super::{bearer_token, invalid, json_response, typed};
 use crate::accounts::{Accounts, pkce_matches};
@@ -20,6 +26,7 @@ use semaphore_wire::types::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 const CODE_TTL: SignedDuration = SignedDuration::from_secs(300);
@@ -27,6 +34,9 @@ const CLAIMED_TTL: SignedDuration = SignedDuration::from_secs(120);
 const AFTER_APPROVAL_TTL: SignedDuration = SignedDuration::from_secs(60);
 /// Wrong typed codes before typed codes are refused.
 const CLAIM_FAILURE_LIMIT: u32 = 10;
+/// Wrong passwords at `start` before the account's are refused, and for how long.
+const PASSWORD_FAILURE_LIMIT: u32 = 10;
+const PASSWORD_FAILURE_WINDOW: SignedDuration = SignedDuration::from_secs(15 * 60);
 const ALPHABET: &[u8] = b"BCDFGHJKLMNPQRSTVWXZ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,6 +70,8 @@ pub(crate) struct Link {
 pub(crate) struct DeviceLinks {
     links: Vec<Link>,
     failed_claims: u32,
+    /// By user: how many passwords, and since when.
+    password_attempts: HashMap<String, (u32, Timestamp)>,
     next: u64,
 }
 
@@ -141,6 +153,23 @@ async fn start(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes)
     if accounts.no_password.contains(&user_id) {
         return inner.error(403, "NO_PASSWORD", "This account has no password", false);
     }
+    let attempts = accounts
+        .device_links
+        .password_attempts
+        .entry(user_id.clone())
+        .or_insert((0, now));
+    if now >= attempts.1 + PASSWORD_FAILURE_WINDOW {
+        *attempts = (0, now);
+    }
+    attempts.0 += 1;
+    if attempts.0 > PASSWORD_FAILURE_LIMIT {
+        return inner.error(
+            429,
+            "RATE_LIMITED",
+            "Too many wrong passwords. Try again later.",
+            false,
+        );
+    }
     let own = accounts
         .credentials
         .values()
@@ -153,6 +182,7 @@ async fn start(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes)
         return inner.error(403, "FORBIDDEN", "Wrong password", false);
     }
     let links = &mut accounts.device_links;
+    links.password_attempts.remove(&user_id);
     links.next += 1;
     let number = links.next;
     let id = crate::scenario::entity_uuid(&format!("device-link-{number:06}"));
@@ -161,10 +191,16 @@ async fn start(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes)
         .iter()
         .map(|byte| ALPHABET[usize::from(*byte) % ALPHABET.len()] as char)
         .collect();
-    // A new code replaces the session's open one.
-    links
-        .links
-        .retain(|link| link.session_id != session_id || link.status == Status::Done);
+    // A new code closes the session's open one: a device waiting on it reads "refused". One
+    // already approved stays.
+    let mut closed = Vec::new();
+    for link in &mut links.links {
+        if link.session_id == session_id && matches!(link.status, Status::Waiting | Status::Scanned)
+        {
+            link.status = Status::Refused;
+            closed.extend(link.code.clone());
+        }
+    }
     links.links.push(Link {
         id: id.clone(),
         user_id,
@@ -179,6 +215,9 @@ async fn start(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes)
         device: Value::Null,
         digits: String::new(),
     });
+    for code in closed {
+        accounts.grants.remove(&code);
+    }
     let server_url = accounts.public_url.clone();
     json_response(
         StatusCode::OK,
@@ -296,6 +335,30 @@ async fn refuse(
     StatusCode::NO_CONTENT.into_response()
 }
 
+/// `X-Device-Name` as the real server reads it; as sent when it isn't percent-encoded UTF-8.
+fn percent_decode(encoded: &str) -> String {
+    let mut out = Vec::new();
+    let mut rest = encoded.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        let escaped = (byte == b'%')
+            .then(|| tail.get(..2))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(value) => {
+                out.push(value);
+                rest = &tail[2..];
+            }
+            None => {
+                out.push(byte);
+                rest = tail;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| encoded.to_owned())
+}
+
 /// The letters as typed: any case, spaces and dashes.
 fn letters(typed: &str) -> String {
     typed
@@ -362,7 +425,8 @@ async fn claim(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes)
     link.challenge = dto.code_challenge;
     link.digits = digits.clone();
     link.device = json!({
-        "name": header("x-device-name").unwrap_or_else(|| "Unknown device".to_owned()),
+        "name": header("x-device-name")
+            .map_or_else(|| "Unknown device".to_owned(), |name| percent_decode(&name)),
         "clientType": header("x-client-type").unwrap_or_else(|| "web".to_owned()),
     });
     json_response(
