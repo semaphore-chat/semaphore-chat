@@ -760,6 +760,22 @@ impl State {
         }
     }
 
+    /// `dmVoiceUserUpdated`: that user's entry, replaced. Nobody joined or left, so no ring or
+    /// count changes.
+    pub(crate) fn w4_dm_updated(&mut self, dm_group_id: &str, user: wire::VoicePresenceUserDto) {
+        let key = keys::scoped(keys::DM_VOICE_PRESENCE, dm_group_id);
+        self.note_direct_update(&key);
+        match self.cache.dm_voice_presence_mut(&key) {
+            Some(presence) => {
+                if let Some(known) = presence.users.iter_mut().find(|known| known.id == user.id) {
+                    *known = user;
+                }
+                self.view_changed(ViewKey::Voice);
+            }
+            None => self.invalidate_for("dmVoiceUserUpdated"),
+        }
+    }
+
     /// `dmVoiceCallDeclined`. This account declining on any device stops this device's ring. In a
     /// 1:1, the other person declining ends the caller's call, as a phone call ends when the other
     /// side says no (`declineEndsMyCall`); a group call keeps going, as one person declining is

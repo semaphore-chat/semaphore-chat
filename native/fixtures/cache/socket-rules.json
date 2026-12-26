@@ -221,6 +221,18 @@
         "dmVoicePresenceControllerGetDmPresence:dmGroupId"
       ]
     },
+    "dmVoiceUserUpdated": {
+      "invalidate": [
+        "dmVoicePresenceControllerGetDmPresence",
+        "userVoicePresenceControllerGetMyVoiceChannels",
+        "voicePresenceControllerGetChannelPresence"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": [
+        "dmVoicePresenceControllerGetDmPresence:dmGroupId"
+      ]
+    },
     "egressSegmentsReady": {
       "invalidate": [],
       "remove": [],
