@@ -162,7 +162,7 @@ describe('slowmode session store', () => {
     expect(slowmodeWaitNow(CHANNEL)).toBeNull();
   });
 
-  it('a retry counts from the attempt that went unanswered', () => {
+  it('a delivery under the nonce of an unanswered attempt is dated from that attempt', () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     beginSlowmodeSend(CHANNEL, 'n-1')({ success: false, error: new SendUnansweredError('lost') });

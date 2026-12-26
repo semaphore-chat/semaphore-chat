@@ -402,4 +402,35 @@ describe('ChatComposer slow mode', () => {
       await answer({ ok: true, messageId: 'm-9' });
     }
   });
+
+  it('a retry counts from the attempt that went unanswered', async () => {
+    const queryClient = createTestQueryClient();
+    const { result } = renderHook(() => useSendMessage(VoiceSessionType.Channel), {
+      wrapper: createTestWrapper({ queryClient, socket }),
+    });
+    const wait = renderHook(() => useSlowmodeWait('ch-1', 30));
+    const message = createMessage({
+      id: 'optimistic-n-2',
+      clientId: 'optimistic-n-2',
+      clientNonce: 'n-2',
+      channelId: 'ch-1',
+      sendStatus: 'failed',
+    });
+    act(() => {
+      void result.current.sendMessage({ ...message, attachments: [] });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SEND_ACK_TIMEOUT_MS);
+    });
+    acks.shift();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    act(() => {
+      void retryOptimisticMessage(queryClient, result.current.sendMessage, message);
+    });
+    // The server answers with the message it stored 20 s ago.
+    await answer({ ok: true, messageId: 'm-stored' });
+    expect(wait.result.current).toBe('Slow mode: you can send again in 10 s');
+  });
 });
