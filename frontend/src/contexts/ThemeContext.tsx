@@ -32,7 +32,9 @@ import {
   isThemeIntensity,
   isThemeMode,
   normalizeBaseColor,
+  type CustomLook,
 } from '../theme/constants';
+import { normalizeCustomLook, normalizeThemeId, olderLook } from '../theme/looks';
 
 // Re-export types for backward compatibility (constants such as
 // accentColors are imported from ../theme/constants directly).
@@ -56,12 +58,41 @@ export interface ThemeContextValue {
   setBaseColor: (hex: string) => boolean;
   setMatchSystem: (matchSystem: boolean) => void;
   toggleMode: () => void;
+  /** Picks a named theme for `mode`, or Custom (null). Without "match system" it also switches to that mode. */
+  pickTheme: (mode: ThemeMode, id: string | null) => void;
+  /** Sets and picks `mode`'s custom look; null goes back to the one color and intensity. */
+  setCustomLook: (mode: ThemeMode, look: CustomLook | null) => void;
+  /** Sends the settings again, after a save that failed. */
+  resync: () => void;
+  /** `settings` with the preview over them: what the themed screens draw. */
+  drawn: ThemeSettings;
+  /** Draws `patch` over the settings without keeping or saving it (a color being dragged); null ends it. */
+  preview: (patch: Partial<ThemeSettings> | null) => void;
   // Server sync methods
   applyServerSettings: (settings: ThemeSettings) => void;
   registerOnChange: (callback: OnSettingsChangeCallback) => () => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
+
+/** The theme fields of stored or served settings, each one checked. */
+function lookFields(source: Record<string, unknown> | ThemeSettings): Partial<ThemeSettings> {
+  const s = source as Partial<Record<keyof ThemeSettings, unknown>>;
+  if (s.themed !== true) return {};
+  const served = s.served as Record<string, unknown> | null | undefined;
+  const servedColor = normalizeBaseColor(served?.baseColor);
+  return {
+    themed: true,
+    darkTheme: normalizeThemeId(s.darkTheme),
+    lightTheme: normalizeThemeId(s.lightTheme),
+    customDark: normalizeCustomLook(s.customDark, 'dark'),
+    customLight: normalizeCustomLook(s.customLight, 'light'),
+    served:
+      served && servedColor && isThemeMode(served.mode) && isThemeIntensity(served.intensity)
+        ? { mode: served.mode, baseColor: servedColor, intensity: served.intensity }
+        : null,
+  };
+}
 
 /**
  * Stored JSON into current settings. An object written before `baseColor`
@@ -77,6 +108,7 @@ function migrateSettings(stored: Record<string, unknown>): ThemeSettings {
     intensity: isThemeIntensity(stored.intensity) ? stored.intensity : defaultSettings.intensity,
     baseColor: normalizeBaseColor(stored.baseColor) ?? ACCENT_PRIMARY[accentColor],
     matchSystem: typeof stored.matchSystem === 'boolean' ? stored.matchSystem : defaultSettings.matchSystem,
+    ...lookFields(stored),
   };
 }
 
@@ -92,7 +124,18 @@ function sanitizeSettings(candidate: ThemeSettings, fallback: ThemeSettings): Th
     intensity: isThemeIntensity(candidate.intensity) ? candidate.intensity : fallback.intensity,
     baseColor,
     matchSystem: typeof candidate.matchSystem === 'boolean' ? candidate.matchSystem : fallback.matchSystem,
+    ...lookFields(candidate),
   };
+}
+
+/** Equal values, whatever the order of their keys. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  const one = a as Record<string, unknown>;
+  const other = b as Record<string, unknown>;
+  const keys = Object.keys(one);
+  return keys.length === Object.keys(other).length && keys.every((key) => key in other && sameValue(one[key], other[key]));
 }
 
 function loadSettings(): ThemeSettings {
@@ -154,21 +197,29 @@ function useSystemPrefersDark(enabled: boolean): boolean {
 
 interface ThemeProviderProps {
   children: ReactNode;
+  /** Fixed starting settings for a story: nothing is read from or written to this browser. */
+  initialSettings?: ThemeSettings;
 }
 
-export function ThemeProvider({ children }: ThemeProviderProps) {
-  const [settings, setSettings] = useState<ThemeSettings>(loadSettings);
+export function ThemeProvider({ children, initialSettings }: ThemeProviderProps) {
+  const [settings, setSettings] = useState<ThemeSettings>(() => initialSettings ?? loadSettings());
+  const stored = initialSettings === undefined;
   const onChangeCallbacksRef = useRef<Set<OnSettingsChangeCallback>>(new Set());
-  const isApplyingServerSettingsRef = useRef(false);
+  // What the server last put here: it is not a change to save back.
+  const appliedRef = useRef<ThemeSettings | null>(null);
+  const notifiedRef = useRef(settings);
+  const [previewed, setPreviewed] = useState<Partial<ThemeSettings> | null>(null);
 
   // Save to localStorage whenever settings change
   useEffect(() => {
-    saveSettings(settings);
-  }, [settings]);
+    if (stored) saveSettings(settings);
+  }, [settings, stored]);
 
   // Notify callbacks when settings change (but not when applying server settings)
   useEffect(() => {
-    if (!isApplyingServerSettingsRef.current) {
+    if (settings === notifiedRef.current) return;
+    notifiedRef.current = settings;
+    if (settings !== appliedRef.current) {
       onChangeCallbacksRef.current.forEach((callback) => callback(settings));
     }
   }, [settings]);
@@ -207,14 +258,36 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     }));
   }, []);
 
+  const pickTheme = useCallback((mode: ThemeMode, id: string | null) => {
+    setSettings((prev) => ({
+      ...prev,
+      ...(mode === 'dark' ? { darkTheme: id } : { lightTheme: id }),
+      ...(!prev.matchSystem && { mode }),
+    }));
+  }, []);
+
+  const setCustomLook = useCallback((mode: ThemeMode, look: CustomLook | null) => {
+    setSettings((prev) => ({
+      ...prev,
+      ...(mode === 'dark' ? { darkTheme: null, customDark: look } : { lightTheme: null, customLight: look }),
+      ...(!prev.matchSystem && { mode }),
+    }));
+  }, []);
+
+  const latestRef = useRef(settings);
+  latestRef.current = settings;
+  const resync = useCallback(() => {
+    onChangeCallbacksRef.current.forEach((callback) => callback(latestRef.current));
+  }, []);
+
   // Apply settings from server (doesn't trigger onChange callbacks)
   const applyServerSettings = useCallback((serverSettings: ThemeSettings) => {
-    isApplyingServerSettingsRef.current = true;
-    setSettings((previous) => sanitizeSettings(serverSettings, previous));
-    // Reset flag after state update
-    setTimeout(() => {
-      isApplyingServerSettingsRef.current = false;
-    }, 0);
+    setSettings((previous) => {
+      const next = sanitizeSettings(serverSettings, previous);
+      // The same settings keep their object, so nothing is derived or drawn again.
+      appliedRef.current = sameValue(previous, next) ? previous : next;
+      return appliedRef.current;
+    });
   }, []);
 
   // Register a callback to be called when settings change
@@ -225,15 +298,18 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     };
   }, []);
 
+  const drawn = useMemo(() => (previewed ? { ...settings, ...previewed } : settings), [settings, previewed]);
+
   const prefersDark = useSystemPrefersDark(settings.matchSystem);
   const effectiveMode: ThemeMode = settings.matchSystem ? (prefersDark ? 'dark' : 'light') : settings.mode;
 
   // Generate MUI theme based on current settings. It shows the
-  // named accent nearest the base colour; for each accent's own primary that
+  // named accent nearest the base colour of the look in effect (a theme's older-app color); for each accent's own primary that
   // is the accent itself, so every existing theme is unchanged.
+  const { baseColor: shownColor, intensity: shownIntensity } = olderLook(settings, effectiveMode);
   const theme = useMemo(
-    () => generateTheme(effectiveMode, nearestAccent(settings.baseColor), settings.intensity),
-    [effectiveMode, settings.baseColor, settings.intensity]
+    () => generateTheme(effectiveMode, nearestAccent(shownColor), shownIntensity),
+    [effectiveMode, shownColor, shownIntensity]
   );
 
   // Browser/OS chrome colour follows the app bar surface (always a solid colour).
@@ -251,6 +327,11 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
       setBaseColor,
       setMatchSystem,
       toggleMode,
+      pickTheme,
+      setCustomLook,
+      resync,
+      drawn,
+      preview: setPreviewed,
       applyServerSettings,
       registerOnChange,
     }),
@@ -263,6 +344,10 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
       setBaseColor,
       setMatchSystem,
       toggleMode,
+      pickTheme,
+      setCustomLook,
+      resync,
+      drawn,
       applyServerSettings,
       registerOnChange,
     ]

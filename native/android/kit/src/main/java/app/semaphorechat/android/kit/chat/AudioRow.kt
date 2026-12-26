@@ -122,6 +122,8 @@ fun AudioTile(
     onSave: (() -> Unit)? = null,
     /** The file is being saved: the button spins and takes no second tap. */
     saving: Boolean = false,
+    /** A download whose progress the row shows ([size] says the percent): Cancel in Save's place. */
+    onCancelDownload: (() -> Unit)? = null,
 ) {
     val loading = state.phase == AudioPhase.Loading
     val playing = state.phase == AudioPhase.Playing
@@ -224,7 +226,7 @@ fun AudioTile(
                 modifier = Modifier.semantics { contentDescription = AudioText.speed(state.speedLabel) },
             )
         }
-        onSave?.let { SaveButton(name, saving, it) }
+        if (onCancelDownload != null) CancelDownloadButton(name, onCancelDownload) else onSave?.let { SaveButton(name, saving, it) }
     }
 }
 

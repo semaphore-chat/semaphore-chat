@@ -102,6 +102,31 @@ class AppHostRobolectricTest {
     }
 
     @Test(timeout = 60_000)
+    fun aStartCleansUpWhatAnEarlierProcessLeftAndASecondServerDoesNot() {
+        val device = device()
+        val dir = File(app.cacheDir, "$OPEN_DIR/x").apply { mkdirs() }
+        fun leftovers() = listOf(
+            File(dir, "whole.bin").apply { writeText("whole") },
+            File(app.cacheDir, "cut-off-save.bin").apply { writeText("half") }.also { SaveTargets(app).add(android.net.Uri.fromFile(it)) },
+            File(app.cacheDir, "someone-elses.bin").apply { writeText("kept") },
+            File(dir, PARTIAL_NAME).apply { writeText("part") },
+        )
+
+        val (opened, target, other, partial) = leftovers()
+        device.openSession()
+        assertFalse(opened.exists())
+        assertFalse("a recorded target", target.exists())
+        assertTrue("only what was recorded", other.exists())
+        assertTrue("to go on from", partial.exists())
+
+        // Another server's start: the first one's downloads are under way.
+        dir.mkdirs()
+        val saving = leftovers()[1]
+        device.openSession()
+        assertTrue("a save under way", saving.exists())
+    }
+
+    @Test(timeout = 60_000)
     fun aClosedSessionLeavesTheEngineAndASecondSessionWorks() {
         val device = device()
         val first = device.openSession()

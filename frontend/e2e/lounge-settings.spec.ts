@@ -1,6 +1,6 @@
 /**
  * The new shell's user settings (#848 C4, U1a) on the real routes `/settings` and `/settings/:section`: a saved
- * notification change survives a reload, a colour picked here is saved as the account's base colour, signing out of
+ * notification change survives a reload, a theme and a custom color picked here are saved, signing out of
  * the other devices ends them, and Voice & video's input mode and sensitivity survive a reload without opening a
  * device on their own.
  *
@@ -55,17 +55,25 @@ test.describe('The Lounge user settings', () => {
     await context.close();
   });
 
-  test('Appearance: a free colour is saved as the base colour, with its nearest accent', async ({ browser, request }, testInfo) => {
+  test('Appearance: a named theme and a custom color are saved, and both survive a reload', async ({ browser, request }, testInfo) => {
     const { user, page, context } = await openSettings(browser, request, '/settings/appearance');
-    const hex = page.getByRole('textbox', { name: 'Color (hex)' });
-    await expect(hex).toBeVisible(EVENTUAL);
-    const patched = page.waitForResponse((res) => res.url().endsWith('/api/appearance-settings') && res.request().method() === 'PATCH');
-    await hex.fill('#123456');
-    expect((await patched).ok()).toBe(true);
+    const tile = (name: string) => page.getByRole('radiogroup', { name: 'Dark themes' }).getByRole('radio', { name, exact: true });
+    await tile('Ember').check(EVENTUAL);
+    await expect.poll(async () => (await appearance(request, user.token)).darkTheme, EVENTUAL).toBe('ember');
+    await page.reload();
+    await expect(tile('Ember')).toBeChecked(EVENTUAL);
+
+    await tile('Custom').check();
+    await page.getByRole('textbox', { name: 'Background (hex)' }).fill('#123456');
+    await expect.poll(async () => (await appearance(request, user.token)).customDark, EVENTUAL).toMatchObject({ base: '#123456' });
     await shot(page, testInfo, 'appearance-custom');
-    await expect.poll(async () => (await appearance(request, user.token)).baseColor, EVENTUAL).toBe('#123456');
-    const accent = (await appearance(request, user.token)).accentColor as string;
-    expect(typeof accent).toBe('string');
+    const saved = await appearance(request, user.token);
+    expect(saved.darkTheme).toBeNull();
+    // What an app without themes draws.
+    expect(saved.baseColor).toBe('#123456');
+    await page.reload();
+    await expect(tile('Custom')).toBeChecked(EVENTUAL);
+    await expect(page.getByRole('textbox', { name: 'Background (hex)' })).toHaveValue('#123456');
     await context.close();
   });
 

@@ -10,6 +10,7 @@
 import type { ComponentType, JSX } from 'react';
 import { KitProvider } from '../../../kit';
 import { useAppearance } from '../../../hooks/useAppearance';
+import { useThemeColorOverride } from '../../../hooks/useThemeColorMeta';
 import type { AuthScreenId } from '../../AuthRoute';
 import { AuthBanners } from './AuthBanners';
 import { DesktopLoginScreen } from './DesktopLoginScreen';
@@ -38,11 +39,18 @@ export interface LoungeAuthRootProps {
   screen: AuthScreenId;
 }
 
+/** The browser's own bar follows the sign-in screens' frame, as it does the shell's. */
+function BrowserBar({ color }: { color: string }): null {
+  useThemeColorOverride(color);
+  return null;
+}
+
 export default function LoungeAuthRoot({ screen }: LoungeAuthRootProps): JSX.Element {
-  const { baseColor, mode, intensity } = useAppearance();
+  const { baseColor, mode, intensity, palettes } = useAppearance();
   const Screen = SCREENS[screen];
   return (
-    <KitProvider base={baseColor} mode={mode} intensity={intensity}>
+    <KitProvider base={baseColor} mode={mode} intensity={intensity} palettes={palettes}>
+      <BrowserBar color={palettes[mode].frame} />
       {/* `display: contents`: a marker for tests and the bundle check, with no box of its own. */}
       <div data-lounge-auth={LOUNGE_AUTH_MARKER} style={{ display: 'contents' }}>
         <AuthBanners>

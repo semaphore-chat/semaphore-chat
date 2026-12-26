@@ -2,11 +2,16 @@
  * useAppearance Hook
  *
  * The appearance the shell needs, in kit-independent names:
- * `KitProvider` takes `base`, `mode` and `intensity`.
+ * `KitProvider` takes `base`, `mode`, `intensity` and the palette of each mode.
  */
 
+import { useMemo } from 'react';
+import { nearestAccent } from '@semaphore-chat/shared';
 import { useTheme } from '../contexts/ThemeContext';
-import type { IntensityName, ModeName } from '../theme/derive/derivePalette';
+import type { AccentMoved, IntensityName, ModeName, Palette } from '../theme/derive/derivePalette';
+import type { CustomLook } from '../theme/constants';
+import { customLookOf, themeIdOf } from '../theme/looks';
+import { accentNote, customPalette, editableLook, lookPalette } from '../theme/lookPalette';
 
 export interface Appearance {
   /** Any lower-case `#rrggbb`. */
@@ -14,11 +19,29 @@ export interface Appearance {
   /** The OS preference when "match system" is on, the chosen mode otherwise. */
   mode: ModeName;
   intensity: IntensityName;
+  /** What each mode is drawn in: its named theme or the person's own colors. */
+  palettes: Record<ModeName, Palette>;
 }
 
 export function useAppearance(): Appearance {
-  const { baseColor, effectiveMode, settings } = useTheme();
-  return { baseColor, mode: effectiveMode, intensity: settings.intensity };
+  const { effectiveMode, drawn } = useTheme();
+  const palettes = useMemo(
+    () => ({ dark: lookPalette(drawn, 'dark'), light: lookPalette(drawn, 'light') }),
+    [drawn],
+  );
+  return { baseColor: drawn.baseColor, mode: effectiveMode, intensity: drawn.intensity, palettes };
+}
+
+export interface ModeThemes {
+  /** The picked theme's id, or null for Custom. */
+  id: string | null;
+  /** The custom look that is set; null while Custom is the one color and intensity. */
+  custom: CustomLook | null;
+  /** What the Custom controls show. */
+  look: CustomLook;
+  customPalette: Palette;
+  /** Set when the picker should say the accent was moved. */
+  accentNote: AccentMoved | null;
 }
 
 export interface AppearanceSettings {
@@ -36,6 +59,16 @@ export interface AppearanceSettings {
   /** Sets the base colour. False for anything not `#rrggbb`. */
   setBaseColor(hex: string): boolean;
   setIntensity(intensity: IntensityName): void;
+  /** Per mode: what is picked there and what its Custom is. */
+  themes: Record<ModeName, ModeThemes>;
+  pickTheme(mode: ModeName, id: string | null): void;
+  setCustomLook(mode: ModeName, look: CustomLook | null): void;
+  /** Sends the settings again, after a save that failed. */
+  resync(): void;
+  /** Draws a base color without keeping or saving it (the color picker being dragged); null ends it. */
+  previewBaseColor(hex: string | null): void;
+  /** The same for `mode`'s custom look. */
+  previewCustomLook(mode: ModeName, look: CustomLook | null): void;
 }
 
 /**
@@ -43,17 +76,32 @@ export interface AppearanceSettings {
  * app's ThemeProvider, so `useThemeSync` stays the one path to the server.
  */
 export function useAppearanceSettings(): AppearanceSettings {
-  const { settings, baseColor, effectiveMode, matchSystem, setMode, setMatchSystem, setBaseColor, setIntensity } =
+  const { settings, drawn, effectiveMode, matchSystem, setMode, setMatchSystem, setBaseColor, setIntensity, pickTheme, setCustomLook, resync, preview } =
     useTheme();
+  const of = (mode: ModeName): ModeThemes => ({
+    id: themeIdOf(drawn, mode),
+    custom: customLookOf(drawn, mode),
+    look: editableLook(drawn, mode),
+    customPalette: customPalette(drawn, mode),
+    accentNote: accentNote(drawn, mode),
+  });
   return {
     mode: settings.mode,
     matchSystem,
     effectiveMode,
-    baseColor,
+    baseColor: drawn.baseColor,
     intensity: settings.intensity,
     setMode,
     setMatchSystem,
     setBaseColor: (hex: string) => setBaseColor(hex.toLowerCase()),
     setIntensity,
+    themes: { dark: of('dark'), light: of('light') },
+    pickTheme,
+    setCustomLook,
+    resync,
+    previewBaseColor: (hex: string | null) =>
+      preview(hex === null ? null : { baseColor: hex, accentColor: nearestAccent(hex) }),
+    previewCustomLook: (mode: ModeName, look: CustomLook | null) =>
+      preview(look === null ? null : mode === 'dark' ? { darkTheme: null, customDark: look } : { lightTheme: null, customLight: look }),
   };
 }

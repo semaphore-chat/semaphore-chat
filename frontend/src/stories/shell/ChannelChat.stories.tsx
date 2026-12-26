@@ -28,6 +28,8 @@ import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { defineComponent } from '../fixtures/componentStory';
 import { KitFrameStage } from '../fixtures/kitStory';
+import { ThemedStage } from '../fixtures/ThemedStage';
+import type { Looks } from '../fixtures/looks';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 import { LOUNGE_COMMUNITY_ID, loungeCommunityHandlers } from '../fixtures/loungeCommunityHandlers';
 import { ALL_CAPS, timedOutCaps, type Caps } from '../fixtures/channelPermissions';
@@ -236,7 +238,9 @@ function Frame({
   steps = NO_STEPS,
   recent,
   extra,
+  looks,
 }: {
+  looks?: Looks;
   /** Rendered beside the chat (it draws nothing). */
   extra?: JSX.Element;
   mode: ModeName;
@@ -260,7 +264,7 @@ function Frame({
   useSteps(steps);
   return ready ? (
     <>
-      <FrameOnly mode={mode} />
+      <FrameOnly mode={mode} looks={looks} />
       {extra}
     </>
   ) : (
@@ -270,20 +274,19 @@ function Frame({
 
 const NO_STEPS: Parameters<typeof useSteps>[0] = [];
 
-function FrameOnly({ mode }: { mode: ModeName }): JSX.Element {
+function FrameOnly({ mode, looks }: { mode: ModeName; looks?: Looks }): JSX.Element {
   const root = useRef<HTMLDivElement>(null);
-  return (
-    <KitFrameStage mode={mode}>
-      <IncomingCallProvider>
-        <div ref={root} style={{ display: 'contents' }}>
-          <LoungeFrame
-            choice={{ route: chat, params: { communityId: LOUNGE_COMMUNITY_ID, channelId: CHANNEL } }}
-            rootRef={root}
-          />
-        </div>
-      </IncomingCallProvider>
-    </KitFrameStage>
+  const screen = (
+    <IncomingCallProvider>
+      <div ref={root} style={{ display: 'contents' }}>
+        <LoungeFrame
+          choice={{ route: chat, params: { communityId: LOUNGE_COMMUNITY_ID, channelId: CHANNEL } }}
+          rootRef={root}
+        />
+      </div>
+    </IncomingCallProvider>
   );
+  return looks ? <ThemedStage looks={looks}>{screen}</ThemedStage> : <KitFrameStage mode={mode}>{screen}</KitFrameStage>;
 }
 
 const story = (
@@ -296,11 +299,12 @@ const story = (
     steps?: Parameters<typeof useSteps>[0];
     recent?: string[];
     extra?: JSX.Element;
+    looks?: Looks;
   } = {},
 ) =>
   defineComponent(
     bigCommunityScenario,
-    () => <Frame mode={options.mode ?? 'dark'} draft={options.draft} draftKey={options.draftKey} search={options.search} steps={options.steps} recent={options.recent} extra={options.extra} />,
+    () => <Frame mode={options.mode ?? 'dark'} draft={options.draft} draftKey={options.draftKey} search={options.search} steps={options.steps} recent={options.recent} extra={options.extra} looks={options.looks} />,
     {
     maxWidth: false,
     // First match wins: the story's own, then the chat's, then the community's.
@@ -310,6 +314,50 @@ const story = (
 
 const failWith = (status: number) =>
   http.get(messagesPath, () => HttpResponse.json({ statusCode: status, message: 'nope' }, { status }));
+
+/** A theme with a two-color frame behind the islands. */
+export const ThemeGradient = story({ looks: { darkTheme: 'northern-lights' } });
+
+/** A light theme with a gradient frame. */
+export const ThemeGradientLight = story({ looks: { mode: 'light', lightTheme: 'sherbet' } });
+
+/** A high contrast theme: outlined islands and stronger text. */
+export const ThemeHighContrast = story({ looks: { mode: 'light', lightTheme: 'permanent-marker' } });
+
+/* One ordinary chat in every named theme, one story each, so the UI review shows them all. */
+export const ThemeMidnightChat = story({ looks: { darkTheme: 'midnight' } });
+export const ThemeBlueHourChat = story({ looks: { darkTheme: 'blue-hour' } });
+export const ThemeLightsOutChat = story({ looks: { darkTheme: 'lights-out' } });
+export const ThemeGlowStickChat = story({ looks: { darkTheme: 'glow-stick' } });
+export const ThemeEmberChat = story({ looks: { darkTheme: 'ember' } });
+export const ThemeCherryColaChat = story({ looks: { darkTheme: 'cherry-cola' } });
+export const ThemeEspressoChat = story({ looks: { darkTheme: 'espresso' } });
+export const ThemePineChat = story({ looks: { darkTheme: 'pine' } });
+export const ThemeDeepSeaChat = story({ looks: { darkTheme: 'deep-sea' } });
+export const ThemeNorthernLightsChat = story({ looks: { darkTheme: 'northern-lights' } });
+export const ThemeLastCallChat = story({ looks: { darkTheme: 'last-call' } });
+export const ThemeArcadeChat = story({ looks: { darkTheme: 'arcade' } });
+export const ThemeGraphiteChat = story({ looks: { darkTheme: 'graphite' } });
+export const ThemeThunderChat = story({ looks: { darkTheme: 'thunder' } });
+export const ThemeOldPennyChat = story({ looks: { darkTheme: 'old-penny' } });
+export const ThemeSwampChat = story({ looks: { darkTheme: 'swamp' } });
+export const ThemeGrapeSodaChat = story({ looks: { darkTheme: 'grape-soda' } });
+export const ThemeChalkboardChat = story({ looks: { darkTheme: 'chalkboard' } });
+export const ThemeFreshPaintChat = story({ looks: { mode: 'light', lightTheme: 'fresh-paint' } });
+export const ThemeNewsprintChat = story({ looks: { mode: 'light', lightTheme: 'newsprint' } });
+export const ThemeFireTruckChat = story({ looks: { mode: 'light', lightTheme: 'fire-truck' } });
+export const ThemeLemonadeChat = story({ looks: { mode: 'light', lightTheme: 'lemonade' } });
+export const ThemeTaxiChat = story({ looks: { mode: 'light', lightTheme: 'taxi' } });
+export const ThemeMintChipChat = story({ looks: { mode: 'light', lightTheme: 'mint-chip' } });
+export const ThemeMatchaChat = story({ looks: { mode: 'light', lightTheme: 'matcha' } });
+export const ThemePeachChat = story({ looks: { mode: 'light', lightTheme: 'peach' } });
+export const ThemeBubblegumChat = story({ looks: { mode: 'light', lightTheme: 'bubblegum' } });
+export const ThemeBeachDayChat = story({ looks: { mode: 'light', lightTheme: 'beach-day' } });
+export const ThemeSherbetChat = story({ looks: { mode: 'light', lightTheme: 'sherbet' } });
+export const ThemePoolPartyChat = story({ looks: { mode: 'light', lightTheme: 'pool-party' } });
+export const ThemeCloudyChat = story({ looks: { mode: 'light', lightTheme: 'cloudy' } });
+export const ThemeLilacChat = story({ looks: { mode: 'light', lightTheme: 'lilac' } });
+export const ThemePermanentMarkerChat = story({ looks: { mode: 'light', lightTheme: 'permanent-marker' } });
 
 /** A conversation in #general: day and unread separators, quote, image and file, reactions, replies, a mention of you. */
 export const Phone = story();

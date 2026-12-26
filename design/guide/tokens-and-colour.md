@@ -295,7 +295,8 @@ intensity.)
 
 ### Custom colors
 
-A person can also make their own look, one per mode. No client offers this yet.
+A person can also make their own look, one per mode. The web client offers this; desktop and Android
+do not yet.
 
 |Input|Values|What it sets|
 |---|---|---|
@@ -308,7 +309,7 @@ A person can also make their own look, one per mode. No client offers this yet.
 A look uses the accent lightness range of the named themes (`colour.theme.accentL`), so it can be
 copied from a theme: with the theme's base, accent, tint and shade it draws the same palette. Only
 the frame is left out (frame, frameEnd and edge), so a theme with a frame may also draw its focus
-ring further from the background. High contrast themes cannot be copied. A shade the mode does not
+ring further from the background. A copy of a high contrast theme comes without its outlines and stronger text. A shade the mode does not
 have draws as normal. People never pick text colors: every other role is computed, so no pair of
 colors gives an unreadable screen.
 
@@ -341,7 +342,7 @@ and optionally a frame of one or two colors, `"contrast": "high"` (all text at
 The generator works out every palette once and writes finished tables
 (`shared/src/theme/generated/themes.ts`,
 `native/crates/semaphore-design/src/themes.rs`). Clients look a theme up and
-derive nothing. The native desktop app offers them. `shared/` also gets the shades of each mode
+derive nothing. The web client and the desktop app offer themes; Android does not yet. `shared/` also gets the shades of each mode
 (`themeShades`, `ThemeShade`) and `customTintRange`, so the server can check a custom look.
 
 - A theme may have a frame and high contrast, which a custom look may not.
