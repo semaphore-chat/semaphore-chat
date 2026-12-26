@@ -298,7 +298,8 @@ describe('Replay voices (e2e)', () => {
           ]),
         ),
     );
-  const roomOf = (kind: 'channel' | 'dm') => (kind === 'channel' ? channel : dm);
+  const roomOf = (kind: 'channel' | 'dm') =>
+    kind === 'channel' ? channel : dm;
   const pathOf = (kind: 'channel' | 'dm') =>
     kind === 'channel' ? `channels/${channel}` : `dm-groups/${dm}`;
   const listed = (kind: 'channel' | 'dm', who: Who) =>
@@ -381,16 +382,18 @@ describe('Replay voices (e2e)', () => {
       inLivekit({ alice: 'A1' });
       await join(channel, 'alice', 'A1');
       const redis = redisOf();
-      const get = redis.get.bind(redis);
+      const get = redis.get.bind(redis) as (
+        key: string,
+      ) => Promise<string | null>;
       let takeOver = true;
-      jest.spyOn(redis, 'get').mockImplementation((async (key: string) => {
+      jest.spyOn(redis, 'get').mockImplementation(async (key: string) => {
         const value = await get(key);
         if (takeOver && key === dataKey('channel', 'alice')) {
           takeOver = false;
           await join(channel, 'alice', 'A2', false);
         }
         return value;
-      }) as never);
+      });
 
       await voice.updateDeafenState(channel, f.id.alice, true);
 
@@ -527,10 +530,11 @@ describe('Replay voices (e2e)', () => {
       ) => Promise<(string | null)[]>;
       jest
         .spyOn(redis, 'mget')
-        .mockImplementation(((...args: unknown[]) =>
+        .mockImplementation((...args: unknown[]) =>
           String(args[0]).startsWith('voice_replay_recording')
             ? Promise.reject(new Error('redis timeout'))
-            : mget(...args)) as never);
+            : mget(...args),
+        );
       const sent = record('alice');
 
       await notice(`channels/${channel}`, 'alice', true).expect(503);
