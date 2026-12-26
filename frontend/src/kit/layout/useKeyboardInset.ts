@@ -47,3 +47,21 @@ function read(): number {
 export function useKeyboardInset(): number {
   return useSyncExternalStore(subscribe, read, () => 0);
 }
+
+/** At this height or less there is no room for anything tall: a phone on its side, or a keyboard up. */
+const SHORT_WINDOW = '(max-height: 520px)';
+
+function subscribeShort(onChange: () => void): () => void {
+  const query = window.matchMedia?.(SHORT_WINDOW);
+  query?.addEventListener?.('change', onChange);
+  return () => query?.removeEventListener?.('change', onChange);
+}
+
+/** Whether the window is short (some keyboards shrink the window itself, so `useKeyboardInset` stays 0). */
+export function useShortWindow(): boolean {
+  return useSyncExternalStore(
+    subscribeShort,
+    () => window.matchMedia?.(SHORT_WINDOW).matches ?? false,
+    () => false,
+  );
+}

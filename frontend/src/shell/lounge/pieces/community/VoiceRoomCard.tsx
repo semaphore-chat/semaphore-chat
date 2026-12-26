@@ -16,8 +16,9 @@
  */
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type JSX } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ActionArea, Avatar, Icon, IconButton, ListRow, Pill, Spinner, Text, personColour, useKitPalette, useWidthRange, visuallyHidden, type RowActionsRequest } from '../../../../kit';
+import { InfoMark, ActionArea, Avatar, Icon, IconButton, ListRow, Pill, Spinner, Text, personColour, useKitPalette, useWidthRange, visuallyHidden, type RowActionsRequest } from '../../../../kit';
 import type { Channel } from '../../../../types/channel.type';
+import { replayMarkLine } from '../../../../data/replayNotice';
 import { useVoiceRoomPeople, useJoinVoiceRoom } from '../../../../data/voiceRoom';
 import { useRoomMarks } from '../../../../data/roomMarks';
 import { getPendingVoiceJoin, usePendingVoiceJoin } from '../../../../data/voiceJoin';
@@ -46,6 +47,8 @@ export interface VoiceRoomPersonView {
   /** A moderator muted them. */
   serverMuted?: boolean;
   deafened?: boolean;
+  /** Their app keeps the call's voices for a replay. */
+  recordsVoices?: boolean;
   /** Sharing their screen (known only in your own room). */
   streaming?: boolean;
 }
@@ -94,6 +97,8 @@ const personRowStyle = {
 const faceStyle = { position: 'relative', display: 'inline-flex', flexShrink: 0 } as const;
 const nameStyle = { flex: '1 1 auto', minWidth: 0, display: 'flex' } as const;
 const marksStyle = { display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 } as const;
+const markedRowStyle = { display: 'flex', alignItems: 'center', minWidth: 0 } as const;
+const fillStyle = { flex: '1 1 auto', minWidth: 0 } as const;
 const listStyle = { listStyle: 'none', margin: 0, padding: 0 } as const;
 
 /**
@@ -120,6 +125,7 @@ interface PersonRowProps {
 }
 
 function PersonRowView({ person, you, speaking, onActions }: PersonRowProps): JSX.Element {
+  const replayNote = replayMarkLine(person, you ? person.id : null);
   const loaded = useAuthenticatedImage(person.src === undefined ? (person.avatarFileId ?? null) : null).blobUrl ?? undefined;
   // Native folds a moderator's mute into the same mic-off mark.
   const micOff = person.serverMuted === true || person.muted === true;
@@ -148,14 +154,25 @@ function PersonRowView({ person, you, speaking, onActions }: PersonRowProps): JS
       </span>
     </div>
   );
+  const body = onActions ? (
+    <ActionArea label={`Options for ${person.name}`} onOpenActions={(request) => onActions(person, request)}>
+      {row}
+    </ActionArea>
+  ) : (
+    row
+  );
   return (
     <li data-room-person={person.id}>
-      {onActions ? (
-        <ActionArea label={`Options for ${person.name}`} onOpenActions={(request) => onActions(person, request)}>
-          {row}
-        </ActionArea>
+      {replayNote ? (
+        // Beside the row, not in it: the row is one button, and the mark is its own.
+        <div style={markedRowStyle}>
+          <div style={nameStyle}>
+            <div style={fillStyle}>{body}</div>
+          </div>
+          <InfoMark icon="History" label={replayNote} />
+        </div>
       ) : (
-        row
+        body
       )}
     </li>
   );
@@ -261,6 +278,7 @@ export function VoiceRoomCardConnected({ room, communityId, onEdit }: VoiceRoomC
           avatarFileId: p.avatarFileId,
           serverMuted: p.serverMuted,
           deafened: live?.deafened ?? p.deafened,
+          recordsVoices: p.recordsVoices,
           muted: live?.micOff ?? false,
           streaming: live?.streaming ?? false,
         };

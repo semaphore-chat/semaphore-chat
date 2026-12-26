@@ -14,7 +14,9 @@
  * that do not fit (Share, Capture replay, the soundboard, and voice settings). Voice settings is `RoomVoiceSettings` in a
  * `RoomOverlay`: a Popover beside the cog (after the soundboard), a Sheet on a phone or a touch-first device.
  */
-import { useEffect, useRef, useState, type JSX, type Ref } from 'react';
+import { useReplayNotice } from '../../../../data/replayNotice';
+import { ReplayNotice } from '../../pieces/call/ReplayNotice';
+import { useEffect, useRef, useState, type JSX, type Ref, type ReactNode } from 'react';
 import { Icon, IconButton, ListRow, Sheet, Spinner, Stack, Text, useWidthRange, type IconName } from '../../../../kit';
 import { useStageCallControls } from '../../screen';
 import { useCallBarModel, type CallBarModel } from '../../../../data/callBar';
@@ -268,6 +270,28 @@ function settle(what: string, action: () => Promise<unknown>): void {
   action().catch((error: unknown) => logger.warn(`[Voice] Room: ${what} failed:`, error));
 }
 
+/** The widest the notice reads well over the controls. */
+const NOTICE_WIDTH = 480;
+
+function RoomReplayNotice(): JSX.Element | null {
+  const { people } = useReplayNotice();
+  if (people.length === 0) return null;
+  return (
+    <RoomNoticeRow>
+      <ReplayNotice />
+    </RoomNoticeRow>
+  );
+}
+
+/** A full row over the call controls, centred (stories use it too). */
+export function RoomNoticeRow({ children }: { children: ReactNode }): JSX.Element {
+  return (
+    <div style={{ flexBasis: '100%', minWidth: 0, display: 'flex', justifyContent: 'center' }}>
+      <div style={{ width: '100%', minWidth: 0, maxWidth: NOTICE_WIDTH }}>{children}</div>
+    </div>
+  );
+}
+
 /** Mounted while the controls are on screen: the frame leaves its call bar out meanwhile. */
 function StageCallControlsMark(): null {
   useStageCallControls();
@@ -363,6 +387,8 @@ export function RoomControls({
   return (
     <>
       {register && <StageCallControlsMark />}
+      {/* A row of its own above the buttons; empty (and no row) when there is nothing to say. */}
+      <RoomReplayNotice />
       <RoomControlsView
         model={model}
         joining={joining}
