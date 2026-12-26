@@ -275,15 +275,15 @@ export class FileUploadService {
         // thumbnail) is non-fatal — the upload succeeds without one.
         const finalRecord =
           THUMBNAIL_FILE_TYPES[fileType] && !tooBigToDecode
-          ? ((await this.generateThumbnail(
-              file.path,
-              fileRecord.id,
-              storageType,
-              fileType,
-              file.mimetype,
-              dimensions,
-            )) ?? fileRecord)
-          : fileRecord;
+            ? ((await this.generateThumbnail(
+                file.path,
+                fileRecord.id,
+                storageType,
+                fileType,
+                file.mimetype,
+                dimensions,
+              )) ?? fileRecord)
+            : fileRecord;
 
         // The local tmp copy is only scratch space for S3 uploads (ffmpeg
         // thumbnailing needed it above) — safe to remove now. For LOCAL,

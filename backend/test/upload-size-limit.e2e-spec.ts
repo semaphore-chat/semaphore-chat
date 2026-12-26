@@ -79,11 +79,9 @@ describe('Instance upload size limit (e2e)', () => {
 
   it('follows an admin who lowers the limit', async () => {
     await setLimit(1024 * 1024);
-    await upload(
-      'text/plain',
-      'a.txt',
-      content([], 1024 * 1024 + 1),
-    ).expect(413);
+    await upload('text/plain', 'a.txt', content([], 1024 * 1024 + 1)).expect(
+      413,
+    );
     await upload('text/plain', 'a.txt', content([], 1024 * 1024)).expect(201);
     await setLimit(LIMIT);
   });
