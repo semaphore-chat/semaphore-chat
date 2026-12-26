@@ -1,5 +1,6 @@
 import {
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -105,12 +106,7 @@ export class ClipUploadService {
       if (dto.channelId) {
         await this.assertMayCapture(userId, dto.channelId);
       }
-      await assertMayPostClip(
-        this.databaseService,
-        this.permissionsService,
-        userId,
-        { ...dto, destination },
-      );
+      await this.assertMayPost(userId, { ...dto, destination });
       clip = await this.createClip(userId, file, dto);
     }
 
@@ -134,6 +130,31 @@ export class ClipUploadService {
     if (!saved) throw uploadNotFound();
 
     return { ...this.clipLibraryService.toResponse(saved), ...posted };
+  }
+
+  /** As any clip's post is checked, with a code that says it was the place. */
+  private async assertMayPost(
+    userId: string,
+    dto: Parameters<typeof assertMayPostClip>[3],
+  ): Promise<void> {
+    try {
+      await assertMayPostClip(
+        this.databaseService,
+        this.permissionsService,
+        userId,
+        dto,
+      );
+    } catch (error) {
+      if (!(error instanceof HttpException)) throw error;
+      throw new HttpException(
+        {
+          statusCode: error.getStatus(),
+          message: error.message,
+          errorCode: ErrorCode.CLIP_DESTINATION_REFUSED,
+        },
+        error.getStatus(),
+      );
+    }
   }
 
   /**
@@ -446,7 +467,7 @@ export function clipPostNonce(clipId: string, targetId: string): string {
 function uploadNotFound() {
   return new NotFoundException('That upload could not be found.', {
     description: 'Not Found',
-    errorCode: ErrorCode.NOT_FOUND,
+    errorCode: ErrorCode.CLIP_UPLOAD_NOT_FOUND,
   });
 }
 

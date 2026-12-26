@@ -918,7 +918,7 @@ model ReplayClip {
   durationSeconds Int // Duration of the clip in seconds
   name            String? // Given by its owner; null: never named
   isPublic        Boolean  @default(false) // Show on user's public profile
-  hasVoices       Boolean  @default(false) // Other people's voices are in it, as the app that made it said
+  hasVoices       Boolean  @default(false) // Anyone's voice is in it (the owner's too), as the app that made it said
   capturedAt      DateTime @default(now())
 
   channel Channel? @relation("ReplayClipChannel", fields: [channelId], references: [id], onDelete: SetNull)

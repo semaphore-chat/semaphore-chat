@@ -23,7 +23,7 @@ export class RegisterClipDto {
   @ClipNameField({ blankIsAbsent: true })
   name?: string;
 
-  /** Other people's voices are in the file. */
+  /** Anyone's voice is in the file, the uploader's own microphone included. */
   @IsBoolean()
   hasVoices: boolean;
 
