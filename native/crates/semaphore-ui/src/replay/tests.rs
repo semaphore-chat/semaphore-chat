@@ -1787,6 +1787,7 @@ fn previewing_two_minutes(
     let rig = rig(cx, 1000., CaptureReplayDialog::new);
     rig.with(cx, move |dialog, window, cx| {
         let players = crate::player::Players::new(
+            crate::kit::story_server(),
             std::rc::Rc::new(opener),
             crate::voice::VideoFrames::for_window(window),
         );

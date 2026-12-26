@@ -493,7 +493,7 @@ impl AppRoot {
                 }
             }
             CaptureEvent::SetPublic { clip_id, public } => {
-                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
+                let Some(exec) = self.services(cx).map(|s| s.exec.clone()) else {
                     return;
                 };
                 let weak = dialog.downgrade();
