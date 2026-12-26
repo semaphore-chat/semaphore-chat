@@ -82,8 +82,13 @@ pub enum CaptureEvent {
     SetPublic { clip_id: String, public: bool },
     /// Local: Retry on the clip that stopped: `Core::retry_clip_upload`.
     RetryUpload(u64),
-    /// Local: give up on the clip on its way: `Core::cancel_clip_upload`.
+    /// Local: give up on the clip on its way, or discard the one that stopped:
+    /// `Core::cancel_clip_upload`.
     CancelUpload(u64),
+    /// Local: save the stopped clip's file to this computer instead.
+    DownloadUpload(u64),
+    /// Local: the stopped clip to the library only: `Core::save_clip_to_library`.
+    UploadToLibrary(u64),
     /// Cancel, Done, Escape or the backdrop: the owner drops the dialog. A clip on its way goes
     /// on.
     Close,

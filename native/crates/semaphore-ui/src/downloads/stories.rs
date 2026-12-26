@@ -115,6 +115,7 @@ impl Render for StackStage {
 
 fn row(id: u64, name: &str, written: u64, length: Option<u64>) -> TransferRow {
     TransferRow {
+        controls: crate::kit::RowControls::Cancel,
         id,
         name: name.to_owned().into(),
         percent: length.map(|total| (written as f64 / total as f64 * 100.) as f32),
@@ -153,6 +154,16 @@ fn waiting_rows() -> Vec<TransferRow> {
     rows
 }
 
+/// The stack under other words than the downloads'.
+fn titled(rows: Vec<TransferRow>, words: crate::kit::TransferWords, cx: &mut App) -> AnyView {
+    let view = stack(rows, false, cx);
+    if let Ok(stage) = view.clone().downcast::<StackStage>() {
+        let stack = stage.read(cx).stack.clone();
+        stack.update(cx, |stack, cx| stack.set_words(words, cx));
+    }
+    view
+}
+
 pub fn stories() -> Vec<Story> {
     vec![
         Story::new("toast-download-saved", |_, _, cx| stage(saved_toasts, cx)),
@@ -161,18 +172,46 @@ pub fn stories() -> Vec<Story> {
             stage(no_dialog_toast, cx)
         }),
         Story::new("upload-stack-clip", |_, _, cx| {
-            let view = stack(
+            titled(
                 vec![row(1, "Replay, Nov 8, 3:04 PM", 34 * MB, Some(84 * MB))],
-                false,
+                crate::downloads::UPLOAD_STACK_WORDS,
                 cx,
-            );
-            if let Ok(stage) = view.clone().downcast::<StackStage>() {
-                let stack = stage.read(cx).stack.clone();
-                stack.update(cx, |stack, cx| {
-                    stack.set_words(crate::downloads::UPLOAD_STACK_WORDS, cx)
-                });
-            }
-            view
+            )
+        }),
+        Story::new("upload-stack-clip-saving", |_, _, cx| {
+            let mut saving = row(1, "Replay, Nov 8, 3:04 PM", 84 * MB, Some(84 * MB));
+            saving.controls = crate::kit::RowControls::None;
+            saving.detail = semaphore_core::model::CLIP_SAVING.into();
+            titled(vec![saving], crate::downloads::UPLOAD_STACK_WORDS, cx)
+        }),
+        Story::new("upload-stack-clip-stopped", |_, _, cx| {
+            let stopped = |id, name: &str, why: &str, retry, library| {
+                let mut row = row(id, name, 0, None);
+                row.controls = crate::kit::RowControls::Stopped { retry, library };
+                row.detail = why.to_owned().into();
+                row
+            };
+            titled(
+                vec![
+                    stopped(
+                        1,
+                        "Replay, Nov 8, 3:04 PM",
+                        "You don't have permission to post in that channel.",
+                        true,
+                        true,
+                    ),
+                    stopped(
+                        2,
+                        "The last round, the whole of it, with everyone shouting at the end",
+                        "The server no longer has this upload. It may already be saved or posted. \
+                         Check your library.",
+                        false,
+                        false,
+                    ),
+                ],
+                crate::downloads::STOPPED_STACK_WORDS,
+                cx,
+            )
         }),
         Story::new("download-stack-one", |_, _, cx| {
             stack(some_rows(1), false, cx)

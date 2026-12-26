@@ -118,7 +118,7 @@ pub trait Recordings: Send + Sync {
         path: &Path,
         cancel: &AtomicBool,
     ) -> Result<bool, ClipError> {
-        // Whether other people's voices went in, as the writer found them.
+        // Whether anyone's voice went in (the own microphone too), as the writer found it.
         write_clip(snapshot, options, path, cancel).map(|clip| clip.has_voices)
     }
 
@@ -227,7 +227,7 @@ pub enum Part {
 /// A clip in the clips folder, deleted when dropped.
 pub struct ClipFile {
     path: PathBuf,
-    /// Other people's voices are in it.
+    /// Anyone's voice is in it, the own microphone included.
     has_voices: bool,
 }
 

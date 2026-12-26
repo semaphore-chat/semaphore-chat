@@ -2039,6 +2039,9 @@ fn a_clip_on_its_way_is_cancelled_retried_or_left(cx: &mut TestAppContext) {
         title: "Ace".into(),
         size_bytes: 100,
         sent_bytes: 40,
+        saving: false,
+        maybe_saved: false,
+        destination_refused: failed,
         failed: failed.then(|| semaphore_core::model::ErrorView {
             code: "FAILED".into(),
             message: "broke".into(),
@@ -2078,25 +2081,29 @@ fn a_clip_on_its_way_is_cancelled_retried_or_left(cx: &mut TestAppContext) {
     rig.with(cx, |_, window, cx| window.click(retry(), cx));
     cx.run_until_parked();
     assert_eq!(rig.events(), [CaptureEvent::RetryUpload(7)]);
-}
-
-#[gpui_kit::test]
-fn a_clip_too_large_offers_the_download(cx: &mut TestAppContext) {
-    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
-    rig.with(cx, |dialog, _, cx| {
-        dialog.update(cx, |dialog, cx| {
-            dialog.set_local(cx);
-            dialog.set_local_buffer("local-a".into(), 83, false, cx);
-            dialog.set_too_large("too large".into(), cx);
-        })
-    });
+    rig.clear();
+    // Stopped: the file can be taken elsewhere or discarded, and another clip captured.
     rig.click(cx, "capture-download-instead");
+    rig.click(cx, "capture-upload-library");
+    rig.click(cx, "capture-cancel-upload");
     assert_eq!(
         rig.events(),
-        [CaptureEvent::DownloadOnly {
-            minutes: DEFAULT_PRESET,
-            trim: None,
-            snapshot_id: None,
-        }]
+        [
+            CaptureEvent::DownloadUpload(7),
+            CaptureEvent::UploadToLibrary(7),
+            CaptureEvent::CancelUpload(7),
+        ]
     );
+    rig.clear();
+    rig.click(cx, "capture-go");
+    assert!(matches!(rig.events()[..], [CaptureEvent::Capture(_)]));
+    // While the server saves it, it can't be cancelled.
+    let mut saving = upload(false);
+    saving.saving = true;
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_upload(Some(saving), cx))
+    });
+    assert!(!rig.has(cx, "capture-cancel-upload"));
+    assert!(rig.has(cx, "capture-cancel"));
 }
+

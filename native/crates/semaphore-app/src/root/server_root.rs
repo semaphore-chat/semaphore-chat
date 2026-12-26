@@ -226,7 +226,7 @@ impl ServerRoot {
         self.drop_moderation();
         self.drop_admin();
         self.drop_prejoin();
-        self.drop_replay();
+        self.drop_replay(cx);
         self.drop_server_calls();
     }
 

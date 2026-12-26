@@ -12,7 +12,11 @@ use semaphore_core::model::{
     LocalShare, ParticipantView, ReplayMinutes, UserView, VoiceStatus, VoiceView,
 };
 use semaphore_ui::replay::model::BufferStatus;
+use semaphore_core::backend::BackendError;
+use semaphore_core::lifecycle::NetworkState;
+use semaphore_ui::kit::RowAction;
 use semaphore_ui::replay::{CaptureEvent, CaptureReplayDialog};
+use semaphore_wire::enums::ErrorCode;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -482,47 +486,221 @@ fn a_clip_over_the_servers_limit_is_not_uploaded_and_download_is_offered(cx: &mu
         local.has(cx, "capture-download-instead")
     });
     assert_eq!(local.uploads(), 0);
-    assert_eq!(local.clip_files(), 0);
+    assert_eq!(local.clip_files(), 1, "kept");
+    local.download(cx, "large.mp4");
+    local.eventually(cx, "the clip let go", |local, _| local.clip_files() == 0);
+    assert!(local.cache.0.join("large.mp4").exists());
+    assert!(local.app.core.core.clip_uploads().is_empty());
+    assert_eq!(local.uploads(), 0);
+}
+
+fn broke(status: u16, code: ErrorCode) -> BackendError {
+    BackendError {
+        status,
+        code,
+        message: "broke".into(),
+        retryable: true,
+        retry_after_ms: None,
+    }
+}
+
+impl Local {
+    /// The only clip has stopped.
+    fn stopped(&mut self, cx: &mut TestAppContext) -> u64 {
+        self.eventually(cx, "the failure", |local, _| {
+            local
+                .app
+                .core
+                .core
+                .clip_uploads()
+                .iter()
+                .any(|clip| clip.failed.is_some())
+        });
+        self.app.core.core.clip_uploads()[0].id
+    }
+
+    fn notice(&self, cx: &mut TestAppContext, id: u64) -> Option<String> {
+        self.app.app.root.read_with(cx, |root, cx| {
+            let toasts = root.server_root.read(cx).toasts();
+            toasts.message_of(&format!("clip-upload-{id}"), cx)
+        })
+    }
+
+    fn press(&mut self, cx: &mut TestAppContext, id: u64, action: RowAction) {
+        cx.update_window(self.app.app.window, |_, window, cx| {
+            let server = self.app.app.root.read(cx).server_root.clone();
+            server.update(cx, |server, cx| server.stopped_clip(id, action, window, cx));
+        })
+        .expect("window");
+        self.settle(cx);
+    }
+
+    /// "Download instead" on the only clip, saved as `name` in the cache folder.
+    fn download(&mut self, cx: &mut TestAppContext, name: &str) {
+        let id = self.app.core.core.clip_uploads()[0].id;
+        self.press(cx, id, RowAction::Download);
+        assert!(cx.did_prompt_for_new_path(), "the save window");
+        let chosen = self.cache.0.join(name);
+        cx.simulate_new_path_selection(move |_| Some(chosen));
+        self.settle(cx);
+    }
+
+    /// A clip whose upload stops with `error`, with its dialog closed.
+    fn send_and_stop(&mut self, cx: &mut TestAppContext, error: BackendError) -> u64 {
+        *self.app.core.backend.upload_error.lock().unwrap() = Some(error);
+        let release = self.hold_upload();
+        self.open(cx);
+        self.send(cx, ClipDestination::Library);
+        self.eventually(cx, "the upload", |local, _| local.uploads() >= 1);
+        self.close_dialog(cx);
+        release.send(()).unwrap();
+        self.stopped(cx)
+    }
 }
 
 #[gpui_kit::test]
-fn a_stopped_upload_with_no_dialog_is_taken_up_by_the_next_one(cx: &mut TestAppContext) {
+fn a_stopped_clip_stays_a_row_holds_quit_and_leaves_the_next_capture_free(
+    cx: &mut TestAppContext,
+) {
     let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
-    *local.app.core.backend.upload_error.lock().unwrap() =
-        Some(semaphore_core::backend::BackendError {
-            status: 500,
-            code: semaphore_wire::enums::ErrorCode::Unknown("INTERNAL".into()),
-            message: "broke".into(),
-            retryable: true,
-            retry_after_ms: None,
-        });
-    let release = local.hold_upload();
+    let id = local.send_and_stop(cx, broke(500, ErrorCode::Unknown("INTERNAL".into())));
+    assert_eq!(local.rows(cx), 1);
+    assert!(local.notice(cx, id).is_some());
+    assert!(local.holds_quit(cx), "quitting would delete it");
+    // Hide leaves it: the row is the way back.
+    local.app.app.root.update(cx, |root, cx| {
+        root.server_root
+            .update(cx, |server, _| server.hide_clip_rows())
+    });
+    assert_eq!(local.rows(cx), 1);
+    // A new capture, with the old one still waiting.
     local.open(cx);
     local.send(cx, ClipDestination::Library);
-    local.eventually(cx, "the upload", |local, _| local.uploads() == 1);
-    local.close_dialog(cx);
-    release.send(()).unwrap();
-    local.eventually(cx, "the failure", |local, _| {
-        local
-            .app
-            .core
-            .core
-            .clip_uploads()
-            .iter()
-            .any(|clip| clip.failed.is_some())
+    local.eventually(cx, "the second saved", |local, cx| {
+        local.has(cx, "capture-saved")
     });
-    assert!(!local.holds_quit(cx), "a stopped upload holds nothing up");
-    local.open(cx);
-    let dialog = local.dialog(cx).expect("the dialog");
-    assert!(cx.read(|cx| {
-        dialog
-            .read(cx)
-            .upload()
-            .is_some_and(|clip| clip.failed.is_some())
-    }));
-    let id = cx.read(|cx| dialog.read(cx).upload().unwrap().id);
-    cx.update(|cx| dialog.update(cx, |_, cx| cx.emit(CaptureEvent::RetryUpload(id))));
+    assert_eq!((local.uploads(), local.registers()), (2, 1));
+    assert_eq!(local.rows(cx), 1);
+    local.press(cx, id, RowAction::Retry);
+    local.eventually(cx, "the first saved", |local, _| local.registers() == 2);
+    local.eventually(cx, "the row gone", |local, cx| local.rows(cx) == 0);
+    assert_eq!(local.notice(cx, id), None);
+    assert!(!local.holds_quit(cx));
+}
+
+#[gpui_kit::test]
+fn the_notice_goes_when_the_clip_is_discarded_or_the_session_ends(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    let id = local.send_and_stop(cx, broke(500, ErrorCode::Unknown("INTERNAL".into())));
+    local.press(cx, id, RowAction::Discard);
+    local.eventually(cx, "the row gone", |local, cx| local.rows(cx) == 0);
+    assert_eq!(local.notice(cx, id), None);
+
+    let id = local.send_and_stop(cx, broke(500, ErrorCode::Unknown("INTERNAL".into())));
+    assert!(local.notice(cx, id).is_some());
+    local.sign_out(cx);
+    assert_eq!(local.notice(cx, id), None);
+}
+
+#[gpui_kit::test]
+fn the_notice_goes_when_the_network_saves_the_clip_by_itself(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    let id = local.send_and_stop(cx, broke(0, ErrorCode::Unknown("NETWORK".into())));
+    assert!(local.notice(cx, id).is_some());
+    local
+        .app
+        .core
+        .core
+        .network_changed(NetworkState::Available);
     local.eventually(cx, "the register", |local, _| local.registers() == 1);
+    local.eventually(cx, "the row gone", |local, cx| local.rows(cx) == 0);
+    assert_eq!(local.notice(cx, id), None);
+}
+
+#[gpui_kit::test]
+fn a_clip_is_registered_for_the_channel_or_dm_chosen(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    let chosen = uuid::Uuid::from_u128(7);
+    for destination in [
+        ClipDestination::Channel {
+            channel_id: chosen.to_string(),
+        },
+        ClipDestination::Dm {
+            dm_group_id: chosen.to_string(),
+        },
+    ] {
+        let before = local.registers();
+        local.open(cx);
+        local.send(cx, destination.clone());
+        local.eventually(cx, "the register", |local, _| local.registers() == before + 1);
+        local.eventually(cx, "the saved dialog", |local, cx| {
+            local.has(cx, "capture-saved")
+        });
+        let body = local.app.core.backend.clip_registers.lock().unwrap()[before].clone();
+        let channel = matches!(destination, ClipDestination::Channel { .. });
+        assert_eq!(body.target_channel_id, channel.then_some(chosen));
+        assert_eq!(
+            body.target_direct_message_group_id,
+            (!channel).then_some(chosen)
+        );
+        local.close_dialog(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_second_register_still_says_the_clip_has_voices(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    local.fake.voices_in_clip.store(true, Ordering::SeqCst);
+    local
+        .app
+        .core
+        .backend
+        .register_errors
+        .lock()
+        .unwrap()
+        .push(broke(502, ErrorCode::Unknown("INTERNAL".into())));
+    local.open(cx);
+    local.send(cx, ClipDestination::Library);
+    let id = local.stopped(cx);
+    assert!(local.has(cx, "capture-maybe-saved"));
+    local.press(cx, id, RowAction::Retry);
+    local.eventually(cx, "the second register", |local, _| local.registers() == 2);
+    assert!(local.app.core.backend.clip_registers.lock().unwrap()[1].has_voices);
+}
+
+#[gpui_kit::test]
+fn a_dialog_opened_after_the_server_was_updated_takes_clips_again(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    local.app.core.backend.w3.answer(
+        "public_settings",
+        serde_json::json!({
+            "name": "n", "maxFileSizeBytes": 1000000, "appBrowserLogin": false, "apiLevel": 2,
+            "attachmentTypeCaps": { "imageBytes": 1, "videoBytes": 1, "audioBytes": 1,
+                "documentBytes": 1 },
+            "maxMessageLength": 4000, "passwordResetEnabled": false,
+            "registrationMode": "OPEN", "desktopBrowserLogin": true, "gifSearchEnabled": false,
+        }),
+    );
+    let mut old = broke(404, ErrorCode::NotFound);
+    old.message = "Cannot POST /api/livekit/clips".into();
+    local
+        .app
+        .core
+        .backend
+        .register_errors
+        .lock()
+        .unwrap()
+        .push(old);
+    local.open(cx);
+    local.send(cx, ClipDestination::Library);
+    let id = local.stopped(cx);
+    assert!(!local.app.core.core.takes_clip_uploads());
+    local.close_dialog(cx);
+    local.press(cx, id, RowAction::Discard);
+    local.open(cx);
+    local.eventually(cx, "the server asked again", |local, _| {
+        local.app.core.core.takes_clip_uploads()
+    });
 }
 
 #[gpui_kit::test]

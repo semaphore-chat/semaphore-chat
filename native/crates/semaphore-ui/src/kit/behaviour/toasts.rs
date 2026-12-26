@@ -42,6 +42,8 @@ pub struct ToastRequest {
     tone: ToastQueueTone,
     message: String,
     action: Option<(String, ToastAction)>,
+    /// Actions beside the first one.
+    more: Vec<(String, ToastAction)>,
 }
 
 impl ToastRequest {
@@ -51,6 +53,7 @@ impl ToastRequest {
             tone: ToastQueueTone::Neutral,
             message: message.into(),
             action: None,
+            more: Vec::new(),
         }
     }
 
@@ -71,6 +74,17 @@ impl ToastRequest {
         self
     }
 
+    /// Another way on, beside [`ToastRequest::action`], which comes first and is the one
+    /// announced. Pressing it dismisses the toast likewise.
+    pub fn also(
+        mut self,
+        label: impl Into<String>,
+        run: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.more.push((label.into(), Rc::new(run)));
+        self
+    }
+
     /// One action, a text button ("Undo"). Pressing it dismisses the toast, then runs `run`, so a
     /// follow-up `run` shows under the same id stays.
     pub fn action(
@@ -88,6 +102,7 @@ type QueueMachine = Machine<State, Event, Effect, Params>;
 pub(crate) struct ToastHost {
     machine: QueueMachine,
     actions: HashMap<String, ToastAction>,
+    more: HashMap<String, Vec<(String, ToastAction)>>,
     next_id: u64,
     /// What stays above the toasts while there is something to show ([`Toasts::set_standing`]).
     standing: Option<AnyView>,
@@ -107,6 +122,7 @@ impl ToastHost {
         Self {
             machine: Machine::new(toast_queue::step, toast_queue::initial(&params), params),
             actions: HashMap::new(),
+            more: HashMap::new(),
             next_id: 0,
             standing: None,
             region: None,
@@ -130,6 +146,7 @@ impl ToastHost {
             .map(|toast| toast.id.clone())
             .collect();
         self.actions.retain(|id, _| live.contains(id));
+        self.more.retain(|id, _| live.contains(id));
     }
 }
 
@@ -170,6 +187,7 @@ impl Toasts {
             tone,
             message,
             action,
+            more,
         } = request;
         let id = host.update(cx, |host, _| {
             let id = id.unwrap_or_else(|| {
@@ -180,6 +198,7 @@ impl Toasts {
                 Some((_, run)) => host.toasts.actions.insert(id.clone(), run.clone()),
                 None => host.toasts.actions.remove(&id),
             };
+            host.toasts.more.insert(id.clone(), more);
             id
         });
         let toast = toast_queue::Toast {
@@ -219,6 +238,18 @@ impl Toasts {
         }
         host.update(cx, |host, _| host.toasts.standing = view);
         cx.refresh_windows();
+    }
+
+    /// One of [`ToastRequest::also`]'s actions was pressed.
+    fn act_also(&self, id: &str, at: usize, window: &mut Window, cx: &mut App) {
+        let action = self.host(cx).and_then(|host| {
+            let host = host.read(cx);
+            host.toasts.more.get(id)?.get(at).map(|(_, run)| run.clone())
+        });
+        self.dismiss(id, cx);
+        if let Some(action) = action {
+            action(window, cx);
+        }
     }
 
     /// The toast's action was pressed: dismiss it, then run the action.
@@ -469,6 +500,14 @@ impl RenderOnce for ToastRegion {
             .on_close(move |_, cx| dismiss.dismiss(&dismiss_id, cx));
         if let Some(label) = toast.action {
             piece = piece.action(label, move |window, cx| act.act(&act_id, window, cx));
+        }
+        let more = host.read(cx).toasts.more.get(&toast.id);
+        let labels: Vec<String> = more
+            .map(|more| more.iter().map(|(label, _)| label.clone()).collect())
+            .unwrap_or_default();
+        for (at, label) in labels.into_iter().enumerate() {
+            let (toasts, id) = (toasts.clone(), toast.id.clone());
+            piece = piece.also(label, move |window, cx| toasts.act_also(&id, at, window, cx));
         }
         // Laid out where the region is (a template's main pane) and deferred at the lowest
         // priority: painted over the layers that aren't deferred (the image viewer), and under

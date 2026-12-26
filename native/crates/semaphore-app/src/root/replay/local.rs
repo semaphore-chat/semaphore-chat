@@ -6,8 +6,9 @@
 //! The dialog's hold on the recording outlasts the share and goes with the dialog, which closes
 //! with the call and with the session. A save or a send asked for finishes after the dialog
 //! closes, and says how it went; a sign-out calls it off. A clip on its way with no dialog to show
-//! it is a row of the transfer stack, with Cancel; one that stopped is said with Retry, and the
-//! next capture dialog shows it.
+//! it is a row of the transfer stack, with Cancel. One that stopped is said in a notice and stays
+//! a row, whose buttons retry it, download it, save it to the library or discard it, until one of
+//! those is done; it never holds up another capture.
 
 use super::super::server_root::{ServerEvent, ServerRoot};
 use super::{CaptureReplayDialog, screen_replay_note};
@@ -20,12 +21,14 @@ use gpui_kit::*;
 use semaphore_core::Core;
 use semaphore_core::backend::{FileWriteError, FileWriter};
 use semaphore_core::model::{
+    CLIP_MAYBE_SAVED, CLIP_SAVING, ErrorView,
     CaptureRequest, ClipUpload, ClipUploadEnd, ClipUploadView, LOCAL_REPLAY_FAILED,
     LOCAL_REPLAY_LOW_DISK, LoadState, LocalReplayStatus, ReplayMinutes, ReplaySessionView,
     ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, VoiceRoom, VoiceStatus,
     clip_not_posted_line,
 };
-use semaphore_ui::kit::{ToastRequest, TransferRow};
+use semaphore_ui::downloads as words;
+use semaphore_ui::kit::{RowAction, RowControls, ToastRequest, TransferRow};
 use semaphore_ui::replay::{CLIP_UPLOADING, PREVIEW_ERROR};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -87,10 +90,10 @@ impl LocalCapture {
 
 /// A clip this session is sending.
 pub(super) struct Sending {
-    id: u64,
+    pub(super) id: u64,
     /// The dialog that shows it, while it is the open one.
     dialog: WeakEntity<CaptureReplayDialog>,
-    /// Its failure has been said with no dialog to show it.
+    /// It stopped and that has been seen: said in a notice, or shown in its dialog.
     said: bool,
 }
 
@@ -447,6 +450,14 @@ impl ServerRoot {
             has_voices: false,
             destination: request.destination,
         };
+        // A stopped clip the dialog still shows is left to its row.
+        for sent in &mut self.replay.sending {
+            if sent.dialog.entity_id() == dialog.entity_id() {
+                sent.dialog = WeakEntity::new_invalid();
+                sent.said = true;
+            }
+        }
+        dialog.update(cx, |dialog, cx| dialog.set_upload(None, cx));
         let clips_session = core.clip_session();
         let session = Rc::downgrade(&self.replay.session);
         // Quitting asks first from here on.
@@ -469,9 +480,6 @@ impl ServerRoot {
                     return;
                 }
                 let added = result.map(|(written, size)| {
-                    if let Some(line) = core.clip_too_large(size) {
-                        return Err((line, true));
-                    }
                     let clip = ClipUpload {
                         size_bytes: size,
                         has_voices: written.has_voices(),
@@ -479,18 +487,18 @@ impl ServerRoot {
                         ..clip
                     };
                     core.add_clip_upload(clip, clips_session)
-                        .map_err(|_| (CLIP_FAILED.to_owned(), false))
+                        .map_err(|_| CLIP_FAILED.to_owned())
                 });
                 match added {
                     Ok(Ok(id)) => root.follow_clip(id, weak, window, cx),
-                    Ok(Err((line, too_large))) => root.clip_not_sent(&weak, line, too_large, cx),
+                    Ok(Err(line)) => root.clip_not_sent(&weak, line, cx),
                     Err(failure) => {
                         log::warn!("making the clip: {failure:?}");
                         let line = match failure {
                             ClipFailure::LowDisk => LOCAL_REPLAY_LOW_DISK,
                             ClipFailure::Other(_) => CLIP_FAILED,
                         };
-                        root.clip_not_sent(&weak, line.to_owned(), false, cx);
+                        root.clip_not_sent(&weak, line.to_owned(), cx);
                     }
                 }
             },
@@ -514,17 +522,12 @@ impl ServerRoot {
         &mut self,
         dialog: &WeakEntity<CaptureReplayDialog>,
         line: String,
-        too_large: bool,
         cx: &mut Context<Self>,
     ) {
         match self.open_dialog(dialog) {
             Some(dialog) => dialog.update(cx, |dialog, cx| {
                 dialog.set_busy(false, cx);
-                if too_large {
-                    dialog.set_too_large(line, cx);
-                } else {
-                    dialog.set_failed(Some(line), cx);
-                }
+                dialog.set_failed(Some(line), cx);
             }),
             None => self.show_failure_toast(&line, cx),
         }
@@ -567,6 +570,7 @@ impl ServerRoot {
             return;
         };
         let sent = self.replay.sending.remove(at);
+        self.toasts().dismiss(&notice_id(id), cx);
         let dialog = self.open_dialog(&sent.dialog);
         if let Some(dialog) = &dialog {
             dialog.update(cx, |dialog, cx| dialog.set_upload(None, cx));
@@ -589,12 +593,6 @@ impl ServerRoot {
                     },
                 }
             }
-            ClipUploadEnd::Refused { message } => match dialog {
-                Some(dialog) => {
-                    dialog.update(cx, |dialog, cx| dialog.set_failed(Some(message), cx))
-                }
-                None => self.show_failure_toast(&message, cx),
-            },
             ClipUploadEnd::Cancelled => {}
         }
         self.sync_clip_uploads(cx);
@@ -615,48 +613,48 @@ impl ServerRoot {
         }
         let mut rows = Vec::new();
         let mut stopped = Vec::new();
+        let mut gone = Vec::new();
         for index in 0..self.replay.sending.len() {
             let id = self.replay.sending[index].id;
             let dialog = self.open_dialog(&self.replay.sending[index].dialog);
             // Cancelled: its end is on the way.
             let view = uploads.iter().find(|upload| upload.id == id).cloned();
+            let failed = view.as_ref().and_then(|view| view.failed.clone());
+            // No longer stopped: retried, or over.
+            if failed.is_none() && std::mem::take(&mut self.replay.sending[index].said) {
+                gone.push(id);
+            }
+            let shown = dialog.is_some();
             if let Some(dialog) = dialog {
-                self.replay.sending[index].said = false;
-                dialog.update(cx, |dialog, cx| dialog.set_upload(view, cx));
-                continue;
+                dialog.update(cx, |dialog, cx| dialog.set_upload(view.clone(), cx));
             }
             let Some(view) = view else {
                 continue;
             };
-            match &view.failed {
+            match failed {
                 None => {
-                    self.replay.sending[index].said = false;
-                    if id > self.replay.rows_hidden_up_to {
+                    if !shown && id > self.replay.rows_hidden_up_to {
                         rows.push(clip_row(&view));
                     }
                 }
+                // Hide doesn't put a stopped clip away: the row is the way back to it.
                 Some(error) => {
-                    if !self.replay.sending[index].said {
-                        self.replay.sending[index].said = true;
-                        stopped.push((id, error.line().to_owned()));
+                    rows.push(clip_row(&view));
+                    let said = &mut self.replay.sending[index].said;
+                    if shown {
+                        // Its dialog says it: a notice already up is left.
+                        *said = true;
+                    } else if !std::mem::replace(said, true) {
+                        stopped.push((id, error, view));
                     }
                 }
             }
         }
-        for (id, reason) in stopped {
-            let root = cx.weak_entity();
-            let request = ToastRequest::new(format!("Couldn't upload your clip: {reason}"))
-                .id(format!("clip-upload-{id}"))
-                .danger()
-                .action("Retry", move |_, cx| {
-                    root.update(cx, |root, _| {
-                        if let Some(core) = root.core() {
-                            core.retry_clip_upload(id);
-                        }
-                    })
-                    .ok();
-                });
-            self.toasts().show(request, cx);
+        for id in gone {
+            self.toasts().dismiss(&notice_id(id), cx);
+        }
+        for (id, error, view) in stopped {
+            self.say_stopped(id, &error, &view, cx);
         }
         if self.replay.rows != rows {
             self.replay.rows = rows;
@@ -664,33 +662,144 @@ impl ServerRoot {
         }
     }
 
-    /// A new capture dialog takes a clip that stopped with no dialog, so it can be retried or
-    /// cancelled.
-    pub(super) fn adopt_stopped_clip(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(capture)) = (self.core(), self.replay.capture.as_ref()) else {
+    /// The notice of a clip that stopped with no dialog to show it.
+    fn say_stopped(
+        &mut self,
+        id: u64,
+        error: &ErrorView,
+        view: &ClipUploadView,
+        cx: &mut Context<Self>,
+    ) {
+        let mut line = format!("Couldn't upload your clip: {}", error.line());
+        if view.maybe_saved {
+            line = format!("{line} {CLIP_MAYBE_SAVED}");
+        }
+        let root = cx.weak_entity();
+        let act = move |action: RowAction| {
+            let root = root.clone();
+            move |window: &mut Window, cx: &mut App| {
+                root.update(cx, |root, cx| root.stopped_clip(id, action, window, cx))
+                    .ok();
+            }
+        };
+        let mut request = ToastRequest::new(line).id(notice_id(id)).danger();
+        if error.retryable {
+            request = request.action(words::RETRY, act(RowAction::Retry)).also(
+                words::DOWNLOAD_INSTEAD,
+                act(RowAction::Download),
+            );
+        } else {
+            request = request.action(words::DOWNLOAD_INSTEAD, act(RowAction::Download));
+        }
+        if view.destination_refused {
+            request = request.also(words::SAVE_TO_LIBRARY, act(RowAction::Library));
+        }
+        self.toasts().show(request, cx);
+    }
+
+    /// A stopped clip's button, in its row, its notice or its dialog.
+    pub(in crate::root) fn stopped_clip(
+        &mut self,
+        id: u64,
+        action: RowAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(core) = self.core() else {
             return;
         };
-        let dialog = capture.dialog.downgrade();
-        let stopped: Vec<u64> = core
-            .clip_uploads()
-            .iter()
-            .filter(|upload| upload.failed.is_some())
-            .map(|upload| upload.id)
-            .collect();
-        let adopted = self
-            .replay
-            .sending
-            .iter_mut()
-            .rev()
-            .find(|sent| stopped.contains(&sent.id))
-            .map(|sent| {
-                sent.dialog = dialog;
-                sent.id
-            });
-        if let Some(id) = adopted {
-            self.toasts().dismiss(&format!("clip-upload-{id}"), cx);
+        match action {
+            RowAction::Retry => core.retry_clip_upload(id),
+            RowAction::Library => core.save_clip_to_library(id),
+            RowAction::Discard => {
+                core.cancel_clip_upload(id);
+            }
+            RowAction::Download => self.download_stopped_clip(id, window, cx),
         }
-        self.sync_clip_uploads(cx);
+    }
+
+    /// Ask where, copy the finished file there, and then the clip is dealt with.
+    fn download_stopped_clip(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(core), Some(services)) = (self.core(), self.services.as_ref()) else {
+            return;
+        };
+        let Some((file, held)) = core.stopped_clip_file(id) else {
+            return;
+        };
+        let Some(title) = core
+            .clip_uploads()
+            .into_iter()
+            .find(|upload| upload.id == id)
+            .map(|upload| upload.title)
+        else {
+            return;
+        };
+        let exec = services.exec.clone();
+        let options = files::SaveOptions {
+            data_dir: Some(services.data_dir.clone()),
+            ..files::SaveOptions::default()
+        };
+        let name = file_name(Some(title), self.clock.now_ms());
+        let chosen = files::ask_save_path(&name, cx);
+        let session = Rc::downgrade(&self.replay.session);
+        cx.spawn_in(window, async move |this, cx| {
+            let path = match chosen.await {
+                Ok(Some(path)) => path,
+                // Cancelled: silent, and the clip stays.
+                Ok(None) => return,
+                Err(error) => {
+                    log::warn!("the save window: {error}");
+                    this.update(cx, |root, cx| {
+                        root.show_failure_toast(semaphore_ui::downloads::NO_DIALOG, cx)
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            this.update_in(cx, |_, window, cx| {
+                if session.upgrade().is_none() {
+                    return;
+                }
+                let abort = exec.run_abortable(
+                    window,
+                    cx,
+                    async move {
+                        // The file stays while this is held.
+                        let _held = held;
+                        let pending = files::PendingDownload::begin_at(path, options)
+                            .await
+                            .map_err(write_failure)?;
+                        copy(&file, &pending).await?;
+                        pending.commit().await.map_err(write_failure)?;
+                        Ok::<(), ClipFailure>(())
+                    },
+                    move |root, result, _, cx| {
+                        if session.upgrade().is_none() {
+                            return;
+                        }
+                        match result {
+                            Ok(()) => {
+                                core.cancel_clip_upload(id);
+                                root.show_toast("Replay clip downloaded successfully!", cx);
+                            }
+                            Err(failure) => {
+                                log::warn!("saving the clip: {failure:?}");
+                                root.show_failure_toast(
+                                    match failure {
+                                        ClipFailure::LowDisk => LOCAL_REPLAY_LOW_DISK,
+                                        ClipFailure::Other(_) => SAVE_FAILED,
+                                    },
+                                    cx,
+                                );
+                            }
+                        }
+                    },
+                );
+                cx.emit(ServerEvent::StopOnSignOut(abort));
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The dialog was closed by the user: say that its clip goes on.
@@ -797,12 +906,36 @@ async fn make_clip_at(
 
 fn clip_row(upload: &ClipUploadView) -> TransferRow {
     let total = upload.size_bytes.max(1);
+    let (controls, detail) = match &upload.failed {
+        Some(error) => {
+            let mut line = error.line().to_owned();
+            if upload.maybe_saved {
+                line = format!("{line} {CLIP_MAYBE_SAVED}");
+            }
+            let stopped = RowControls::Stopped {
+                retry: error.retryable,
+                library: upload.destination_refused,
+            };
+            (stopped, line)
+        }
+        None if upload.saving => (RowControls::None, CLIP_SAVING.to_owned()),
+        None => (
+            RowControls::Cancel,
+            semaphore_ui::downloads::amount(upload.sent_bytes, Some(upload.size_bytes)),
+        ),
+    };
     TransferRow {
         id: CLIP_ROW | upload.id,
         name: upload.title.clone().into(),
         percent: Some((upload.sent_bytes as f32 / total as f32 * 100.).clamp(0., 100.)),
-        detail: semaphore_ui::downloads::amount(upload.sent_bytes, Some(upload.size_bytes)).into(),
+        detail: detail.into(),
+        controls,
     }
+}
+
+/// A clip's notice, by its number: numbers are never used twice.
+pub(super) fn notice_id(id: u64) -> String {
+    format!("clip-upload-{id}")
 }
 
 fn write_failure(error: WriteError) -> ClipFailure {

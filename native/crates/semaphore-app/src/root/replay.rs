@@ -46,6 +46,7 @@ use semaphore_core::model::{
 use semaphore_core::platform::CoreError;
 use semaphore_core::uploads::FileSaveError;
 use semaphore_core::{Core, CoreEvent};
+use semaphore_ui::kit::RowAction;
 use semaphore_ui::kit::ToastRequest;
 use semaphore_ui::player::Players;
 use semaphore_ui::profile::ProfilePage;
@@ -383,21 +384,28 @@ impl ServerRoot {
         }
     }
 
-    /// Signed out: no dialog, library or timer of this session stays, and nothing on its way
-    /// lands in the next one.
     /// Hide on the transfer stack: these rows stay away, newer ones show.
     pub(super) fn hide_clip_rows(&mut self) {
         let newest = self
             .replay
             .rows
             .iter()
+            .filter(|row| !matches!(row.controls, semaphore_ui::kit::RowControls::Stopped { .. }))
             .map(|row| row.id & !local::CLIP_ROW)
             .max();
         self.replay.rows_hidden_up_to = newest.unwrap_or(self.replay.rows_hidden_up_to);
-        self.replay.rows.clear();
+        // A stopped clip's row is the way back to it.
+        self.replay
+            .rows
+            .retain(|row| matches!(row.controls, semaphore_ui::kit::RowControls::Stopped { .. }));
     }
 
-    pub(super) fn drop_replay(&mut self) {
+    /// Signed out: no dialog, library, timer or notice of this session stays, and nothing on
+    /// its way lands in the next one.
+    pub(super) fn drop_replay(&mut self, cx: &mut Context<Self>) {
+        for sent in &self.replay.sending {
+            self.toasts().dismiss(&local::notice_id(sent.id), cx);
+        }
         self.replay = Replay::default();
     }
 
@@ -459,8 +467,28 @@ impl ServerRoot {
         });
         // The buffer as it is now; a recording on this computer never asks the server for one.
         self.refresh_capture(&core, cx);
-        self.adopt_stopped_clip(cx);
+        if self.local_capture().is_some() {
+            self.refresh_clip_server(core, window, cx);
+        }
         cx.notify();
+    }
+
+    /// Asks the server again what it takes: it may have been updated since sign-in.
+    fn refresh_clip_server(&mut self, core: Arc<Core>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
+            return;
+        };
+        let session = Rc::downgrade(&self.replay.session);
+        exec.run(
+            window,
+            cx,
+            async move { core.refresh_clip_server().await },
+            move |root, (), _, cx| {
+                if session.upgrade().is_some() {
+                    root.sync_clip_uploads(cx);
+                }
+            },
+        );
     }
 
     /// A profile page was made for `user_id` (`own`: mine): give it its clip library.
@@ -605,7 +633,13 @@ impl ServerRoot {
                 );
             }
             CaptureEvent::RetryUpload(id) => core.retry_clip_upload(id),
-            CaptureEvent::CancelUpload(id) => core.cancel_clip_upload(id),
+            CaptureEvent::CancelUpload(id) => {
+                core.cancel_clip_upload(id);
+            }
+            CaptureEvent::DownloadUpload(id) => {
+                self.stopped_clip(id, RowAction::Download, window, cx)
+            }
+            CaptureEvent::UploadToLibrary(id) => core.save_clip_to_library(id),
             CaptureEvent::Capture(request) if self.local_capture().is_some() => {
                 self.send_local(dialog, request, window, cx);
             }

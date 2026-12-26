@@ -103,8 +103,10 @@ struct Capture {
     note: Option<&'static str>,
     /// The clip on its way: percent sent, and why it stopped.
     upload: Option<(u64, Option<&'static str>)>,
-    /// The server won't take a clip this size.
-    too_large: bool,
+    /// The stopped clip's extra state: (destination refused, maybe saved).
+    stopped: (bool, bool),
+    /// The server is saving it.
+    saving: bool,
     /// Saved, and the message didn't go.
     not_posted: Option<&'static str>,
     /// The server can't take a clip made here.
@@ -151,7 +153,8 @@ impl Capture {
             local: None,
             note: None,
             upload: None,
-            too_large: false,
+            stopped: (false, false),
+            saving: false,
             not_posted: None,
             old_server: false,
         }
@@ -254,13 +257,10 @@ impl Capture {
                             retryable: true,
                             retry_after_ms: None,
                         }),
+                        saving: self.saving,
+                        destination_refused: self.stopped.0,
+                        maybe_saved: self.stopped.1,
                     }),
-                    cx,
-                );
-            }
-            if self.too_large {
-                dialog.set_too_large(
-                    semaphore_core::model::clip_too_large_line(612 << 20, 500 << 20),
                     cx,
                 );
             }
@@ -498,9 +498,16 @@ pub fn stories() -> Vec<Story> {
             }
             .story(window, cx)
         }),
+        Story::new("replay-capture-local-saving", |_, window, cx| {
+            Capture {
+                upload: Some((100, None)),
+                saving: true,
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
         Story::new("replay-capture-local-upload-failed", |_, window, cx| {
             Capture {
-                name: Some(LONG_NAME),
                 upload: Some((
                     40,
                     Some("Upload would exceed storage quota. 12 MB remaining"),
@@ -509,9 +516,30 @@ pub fn stories() -> Vec<Story> {
             }
             .story(window, cx)
         }),
+        Story::new("replay-capture-local-upload-refused", |_, window, cx| {
+            Capture {
+                upload: Some((100, Some("You don't have permission to post in that channel."))),
+                stopped: (true, true),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-long-name", |_, window, cx| {
+            Capture {
+                name: Some(LONG_NAME),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
         Story::new("replay-capture-local-too-large", |_, window, cx| {
             Capture {
-                too_large: true,
+                upload: Some((
+                    0,
+                    Some(
+                        "This clip is 612 MB, and this server takes files up to 500 MB. \
+                         Download it, or trim it.",
+                    ),
+                )),
                 ..Capture::local(252, false)
             }
             .story(window, cx)

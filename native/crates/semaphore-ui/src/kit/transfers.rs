@@ -15,7 +15,27 @@ use std::rc::Rc;
 /// Rows drawn before the rest are only counted.
 pub const SHOWN_TRANSFERS: usize = 3;
 
-/// One running transfer.
+/// What can be done with a row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RowControls {
+    #[default]
+    Cancel,
+    /// Too late to stop it.
+    None,
+    /// It stopped and waits: no bar, and `detail` says why.
+    Stopped { retry: bool, library: bool },
+}
+
+/// What was pressed on a stopped row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowAction {
+    Retry,
+    Download,
+    Library,
+    Discard,
+}
+
+/// One transfer: running, or stopped and waiting to be dealt with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TransferRow {
     pub id: u64,
@@ -24,6 +44,13 @@ pub struct TransferRow {
     pub percent: Option<f32>,
     /// The amount so far, or what it is waiting for.
     pub detail: SharedString,
+    pub controls: RowControls,
+}
+
+impl TransferRow {
+    fn stopped(&self) -> bool {
+        matches!(self.controls, RowControls::Stopped { .. })
+    }
 }
 
 /// The words the stack shows.
@@ -32,12 +59,18 @@ pub struct TransferWords {
     pub title: &'static str,
     pub cancel: &'static str,
     pub hide: &'static str,
+    /// The buttons of a stopped row.
+    pub retry: &'static str,
+    pub download: &'static str,
+    pub library: &'static str,
+    pub discard: &'static str,
     /// The line for the rows not drawn.
     pub more: fn(usize) -> String,
 }
 
 type Cancel = Rc<dyn Fn(u64, &mut Window, &mut App)>;
 type Hide = Rc<dyn Fn(&mut Window, &mut App)>;
+type Act = Rc<dyn Fn(u64, RowAction, &mut Window, &mut App)>;
 
 /// The card. An entity, so the toast area can draw it wherever that area is.
 pub struct TransferStack {
@@ -45,6 +78,7 @@ pub struct TransferStack {
     rows: Vec<TransferRow>,
     cancel: Cancel,
     hide: Hide,
+    act: Act,
 }
 
 impl TransferStack {
@@ -58,7 +92,17 @@ impl TransferStack {
             rows: Vec::new(),
             cancel: Rc::new(cancel),
             hide: Rc::new(hide),
+            act: Rc::new(|_, _, _, _| {}),
         }
+    }
+
+    /// Runs a stopped row's buttons.
+    pub fn on_stopped(
+        mut self,
+        act: impl Fn(u64, RowAction, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.act = Rc::new(act);
+        self
     }
 
     pub fn rows(&self) -> &[TransferRow] {
@@ -91,50 +135,73 @@ impl Render for TransferStack {
             .justify_between()
             .gap(px(SPACE_MD))
             .child(text(Variant::Subtitle2, self.words.title))
-            .child(
-                Button::new("transfers-hide", self.words.hide)
-                    .ghost()
-                    .size(ControlSize::Sm)
-                    .on_click(move |_, window, cx| hide(window, cx)),
-            );
+            // A stopped row can't be hidden, so with only those there is nothing to hide.
+            .when(self.rows.iter().any(|row| !row.stopped()), |head| {
+                head.child(
+                    Button::new("transfers-hide", self.words.hide)
+                        .ghost()
+                        .size(ControlSize::Sm)
+                        .on_click(move |_, window, cx| hide(window, cx)),
+                )
+            });
         let rows = self.rows.iter().take(SHOWN_TRANSFERS).map(|row| {
             let (id, cancel) = (row.id, self.cancel.clone());
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(SPACE_XS))
+            let act = |key: &'static str, label: &'static str, action: RowAction| {
+                let act = self.act.clone();
+                Button::new(SharedString::from(format!("transfer-{id}-{key}")), label)
+                    .ghost()
+                    .size(ControlSize::Sm)
+                    .on_click(move |_, window, cx| act(id, action, window, cx))
+            };
+            let name = div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(text(Variant::Body2, row.name.clone()).truncate());
+            let caption =
+                text(Variant::Caption, row.detail.clone()).text_color(sem.role.text_secondary);
+            let entry = div().flex().flex_col().gap(px(SPACE_XS));
+            if let RowControls::Stopped { retry, library } = row.controls {
+                let words = self.words;
+                return entry.child(name.flex_none()).child(caption).child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(SPACE_XS))
+                        .children(retry.then(|| act("retry", words.retry, RowAction::Retry)))
+                        .child(act("download", words.download, RowAction::Download))
+                        .children(
+                            library.then(|| act("library", words.library, RowAction::Library)),
+                        )
+                        .child(act("discard", words.discard, RowAction::Discard)),
+                );
+            }
+            let button = (row.controls == RowControls::Cancel).then(|| {
+                div().flex_shrink_0().child(
+                    Button::new(
+                        SharedString::from(format!("transfer-{id}-cancel")),
+                        self.words.cancel,
+                    )
+                    .ghost()
+                    .size(ControlSize::Sm)
+                    .on_click(move |_, window, cx| cancel(id, window, cx)),
+                )
+            });
+            entry
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(SPACE_SM))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(text(Variant::Body2, row.name.clone()).truncate()),
-                        )
-                        .child(
-                            div().flex_shrink_0().child(
-                                Button::new(
-                                    SharedString::from(format!("transfer-{id}-cancel")),
-                                    self.words.cancel,
-                                )
-                                .ghost()
-                                .size(ControlSize::Sm)
-                                .on_click(move |_, window, cx| cancel(id, window, cx)),
-                            ),
-                        ),
+                        .child(name)
+                        .children(button),
                 )
                 .child(LinearProgress::new(
                     SharedString::from(format!("transfer-{id}-progress")),
                     row.percent,
                     row.name.clone(),
                 ))
-                .child(
-                    text(Variant::Caption, row.detail.clone()).text_color(sem.role.text_secondary),
-                )
+                .child(caption)
         });
         let card = div()
             .id("transfer-stack")
